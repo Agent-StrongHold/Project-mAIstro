@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-import pytest
 from uuid import uuid4
 
+import pytest
 from commerce.types import (
     CustomerRecord,
+    Money,
     OrderRecord,
     OrderStatus,
     ProductFormat,
     ShippingAddress,
-    Money,
-    UUID,
 )
 
 
@@ -58,7 +57,9 @@ def sample_shipping_address() -> ShippingAddress:
 
 
 @pytest.fixture
-def sample_order(sample_customer: CustomerRecord, sample_product_format: ProductFormat) -> OrderRecord:
+def sample_order(
+    sample_customer: CustomerRecord, sample_product_format: ProductFormat
+) -> OrderRecord:
     return OrderRecord(
         customer_id=sample_customer.id,
         workspace_id=uuid4(),

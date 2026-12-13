@@ -34,8 +34,8 @@ PICTURE_BOOK_FORMATS: dict[str, ProductFormat] = {
         cover_finish="Matte",
         interior_color="Full Color",
         print_quality="Standard",
-        base_price_cents=207,      # $2.07
-        per_page_price_cents=5,    # $0.054 -> 5 cents rounded
+        base_price_cents=207,  # $2.07
+        per_page_price_cents=5,  # $0.054 -> 5 cents rounded
     ),
     "0750X0750.FC.PRE.PB.060UW444.MXX": ProductFormat(
         id="0750X0750.FC.PRE.PB.060UW444.MXX",
@@ -50,7 +50,7 @@ PICTURE_BOOK_FORMATS: dict[str, ProductFormat] = {
         interior_color="Full Color",
         print_quality="Premium",
         base_price_cents=207,
-        per_page_price_cents=19,   # $0.193 -> 19 cents
+        per_page_price_cents=19,  # $0.193 -> 19 cents
     ),
     "0750X0750.FC.PRE.PB.080CW444.MXX": ProductFormat(
         id="0750X0750.FC.PRE.PB.080CW444.MXX",
@@ -65,7 +65,7 @@ PICTURE_BOOK_FORMATS: dict[str, ProductFormat] = {
         interior_color="Full Color",
         print_quality="Premium",
         base_price_cents=207,
-        per_page_price_cents=21,   # $0.2065 -> 21 cents
+        per_page_price_cents=21,  # $0.2065 -> 21 cents
     ),
     "0750X0750.FC.STD.CW.060UW444.MXX": ProductFormat(
         id="0750X0750.FC.STD.CW.060UW444.MXX",
@@ -79,7 +79,7 @@ PICTURE_BOOK_FORMATS: dict[str, ProductFormat] = {
         cover_finish="Matte",
         interior_color="Full Color",
         print_quality="Standard",
-        base_price_cents=1055,     # $10.55
+        base_price_cents=1055,  # $10.55
         per_page_price_cents=5,
     ),
     "0750X0750.FC.PRE.CW.060UW444.MXX": ProductFormat(
@@ -154,7 +154,7 @@ PICTURE_BOOK_FORMATS: dict[str, ProductFormat] = {
         cover_finish="Matte",
         interior_color="Full Color",
         print_quality="Premium",
-        base_price_cents=237,      # $2.37
+        base_price_cents=237,  # $2.37
         per_page_price_cents=21,
     ),
     "0850X1100.FC.STD.PB.060UW444.MXX": ProductFormat(
@@ -219,8 +219,6 @@ SHIPPING_LEVELS = {
 }
 
 BLEED_MARGIN_IN = 0.125
-SAFETY_MARGIN_IN = 0.5
-GUTTER_MARGIN_IN = 0.125  # for 61-150 pages; 0 for <60, 0.5 for 151-400
 
 
 def resolve_format_id(format_id: str) -> str:

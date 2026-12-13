@@ -39,11 +39,15 @@ from .services import (
     PreflightServiceImpl,
 )
 from .types import (
+    ArtifactNotFoundError,
     ArtifactRef,
     ArtifactType,
     CostBreakdown,
+    CostEstimationError,
     CustomerRecord,
+    FulfillmentProviderError,
     FulfillmentProviderType,
+    InvalidArtifactError,
     Money,
     OrderRecord,
     OrderStatus,
@@ -69,6 +73,7 @@ __all__ = [
     "SHIPPING_LEVELS",
     "SPINE_WIDTH_FORMULA_PAPERBACK",
     # Types
+    "ArtifactNotFoundError",
     "ArtifactRef",
     # Protocols
     "ArtifactStore",
@@ -79,14 +84,17 @@ __all__ = [
     "CommerceWidgetRegistry",
     "CommerceWidgetRegistryImpl",
     "CostBreakdown",
+    "CostEstimationError",
     "CustomerRecord",
     "CustomerStore",
     "FulfillmentProvider",
+    "FulfillmentProviderError",
     "FulfillmentProviderRegistry",
     "FulfillmentProviderRegistryImpl",
     "FulfillmentProviderType",
     "FulfillmentStatusWidget",
     "FulfillmentStatusWidgetImpl",
+    "InvalidArtifactError",
     "LuluApiError",
     "LuluAuthError",
     # Lulu Provider

@@ -59,12 +59,14 @@ class CommerceServiceImpl:
         customer = await self._customer_store.get_customer(customer_id, workspace_id=workspace_id)
         if not customer:
             from commerce.types import CustomerNotFoundError
+
             raise CustomerNotFoundError(f"Customer {customer_id} not found")
 
         # Verify product format exists
         fmt = await self._product_format_store.get_format(product_format_id)
         if not fmt:
             from commerce.types import ProductFormatNotFoundError
+
             raise ProductFormatNotFoundError(f"Product format {product_format_id} not found")
 
         order = OrderRecord(
@@ -83,13 +85,13 @@ class CommerceServiceImpl:
         order = await self._order_store.get_order(order_id, workspace_id=workspace_id)
         if not order:
             from commerce.types import OrderNotFoundError
+
             raise OrderNotFoundError(f"Order {order_id} not found")
 
         if not order.can_transition_to(OrderStatus.CONFIRMED):
             from commerce.types import OrderStatusTransitionError
-            raise OrderStatusTransitionError(
-                f"Cannot transition from {order.status} to CONFIRMED"
-            )
+
+            raise OrderStatusTransitionError(f"Cannot transition from {order.status} to CONFIRMED")
 
         order.status = OrderStatus.CONFIRMED.value
         order.confirmed_at = __import__("datetime").datetime.now(__import__("datetime").UTC)
@@ -100,10 +102,12 @@ class CommerceServiceImpl:
         order = await self._order_store.get_order(order_id, workspace_id=workspace_id)
         if not order:
             from commerce.types import OrderNotFoundError
+
             raise OrderNotFoundError(f"Order {order_id} not found")
 
         if not order.can_transition_to(OrderStatus.PREFLIGHTING):
             from commerce.types import OrderStatusTransitionError
+
             raise OrderStatusTransitionError(
                 f"Cannot transition from {order.status} to PREFLIGHTING"
             )
@@ -136,10 +140,12 @@ class CommerceServiceImpl:
         order = await self._order_store.get_order(order_id, workspace_id=workspace_id)
         if not order:
             from commerce.types import OrderNotFoundError
+
             raise OrderNotFoundError(f"Order {order_id} not found")
 
         if order.status != OrderStatus.SUBMITTING.value:
             from commerce.types import OrderStatusTransitionError
+
             raise OrderStatusTransitionError(
                 f"Order must be in SUBMITTING status, got {order.status}"
             )
@@ -150,10 +156,12 @@ class CommerceServiceImpl:
             provider = self._fulfillment_registry.get_default()
         if not provider:
             from commerce.types import FulfillmentProviderNotConfiguredError
+
             raise FulfillmentProviderNotConfiguredError("No fulfillment provider configured")
 
         if not provider.is_configured:
             from commerce.types import FulfillmentProviderNotConfiguredError
+
             raise FulfillmentProviderNotConfiguredError(
                 f"Fulfillment provider {provider.provider_type} not configured"
             )
@@ -195,6 +203,7 @@ class CommerceServiceImpl:
         provider = self._fulfillment_registry.get_default()
         if not provider:
             from commerce.types import FulfillmentProviderNotConfiguredError
+
             raise FulfillmentProviderNotConfiguredError("No fulfillment provider configured")
 
         return await provider.estimate_cost(
@@ -219,10 +228,12 @@ class CommerceServiceImpl:
         order = await self._order_store.get_order(order_id, workspace_id=workspace_id)
         if not order:
             from commerce.types import OrderNotFoundError
+
             raise OrderNotFoundError(f"Order {order_id} not found")
 
         if not order.can_transition_to(new_status):
             from commerce.types import OrderStatusTransitionError
+
             raise OrderStatusTransitionError(
                 f"Cannot transition from {order.status} to {new_status.value}"
             )
@@ -250,13 +261,13 @@ class CommerceServiceImpl:
         order = await self._order_store.get_order(order_id, workspace_id=workspace_id)
         if not order:
             from commerce.types import OrderNotFoundError
+
             raise OrderNotFoundError(f"Order {order_id} not found")
 
         if not order.can_transition_to(OrderStatus.CANCELLED):
             from commerce.types import OrderStatusTransitionError
-            raise OrderStatusTransitionError(
-                f"Cannot cancel order in status {order.status}"
-            )
+
+            raise OrderStatusTransitionError(f"Cannot cancel order in status {order.status}")
 
         # If submitted to provider, try to cancel there too
         if order.provider_job_id and order.status in {

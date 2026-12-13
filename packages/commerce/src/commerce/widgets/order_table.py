@@ -53,7 +53,12 @@ class OrderTableWidgetImpl:
                 {"key": "id", "label": "Order ID", "type": "uuid"},
                 {"key": "customer_id", "label": "Customer", "type": "uuid"},
                 {"key": "product_format_id", "label": "Product", "type": "string"},
-                {"key": "status", "label": "Status", "type": "badge", "badge_map": self._status_badge_map()},
+                {
+                    "key": "status",
+                    "label": "Status",
+                    "type": "badge",
+                    "badge_map": self._status_badge_map(),
+                },
                 {"key": "price_paid", "label": "Price Paid", "type": "currency"},
                 {"key": "print_cost", "label": "Print Cost", "type": "currency"},
                 {"key": "created_at", "label": "Created", "type": "datetime"},
@@ -89,7 +94,9 @@ class OrderTableWidgetImpl:
             },
         }
 
-    async def get_order_actions(self, order_id: UUID, *, workspace_id: UUID) -> list[dict[str, Any]]:
+    async def get_order_actions(
+        self, order_id: UUID, *, workspace_id: UUID
+    ) -> list[dict[str, Any]]:
         """Get available actions for an order based on its status."""
         order = await self._order_store.get_order(order_id, workspace_id=workspace_id)
         if not order:
@@ -100,41 +107,70 @@ class OrderTableWidgetImpl:
 
         # Define valid actions per status
         if current_status == OrderStatus.PENDING:
-            actions.extend([
-                {"id": "confirm", "label": "Confirm Order", "type": "primary", "requires_confirmation": True},
-                {"id": "cancel", "label": "Cancel", "type": "danger", "requires_confirmation": True},
-            ])
+            actions.extend(
+                [
+                    {
+                        "id": "confirm",
+                        "label": "Confirm Order",
+                        "type": "primary",
+                        "requires_confirmation": True,
+                    },
+                    {
+                        "id": "cancel",
+                        "label": "Cancel",
+                        "type": "danger",
+                        "requires_confirmation": True,
+                    },
+                ]
+            )
         elif current_status == OrderStatus.CONFIRMED:
-            actions.extend([
-                {"id": "run_preflight", "label": "Run Preflight", "type": "primary"},
-                {"id": "cancel", "label": "Cancel", "type": "danger", "requires_confirmation": True},
-            ])
+            actions.extend(
+                [
+                    {"id": "run_preflight", "label": "Run Preflight", "type": "primary"},
+                    {
+                        "id": "cancel",
+                        "label": "Cancel",
+                        "type": "danger",
+                        "requires_confirmation": True,
+                    },
+                ]
+            )
         elif current_status == OrderStatus.PREFLIGHTING:
             actions.append(
                 {"id": "cancel", "label": "Cancel", "type": "danger", "requires_confirmation": True}
             )
         elif current_status == OrderStatus.PREFLIGHT_FAILED:
-            actions.extend([
-                {"id": "retry_preflight", "label": "Retry Preflight", "type": "primary"},
-                {"id": "cancel", "label": "Cancel", "type": "danger", "requires_confirmation": True},
-            ])
+            actions.extend(
+                [
+                    {"id": "retry_preflight", "label": "Retry Preflight", "type": "primary"},
+                    {
+                        "id": "cancel",
+                        "label": "Cancel",
+                        "type": "danger",
+                        "requires_confirmation": True,
+                    },
+                ]
+            )
         elif current_status == OrderStatus.SUBMITTING:
             actions.append(
                 {"id": "cancel", "label": "Cancel", "type": "danger", "requires_confirmation": True}
             )
         elif current_status in {OrderStatus.SUBMITTED, OrderStatus.PRODUCING}:
-            actions.extend([
-                {"id": "view_tracking", "label": "View Tracking", "type": "secondary"},
-                {"id": "cancel", "label": "Cancel", "type": "danger", "requires_confirmation": True},
-            ])
+            actions.extend(
+                [
+                    {"id": "view_tracking", "label": "View Tracking", "type": "secondary"},
+                    {
+                        "id": "cancel",
+                        "label": "Cancel",
+                        "type": "danger",
+                        "requires_confirmation": True,
+                    },
+                ]
+            )
         elif current_status == OrderStatus.SHIPPED:
-            actions.append(
-                {"id": "view_tracking", "label": "View Tracking", "type": "secondary"}
-            )
+            actions.append({"id": "view_tracking", "label": "View Tracking", "type": "secondary"})
         elif current_status == OrderStatus.DELIVERED:
-            actions.append(
-                {"id": "mark_fulfilled", "label": "Mark Fulfilled", "type": "primary"}
-            )
+            actions.append({"id": "mark_fulfilled", "label": "Mark Fulfilled", "type": "primary"})
 
         return actions
 
@@ -191,21 +227,56 @@ class OrderTableWidgetImpl:
     def _build_status_timeline(self, order: OrderRecord) -> list[dict[str, Any]]:
         """Build a status timeline for the order detail view."""
         timeline = [
-            {"status": OrderStatus.PENDING.value, "timestamp": order.created_at.isoformat(), "completed": True},
+            {
+                "status": OrderStatus.PENDING.value,
+                "timestamp": order.created_at.isoformat(),
+                "completed": True,
+            },
         ]
 
         if order.confirmed_at:
-            timeline.append({"status": OrderStatus.CONFIRMED.value, "timestamp": order.confirmed_at.isoformat(), "completed": True})
+            timeline.append(
+                {
+                    "status": OrderStatus.CONFIRMED.value,
+                    "timestamp": order.confirmed_at.isoformat(),
+                    "completed": True,
+                }
+            )
         if order.submitted_at:
-            timeline.append({"status": OrderStatus.SUBMITTED.value, "timestamp": order.submitted_at.isoformat(), "completed": True})
+            timeline.append(
+                {
+                    "status": OrderStatus.SUBMITTED.value,
+                    "timestamp": order.submitted_at.isoformat(),
+                    "completed": True,
+                }
+            )
         if order.shipped_at:
-            timeline.append({"status": OrderStatus.SHIPPED.value, "timestamp": order.shipped_at.isoformat(), "completed": True})
+            timeline.append(
+                {
+                    "status": OrderStatus.SHIPPED.value,
+                    "timestamp": order.shipped_at.isoformat(),
+                    "completed": True,
+                }
+            )
         if order.delivered_at:
-            timeline.append({"status": OrderStatus.DELIVERED.value, "timestamp": order.delivered_at.isoformat(), "completed": True})
+            timeline.append(
+                {
+                    "status": OrderStatus.DELIVERED.value,
+                    "timestamp": order.delivered_at.isoformat(),
+                    "completed": True,
+                }
+            )
 
         # Add current status if not in timeline
         current_in_timeline = any(t["status"] == order.status for t in timeline)
         if not current_in_timeline:
-            timeline.append({"status": order.status, "timestamp": order.updated_at.isoformat(), "completed": False, "current": True})
+            timeline.append(
+                {
+                    "status": order.status,
+                    "timestamp": order.updated_at.isoformat(),
+                    "completed": False,
+                    "current": True,
+                }
+            )
 
         return timeline

@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
-
 import pytest
-
 from commerce.providers.lulu.constants import (
     DEFAULT_PACKAGE,
     PICTURE_BOOK_FORMATS,
@@ -63,7 +60,9 @@ class TestLuluPreflight:
     def test_preflight_interior_unknown_package(self):
         # Use a path that exists so we get past the file check
         import tempfile
+
         from pypdf import PdfWriter
+
         with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as f:
             writer = PdfWriter()
             writer.add_blank_page(width=612, height=792)
@@ -75,12 +74,15 @@ class TestLuluPreflight:
             assert any(i.code == "UNKNOWN_PACKAGE" for i in result.errors)
         finally:
             import os
+
             os.unlink(pdf_path)
 
     def test_preflight_cover_unknown_package(self):
         # Use a path that exists so we get past the file check
         import tempfile
+
         from pypdf import PdfWriter
+
         with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as f:
             writer = PdfWriter()
             writer.add_blank_page(width=612, height=792)
@@ -92,11 +94,13 @@ class TestLuluPreflight:
             assert any(i.code == "UNKNOWN_PACKAGE" for i in result.errors)
         finally:
             import os
+
             os.unlink(pdf_path)
 
     def test_preflight_cover_wrong_page_count(self):
         # Create a mock PDF with 2 pages
         import tempfile
+
         from pypdf import PdfWriter
 
         with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as f:
@@ -112,6 +116,7 @@ class TestLuluPreflight:
             assert any(i.code == "COVER_PAGE_COUNT" for i in result.errors)
         finally:
             import os
+
             os.unlink(pdf_path)
 
     def test_preflight_path_containment(self):
@@ -197,10 +202,10 @@ class TestLuluFulfillmentProvider:
     @pytest.mark.asyncio
     async def test_estimate_cost_no_credentials(self):
         from commerce.providers.lulu.provider import LuluFulfillmentProvider
-        from commerce.types import ShippingAddress, Money
+        from commerce.types import Money
 
         provider = LuluFulfillmentProvider()
-        fmt = get_format(DEFAULT_PACKAGE)
+        get_format(DEFAULT_PACKAGE)
 
         cost = await provider.estimate_cost(
             product_format_id=DEFAULT_PACKAGE,
@@ -230,7 +235,7 @@ class TestLuluFulfillmentProvider:
 
         options = await provider.get_shipping_options(DEFAULT_PACKAGE, addr)
         assert len(options) > 0
-        assert all(hasattr(o, 'id') and hasattr(o, 'name') for o in options)
+        assert all(hasattr(o, "id") and hasattr(o, "name") for o in options)
 
     @pytest.mark.asyncio
     async def test_health_check_no_credentials(self):
@@ -239,6 +244,65 @@ class TestLuluFulfillmentProvider:
         provider = LuluFulfillmentProvider()
         healthy = await provider.health_check()
         assert healthy is False
+
+
+class TestSubmitOrderAddressValidation:
+    """submit_order refuses invalid addresses honestly, before any provider call."""
+
+    def _order(self):
+        from commerce.types import OrderRecord
+
+        return OrderRecord(
+            customer_id="c0000000-0000-0000-0000-000000000001",
+            workspace_id="w0000000-0000-0000-0000-000000000002",
+            product_format_id=DEFAULT_PACKAGE,
+            status="CONFIRMED",
+        )
+
+    @pytest.mark.asyncio
+    async def test_invalid_address_refuses_before_credentials(self):
+        from commerce.providers.lulu.provider import LuluFulfillmentProvider
+        from commerce.types import FulfillmentProviderError, ShippingAddress
+
+        provider = LuluFulfillmentProvider()  # unconfigured: refusal must not need credentials
+        address = ShippingAddress(name="", street1="", city="", postcode="", country_code="US")
+        with pytest.raises(FulfillmentProviderError) as exc_info:
+            await provider.submit_order(
+                order=self._order(),
+                interior_pdf_url="https://example.com/interior.pdf",
+                cover_pdf_url="https://example.com/cover.pdf",
+                shipping_address=address,
+                shipping_option="GROUND_HD",
+            )
+        message = str(exc_info.value)
+        assert "name is required" in message
+        assert "street1 is required" in message
+        assert "city is required" in message
+        assert "postcode is required" in message
+
+    @pytest.mark.asyncio
+    async def test_valid_address_on_unconfigured_provider_raises_configuration_error(self):
+        from commerce.providers.lulu.provider import LuluFulfillmentProvider
+        from commerce.types import ShippingAddress
+
+        provider = LuluFulfillmentProvider()
+        address = ShippingAddress(
+            name="Jane Doe",
+            street1="1 Main St",
+            city="San Francisco",
+            postcode="94102",
+            country_code="US",
+        )
+        # A valid address passes the honest-refusal gate; the (unconfigured)
+        # provider then fails for the documented credential reason instead.
+        with pytest.raises(RuntimeError, match="not configured"):
+            await provider.submit_order(
+                order=self._order(),
+                interior_pdf_url="https://example.com/interior.pdf",
+                cover_pdf_url="https://example.com/cover.pdf",
+                shipping_address=address,
+                shipping_option="GROUND_HD",
+            )
 
 
 class TestPreflightResult:

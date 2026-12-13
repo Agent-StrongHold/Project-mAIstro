@@ -8,12 +8,14 @@ from typing import Any
 
 from commerce.types import (
     CostBreakdown,
+    FulfillmentProviderError,
     Money,
     OrderRecord,
     PreflightResult,
     ProductFormat,
     ShippingAddress,
     ShippingOption,
+    validate_shipping_address,
 )
 
 from .client import LuluClient
@@ -75,9 +77,7 @@ class LuluFulfillmentProvider:
 
     def _require_client(self) -> LuluClient:
         if not self._client:
-            raise RuntimeError(
-                "Lulu API not configured (set LULU_CLIENT_KEY + LULU_CLIENT_SECRET)"
-            )
+            raise RuntimeError("Lulu API not configured (set LULU_CLIENT_KEY + LULU_CLIENT_SECRET)")
         return self._client
 
     async def close(self) -> None:
@@ -127,10 +127,7 @@ class LuluFulfillmentProvider:
 
         if not self.is_configured:
             # Return static options when not configured
-            return [
-                ShippingOption(id=k, name=v, description=v)
-                for k, v in SHIPPING_LEVELS.items()
-            ]
+            return [ShippingOption(id=k, name=v, description=v) for k, v in SHIPPING_LEVELS.items()]
 
         try:
             client = self._require_client()
@@ -144,22 +141,20 @@ class LuluFulfillmentProvider:
             # Parse Lulu response into ShippingOption list
             options = []
             for option in result.get("results", []):
-                options.append(ShippingOption(
-                    id=option.get("id", ""),
-                    name=option.get("name", ""),
-                    description=option.get("description", ""),
-                    estimated_days=option.get("estimated_transit_days"),
-                ))
+                options.append(
+                    ShippingOption(
+                        id=option.get("id", ""),
+                        name=option.get("name", ""),
+                        description=option.get("description", ""),
+                        estimated_days=option.get("estimated_transit_days"),
+                    )
+                )
             return options or [
-                ShippingOption(id=k, name=v, description=v)
-                for k, v in SHIPPING_LEVELS.items()
+                ShippingOption(id=k, name=v, description=v) for k, v in SHIPPING_LEVELS.items()
             ]
         except Exception as e:
             logger.warning("Failed to fetch shipping options from Lulu: %s", e)
-            return [
-                ShippingOption(id=k, name=v, description=v)
-                for k, v in SHIPPING_LEVELS.items()
-            ]
+            return [ShippingOption(id=k, name=v, description=v) for k, v in SHIPPING_LEVELS.items()]
 
     # ── Order Submission ──
 
@@ -172,6 +167,13 @@ class LuluFulfillmentProvider:
         shipping_option: str,
         quantity: int = 1,
     ) -> dict[str, Any]:
+        # Refuse honestly before any provider call: an address Lulu would
+        # reject must fail here, with the reasons, not after a print job was
+        # created (#2864 preflight contract).
+        address_errors = validate_shipping_address(shipping_address)
+        if address_errors:
+            raise FulfillmentProviderError("Invalid shipping address: " + "; ".join(address_errors))
+
         client = self._require_client()
 
         # Validate preflight before submission
@@ -233,6 +235,7 @@ class LuluFulfillmentProvider:
         allow_extra_blank: bool = True,
     ) -> PreflightResult:
         from .preflight import preflight_interior as _preflight_interior
+
         return _preflight_interior(
             pdf_path=pdf_path,
             pod_package_id=product_format_id,
@@ -247,6 +250,7 @@ class LuluFulfillmentProvider:
         interior_page_count: int,
     ) -> PreflightResult:
         from .preflight import preflight_cover as _preflight_cover
+
         return _preflight_cover(
             pdf_path=pdf_path,
             pod_package_id=product_format_id,
@@ -269,10 +273,10 @@ class ShippingCostCalculator:
         # Simple estimation based on weight and destination
         # In production, this would call the provider's shipping API
         base_shipping_cents = 499  # $4.99 base
-        per_item_cents = 199       # $1.99 per additional item
-        international_multiplier = 2.5 if (
-            shipping_address and shipping_address.country_code != "US"
-        ) else 1.0
+        per_item_cents = 199  # $1.99 per additional item
+        international_multiplier = (
+            2.5 if (shipping_address and shipping_address.country_code != "US") else 1.0
+        )
 
         shipping_cents = int(
             (base_shipping_cents + (quantity - 1) * per_item_cents) * international_multiplier

@@ -27,34 +27,38 @@ class OrderStatus(StrEnum):
     Values mirror the BookMaker POC but are generic enough for
     any commerce pattern.
     """
-    PENDING = "PENDING"           # Order created, awaiting payment/confirmation
-    CONFIRMED = "CONFIRMED"       # Payment confirmed, ready for processing
-    PREFLIGHTING = "PREFLIGHTING" # Validating artifacts against product format
+
+    PENDING = "PENDING"  # Order created, awaiting payment/confirmation
+    CONFIRMED = "CONFIRMED"  # Payment confirmed, ready for processing
+    PREFLIGHTING = "PREFLIGHTING"  # Validating artifacts against product format
     PREFLIGHT_FAILED = "PREFLIGHT_FAILED"  # Artifacts failed preflight
-    SUBMITTING = "SUBMITTING"     # Submitting to fulfillment provider
-    SUBMITTED = "SUBMITTED"       # Accepted by fulfillment provider
-    PRODUCING = "PRODUCING"       # In production (printing, manufacturing)
-    SHIPPED = "SHIPPED"           # Shipped to customer
-    DELIVERED = "DELIVERED"       # Delivered to customer
-    FULFILLED = "FULFILLED"       # Complete (delivered + any post-sale)
-    CANCELLED = "CANCELLED"       # Cancelled by user or system
-    FAILED = "FAILED"             # Terminal failure (provider error, etc.)
+    SUBMITTING = "SUBMITTING"  # Submitting to fulfillment provider
+    SUBMITTED = "SUBMITTED"  # Accepted by fulfillment provider
+    PRODUCING = "PRODUCING"  # In production (printing, manufacturing)
+    SHIPPED = "SHIPPED"  # Shipped to customer
+    DELIVERED = "DELIVERED"  # Delivered to customer
+    FULFILLED = "FULFILLED"  # Complete (delivered + any post-sale)
+    CANCELLED = "CANCELLED"  # Cancelled by user or system
+    FAILED = "FAILED"  # Terminal failure (provider error, etc.)
 
 
 class FulfillmentProviderType(StrEnum):
     """Known fulfillment provider types."""
-    LULU = "lulu"                 # Print-on-demand books
-    CUSTOM = "custom"             # Extensible for other providers
+
+    LULU = "lulu"  # Print-on-demand books
+    CUSTOM = "custom"  # Extensible for other providers
 
 
 class PreflightSeverity(StrEnum):
     """Preflight issue severity."""
+
     ERROR = "error"
     WARNING = "warning"
 
 
 class ArtifactType(StrEnum):
     """Types of artifacts an order may reference."""
+
     INTERIOR_PDF = "interior_pdf"
     COVER_PDF = "cover_pdf"
     SOURCE_FILE = "source_file"
@@ -71,6 +75,7 @@ class ArtifactType(StrEnum):
 @dataclass(frozen=True)
 class Money:
     """Monetary amount in minor units (cents) to avoid float issues."""
+
     amount_cents: int
     currency: str = "USD"
 
@@ -121,19 +126,20 @@ class ProductFormat:
 
     Mirrors the Lulu dotted SKU format but generic for any POD provider.
     """
-    id: str                          # Provider-specific SKU (e.g., Lulu dotted format)
-    name: str                        # Human-readable name
-    trim_size_in: tuple[float, float]      # (width, height) in inches
-    bleed_size_in: tuple[float, float]     # (width, height) in inches with bleed
+
+    id: str  # Provider-specific SKU (e.g., Lulu dotted format)
+    name: str  # Human-readable name
+    trim_size_in: tuple[float, float]  # (width, height) in inches
+    bleed_size_in: tuple[float, float]  # (width, height) in inches with bleed
     min_pages: int
     max_pages: int
-    binding: str                     # e.g., "perfect", "case_wrap", "saddle_stitch"
-    paper: str                       # e.g., "60# uncoated white", "80# coated white"
-    cover_finish: str                # e.g., "matte", "gloss"
-    interior_color: str              # e.g., "full_color", "bw"
-    print_quality: str               # e.g., "standard", "premium"
-    base_price_cents: int            # Base cost in cents
-    per_page_price_cents: int        # Per-page cost in cents
+    binding: str  # e.g., "perfect", "case_wrap", "saddle_stitch"
+    paper: str  # e.g., "60# uncoated white", "80# coated white"
+    cover_finish: str  # e.g., "matte", "gloss"
+    interior_color: str  # e.g., "full_color", "bw"
+    print_quality: str  # e.g., "standard", "premium"
+    base_price_cents: int  # Base cost in cents
+    per_page_price_cents: int  # Per-page cost in cents
 
     @property
     def base_price(self) -> Money:
@@ -163,6 +169,7 @@ class ProductFormat:
 @dataclass(frozen=True)
 class ShippingAddress:
     """Shipping address for fulfillment."""
+
     name: str
     street1: str
     street2: str = ""
@@ -201,6 +208,7 @@ class ShippingAddress:
 @dataclass(frozen=True)
 class ShippingOption:
     """Shipping option from a fulfillment provider."""
+
     id: str
     name: str
     description: str
@@ -210,6 +218,7 @@ class ShippingOption:
 @dataclass(frozen=True)
 class ArtifactRef:
     """Reference to an artifact (PDF, image, etc.) associated with an order."""
+
     id: str = field(default_factory=lambda: str(uuid4()))
     order_id: UUID | None = None
     artifact_type: ArtifactType = ArtifactType.OTHER
@@ -225,6 +234,7 @@ class ArtifactRef:
 @dataclass(frozen=True)
 class CostBreakdown:
     """Detailed cost breakdown for an order."""
+
     print_cost: Money
     shipping_cost: Money
     tax_cost: Money = field(default_factory=lambda: Money(0))
@@ -241,7 +251,12 @@ class CostBreakdown:
     ) -> CostBreakdown:
         tax = tax_cost or Money(0)
         disc = discount or Money(0)
-        total_cents = print_cost.amount_cents + shipping_cost.amount_cents + tax.amount_cents - disc.amount_cents
+        total_cents = (
+            print_cost.amount_cents
+            + shipping_cost.amount_cents
+            + tax.amount_cents
+            - disc.amount_cents
+        )
         return cls(
             print_cost=print_cost,
             shipping_cost=shipping_cost,
@@ -254,6 +269,7 @@ class CostBreakdown:
 @dataclass(frozen=True)
 class PreflightIssue:
     """A single preflight validation issue."""
+
     severity: PreflightSeverity
     code: str
     message: str
@@ -263,6 +279,7 @@ class PreflightIssue:
 @dataclass(frozen=True)
 class PreflightResult:
     """Result of a preflight validation."""
+
     passed: bool
     issues: list[PreflightIssue] = field(default_factory=list)
     page_count: int = 0
@@ -286,6 +303,7 @@ class PreflightResult:
 @dataclass
 class CustomerRecord:
     """Customer record for order association."""
+
     id: UUID = field(default_factory=uuid4)
     email: str = ""
     name: str = ""
@@ -319,12 +337,15 @@ class OrderRecord:
     SUBMITTING -> SUBMITTED -> PRODUCING -> SHIPPED -> DELIVERED -> FULFILLED
     Any state -> CANCELLED / FAILED
     """
+
     id: UUID = field(default_factory=uuid4)
     customer_id: UUID | None = None
     workspace_id: UUID | None = None  # Links to Workspace for pattern ownership
-    product_format_id: str = ""       # References ProductFormat.id
+    product_format_id: str = ""  # References ProductFormat.id
     status: str = OrderStatus.PENDING.value
-    variables: dict[str, Any] = field(default_factory=dict)  # Template variables, customization data
+    variables: dict[str, Any] = field(
+        default_factory=dict
+    )  # Template variables, customization data
 
     # Artifact references
     interior_pdf_url: str = ""
@@ -377,7 +398,7 @@ class OrderRecord:
     def total_cost(self) -> Money:
         return Money(
             self.print_cost_cents + self.shipping_cost_cents + self.tax_cost_cents,
-            self.price_paid.currency if self.price_paid_cents else "USD"
+            self.price_paid.currency if self.price_paid_cents else "USD",
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -417,10 +438,22 @@ class OrderRecord:
         valid_transitions = {
             OrderStatus.PENDING: {OrderStatus.CONFIRMED, OrderStatus.CANCELLED},
             OrderStatus.CONFIRMED: {OrderStatus.PREFLIGHTING, OrderStatus.CANCELLED},
-            OrderStatus.PREFLIGHTING: {OrderStatus.PREFLIGHT_FAILED, OrderStatus.SUBMITTING, OrderStatus.CANCELLED},
+            OrderStatus.PREFLIGHTING: {
+                OrderStatus.PREFLIGHT_FAILED,
+                OrderStatus.SUBMITTING,
+                OrderStatus.CANCELLED,
+            },
             OrderStatus.PREFLIGHT_FAILED: {OrderStatus.PREFLIGHTING, OrderStatus.CANCELLED},
-            OrderStatus.SUBMITTING: {OrderStatus.SUBMITTED, OrderStatus.FAILED, OrderStatus.CANCELLED},
-            OrderStatus.SUBMITTED: {OrderStatus.PRODUCING, OrderStatus.FAILED, OrderStatus.CANCELLED},
+            OrderStatus.SUBMITTING: {
+                OrderStatus.SUBMITTED,
+                OrderStatus.FAILED,
+                OrderStatus.CANCELLED,
+            },
+            OrderStatus.SUBMITTED: {
+                OrderStatus.PRODUCING,
+                OrderStatus.FAILED,
+                OrderStatus.CANCELLED,
+            },
             OrderStatus.PRODUCING: {OrderStatus.SHIPPED, OrderStatus.FAILED, OrderStatus.CANCELLED},
             OrderStatus.SHIPPED: {OrderStatus.DELIVERED, OrderStatus.FAILED},
             OrderStatus.DELIVERED: {OrderStatus.FULFILLED},
@@ -439,6 +472,7 @@ class OrderRecord:
 
 class CommerceError(AgentError):
     """Base error for all commerce domain errors."""
+
     code = "COMMERCE_ERROR"
 
 
@@ -460,16 +494,19 @@ class ProductFormatNotFoundError(CommerceError):
 
 class PreflightFailedError(CommerceError):
     """Raised when preflight validation fails and refuse_honestly is True."""
+
     code = "PREFLIGHT_FAILED"
 
 
 class FulfillmentProviderError(CommerceError):
     """Fulfillment provider returned an error."""
+
     code = "FULFILLMENT_PROVIDER_ERROR"
 
 
 class FulfillmentProviderNotConfiguredError(CommerceError):
     """Fulfillment provider credentials not configured."""
+
     code = "FULFILLMENT_PROVIDER_NOT_CONFIGURED"
 
 
@@ -488,31 +525,6 @@ class CostEstimationError(CommerceError):
 # ─────────────────────────────────────────────────────────────────────
 # Validation helpers
 # ─────────────────────────────────────────────────────────────────────
-
-
-def validate_order_status_transition(current: str, target: str) -> bool:
-    """Validate that a status transition is allowed."""
-    try:
-        current_enum = OrderStatus(current)
-        target_enum = OrderStatus(target)
-    except ValueError:
-        return False
-
-    valid_transitions = {
-        OrderStatus.PENDING: {OrderStatus.CONFIRMED, OrderStatus.CANCELLED},
-        OrderStatus.CONFIRMED: {OrderStatus.PREFLIGHTING, OrderStatus.CANCELLED},
-        OrderStatus.PREFLIGHTING: {OrderStatus.PREFLIGHT_FAILED, OrderStatus.SUBMITTING, OrderStatus.CANCELLED},
-        OrderStatus.PREFLIGHT_FAILED: {OrderStatus.PREFLIGHTING, OrderStatus.CANCELLED},
-        OrderStatus.SUBMITTING: {OrderStatus.SUBMITTED, OrderStatus.FAILED, OrderStatus.CANCELLED},
-        OrderStatus.SUBMITTED: {OrderStatus.PRODUCING, OrderStatus.FAILED, OrderStatus.CANCELLED},
-        OrderStatus.PRODUCING: {OrderStatus.SHIPPED, OrderStatus.FAILED, OrderStatus.CANCELLED},
-        OrderStatus.SHIPPED: {OrderStatus.DELIVERED, OrderStatus.FAILED},
-        OrderStatus.DELIVERED: {OrderStatus.FULFILLED},
-        OrderStatus.FULFILLED: set(),
-        OrderStatus.CANCELLED: set(),
-        OrderStatus.FAILED: {OrderStatus.CANCELLED},
-    }
-    return target_enum in valid_transitions.get(current_enum, set())
 
 
 def validate_shipping_address(address: ShippingAddress) -> list[str]:

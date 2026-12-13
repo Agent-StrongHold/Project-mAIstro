@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
-
-from commerce.protocols import OrderStore
-from commerce.widgets.order_table import OrderTableWidgetImpl
+from commerce.types import OrderRecord, OrderStatus
 from commerce.widgets.fulfillment_status import FulfillmentStatusWidgetImpl
+from commerce.widgets.order_table import OrderTableWidgetImpl
 from commerce.widgets.registry import CommerceWidgetRegistryImpl
-from commerce.types import OrderRecord, OrderStatus, ShippingAddress
 
 
 class MockOrderStore:
@@ -35,7 +33,7 @@ class MockOrderStore:
             orders = [o for o in orders if o.status == status.value]
         if customer_id:
             orders = [o for o in orders if o.customer_id == customer_id]
-        return orders[offset:offset+limit]
+        return orders[offset : offset + limit]
 
     async def count_orders(self, *, workspace_id, status=None):
         orders = list(self.orders.values())
@@ -72,7 +70,7 @@ class TestOrderTableWidget:
         customer_id = uuid4()
 
         # Create some orders
-        for i in range(3):
+        for _i in range(3):
             order = OrderRecord(
                 customer_id=customer_id,
                 workspace_id=workspace_id,
@@ -271,7 +269,8 @@ class TestFulfillmentStatusWidget:
         workspace_id = uuid4()
         customer_id = uuid4()
 
-        from datetime import datetime, UTC
+        from datetime import UTC, datetime
+
         order = OrderRecord(
             customer_id=customer_id,
             workspace_id=workspace_id,

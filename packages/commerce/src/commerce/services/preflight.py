@@ -32,7 +32,7 @@ class PreflightServiceImpl:
     Currently supports Lulu formats; extensible for other providers.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         # Could register multiple provider preflight handlers here
         self._handlers: dict[str, PreflightHandler] = {
             "lulu": self._preflight_lulu,
@@ -62,6 +62,7 @@ class PreflightServiceImpl:
             )
             if refuse_honestly:
                 from commerce.types import PreflightFailedError
+
                 raise PreflightFailedError(f"Unknown product format: {product_format_id}")
             return result
 
@@ -81,17 +82,24 @@ class PreflightServiceImpl:
             )
             if refuse_honestly:
                 from commerce.types import PreflightFailedError
+
                 raise PreflightFailedError(f"No preflight handler for provider: {provider}")
             return result
 
-        result = await handler("interior", pdf_path, product_format_id, {
-            "expected_page_count": expected_page_count,
-            "allow_extra_blank": allow_extra_blank,
-        })
+        result = await handler(
+            "interior",
+            pdf_path,
+            product_format_id,
+            {
+                "expected_page_count": expected_page_count,
+                "allow_extra_blank": allow_extra_blank,
+            },
+        )
         result = cast(PreflightResult, result)
 
         if refuse_honestly and not result.passed:
             from commerce.types import PreflightFailedError
+
             error_msgs = "; ".join(e.message for e in result.errors)
             raise PreflightFailedError(f"Preflight failed: {error_msgs}")
 
@@ -120,6 +128,7 @@ class PreflightServiceImpl:
             )
             if refuse_honestly:
                 from commerce.types import PreflightFailedError
+
                 raise PreflightFailedError(f"Unknown product format: {product_format_id}")
             return result
 
@@ -138,16 +147,23 @@ class PreflightServiceImpl:
             )
             if refuse_honestly:
                 from commerce.types import PreflightFailedError
+
                 raise PreflightFailedError(f"No preflight handler for provider: {provider}")
             return result
 
-        result = await handler("cover", pdf_path, product_format_id, {
-            "interior_page_count": interior_page_count,
-        })
+        result = await handler(
+            "cover",
+            pdf_path,
+            product_format_id,
+            {
+                "interior_page_count": interior_page_count,
+            },
+        )
         result = cast(PreflightResult, result)
 
         if refuse_honestly and not result.passed:
             from commerce.types import PreflightFailedError
+
             error_msgs = "; ".join(e.message for e in result.errors)
             raise PreflightFailedError(f"Preflight failed: {error_msgs}")
 
@@ -173,6 +189,7 @@ class PreflightServiceImpl:
             )
             if refuse_honestly:
                 from commerce.types import PreflightFailedError
+
                 raise PreflightFailedError("Order missing interior PDF URL")
             return result
 
@@ -189,6 +206,7 @@ class PreflightServiceImpl:
             )
             if refuse_honestly:
                 from commerce.types import PreflightFailedError
+
                 raise PreflightFailedError("Order missing cover PDF URL")
             return result
 

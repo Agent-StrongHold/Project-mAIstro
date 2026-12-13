@@ -119,7 +119,9 @@ def _check_page_count(
     return replace(result, issues=issues)
 
 
-def _check_page_size(result: PreflightResult, fmt: ProductFormat, first_page: object) -> PreflightResult:
+def _check_page_size(
+    result: PreflightResult, fmt: ProductFormat, first_page: object
+) -> PreflightResult:
     """Return updated result with page size check."""
     mediabox = first_page.mediabox  # type: ignore[attr-defined]
     page_width_pt = float(mediabox.width)
@@ -167,11 +169,13 @@ def _check_file_size(result: PreflightResult, path: str) -> PreflightResult:
     path = _require_under_root(path, PREFLIGHT_ROOT)
     if path != PREFLIGHT_ROOT and not path.startswith(PREFLIGHT_ROOT + os.sep):
         issues = list(result.issues)
-        issues.append(PreflightIssue(
-            severity=PreflightSeverity.ERROR,
-            code="PATH_OUTSIDE_ROOT",
-            message="pdf_path rejected",
-        ))
+        issues.append(
+            PreflightIssue(
+                severity=PreflightSeverity.ERROR,
+                code="PATH_OUTSIDE_ROOT",
+                message="pdf_path rejected",
+            )
+        )
         return replace(result, issues=issues)
 
     file_size_mb = os.path.getsize(path) / (1024 * 1024)
@@ -214,11 +218,13 @@ def preflight_interior(
     except ValueError as exc:
         return PreflightResult(
             passed=False,
-            issues=[PreflightIssue(
-                severity=PreflightSeverity.ERROR,
-                code="PATH_OUTSIDE_ROOT",
-                message=str(exc),
-            )],
+            issues=[
+                PreflightIssue(
+                    severity=PreflightSeverity.ERROR,
+                    code="PATH_OUTSIDE_ROOT",
+                    message=str(exc),
+                )
+            ],
         )
 
     # Sinks (exists / PdfReader) inside the startswith-dominated branch.
@@ -226,31 +232,37 @@ def preflight_interior(
         if not os.path.exists(candidate):
             return PreflightResult(
                 passed=False,
-                issues=[PreflightIssue(
-                    severity=PreflightSeverity.ERROR,
-                    code="FILE_NOT_FOUND",
-                    message=f"PDF not found: {candidate}",
-                )],
+                issues=[
+                    PreflightIssue(
+                        severity=PreflightSeverity.ERROR,
+                        code="FILE_NOT_FOUND",
+                        message=f"PDF not found: {candidate}",
+                    )
+                ],
             )
         try:
             reader = PdfReader(candidate)
         except Exception as e:
             return PreflightResult(
                 passed=False,
-                issues=[PreflightIssue(
-                    severity=PreflightSeverity.ERROR,
-                    code="INVALID_PDF",
-                    message=f"Cannot read PDF: {e}",
-                )],
+                issues=[
+                    PreflightIssue(
+                        severity=PreflightSeverity.ERROR,
+                        code="INVALID_PDF",
+                        message=f"Cannot read PDF: {e}",
+                    )
+                ],
             )
     else:
         return PreflightResult(
             passed=False,
-            issues=[PreflightIssue(
-                severity=PreflightSeverity.ERROR,
-                code="PATH_OUTSIDE_ROOT",
-                message="pdf_path rejected",
-            )],
+            issues=[
+                PreflightIssue(
+                    severity=PreflightSeverity.ERROR,
+                    code="PATH_OUTSIDE_ROOT",
+                    message="pdf_path rejected",
+                )
+            ],
         )
 
     result = PreflightResult(passed=False, page_count=len(reader.pages))
@@ -260,11 +272,13 @@ def preflight_interior(
         return PreflightResult(
             passed=False,
             page_count=result.page_count,
-            issues=[PreflightIssue(
-                severity=PreflightSeverity.ERROR,
-                code="UNKNOWN_PACKAGE",
-                message=f"Unknown package: {pod_package_id}",
-            )],
+            issues=[
+                PreflightIssue(
+                    severity=PreflightSeverity.ERROR,
+                    code="UNKNOWN_PACKAGE",
+                    message=f"Unknown package: {pod_package_id}",
+                )
+            ],
         )
 
     result = _check_page_count(result, fmt, expected_page_count, allow_extra_blank)
@@ -300,11 +314,13 @@ def preflight_cover(
     except ValueError as exc:
         return PreflightResult(
             passed=False,
-            issues=[PreflightIssue(
-                severity=PreflightSeverity.ERROR,
-                code="PATH_OUTSIDE_ROOT",
-                message=str(exc),
-            )],
+            issues=[
+                PreflightIssue(
+                    severity=PreflightSeverity.ERROR,
+                    code="PATH_OUTSIDE_ROOT",
+                    message=str(exc),
+                )
+            ],
         )
 
     # Sinks (exists / PdfReader / getsize) inside the startswith-dominated branch.
@@ -312,22 +328,26 @@ def preflight_cover(
         if not os.path.exists(candidate):
             return PreflightResult(
                 passed=False,
-                issues=[PreflightIssue(
-                    severity=PreflightSeverity.ERROR,
-                    code="FILE_NOT_FOUND",
-                    message=f"Cover PDF not found: {candidate}",
-                )],
+                issues=[
+                    PreflightIssue(
+                        severity=PreflightSeverity.ERROR,
+                        code="FILE_NOT_FOUND",
+                        message=f"Cover PDF not found: {candidate}",
+                    )
+                ],
             )
         try:
             reader = PdfReader(candidate)
         except Exception as e:
             return PreflightResult(
                 passed=False,
-                issues=[PreflightIssue(
-                    severity=PreflightSeverity.ERROR,
-                    code="INVALID_PDF",
-                    message=f"Cannot read cover PDF: {e}",
-                )],
+                issues=[
+                    PreflightIssue(
+                        severity=PreflightSeverity.ERROR,
+                        code="INVALID_PDF",
+                        message=f"Cannot read cover PDF: {e}",
+                    )
+                ],
             )
 
         cover_pages = len(reader.pages)
@@ -337,12 +357,14 @@ def preflight_cover(
             return PreflightResult(
                 passed=False,
                 page_count=cover_pages,
-                issues=[PreflightIssue(
-                    severity=PreflightSeverity.ERROR,
-                    code="COVER_PAGE_COUNT",
-                    message=f"Cover must be exactly 1 page, got {cover_pages}",
-                    details={"page_count": cover_pages},
-                )],
+                issues=[
+                    PreflightIssue(
+                        severity=PreflightSeverity.ERROR,
+                        code="COVER_PAGE_COUNT",
+                        message=f"Cover must be exactly 1 page, got {cover_pages}",
+                        details={"page_count": cover_pages},
+                    )
+                ],
             )
 
         fmt = PICTURE_BOOK_FORMATS.get(pod_package_id)
@@ -350,11 +372,13 @@ def preflight_cover(
             return PreflightResult(
                 passed=False,
                 page_count=cover_pages,
-                issues=[PreflightIssue(
-                    severity=PreflightSeverity.ERROR,
-                    code="UNKNOWN_PACKAGE",
-                    message=f"Unknown package: {pod_package_id}",
-                )],
+                issues=[
+                    PreflightIssue(
+                        severity=PreflightSeverity.ERROR,
+                        code="UNKNOWN_PACKAGE",
+                        message=f"Unknown package: {pod_package_id}",
+                    )
+                ],
             )
 
         trim_w_in, trim_h_in = fmt.trim_size_in
@@ -417,9 +441,11 @@ def preflight_cover(
 
     return PreflightResult(
         passed=False,
-        issues=[PreflightIssue(
-            severity=PreflightSeverity.ERROR,
-            code="PATH_OUTSIDE_ROOT",
-            message="pdf_path rejected",
-        )],
+        issues=[
+            PreflightIssue(
+                severity=PreflightSeverity.ERROR,
+                code="PATH_OUTSIDE_ROOT",
+                message="pdf_path rejected",
+            )
+        ],
     )

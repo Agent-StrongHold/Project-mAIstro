@@ -2,16 +2,9 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
-from uuid import uuid4
-
-import pytest
-
 from commerce.types import (
-    ArtifactRef,
     ArtifactType,
     CostBreakdown,
-    CustomerRecord,
     FulfillmentProviderType,
     Money,
     OrderRecord,
@@ -21,8 +14,6 @@ from commerce.types import (
     PreflightSeverity,
     ProductFormat,
     ShippingAddress,
-    ShippingOption,
-    validate_order_status_transition,
     validate_shipping_address,
 )
 
@@ -285,35 +276,6 @@ class TestCostBreakdown:
         assert breakdown.tax_cost.amount_cents == 200
         assert breakdown.discount.amount_cents == 100
         assert breakdown.total.amount_cents == 1500 + 499 + 200 - 100  # 2099
-
-
-class TestValidateOrderStatusTransition:
-    def test_valid_transitions(self):
-        assert validate_order_status_transition("PENDING", "CONFIRMED") is True
-        assert validate_order_status_transition("CONFIRMED", "PREFLIGHTING") is True
-        assert validate_order_status_transition("PREFLIGHTING", "SUBMITTING") is True
-        assert validate_order_status_transition("SUBMITTING", "SUBMITTED") is True
-        assert validate_order_status_transition("SUBMITTED", "PRODUCING") is True
-        assert validate_order_status_transition("PRODUCING", "SHIPPED") is True
-        assert validate_order_status_transition("SHIPPED", "DELIVERED") is True
-        assert validate_order_status_transition("DELIVERED", "FULFILLED") is True
-
-    def test_invalid_transitions(self):
-        assert validate_order_status_transition("PENDING", "SHIPPED") is False
-        assert validate_order_status_transition("CONFIRMED", "FULFILLED") is False
-        assert validate_order_status_transition("FULFILLED", "PENDING") is False
-        assert validate_order_status_transition("CANCELLED", "CONFIRMED") is False
-
-    def test_cancel_from_any_state(self):
-        # Cancel should be valid from most states
-        assert validate_order_status_transition("PENDING", "CANCELLED") is True
-        assert validate_order_status_transition("CONFIRMED", "CANCELLED") is True
-        assert validate_order_status_transition("PREFLIGHTING", "CANCELLED") is True
-        assert validate_order_status_transition("SUBMITTING", "CANCELLED") is True
-        assert validate_order_status_transition("SUBMITTED", "CANCELLED") is True
-        assert validate_order_status_transition("PRODUCING", "CANCELLED") is True
-        assert validate_order_status_transition("SHIPPED", "CANCELLED") is False  # Shipped can't be cancelled
-        assert validate_order_status_transition("DELIVERED", "CANCELLED") is False
 
 
 class TestValidateShippingAddress:

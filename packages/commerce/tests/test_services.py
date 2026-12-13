@@ -2,34 +2,21 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
-
-from commerce.protocols import (
-    ArtifactStore,
-    CommerceService,
-    CustomerStore,
-    FulfillmentProvider,
-    FulfillmentProviderRegistry,
-    OrderStore,
-    PreflightService,
-    ProductFormatStore,
-)
 from commerce.services.commerce import CommerceServiceImpl
 from commerce.services.preflight import PreflightServiceImpl
 from commerce.services.provider_registry import FulfillmentProviderRegistryImpl
 from commerce.types import (
+    CostBreakdown,
     CustomerRecord,
+    Money,
     OrderRecord,
     OrderStatus,
     PreflightResult,
-    PreflightSeverity,
     ProductFormat,
     ShippingAddress,
-    CostBreakdown,
-    Money,
 )
 
 
@@ -187,7 +174,9 @@ class MockFulfillmentProvider:
     def is_sandbox(self):
         return True
 
-    async def estimate_cost(self, product_format_id, page_count, quantity=1, shipping_address=None, shipping_option=None):
+    async def estimate_cost(
+        self, product_format_id, page_count, quantity=1, shipping_address=None, shipping_option=None
+    ):
         return CostBreakdown.calculate(
             print_cost=Money.from_dollars(10.00),
             shipping_cost=Money.from_dollars(5.00),
@@ -195,9 +184,12 @@ class MockFulfillmentProvider:
 
     async def get_shipping_options(self, product_format_id, shipping_address):
         from commerce.types import ShippingOption
+
         return [ShippingOption(id="STANDARD", name="Standard", description="Standard shipping")]
 
-    async def submit_order(self, order, interior_pdf_url, cover_pdf_url, shipping_address, shipping_option, quantity=1):
+    async def submit_order(
+        self, order, interior_pdf_url, cover_pdf_url, shipping_address, shipping_option, quantity=1
+    ):
         self.submitted_orders.append(order.id)
         return {"id": f"job-{order.id}", "external_id": f"ext-{order.id}", "status": "SUBMITTED"}
 
@@ -322,7 +314,6 @@ class TestCommerceServiceImpl:
             order_store=order_store,
             customer_store=customer_store,
             product_format_store=product_format_store,
-            
             preflight_service=preflight_service,
             fulfillment_registry=fulfillment_registry,
         )
@@ -330,7 +321,7 @@ class TestCommerceServiceImpl:
 
     @pytest.mark.asyncio
     async def test_create_order(self, setup_service):
-        service, order_store, customer_store, _ = setup_service
+        service, _order_store, customer_store, _ = setup_service
         workspace_id = uuid4()
         customer_id = uuid4()
 
@@ -384,7 +375,7 @@ class TestCommerceServiceImpl:
 
     @pytest.mark.asyncio
     async def test_confirm_order(self, setup_service):
-        service, order_store, customer_store, _ = setup_service
+        service, _order_store, customer_store, _ = setup_service
         workspace_id = uuid4()
         customer_id = uuid4()
 
@@ -508,7 +499,7 @@ class TestCommerceServiceImpl:
 
     @pytest.mark.asyncio
     async def test_cancel_order(self, setup_service):
-        service, order_store, customer_store, provider = setup_service
+        service, _order_store, customer_store, _provider = setup_service
         workspace_id = uuid4()
         customer_id = uuid4()
 

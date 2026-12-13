@@ -28,16 +28,19 @@ logger = logging.getLogger("commerce.providers.lulu")
 
 class LuluError(Exception):
     """Base Lulu error."""
+
     pass
 
 
 class LuluAuthError(LuluError):
     """Authentication failed."""
+
     pass
 
 
 class LuluApiError(LuluError):
     """API request failed."""
+
     def __init__(self, message: str, status_code: int, response_body: dict[str, Any] | None = None):
         super().__init__(message)
         self.status_code = status_code
@@ -90,9 +93,7 @@ class LuluClient:
         data = resp.json()
         self._token = data["access_token"]
         self._token_expires = time.time() + data.get("expires_in", 300) - 30
-        logger.info(
-            "Authenticated with Lulu %s", "sandbox" if self.sandbox else "production"
-        )
+        logger.info("Authenticated with Lulu %s", "sandbox" if self.sandbox else "production")
         return self._token
 
     async def _get_token(self) -> str:
@@ -145,6 +146,7 @@ class LuluClient:
         external_id: str | None = None,
     ) -> dict[str, Any]:
         import time as _time
+
         if external_id is None:
             external_id = f"commerce-{int(_time.time())}"
         line_item = {
