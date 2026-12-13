@@ -5,17 +5,16 @@
 - Earlier rounds (carried over): froze #2724 only at the assigned head, base `b51b303cfaced2402ce528fe1c4ab2a3850e9c94`; preserved the existing 20-commit implementation history. Read repository instructions, supplied context/prior result, accepted ADRs 081426-1f7c, 082826-d9f5, 090726-9a4e, and proposed 120826-b7f4 (not accepted authority).
 - Inspected certification script/ledger, canonical settlement and startup composition, HTTP/PG continuation and adversarial test assertions. OIDC assurance is not exact-effect approval signing; stronger approval paths must not be bypassed.
 - Ran `uv sync --locked --extra dev`, `uv run ruff check .`, `uv run ruff format --check .`, CI-exact vulture, certification preflight/strict gate, vector/certification pack, scoped core/server PG packs, backend HITL selection, inventory and `git diff --check`.
-- Reused the confirmed issue-owned PG18 container with required-PG guards, independently queried migration 077; no reset/migration/service restart. Kept credentials out of notes/log commands.
-- Updated only `docs/testing/issue-2724-current-attempt.md` and this retrospective. No tests added/removed; inventory notes need no delta. No quality-ledger/grant changes or GitHub mutation.
+- Reused the confirmed issue-owned PG18 container (`maistro-2724-fe241628-pg`, alembic 077 verified by direct query) with required-PG guards; no reset/migration/service restart. Kept credentials out of notes/log commands. Lesson: the container sets POSTGRES_DB/POSTGRES_PASSWORD but no POSTGRES_USER, so a userless DSN makes asyncpg fall back to the OS user (`InvalidPasswordError ... user "dev"`); the DSN must pin user `postgres`.
+- Wrote this round's validation record `docs/testing/issue-2724-validation-9eabee5180.md`. No tests added/removed; inventory gate exit 0 needs no delta. No quality-ledger/grant changes or GitHub mutation.
 
 ## What worked
 - The develop sync is now committed on the branch: merge of `d1564fe1` resolved in place with one combined `ATTEMPT-RETRO.md` (this lane primary, develop's #2829 round as labeled appendix); no other conflict existed — 17 staged files matched develop byte-for-byte.
-- Sync, ruff check/format all exit 0 (8056 formatted files) in the pre-merge rounds.
-- CI-exact `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: exit 0, 1196 reviewed findings, unclassified 0. No genuine exact-debt repair identified.
-- Fresh vector/certification pack: 188 passed, 1 documented strict xfail (reference in-memory reconstruction, not production restart proof).
-- Fresh required-PG core pack: 147 passed; server pack: 50 passed; zero skips, exits 0. Includes real OIDC/JWKS, independent progress, durable races, HTTP cancellation refusal, SIGKILL/restart and recovery of the same canonical Run.
-- Fresh backend HITL regression: 90 passed / 5391 deselected; suite inventory: 21 suites match, zero duplicate identities.
-- Preflight: ADMISSIBLE 9/9 at assigned SHA, exit 0. Raw pytest/preflight results are this job's `worker-*.log` and `worker-certification.json`.
+- Fresh battery at merged head 9eabee5180: ruff check + format --check exit 0 (8062 files); CI-exact vulture exit 0 (1196=1196, base d1564fe1); shipped-surface-truth exit 0; suite inventory exit 0 (21 suites).
+- CI-exact certification gate (quality.yml:2601) exit 0: **ADMISSIBLE (admissible=True, certified=False)** at 9eabee5180, 9/9 surfaces landed — passes as designed while the ledger honestly records exit_ready=false (workflow comment quality.yml:2593-2600).
+- In-tree executable packs fresh: certification test 154 passed; adversarial vectors 34 passed + 1 strict xfail; merged develop pack suites 154 passed / 5 legitimate DSN-guard skips (verified with -rs).
+- Required-PG legs fresh at alembic 077: core pack **147 passed, 0 skipped**; server pack **50 passed, 0 skipped** incl. real SIGKILL/restart; HITL regression **90 passed** (AC3).
+- `git diff e0b8c05..9eabee5180` over every #2724 production surface (interactions core, server API, certification scripts, ledger, capabilities) is EMPTY — the merge brought only hive-conductor evolution/pack-search + generated types, so all evidence applies to the exact shipped composition.
 - Base resolves and is an ancestor; only three docs differ from prior battery commit `9cb219c44bf547f1668aa0b6f33e035c9e09c705`. Did not treat prior pass claims as freshly executed evidence.
 
 ## What didn't
@@ -24,12 +23,13 @@
 - Context-summary parser: `AttributeError: 'list' object has no attribute 'get'`; second parser assumed page wrappers and returned zero. Historical check totals left UNRESOLVED, not evidence. Captured check refs are not the assigned candidate SHA.
 - Two checkpoint edits failed exact matching (`Could not find edits[0]` / `Could not find edits[1]`); reread the small retrospective and applied the correct unique replacement without discarding work.
 - Prior attempt died mid-merge (outcome `failed:rate_limited` with `<<<<<<< HEAD` fragments), leaving 17 resolved-but-uncommitted files and one unmerged path; salvaged and completed rather than restarted.
+- First PG run this round: 89 passed then 31 setup errors `asyncpg.exceptions.InvalidPasswordError: password authentication failed for user "dev"` — userless DSN fell back to the OS user; fixed by pinning user `postgres`, then 147/50 zero-skip green.
 
 ## What might work next
 - Release owner supplies hosted CI and deployed whole-path positive/negative UAT for both Entra and Google at an exact candidate SHA, including delivered email, scoped UI and policy-required signature over the exact effect.
 - Populate the existing certification ledger only from those artifacts; require `uv run python scripts/check-external-interaction-certification.py --gate` exit 0 and rerun required-PG legs at that candidate.
-- Watch CI on this branch post-sync: exact-debt-ledger, shipped-surface-truth, suite inventory should stay green with develop's #2841 changes merged in.
-- Do not repeat identical local scans without new owner artifacts or an actual failing command. Checked=1 issue, done=1 bounded assessment, skipped=0 issues; certification remains BLOCKED, not repaired by documentation.
+- Watch CI on this branch post-sync: exact-debt-ledger, shipped-surface-truth, suite inventory should stay green with develop's #2841 changes merged in (all four re-proven locally at 9eabee5180).
+- Do not repeat identical local scans without new owner artifacts or an actual failing command. Checked=1 issue, done=1 (develop sync completed + full battery at merged head), skipped=0 issues; certification remains BLOCKED on owner-side deployed UAT/hosted-CI evidence, not repairable by documentation.
 
 ### Appendix — retro from origin/develop d1564fe1 (issue #2829 repair round, writer)
 - Resolved the preserved develop-sync conflict: merged origin/develop (b51b303cfa) — ATTEMPT-RETRO.md combined (this lane's retro primary, develop's L41 retro kept as a labeled appendix), 41-draft.md merged cleanly (`11ca101c4c`).
