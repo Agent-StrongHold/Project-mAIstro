@@ -1,26 +1,23 @@
-# Attempt retrospective — #2829 repair round (writer)
+# ATTEMPT-RETRO — #2830 CI-gate repair (job 8218abcb)
 
 ## What I tried
-- Resolved the preserved develop-sync conflict: merged origin/develop (b51b303cfa) — ATTEMPT-RETRO.md combined (this lane's retro primary, develop's L41 retro kept as a labeled appendix), 41-draft.md merged cleanly (`11ca101c4c`).
-- Fixed a real missed gate the prior rounds never reached: the two new POST `/pack-promotions/{request_id}/approve|reject` routes were in the committed `openapi.json` but NOT in `packages/hive-conductor/frontend/src/api/types.gen.ts` (0 references). CI's `test` job step "Generated API types match the backend's OpenAPI document (#1048)" would fail — it was masked at 9f638d5920df because the job died earlier on shipped-surface-truth (steps run in order). Regenerated with CI's exact commands and committed (`e30b67445b`, +106 lines, exactly the two operations).
-- Proved `exact-debt-ledger` (the assigned gate) with CI's exact three steps: `check-ratchet-provenance.py` (RATCHET_BASE_REV=origin/develop) exit 0; `check-shipped-surface-truth.py` exit 0; `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` exit 0 — 1196/1196 reviewed, unclassified 0, no ledger amendment needed.
-- Ran the acceptance suites: new pack suites 101 passed; unchanged charter/recovery/replay 114 passed/18 PG-gated skips; PG legs on a disposable pgvector:pg18 container (alembic head applied): restart/replay 38 passed, store/pack suites 82 passed; pause-wakers 34 passed; shipped-surface tests 45 passed; hive backend full 5426 passed; root tests/ (CI `test` payload env) 7123 passed; maistro-core full 19422 passed; durable_runs subtree 963 passed.
-- SAST: bandit with security.yml's exact argv on the three CI-scanned trees — Medium+ count 0. ruff check + format --check clean. Suite inventories (hive backend, maistro-core) still match. Hive frontend `npm run lint` + `npm run build` pass with the regenerated types.
+- Reproduced the CI `test` failure exactly: fresh venv (`/tmp/hc-ci-venv`) + only `packages/hive-conductor/backend/requirements.txt` (fastmcp absent, as CI's system-python step) → same 16 `FAILED` hive-conductor `test_rsi_*` tests as CI run 49063517886.
+- Traced the import chain: `routes/rsi.py:396` → `maistro_rsi/__init__.py:84` (new this branch) → `pack_proposal.py:76` (new) → `selfbranch.py:23` (pre-existing, byte-identical on develop) → `maistro.tools.git.server` → `fastmcp`.
+- Fix 1: made the selfbranch import lazy inside `produce_pack_proposal` (pack_proposal.py), with a comment documenting the requirements.txt env contract; mirrors the existing precedent in `__main__.py`.
+- Reproduced the CI `lint-and-type-check` failure: CI's exact mypy command → 2 errors at `pack_proposal.py:347` (`InvocationUsage | None` narrowing lost across comprehensions).
+- Fix 2: restructured `_compute_cost_per_decision` to pair `(inv, cost)` inside one comprehension (identical semantics), so mypy sees the narrowed `float`.
+- Validated: full hive backend suite in the CI-like env (5426 passed, 123 skipped, ~9.5 min), CI-exact mypy (0 issues in 1214 files), ruff check/format, vulture CI-exact args (exit 0, 1196/1196 ledger match), model-egress gate (exit 0), suite inventory (`ok: 1938`), maistro-rsi suites (141 passed).
 
 ## What worked
-- The 4 "hard kill after finalize boundary" PG failures were NOT a branch regression: against the shared stack DB (live `maistro-hive-conductor` container attached) the due run is stolen by that container (`resumed == 0`); on a disposable isolated PG all 38 pass. Diagnosis: unchanged test file, zero publish-set src diff vs merge base.
-- The merge base with origin/develop is now b51b303cfa, so no publish-set Python changed → the diff-coverage publish-set floor has nothing to judge from this branch.
-- Isolating PG legs on a throwaway container (`docker run pgvector/pgvector:pg18` + `alembic upgrade head`) reproduces CI's postgres-job environment cleanly.
+- The CI-like venv repro: exact failure parity (same 16 tests), then exact fix proof — no guessing from log excerpts.
+- Attributing the new import edge precisely: `selfbranch.py` and `routes/rsi.py` are unchanged vs develop; only `__init__.py:84`/`pack_proposal.py:76` are new, so the regression is squarely this branch's and the fix stays in-branch.
+- Develop sync was already resolved (branch 0 behind origin/develop d1564fe1e2; merge 003a461e4c) — no conflict work needed this round.
 
 ## What didn't
-- Running PG-gated suites against the long-lived shared stack DB is unsound while the conductor container is up: `test_hard_kill_after_each_finalize_boundary_recovers_exactly_once[postgres-*]` failed with `assert 0 == 1` on `resumed` — cross-process interference, not code.
-- `npm run gen:api` without `npm ci` silently no-ops (`openapi-typescript: not found`), making a naive `git diff --exit-code` echo claim "TYPES MATCH" falsely.
+- Running mypy on a single package (`mypy packages/maistro-rsi/src` alone) reports 153 pre-existing `import-untyped` noise errors — cross-package imports resolve differently without the sibling src dirs on the command line; only CI's exact full command is meaningful.
+- The owner walkthrough of `recover-proposals` + promotion gate with a real operator-recorded activation contract file remains outstanding (3/3 retros concur); it needs the owner and cannot be manufactured locally. Issue's "Evidence required" line stays partially unmet on that axis only.
 
 ## What might work next
-- Watch CI on `e30b67445b`: exact-debt-ledger, test (now past the OpenAPI step), coverage producers, SAST — all should be green; integration-scope (`docker-build`, `hive-conductor-e2e`, `wheel-imports`) remains locally unproven as before (no Docker-image build attempted).
-- Residual (non-blocking, unchanged from prior retros): pack proposal sources stay deterministic proxies (retired eval failures + telemetry refs) until the pack contract issue lands real eval gates; `EVOLVE_SEARCH_MODE` default stays `tournament` until ADR-088 closeout records the flip (retirement date 2027-03-31).
-- Always run PG legs against a disposable container, never the shared stack DB while `maistro-hive-conductor` is running.
-
-## Historical appendix — retro from origin/develop b51b303cfa (lane L41, coordination-draft deliverable, job 730024d4a36440c08ab7baac83764d83)
-- Traced 41-draft lineage: stages 1-2 landed (#2583 b420ef922d, #2606 721da486d5); findings A/B/C re-verified repaired in source at head 5eb655390f; owner decisions Q1-Q4 recorded on #1845 (closed 2026-11-30); docs-only §8 amendment (+90 lines) validated with check-doc-links.py (0 broken).
-- Remaining: owner answers Q5-Q7, physical two-process PG fault-injection proof, parent #41 reclose after §8.4 items 1-2 are evidenced.
+- Enqueue PR #2842 for merge-queue re-evaluation; both named CI gates are fixed with local proof (test, lint-and-type-check); all other check-runs were already success at d5dd4cf8e4.
+- Owner walkthrough with a real operator-recorded activation contract file (the durable AC-evidence gap).
+- Consider a follow-up: add `fastmcp` absent-import regression proof to hive CI docs or a guard test that `import maistro_rsi` never pulls `maistro.tools.*` at import time.
