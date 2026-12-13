@@ -2801,6 +2801,45 @@ jobs:
       - name: backlog consistency (legends match usage; citations resolve)
         run: uv run python scripts/check-backlog-consistency.py
 
+  quality-package-boundaries:
+    name: Quality / Package boundaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Candidate grants must never authorize their own changes.
+      RATCHET_BASE_REV: >-
+        ${{ github.event_name == 'pull_request'
+            && format('origin/{0}', github.base_ref)
+            || github.event_name == 'merge_group'
+            && github.event.merge_group.base_sha
+            || github.ref == 'refs/heads/develop'
+            && github.event.before
+            || github.ref == 'refs/heads/integration'
+            && github.event.before
+            || github.ref == 'refs/heads/main'
+            && github.event.before
+            || 'origin/develop' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # full history for Boy-Scout-Rule diff vs baseline
+      - name: Install uv
+        uses: ./.github/actions/setup-uv
+      - name: Setup Python 3.12
+        run: uv python install 3.12
+      - name: uv sync (full dev deps)
+        run: uv sync --locked --all-extras
+      - name: install maistro-evolve
+        run: uv pip install -e packages/maistro-evolve
+      # #2832: install, lanes, evolve and RSI cannot import each other's
+      # internals. The rule is ratcheted, not aspirational: RSI's pre-existing
+      # internal edges into evolve/install are banked verbatim in the script
+      # (a multiset that may only shrink — stale rows fail too), and any new
+      # edge fails here before it can become load-bearing. A deliberate
+      # violation is proven flagged by tests/test_check_package_boundaries.py.
+      - name: package boundaries (install / lanes / evolve / RSI internal imports)
+        run: uv run python scripts/check-package-boundaries.py
+
   quality-acceptance:
     name: Quality / Acceptance state
     runs-on: ubuntu-latest
@@ -3111,6 +3150,16 @@ jobs:
           PYTHONPATH: packages/maistro-core/src
         run: |
           uv run pytest formal/ --timeout=120 -q
+      # ----- Pillar 2b: Factory surface fuzzers (#2832) -----
+      # Property-based fuzzers with shrinking for the three Factory surfaces
+      # named by #2832 (pack schema, tool-call decoders, stream normalizer).
+      # Budget: max_examples=50 per property keeps the whole module inside
+      # seconds of this job's 20-minute cap, and --timeout=120 keeps any
+      # single example from wedging the gate. Discovered examples replay
+      # from Hypothesis's database, so a found failure stays found.
+      - name: Factory surface fuzzers (pack schema / tool-call decoders / stream normalizer)
+        run: |
+          uv run pytest packages/maistro-core/tests/factory_quality --timeout=120 -q
 
   quality-lifecycles:
     name: Quality / Execution lifecycles
@@ -3378,6 +3427,7 @@ jobs:
       - quality-image-pins
       - quality-workflow-inventory
       - quality-backlog
+      - quality-package-boundaries
       - quality-acceptance
       - quality-mypy
       - quality-pyright
@@ -3427,6 +3477,7 @@ jobs:
           quality-image-pins
           quality-workflow-inventory
           quality-backlog
+          quality-package-boundaries
           quality-acceptance
           quality-mypy
           quality-pyright
