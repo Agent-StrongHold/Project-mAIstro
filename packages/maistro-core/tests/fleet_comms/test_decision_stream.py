@@ -21,10 +21,14 @@ Issue #2828 criteria mapped:
 
 from __future__ import annotations
 
+import pathlib
+import sqlite3
+
 import pytest
 
 import maistro.fleet_comms as fleet_comms
 from maistro.fleet_comms import cli
+from maistro.fleet_comms.decision_store import SqliteDecisionStreamStore
 from maistro.fleet_comms.decision_stream import (
     APPROVAL_INVALIDATED,
     DECISION_RECORDED,
@@ -403,3 +407,189 @@ def test_rejected_ask_reflects_the_reason_on_the_shared_inbox() -> None:
     correction = layer.corrective_result("tool-permission", "shell.exec", "rev-3")
     assert correction is not None
     assert rejection in correction
+
+
+def test_two_roots_over_one_durable_store_get_one_decision(tmp_path: pathlib.Path) -> None:
+    """AC-1 across composition boundaries: two independently composed roots
+    deciding through one durable store share exactly one outcome. With the
+    default memory store each root kept a private dict and both decisions
+    were recorded — the contradiction the acceptance probes caught."""
+    store = SqliteDecisionStreamStore(tmp_path / "stream.sqlite3")
+    root_a = FleetComms(decision_stream=DecisionStreamRegistry(store=store))
+    root_b = FleetComms(decision_stream=DecisionStreamRegistry(store=store))
+    first = root_a.decide(
+        lane="chat",
+        kind="tool-permission",
+        subject="shell.exec",
+        revision="rev-3",
+        outcome="approved",
+        reason="read-only",
+        at=f"{DAY}T09:00:00",
+    )
+    second = root_b.decide(
+        lane="worksurface",
+        kind="tool-permission",
+        subject="shell.exec",
+        revision="rev-3",
+        outcome="rejected",
+        reason="second opinion",
+        at=f"{DAY}T09:10:00",
+    )
+    assert first.already_decided is False
+    assert second.already_decided is True
+    # One record: the second root echoes the first decision, decision id and
+    # outcome included — it does not mint a contradicting record.
+    assert second.record.decision_id == first.record.decision_id
+    assert second.record.outcome == "approved"
+    assert second.record.stream_id.lane == "chat"
+
+
+def test_durable_audit_replays_after_a_restart(tmp_path: pathlib.Path) -> None:
+    """AC-4 across a restart: the audit trail and the decision records live
+    in the store, so a freshly composed root over the same file replays the
+    trail and answers consults exactly as the root that decided."""
+    path = tmp_path / "stream.sqlite3"
+    first = DecisionStreamRegistry(store=SqliteDecisionStreamStore(path))
+    first.record_decision(
+        lane="chat",
+        kind="tool-permission",
+        subject="browser.fetch",
+        revision="rev-7",
+        outcome="approved",
+        reason="read-only",
+        at=f"{DAY}T09:00:00",
+    )
+    first.record_decision(
+        lane="worksurface",
+        kind="tool-permission",
+        subject="shell.exec",
+        revision="rev-3",
+        outcome="rejected",
+        reason="unreviewed command",
+        at=f"{DAY}T09:10:00",
+    )
+
+    # A restart: a brand-new registry over the same file, no shared memory.
+    restarted = DecisionStreamRegistry(store=SqliteDecisionStreamStore(path))
+    events = restarted.audit_events()
+    assert len(events) == 2
+    assert [event.event_type for event in events] == [DECISION_RECORDED, DECISION_RECORDED]
+    browser = restarted.get_decision("tool-permission", "browser.fetch", "rev-7")
+    assert browser is not None
+    assert browser.decision_id == events[0].decision_id
+    assert restarted.approval_applies("tool-permission", "browser.fetch", "rev-7") is True
+    shell = restarted.get_decision("tool-permission", "shell.exec", "rev-3")
+    assert shell is not None
+    assert shell.outcome == "rejected"
+    layer = FleetComms(decision_stream=restarted)
+    correction = layer.corrective_result("tool-permission", "shell.exec", "rev-3")
+    assert correction is not None
+    assert "unreviewed command" in correction
+
+
+def test_revision_invalidation_is_shared_across_roots(tmp_path: pathlib.Path) -> None:
+    """AC-3 across roots: a decision at a new revision recorded by one root
+    ends the earlier approval recorded by another root over the same store —
+    the first root reads the stamped record back, and the invalidation is on
+    the shared audit trail."""
+    path = tmp_path / "stream.sqlite3"
+    root_a = DecisionStreamRegistry(store=SqliteDecisionStreamStore(path))
+    root_a.record_decision(
+        lane="chat",
+        kind="infra-effect",
+        subject="deploy/db-migration",
+        revision="rev-41",
+        outcome="approved",
+        reason="staging verified",
+        at=f"{DAY}T09:00:00",
+    )
+
+    root_b = DecisionStreamRegistry(store=SqliteDecisionStreamStore(path))
+    root_b.record_decision(
+        lane="worksurface",
+        kind="infra-effect",
+        subject="deploy/db-migration",
+        revision="rev-42",
+        outcome="approved",
+        reason="re-reviewed after schema change",
+        at=f"{DAY}T09:30:00",
+    )
+
+    # Root A still holds its pre-invalidation registry: the stamped record is
+    # read back from the store, not from a shared in-memory object.
+    stale = root_a.get_decision("infra-effect", "deploy/db-migration", "rev-41")
+    assert stale is not None
+    assert stale.invalidated_by_revision == "rev-42"
+    assert root_a.approval_applies("infra-effect", "deploy/db-migration", "rev-41") is False
+    invalidations = [
+        event for event in root_a.audit_events() if event.event_type == APPROVAL_INVALIDATED
+    ]
+    assert len(invalidations) == 1
+    assert invalidations[0].at == f"{DAY}T09:30:00"
+    assert "rev-42" in invalidations[0].detail
+    layer = FleetComms(decision_stream=root_a)
+    correction = layer.corrective_result("infra-effect", "deploy/db-migration", "rev-41")
+    assert correction is not None
+    assert "no longer applies" in correction
+
+
+def test_a_failed_decide_transaction_rolls_back_cleanly(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Degenerate path: an error mid-decide leaves no partial record and no
+    partial audit event — the transaction rolls back, the ask stays
+    undecided, and the next decide over the same file works."""
+    store = SqliteDecisionStreamStore(tmp_path / "stream.sqlite3")
+
+    def _fail_after_record_insert(**kwargs: object) -> object:
+        raise sqlite3.OperationalError("injected mid-transaction failure")
+
+    # The record INSERT happens before the first audit append, so failing
+    # there proves the rollback undoes a partial transaction, not an empty one.
+    monkeypatch.setattr(store, "_append_audit", _fail_after_record_insert)
+    registry = DecisionStreamRegistry(store=store)
+    with pytest.raises(sqlite3.OperationalError):
+        registry.record_decision(
+            lane="chat",
+            kind="infra-effect",
+            subject="deploy/db-migration",
+            revision="rev-41",
+            outcome="approved",
+            reason="staging verified",
+            at=f"{DAY}T09:00:00",
+        )
+    assert store.get("infra-effect", "deploy/db-migration", "rev-41") is None
+    assert store.audit_events() == ()
+
+    restarted = DecisionStreamRegistry(store=SqliteDecisionStreamStore(tmp_path / "stream.sqlite3"))
+    result = restarted.record_decision(
+        lane="chat",
+        kind="infra-effect",
+        subject="deploy/db-migration",
+        revision="rev-41",
+        outcome="approved",
+        reason="staging verified",
+        at=f"{DAY}T09:05:00",
+    )
+    assert result.already_decided is False
+
+
+def test_registry_without_a_store_keeps_the_process_local_memory_stream() -> None:
+    """The default store is the process-local memory stream — the pinned
+    semantics of every pre-existing registry test. Two registries without a
+    durable store are still two independent streams; sharing across processes
+    is what the durable store is for."""
+    local = DecisionStreamRegistry()
+    other = DecisionStreamRegistry()
+    local.record_decision(
+        lane="chat",
+        kind="tool-permission",
+        subject="shell.exec",
+        revision="rev-3",
+        outcome="approved",
+        reason="read-only",
+        at=f"{DAY}T09:00:00",
+    )
+    assert other.get_decision("tool-permission", "shell.exec", "rev-3") is None
+    assert other.audit_events() == ()
+    assert local.get_decision("tool-permission", "shell.exec", "rev-3") is not None

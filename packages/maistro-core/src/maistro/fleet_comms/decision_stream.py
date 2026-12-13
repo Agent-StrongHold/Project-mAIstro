@@ -29,9 +29,13 @@ reports decisions; it never grants one.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from maistro.fleet_comms.attention import AttentionEvent, AttentionLedger
+
+if TYPE_CHECKING:
+    from maistro.fleet_comms.decision_store import SqliteDecisionStreamStore
 
 #: The only outcomes a decision may carry. A stream whose decision is neither
 #: of these is not a decision.
@@ -96,6 +100,21 @@ class DecisionResult:
 
 
 @dataclass(frozen=True, slots=True)
+class DecideOutcome:
+    """What one store transaction decided.
+
+    ``already_decided`` means the first decision won and this call did not
+    write anything: the record of record is the existing one. The durable
+    stores (memory and SQLite) implement the same decide transaction, so a
+    caller cannot tell from the result whether the store kept the record in a
+    dict or committed it to a file shared with other processes.
+    """
+
+    record: DecisionRecord
+    already_decided: bool
+
+
+@dataclass(frozen=True, slots=True)
 class DecisionAuditEvent:
     """One audit event: a decision recorded, or an approval invalidated.
 
@@ -115,22 +134,70 @@ class DecisionAuditEvent:
     decision_id: str = ""  # The decision this event recorded, when it did
 
 
-class DecisionStreamRegistry:
-    """Registry that tracks one decision stream per (kind, subject, revision) key.
+class MemoryDecisionStreamStore:
+    """Process-local decision-stream storage.
 
-    Guarantees:
-    - One decision record per stream id; the first decision wins.
-    - Later decisions get ``already_decided`` with the original outcome.
-    - Rejection reasons are retrievable for the requesting lane's next turn.
-    - A revision change ends an earlier approval of the same subject.
-    - Every decision (and every invalidation) writes an audit event.
+    The default store: a dict and a list, exactly the semantics the registry
+    has always had. Surfaces in one process that compose their own
+    :class:`DecisionStreamRegistry` without a durable store keep deciding
+    against one in-memory stream. Cross-process sharing needs a durable store
+    (:class:`~maistro.fleet_comms.decision_store.SqliteDecisionStreamStore`);
+    this class exists so the registry has one decide/get/audit protocol for
+    both, and the two implementations cannot drift apart.
     """
 
-    def __init__(self, ledger: AttentionLedger | None = None) -> None:
+    def __init__(self) -> None:
         self._records: dict[tuple[str, str, str], DecisionRecord] = {}
         self._audit: list[DecisionAuditEvent] = []
         self._audit_counter: int = 0
-        self._ledger = ledger if ledger is not None else AttentionLedger()
+
+    def decide(
+        self,
+        *,
+        lane: str,
+        kind: str,
+        subject: str,
+        revision: str,
+        outcome: str,
+        reason: str,
+        decided_at: str,
+    ) -> DecideOutcome:
+        """One decide transaction: first decision wins, later ones echo it."""
+        key = (kind, subject, revision)
+        existing = self._records.get(key)
+        if existing is not None:
+            return DecideOutcome(record=existing, already_decided=True)
+        self._invalidate_stale_approvals(
+            kind=kind, subject=subject, revision=revision, at=decided_at
+        )
+        decision_id = uuid4().hex
+        self._append_audit(
+            event_type=DECISION_RECORDED,
+            kind=kind,
+            subject=subject,
+            revision=revision,
+            detail=f"Decision {outcome} for {kind}/{subject}@{revision} by {lane}",
+            at=decided_at,
+            decision_id=decision_id,
+        )
+        record = DecisionRecord(
+            stream_id=DecisionStreamId(lane=lane, kind=kind, subject=subject, revision=revision),
+            outcome=outcome,
+            reason=reason,
+            approved_revision=revision,
+            decided_at=decided_at,
+            decision_id=decision_id,
+        )
+        self._records[key] = record
+        return DecideOutcome(record=record, already_decided=False)
+
+    def get(self, kind: str, subject: str, revision: str) -> DecisionRecord | None:
+        """The decision record for one ask, or ``None`` when not yet decided."""
+        return self._records.get((kind, subject, revision))
+
+    def audit_events(self) -> tuple[DecisionAuditEvent, ...]:
+        """The stream's audit trail, in write order."""
+        return tuple(self._audit)
 
     def _append_audit(
         self,
@@ -189,6 +256,37 @@ class DecisionStreamRegistry:
                     at=at,
                 )
 
+
+class DecisionStreamRegistry:
+    """Registry that tracks one decision stream per (kind, subject, revision) key.
+
+    Guarantees:
+    - One decision record per stream id; the first decision wins.
+    - Later decisions get ``already_decided`` with the original outcome.
+    - Rejection reasons are retrievable for the requesting lane's next turn.
+    - A revision change ends an earlier approval of the same subject.
+    - Every decision (and every invalidation) writes an audit event.
+
+    The storage behind those guarantees is a decision-stream store. The
+    default keeps the stream in this process
+    (:class:`MemoryDecisionStreamStore`); a durable store —
+    :class:`~maistro.fleet_comms.decision_store.SqliteDecisionStreamStore` —
+    makes independently composed roots and real separate processes decide
+    against the same rows, which is what one decision stream across surfaces
+    means when the surfaces do not share a process.
+    """
+
+    def __init__(
+        self,
+        ledger: AttentionLedger | None = None,
+        *,
+        store: MemoryDecisionStreamStore | SqliteDecisionStreamStore | None = None,
+    ) -> None:
+        self._store: MemoryDecisionStreamStore | SqliteDecisionStreamStore = (
+            store if store is not None else MemoryDecisionStreamStore()
+        )
+        self._ledger = ledger if ledger is not None else AttentionLedger()
+
     def record_decision(
         self,
         *,
@@ -219,59 +317,42 @@ class DecisionStreamRegistry:
         """
         if outcome not in OUTCOMES:
             raise ValueError(f"outcome must be one of {sorted(OUTCOMES)}, got {outcome!r}")
-        stream_id = DecisionStreamId(lane=lane, kind=kind, subject=subject, revision=revision)
-        key = stream_id.key()
-
-        existing = self._records.get(key)
-        if existing is not None:
-            # Idempotent: the first decision wins. The later caller learns it
-            # was already decided, with the original outcome attached.
-            return DecisionResult(record=existing, already_decided=True)
-
-        # A new revision of a subject we have approved before means the
-        # artifact changed: the earlier approval no longer applies.
-        self._invalidate_stale_approvals(kind=kind, subject=subject, revision=revision, at=at)
-
-        decision_id = uuid4().hex
-        self._append_audit(
-            event_type=DECISION_RECORDED,
+        outcome_from_store = self._store.decide(
+            lane=lane,
             kind=kind,
             subject=subject,
             revision=revision,
-            detail=f"Decision {outcome} for {kind}/{subject}@{revision} by {lane}",
-            at=at,
-            decision_id=decision_id,
-        )
-        record = DecisionRecord(
-            stream_id=stream_id,
             outcome=outcome,
             reason=reason,
-            approved_revision=revision,
             decided_at=at,
-            decision_id=decision_id,
         )
-        self._records[key] = record
 
         # The decision lands on the same attention ledger the asks surface on
         # (#1049): one inbox, no second one. The detail names the revision so
         # the row says which artifact revision the latest decision decided —
         # the ledger collapses repeats by (lane, kind, subject), and the row
         # must never show an outcome older than the decision that arrived last.
-        revision_note = f" at {revision}" if revision else ""
-        self._ledger.record(
-            AttentionEvent(
-                lane=lane,
-                kind=kind,
-                subject=subject,
-                detail=f"decision {outcome}{revision_note}: {reason}",
-            ),
-            at=at,
+        # A repeat decision writes nothing: the first decision already put the
+        # outcome on the inbox that recorded it.
+        if not outcome_from_store.already_decided:
+            revision_note = f" at {revision}" if revision else ""
+            self._ledger.record(
+                AttentionEvent(
+                    lane=lane,
+                    kind=kind,
+                    subject=subject,
+                    detail=f"decision {outcome}{revision_note}: {reason}",
+                ),
+                at=at,
+            )
+        return DecisionResult(
+            record=outcome_from_store.record,
+            already_decided=outcome_from_store.already_decided,
         )
-        return DecisionResult(record=record, already_decided=False)
 
     def get_decision(self, kind: str, subject: str, revision: str) -> DecisionRecord | None:
         """The decision record for one ask, or ``None`` when not yet decided."""
-        return self._records.get((kind, subject, revision))
+        return self._store.get(kind, subject, revision)
 
     def get_rejection_reason(self, kind: str, subject: str, revision: str) -> str | None:
         """The rejection reason for one ask, or ``None`` if it was not rejected."""
@@ -297,7 +378,7 @@ class DecisionStreamRegistry:
 
     def audit_events(self) -> tuple[DecisionAuditEvent, ...]:
         """The stream's audit trail, in write order."""
-        return tuple(self._audit)
+        return self._store.audit_events()
 
 
 # Global registry instance: the one decision stream shared by every surface in

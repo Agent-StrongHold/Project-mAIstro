@@ -33,6 +33,52 @@
 | AC-5 keyboard/screen-reader worksurface | Existing a11y spec filenames identified, none connected to this stream; no walkthrough supplied. | UNVERIFIED. |
 | AC-6 extends #1049, no second inbox | Existing tests only compose FleetComms ledger; real #1049 route projects services.attention, with no fleet import anywhere in hive-conductor. | NOT PROVEN; fleet ledger is separate from Workspace Attention. |
 
+## Repair round at 9003bebee3 (develop-synced head, 2026-12-13)
+
+This round repaired the two production gaps above with evidence-backed code,
+not cosmetics. The merge of origin/develop (d1564fe1e2) was resolved first
+(only conflict: ATTEMPT-RETRO.md; quality ledgers numstat-verified intact).
+
+- AC-1/AC-4 repair: `SqliteDecisionStreamStore`
+  (`decision_store.py`, `BEGIN IMMEDIATE` + `UNIQUE(kind, subject, revision)`)
+  behind the same decide/get/audit protocol as the extracted
+  `MemoryDecisionStreamStore`; `DecisionStreamRegistry` takes an optional
+  `store`, CLI takes `--decision-store`. New tests pin: two roots over one
+  store file get one outcome (second echoes first's decision id); audit and
+  consults replay after restart; revision invalidation stamps across roots;
+  a mid-transaction failure rolls back clean. Two real
+  `python -m maistro.fleet_comms --decision-store` subprocesses share one ask:
+  the second's contradicting decision returns already-decided with the first
+  outcome (probe-verified failure mode without the store: both record).
+- AC-2 repair: `run_envelope` now appends the decision-stream op echoes under
+  `## Decision stream` (previously discarded; output was byte-identical with
+  and without `corrective_result`). Verified the distinguishing assertions
+  (`## Decision stream` section, composed "retry differently" text) fail
+  against the discard behavior; the mere reason string also appears via the
+  attention line, so tests assert the composed result, not the coincidence.
+- Vulture discipline: the `sqlite3.Row` shortcut minted a new debt identity
+  (`row_factory`); replaced with the codebase's canonical
+  `cursor.description` column-dict pattern (as metering.py/sqlite_learnings.py
+  document) — no ledger amendment made, gate passes 1196/1196.
+- Gates re-run at this head: ruff check/format PASS; fleet_comms 90 tests
+  PASS; core inventory 20862 with the new +8 note (2828-decision-stream-
+  durability.md) PASS; all 21 suites inventory PASS; diff coverage vs merge
+  base d1564fe1e2 PASS (90% lines / 80% arcs, per file); exact-debt-ledger's
+  three checks PASS (provenance, shipped-surface, vulture 1196/1196,
+  unclassified 0); mypy maestro-core PASS except the pre-existing
+  maistro_bootstrap import-not-found environment artifact.
+
+### Acceptance disposition after this round
+
+| Criterion | Executed evidence | Disposition |
+| --- | --- | --- |
+| AC-1 two surfaces, one outcome | Two real CLI processes + two composed roots over one durable store share one outcome (subprocess + registry tests). | PROVEN for surfaces that share the store; module-global registry stays process-local by design. |
+| AC-2 model sees rejection next turn | Envelope caller receives the composed corrective result verbatim (in-process driver test + third subprocess probe reads the reason across processes). | PROVEN at the batch-driver boundary; no Workspace/model-runner consumer exists yet. |
+| AC-3 revision change invalidates approval | Cross-root stamping test; approval_applies re-read False after another root decides the new revision. | PROVEN at the registry/store level; artifact-lifecycle hook remains an integration question. |
+| AC-4 every decision audits | Durable audit table; restart replay test. | PROVEN for the durable store; memory store unchanged (process-local by default). |
+| AC-5 keyboard/screen-reader worksurface | No worksurface composes this stream. | UNVERIFIED (needs frontend work + owner walkthrough). |
+| AC-6 extends #1049, no second inbox | Fleet-level one-inbox tests pass; hive routes still project services.attention. | NOT PROVEN as a Workspace integration. |
+
 ## Reproduction of key counterexamples
 
 Use `uv run python` with:
