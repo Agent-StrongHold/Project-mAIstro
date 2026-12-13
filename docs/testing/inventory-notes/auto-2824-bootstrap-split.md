@@ -46,6 +46,33 @@ inventory-delta:
 - `uv run python scripts/check-diff-coverage.py <xml> --base origin/develop` => pass (all measured touched files >= 90% lines / 80% branches).
 - `uv run ruff check .` and `uv run ruff format --check .` => clean.
 
+## Assigned CI-repair revalidation at `3b448c31fb27`
+
+No new tests or inventory-count changes in this repair round. Reproduced the
+three `exact-debt-ledger` steps with the frozen develop base
+`RATCHET_BASE_REV=b51b303cfaced2402ce528fe1c4ab2a3850e9c94`:
+provenance, shipped-surface truth, and Vulture (CI source paths, confidence 60,
+third-party exclusion) all pass; Vulture has 1196 reviewed findings and zero
+unclassified findings. No ledger amendment is justified.
+
+Additional independently executed evidence:
+- `uv run pytest packages/maistro-bootstrap/tests -x -q`: 278 passed, 5 skipped.
+- `uv run pytest tests/test_check_bootstrap_boundary.py tests/test_check_reachability.py tests/test_reachability_baseline_identity.py -x -q`: 58 passed.
+- `uv run pytest packages/hive-conductor/backend/tests/test_api.py -k 'install_' -x -q`:
+  3 passed, 32 deselected, no skips (actual authenticated install routes).
+- Minimal-answers CLI JSON command: `kind=maistro_install_plan` and a
+  `shell_commands` list confirmed.
+- Boundary, both suite inventories (283 / 7376), model-egress, ruff check and
+  ruff format check all pass. The egress gate explicitly reports both bootstrap
+  callers as `REACHABLE_ESCAPE`; its green status does **not** prove retirement.
+- Wizard and Hive install-route source diff against the frozen base is empty.
+
+SPEC-180 still describes a `/v1/install/plan` endpoint which the existing app
+and `test_api.py::test_install_plan_endpoint_retired` intentionally retire.
+This predates the branch; this round validates the existing session contract,
+not a resurrected endpoint. Relocated-wizard parity and owner walkthrough are
+not proven. Full findings and next steps: `REPAIR-2824.md`.
+
 ## Acceptance mapping (honest)
 
 - Package-boundary check: **DONE** (`scripts/check-bootstrap-boundary.py`,
