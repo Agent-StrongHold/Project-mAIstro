@@ -1,23 +1,27 @@
 ## What I tried
-- Froze #2724 at `3c48f3cec307235ae6355c592668d89aa6f8862a` (exact assigned head); verified tree clean, supplied base `b51b303cfa` = `origin/develop` and an ancestor — no develop drift.
-- Inspected the job dir: **no driver `check-*.log` exists** (17th consecutive round; manifest `checks: []`), so driver verification stays UNVERIFIED; the battery remains lane-executed.
-- Scanned dispatch-context.json (79 sources, 573 issue comments, captured 2026-12-13T01:43Z): only lane progress/retro markers and unrelated review summaries — **no owner-supplied hosted-CI or UAT artifacts**.
-- Proved the delta from full-battery SHA `9cb219c44b` to this head is docs-only (`git diff --name-only 9cb219c44b..HEAD` = 3 docs files; zero non-docs files), so the recorded green battery (147 core real-PG + 50 server real-PG incl. the `cancel` parametrize, 188+1x vectors, 90 HITL, zero skips) still applies byte-for-byte.
-- Re-executed focused instruments fresh instead of trusting prior claims: ruff check/format, CI-exact vulture, certification preflight `--json`, strict gate `--gate`, vector/certification pytest, suite inventory, `git diff --check`. Spot-verified AC1/AC2 vector names (`test_no_account_required_*`, `test_cross_tenant_*`, `test_weak_factor_*`, `test_payload_change_*`, `test_wrong_identity_*`, `test_scanner_get_*`, `test_malicious_input_*`, replay/restart/revoked/forwarded fail-closed) and cancellation coverage in `test_pg_external_continuation_2724.py:132`.
-- Updated `docs/testing/issue-2724-current-attempt.md` with this round's evidence table. No source/test/ledger/grant edits; no inventory delta (no tests added/removed).
+- Froze #2724 only at assigned head `3635a5d9dc0b2deb28617eea316d542cba93d0c3`, base `b51b303cfaced2402ce528fe1c4ab2a3850e9c94`; initial tree clean, no salvage patch needed. Preserved the existing 20-commit implementation history.
+- Read repository instructions, supplied context/prior result, accepted ADRs 081426-1f7c, 082826-d9f5, 090726-9a4e, and proposed 120826-b7f4 (not accepted authority).
+- Inspected certification script/ledger, canonical settlement and startup composition, HTTP/PG continuation and adversarial test assertions. OIDC assurance is not exact-effect approval signing; stronger approval paths must not be bypassed.
+- Ran `uv sync --locked --extra dev`, `uv run ruff check .`, `uv run ruff format --check .`, CI-exact vulture, certification preflight/strict gate, vector/certification pack, scoped core/server PG packs, backend HITL selection, inventory and `git diff --check`.
+- Reused the confirmed issue-owned PG18 container with required-PG guards, independently queried migration 077; no reset/migration/service restart. Kept credentials out of notes/log commands.
+- Updated only `docs/testing/issue-2724-current-attempt.md` and this retrospective. No tests added/removed; inventory notes need no delta. No quality-ledger/grant changes or GitHub mutation.
 
 ## What worked
-- `ruff check .` exit 0; `ruff format --check .` exit 0 (8056 files).
-- CI-exact vulture exits 0: 1196 reviewed identities = 1196 findings, unclassified 0 — no justified ledger amendment.
-- Preflight exit 0: `ADMISSIBLE`, `{absent:0, landed:9, partial:0}`, `certified:false`, sha pinned to `3c48f3cec3`. All AC1–AC4+DOD rows `EXECUTABLE`.
-- Vector/certification pytest: **188 passed, 1 xfailed** (the documented strict in-memory-reconstruction xfail).
-- Suite inventory exit 0: 21 suites match, 0 duplicate identities. `git diff --check` clean.
+- Sync, ruff check/format all exit 0 (8056 formatted files).
+- CI-exact `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: exit 0, 1196 reviewed findings, unclassified 0. No genuine exact-debt repair identified.
+- Fresh vector/certification pack: 188 passed, 1 documented strict xfail (reference in-memory reconstruction, not production restart proof).
+- Fresh required-PG core pack: 147 passed; server pack: 50 passed; zero skips, exits 0. Includes real OIDC/JWKS, independent progress, durable races, HTTP cancellation refusal, SIGKILL/restart and recovery of the same canonical Run.
+- Fresh backend HITL regression: 90 passed / 5391 deselected; suite inventory: 21 suites match, zero duplicate identities.
+- Preflight: ADMISSIBLE 9/9 at assigned SHA, exit 0. Raw pytest/preflight results are this job's `worker-*.log` and `worker-certification.json`.
+- Base resolves and is an ancestor; only three docs differ from prior battery commit `9cb219c44bf547f1668aa0b6f33e035c9e09c705`. Did not treat prior pass claims as freshly executed evidence.
 
 ## What didn't
-- Strict gate exits 1 as designed: `#2724 ADMISSIBLE at 3c48f3cec3...: landed=9/9 missing=none` but `certified=False`; ledger retains `exit_ready:false`, `candidate_sha:null`, `claims:{}`. Flipping it would be a false closure claim — hosted CI at an exact candidate SHA and deployed email/Entra AND Google/UI/policy-required-signing UAT are release-owner artifacts that a no-push lane cannot produce, and none arrived this round.
-- Driver verification remains absent: no `check-*.log` in the job dir for the 17th consecutive round.
+- Strict gate exits 1: `Verdict: **ADMISSIBLE** (admissible=True, certified=False)`. Ledger remains `exit_ready:false`, `candidate_sha:null`, `claims:{}`. Hosted candidate CI and deployed email/Entra/Google/UI/policy-required signing UAT remain UNVERIFIED.
+- Job manifest has `checks: []`; no supplied `check-*.log`. All 576 primary comments carry lane progress/retro markers; no separate owner certification artifact established.
+- Context-summary parser: `AttributeError: 'list' object has no attribute 'get'`; second parser assumed page wrappers and returned zero. Historical check totals left UNRESOLVED, not evidence. Captured check refs are not the assigned candidate SHA.
+- Two checkpoint edits failed exact matching (`Could not find edits[0]` / `Could not find edits[1]`); reread the small retrospective and applied the correct unique replacement without discarding work.
 
 ## What might work next
-- Release owner: run hosted CI and complete deployed whole-path UAT (email delivery, Entra AND Google verification, scoped UI, exact-effect policy-required signing, positive/negative outcomes) at an exact candidate SHA.
-- Then populate the existing ledger (`docs/testing/issue-2724-certification-evidence.json`) and require `uv run python scripts/check-external-interaction-certification.py --gate` exit 0 at that candidate; rerun the real-PG/restart legs at that SHA.
-- Do not redispatch identical local scans without new owner artifacts or a concrete new failure; source here is byte-identical to the validated `9cb219c44b`.
+- Release owner supplies hosted CI and deployed whole-path positive/negative UAT for both Entra and Google at an exact candidate SHA, including delivered email, scoped UI and policy-required signature over the exact effect.
+- Populate the existing certification ledger only from those artifacts; require `uv run python scripts/check-external-interaction-certification.py --gate` exit 0 and rerun required-PG legs at that candidate.
+- Do not repeat identical local scans without new owner artifacts or an actual failing command. Checked=1 issue, done=1 bounded assessment, skipped=0 issues; certification remains BLOCKED, not repaired by documentation.

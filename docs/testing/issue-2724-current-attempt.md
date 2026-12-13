@@ -1,5 +1,88 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Bounded repair validation at `3635a5d9dc0b` — job `5a6e12163c0a4f97a14a894aee76e300`
+
+**BLOCKED: no reproduced vulture defect; deployed whole-path certification
+remains unverified.** Snapshot: #2724 only, exact tested candidate
+`3635a5d9dc0b2deb28617eea316d542cba93d0c3`, supplied base
+`b51b303cfaced2402ce528fe1c4ab2a3850e9c94` (resolved and an ancestor).
+Initial worktree clean; existing implementation and history preserved. The
+source delta from the previously recorded battery commit `9cb219c44bf5` is
+empty (only three documentation files differ), but prior pass claims were
+**not** accepted as fresh evidence: the focused packs below were rerun.
+
+The supplied manifest has `checks: []`, and this job directory contains no
+`check-*.log`. Driver validation is UNVERIFIED. Its frozen dispatch captures
+576 primary-issue comments, all carrying lane progress/retro markers; none
+supplies a separate owner certification artifact. Captured hosted-check refs
+are other SHAs, not this candidate; historical totals are not claimed here
+(the context-summary parser did not resolve their serialized shape). No
+remote refresh, push, or GitHub mutation was performed.
+
+### Freshly executed validation
+
+All Python commands used `uv run` and long timeouts. Raw pytest and preflight
+output is in this job directory's `worker-*.log` / `worker-certification.json`.
+
+| Command | Actual outcome |
+| --- | --- |
+| `uv sync --locked --extra dev` | exit 0 |
+| `uv run ruff check .`; `uv run ruff format --check .` | both exit 0; 8056 files formatted |
+| `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | exit 0; 1196 reviewed identities = 1196 findings, unclassified 0; no ledger amendment justified |
+| `uv run python scripts/check-external-interaction-certification.py --json` | exit 0; ADMISSIBLE, 9/9 surfaces, `certified:false`, candidate pinned above |
+| Same script `--gate` | **exit 1**: `Verdict: **ADMISSIBLE** (admissible=True, certified=False)`; not a certification pass |
+| `uv run pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -x -q -rx` | 188 passed, 1 documented strict xfail (reference in-memory reconstruction; not durable-restart evidence) |
+| Core PG pack below, `-x -q -rs` | 147 passed, zero skips |
+| Server PG pack below, `-x -q -rs` | 50 passed, zero skips |
+| `uv run pytest packages/hive-conductor/backend/tests -k hitl -x -q` | 90 passed, 5391 deselected |
+| `uv run python scripts/check-suite-inventory.py` | exit 0; 21 suites match, zero duplicate test identities |
+| `git diff --check` | exit 0 |
+
+Core PG pack paths: `packages/maistro-core/tests/interactions`,
+`packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py`,
+`packages/maistro-core/tests/runs/test_pg_external_human_branch_requirements_2724.py`,
+`packages/maistro-core/tests/graph/durable_runs/test_mixed_frontier_independence.py`,
+`packages/maistro-core/tests/graph/durable_runs/test_parked_pause_guards_2724.py`.
+Server PG pack paths: `packages/maistro-server/tests/api/test_external_oidc_door_2724.py`,
+`packages/maistro-server/tests/api/test_process_restart_2724.py`,
+`packages/maistro-server/tests/api/test_pg_external_continuation_2724.py`,
+`packages/maistro-server/tests/api/test_interactions_gateway_2719.py`,
+`packages/maistro-server/tests/api/test_interaction_invite_store_composition.py`.
+
+PG packs reused the confirmed issue-owned PG18 container
+`maistro-2724-fe241628-pg` at `127.0.0.1:55560`, with
+`MAISTRO_TEST_PG_DSN` supplied from its existing configuration and
+`MAISTRO_REQUIRE_PG_LEGS=1`. An independent asyncpg query read migration
+**077**. No database reset, migration, or service restart; credentials are
+not recorded. Both pytest commands exited 0, including real SIGKILL/restart.
+
+### Acceptance and authority reconciliation
+
+Read repository instructions, accepted ADRs 081426-1f7c, 082826-d9f5,
+090726-9a4e and proposed ADR-120826-b7f4 (not accepted authority). Inspected
+startup composition at `maistro_server/main.py:96,863,873` and canonical
+forwarding at `maistro/interactions/canonical_settlement.py:94,130` and
+`gateway.py:251`: external answers use the canonical settlement verb before
+audit recording; no separate lifecycle authority is introduced. Stronger
+approval paths remain refused, not bypassed to satisfy the issue.
+
+| Criterion | Executed evidence and remaining limit |
+| --- | --- |
+| AC1 | Fresh vector and PG packs cover no-account access, independent three-hop progress before answer, replay/race/revocation/forwarded identity refusals, reconstructed pools and real process death/restart. Complete deployed email/Entra **and** Google/scoped-UI lifecycle **UNVERIFIED**. |
+| AC2 | Fresh vectors exercise tenant, identity, assurance, scanner, malicious-shape and target-binding refusals; real-PG HTTP answer/cancel parameters pass. `test_payload_change_cannot_redirect_the_interaction` (`tests/test_external_interaction_production_vectors_2724.py:1326`) proves retargeting refusal, **not** a signature over the exact effect. OIDC MFA is identity assurance, not the Hybrid approval signature. Deployed-provider negatives and policy-required signing **UNVERIFIED**. |
+| AC3 | Fresh backend HITL selection: 90 passed; external/internal boundary vector also passes. This is local regression evidence, not hosted CI. |
+| AC4 | Exact locally tested SHA and raw local evidence published above. Hosted CI and complete provider/UI/signing UAT at an exact candidate **UNVERIFIED**. Ledger stays `exit_ready:false`, `candidate_sha:null`, `claims:{}`; strict gate exits 1. |
+| DOD | Local composition preflight and canonical continuation tests pass. Merged and deployed certified whole path **UNVERIFIED**, not inferred from slice availability. |
+
+Only this evidence note and `ATTEMPT-RETRO.md` changed. No production, test,
+grant, or ledger changes; no inventory delta because no test was added or
+removed. Checked=1, done=1 bounded assessment, skipped=0 issues;
+next=release owner supplies exact-candidate hosted CI and whole-path UAT
+(email delivery, both providers, scoped UI, policy-required exact-effect
+signing, positive/negative outcomes), then populates the existing evidence
+ledger and requires `--gate` exit 0. Do not redispatch identical local scans
+without new owner artifacts or an actual new failing command.
+
 ## Verifier/writer round at `3c48f3cec3` — job `6dab442136c843d98204f34d3541cc1b` (no new owner artifacts; battery carried over)
 
 **BLOCKED (unchanged): AC4 hosted CI and deployed Entra/Google UAT remain
