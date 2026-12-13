@@ -5,7 +5,7 @@ repo: maistro-engine
 kind: adr
 status: Accepted
 created: 2026-11-30
-accepted: 2026-12-13
+accepted: 2026-12-01
 substrate:
   - maistro-engine#ADR-093
   - maistro-engine#ADR-088
@@ -53,8 +53,6 @@ history:
     date: 2026-11-30
   - status: Accepted
     date: 2026-12-01
-  - status: Accepted
-    date: 2026-12-13
 ---
 
 # ADR-113026-8c41: Evolution background actor and runtime ownership

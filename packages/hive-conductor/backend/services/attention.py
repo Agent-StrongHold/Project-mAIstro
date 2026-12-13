@@ -105,11 +105,6 @@ _MessageRows = Callable[..., list[dict[str, Any]]]
 _message_rows_provider: _MessageRows | None = None
 
 
-#: module never gains a retirement-ledger edge on the messages router/store.
-_MessageRows = Callable[..., list[dict[str, Any]]]
-_message_rows_provider: _MessageRows | None = None
-
-
 async def _generation_stack_items(*, workspace_id: str) -> list[_Item]:
     """One pending stacked-generation decision → Needs-you (#2870, #2828).
 
