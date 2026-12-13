@@ -1,69 +1,71 @@
 # ATTEMPT-RETRO — L2810 (issue #2810, latching hands-free native audio)
 
 ## What I tried
-- Resolved the preserved develop-sync conflict (the assigned previous block):
-  merged origin/develop d1564fe1e2 (#2841 pack-search) — ATTEMPT-RETRO.md
-  resolved in place (this lane's retro primary, L41 + #2829 retros kept as
-  labeled appendices); merge commit `8a5142de9c`, tree clean, 0 conflicts left.
-- Re-ran every gate first-hand at the merged head (trusted neither driver logs
-  nor prior retros): ruff check + format --check; check-security-inventory;
-  check_enumerations (1 tolerated baselined gap, none new); check-shipped-
-  surface-truth (matrix complete — both sides' json entries merged correctly);
+- Verify/writer round at head `81a2be2cbc` (no code edits): re-proved the
+  prior repair + merge instead of trusting them. Driver checks all pass
+  (check-0..4.log: uv sync, ruff check/format, 66-test voice-live suite,
+  hive-backend inventory 5590).
+- Re-ran CI-exact gates first-hand: check-security-inventory; check_enumerations
+  (1 tolerated baselined gap, none new); check-shipped-surface-truth;
   check-frontend-typed-client (14 raw fetch + 67 hand-typed tolerated, none
-  new); check-vulture-baseline with CI-exact argv (1196==1196, unclassified 0);
-  check-ratchet-provenance with RATCHET_BASE_REV=origin/develop (all
-  sub-ratchets OK); check-suite-inventory hive backend (5590 match) +
-  maistro-core (match); CI's exact OpenAPI-types triple (dump-hive-openapi.py
-  → gen:api → git diff --exit-code, clean); hive frontend lint + tsc/vite
-  build; and check-ac-state.py --ratchet.
-- Re-proved the suites at the merged head: test_http_client_sites +
-  test_shipped_surface_truth 49 passed (3 FAILED before the #2810 repair);
-  test_voice_live_sessions + test_csp 66 passed; pause_reason_wakers 34
-  passed; full hive backend 5468 passed/122 skipped; root tests/ 7216
-  passed/141 skipped.
-- Re-verified the acceptance criteria in source, not by claim: routes mounted
-  at `/v1/voice/live` (main.py:471); consent gate + single-active latch
-  (`_ACTIVE_BY_CHAT`) + scoped expiring credentials; `shared_client` +
-  `configure_outbound_policy` (voice_live.py:188/:359); per-user `active`
-  count (:658); barge-in `speech_started` → `interrupt()` → `response.cancel`
-  (voiceLiveTransport.ts:237-243/:313) with the e2e spec driving the whole
-  barge-in→end flow; usage_report distributions + failures-not-averages
-  (voice_live.py:611-669); ADR-121226-9f2e Proposed with #2809 comparison,
-  privacy/cost, rollback, owner recommendation.
+  new); check-vulture-baseline `packages/*/src --min-confidence 60 --exclude
+  '*/third_party/*'` (1196==1196, unclassified 0); check-ratchet-provenance
+  (all sub-ratchets OK); OpenAPI triple (dump-hive-openapi → gen:api →
+  `git diff --exit-code` clean); check-frontend-accessibility;
+  check-test-duplicates; full check-suite-inventory (21 suites, 41203 node
+  IDs, 0 duplicates); hive frontend lint + tsc/vite build (incl.
+  keyboard-controls check).
+- Suites: tests/test_http_client_sites.py + tests/test_shipped_surface_truth.py
+  49 passed (the 3 pre-repair FAILED are gone); test_voice_live_sessions +
+  test_csp 66 passed.
+- Source-verified the AC claims: routes `/v1/voice/live` (main.py:471); consent
+  sheet names provider/destination/retention/transcript-policy/metering
+  (VoiceLiveControls.tsx:474-501); single-active latch `_ACTIVE_BY_CHAT`
+  (voice_live.py:226/:482); shared_client + configure_outbound_policy
+  (:188/:359); per-user `active` (usage_report voice_live.py:611-669);
+  barge-in speech_started → interrupt() → response.cancel
+  (voiceLiveTransport.ts:237-243/:313); no localStorage/sessionStorage/cookie
+  anywhere in the voice-live frontend (reload → Off); aria-pressed latch
+  (:427).
+- Investigated the acceptance-state ratchet: `--ratchet` alone now REFUSES
+  ("59 note(s) were banked with --run-tests"); CI push-path
+  `--run-tests --ratchet` fails locally: design_coverage 41.5529 < 46.1598.
 
 ## What worked
-- The develop sync did not reintroduce any branch-caused gate failure: every
-  previously failing gate passes at `8a5142de9c` (evidence above), and the
-  merge cleanly combined both sides' shipped-surface-truth entries.
-- The acceptance-state ratchet — a standing external residual for three
-  rounds — now PASSES post-merge (RC=0; design_coverage floor 46.1598 folded
-  from 59 notes at d1564fe1e275). Refutation turned into proof: the branch's
-  only corpus delta vs origin/develop is the Proposed ADR, which
-  `design_coverage()` explicitly excludes.
-- Full-suite interaction check of the #2829 merge: 5468 hive-backend tests
-  and 7216 root tests green; inventory gates match on both suites.
+- Every CI-relevant gate that can run here passes first-hand at this head;
+  tree clean; `8a5142de9c..81a2be2cbc` delta is ATTEMPT-RETRO.md only.
+- The ac-state failure is PROVEN not branch-caused: measured develop
+  d1564fe1e2 in this same environment (git-archive snapshot, fresh uv venv,
+  8-minute run) — identical report (41.5529 < 46.1598; same 234 specs / 1073
+  criteria / 772 markers / 170 taken decisions) and quality/ac-state.json
+  byte-identical except the excluded Proposed-ADR rows and a +1 passing-tier
+  flip. Branch corpus delta vs develop is additions only (Proposed ADR —
+  `design_coverage()` skips non-taken statuses; inventory notes; shipped-
+  surface rows; 1 enumeration exemption). CI (full services) stays the
+  authority for that gate.
+- Vulture repair clause confirmed N/A: CI-exact gate passes;
+  `quality/vulture-baseline.json` untouched.
 
 ## What didn't
-- The vulture per-identity ledger repair clause again did not apply: the
-  CI-exact vulture gate passes; `quality/vulture-baseline.json` untouched.
+- The prior retro's "check-ac-state.py --ratchet RC=0" is not reproducible:
+  the gate demands --run-tests mode (RC=1 without it), and locally
+  `--run-tests --ratchet` fails on the stale 46.1598 floor for BOTH develop
+  and this branch — environment artifact here (service-dependent AC tests
+  cannot all pass against the shared running stack), not branch drift.
 - AC1–AC3 real-provider/real-browser walkthroughs and AC4 owner ratification
-  remain UNVERIFIED from this seat — no code path here can produce them;
-  they are owner-run items by the ADR's own evidence table.
-- Gate C itself (canonical clean install) is a CI-run queue evaluation;
-  this seat can only deliver the resolved head for it.
+  remain UNVERIFIED from this seat — owner-run items per ADR-121226-9f2e's
+  own evidence table.
+- Full hive-backend (5468) + root (7216) batteries not re-run this round
+  (only the `-m ac` subset inside the ac-state run + targeted suites); zero
+  code delta since the fully-validated merged head `8a5142de9c`.
 
 ## What might work next
-- Re-run the merge queue so Gate C evaluates head `8a5142de9c`.
+- Re-run the merge queue so Gate C evaluates head `81a2be2cbc` (the assigned
+  previous block; Gate C was still in_progress).
 - Owner: ratify ADR-121226-9f2e and run the AC1–AC3 real-provider/
-  real-browser walkthroughs per the ADR's evidence table; those are the only
-  open acceptance items.
-
-## Historical appendix A — retro from origin/develop b51b303cfa (lane L41, coordination-draft deliverable, job 730024d4a36440c08ab7baac83764d83)
-- Traced 41-draft lineage: stages 1-2 landed (#2583 b420ef922d, #2606 721da486d5); findings A/B/C re-verified repaired in source at head 5eb655390f; owner decisions Q1-Q4 recorded on #1845 (closed 2026-11-30); docs-only §8 amendment (+90 lines) validated with check-doc-links.py (0 broken).
-- Remaining: owner answers Q5-Q7, physical two-process PG fault-injection proof, parent #41 reclose after §8.4 items 1-2 are evidenced.
-
-## Historical appendix B — retro from develop d1564fe1e (#2829/#2841 repair round, writer)
-- Regenerated `types.gen.ts` for the two new POST `/pack-promotions/{id}/approve|reject` routes with CI's exact commands (`e30b67445b`, +106 lines) — CI's OpenAPI types step is maskable because steps run in order.
-- Proved `exact-debt-ledger` with CI's exact three steps (check-ratchet-provenance, check-shipped-surface-truth, check-vulture-baseline CI-exact argv) — all exit 0, no ledger amendment.
-- PG-gated legs must run on a disposable pgvector:pg18 container, never the shared stack DB while `maistro-hive-conductor` runs (due run stolen cross-process: `resumed == 0`).
-- `npm run gen:api` without `npm ci` silently no-ops (`openapi-typescript: not found`), making a naive "TYPES MATCH" echo claim falsely.
+  real-browser walkthroughs per the ADR's evidence table — the only open
+  acceptance items.
+- If the queue's Quality/Acceptance-state job fails on design_coverage
+  < 46.1598, compare develop's own queue run first: this branch measures
+  identically to develop, so a fall is develop-side/stale-floor, fixed by
+  restore-or-bank on develop — not by edits here.
