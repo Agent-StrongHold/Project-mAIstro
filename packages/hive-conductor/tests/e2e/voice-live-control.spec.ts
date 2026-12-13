@@ -315,7 +315,10 @@ test.beforeAll(async ({ browser }) => {
         providerFrames.push({ dir: "out", data: JSON.parse(String(data)) });
       });
       ws.onClose(() => {
-        providerSocket = null;
+        // The close event of a previous session's socket can arrive after the
+        // next session's socket was assigned (End + re-latch); a stale close
+        // must not null the newer socket, or `speak` silently no-ops.
+        if (providerSocket === ws) providerSocket = null;
       });
     },
   );
