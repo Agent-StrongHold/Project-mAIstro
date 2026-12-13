@@ -1,5 +1,8 @@
 """LiteLLM-gateway callable for the builders agent loop.
 
+DEPRECATED (#2824): frozen legacy coding loop. No new consumers. Retirement target: 2026-06-30 (or when consumer migrations land). Migrate to pack-driven lanes / governed one-shot completions; delete once existing consumers are migrated.
+
+
 Reads at call time (never baked in):
   - LITELLM_URL / LITELLM_BASE_URL / LITELLM_PROXY_URL — gateway base URL
   - LITELLM_MASTER_KEY / LITELLM_PROXY_KEY /
@@ -79,6 +82,44 @@ def _rewrite_compose_litellm_hosts() -> None:
             )
 
 
+def _find_maistro_engine_root(start: Path | None = None) -> Path | None:
+    """Locate maistro-engine root without importing the install-wizard surface.
+
+    Duplicated intentionally (#2824): the builders loop is frozen/deprecated and
+    must not depend on install-wizard modules. Remove with the loop.
+    """
+    env = os.environ.get("MAISTRO_REPO_ROOT", "").strip()
+    if env:
+        p = Path(env).expanduser().resolve()
+        if _is_engine_root(p):
+            return p
+    cur = (start or Path.cwd()).resolve()
+    for d in [cur, *cur.parents]:
+        if _is_engine_root(d):
+            return d
+    return None
+
+
+def _is_engine_root(d: Path) -> bool:
+    compose = d / "docker-compose.yml"
+    if not compose.is_file():
+        return False
+    try:
+        text = compose.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    if "maistro-engine:" not in text:
+        return False
+    pp = d / "pyproject.toml"
+    if not pp.is_file():
+        return True
+    try:
+        ptxt = pp.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return True
+    return 'name = "maistro-workspace"' in ptxt
+
+
 def _ensure_env_loaded() -> None:
     global _env_loaded
     if _env_loaded:
@@ -100,11 +141,10 @@ def _ensure_env_loaded() -> None:
     # We still parse .env below and fill *only* the keys that aren't already set
     # (the `not os.environ.get(key)` guard), so an exported value is never
     # overridden — this just stops a lone URL from starving the key/model.
-    from maistro_bootstrap.repo_root import find_maistro_engine_root
 
     # find_maistro_engine_root() already checks MAISTRO_REPO_ROOT first,
     # then walks upward from cwd.
-    root = find_maistro_engine_root()
+    root = _find_maistro_engine_root()
     if root is None:
         return
 

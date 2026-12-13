@@ -48,3 +48,15 @@
 2. Owner scope decisions: land #2831 composition-root wiring (makes pack_lanes
    reachable, retires reachability gates durably) or accept the LIBRARY contract and
    split AC 1/2/6 into follow-on issues; identify the AC4 "install split issue".
+
+## Historical appendix — retro from origin/develop c2053468 (#2824 bootstrap-split salvage round, writer)
+- Salvaged the mid-merge develop sync (MERGE_HEAD origin/develop d1564fe1e2), resolved
+  ATTEMPT-RETRO.md by keeping the lane retro primary with incoming retros as labeled
+  appendices; merged head 5bb8cea87f. Proved exact-debt-ledger with CI argv (all three
+  steps exit 0), root gate tests 130 passed, maistro-bootstrap 278 passed, boundary gate
+  OK (12/8), model-egress OK (16 callers), SPEC-180 CLI --json probe parses.
+- Criteria 2-4 of #2824 remain unmet: wizard relocation to packages/maistro-install =
+  renamed banked vulture identities = unauthorized new debt under the two-merge rule;
+  no governed-completion seam exists to migrate consumers onto. Owner: land a reviewed
+  vulture grant on develop first, then relocate; migrate consumers off builders; then
+  delete the loop + prune model-egress rows. Full retro: `git show c2053468:ATTEMPT-RETRO.md`.
