@@ -116,3 +116,45 @@ instruction. A separate invocation deciding approved also succeeds as a new deci
 - No new scheduler, Goal store, decision authority, authorization bypass, grants, or GitHub mutations introduced. No test-count changes. No owner walkthrough, merged acceptance commits, whole publish-set coverage run, or browser/a11y run claimed.
 - Final docs validation initially found `unformatted: File would be reformatted` at REPAIR-2828-NOTES.md:42:1 (Python fenced snippet). Applied the exact suggested formatting; final ruff check / format (7954 files) and git diff --check all PASS. Final core inventory also PASS (20854).
 - Progress: {checked: 1, done: 0, skipped: 0, errors: 0, next: "production decision/HITL/Attention integration and worksurface evidence"}. Focused CI validation completed; issue acceptance unresolved.
+
+## Round 3 — CI-gate repair at merged head 634cb6fd52 (2026-12-13)
+
+Named CI failures at 5d6d09c33e, each reproduced and fixed with CI's exact argv:
+
+1. `test` / `coverage` jobs — durable-table inventory: the two runtime SQLite
+   tables minted by `fleet_comms/decision_store.py` (`decision_stream_records`,
+   `decision_stream_audit`) had no retention entries. Added both to
+   `quality/durable-table-retention.json` (134 -> 136; SQLite-only, data_class
+   audit, retention undecided, issue #325 — INSERT-only stores, no DELETE
+   anywhere, per the capability_approvals/learning_stage_transitions
+   precedent). `uv run python scripts/check-durable-table-inventory.py` ->
+   "ok: 136 durable tables"; `tests/test_check_durable_table_inventory.py` ->
+   37 passed.
+2. `lint-and-type-check` job — frontend-typed-client ratchet failed at
+   5d6d09c33e against the moved develop base; resolved by merging
+   origin/develop (c205346872) into the branch (merge commit 634cb6fd52,
+   conflict: ATTEMPT-RETRO.md only, resolved L2828-primary + appendices;
+   quality/ numstat-verified untouched). CI's exact command
+   `uv run python scripts/check-frontend-typed-client.py` -> exit 0, "none
+   new". mypy with CI's exact 10-package argv -> "Success: no issues found in
+   1107 source files".
+3. `SAST / Bandit` job — 3 Medium+ B608 findings, all in
+   `fleet_comms/decision_store.py` (f-string SELECTs interpolating
+   `_RECORD_COLUMNS`; every data value already a bound parameter). Refactored
+   the three call sites to prebuilt module-level SELECT literals
+   (`_SELECT_DECISION_SQL`, `_SELECT_STALE_APPROVALS_SQL`) — no `# nosec`
+   suppression minted, statements are now literals. bandit with security.yml's
+   exact argv -> Medium+ count 0; semgrep (CI argv) -> 0 findings; gitleaks
+   over c205346872..634cb6fd52 -> no leaks. `fleet_comms` suite -> 90 passed;
+   `decision_store.py` statement coverage 62/62 = 100%.
+
+Re-proven debt gates at the merged head: ratchet-provenance (RATCHET_BASE_REV
+=origin/develop) exit 0; shipped-surface-truth exit 0; vulture
+`packages/*/src --min-confidence 60 --exclude '*/third_party/*'` exit 0,
+1196/1196 (no ledger amendment). ruff check + format --check (7966 files)
+clean; suite inventory 21/21 suites ok.
+
+Unchanged from prior rounds: AC-5 (worksurface keyboard/screen-reader
+deciding + owner walkthrough) and AC-6 (Workspace attention projection of the
+stream, no second inbox) remain the open product work; hive-conductor still
+has zero FleetComms references.

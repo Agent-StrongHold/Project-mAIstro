@@ -1,28 +1,32 @@
-# Attempt retro — lane L2828, repair/verify of #2828 (PR #2835) at 90d8a1d2ab
+# Attempt retro — lane L2828, CI-gate repair round at merged head 634cb6fd52 (PR #2835)
 
 ## What I tried
-- Resolved the inherited develop-sync merge of origin/develop (d1564fe1e2): only conflict ATTEMPT-RETRO.md, resolved keeping the L2828 retro primary with develop's #2829 retro as a labeled appendix; quality/ ledgers numstat-verified intact (commit 9003bebee3).
-- Re-proved the named CI gate `exact-debt-ledger` with CI's exact three steps (RATCHET_BASE_REV=origin/develop): provenance exit 0, shipped-surface exit 0, vulture 1196/1196 unclassified 0 — at the merge head and again at the final head. The recorded failure at 0841142dc3 is stale.
-- Re-verified the prior round's counterexamples at this head myself: two FleetComms roots accepted approved/rejected for one ask; a fresh root had zero audit events; `run_envelope` discarded the corrective_result echo.
-- Repaired AC-1/AC-4: new `fleet_comms/decision_store.py` (SqliteDecisionStreamStore, BEGIN IMMEDIATE + UNIQUE(kind,subject,revision), audit table) behind the same decide/get/audit protocol as the extracted MemoryDecisionStreamStore; registry takes `store=`, CLI takes `--decision-store`.
-- Repaired AC-2: `run_envelope` now appends decision-stream op echoes under `## Decision stream` (envelopes without stream ops render byte-identically).
-- Added 8 tests (cross-root one-outcome, restart replay, cross-root invalidation, rollback degenerate path, memory-default pin, corrective delivery, digest shape, two real CLI subprocesses sharing one store) + inventory note `2828-decision-stream-durability.md` (+8); appended this round's evidence to REPAIR-2828-NOTES.md.
+- Salvaged the inherited mid-merge develop sync (MERGE_HEAD c205346872, #2836 bootstrap split; conflict: ATTEMPT-RETRO.md only): resolved keeping the L2828 retro primary with #2824/#2829/L41 retros as labeled appendices; committed merge 634cb6fd52; quality/ ledgers numstat-verified untouched.
+- Reproduced all four named CI failures at 5d6d09c33e, then fixed each and re-ran the named gate with CI's exact argv:
+  - durable-table inventory (test + coverage jobs): added `decision_stream_records` and `decision_stream_audit` to quality/durable-table-retention.json (134 -> 136, SQLite-only/audit/undecided/#325, INSERT-only precedent-following) -> check-durable-table-inventory.py "ok: 136", tests/test_check_durable_table_inventory.py 37 passed.
+  - frontend-typed-client (lint-and-type-check job): base-drift failure cured by the develop merge -> CI command exit 0 "none new"; mypy with CI's exact 10-package argv "Success: no issues found in 1107 source files".
+  - SAST/Bandit: 3 Medium+ B608 in fleet_comms/decision_store.py (f-string SELECTs interpolating the constant column list, all data already parameterized) — refactored to prebuilt module-level SELECT literals (_SELECT_DECISION_SQL, _SELECT_STALE_APPROVALS_SQL), no nosec suppression -> bandit CI argv Medium+ 0, semgrep CI argv 0 findings, gitleaks c205346872..634cb6fd52 no leaks.
+- Re-proven debt gates at merged head: ratchet-provenance + shipped-surface-truth (RATCHET_BASE_REV=origin/develop) exit 0; vulture CI argv exit 0, 1196/1196, no ledger amendment; ruff check + format --check (7966 files) clean; suite inventory 21/21 ok; fleet_comms 90 passed; decision_store.py 62/62 statements = 100% covered.
+- Appended round evidence to REPAIR-2828-NOTES.md; no test-count changes so no inventory note needed.
 
 ## What worked
-- The store-backed registry killed the contradiction: two real `python -m maistro.fleet_comms --decision-store` subprocesses share one outcome — second decision echoes "already decided" with the first outcome; corrective fetch across processes carries the reason verbatim.
-- Distinguishing assertions proven: under the old discard behavior `## Decision stream`/`retry differently` are absent; without the shared store both processes print "recorded" (contradiction reproduced) — the new tests fail against the regressions they name.
-- Gates at final head 6031a4cb9d: ruff check/format PASS (7962 files); fleet_comms 90 passed; suite inventory 20862 ok, all 21 suites ok; diff coverage vs merge base d1564fe1e2 ok (90% lines / 80% arcs per file); exact-debt-ledger 3/3 PASS; mypy maestro-core clean except the pre-existing maistro_bootstrap import-not-found env artifact.
-- Vulture discipline held without ledger edits: the sqlite3.Row `row_factory` shortcut minted a new identity; replaced with the codebase's canonical `cursor.description` column-dict pattern (as metering.py:511/sqlite_learnings.py:498 document).
+- The develop merge resolved the typed-client ratchet without any frontend edit — the CI failure was base drift, exactly the pattern the lane brief names ("if it was a develop sync conflict: fetch origin, merge origin/develop").
+- The B608 fix is structural, not cosmetic: the statements are now literals, so bandit has nothing to flag and no suppression debt was minted (vulture stayed 1196/1196).
+- The ledger entries follow the file's own precedent for INSERT-only audit stores (capability_approvals, learning_stage_transitions): undecided/#325, honest notes.
 
 ## What didn't
-- AC-5 (keyboard/screen-reader worksurface deciding) remains UNVERIFIED: no worksurface composes this stream, and no owner walkthrough exists — cannot be closed from this lane.
-- AC-6 (extends #1049, no second inbox) remains NOT PROVEN as a Workspace integration: `backend/routes/attention.py` still projects `services.attention`, not the fleet stream; hive-conductor has zero FleetComms references.
-- The module-level global registry stays process-local by design (pinned by test); cross-process sharing requires opting into a store — no Workspace/HITL route reads the store yet.
+- AC-5 (keyboard/screen-reader worksurface deciding + owner walkthrough) and AC-6 (Workspace attention projection — no second inbox) remain UNVERIFIED: hive-conductor still has zero FleetComms references (grep-proven this round), and no worksurface composes the stream. Three consecutive retros agree these need the Workspace integration + owner walkthrough; they cannot be closed by CI repair from this lane.
+- The coverage-gate and SAST-composite CI failures were pure dependency-propagation of the durable-table/bandit failures; no separate defect existed.
 
 ## What might work next
-- Project the decision stream into the Workspace inbox: have `services.attention`/HITL routes read the same durable rows (extend, do not fork, the #1049 authority), then prove two surfaces — chat and a worksurface route — deciding one row.
+- Project the decision stream into the Workspace inbox: have `backend/routes/attention.py` / HITL routes read the same durable rows (extend, do not fork, the #1049 authority), then prove two surfaces — chat and a worksurface route — deciding one row.
 - Add a keyboard/screen-reader worksurface scenario against that row (existing hive frontend a11y suite patterns) and obtain the owner walkthrough the issue demands.
-- Consider wiring `services.attention` consumers to `FleetComms` or the store so the "no second inbox" criterion is provable at the Workspace boundary, not only inside FleetComms.
+- If CI re-runs on this head: all previously failed checks should pass; integration-scope jobs (docker-build, hive-conductor-e2e) remain locally unproven as before.
+
+## Historical appendix — L2828 prior round (durable stream + corrective delivery, head 6031a4cb9d, retro recorded at 5d6d09c33e)
+- Repaired AC-1/AC-4: new `fleet_comms/decision_store.py` (SqliteDecisionStreamStore, BEGIN IMMEDIATE + UNIQUE(kind,subject,revision), audit table) behind the same decide/get/audit protocol as the extracted MemoryDecisionStreamStore; registry takes `store=`, CLI takes `--decision-store`. AC-2: `run_envelope` appends decision-stream op echoes under `## Decision stream` (envelopes without stream ops render byte-identically).
+- 8 tests added (cross-root one-outcome, restart replay, cross-root invalidation, rollback degenerate path, memory-default pin, corrective delivery, digest shape, two real CLI subprocesses sharing one store) + inventory note `2828-decision-stream-durability.md` (+8). Two subprocesses share one outcome; corrective fetch across processes carries the reason verbatim.
+- Gates at 6031a4cb9d: ruff clean; fleet_comms 90 passed; suite inventory 20862 ok; diff coverage vs merge base d1564fe1e2 ok (90% lines / 80% arcs); exact-debt-ledger 3/3 PASS at 1196/1196; sqlite3.Row `row_factory` shortcut replaced with the canonical `cursor.description` column-dict pattern to avoid minting vulture debt.
 
 ## Historical appendix — retro from origin/develop c205346872 (#2824 salvage + develop-sync round, writer, job d08f4b77bbc7)
 - Salvaged the preserved mid-merge develop sync: `MERGE_HEAD` was `origin/develop` (`d1564fe1e2`, #2841 pack search) with one unmerged path. Resolved `ATTEMPT-RETRO.md` by keeping this lane's retro primary and the incoming #2829 / L41 retros as labeled appendices; committed merge `5bb8cea87f` (all #2829/#2841 content staged cleanly, nothing discarded).

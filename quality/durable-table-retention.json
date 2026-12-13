@@ -613,6 +613,30 @@
       "notes": "Book-maker POC schema. No DELETE anywhere in the tree; rows accumulate for the life of the deployment."
     },
     {
+      "table": "decision_stream_audit",
+      "backends": [
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/fleet_comms/decision_store.py",
+      "data_class": "audit",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#325",
+      "notes": "Append-only audit trail of the durable decision stream (#2828): one row per DECISION_RECORDED / APPROVAL_INVALIDATED event, written inside the same BEGIN IMMEDIATE transaction as the decision it describes. Created by SqliteDecisionStreamStore's guarded runtime DDL; no alembic revision creates it yet, so it is SQLite-only. INSERT is the only write -- nothing in the tree UPDATEs or DELETEs a row, and pruning one would break the restart replay the store exists to provide. Bounded by the decisions a deployment actually records; the retention horizon is the same open owner decision as decision_stream_records on #325."
+    },
+    {
+      "table": "decision_stream_records",
+      "backends": [
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/fleet_comms/decision_store.py",
+      "data_class": "audit",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#325",
+      "notes": "The durable decision stream itself (#2828): one row per (kind, subject, revision) ask, UNIQUE so the database -- not one process's dictionary -- decides which surface's decision wins. Created by SqliteDecisionStreamStore's guarded runtime DDL; no alembic revision creates it yet, so it is SQLite-only. Superseded approvals are stamped with invalidated_by_revision, never rewritten or deleted (history kept), so there is no DELETE anywhere in the tree and rows accumulate for the life of the deployment, bounded by the asks surfaces actually decide. A purge or PostgreSQL twin is the open owner decision on #325."
+    },
+    {
       "table": "design_artifact_locks",
       "backends": [
         "postgres"

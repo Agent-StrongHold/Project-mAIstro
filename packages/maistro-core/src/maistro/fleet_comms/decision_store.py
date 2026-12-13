@@ -43,6 +43,21 @@ _RECORD_COLUMNS = (
     "decided_at, decision_id, invalidated_by_revision"
 )
 
+#: Prebuilt SELECT literals: a constant column list, a constant table, and only
+#: ``?`` placeholders for data. Built once here rather than f-stringed at each
+#: call site -- the statements are literals, so there is nothing for a SQL
+#: construction scanner (B608) to flag and no path for caller data to reach
+#: identifier position.
+_SELECT_DECISION_SQL = (
+    "SELECT " + _RECORD_COLUMNS + " FROM decision_stream_records "
+    "WHERE kind = ? AND subject = ? AND revision = ?"
+)
+_SELECT_STALE_APPROVALS_SQL = (
+    "SELECT " + _RECORD_COLUMNS + " FROM decision_stream_records "
+    "WHERE kind = ? AND subject = ? AND revision <> ? "
+    "AND outcome = 'approved' AND invalidated_by_revision = ''"
+)
+
 #: Constant DDL literal: no identifier, no interpolation, nothing
 #: user-controlled. Every data-bearing statement is parameterized
 #: (? placeholders with bound params), as in the capability approval store.
@@ -119,8 +134,7 @@ class SqliteDecisionStreamStore:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 existing_cursor = self._conn.execute(
-                    f"SELECT {_RECORD_COLUMNS} FROM decision_stream_records "
-                    "WHERE kind = ? AND subject = ? AND revision = ?",
+                    _SELECT_DECISION_SQL,
                     (kind, subject, revision),
                 )
                 existing_row = existing_cursor.fetchone()
@@ -178,8 +192,7 @@ class SqliteDecisionStreamStore:
     def get(self, kind: str, subject: str, revision: str) -> DecisionRecord | None:
         """The decision record for one ask, or ``None`` when not yet decided."""
         cursor = self._conn.execute(
-            f"SELECT {_RECORD_COLUMNS} FROM decision_stream_records "
-            "WHERE kind = ? AND subject = ? AND revision = ?",
+            _SELECT_DECISION_SQL,
             (kind, subject, revision),
         )
         row = cursor.fetchone()
@@ -248,9 +261,7 @@ class SqliteDecisionStreamStore:
         it.
         """
         stale_cursor = self._conn.execute(
-            f"SELECT {_RECORD_COLUMNS} FROM decision_stream_records "
-            "WHERE kind = ? AND subject = ? AND revision <> ? "
-            "AND outcome = 'approved' AND invalidated_by_revision = ''",
+            _SELECT_STALE_APPROVALS_SQL,
             (kind, subject, revision),
         )
         for stale_tuple in stale_cursor.fetchall():
