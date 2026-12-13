@@ -1,27 +1,23 @@
-# Attempt retrospective — #2862 core.host / core.shell split
+# Attempt retrospective — #2862 core.host / core.shell split (verification + repair round)
 
 ## What I tried
-- Read issue #2862, epic #2860, #2671, M3-E-EXTRACTION-INVENTORY, WORKSPACE-CUTOVER-PLAN P0.6, retirement map + gate.
-- git mv'd DesignStudio, DeckBuilder, FixedPage editors + canvas lib (deckSanitizer, visualArtifactRenderer, designLoop, designLoopHost, deckTemplates) from shell `src/pages|lib` to `src/packages/canvas/`.
-- New: `src/packages/manifest.json`, `src/packageRegistry.ts` (typed contract + literal lazy loaders), `lib/packageMounts.ts` (projects /health optional_routers), `components/PackageMountGate` (RequiresPackage.tsx), `components/AppShellSkeleton.tsx`, `frontend/scripts/check-shell-boundary.mjs` (build gate), `tests/ci/shell-boundary.test.cjs` (node:test, wired into ci.yml), backend `test_shell_package_contract.py` (+5), frontend e2e `package-mount-report.spec.ts` (3 cases, own Vite server).
-- ESLint no-restricted-imports block + build/lint wiring in package.json; manifest-driven nav in AppShell; branding sweep (mAIstro's Workshop / Workshop Agent: index.html, AppShell, Setup, Login, Onboarding, Docs, FastAPI title, first_run.py default, ~20 spec assertions).
-- Ledger reconciliation: repointed 2 KEEP rows in quality/workspace-retirement.json (no disposition change, no grant); documented in WORKSPACE-RETIREMENT-DELETE-MAP.md; updated Dockerfile.playwright COPY allowlist, check-frontend-accessibility reviewed-sink path, design-loop host contract suites, security boundary docs, e2e spec paths.
+- Read the issue, dispatch context (no driver check-*.log files existed — again), prior retro, and the 3 committed branch commits (diff vs 716bdc32bf).
+- Verified ACs against production behavior: read manifest/packageRegistry/packageMounts/PackageMountGate/App.tsx wiring; boundary gate + `tests/ci/shell-boundary.test.cjs`; ran the full battery: ruff, mypy (10-pkg argv, 1037 files), suite inventory, retirement ledger, a11y, bee-theme, doc-links, typed-client, promotion-surface, reachability, backlog, layout, npm build/lint, node --test (5/5), backend suite 5430 passed / 124 skipped, frontend e2e package-mount 3/3.
+- Ran the docker-compose e2e UI harness locally for the first time (CI-exact compose invocation; host-port remapped via a /tmp override because the rootless docker daemon held 8101).
+- Repaired what actually failed: typed-client ratchet (22 stale rows + 3 new identities), doc-links (2 moved-path links), visual-artifact-boundary.spec.ts paths, app-shell-loading.spec.ts CSS apostrophe quoting, lib/debug.ts module-scope `import.meta.env.DEV` crash under plain esbuild (deck harness blank page).
 
 ## What worked
-- Boundary gate proven both ways: `node --test tests/ci/shell-boundary.test.cjs` 5/5; violation fixture exits 1; `npm run build` runs it first (DoD: build error).
-- `npm run build` green (tsc ×2 + gate + vite); DesignStudio (78.7 kB) / DeckBuilder (31.5 kB) ship as separate lazy chunks — not compiled into the shell bundle.
-- Full backend suite: `uv run pytest packages/hive-conductor/backend/tests -q` → **5430 passed, 124 skipped, 0 failed**.
-- e2e runtime proof: `package-mount-report.spec.ts` **3 passed** (unmounted → "Requires package Canvas & Design Studio" + host reason + zero design-API calls; /decks same gate; mounted → page renders). It caught a real react-router bug (component child of `<Routes>`).
-- Gates CI-exact: check-workspace-retirement OK (89 entries), check-suite-inventory ok (21 suites, after `uv sync --locked --extra dev` + bootstrap extra for mypy), check-frontend-accessibility, check-frontend-no-bee-theme, playwright harness import closure (2 passed), verify-monorepo-layout, check-backlog-consistency, ruff check/format (7969 files), mypy --strict maistro-core (917 files), npm lint (93 baseline groups, counts unchanged — only paths renamed).
+- The split's core claims all reproduced: build gate fails live on a probe import (exit 1, named violation) and passes clean; DesignStudio (78.7 kB) / DeckBuilder (31.5 kB) ship as separate lazy chunks; package-mount e2e 3/3; backend shell↔host contract suites pass.
+- Docker e2e re-run after repairs: **266 passed, 0 failed, exit 0** (was 253/5/1) — the hosted-CI residual from all three prior retros is closed.
+- Typed-client ledger banked via the gate's own `--write-baseline`: 67→46 hand-typed, 14→13 raw_fetch, zero additions, no grant — a pure shrink, per the gate's "a fixed entry must be deleted" contract.
+- Moving the two new types to `lib/` follows documented precedent (chatUi.ts: "Under `lib/` for the typed-client ratchet").
 
 ## What didn't
-- Driver-provided check-*.log files did not exist (prior attempt 3e1406b died on 429 with `checks: []`), so all validation ran here.
-- The worktree carried an uncommitted inherited `ATTEMPT-RETRO.md` from the L2828/PR #2835 lane (the stale retrospective the dispatch digest quoted). It is preserved in git history (commit 8402b58a4f) and replaced per the retro contract; no other prior work existed.
-- The stale retrospective quoted in the dispatch digest (PR #2835, fleet comms, AC-5/AC-6) belongs to a different issue lineage — ignored per snapshot discipline.
-- Hit 4 self-inflicted failures and fixed them: eslint.config.js brace loss on edit; JS apostrophe-quoting in spec selectors; "hive" word in my own AppShell comment tripping the bee-theme gate; ledger asset-path mismatches after the move (all resolved above).
+- Combining pytest roots in one invocation (maistro-core + hive-conductor) hits a pre-existing `config` module-name collision (reproduced at base 716bdc32bf; per-package runs pass) — scoped runs are mandatory.
+- My first PackageMountGateProps import used a multi-line `import { type X }` — the typed-client scan flags any line starting with `type`, including import members; single-line import form is required.
+- First docker e2e run failed on `0.0.0.0:8101: address already in use` (rootlesskit, not a container) — needed the compose ports override.
 
 ## What might work next
-- Hosted CI re-run needed for the docker e2e harness jobs (e2e-ui compose specs were path-updated but not executed locally).
-- Remaining shell scope stays with epic siblings: pattern picker, import/export, widget registry as product surfaces (#2861 protocols, #2863 catalog, #2864 commerce); further page migrations (Missions/DagBuilder/Schedules…) follow the same manifest pattern — each needs a manifest entry + route removal + spec path updates.
-- The `conductor_name` Python identifier/setting key is intentionally kept (API contract); a later issue may rename it with an OpenAPI regen + migration.
-- accessibility-baseline.json keys were renamed for moved files (counts identical); the ratchet should shrink as a11y debt is fixed page-by-page.
+- Merge origin/develop (15 commits ahead; only overlapping paths: this ATTEMPT-RETRO.md and a one-line @vitejs/plugin-react bump — no conflict expected).
+- Hosted CI re-run still worthwhile for runner-environment parity, but every job this branch touches is now proven locally.
+- `conductor_name` identifier/setting key intentionally kept (API contract); rename later via OpenAPI regen. Remaining shell scope stays with epic siblings #2861/#2863/#2864.

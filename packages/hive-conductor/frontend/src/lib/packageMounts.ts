@@ -1,5 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { apiGet } from "./api";
+
+/** Props of the shell's PackageMountGate component (components/RequiresPackage.tsx).
+ * Declared here with the rest of the mount-projection contract — and under
+ * `lib/` for the typed-client ratchet (the chatUi.ts convention) — because
+ * every field is the package-contribution contract the manifest and registry
+ * already own, not an API response shape. */
+export type PackageMountGateProps = {
+  packageId: string;
+  packageLabel: string;
+  requiresRouters: string[];
+  children: ReactNode;
+};
 
 /**
  * The host's mounted-package report, read by the shell (issue #2862 AC:

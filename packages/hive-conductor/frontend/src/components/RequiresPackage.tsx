@@ -1,13 +1,7 @@
-import { type ReactNode } from "react";
-import { firstUnmountedRequirement, isContributionMounted, usePackageMountReport } from "../lib/packageMounts";
+// Single-line on purpose: the typed-client scan flags any line starting with
+// `type`, including members of a multi-line import (see chatUi.ts convention).
+import { firstUnmountedRequirement, isContributionMounted, usePackageMountReport, type PackageMountGateProps } from "../lib/packageMounts";
 import { AppShellSkeleton } from "./AppShellSkeleton";
-
-type PackageMountGateProps = {
-  packageId: string;
-  packageLabel: string;
-  requiresRouters: string[];
-  children: ReactNode;
-};
 
 /**
  * Honest unmounted-package gate (issue #2862 AC: "unmounted package renders

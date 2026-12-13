@@ -74,8 +74,8 @@ as product surfaces) remains with the epic's sibling issues (#2861, #2863,
 
 ## Executed evidence
 
-- `uv run pytest packages/hive-conductor/backend/tests -q` — 5416 passed,
-  124 skipped, 0 failed (after the two path updates above).
+- `uv run pytest packages/hive-conductor/backend/tests -q` — 5430 passed,
+  124 skipped, 0 failed (full package suite, re-run at the final head).
 - `uv run pytest tests/test_check_frontend_accessibility.py` — 13 passed;
   `tests/test_playwright_harness_import_closure.py` — 2 passed.
 - `node --test tests/ci/shell-boundary.test.cjs` — 5 passed.
@@ -87,6 +87,53 @@ as product surfaces) remains with the epic's sibling issues (#2861, #2863,
 - `packages/hive-conductor/frontend/e2e/package-mount-report.spec.ts` —
   3 passed (see Test delta).
 - Residual (not locally provable, unchanged in kind from prior attempts):
-  docker-compose e2e harness jobs (`e2e-ui` bundling specs were path-updated
-  but not executed here), and the worksurface-level shell scope that remains
-  with the epic's sibling issues.
+  the worksurface-level shell scope that remains with the epic's sibling
+  issues.
+
+## Verification round 2 (2026-12-13, this head) — CI gates re-run from scratch
+
+Two CI gates actually failed at the round-1 head and were repaired with
+real evidence (not scanner guesses):
+
+- **frontend-typed-client ratchet** (exit 1): the move left 22 stale rows at
+  the old `src/pages/` identities, and the branch introduced 3 new
+  identities (`AppShell.tsx NavItem`, `RequiresPackage.tsx
+  PackageMountGateProps` — new hand_typed debt; `packages/canvas/
+  DeckBuilder.tsx:68` raw_fetch — the deck-assist fetch moved with the
+  file). Repair, per the gate's own contract ("a fixed entry must be deleted
+  in the change that removes the debt", no authorization needed for a
+  shrink): the two new local types moved to `lib/` following the documented
+  chatUi.ts convention ("Under `lib/` for the typed-client ratchet") —
+  `NavItem` → new `lib/shellNav.ts`, `PackageMountGateProps` →
+  `lib/packageMounts.ts` (its own projection contract) — and the moved
+  deck-assist fetch now goes through the shared `apiPost` helper (same-origin
+  is fetch's default; adds #1420 RUM instrumentation and ApiError detail,
+  handled by the existing catch). Ledger banked with the gate's own
+  `--write-baseline`: **67→46 hand-typed, 14→13 raw_fetch, zero additions**.
+  No grant was added or needed; nothing was weakened.
+- **doc links** (exit 1): M3-E-EXTRACTION-INVENTORY.md:43 still pointed at
+  the moved DeckBuilder.tsx / deckSanitizer.ts paths — repointed.
+
+Runtime proof the prior attempts could not produce locally: the
+**docker-compose e2e UI harness ran here (CI-exact compose invocation)** —
+first run 253 passed / 5 failed / 1 flaky, root-caused and repaired, second
+run **266 passed, 0 failed, exit 0**:
+
+- `tests/e2e/visual-artifact-boundary.spec.ts` still read the moved sources
+  at their old paths at runtime (the only spec the branch's path sweep
+  missed) — path constants updated to `packages/canvas/...`.
+- `tests/e2e/app-shell-loading.spec.ts` used CSS selectors with an unescaped
+  apostrophe (`[aria-label='Loading mAIstro's Workshop']`) — a parse error,
+  not a product bug — re-quoted with double-quoted attribute values.
+- The apiPost change exposed a real latent bug: `lib/debug.ts` read
+  `import.meta.env.DEV` at module scope, which throws under the plain-esbuild
+  deck harness (rum.ts already documents and guards this exact hazard); made
+  defensive with rum.ts's documented pattern (semantics preserved in Vite:
+  DEV && VITE_DEBUG_API !== "false"), verified by the green docker re-run.
+
+Gates re-run green after the repairs: ruff check/format, mypy (10-package
+argv), typed-client, doc-links, workspace-retirement, suite inventory,
+a11y + bee-theme + no-shell-boundary drift, `npm run build`/`lint`,
+node --test boundary 5/5, package-mount e2e 3/3, shell-contract backend
+suites. The `conductor_name` Python identifier/setting key stays (API
+contract); worksurface-level shell scope stays with epic siblings.

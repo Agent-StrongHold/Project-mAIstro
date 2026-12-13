@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { clearUiState } from "../lib/uiState";
+import type { NavItem } from "../lib/shellNav";
 import { contributions } from "../packageRegistry";
 import { LandingSuggestionBanner } from "./LandingSuggestionBanner";
 import { LastSurfaceTracker } from "./LastSurfaceTracker";
@@ -105,14 +106,7 @@ const fullNav = [
 // manifest via src/packageRegistry.ts — a package lands its nav by editing
 // its manifest, not by patching shell-owned lists. Entries carry no scope:
 // mount-state honesty happens at the route (PackageMountGate), and
-// authorization stays at the API.
-type NavItem = {
-  to: string;
-  icon: (typeof Palette);
-  label: string;
-  surface?: string;
-  scope?: string;
-};
+// authorization stays at the API. (NavItem's shape lives in lib/shellNav.ts.)
 const PACKAGE_ICONS = {
   palette: Palette,
 } as const;
