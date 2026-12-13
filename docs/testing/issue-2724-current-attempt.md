@@ -1,5 +1,50 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Focused repair assessment at `8f07e4d98d` — job `499831c651a6432bb66de248f7465dd9`
+
+**BLOCKED, not certified — owner evidence boundary unchanged.** This job's
+directory again contains **no `check-*.log` files**; no driver validation can be
+claimed. The round inherited an in-progress develop sync merge (MERGE_HEAD
+`48254f8d248f`) whose only conflict was the per-lane scratch `ATTEMPT-RETRO.md`;
+resolved in place preserving both lanes and the staged #2867/#2869
+implementation, committed as `8f07e4d98d`. No GitHub mutations, no
+ledger/grant edits, no test or production-code changes this round.
+
+Fresh validation at `8f07e4d98d` (all commands via `uv run`, long timeouts):
+
+- `ruff check .` and `ruff format --check .`: exit 0 (8096 files).
+- CI-exact vulture (`packages/*/src --min-confidence 60 --exclude
+  '*/third_party/*'`): 1196 reviewed identities = 1196 findings, unclassified 0.
+- CI-exact xenon after `uv pip install xenon` (worktree venv ships base deps
+  only): 124 block violations = `XENON_BASELINE: 124`, module and average axes
+  clean; `tests/test_complexity_gate_scope.py` 5 passed. The stale driver
+  finding (job a4641f0's `check-1.log`, ruff C901 on
+  `hive-conductor/backend/main.py:213 lifespan`) **does not reproduce** —
+  `ruff check packages/hive-conductor/backend/main.py` passes at this head.
+- `check-radon-baseline.py`: 124 = 124; `check-promotion-surface.py`,
+  `check-reachability.py`, `check-shipped-surface-truth.py`,
+  `check-suite-inventory.py` (21 suites / 41628 identities): all exit 0. mypy:
+  no issues in 1042 source files.
+- Certification gate: default mode exit 0 — **ADMISSIBLE 9/9** at
+  `8f07e4d98d9678cf0bdc23b19a657dc7acc76ee0`, nothing claimed; strict `--gate`
+  exits 1 as designed (`exit_ready=false`, `candidate_sha=null`, `claims={}`).
+- Merged #2867/#2869 implementation: `packages/maistro-design/tests` 782 passed
+  / 1 skipped; `test_design_packs_route.py` 5 passed.
+- #2724 batteries: composition + canonical settlement + shipped OIDC verifier
+  + certification pack **199 passed**; hive `hitl or interaction` **169 passed**.
+- Real PG (container `maistro-2724-fe241628-pg`, DSN read from `docker
+  inspect`, asyncpg-verified `alembic_version=077`, `MAISTRO_REQUIRE_PG_LEGS=1`):
+  core interactions + human-branch + settlement replicas + server continuation
+  + OIDC door + process-restart + composition = **146 passed, zero skipped**.
+
+Acceptance status is unchanged from the previous round: AC1–AC3 have fresh
+local/real-PG executed evidence; the deployed email → Entra AND Google → scoped
+browser UI → policy-required exact-effect signing → canonical continuation UAT
+and green hosted CI at the exact candidate (AC4 and the scope-level UAT
+requirements) remain **UNVERIFIED** and unproducible from this lane (no push,
+no deployed provider test bed). DOD remains **UNVERIFIED**; claims stay empty;
+canonical Goal → Graph → Run → NodeRun → Attempt unchanged.
+
 ## Focused repair assessment at `4d199a025d70` — job `d8271c33daf547e28add29db6f5dc874`
 
 **BLOCKED, not certified.** Frozen scope: #2724 only, exact starting HEAD
