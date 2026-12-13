@@ -1076,6 +1076,50 @@ class TestInheritance:
         assert compiled.inheritance_chain == ("test-pack",)
         assert len(compiled.effective_prompt) == 1
 
+    @pytest.mark.contract("behavioral")
+    @pytest.mark.scope("unit")
+    def test_compiled_hash_tracks_ancestor_content(self) -> None:
+        """A newer registered ancestor version re-addresses the child's profile.
+
+        The compiled profile is content-addressed over the resolved prompt and
+        the version-qualified ancestor chain: registering a newer version of a
+        parent must change the hash of every pack that extends it, and the
+        child's next selection must resolve against that newer parent.
+        """
+        parent_v1 = _valid_pack(
+            id="parent-pack",
+            version="1.0.0",
+            prompt=[PromptSection(name="base", content="parent content v1")],
+        )
+        child = _valid_pack(
+            id="child-pack",
+            extends="parent-pack",
+            prompt=[PromptSection(name="leaf", content="child content")],
+        )
+        registry = PackRegistry(harness_version="1.5.0")
+        registry.register(parent_v1)
+        registry.register(child)
+
+        compiled_v1 = registry.select_pack("child-pack", actor="user", caller_grants=())
+        prompt_map_v1 = {s.name: s.content for s in compiled_v1.effective_prompt}
+        assert prompt_map_v1["base"] == "parent content v1"
+        assert compiled_v1.inheritance_chain == ("parent-pack@1.0.0", "child-pack")
+
+        parent_v2 = _valid_pack(
+            id="parent-pack",
+            version="1.0.1",
+            prompt=[PromptSection(name="base", content="parent content v2")],
+        )
+        registry.register(parent_v2)
+
+        compiled_v2 = registry.select_pack("child-pack", actor="user", caller_grants=())
+
+        # The child's compiled profile is re-addressed against the newer parent
+        assert compiled_v2.content_hash != compiled_v1.content_hash
+        prompt_map_v2 = {s.name: s.content for s in compiled_v2.effective_prompt}
+        assert prompt_map_v2["base"] == "parent content v2"
+        assert compiled_v2.inheritance_chain == ("parent-pack@1.0.1", "child-pack")
+
 
 class TestMatchSelector:
     """Tests for MatchSelector binding matching."""

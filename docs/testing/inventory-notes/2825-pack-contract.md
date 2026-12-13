@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +61
+  packages/maistro-core/tests: +62
 ---
 
 # Test Inventory Note: #2825 Pack Contract
@@ -27,7 +27,7 @@ Added comprehensive test suite for the Model Adaptation Pack Contract implementa
 - `TestToolCallPolicy` (3 tests): Tool call format and repair policy
 - `TestThinkingPolicy` (2 tests): Thinking effort configuration
 
-Total: 61 tests added (58 initial + 3 repair tests).
+Total: 62 tests added (58 initial + 4 repair tests).
 
 ## Repair additions (CI-repair round, 2026-12-12)
 
@@ -42,6 +42,10 @@ Total: 61 tests added (58 initial + 3 repair tests).
   replaces the grandparent's section when the leaf does not redefine it.
 - `test_hash_is_content_addressed` pins the resolved-content hash payload (manifest +
   effective tools + resolved prompt + versioned ancestor chain).
+- `test_compiled_hash_tracks_ancestor_content`: registering a newer parent version
+  re-addresses the child's compiled profile — the hash covers the resolved prompt and the
+  version-qualified ancestor chain, so a newer ancestor cannot leave child hashes stale
+  (proven mutation-sensitive: it fails when the hash is reduced to the leaf manifest).
 - The tier restriction is now enforced independently of caller grants: an inferred pack's
   write tool is stripped even from a write-authorized caller (AC-3).
 
