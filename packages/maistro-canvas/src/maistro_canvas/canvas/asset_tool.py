@@ -282,15 +282,37 @@ def _ser_instance(i: AssetInstance) -> dict[str, Any]:
     }
 
 
-def _deser_instance(d: dict[str, Any]) -> AssetInstance:
-    raw_def = d["definition"]
+def _deser_lora_stack(raw: list[dict[str, Any]] | None) -> tuple[LoraRef, ...]:
+    return tuple(
+        LoraRef(name=str(item["name"]), weight=float(item.get("weight", 1.0)))
+        for item in (raw or [])
+    )
+
+
+def _deser_rig_binding(binding_d: dict[str, Any] | None) -> RigBinding | None:
+    if binding_d is None:
+        return None
+    return RigBinding(
+        rig_id=str(binding_d["rig_id"]),
+        pose=binding_d.get("pose"),
+        bone_overrides={
+            k: (float(v[0]), float(v[1]))
+            for k, v in (binding_d.get("bone_overrides") or {}).items()
+        },
+    )
+
+
+def _deser_instance_definition(raw_def: Any) -> AssetDefinition | str:
     if isinstance(raw_def, str):
-        definition: AssetDefinition | str = raw_def
-    elif isinstance(raw_def, dict):
-        definition = _deser_definition(raw_def)
-    else:
-        msg = f"definition must be str or dict, got {type(raw_def).__name__}"
-        raise TypeError(msg)
+        return raw_def
+    if isinstance(raw_def, dict):
+        return _deser_definition(raw_def)
+    msg = f"definition must be str or dict, got {type(raw_def).__name__}"
+    raise TypeError(msg)
+
+
+def _deser_instance(d: dict[str, Any]) -> AssetInstance:
+    definition = _deser_instance_definition(d["definition"])
     transform = d.get("transform") or {}
     slot_d = d.get("slot")
     occl = d.get("occlusion") or {"in_front_of": [], "behind": []}
@@ -326,22 +348,8 @@ def _deser_instance(d: dict[str, Any]) -> AssetInstance:
         history=tuple(d.get("history", [])),
         z_index=int(d.get("z_index", 0)),
         ip_adapter_refs=tuple(d.get("ip_adapter_refs", [])),
-        lora_stack=tuple(
-            LoraRef(name=str(item["name"]), weight=float(item.get("weight", 1.0)))
-            for item in (d.get("lora_stack") or [])
-        ),
-        rig_binding=(
-            RigBinding(
-                rig_id=str(binding_d["rig_id"]),
-                pose=binding_d.get("pose"),
-                bone_overrides={
-                    k: (float(v[0]), float(v[1]))
-                    for k, v in (binding_d.get("bone_overrides") or {}).items()
-                },
-            )
-            if (binding_d := d.get("rig_binding")) is not None
-            else None
-        ),
+        lora_stack=_deser_lora_stack(d.get("lora_stack")),
+        rig_binding=_deser_rig_binding(d.get("rig_binding")),
     )
 
 

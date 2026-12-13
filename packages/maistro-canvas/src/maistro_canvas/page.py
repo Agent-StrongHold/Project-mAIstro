@@ -42,11 +42,12 @@ from maistro_canvas.types import (
     CanvasNotFoundError,
     LayerImageMissingError,
     LayerNotFoundError,
+    UnknownPoseError,
 )
 
 if TYPE_CHECKING:
     from maistro_canvas.layers import LoraRef, RenderStyle
-    from maistro_canvas.protocols import CompositorService, ImageData
+    from maistro_canvas.protocols import CharacterRigService, CompositorService, ImageData
     from maistro_canvas.types import CanvasRecord, CompositeResult
 
 #: LayerKind → the legacy pixel compositor's layer_type vocabulary.
@@ -154,7 +155,7 @@ class AssetStorePageService:
         *,
         org_id: str,
         default_model_id: str = "default",
-        rig_service: AssetRigService | None = None,
+        rig_service: CharacterRigService | None = None,
     ) -> None:
         if not org_id:
             msg = "AssetStorePageService requires the org scope its actions run under"
@@ -165,7 +166,7 @@ class AssetStorePageService:
         self._compositor = compositor
         self._org_id = org_id
         self._default_model_id = default_model_id
-        self._rigs = (
+        self._rigs: CharacterRigService = (
             rig_service
             if rig_service is not None
             else AssetRigService(
@@ -215,6 +216,8 @@ class AssetStorePageService:
             raise ValueError(msg)
         instance = await self._require_instance(instance_id)
         defn = await self._resolve_definition(instance)
+        if instance.rig_binding is not None:
+            await self._resolve_layer_pose(instance, defn)
         prompt = compose_prompt(
             world_style=world_style,
             render_style=render_style,
@@ -269,7 +272,10 @@ class AssetStorePageService:
         instance = await self._require_instance(instance_id)
         defn = await self._resolve_definition(instance)
         if defn.rig is not None:
-            await self._rigs.assert_face_protection(defn.asset_id, region)
+            if isinstance(instance.definition, str):
+                await self._rigs.assert_face_protection(defn.asset_id, region)
+            else:
+                AssetRigService.assert_face_protection_for_rig(defn.rig, defn.asset_id, region)
         if not instance.history:
             msg = f"Layer {instance_id!r} has no current image to refine"
             raise LayerImageMissingError(msg)
@@ -345,6 +351,16 @@ class AssetStorePageService:
                 )
             )
         return records
+
+    async def _resolve_layer_pose(self, instance: AssetInstance, defn: AssetDefinition) -> None:
+        assert instance.rig_binding is not None
+        if isinstance(instance.definition, str):
+            await self._rigs.resolve_pose(defn.asset_id, instance.rig_binding)
+            return
+        if defn.rig is None:
+            msg = f"Asset {defn.asset_id!r} has no rig to resolve a pose against"
+            raise UnknownPoseError(msg)
+        AssetRigService.resolve_pose_for_rig(defn.rig, defn.asset_id, instance.rig_binding)
 
     async def _require_instance(self, instance_id: str) -> AssetInstance:
         instance = await self._store.get_instance(instance_id, org_id=self._org_id)

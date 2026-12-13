@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-canvas/tests: +52
+  packages/maistro-canvas/tests: +59
   packages/maistro-server/tests: +1
 ---
 # 2865-canvas-layered-page-character-rig
@@ -10,7 +10,7 @@ Issue #2865 (M3-E): canvas protocols — `LayeredPage`, `CharacterRig`,
 
 ## What moved
 
-**`packages/maistro-canvas/tests` +52** — four modules:
+**`packages/maistro-canvas/tests` +59** — four modules:
 
 - `test_rig.py` (+21): the `CharacterRigService` over the canonical asset
   store — rig persisted on the definition (no second store), definition
@@ -22,7 +22,7 @@ Issue #2865 (M3-E): canvas protocols — `LayeredPage`, `CharacterRig`,
   including the no-head-region rig), allowed with one, non-head regions
   and unrigged assets pass, before-egress ordering asserted by the empty
   call log.
-- `test_layered_page.py` (+19): the `LayeredPageService` — occlusion-beats-z
+- `test_layered_page.py` (+21): the `LayeredPageService` — occlusion-beats-z
   paint order, one-layer regeneration appends only that layer's history
   (isolation asserted against the store), conditioning forwarded to the
   client (sheet reused at its persisted revision — generated once,
@@ -30,20 +30,26 @@ Issue #2865 (M3-E): canvas protocols — `LayeredPage`, `CharacterRig`,
   stack, composed prompt carrying base/nudge/skin binding),
   world-style required before any store read, append-only history with
   rollback-as-re-append, identity-guarded refine (refused without mask
-  with zero egress calls, allowed with mask, non-head region free),
-  PIL compositing from history current images, ungenerated layers as
-  transparent gaps, non-uniform scale refused, and export persisting the
-  flat composite with a snapshot that carries no per-layer data.
-- `test_page_routes.py` (+11): rig routes (round trip, 409 id mismatch,
-  404 unrigged/unknown), instance conditioning over the wire (round trip,
-  dangling registry id refused), page route paint order, regenerate /
-  set-image / composite / export routes, and honest 503
-  `PAGE_SERVICE_UNAVAILABLE` on every page route when the composition has
-  not wired a page service.
-- `test_asset_store.py` (+1): instance store round trip preserving
+  with zero egress calls, allowed with mask, non-head region free —
+  covering both registered and inline rigged definitions), rig-binding
+  pose validation before egress in `regenerate_layer` (registered and
+  inline), PIL compositing from history current images, ungenerated
+  layers as transparent gaps, non-uniform scale refused, and export
+  persisting the flat composite with a snapshot that carries no
+  per-layer data.
+- `test_page_routes.py` (+15): rig routes (round trip, 409 id mismatch,
+  404 unrigged/unknown, 404 on PUT for unknown asset), instance
+  conditioning over the wire (round trip, dangling registry id refused),
+  page route paint order, regenerate (incl. 400 without world style) /
+  set-image (incl. 404 foreign canvas) / refine (200 append, 404 foreign
+  canvas, 409 `IDENTITY_PROTECTION` without face mask) / composite /
+  export routes, and honest 503 `PAGE_SERVICE_UNAVAILABLE` on every page
+  route when the composition has not wired a page service.
+- `test_asset_store.py` (+2): instance store round trip preserving
   `ip_adapter_refs`, `lora_stack`, and `rig_binding` — plus the degenerate
   default (legacy-shaped rows read back with empty conditioning and no
-  binding, nothing fabricated).
+  binding, nothing fabricated) — and PostgreSQL upsert-parameter /
+  rig-binding / slot / LoRA SerDes helper round trips.
 
 **`packages/maistro-server/tests` +1** — the governed image client
 accepts the new layer-conditioning protocol arguments and stays the

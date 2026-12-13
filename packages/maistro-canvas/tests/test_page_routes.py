@@ -34,6 +34,8 @@ TEST_TOKEN = "test-canvas-token"
 #: handlers under test.
 ORG = "default"
 
+pytestmark = [pytest.mark.contract("boundary")]
+
 
 @pytest.fixture
 def store() -> InMemoryAssetStore:
@@ -268,9 +270,94 @@ def test_page_routes_503_when_service_not_wired(bare_client: TestClient) -> None
     for url, body in (
         ("/v2/canvas/canvases/c1/layers/x/regenerate", {"world_style": _world_style_body()}),
         ("/v2/canvas/canvases/c1/layers/x/image", {"image_ref": "/x.png"}),
+        ("/v2/canvas/canvases/c1/layers/x/refine", {"prompt": "sharper"}),
         ("/v2/canvas/canvases/c1/composite", None),
         ("/v2/canvas/canvases/c1/export", None),
     ):
         r = bare_client.post(url, json=body)
         assert r.status_code == 503
         assert r.json()["detail"]["code"] == "PAGE_SERVICE_UNAVAILABLE"
+
+
+def test_define_rig_404_on_unknown_asset(client: TestClient) -> None:
+    rig = {
+        "rig_id": "rig-ghost",
+        "asset_id": "ghost",
+        "geometry": {"kind": "CharacterPose", "bones": {"hip": [0.5, 0.5]}},
+    }
+    r = client.put("/v2/canvas/asset-definitions/ghost/rig", json=rig)
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == "ASSET_DEFINITION_NOT_FOUND"
+
+
+def test_regenerate_layer_400_without_world_style(
+    client: TestClient, harness: _PageHarness
+) -> None:
+    asyncio.run(_seed_character_page(harness.store))
+    r = client.post("/v2/canvas/canvases/c1/layers/bg/regenerate", json={})
+    assert r.status_code == 400
+
+
+def test_set_layer_image_404_for_foreign_canvas(client: TestClient, harness: _PageHarness) -> None:
+    asyncio.run(_seed_character_page(harness.store))
+    r = client.post("/v2/canvas/canvases/other/layers/bg/image", json={"image_ref": "/picked.png"})
+    assert r.status_code == 404
+
+
+def test_refine_layer_route_appends_history_and_guards_identity(
+    client: TestClient, harness: _PageHarness
+) -> None:
+    asyncio.run(_seed_character_page(harness.store))
+    # Foreign canvas -> 404 before egress.
+    r = client.post(
+        "/v2/canvas/canvases/other/layers/bg/refine",
+        json={"prompt": "softer clouds", "region": "full", "strength": 0.5},
+    )
+    assert r.status_code == 404
+
+    # Happy path appends refined image to history.
+    r = client.post(
+        "/v2/canvas/canvases/c1/layers/bg/refine",
+        json={"prompt": "softer clouds", "region": "full", "strength": 0.5},
+    )
+    assert r.status_code == 200
+    assert r.json()["history"] == ["/sky.png", "/refined-1.png"]
+
+    # Rigged character without face_mask -> 409 IDENTITY_PROTECTION.
+    assert (
+        client.post(
+            "/v2/canvas/asset-definitions",
+            json={"asset_id": "hero", "kind": "character", "base_prompt": "hero"},
+        ).status_code
+        == 201
+    )
+    assert (
+        client.put(
+            "/v2/canvas/asset-definitions/hero/rig",
+            json={
+                "rig_id": "rig-hero",
+                "asset_id": "hero",
+                "geometry": {"kind": "CharacterPose", "bones": {"hip": [0.5, 0.5]}},
+                "head_region": {"x": 0.3, "y": 0.1, "w": 0.4, "h": 0.3},
+            },
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/v2/canvas/asset-instances",
+            json={
+                "instance_id": "hero-inst",
+                "canvas_id": "c1",
+                "definition": "hero",
+                "history": ["/hero.png"],
+            },
+        ).status_code
+        == 200
+    )
+    r = client.post(
+        "/v2/canvas/canvases/c1/layers/hero-inst/refine",
+        json={"prompt": "sharper smile", "region": "face"},
+    )
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "IDENTITY_PROTECTION"

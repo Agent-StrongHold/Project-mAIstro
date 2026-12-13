@@ -99,6 +99,17 @@ class AssetRigService:
         if rig is None:
             msg = f"Asset {asset_id!r} has no rig to resolve a pose against"
             raise UnknownPoseError(msg)
+        return self.resolve_pose_for_rig(rig, asset_id, binding)
+
+    @staticmethod
+    def resolve_pose_for_rig(
+        rig: CharacterRig, asset_id: str, binding: RigBinding
+    ) -> CharacterPose:
+        """Resolve a skeleton binding against an already-loaded rig.
+
+        Same rules as :meth:`resolve_pose`, for inline (unregistered)
+        definitions that carry their rig directly.
+        """
         if binding.rig_id != rig.rig_id:
             msg = (
                 f"RigBinding names rig {binding.rig_id!r} but asset"
@@ -139,6 +150,16 @@ class AssetRigService:
             # An unrigged character has no declared identity area; the
             # generation-side protection is its AssetSheet conditioning.
             return
+        self.assert_face_protection_for_rig(rig, asset_id, region)
+
+    @staticmethod
+    def assert_face_protection_for_rig(rig: CharacterRig, asset_id: str, region: str) -> None:
+        """Face-protection guard against an already-resolved rig.
+
+        Same rules as :meth:`assert_face_protection`, but takes the rig
+        directly so inline (unregistered) definitions get the same
+        protection as registry-backed ones.
+        """
         if region not in HEAD_TOUCHING_REGIONS:
             return
         mask = rig.head_region.face_mask if rig.head_region is not None else None

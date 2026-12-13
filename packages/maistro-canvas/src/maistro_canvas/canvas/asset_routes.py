@@ -306,6 +306,12 @@ class SetLayerImageRequest(BaseModel):
     image_ref: str
 
 
+class RefineLayerRequest(BaseModel):
+    prompt: str
+    region: str = "full"
+    strength: float = 0.6
+
+
 class BookIn(BaseModel):
     book_id: str
     title: str
@@ -1012,7 +1018,7 @@ def make_router(
     # ── Layered page (#2865) ──────────────────────────────────────
 
     @router.get("/canvases/{canvas_id}/page", response_model=PageOut)
-    async def layered_page(
+    async def page(
         canvas_id: str = Path(...),
         store: AssetStore = Depends(store_dep),
         auth: Principal = Depends(get_current_user),
@@ -1118,6 +1124,42 @@ def make_router(
             raise _http_error(exc) from exc
         return _instance_to_out(updated)
 
+    @router.post(
+        "/canvases/{canvas_id}/layers/{instance_id}/refine", response_model=AssetInstanceOut
+    )
+    async def refine_layer(
+        canvas_id: str = Path(...),
+        instance_id: str = Path(...),
+        body: RefineLayerRequest = Body(...),
+        store: AssetStore = Depends(store_dep),
+        auth: Principal = Depends(get_current_user),
+    ) -> AssetInstanceOut:
+        if page_service is None:
+            raise HTTPException(
+                503,
+                {
+                    "detail": "layered page service not wired into this router",
+                    "code": "PAGE_SERVICE_UNAVAILABLE",
+                },
+            )
+        try:
+            instance = await store.get_instance(instance_id, org_id=scope_org_id(auth))
+            if instance is None or instance.canvas_id != canvas_id:
+                raise HTTPException(404, {"detail": f"AssetInstance {instance_id!r} not found"})
+            await page_service.refine_layer(
+                instance_id,
+                prompt=body.prompt,
+                region=body.region,
+                strength=body.strength,
+            )
+            updated = await store.get_instance(instance_id, org_id=scope_org_id(auth))
+            assert updated is not None  # just persisted by refine_layer
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise _http_error(exc) from exc
+        return _instance_to_out(updated)
+
     async def _composite_response(canvas_id: str) -> Response:
         if page_service is None:
             raise HTTPException(
@@ -1134,7 +1176,7 @@ def make_router(
         return Response(content=result.image_bytes, media_type="image/png")
 
     @router.post("/canvases/{canvas_id}/composite", response_class=Response)
-    async def composite_page(
+    async def composite(
         canvas_id: str = Path(...),
         auth: Principal = Depends(get_current_user),
     ) -> Response:
@@ -1142,7 +1184,7 @@ def make_router(
         return await _composite_response(canvas_id)
 
     @router.post("/canvases/{canvas_id}/export", response_class=Response)
-    async def export_page(
+    async def export_snapshot(
         canvas_id: str = Path(...),
         auth: Principal = Depends(get_current_user),
     ) -> Response:

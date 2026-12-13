@@ -30,6 +30,7 @@ from maistro_canvas.layers import (
     LayerKind,
     LoraRef,
     OcclusionHint,
+    RigBinding,
     WorldStyle,
 )
 from maistro_canvas.page import AssetStorePageService
@@ -46,9 +47,12 @@ from maistro_canvas.types import (
     IdentityProtectionError,
     LayerImageMissingError,
     LayerNotFoundError,
+    UnknownPoseError,
 )
 
 ORG = "org-page"
+
+pytestmark = [pytest.mark.contract("behavioral")]
 
 
 @pytest.fixture
@@ -637,3 +641,142 @@ def test_service_requires_org_scope() -> None:
             PilCompositorService(DictImageStore({})),
             org_id="",
         )
+
+
+@pytest.mark.asyncio
+async def test_refine_inline_rigged_character_enforces_face_protection(
+    store: InMemoryAssetStore,
+) -> None:
+    """Inline (unregistered) rigged definitions get the same face-protection
+    guard as registry-backed ones before any egress."""
+    gen = FakeImageGenClient()
+    service, _ = _services(store, gen)
+    bind = CharacterPose(bones={"hip": (0.5, 0.5), "head": (0.5, 0.2)})
+    unmasked_rig = CharacterRig(
+        rig_id="rig-inline",
+        asset_id="inline-hero",
+        geometry=bind,
+        head_region=HeadRegion(x=0.3, y=0.1, w=0.4, h=0.3, face_mask=None),
+    )
+    await store.upsert_instance(
+        AssetInstance(
+            instance_id="hero-inline",
+            canvas_id="c1",
+            definition=AssetDefinition(
+                asset_id="inline-hero",
+                kind=LayerKind.CHARACTER,
+                base_prompt="an inline hero",
+                rig=unmasked_rig,
+            ),
+            history=("/hero-v1.png",),
+        ),
+        org_id=ORG,
+    )
+    with pytest.raises(IdentityProtectionError):
+        await service.refine_layer("hero-inline", prompt="brighter lighting", region="full")
+    assert gen.refine_calls == []
+
+    masked_rig = CharacterRig(
+        rig_id="rig-inline",
+        asset_id="inline-hero",
+        geometry=bind,
+        head_region=HeadRegion(x=0.3, y=0.1, w=0.4, h=0.3, face_mask="/masks/inline.png"),
+    )
+    await store.upsert_instance(
+        AssetInstance(
+            instance_id="hero-inline",
+            canvas_id="c1",
+            definition=AssetDefinition(
+                asset_id="inline-hero",
+                kind=LayerKind.CHARACTER,
+                base_prompt="an inline hero",
+                rig=masked_rig,
+            ),
+            history=("/hero-v1.png",),
+        ),
+        org_id=ORG,
+    )
+    refined = await service.refine_layer("hero-inline", prompt="brighter lighting", region="face")
+    assert refined.url == "/refined-1.png"
+    assert len(gen.refine_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_regenerate_layer_validates_rig_binding_before_egress(
+    store: InMemoryAssetStore,
+) -> None:
+    """A layer carrying a RigBinding resolves/validates its pose against the
+    rig before hitting the governed image client — for both registered and
+    inline definitions."""
+    gen = FakeImageGenClient()
+    service, _ = _services(store, gen)
+    bind = CharacterPose(bones={"hip": (0.5, 0.5), "hand_l": (0.3, 0.6)})
+    rig = CharacterRig(
+        rig_id="rig-hero",
+        asset_id="hero",
+        geometry=bind,
+        pose_library={"wave": CharacterPose(bones={"hip": (0.5, 0.5), "hand_l": (0.2, 0.3)})},
+    )
+    await store.register_definition(
+        AssetDefinition(asset_id="hero", kind=LayerKind.CHARACTER, base_prompt="hero", rig=rig),
+        org_id=ORG,
+    )
+    # Invalid pose on a registered definition fails before egress.
+    await store.upsert_instance(
+        AssetInstance(
+            instance_id="hero-bad",
+            canvas_id="c1",
+            definition="hero",
+            rig_binding=RigBinding(rig_id="rig-hero", pose="jump"),
+        ),
+        org_id=ORG,
+    )
+    with pytest.raises(UnknownPoseError):
+        await service.regenerate_layer("hero-bad", world_style=_world_style())
+    assert gen.generate_calls == []
+
+    # Valid pose on a registered definition proceeds to egress.
+    await store.upsert_instance(
+        AssetInstance(
+            instance_id="hero-good",
+            canvas_id="c1",
+            definition="hero",
+            rig_binding=RigBinding(rig_id="rig-hero", pose="wave"),
+        ),
+        org_id=ORG,
+    )
+    result = await service.regenerate_layer("hero-good", world_style=_world_style())
+    assert result.image == "/gen-1.png"
+    assert len(gen.generate_calls) == 1
+
+    # Inline definition with no rig refuses a RigBinding before egress.
+    await store.upsert_instance(
+        AssetInstance(
+            instance_id="inline-unrigged",
+            canvas_id="c1",
+            definition=AssetDefinition(
+                asset_id="inline-x", kind=LayerKind.CHARACTER, base_prompt="x"
+            ),
+            rig_binding=RigBinding(rig_id="rig-hero", pose="wave"),
+        ),
+        org_id=ORG,
+    )
+    with pytest.raises(UnknownPoseError):
+        await service.regenerate_layer("inline-unrigged", world_style=_world_style())
+    assert len(gen.generate_calls) == 1
+
+    # Inline rigged definition validates against its inline rig.
+    await store.upsert_instance(
+        AssetInstance(
+            instance_id="inline-rigged",
+            canvas_id="c1",
+            definition=AssetDefinition(
+                asset_id="hero", kind=LayerKind.CHARACTER, base_prompt="hero", rig=rig
+            ),
+            rig_binding=RigBinding(rig_id="rig-hero", pose="wave"),
+        ),
+        org_id=ORG,
+    )
+    inline_res = await service.regenerate_layer("inline-rigged", world_style=_world_style())
+    assert inline_res.image == "/gen-2.png"
+    assert len(gen.generate_calls) == 2

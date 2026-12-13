@@ -967,55 +967,12 @@ class PostgresAssetStore:
                   updated_at = now()
                 """
             ),
-            {
-                "instance_id": instance.instance_id,
-                "canvas_id": instance.canvas_id,
-                "definition_id": definition_id,
-                "inline_definition": inline_definition,
-                "parent_id": instance.parent_id,
-                "parent_socket": instance.parent_socket,
-                "transform": json.dumps(dataclasses.asdict(instance.transform)),
-                "slot": (
-                    json.dumps(dataclasses.asdict(instance.slot))
-                    if instance.slot is not None
-                    else None
-                ),
-                "anchor": instance.anchor.value if instance.anchor is not None else None,
-                "occlusion": json.dumps(
-                    {
-                        "in_front_of": list(instance.occlusion.in_front_of),
-                        "behind": list(instance.occlusion.behind),
-                    }
-                ),
-                "personalization": (
-                    json.dumps(
-                        {
-                            "kind": instance.personalization.kind,
-                            "binding": instance.personalization.binding,
-                        }
-                    )
-                    if instance.personalization is not None
-                    else None
-                ),
-                "skin_binding": (
-                    json.dumps(instance.skin_binding) if instance.skin_binding is not None else None
-                ),
-                "prompt_nudge": instance.prompt_nudge,
-                "visible": instance.visible,
-                "locked": instance.locked,
-                "history": json.dumps(list(instance.history)),
-                "z_index": instance.z_index,
-                "ip_adapter_refs": json.dumps(list(instance.ip_adapter_refs)),
-                "lora_stack": json.dumps(
-                    [{"name": lora.name, "weight": lora.weight} for lora in instance.lora_stack]
-                ),
-                "rig_binding": (
-                    json.dumps(_ser_rig_binding(instance.rig_binding))
-                    if instance.rig_binding is not None
-                    else None
-                ),
-                "org_id": org_id,
-            },
+            _instance_upsert_params(
+                instance,
+                definition_id=definition_id,
+                inline_definition=inline_definition,
+                org_id=org_id,
+            ),
         )
         return instance
 
@@ -1280,19 +1237,89 @@ def _row_to_definition_dict(row: Any) -> dict[str, Any]:
     }
 
 
+def _instance_upsert_params(
+    instance: AssetInstance,
+    *,
+    definition_id: str | None,
+    inline_definition: str | None,
+    org_id: str,
+) -> dict[str, Any]:
+    return {
+        "instance_id": instance.instance_id,
+        "canvas_id": instance.canvas_id,
+        "definition_id": definition_id,
+        "inline_definition": inline_definition,
+        "parent_id": instance.parent_id,
+        "parent_socket": instance.parent_socket,
+        "transform": json.dumps(dataclasses.asdict(instance.transform)),
+        "slot": (
+            json.dumps(dataclasses.asdict(instance.slot)) if instance.slot is not None else None
+        ),
+        "anchor": instance.anchor.value if instance.anchor is not None else None,
+        "occlusion": json.dumps(
+            {
+                "in_front_of": list(instance.occlusion.in_front_of),
+                "behind": list(instance.occlusion.behind),
+            }
+        ),
+        "personalization": (
+            json.dumps(
+                {
+                    "kind": instance.personalization.kind,
+                    "binding": instance.personalization.binding,
+                }
+            )
+            if instance.personalization is not None
+            else None
+        ),
+        "skin_binding": (
+            json.dumps(instance.skin_binding) if instance.skin_binding is not None else None
+        ),
+        "prompt_nudge": instance.prompt_nudge,
+        "visible": instance.visible,
+        "locked": instance.locked,
+        "history": json.dumps(list(instance.history)),
+        "z_index": instance.z_index,
+        "ip_adapter_refs": json.dumps(list(instance.ip_adapter_refs)),
+        "lora_stack": json.dumps(
+            [{"name": lora.name, "weight": lora.weight} for lora in instance.lora_stack]
+        ),
+        "rig_binding": (
+            json.dumps(_ser_rig_binding(instance.rig_binding))
+            if instance.rig_binding is not None
+            else None
+        ),
+        "org_id": org_id,
+    }
+
+
+def _deser_lora_stack(raw: list[dict[str, Any]] | None) -> tuple[LoraRef, ...]:
+    return tuple(
+        LoraRef(name=str(item["name"]), weight=float(item.get("weight", 1.0)))
+        for item in (raw or [])
+    )
+
+
+def _deser_slot(slot_d: dict[str, Any] | None) -> Slot | None:
+    if slot_d is None:
+        return None
+    return Slot(
+        x=float(slot_d["x"]),
+        y=float(slot_d["y"]),
+        w=float(slot_d["w"]),
+        h=float(slot_d["h"]),
+    )
+
+
 def _coerce_instance(row: Any) -> AssetInstance:
     inline = _load_json(row["inline_definition"], default=None)
-    if inline is not None:
-        definition: AssetDefinition | str = _deser_definition(inline)
-    else:
-        definition = str(row["definition_id"])
+    definition: AssetDefinition | str = (
+        _deser_definition(inline) if inline is not None else str(row["definition_id"])
+    )
     transform_d = _load_json(row["transform"], default={})
-    slot_d = _load_json(row["slot"], default=None)
     occl = _load_json(row["occlusion"], default={"in_front_of": [], "behind": []})
     pers_d = _load_json(row["personalization"], default=None)
     skin_d = _load_json(row["skin_binding"], default=None)
-    ip_d = _load_json(row["ip_adapter_refs"], default=[])
-    lora_d = _load_json(row["lora_stack"], default=[])
     rig_d = _load_json(row["rig_binding"], default=None)
     return AssetInstance(
         instance_id=str(row["instance_id"]),
@@ -1307,16 +1334,7 @@ def _coerce_instance(row: Any) -> AssetInstance:
             sy=float(transform_d.get("sy", 1.0)),
             rotation=float(transform_d.get("rotation", 0.0)),
         ),
-        slot=(
-            Slot(
-                x=float(slot_d["x"]),
-                y=float(slot_d["y"]),
-                w=float(slot_d["w"]),
-                h=float(slot_d["h"]),
-            )
-            if slot_d is not None
-            else None
-        ),
+        slot=_deser_slot(_load_json(row["slot"], default=None)),
         anchor=Anchor(row["anchor"]) if row["anchor"] is not None else None,
         occlusion=OcclusionHint(
             in_front_of=tuple(occl.get("in_front_of", [])),
@@ -1333,11 +1351,10 @@ def _coerce_instance(row: Any) -> AssetInstance:
         locked=bool(row["locked"]),
         history=tuple(_load_json(row["history"], default=[])),
         z_index=int(row["z_index"]),
-        ip_adapter_refs=tuple(str(ref) for ref in (ip_d or [])),
-        lora_stack=tuple(
-            LoraRef(name=str(item["name"]), weight=float(item.get("weight", 1.0)))
-            for item in (lora_d or [])
+        ip_adapter_refs=tuple(
+            str(ref) for ref in (_load_json(row["ip_adapter_refs"], default=[]) or [])
         ),
+        lora_stack=_deser_lora_stack(_load_json(row["lora_stack"], default=[])),
         rig_binding=_deser_rig_binding(rig_d) if rig_d is not None else None,
     )
 

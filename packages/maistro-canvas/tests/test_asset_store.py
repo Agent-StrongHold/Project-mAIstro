@@ -405,6 +405,44 @@ async def test_instance_round_trip_preserves_conditioning_and_rig_binding():
     assert out_bare.rig_binding is None
 
 
+def test_rig_binding_and_instance_upsert_param_serialization_round_trip():
+    """#2865: PostgreSQL parameter builders and rig-binding SerDes helpers
+    round-trip conditioning, slot, and rig bindings cleanly."""
+    import json
+
+    from maistro_canvas.canvas.asset_store import (
+        _deser_lora_stack,
+        _deser_rig_binding,
+        _deser_slot,
+        _instance_upsert_params,
+        _ser_rig_binding,
+    )
+    from maistro_canvas.layers import Slot
+
+    binding = RigBinding(rig_id="rig-a", pose="wave", bone_overrides={"hand_l": (0.2, 0.3)})
+    assert _deser_rig_binding(_ser_rig_binding(binding)) == binding
+
+    assert _deser_slot(None) is None
+    assert _deser_slot({"x": 0.1, "y": 0.2, "w": 0.3, "h": 0.4}) == Slot(x=0.1, y=0.2, w=0.3, h=0.4)
+    assert _deser_lora_stack([{"name": "style-a", "weight": 0.7}]) == (
+        LoraRef(name="style-a", weight=0.7),
+    )
+
+    inst = AssetInstance(
+        instance_id="i1",
+        canvas_id="c1",
+        definition="a",
+        slot=Slot(x=0.0, y=0.0, w=1.0, h=1.0),
+        ip_adapter_refs=("/ref.png",),
+        lora_stack=(LoraRef(name="style-a", weight=0.7),),
+        rig_binding=binding,
+    )
+    params = _instance_upsert_params(inst, definition_id="a", inline_definition=None, org_id=ORG)
+    assert json.loads(params["ip_adapter_refs"]) == ["/ref.png"]
+    assert json.loads(params["lora_stack"]) == [{"name": "style-a", "weight": 0.7}]
+    assert _deser_rig_binding(json.loads(params["rig_binding"])) == binding
+
+
 # ─────────────────────────────────────────────────────────────────────
 # ChildProfile
 # ─────────────────────────────────────────────────────────────────────

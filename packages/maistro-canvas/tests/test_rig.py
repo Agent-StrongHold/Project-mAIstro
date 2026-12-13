@@ -32,6 +32,8 @@ from maistro_canvas.types import (
 
 ORG = "org-rig"
 
+pytestmark = [pytest.mark.contract("behavioral")]
+
 
 def _bind_pose() -> CharacterPose:
     return CharacterPose(
