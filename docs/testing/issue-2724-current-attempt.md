@@ -1,5 +1,66 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Focused repair assessment at `4d199a025d70` — job `d8271c33daf547e28add29db6f5dc874`
+
+**BLOCKED, not certified.** Frozen scope: #2724 only, exact starting HEAD
+`4d199a025d70577e5bfe0788d6bbfffdc8cb17b4`, supplied develop base
+`f5bf1e6b1dc84d5b5bb351abf42c9e90b321fe15`. Tree started clean; previous
+implementation and evidence preserved. Read the supplied dispatch issue and
+prior result, accepted ADR-083026-6c72, canonical settlement adapter and adjacent
+HTTP/PG tests. This round changes documentation only, not execution authority.
+There are no `check-*.log` files in this job directory; no driver checks can be
+claimed. No remote operations or GitHub mutations performed.
+
+Fresh validation (all Python commands via `uv run`, timeout 1200 seconds):
+
+- `ruff check .`: exit 0; `ruff format --check .`: exit 0, 8094 files.
+- `python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60
+  --exclude '*/third_party/*'`: exit 0, 1196 reviewed identities = 1196 findings,
+  unclassified 0. **No actual debt finding to repair or bank**; the permitted
+  CI-repair ledger exception is not a reason to manufacture an amendment.
+- `python scripts/check-external-interaction-certification.py --gate`: exit 1,
+  ADMISSIBLE 9/9 but not certified. Ledger remains `exit_ready=false`,
+  `candidate_sha=null`, `claims={}`. Surface detection is not lifecycle proof.
+- Real PG: reused running container `maistro-2724-fe241628-pg`, read its actual
+  configured connection parameters with `docker inspect` (no guessed DSN),
+  connected with asyncpg and verified `alembic_version=077`. Set
+  `MAISTRO_TEST_PG_DSN` and `MAISTRO_REQUIRE_PG_LEGS=1`, then ran `pytest` over
+  `packages/maistro-core/tests/interactions`, core runs modules
+  `test_pg_external_human_branch_requirements_2724.py` and
+  `test_pg_external_settlement_replicas.py`, and server API modules
+  `test_pg_external_continuation_2724.py`, `test_external_oidc_door_2724.py`,
+  `test_process_restart_2724.py`, `test_interaction_invite_store_composition.py`,
+  with `-x -q`: **146 passed, zero skipped**.
+- `pytest packages/maistro-core/tests/graph/durable_runs/test_hitl_settlement.py
+  packages/maistro-server/tests/api/test_interactions_gateway_2719.py
+  tests/test_external_interaction_certification.py
+  tests/test_external_interaction_production_vectors_2724.py -x -q`:
+  **307 passed, 1 xfailed**. The reference-store reconstruction xfail is not
+  counted as production evidence; real-PG reconstruction/restart passed above.
+- `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -x -q`:
+  **169 passed**, 5380 deselected.
+- `python scripts/check-suite-inventory.py`: exit 0, 21 suites / 41618 unique
+  identities / zero duplicates. No tests added or changed: no inventory delta.
+
+Acceptance: AC1 has freshly executed no-account, independent branch,
+restart/replay/race and revoked/forwarded-link local evidence; AC2 has freshly
+executed adversarial vectors, genuine OIDC verification against a loopback test
+issuer and real-PG cancellation refusal; AC3 has internal HITL regression
+coverage above. These do **not** certify deployed email delivery, Entra AND
+Google, scoped browser UI or policy-required exact-effect signing: those scope
+requirements remain **UNVERIFIED**, not inferred from source/naming scans.
+AC4 remains **UNVERIFIED**: this round provides an exact tested SHA and local
+results, not completed hosted CI at that candidate or deployed UAT. DOD remains
+**UNVERIFIED**; canonical forwarding still delegates to the existing durable
+store, with no new scheduler or authorization path.
+
+Next: release owner supplies completed green hosted CI pinned to the candidate
+and deployed email → Entra AND Google → scoped UI → policy-required exact-effect
+signing → canonical continuation positive/negative UAT. Preserve false/empty
+claims until then; rerun strict certification against truthful evidence.
+Checked=1 issue, done=1 bounded assessment, skipped=0 issues, errors=0 unexpected
+validation failures. No production repair justified by the executed evidence.
+
 ## Verifier/writer round at `87926140a9` — job `0bf6e298ea1742e9b72a090b7e84567a` (battery + all real-PG legs re-executed against a live migrated server; still no owner artifacts)
 
 **BLOCKED, not certified — AC4 remains owner-evidence-blocked; everything locally reachable is green at this SHA.** Starting HEAD exactly

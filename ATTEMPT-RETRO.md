@@ -1,24 +1,18 @@
 ## What I tried
-- Frozen scope: issue #2724 verifier/writer round at exact head 87926140a9 (base f5bf1e6b1d), job 0bf6e298ea1742e9b72a090b7e84567a. No remote enumeration or GitHub mutations; worktree started clean.
-- Read the issue, dispatch ledger waiting_on notes, gate script docstring, and CI workflow legs; built the validation plan from `quality.yml` (coverage-postgres producer, migration-suite job) instead of guessing commands.
-- Reused the persisted pgvector/pg18 container from an earlier round (migrated to 077, `interaction_invites`/`interaction_settlements` present) rather than re-provisioning.
-- Executed the full battery with `MAISTRO_TEST_PG_DSN` + `MAISTRO_REQUIRE_PG_LEGS=1`: server continuation (2), core interactions (116), door+restart (9), human-branch/replicas/composition (19), full runs dir (2124/4 skip), migration chain on a fresh unmigrated DB (31), gateway+graph guards (51), ci-split/topology (139), certification unit (154), production vectors (34+1xf), hive-conductor hitl-or-interaction (169).
-- Ran gates with CI-exact arguments: ruff check/format, vulture (1196=1196), certification gate default (exit 0, ADMISSIBLE 9/9) and `--gate` (exit 1 as designed), suite-inventory (21 suites), durable-table inventory, reachability, radon (124=124), promotion surface, execution-lifecycles, doc-links.
-- Independently audited REQUIRED_COVERAGE vector coverage via an AST name-token scan over the non-xfail test index: every AC1/AC2/AC3 vector has a naming node; AC4 `uat_evidence` has none (honest).
-- Recorded the round in docs/testing/issue-2724-current-attempt.md (new dated section) and appended dated addenda to the five ledger waiting_on notes; re-ran the gate after each ledger edit.
-
+- Frozen scope: #2724, HEAD 4d199a025d70577e5bfe0788d6bbfffdc8cb17b4, base f5bf1e6b1dc84d5b5bb351abf42c9e90b321fe15; job d8271c33daf547e28add29db6f5dc874. Initial log/diff/status showed a clean tree; preserved all prior implementation.
+- Read supplied dispatch issue, prior result.json, accepted ADR-083026-6c72, canonical_settlement.py and adjacent HTTP/PG tests. No remote enumeration or mutations.
+- Changed only ATTEMPT-RETRO.md and docs/testing/issue-2724-current-attempt.md. Chose bounded acceptance checks rather than repeat full scans as a substitute for owner evidence.
+- Ran CI-exact vulture, ruff check/format, strict certification, focused PG/shipped-door/restart/adversarial tests, internal HITL regression and suite inventory, all Python via uv run with 1200-second timeouts.
 ## What worked
-- All real-PG legs pass at this head with fail-loud on (no promised leg silently skipped): the durable invite store, shipped-door OIDC verification over loopback HTTP, pool-reconstruction continuation, independent branch progress, and restart/replay all hold against real PostgreSQL migrated to 077.
-- The certification gate is truthful: default mode exit 0 while `exit_ready=false, candidate_sha=null, claims={}`; `--gate` exit 1. Ledger edits did not disturb this (re-verified exit 0).
-- The earlier driver finding (ruff C901 on hive-conductor `lifespan`) no longer reproduces: `ruff check .` exit 0 at this head.
-- No test files changed, so no inventory-note delta was required; `check-suite-inventory.py` passes with 41618 unique identities.
-
+- Vulture: 1196 reviewed identities / 1196 findings, unclassified 0; ruff check and format pass (8094 files). No actual finding justifies production or ledger repair.
+- Docker-inspected retained PG container connection, asyncpg verified revision 077; MAISTRO_REQUIRE_PG_LEGS=1 pack passed 146 tests, zero skipped.
+- Focused certification/vector/gateway/core HITL pack: 307 passed, 1 xfailed; hive-conductor hitl-or-interaction pack: 169 passed. Suite inventory: 21 suites, 41618 identities, no duplicates.
+- Existing canonical forwarding delegates to DurableRunStore; no alternate lifecycle authority introduced. No tests changed, so no inventory delta required.
 ## What didn't
-- Job directory contains **no `check-*.log` files** (dispatch-context.json, events.jsonl, manifest.json, prompt.txt, state.json only), so no driver validation could be inspected; recorded this honestly in the round note.
-- AC4 remains owner-blocked and unproducible locally: a green hosted CI run at the candidate SHA requires a push (prohibited for this lane) and deployed email → Entra AND Google UAT requires a deployed provider test bed the lane does not have. `uat_evidence` has no test node, by design, while the ledger claims nothing.
-- Prior attempt result.json (job 36a9720c) shows the previous run died on a provider 429 before any work; nothing to salvage beyond what was already committed at this head.
-
+- Job directory has no `check-*.log` files; driver validation cannot be inspected.
+- `uv run python scripts/check-external-interaction-certification.py --gate` exited 1, reporting "#2724 ADMISSIBLE at 4d199a025d70577e5bfe0788d6bbfffdc8cb17b4: landed=9/9 missing=none" but not certified. Ledger is exit_ready=false, candidate_sha=null, claims={}.
+- Scope-level deployed email/Entra AND Google/browser UI/exact-effect-signing UAT and exact-candidate hosted CI remain UNVERIFIED. Local tests and source scans cannot produce those artifacts; lane cannot push. Prior attempts stalled at this same owner boundary, not an evidenced code defect.
 ## What might work next
-- Release owner: supply a completed green hosted CI run pinned to the exact candidate SHA (merge PR #2751 or re-run its workflow) and deployed email → Entra AND Google → scoped UI → policy-required exact-effect signing → canonical continuation UAT; only then flip `exit_ready: true`, pin `candidate_sha`, map `ci_evidence`/`uat_evidence` to real nodes, and let `--gate` verify the claim against the tree.
-- Keep the ledger's waiting_on notes refreshed each round (as done here) so the blocker cannot go stale silently.
-- When the closure claim lands, remember the ancestry rule: merge the closure PR with a merge commit (not squash) so `candidate_sha` stays reachable from develop and the gate does not red there.
+- Release owner supplies completed green hosted CI at the exact candidate and deployed email → Entra AND Google → scoped UI → policy-required exact-effect signing → canonical continuation positive/negative UAT.
+- Then record truthful pinned claims, rerun fail-loud real-PG legs and strict certification. Do not bank missing evidence, weaken gates or repeat local-only rounds hoping for release certification.
+- Checked=1, done=1 bounded assessment, skipped=0 issues, unexpected errors=0; issue remains BLOCKED, not integration-ready.
