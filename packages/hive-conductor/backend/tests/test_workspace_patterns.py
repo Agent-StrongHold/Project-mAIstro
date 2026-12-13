@@ -1,0 +1,584 @@
+"""Workspace patterns (#2866) — the versioned pattern contract end to end.
+
+The contract under test is the one the issue makes non-negotiable:
+
+- the document schema is versioned and closed: identity, required packages
+  with version ranges, worksurfaces (fixed representations + adaptive slot
+  count), a Run graph with HITL gates, seed data and layout defaults;
+- validation refuses what the issue names — unknown packages, incompatible
+  host versions (document envelope and module version ranges) and unknown
+  widget ids — with typed errors against the *real* module registry, not a
+  fixture copy of it;
+- import validates packages present, instantiates widgets through the
+  module registry's one instantiation door, persists the composition through
+  the one layout authority (`services.home_layouts.save_composition`), and
+  files the graph as a canonical `GraphTemplate` — no second authority for
+  any of the three;
+- export is a verified round-trip: the layout, graph and seed are re-read
+  from their durable authorities and verified against the recorded import
+  before the canonical bytes are emitted, so `import → export` and
+  `export → import → export` are byte-stable, and drift refuses instead of
+  shipping a document the import would not reproduce;
+- BookMaker ships as the first built-in pattern document, with the POC's
+  StoryTemplate YAML verbatim as its seed data, and honestly refuses to
+  import until the canvas/catalog/commerce packages (#2865/#2863/#2864)
+  register the widgets it names.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+import stores
+from services import home_layouts, optimizer_candidates, workspace_patterns
+from services.home_layouts import CompositionScope, HomeLayout, HomeRegion
+from services.workspace_patterns import (
+    IncompatibleHostVersion,
+    PatternCompositionRefused,
+    PatternDocument,
+    PatternRecordNotFound,
+    PatternSchemaRejected,
+    PatternStateDrift,
+    UnknownPackage,
+    UnknownWidget,
+)
+
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+
+
+@pytest.fixture(autouse=True)
+def _clean_stores():
+    layout_store = home_layouts._store()
+    record_store = workspace_patterns._records()
+    saved_layouts = dict(layout_store)
+    saved_records = dict(record_store.items())
+    for key in list(layout_store.keys()):
+        layout_store.pop(key, None)
+    for key in list(record_store.keys()):
+        record_store.pop(key, None)
+    from maistro.graph.templates import InMemoryGraphTemplateStore
+
+    optimizer_candidates.set_template_store(InMemoryGraphTemplateStore())
+    yield
+    optimizer_candidates.set_template_store(None)
+    for key in list(layout_store.keys()):
+        layout_store.pop(key, None)
+    for key, value in saved_layouts.items():
+        layout_store[key] = value
+    for key in list(record_store.keys()):
+        record_store.pop(key, None)
+    for key, value in saved_records.items():
+        record_store[key] = value
+
+
+def _canonical(document: dict[str, Any]) -> bytes:
+    return workspace_patterns._canonical_bytes(document)
+
+
+def _widget(module_id: str, representation_id: str) -> dict[str, Any]:
+    return {"module_id": module_id, "representation_id": representation_id, "config": {}}
+
+
+def _document(**overrides: Any) -> dict[str, Any]:
+    """A fully explicit pattern over the shipped first-party modules.
+
+    Every field is present so the canonical bytes of the raw document equal
+    the canonical bytes of its normalized form — the precondition the
+    byte-stability assertions rely on.
+    """
+    document: dict[str, Any] = {
+        "schema_version": 1,
+        "identity": {
+            "pattern_id": "test.studio",
+            "version": "1.0.0",
+            "title": "Test Studio",
+            "description": "A pattern over the shipped first-party modules.",
+        },
+        "requires_modules": [
+            {"module_id": "core.design", "version": "1.0.0"},
+            {"module_id": "core.notes", "version": "1.0.0"},
+        ],
+        "worksurfaces": [
+            {
+                "worksurface_id": "test.surface",
+                "title": "Test Surface",
+                "description": "One fixed design lens, one note, two adaptive slots.",
+                "fixed": [
+                    _widget("core.design", "design.surface"),
+                    _widget("core.notes", "note.card"),
+                ],
+                "adaptive_slots": 2,
+            }
+        ],
+        "layout_defaults": [
+            {
+                "region_id": "studio.board",
+                "widget": _widget("core.design", "design.surface"),
+                "pinned": True,
+                "position": 0,
+                "size": "1",
+                "resource_type": "none",
+                "resource_id": None,
+            },
+            {
+                "region_id": "studio.note",
+                "widget": _widget("core.notes", "note.card"),
+                "pinned": False,
+                "position": 1,
+                "size": "1",
+                "resource_type": "none",
+                "resource_id": None,
+            },
+        ],
+        "graph": {
+            "name": "Test flow",
+            "description": "One step, one gate.",
+            "entry_node": "work",
+            "nodes": [
+                {"node_id": "work", "node_type": "agent", "name": "Work", "parameters": {}},
+                {"node_id": "review", "node_type": "human", "name": "Review", "parameters": {}},
+            ],
+            "edges": [{"edge_id": "e1", "from_node": "work", "to_node": "review"}],
+            "hitl_gates": ["review"],
+        },
+        "seed": {"story": "unit"},
+    }
+    document.update(overrides)
+    return document
+
+
+# --- the built-in BookMaker document -----------------------------------------
+
+
+def test_bookmaker_ships_as_a_schema_valid_pattern_document() -> None:
+    raw = workspace_patterns.load_builtin_pattern("bookmaker")
+    document = PatternDocument.model_validate(raw)
+    assert document.identity.pattern_id == "workshop.bookmaker"
+    assert {r.module_id for r in document.requires_modules} == {
+        "canvas.studio",
+        "catalog.books",
+        "commerce.fulfillment",
+    }
+    assert "bookmaker" in workspace_patterns.list_builtin_patterns()
+
+
+def test_bookmaker_carries_five_hitl_gates_in_canonical_vocabulary() -> None:
+    raw = workspace_patterns.load_builtin_pattern("bookmaker")
+    graph = PatternDocument.model_validate(raw).graph
+    assert graph is not None
+    assert [node.node_id for node in graph.nodes if node.node_type == "human"] == list(
+        graph.hitl_gates
+    )
+    assert len(graph.hitl_gates) == 5
+    # The five steps in the issue's order, each closing with its gate.
+    ordered = [node.node_id for node in graph.nodes]
+    assert ordered == [
+        "story_agent",
+        "story_gate",
+        "style_agent",
+        "style_gate",
+        "character_agent",
+        "character_gate",
+        "storyboard_agent",
+        "storyboard_gate",
+        "pages_agent",
+        "pages_gate",
+    ]
+
+
+def test_bookmaker_seed_is_the_poc_story_template_yaml_verbatim() -> None:
+    raw = workspace_patterns.load_builtin_pattern("bookmaker")
+    poc_yaml = (
+        _REPO_ROOT / "packages/maistro-canvas/frontend/server/templates/dragons_new_friend.yaml"
+    ).read_text(encoding="utf-8")
+    assert raw["seed"]["story_template_yaml"] == poc_yaml
+    assert raw["seed"]["story_template_slug"] == "dragons-new-friend"
+
+
+async def test_bookmaker_refuses_to_import_until_its_packages_register() -> None:
+    """The BookMaker pattern names the canvas/catalog/commerce widgets the
+    issue scopes to #2865/#2863/#2864; none of those packages register a
+    module today, and the import refuses with the missing package named."""
+    raw = workspace_patterns.load_builtin_pattern("bookmaker")
+    with pytest.raises(UnknownPackage, match=re.escape("canvas.studio")):
+        await workspace_patterns.import_pattern(raw, workspace_id="ws-bookmaker", actor="tester")
+
+
+# --- schema refusals the issue names -----------------------------------------
+
+
+async def test_unknown_package_refuses_with_the_package_named() -> None:
+    document = _document(requires_modules=[{"module_id": "catalog.books", "version": "1.0.0"}])
+    with pytest.raises(UnknownPackage, match=re.escape("catalog.books")):
+        await workspace_patterns.import_pattern(
+            document, workspace_id="ws-patterns", actor="tester"
+        )
+
+
+def test_incompatible_document_envelope_refuses() -> None:
+    """A document authored for a schema this host does not govern is refused
+    at parse: a forward-compat guess would install patterns nobody reviewed."""
+    import pydantic
+
+    document = _document(schema_version=workspace_patterns.PATTERN_SCHEMA_VERSION + 1)
+    with pytest.raises(pydantic.ValidationError, match="not one this host governs"):
+        PatternDocument.model_validate(document)
+
+
+async def test_unsatisfiable_module_version_range_refuses() -> None:
+    document = _document(
+        requires_modules=[
+            {"module_id": "core.design", "version": "99.0.0"},
+            {"module_id": "core.notes", "version": "1.0.0"},
+        ]
+    )
+    with pytest.raises(IncompatibleHostVersion, match=re.escape("core.design")):
+        await workspace_patterns.import_pattern(
+            document, workspace_id="ws-patterns", actor="tester"
+        )
+
+
+async def test_unknown_widget_id_refuses() -> None:
+    document = _document(
+        layout_defaults=[
+            {
+                "region_id": "studio.ghost",
+                "widget": _widget("core.design", "not.a.widget"),
+                "pinned": True,
+                "position": 0,
+                "size": "1",
+                "resource_type": "none",
+                "resource_id": None,
+            }
+        ]
+    )
+    with pytest.raises(UnknownWidget, match=re.escape("not.a.widget")):
+        await workspace_patterns.import_pattern(
+            document, workspace_id="ws-patterns", actor="tester"
+        )
+
+
+async def test_widget_naming_an_undeclared_module_refuses() -> None:
+    document = _document(
+        layout_defaults=[
+            {
+                "region_id": "studio.stowaway",
+                "widget": _widget("core.goals", "goal.summary"),
+                "pinned": True,
+                "position": 0,
+                "size": "1",
+                "resource_type": "none",
+                "resource_id": None,
+            }
+        ]
+    )
+    with pytest.raises(PatternSchemaRejected, match="requires_modules"):
+        await workspace_patterns.import_pattern(
+            document, workspace_id="ws-patterns", actor="tester"
+        )
+
+
+# --- graph hostilities --------------------------------------------------------
+
+
+async def test_hitl_gate_must_name_a_human_node() -> None:
+    document = _document()
+    document["graph"] = dict(document["graph"], hitl_gates=["work"])
+    with pytest.raises(PatternSchemaRejected, match="'agent', not 'human'"):
+        await workspace_patterns.import_pattern(
+            document, workspace_id="ws-patterns", actor="tester"
+        )
+
+
+async def test_unknown_node_type_refuses() -> None:
+    document = _document()
+    document["graph"] = dict(
+        document["graph"],
+        nodes=[
+            {"node_id": "work", "node_type": "oracle", "name": "Work", "parameters": {}},
+            {"node_id": "review", "node_type": "human", "name": "Review", "parameters": {}},
+        ],
+        edges=[{"edge_id": "e1", "from_node": "work", "to_node": "review"}],
+    )
+    with pytest.raises(PatternSchemaRejected, match="unknown node type"):
+        await workspace_patterns.import_pattern(
+            document, workspace_id="ws-patterns", actor="tester"
+        )
+
+
+async def test_cyclic_graph_refuses() -> None:
+    document = _document()
+    document["graph"] = dict(
+        document["graph"],
+        nodes=[
+            {"node_id": "a", "node_type": "agent", "name": "A", "parameters": {}},
+            {"node_id": "b", "node_type": "human", "name": "B", "parameters": {}},
+        ],
+        entry_node="a",
+        edges=[
+            {"edge_id": "e1", "from_node": "a", "to_node": "b"},
+            {"edge_id": "e2", "from_node": "b", "to_node": "a"},
+        ],
+        hitl_gates=["b"],
+    )
+    with pytest.raises(Exception, match="cycle"):
+        await workspace_patterns.import_pattern(
+            document, workspace_id="ws-patterns", actor="tester"
+        )
+
+
+async def test_dangling_edge_endpoint_refuses() -> None:
+    document = _document()
+    document["graph"] = dict(
+        document["graph"],
+        edges=[{"edge_id": "e1", "from_node": "work", "to_node": "ghost"}],
+    )
+    with pytest.raises(Exception, match="outside the graph"):
+        await workspace_patterns.import_pattern(
+            document, workspace_id="ws-patterns", actor="tester"
+        )
+
+
+async def test_unreachable_node_refuses() -> None:
+    document = _document()
+    document["graph"] = dict(
+        document["graph"],
+        nodes=[
+            {"node_id": "work", "node_type": "agent", "name": "Work", "parameters": {}},
+            {"node_id": "review", "node_type": "human", "name": "Review", "parameters": {}},
+            {"node_id": "stranded", "node_type": "agent", "name": "Stranded", "parameters": {}},
+        ],
+        edges=[{"edge_id": "e1", "from_node": "work", "to_node": "review"}],
+    )
+    with pytest.raises(Exception, match="not reachable"):
+        await workspace_patterns.import_pattern(
+            document, workspace_id="ws-patterns", actor="tester"
+        )
+
+
+# --- the import contract -------------------------------------------------------
+
+
+async def test_import_persists_layout_and_graph_through_the_existing_authorities() -> None:
+    document = _document()
+    receipt = await workspace_patterns.import_pattern(
+        document, workspace_id="ws-patterns", actor="tester"
+    )
+    assert receipt.pattern_region_count == 2
+    # Home starts from its product default; the pattern adds its two rows to it.
+    assert (
+        receipt.layout_region_count
+        == len(home_layouts.default_layout().regions) + receipt.pattern_region_count
+    )
+    assert receipt.template_id == "test.studio.graph"
+    assert receipt.template_version == 1
+    assert receipt.graph_hitl_gates == 1
+    assert receipt.adaptive_slots == 2
+    assert receipt.seed_keys == ("story",)
+
+    # The composition landed in the one layout store, self-describing. The
+    # durable row stores the hosted composition identity — derived from the
+    # pattern's governed widget through the kind bridge — not the catalog id.
+    record_layout = home_layouts.load(
+        CompositionScope(host="home", workspace_id="ws-patterns").durable_key()
+    )
+    by_id = {region.id: region for region in record_layout.layout.regions}
+    board = by_id["studio.board"]
+    assert board.module == "design-surface"
+    assert board.module_version == "1.0.0"
+    assert board.representation == "compact"
+    assert board.kind == "design"
+    assert board.pinned is True
+    assert board.reason.startswith("pattern:test.studio@")
+    note = by_id["studio.note"]
+    assert note.pinned is False
+
+    # The graph landed as a canonical GraphTemplate in the one template store.
+    store = optimizer_candidates.template_store()
+    template = await store.get("test.studio.graph", version=1)
+    assert template is not None
+    assert {node.node_type for node in template.nodes} == {"agent", "human"}
+    assert template.metadata["hitl_gates"] == ["review"]
+
+    # The record rides the service-owned store with the seed intact.
+    record = workspace_patterns.get_record(receipt.record_id)
+    assert record["document"]["seed"] == {"story": "unit"}
+    assert record["layout_revision"] == receipt.layout_revision
+
+
+async def test_import_keeps_user_rows_and_replaces_only_its_own() -> None:
+    # A user region, saved through the user authority before any import.
+    home_layouts.save_composition(
+        CompositionScope(host="home", workspace_id="ws-patterns"),
+        HomeLayout(regions=[HomeRegion(id="user.own", kind="note", pinned=True)]),
+    )
+    receipt = await workspace_patterns.import_pattern(
+        _document(), workspace_id="ws-patterns", actor="tester"
+    )
+    assert receipt.layout_region_count == 3  # the user's + the pattern's two
+
+    # Re-import at a new pattern version: the pattern's rows (any version)
+    # are replaced; the user's row survives untouched.
+    document = _document(identity=dict(_document()["identity"], version="1.0.1"))
+    receipt_v2 = await workspace_patterns.import_pattern(
+        document, workspace_id="ws-patterns", actor="tester"
+    )
+    record_layout = home_layouts.load(
+        CompositionScope(host="home", workspace_id="ws-patterns").durable_key()
+    )
+    by_id = {region.id: region for region in record_layout.layout.regions}
+    assert by_id["user.own"].pinned is True
+    assert by_id["studio.board"].reason.startswith("pattern:test.studio@1.0.1")
+    reasons = [
+        r.reason for r in record_layout.layout.regions if (r.reason or "").startswith("pattern:")
+    ]
+    assert reasons == ["pattern:test.studio@1.0.1", "pattern:test.studio@1.0.1"]
+    assert receipt_v2.layout_revision > receipt.layout_revision
+
+    # The unchanged graph re-registers idempotently at the same version.
+    assert receipt_v2.template_version == receipt.template_version
+
+
+async def test_import_refuses_a_region_id_it_does_not_own() -> None:
+    home_layouts.save_composition(
+        CompositionScope(host="home", workspace_id="ws-patterns"),
+        HomeLayout(regions=[HomeRegion(id="studio.board", kind="note", pinned=True)]),
+    )
+    with pytest.raises(PatternCompositionRefused, match=re.escape("studio.board")):
+        await workspace_patterns.import_pattern(
+            _document(), workspace_id="ws-patterns", actor="tester"
+        )
+
+
+async def test_import_refuses_when_regions_and_slots_exceed_the_composition_bound() -> None:
+    document = _document(
+        worksurfaces=[
+            {
+                "worksurface_id": f"test.surface{i}",
+                "title": f"Surface {i}",
+                "description": "Maxed out.",
+                "fixed": [],
+                "adaptive_slots": 16,
+            }
+            for i in range(4)
+        ]
+    )
+    with pytest.raises(PatternCompositionRefused, match="bound"):
+        await workspace_patterns.import_pattern(
+            document, workspace_id="ws-patterns", actor="tester"
+        )
+
+
+# --- export: the verified byte-stable round-trip -------------------------------
+
+
+async def test_export_reproduces_the_imported_document_byte_for_byte() -> None:
+    document = _document()
+    canonical_in = _canonical(document)
+    receipt = await workspace_patterns.import_pattern(
+        json.loads(canonical_in), workspace_id="ws-patterns", actor="tester"
+    )
+    exported = await workspace_patterns.export_pattern(receipt.record_id)
+    assert exported == canonical_in
+
+    # And again: export → import → export is the identity function.
+    receipt2 = await workspace_patterns.import_pattern(
+        json.loads(exported), workspace_id="ws-patterns", actor="tester"
+    )
+    assert receipt2.record_id == receipt.record_id
+    exported2 = await workspace_patterns.export_pattern(receipt2.record_id)
+    assert exported2 == exported
+
+
+async def test_export_refuses_when_a_pattern_region_drifted() -> None:
+    receipt = await workspace_patterns.import_pattern(
+        _document(), workspace_id="ws-patterns", actor="tester"
+    )
+    home_layouts.set_region_pinned_scope(
+        CompositionScope(host="home", workspace_id="ws-patterns"),
+        "studio.board",
+        pinned=False,
+    )
+    with pytest.raises(PatternStateDrift, match=re.escape("studio.board")):
+        await workspace_patterns.export_pattern(receipt.record_id)
+
+
+async def test_export_refuses_when_the_pattern_region_is_gone() -> None:
+    receipt = await workspace_patterns.import_pattern(
+        _document(), workspace_id="ws-patterns", actor="tester"
+    )
+    scope = CompositionScope(host="home", workspace_id="ws-patterns")
+    stored = home_layouts.load_scope(scope)
+    regions = [r for r in stored.layout.regions if r.id != "studio.note"]
+    home_layouts.save_composition(scope, HomeLayout(regions=regions))
+    with pytest.raises(PatternStateDrift, match="no longer in the composition"):
+        await workspace_patterns.export_pattern(receipt.record_id)
+
+
+async def test_export_refuses_when_the_template_changed() -> None:
+    receipt = await workspace_patterns.import_pattern(
+        _document(), workspace_id="ws-patterns", actor="tester"
+    )
+    document = _document(identity=dict(_document()["identity"], version="1.0.2"))
+    document["graph"] = dict(
+        document["graph"], description="Changed under a version the store already holds."
+    )
+
+    store = optimizer_candidates.template_store()
+    template = await store.get("test.studio.graph", version=1)
+    assert template is not None
+    tampered = template.model_copy(deep=True, update={"description": "tampered"})
+    with pytest.raises(Exception, match="already"):
+        await store.put(tampered)  # the store itself refuses version redefinition
+    record = workspace_patterns.get_record(receipt.record_id)
+    record["document"] = json.loads(json.dumps(document))
+    workspace_patterns._records()[record["record_id"]] = record
+    with pytest.raises(PatternStateDrift, match="no longer matches"):
+        await workspace_patterns.export_pattern(receipt.record_id)
+
+
+def test_export_of_an_unknown_record_refuses_honestly() -> None:
+    with pytest.raises(PatternRecordNotFound):
+        workspace_patterns.get_record("workshop.nobody@9.9.9:ws-nowhere")
+
+
+# --- module-registry compatibility rule is the one compatibility rule ----------
+
+
+def test_pattern_version_ranges_use_the_module_registry_rule() -> None:
+    """Same major, at-or-after minor/patch: the registry's rule, not a copy."""
+    assert workspace_patterns._module_range_satisfied("1.2.3", "1.2.3")
+    assert workspace_patterns._module_range_satisfied("1.2.0", "1.2.9")
+    assert not workspace_patterns._module_range_satisfied("1.0.0", "2.0.0")
+    assert not workspace_patterns._module_range_satisfied("1.2.4", "1.2.3")
+    assert not workspace_patterns._module_range_satisfied("2.0.0", "1.9.9")
+    from services.module_registry import _version_compatible
+
+    for required, available in (("1.2.3", "1.2.3"), ("1.2.0", "1.2.9"), ("2.0.0", "1.9.9")):
+        assert workspace_patterns._module_range_satisfied(
+            required, available
+        ) is _version_compatible(required, available)
+
+
+# --- the built-in loader --------------------------------------------------------
+
+
+def test_builtin_loader_refuses_what_does_not_exist() -> None:
+    with pytest.raises(PatternRecordNotFound):
+        workspace_patterns.load_builtin_pattern("nonexistent-pattern")
+
+
+def test_stores_registration_keeps_the_record_store_durable() -> None:
+    """The record store is registered centrally, so persistence wiring reaches it."""
+    assert workspace_patterns.pattern_records in stores._all_json_stores
+
+
+def test_pattern_records_survive_a_json_round_trip_with_sorted_keys() -> None:
+    """The canonical serialization is deterministic regardless of dict order."""
+    document = _document()
+    shuffled = json.loads(json.dumps(document))
+    assert _canonical(document) == _canonical(dict(reversed(list(shuffled.items()))))

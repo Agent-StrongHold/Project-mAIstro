@@ -1,0 +1,313 @@
+{
+  "graph": {
+    "description": "Five steps, each ending in a human approval gate: Story, Style, Character, Storyboard, Pages.",
+    "edges": [
+      {
+        "edge_id": "e1",
+        "from_node": "story_agent",
+        "to_node": "story_gate"
+      },
+      {
+        "edge_id": "e2",
+        "from_node": "story_gate",
+        "to_node": "style_agent"
+      },
+      {
+        "edge_id": "e3",
+        "from_node": "style_agent",
+        "to_node": "style_gate"
+      },
+      {
+        "edge_id": "e4",
+        "from_node": "style_gate",
+        "to_node": "character_agent"
+      },
+      {
+        "edge_id": "e5",
+        "from_node": "character_agent",
+        "to_node": "character_gate"
+      },
+      {
+        "edge_id": "e6",
+        "from_node": "character_gate",
+        "to_node": "storyboard_agent"
+      },
+      {
+        "edge_id": "e7",
+        "from_node": "storyboard_agent",
+        "to_node": "storyboard_gate"
+      },
+      {
+        "edge_id": "e8",
+        "from_node": "storyboard_gate",
+        "to_node": "pages_agent"
+      },
+      {
+        "edge_id": "e9",
+        "from_node": "pages_agent",
+        "to_node": "pages_gate"
+      }
+    ],
+    "entry_node": "story_agent",
+    "hitl_gates": [
+      "story_gate",
+      "style_gate",
+      "character_gate",
+      "storyboard_gate",
+      "pages_gate"
+    ],
+    "name": "BookMaker approval flow",
+    "nodes": [
+      {
+        "name": "Story draft",
+        "node_id": "story_agent",
+        "node_type": "agent",
+        "parameters": {
+          "instruction": "Draft the book's story from the seed StoryTemplate and the child's variables."
+        }
+      },
+      {
+        "name": "Story approval",
+        "node_id": "story_gate",
+        "node_type": "human",
+        "parameters": {
+          "instruction": "Approve or correct the story draft before style work begins."
+        }
+      },
+      {
+        "name": "Style sheet",
+        "node_id": "style_agent",
+        "node_type": "agent",
+        "parameters": {
+          "instruction": "Establish the illustration style sheet from the approved story."
+        }
+      },
+      {
+        "name": "Style approval",
+        "node_id": "style_gate",
+        "node_type": "human",
+        "parameters": {
+          "instruction": "Approve or correct the illustration style before character work."
+        }
+      },
+      {
+        "name": "Character rig",
+        "node_id": "character_agent",
+        "node_type": "agent",
+        "parameters": {
+          "instruction": "Build the character rig and asset sheets from the approved style."
+        }
+      },
+      {
+        "name": "Character approval",
+        "node_id": "character_gate",
+        "node_type": "human",
+        "parameters": {
+          "instruction": "Approve or correct the character rig before storyboarding."
+        }
+      },
+      {
+        "name": "Storyboard",
+        "node_id": "storyboard_agent",
+        "node_type": "agent",
+        "parameters": {
+          "instruction": "Lay out all pages as layered compositions from the approved characters."
+        }
+      },
+      {
+        "name": "Storyboard approval",
+        "node_id": "storyboard_gate",
+        "node_type": "human",
+        "parameters": {
+          "instruction": "Approve or correct the page-by-page storyboard before final pages."
+        }
+      },
+      {
+        "name": "Final pages",
+        "node_id": "pages_agent",
+        "node_type": "agent",
+        "parameters": {
+          "instruction": "Render the final layered pages for every approved spread."
+        }
+      },
+      {
+        "name": "Pages approval",
+        "node_id": "pages_gate",
+        "node_type": "human",
+        "parameters": {
+          "instruction": "Approve the final pages; approval completes the book for export and preflight."
+        }
+      }
+    ]
+  },
+  "identity": {
+    "description": "The Workshop's book-making pattern: a personalized children's book studio over the canvas, catalog and commerce packages. Five human-approved steps (Story, Style, Character, Storyboard, Pages) carry one book from idea to print-ready pages; the shipped StoryTemplate YAML is the pattern's seed data.",
+    "pattern_id": "workshop.bookmaker",
+    "title": "BookMaker",
+    "version": "1.0.0"
+  },
+  "layout_defaults": [
+    {
+      "pinned": true,
+      "position": 0,
+      "region_id": "bookmaker.storyboard",
+      "size": "2",
+      "widget": {
+        "module_id": "canvas.studio",
+        "representation_id": "storyboard"
+      }
+    },
+    {
+      "pinned": true,
+      "position": 1,
+      "region_id": "bookmaker.composite",
+      "size": "2",
+      "widget": {
+        "module_id": "canvas.studio",
+        "representation_id": "composite_viewport"
+      }
+    },
+    {
+      "pinned": true,
+      "position": 2,
+      "region_id": "bookmaker.layers",
+      "size": "1",
+      "widget": {
+        "module_id": "canvas.studio",
+        "representation_id": "layer_panel"
+      }
+    },
+    {
+      "pinned": true,
+      "position": 3,
+      "region_id": "bookmaker.refine",
+      "size": "1",
+      "widget": {
+        "module_id": "canvas.studio",
+        "representation_id": "refine_panel"
+      }
+    },
+    {
+      "pinned": true,
+      "position": 4,
+      "region_id": "bookmaker.wizard",
+      "size": "1",
+      "widget": {
+        "module_id": "catalog.books",
+        "representation_id": "wizard_step"
+      }
+    },
+    {
+      "pinned": false,
+      "position": 5,
+      "region_id": "bookmaker.picker",
+      "size": "1",
+      "widget": {
+        "module_id": "catalog.books",
+        "representation_id": "catalog_picker"
+      }
+    },
+    {
+      "pinned": true,
+      "position": 6,
+      "region_id": "bookmaker.orders",
+      "size": "2",
+      "widget": {
+        "module_id": "commerce.fulfillment",
+        "representation_id": "order_table"
+      }
+    },
+    {
+      "pinned": true,
+      "position": 7,
+      "region_id": "bookmaker.fulfillment",
+      "size": "1",
+      "widget": {
+        "module_id": "commerce.fulfillment",
+        "representation_id": "fulfillment_status"
+      }
+    }
+  ],
+  "requires_modules": [
+    {
+      "module_id": "canvas.studio",
+      "version": "1.0.0"
+    },
+    {
+      "module_id": "catalog.books",
+      "version": "1.0.0"
+    },
+    {
+      "module_id": "commerce.fulfillment",
+      "version": "1.0.0"
+    }
+  ],
+  "schema_version": 1,
+  "seed": {
+    "story_template_slug": "dragons-new-friend",
+    "story_template_source": "packages/maistro-canvas/frontend/server/templates/dragons_new_friend.yaml",
+    "story_template_yaml": "slug: dragons-new-friend\ndisplay_title: \"The Dragon's New Friend\"\ntitle_pattern: \"{child_name} and the Dragon's New Friend\"\nage_range: [3, 8]\npage_count: 32\nillustration_style: full_color\ncompatible_products:\n  - picture_book\n  - picture_book_landscape\n\nrequired_variables:\n  - id: child_name\n    label: \"Child's first name\"\n    type: text\n    required: true\n    validation:\n      max_length: 20\n      pattern: \"^[A-Za-z]+$\"\n  - id: child_age\n    label: \"Child's age\"\n    type: number\n    required: true\n    validation:\n      min: 2\n      max: 12\n  - id: child_photo\n    label: \"Child's photo\"\n    type: photo\n    required: true\n\noptional_variables:\n  - id: pet_name\n    label: \"Pet's name (optional)\"\n    type: text\n    required: false\n    placeholder: \"e.g. Fluffy\"\n  - id: favorite_color\n    label: \"Favorite color\"\n    type: text\n    required: false\n    placeholder: \"e.g. blue\"\n  - id: dragon_name\n    label: \"Dragon's name (or let AI choose)\"\n    type: text\n    required: false\n    placeholder: \"e.g. Ember\"\n\nwizard_steps:\n  - id: child_info\n    title: \"About the star\"\n    description: \"Tell us about the main character\"\n    fields:\n      - child_name\n      - child_age\n  - id: photo_upload\n    title: \"Photo\"\n    description: \"Upload a photo for personalized illustrations\"\n    fields:\n      - child_photo\n  - id: personalization\n    title: \"Personal touches\"\n    description: \"Optional details to make the story extra special\"\n    fields:\n      - pet_name\n      - favorite_color\n      - dragon_name\n  - id: preview_confirm\n    title: \"Preview & confirm\"\n    description: \"Review your book details\"\n\nstory_prompt: >\n  A heartwarming children's picture book about a child named {child_name}, age {child_age},\n  who discovers a lost baby dragon in their backyard. The dragon is shy and scared,\n  but {child_name} shows kindness and patience. Together they go on a gentle adventure\n  through a magical garden, over a rainbow stream, and past friendly forest animals,\n  trying to find the dragon's way home. Along the way {child_name} learns that\n  friendship means being brave even when you're scared, and that the best adventures\n  are the ones you share. The story should have a cozy, warm tone with moments of\n  gentle humor. Each page should have 1-3 sentences of text suitable for ages {child_age}.\n  {pet_name_var}{favorite_color_var}{dragon_name_var}\n\nscene_structure:\n  - page: 1\n    type: title_page\n    description: \"Title page with child's name in decorative text\"\n  - page: 2\n    type: dedication\n    description: \"Dedication page\"\n  - page: 3\n    type: story_beat\n    title: \"A Strange Sound\"\n    description: \"{child_name} hears a strange sound coming from the bushes\"\n    mood: curious\n  - page: 4\n    type: story_beat\n    title: \"The Discovery\"\n    description: \"A tiny baby dragon tumbles out, sneezing sparks\"\n    mood: surprised\n  - page: 5\n    type: story_beat\n    title: \"A New Friend\"\n    description: \"{child_name} offers a hand and the dragon sniffs it cautiously\"\n    mood: gentle\n  - page: 6\n    type: story_beat\n    title: \"The Magical Garden\"\n    description: \"They explore a garden where flowers glow and butterflies are the size of birds\"\n    mood: wonder\n  - page: 7\n    type: story_beat\n    title: \"Rainbow Stream\"\n    description: \"They come to a stream that flows in rainbow colors\"\n    mood: magical\n  - page: 8\n    type: emotional_beat\n    title: \"The Dragon's Sadness\"\n    description: \"The dragon looks sad — it misses its family\"\n    mood: tender\n  - page: 9\n    type: story_beat\n    title: \"Being Brave\"\n    description: \"{child_name} promises to help, even though the path looks scary\"\n    mood: determined\n  - page: 10\n    type: story_beat\n    title: \"Friendly Animals\"\n    description: \"Forest animals guide them — a wise owl, playful squirrels, a gentle deer\"\n    mood: playful\n  - page: 11\n    type: action_beat\n    title: \"The Highest Hill\"\n    description: \"They climb the highest hill where the dragon's family might see them\"\n    mood: exciting\n  - page: 12\n    type: story_beat\n    title: \"The Signal\"\n    description: \"{child_name} has an idea — what if they make a big firework of sparks?\"\n    mood: clever\n  - page: 13\n    type: action_beat\n    title: \"Sparks Fly\"\n    description: \"The dragon sneezes the biggest sneeze ever — a fountain of colorful sparks lights up the sky\"\n    mood: thrilling\n  - page: 14\n    type: emotional_beat\n    title: \"Family Found\"\n    description: \"In the distance, three large dragons fly toward them\"\n    mood: joyful\n  - page: 15\n    type: story_beat\n    title: \"Saying Goodbye\"\n    description: \"The baby dragon nuzzles {child_name} one last time\"\n    mood: bittersweet\n  - page: 16\n    type: ending\n    title: \"Looking Up\"\n    description: \"{child_name} watches the dragons fly away, knowing they'll always be friends. A tiny spark lingers in the sky like a star.\"\n    mood: hopeful\n\nthemes:\n  - friendship\n  - courage\n  - kindness\n  - adventure\n  - dragons\n\netsy_tags:\n  - personalized childrens book\n  - custom kids book\n  - dragon book\n  - personalized gift\n  - birthday gift for child\n  - custom storybook\n  - kids dragon adventure\n\ndescription: >\n  A personalized children's picture book where YOUR child discovers a lost baby dragon\n  and goes on a magical adventure to help it find its way home. Beautifully illustrated\n  with your child as the main character. Perfect for ages 3-8. 32 full-color pages,\n  professionally printed on premium paper.\n\nmax_characters: 1\n"
+  },
+  "worksurfaces": [
+    {
+      "adaptive_slots": 4,
+      "description": "Layered pages, storyboard and isolated-layer regeneration for the book's artwork.",
+      "fixed": [
+        {
+          "module_id": "canvas.studio",
+          "representation_id": "storyboard"
+        },
+        {
+          "module_id": "canvas.studio",
+          "representation_id": "composite_viewport"
+        },
+        {
+          "module_id": "canvas.studio",
+          "representation_id": "layer_panel"
+        },
+        {
+          "module_id": "canvas.studio",
+          "representation_id": "refine_panel"
+        }
+      ],
+      "title": "Book Studio",
+      "worksurface_id": "book.studio"
+    },
+    {
+      "adaptive_slots": 2,
+      "description": "Product templates, the wizard flow and format picking for the catalog package.",
+      "fixed": [
+        {
+          "module_id": "catalog.books",
+          "representation_id": "product_form"
+        },
+        {
+          "module_id": "catalog.books",
+          "representation_id": "wizard_step"
+        },
+        {
+          "module_id": "catalog.books",
+          "representation_id": "catalog_picker"
+        }
+      ],
+      "title": "Book Catalog",
+      "worksurface_id": "book.catalog"
+    },
+    {
+      "adaptive_slots": 2,
+      "description": "Order tracking and fulfillment status for the commerce package.",
+      "fixed": [
+        {
+          "module_id": "commerce.fulfillment",
+          "representation_id": "order_table"
+        },
+        {
+          "module_id": "commerce.fulfillment",
+          "representation_id": "fulfillment_status"
+        }
+      ],
+      "title": "Book Orders",
+      "worksurface_id": "book.orders"
+    }
+  ]
+}
