@@ -17,7 +17,7 @@
 - AC1–AC4 remain UNVERIFIED for graduation: ADR-121226-9f2e:116–119 explicitly says "Real-provider walkthrough still required", "Paired device/browser scenario reports not yet collected", "Real-browser audio-privacy verification still required", "Owner ratification outstanding". Backend tests use FakeNativeProvider; browser spec intercepts the provider and control plane. Deterministic proxies cannot replace the required owner walkthrough.
 - `git merge-base --is-ancestor 48254f8d248fa194dcc2aa85c60cd7a76e34a118 HEAD` returned 1. Local common ancestor is f5bf1e6b1dc8 (also gate-reported baseline); supplied develop base is not incorporated. No demonstrated merge conflict; did not merge an unrelated WIP base during evidence-only validation.
 - Initial guessed ADR filename read failed with "ENOENT: no such file or directory"; resolved actual filename via local glob. A ChatPanel.tsx search returned "Path not found"; directory search located VoiceLiveControls.tsx. Neither lookup caused edits.
-- Hosted Gate C completion remains UNVERIFIED; no failed canonical-install log was supplied. Only retrospective changed, not code, tests or ledgers.
+- Hosted Gate C completion remains UNVERIFIED; no failed canonical-install log was supplied. Only retrospective, not code, tests or ledgers.
 
 ## What might work next
 - Owner: supply consented registered native provider and final-SHA walkthrough with two hands-free turns, barge-in, text/voice roundtrip, End and matching authorized artifacts (AC1).
