@@ -1,5 +1,55 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Verifier/writer round at `8227771f36` — job `fe5a32216a4d43f78932a31bd41c1422` (hosted #2751 head RED; no owner artifacts; battery + real-PG legs re-executed)
+
+**BLOCKED owner-side, unchanged.** Frozen scope: #2724 only; exact starting head
+`8227771f368f4ba429c127baf062f018c3cad1b5`; develop base `c20534687245` (verified an
+ancestor). Tree inherited clean; prior work and stashes preserved. The supplied job
+directory again contains **no `check-*.log`** (seventh consecutive round) — driver
+claims UNVERIFIED, battery re-run in-lane. Dispatch captured 10:45:46Z (157 sources,
+604 comments): newest comments end 10:00:57Z, all lane records, **no owner
+certification artifact**.
+
+New AC4 sharpening from the frozen dispatch: the only hosted CI run that could be a
+#2724 candidate — PR #2751 (open draft, head `fc8b692a`, verified an ancestor of this
+tree) — is **RED with 9 failing checks** (Coverage gate, Quality gate, Quality/Ruff,
+Route permissions, Enumeration coverage, coverage, test, lint-and-type-check,
+exact-debt-ledger; 1 skipped, 75 success) and stale relative to this tree. The green
+hosted runs in the dispatch belong to unrelated merged PRs (#2836 `30aa6249` 85/85,
+#2841 `b2211fc2` 84+1skip, #2804 `3296e2e9` 82+3skip, #2799 `51200888` 80+5skip)
+whose heads are NOT ancestors of this tree — none is #2724 candidate evidence. No
+deployed Entra/Google UAT exists anywhere in the frozen context.
+
+Delta proof and executed checks (full detail:
+`docs/testing/issue-2724-validation-8227771f36.md`):
+
+- `git diff --stat bc868b65c2..HEAD` = ATTEMPT-RETRO.md only — docs-only delta from
+  the prior battery head; everything re-executed anyway at this exact head.
+- ruff check + format --check: exit 0 (8071 files). CI-exact vulture: exit 0,
+  **1196 = 1196**, unclassified 0 — clean, no ledger amendment.
+- Default certification invocation (CI's exact `quality.yml` command): **exit 0**,
+  ADMISSIBLE, **9 landed / 0 partial / 0 absent**, certified=False.
+  `--require-admissible`: exit 0. Strict `--gate`: **exit 1** — fail-closed closure
+  semantics reproduced at this head.
+- Vectors **34 passed, 1 xfailed**; certification instruments **154 passed**; canonical
+  settlement forwarding **6 passed**; #2719 gateway regression **34 passed**; suite
+  inventory exit 0 (**21 suites match**). No tests added/removed → no inventory delta.
+- Real-PG legs re-executed at this exact head (retained PG18 container
+  `maistro-2724-fe241628-pg` :55560, `MAISTRO_REQUIRE_PG_LEGS=1`, asyncpg-verified
+  `alembic_version` = **077**): core `tests/interactions` **116 passed, 0 skipped**;
+  core PG pack (invite store, settlement replicas, human-branch requirements, mixed
+  frontier, parked guards) **48 passed, 0 skipped**; server pack (OIDC door with the
+  shipped verifier over real loopback JWKS, **real SIGKILL uvicorn restart →
+  fresh-process settlement + replay refusal**, HTTP→real-PG continuation with pool
+  reconstruction and third-pool recovery, composition pins) **50 passed, 0 skipped**.
+- Ledger untouched (`exit_ready: false`, `candidate_sha: null`, `claims: {}`).
+
+Handoff: the release owner must refresh PR #2751 (its hosted head is red and stale)
+and supply a green hosted CI run at an exact candidate SHA plus deployed whole-path
+positive/negative UAT for both providers; only then populate the ledger and require
+`--gate` exit 0 plus a fresh required-PG battery at that candidate. Checked=1, done=0
+certified, skipped=0, errors=0 unexpected; next=owner certification artifacts.
+
 ## Bounded repair validation at `3635a5d9dc0b` — job `5a6e12163c0a4f97a14a894aee76e300`
 
 **BLOCKED: no reproduced vulture defect; deployed whole-path certification

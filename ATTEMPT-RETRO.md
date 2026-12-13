@@ -1,26 +1,22 @@
+# Attempt retrospective — lane L2724, job fe5a32216a4d43f78932a31bd41c1422 (verifier/writer round at 8227771f36)
+
 ## What I tried
-- Frozen scope: issue #2724 only; HEAD bc868b65c29e92eaf4280b0c1c32b46b4e08b0df, base c2053468724546f43a5488556ae0bb4ea11d3267; supplied job 0a22d7cb61934ef8afcd9b1849ec9395 dispatch only. No remote enumeration, pushes or GitHub mutations.
-- Ran git log --oneline -20, git diff --stat, git status --short: clean starting tree; preserved prior implementation. Earlier rounds stopped at owner-side certification, not demonstrated dead code. Smallest honest deliverable is this fresh validation/handoff, not another speculative repair.
-- Read repository instructions, accepted ADR-081226-69ee and ADR-083026-6c72, proposed ADR-120826-b7f4 (not treated as accepted), canonical_settlement.py and adjacent forwarding tests. No conflicting execution model introduced: canonical store remains authority.
-- Read exact issue ACs and new primary-issue comments in dispatch-context.json: additions since 09:20Z are prior-lane start/block/retro records, not deployed whole-path UAT. Read certification ledger and prior validation report; did not assume historical green claims prove this candidate.
-- Changed only ATTEMPT-RETRO.md. No tests added/removed; no inventory delta needed. No ledger/grant edits.
+- Frozen scope: issue #2724 only; head 8227771f368f4ba429c127baf062f018c3cad1b5, base c20534687245 (verified ancestor); clean inherited tree, all prior work/stashes preserved; no pushes or GitHub mutations.
+- Driver triage: supplied job dir has NO check-*.log (7th consecutive round) → deterministic-check claim UNVERIFIED; re-ran the battery in-lane.
+- Dispatch scan (157 sources, 604 comments, captured 10:45:46Z): newest #2724 comments end 10:00:57Z, all lane records; no owner artifacts. NEW: enumerated the frozen hosted check-runs — PR #2751 (lane PR, head fc8b692a, an ancestor of this tree) is RED with 9 failing checks (Coverage gate, Quality gate, Ruff, Route permissions, Enumeration coverage, coverage, test, lint-and-type-check, exact-debt-ledger); the green hosted runs (#2836/#2841/#2804/#2799) belong to unrelated PRs whose heads are not ancestors of this tree. No deployed UAT anywhere.
+- Re-executed at this exact head: ruff check + format --check (exit 0, 8071 files); CI-exact vulture (exit 0, 1196=1196, unclassified 0); default certification gate (exit 0, ADMISSIBLE 9/9, certified=False); --require-admissible (exit 0); strict --gate (exit 1, fail-closed reproduced); vectors 34+1x; instruments 154; canonical settlement 6; #2719 gateway 34; suite inventory exit 0 (21 suites).
+- Real-PG legs re-executed at this head on the retained PG18 container maistro-2724-fe241628-pg :55560 (asyncpg-verified alembic_version=077, MAISTRO_REQUIRE_PG_LEGS=1): core tests/interactions 116 passed 0 skipped; core PG pack 48 passed 0 skipped; server pack 50 passed 0 skipped incl. real SIGKILL uvicorn restart → fresh-process settlement + replay refusal.
+- Delta proof: git diff --stat bc868b65c2..HEAD = ATTEMPT-RETRO.md only (docs-only), so prior battery carry-over is valid; everything still re-executed.
+- Wrote docs/testing/issue-2724-validation-8227771f36.md and prepended the round record to docs/testing/issue-2724-current-attempt.md; ledger left untouched (exit_ready=false, candidate_sha=null, claims={}); no vulture amendment (clean); no tests added/removed → no inventory delta.
 
 ## What worked
-- Fresh uv run ruff check . and uv run ruff format --check .: passed, 8071 files formatted.
-- Required CI-exact uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*': passed, 1196 reviewed identities = 1196 findings; unclassified 0. No unbanked identity to repair or amend despite permission for this round.
-- uv run python scripts/check-external-interaction-certification.py --require-admissible: exit 0, ADMISSIBLE 9/9; --gate: exit 1, certified=False. Logs /tmp/2724-preflight-0a22.log and /tmp/2724-gate-0a22.log. Preflight explicitly disclaims deployed-system, real-PG and live-provider certification.
-- uv run pytest packages/maistro-core/tests/interactions/test_external_canonical_settlement_2724.py packages/maistro-core/tests/interactions/test_oidc_principal_verifier.py packages/maistro-server/tests/api/test_interaction_invite_store_composition.py -x -q: 45 passed.
-- uv run pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py packages/maistro-core/tests/graph/durable_runs/test_hitl_settlement.py -x -q: 273 passed, 1 xfailed. AC1/AC2 local vectors exercised; AC3 canonical internal HITL settlement regression freshly green (85 tests). Tests do not substitute for deployed whole-path evidence.
-- uv run python scripts/check-suite-inventory.py: 21 suites match, no duplicate evidence. git diff --check: passed.
+- All local instruments green at the exact head: lint/format/vulture/inventory clean; gate fail-closed semantics hold; 254 real-PG test passes across the durable seams (116+48+50, 0 skipped).
+- The hosted-run enumeration converts AC4 from "no hosted CI seen" to the sharper, evidenced statement: the only candidate-capable hosted run (#2751 head) is red AND stale; all green runs are non-candidates (heads not ancestors of this tree).
 
 ## What didn't
-- No check-*.log exists in the supplied job directory; driver execution claims cannot be verified here.
-- Strict certification reports "certified=False" and exits 1. docs/testing/issue-2724-certification-evidence.json:5-6 retains "exit_ready": false and "candidate_sha": null; claims remain empty. This is expected refusal, not an implementation failure to bypass.
-- AC1/AC2 deployed lifecycle and real-PG behavior at this candidate remain UNVERIFIED in this round; prior PG results are historical evidence only. Reference-store reconstruction remains the documented strict xfail, not durable-restart certification.
-- AC4 exact local tested SHA is recorded above, but hosted CI plus deployed email -> Entra/Google -> scoped UI -> policy-required exact-effect signing -> canonical continuation positive/negative UAT remain UNVERIFIED. No such owner artifacts were supplied; this lane cannot push or manufacture deployed-provider evidence.
-- DOD merged/certified production whole-path is UNVERIFIED. No production defect demonstrated by the executed checks; no cosmetic repair or passing-ledger amendment made.
+- AC4 remains unmet: no green hosted CI at a candidate SHA and no deployed Entra/Google whole-path UAT exists in any evidence source reachable from this lane; the lane may not push, so it cannot create either. Strict --gate correctly refuses to certify (exit 1).
+- Driver evidence absent again: no check-*.log in the job dir, so the driver's claim stays unverifiable (documented, not assumed).
 
 ## What might work next
-- Release owner supplies hosted CI and deployed whole-path positive/negative UAT for both providers at an exact candidate SHA, then record genuine claims and require --gate exit 0 plus a fresh required-PG battery at that candidate.
-- Stop re-dispatching the unchanged lane without owner artifacts or an actual failing command; local repeats cannot create deployed certification. Preserve fail-closed semantics and do not reclassify loopback tests as deployment.
-- Checked=1; done=0 certified; skipped=0; errors=0 unexpected; next=owner certification artifacts. BLOCKED; this local commit is handoff only, never integration approval.
+- Release owner: refresh PR #2751 with this tree's code (its hosted head fc8b692a is red/stale), obtain a green hosted CI run at an exact candidate SHA, and run deployed whole-path positive/negative UAT for both providers (delivered email → verification → scoped UI → policy-required exact-effect signing → canonical continuation).
+- Only then populate docs/testing/issue-2724-certification-evidence.json (exit_ready/candidate_sha/claims) and require --gate exit 0 plus a fresh required-PG battery at that candidate. Do not weaken the gate or reclassify provider-test coverage as deployment.
