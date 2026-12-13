@@ -1,0 +1,37 @@
+[
+  {
+    "slug": "core-protocols",
+    "title": "Core Protocols Foundation",
+    "p": "P0"
+  },
+  {
+    "slug": "host-shell-split",
+    "title": "Host/Shell Split & Build Boundary",
+    "p": "P0"
+  },
+  {
+    "slug": "catalog-package",
+    "title": "Catalog Package (ProductTemplate, ProductFormat)",
+    "p": "P0"
+  },
+  {
+    "slug": "commerce-package",
+    "title": "Commerce Package (Order, Fulfillment, Preflight)",
+    "p": "P0"
+  },
+  {
+    "slug": "canvas-protocols",
+    "title": "Canvas Protocols (LayeredPage, CharacterRig, AssetSheet)",
+    "p": "P0"
+  },
+  {
+    "slug": "pattern-schema-bookmaker",
+    "title": "Pattern Schema & BookMaker Pattern",
+    "p": "P0"
+  },
+  {
+    "slug": "further-patterns",
+    "title": "Further Workspace Patterns (Data-Only)",
+    "p": "P1"
+  }
+]
