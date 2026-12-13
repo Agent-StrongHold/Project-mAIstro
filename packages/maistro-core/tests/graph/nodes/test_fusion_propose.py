@@ -8,8 +8,15 @@ scored), and the stage-2 test results travel into the proposal by lane.
 
 from __future__ import annotations
 
+import asyncio
+
 from maistro.graph.nodes.base import NodeContext
-from maistro.graph.nodes.fusion_propose import FusionProposeIn, FusionProposeNode
+from maistro.graph.nodes.fusion_propose import (
+    FusionProposeIn,
+    FusionProposeNode,
+    _deterministic_proposal_id,
+    _test_results_by_lane,
+)
 
 _RANKED = [
     {
@@ -179,3 +186,95 @@ async def test_max_candidates_bounds_the_ranked_set() -> None:
     proposal = result.output.proposal
     assert len(proposal.ranked_candidates) == 1
     assert proposal.ranked_candidates[0]["lane_id"] == "lane-001"
+
+
+# ---------------------------------------------------------------------------
+# Determinism edge cases: results without a lane, provenance without a file,
+# and two candidates converging on the same file.
+# ---------------------------------------------------------------------------
+
+
+def test_test_results_without_a_lane_id_are_not_indexed() -> None:
+    """A test result that names no lane cannot be attributed to one."""
+
+    by_lane = _test_results_by_lane(
+        [
+            {"lane_id": "", "passed": True},
+            {"lane_id": "lane-1", "passed": False},
+        ]
+    )
+
+    assert set(by_lane) == {"lane-1"}
+
+
+def test_provenance_entries_without_a_file_path_are_skipped() -> None:
+    """A provenance block that names no file proposes nothing for it."""
+
+    node = FusionProposeNode()
+    inputs = FusionProposeIn(
+        ranked_candidates=[
+            {
+                "lane_id": "lane-1",
+                "overall_score": 0.9,
+                "file_provenance": [{"file_path": "", "score": 0.9, "rationale": "no file named"}],
+            }
+        ],
+        test_results=[{"lane_id": "lane-1", "passed": True}],
+    )
+
+    out = asyncio.run(node._execute(inputs, _ctx()))
+
+    assert out.proposal.proposed_files == []
+    assert out.proposed_files == []
+
+
+def test_two_candidates_touching_one_file_propose_one_file_with_both_provenances() -> None:
+    """Convergent candidates merge into one proposed file carrying both lanes'
+    hunks and provenance — not two competing entries for the same path."""
+
+    node = FusionProposeNode()
+    inputs = FusionProposeIn(
+        ranked_candidates=[
+            {
+                "lane_id": "lane-1",
+                "overall_score": 0.9,
+                "file_provenance": [
+                    {
+                        "file_path": "src/x.py",
+                        "score": 0.9,
+                        "rationale": "lane-1 fix",
+                        "hunks": [{"old_content": "a\n", "new_content": "b\n"}],
+                    }
+                ],
+            },
+            {
+                "lane_id": "lane-2",
+                "overall_score": 0.7,
+                "file_provenance": [
+                    {
+                        "file_path": "src/x.py",
+                        "score": 0.7,
+                        "rationale": "lane-2 fix",
+                        "hunks": [{"old_content": "1\n", "new_content": "2\n"}],
+                    }
+                ],
+            },
+        ],
+        test_results=[
+            {"lane_id": "lane-1", "passed": True, "required_tests_passed": True},
+            {"lane_id": "lane-2", "passed": True, "required_tests_passed": True},
+        ],
+    )
+
+    out = asyncio.run(node._execute(inputs, _ctx()))
+
+    files = {f.file_path: f for f in out.proposal.proposed_files}
+    assert set(files) == {"src/x.py"}
+    merged = files["src/x.py"]
+    assert merged.candidates_affected == ["lane-1", "lane-2"]
+    # Each candidate's hunks land under its own lane's provenance.
+    assert {h.candidate_lane_id for h in merged.hunks} == {"lane-1", "lane-2"}
+    # The proposal id still only depends on the content.
+    assert out.proposal_id == _deterministic_proposal_id(
+        inputs.ranked_candidates[: inputs.max_candidates], inputs.test_results
+    )

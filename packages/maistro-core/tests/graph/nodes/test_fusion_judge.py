@@ -15,13 +15,26 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
+import httpx
 import pytest
 
+from maistro.capabilities.binding import Binding
+from maistro.capabilities.effect_context import (
+    binding_scope_policy,
+    new_in_memory_effect_context,
+)
+from maistro.capabilities.model_chat import MODEL_CHAT_CAPABILITY
+from maistro.capabilities.providers.llm_gateway import (
+    DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,
+    MODEL_GATEWAY_CREDENTIAL_PROVIDER,
+)
+from maistro.credentials.types import CredentialRecord
 from maistro.graph.nodes import get_node
 from maistro.graph.nodes.base import NodeContext
 from maistro.graph.nodes.fusion_judge import (
@@ -29,9 +42,14 @@ from maistro.graph.nodes.fusion_judge import (
     FusionJudgeNode,
     _anonymized_candidates,
     _build_judge_prompt,
+    _governed_judge_call,
+    _judge_gateway_endpoint,
     _parse_judge_response,
 )
 from maistro.graph.nodes.fusion_propose import FusionProposeIn, FusionProposeNode
+from maistro.providers.registry import InMemoryProviderRegistry
+from maistro.providers.router import CostAwareRouter
+from maistro.providers.types import ModelMetadata
 
 MAISTRO_CORE_SRC = (Path(__file__).resolve().parents[3] / "src").resolve()
 
@@ -258,3 +276,217 @@ def test_fan_out_child_run_launch_imports_lazily() -> None:
     node_cls = get_node("fusion.fan_out")
     source = inspect.getsource(node_cls._launch_lane)
     assert "from maistro.graph.durable_runs import run_durable_graph" in source
+
+
+# ---------------------------------------------------------------------------
+# The governed completion path (#2827 stage 3): one model call through the
+# canonical model.chat egress, blind over the wire, fail-closed on garbage.
+# ---------------------------------------------------------------------------
+
+
+def _judge_registry() -> InMemoryProviderRegistry:
+    return InMemoryProviderRegistry(
+        models=[
+            ModelMetadata(
+                name="gpt-4o",
+                provider="test-gw",
+                cost_per_1k_input=0.5,
+                cost_per_1k_output=1.0,
+                latency_p50_ms=100,
+            )
+        ]
+    )
+
+
+def _judge_effects(workspace_id: str, project_id: str):
+    """An in-memory effect context with the model.chat binding the judge node
+    resolves and the gateway credential that binding authorizes."""
+
+    effects = new_in_memory_effect_context(policy_evaluator=binding_scope_policy)
+    effects.credentials.add(
+        workspace_id=workspace_id,
+        project_id=project_id,
+        record=CredentialRecord(
+            key_id=DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,
+            provider=MODEL_GATEWAY_CREDENTIAL_PROVIDER,
+            api_key="test-litellm-key",
+        ),
+    )
+    return effects
+
+
+def _patch_gateway_with_judge_response(
+    monkeypatch: pytest.MonkeyPatch, ranked_payload: dict, captured: list
+) -> None:
+    """A fake gateway that records what the judge model was sent and answers
+    with the given ranked-candidates JSON."""
+
+    body = {
+        "model": "gpt-4o",
+        "choices": [{"message": {"role": "assistant", "content": json.dumps(ranked_payload)}}],
+        "usage": {"prompt_tokens": 12, "completion_tokens": 7},
+    }
+
+    class _Resp:
+        status_code = 200
+
+        def json(self) -> dict:
+            return body
+
+    class _Client:
+        def __init__(self, *a, **kw) -> None: ...
+
+        async def __aenter__(self) -> _Client:
+            return self
+
+        async def __aexit__(self, *a) -> None: ...
+
+        async def post(self, url, **kw) -> _Resp:
+            captured.append({"url": url, **kw})
+            return _Resp()
+
+    monkeypatch.setattr(httpx, "AsyncClient", _Client)
+
+
+@pytest.mark.asyncio
+async def test_governed_binding_judges_through_the_model_call_and_records_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A declared binding routes the judgment through the governed egress.
+
+    The judge model's scores — not the offline pass-rate proxy — set the
+    ranking, per-file provenance survives the round trip, and the output
+    records that a real model judged (`fallback_used` False, model named).
+    """
+
+    workspace_id, project_id = "ws-fusion", "proj-fusion"
+    effects = _judge_effects(workspace_id, project_id)
+    await effects.bindings.put(
+        Binding(
+            binding_id="fusion-judge-binding",
+            workspace_id=workspace_id,
+            project_id=project_id,
+            capability=MODEL_CHAT_CAPABILITY,
+            credential_refs=(DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,),
+        )
+    )
+    captured: list[dict] = []
+    _patch_gateway_with_judge_response(
+        monkeypatch,
+        {
+            "ranked_candidates": [
+                {
+                    "candidate_id": "candidate_2",
+                    "overall_score": 0.95,
+                    "file_provenance": [
+                        {
+                            "file_path": "src/x.py",
+                            "score": 0.95,
+                            "rationale": "clean fix",
+                            "hunks": [],
+                        }
+                    ],
+                },
+                {"candidate_id": "candidate_1", "overall_score": 0.55},
+            ]
+        },
+        captured,
+    )
+    monkeypatch.setenv("MAISTRO_LLM_BASE_URL", "http://gw:4000")
+
+    node = FusionJudgeNode(
+        effect_context=effects,
+        registry=_judge_registry(),
+        router=CostAwareRouter(_judge_registry()),
+    )
+    ctx = NodeContext(
+        run_id="run-1",
+        dag_id="dag-1",
+        node_id="fusion_judge",
+        node_run_id="node-run-1",
+        attempt_id="attempt-1",
+        workspace_id=workspace_id,
+        project_id=project_id,
+        metadata={},
+    )
+    inputs = FusionJudgeIn(
+        rubric_id="r1",
+        binding_id="fusion-judge-binding",
+        model="gpt-4o",
+        candidates=[
+            _candidate("lane-a", total=10, passed=10),
+            _candidate("lane-b", total=10, passed=10),
+        ],
+    )
+
+    out = await node._execute(inputs, ctx)
+
+    # A real model judged, and its ranking — not the offline pass-rate — won.
+    assert out.fallback_used is False
+    assert out.judge_model == "gpt-4o"
+    assert out.ranked_candidates[0].candidate_id == "candidate_2"
+    assert out.ranked_candidates[0].overall_score == pytest.approx(0.95)
+    assert out.ranked_candidates[0].lane_id == "lane-b"
+    assert out.ranked_candidates[0].file_provenance[0].rationale == "clean fix"
+    # The required-test rule still applies to model-ranked candidates.
+    assert out.required_test_rule_enforced is True
+    assert [c.rank for c in out.ranked_candidates] == [1, 2]
+
+    # One governed POST went out, blind: no lane identity in the payload.
+    assert len(captured) == 1
+    payload = json.dumps(captured[0]["json"])
+    assert "lane-a" not in payload and "lane-b" not in payload
+    assert "Test Results:" in payload
+
+
+async def test_governed_call_requires_an_effect_authority_and_a_binding() -> None:
+    """The governed path fails closed: no effect authority or no binding id,
+    no model call — even though the binding_id field alone decided the branch."""
+
+    ctx = _judge_context()
+    inputs = FusionJudgeIn(rubric_id="r1", binding_id="some-binding")
+
+    with pytest.raises(RuntimeError, match="no effect_context authority"):
+        await _governed_judge_call("prompt", inputs, ctx, None, None, None)
+
+    with pytest.raises(RuntimeError, match="governed call requires a binding_id"):
+        await _governed_judge_call(
+            "prompt",
+            FusionJudgeIn(rubric_id="r1", binding_id=""),
+            ctx,
+            object(),
+            None,
+            None,
+        )
+
+
+def test_judge_gateway_endpoint_refuses_without_a_base_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No LLM base URL configured is a refusal, not an empty completion."""
+
+    for name in ("MAISTRO_LLM_BASE_URL", "LITELLM_URL", "LITELLM_API_BASE"):
+        monkeypatch.delenv(name, raising=False)
+
+    with pytest.raises(RuntimeError, match="no LLM base URL configured"):
+        _judge_gateway_endpoint(timeout_s=120.0)
+
+
+def test_judge_gateway_endpoint_comes_from_the_environment_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gateway is named by env, like every other governed caller."""
+
+    monkeypatch.setenv("MAISTRO_LLM_BASE_URL", "http://gw-first:4000/")
+    monkeypatch.setenv("LITELLM_URL", "http://gw-second:4000")
+
+    endpoint = _judge_gateway_endpoint(timeout_s=120.0)
+
+    assert str(endpoint.base_url).rstrip("/") == "http://gw-first:4000"
+
+
+def test_parse_judge_response_rejects_non_object_json() -> None:
+    """A JSON array is not a judgment: fail closed rather than invent scores."""
+
+    with pytest.raises(ValueError, match="carried no JSON object"):
+        _parse_judge_response("[1, 2, 3]")

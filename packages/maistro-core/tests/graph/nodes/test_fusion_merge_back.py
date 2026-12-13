@@ -11,6 +11,7 @@ The merge-back node owns two contracts:
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -397,3 +398,418 @@ async def test_executor_path_walks_the_merge_back_child_run(tmp_path) -> None:
     assert child.parent_run_id == parent_run_id
     # The branch really moved.
     assert _git("rev-parse", "feature/fusion", cwd=repo) == out.merge_commit_sha
+
+
+# ---------------------------------------------------------------------------
+# Stage 6 failure paths: every refusal is attributable and nothing is guessed
+# at. These pin the merge-back's own contract — ambiguous applications are
+# conflicts, fast-forwards refuse lost races, and child-Run failures carry
+# the child Run's identity so callers can follow the record on the spine.
+# ---------------------------------------------------------------------------
+
+
+def _worktree_with_file(tmp_path) -> tuple[str, Path]:
+    """A merge worktree holding one file, for direct _apply_hunks_to_file calls."""
+
+    wt = tmp_path / "wt"
+    (wt / "src").mkdir(parents=True)
+    (wt / "src" / "x.py").write_text("line1\nline2\nline3\n")
+    return str(wt), wt
+
+
+def test_new_file_hunk_on_existing_content_is_a_conflict(tmp_path) -> None:
+    """A hunk that creates a file cannot overwrite one that already has content."""
+
+    node = FusionMergeBackNode()
+    worktree, _ = _worktree_with_file(tmp_path)
+
+    result = node._apply_hunks_to_file(
+        "src/x.py",
+        [{"file_path": "src/x.py", "old_content": "", "new_content": "brand new\n"}],
+        worktree,
+    )
+
+    assert result.status == "conflict"
+    assert result.error is not None and "already has content" in result.error
+    # The file was not touched.
+    assert (tmp_path / "wt" / "src" / "x.py").read_text() == "line1\nline2\nline3\n"
+
+
+def test_ambiguous_hunk_is_refused_not_guessed_at(tmp_path) -> None:
+    """A hunk whose old content matches several blocks is a conflict."""
+
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    (wt / "dup.py").write_text("dup\ndup\n")
+
+    node = FusionMergeBackNode()
+    result = node._apply_hunks_to_file(
+        "dup.py",
+        [{"file_path": "dup.py", "old_content": "dup\n", "new_content": "fixed\n"}],
+        str(wt),
+    )
+
+    assert result.status == "conflict"
+    assert result.error is not None and "matches 2 line blocks" in result.error
+
+
+def test_merge_worktree_resolution_failure_names_the_branch(tmp_path) -> None:
+    """A target branch git cannot check out fails the merge-back before any apply."""
+
+    repo = _git_repo(tmp_path)
+    node = FusionMergeBackNode()
+
+    with pytest.raises(FusionMergeBackFailed, match="failed to resolve a merge worktree") as exc:
+        node._resolve_merge_worktree(
+            FusionMergeBackIn(
+                proposal_id="fusion-prop-1",
+                target_branch="ghost-branch",
+                repo_path=repo,
+            )
+        )
+
+    assert "ghost-branch" in str(exc.value)
+
+
+def test_fast_forward_is_a_noop_when_branch_already_at_merge_commit(tmp_path) -> None:
+    """Re-driving a settled merge-back must not move the branch again."""
+
+    repo = _git_repo(tmp_path)
+    _git("branch", "main", "HEAD", cwd=repo)
+    tip = _git("rev-parse", "main", cwd=repo)
+    node = FusionMergeBackNode()
+
+    node._fast_forward_target_branch(
+        FusionMergeBackIn(proposal_id="p", target_branch="main", repo_path=repo),
+        tip,
+    )
+
+    assert _git("rev-parse", "main", cwd=repo) == tip
+
+
+def test_fast_forward_refuses_a_vanished_branch(tmp_path) -> None:
+    """A target branch that stopped existing is a failure, not a silent skip."""
+
+    repo = _git_repo(tmp_path)
+    node = FusionMergeBackNode()
+
+    with pytest.raises(FusionMergeBackFailed, match="no longer resolvable"):
+        node._fast_forward_target_branch(
+            FusionMergeBackIn(proposal_id="p", target_branch="ghost", repo_path=repo),
+            "0" * 40,
+        )
+
+
+def test_fast_forward_refuses_a_branch_that_moved_during_merge_back(tmp_path) -> None:
+    """A lost race — the branch advanced beyond the merge commit's parent —
+    is a conflict, never a forced update."""
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "fusion@example.com")
+    git("config", "user.name", "Fusion Test")
+    (repo / "f.txt").write_text("v1\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "c1")
+    (repo / "f.txt").write_text("v2\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "c2")  # main is here
+    main_tip = _git("rev-parse", "main", cwd=str(repo))
+    # Diverge from c1, not from main: a commit main cannot be an ancestor of.
+    git("checkout", "-q", "--detach", "HEAD~")
+    (repo / "other.txt").write_text("parallel work\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "parallel")
+    parallel_sha = _git("rev-parse", "HEAD", cwd=str(repo))
+    git("checkout", "-q", "main")
+
+    node = FusionMergeBackNode()
+    with pytest.raises(FusionMergeBackFailed, match="moved during merge-back"):
+        node._fast_forward_target_branch(
+            FusionMergeBackIn(proposal_id="p", target_branch="main", repo_path=str(repo)),
+            parallel_sha,
+        )
+    # The branch was not moved.
+    assert _git("rev-parse", "main", cwd=str(repo)) == main_tip
+
+
+def test_fast_forward_update_ref_failure_raises(tmp_path, monkeypatch) -> None:
+    """A refused ref update fails the fast-forward instead of lying about it."""
+
+    import maistro.graph.nodes.fusion_merge_back as fusion_merge_back
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "fusion@example.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Fusion Test"], cwd=repo, check=True)
+    (repo / "f.txt").write_text("v1\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-q", "-m", "c1"], cwd=repo, check=True, capture_output=True)
+    c1_sha = _git("rev-parse", "main", cwd=str(repo))
+    # A descendant of main: the ancestor check passes, only the ref write fails.
+    subprocess.run(["git", "checkout", "-q", "-b", "ahead"], cwd=repo, check=True)
+    (repo / "f.txt").write_text("v2\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-q", "-m", "c2"], cwd=repo, check=True, capture_output=True)
+    ahead_sha = _git("rev-parse", "ahead", cwd=str(repo))
+    subprocess.run(["git", "checkout", "-q", "main"], cwd=repo, check=True)
+
+    real_run = fusion_merge_back.subprocess.run
+
+    def refusing_update_ref(cmd, **kwargs):
+        if cmd[:2] == ["git", "update-ref"]:
+            return subprocess.CompletedProcess(cmd, 1, "", "refusing update")
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(fusion_merge_back.subprocess, "run", refusing_update_ref)
+
+    node = FusionMergeBackNode()
+    with pytest.raises(FusionMergeBackFailed, match="failed to fast-forward"):
+        node._fast_forward_target_branch(
+            FusionMergeBackIn(proposal_id="p", target_branch="main", repo_path=str(repo)),
+            ahead_sha,
+        )
+    # main did not move.
+    assert _git("rev-parse", "main", cwd=str(repo)) == c1_sha
+
+
+async def test_commit_merge_failure_raises_with_its_cause(tmp_path, monkeypatch) -> None:
+    """A git commit failure during merge-back names the git error as the cause."""
+
+    import maistro.graph.nodes.fusion_merge_back as fusion_merge_back
+
+    real_run = fusion_merge_back.subprocess.run
+
+    def failing_commit(cmd, **kwargs):
+        if cmd[:2] == ["git", "commit"]:
+            raise subprocess.CalledProcessError(1, "git commit")
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(fusion_merge_back.subprocess, "run", failing_commit)
+
+    node = FusionMergeBackNode()
+    with pytest.raises(FusionMergeBackFailed, match="Failed to commit merge") as exc:
+        await node._commit_merge(str(tmp_path), merged=1)
+
+    assert isinstance(exc.value.__cause__, subprocess.CalledProcessError)
+
+
+async def test_non_merged_statuses_are_counted_not_dropped(tmp_path) -> None:
+    """Every MergeResult status a file can carry is surfaced in the counts, so
+    a surface can show skipped or errored files instead of hiding them."""
+
+    node = FusionMergeBackNode()
+
+    def per_file(file_path: str, hunks, worktree_path: str):
+        status = "skipped" if file_path == "skipped.py" else "error"
+        from maistro.graph.nodes.fusion_merge_back import MergeResult
+
+        return MergeResult(file_path=file_path, status=status, error="injected")
+
+    node._apply_hunks_to_file = per_file  # type: ignore[method-assign]
+
+    results, merged, conflicted, skipped, errored = node._apply_hunks_to_files(
+        {"skipped.py": [{}], "broken.py": [{}]}, str(tmp_path)
+    )
+
+    assert merged == 0 and conflicted == 0
+    assert skipped == 1 and errored == 1
+    assert [r.status for r in results] == ["skipped", "error"]
+
+
+def test_child_node_resolver_prefers_the_callers_resolver() -> None:
+    """The container's node resolver owns child-node construction; the bare
+    fallback exists only for callers with none."""
+
+    def container_resolver(node_id, graph):  # pragma: no cover - identity probe
+        raise AssertionError("not called here")
+
+    node = FusionMergeBackNode(node_resolver=container_resolver)
+    assert node._child_node_resolver() is container_resolver
+
+
+def test_merge_back_out_rebuild_walks_node_runs_and_fails_closed() -> None:
+    """The child record's accepted merge-back outcome is the parent's output.
+
+    Non-merge-back node runs are skipped, an unfinished merge-back NodeRun is
+    skipped, and a record with no completed outcome fails rather than
+    inventing one.
+    """
+
+    from types import SimpleNamespace
+
+    from maistro.runs.model import RunStatus
+
+    node = FusionMergeBackNode()
+    completed_payload = {
+        "merge_results": [{"file_path": "src/x.py", "status": "merged", "hunks_applied": 1}],
+        "merged_files": 1,
+    }
+    record = SimpleNamespace(
+        node_runs=[
+            SimpleNamespace(node_id="not_merge_back", status=RunStatus.COMPLETED, result=None),
+            SimpleNamespace(node_id="merge_back_apply", status=RunStatus.FAILED, result=None),
+            SimpleNamespace(
+                node_id="merge_back_apply",
+                status=RunStatus.COMPLETED,
+                result=completed_payload,
+            ),
+        ]
+    )
+
+    out = node._merge_back_out_from_record(record, child_run_id="child-1")
+    assert out.child_run_id == "child-1"
+    assert out.merged_files == 1
+
+    with pytest.raises(FusionMergeBackFailed, match="without a merge-back outcome"):
+        node._merge_back_out_from_record(
+            SimpleNamespace(
+                node_runs=[
+                    SimpleNamespace(
+                        node_id="merge_back_apply", status=RunStatus.FAILED, result=None
+                    )
+                ]
+            ),
+            child_run_id="child-2",
+        )
+
+
+async def test_no_admitted_child_run_applies_inline(tmp_path) -> None:
+    """A durable store with no canonical spine cannot walk a child Run: the
+    merge applies inline rather than walking an orphan run nobody recorded."""
+
+    from maistro.graph.durable_runs import InMemoryDurableRunStore
+
+    repo = _git_repo(tmp_path)
+    _git("branch", "feature/fusion", cwd=repo)
+
+    node = FusionMergeBackNode(run_store=InMemoryDurableRunStore())
+    result = await node.run(
+        FusionMergeBackIn(
+            proposal_id="fusion-prop-1",
+            accepted_hunks=_WHOLE_FILE_HUNKS,
+            target_branch="feature/fusion",
+            repo_path=repo,
+        ).model_dump(),
+        _ctx(),
+    )
+    assert result.status == "completed"
+    out = result.output
+    assert out.child_run_id is None
+    assert out.merged_files == 1
+    assert "line3-changed" in _git("show", "feature/fusion:src/x.py", cwd=repo)
+
+
+async def test_child_run_failure_raises_with_the_child_run_id(tmp_path, monkeypatch) -> None:
+    """A walker that dies mid-child-run re-raises with the child Run stamped.
+
+    The walker seam is patched here because the wrapping contract — the raised
+    failure carries the child Run's identity — is the node's own, and the
+    real walker's crash paths are exercised in test_fusion_crash_recovery.py.
+    """
+
+    import maistro.graph.durable_runs as durable_runs
+    from maistro.graph.durable_runs import InMemoryDurableRunStore
+
+    async def exploding_walker(*args, **kwargs):
+        raise FusionMergeBackFailed("child died mid-walk", child_run_id="")
+
+    monkeypatch.setattr(durable_runs, "run_durable_graph", exploding_walker)
+
+    repo = _git_repo(tmp_path)
+    _git("branch", "feature/fusion", cwd=repo)
+    store, project_id, parent_run_id, node_run_id = await _store_with_project()
+    node = FusionMergeBackNode(
+        run_store=InMemoryDurableRunStore(),
+        canonical_run_store=store,
+    )
+
+    with pytest.raises(FusionMergeBackFailed, match="child died mid-walk") as exc:
+        await node._execute(
+            FusionMergeBackIn(
+                proposal_id="fusion-prop-1",
+                accepted_hunks=_WHOLE_FILE_HUNKS,
+                target_branch="feature/fusion",
+                repo_path=repo,
+            ),
+            _ctx(project_id=project_id, run_id=parent_run_id, node_run_id=node_run_id),
+        )
+
+    assert exc.value.child_run_id, "the admitted child Run id is stamped on the failure"
+    child = await store.get_run(exc.value.child_run_id)
+    assert child is not None and child.parent_run_id == parent_run_id
+
+
+async def test_child_walk_infrastructure_failure_wraps_with_child_run_id(
+    tmp_path, monkeypatch
+) -> None:
+    """A walker crash that is not a merge-back failure is wrapped, with the
+    original error as the cause and the child Run id attached."""
+
+    import maistro.graph.durable_runs as durable_runs
+    from maistro.graph.durable_runs import InMemoryDurableRunStore
+
+    async def exploding_walker(*args, **kwargs):
+        raise RuntimeError("walk exploded")
+
+    monkeypatch.setattr(durable_runs, "run_durable_graph", exploding_walker)
+
+    repo = _git_repo(tmp_path)
+    _git("branch", "feature/fusion", cwd=repo)
+    store, project_id, parent_run_id, node_run_id = await _store_with_project()
+    node = FusionMergeBackNode(
+        run_store=InMemoryDurableRunStore(),
+        canonical_run_store=store,
+    )
+
+    with pytest.raises(FusionMergeBackFailed, match="merge-back child Run failed") as exc:
+        await node._execute(
+            FusionMergeBackIn(
+                proposal_id="fusion-prop-1",
+                accepted_hunks=_WHOLE_FILE_HUNKS,
+                target_branch="feature/fusion",
+                repo_path=repo,
+            ),
+            _ctx(project_id=project_id, run_id=parent_run_id, node_run_id=node_run_id),
+        )
+
+    assert "walk exploded" in str(exc.value)
+    assert isinstance(exc.value.__cause__, RuntimeError)
+    assert exc.value.child_run_id
+
+
+async def test_failed_child_run_raises_with_its_recorded_error(tmp_path) -> None:
+    """A merge-back child Run the walker terminalized as FAILED surfaces its
+    recorded error; the child Run stays FAILED on the spine."""
+
+    repo = _git_repo(tmp_path)
+    # The child's merge cannot even resolve its worktree: no such branch.
+    store, project_id, parent_run_id, node_run_id = await _store_with_project()
+    node = FusionMergeBackNode(
+        run_store=InMemoryDurableRunStore(),
+        canonical_run_store=store,
+    )
+
+    with pytest.raises(FusionMergeBackFailed) as exc:
+        await node._execute(
+            FusionMergeBackIn(
+                proposal_id="fusion-prop-1",
+                accepted_hunks=_WHOLE_FILE_HUNKS,
+                target_branch="ghost-branch",
+                repo_path=repo,
+            ),
+            _ctx(project_id=project_id, run_id=parent_run_id, node_run_id=node_run_id),
+        )
+
+    assert exc.value.child_run_id
+    child = await store.get_run(exc.value.child_run_id)
+    assert child is not None
+    assert child.status is RunStatus.FAILED
+    assert child.parent_run_id == parent_run_id
+    assert "ghost-branch" in str(exc.value)
