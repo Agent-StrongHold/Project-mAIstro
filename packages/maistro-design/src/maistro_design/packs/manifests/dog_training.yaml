@@ -1,0 +1,115 @@
+# Domain pack: dog_training (M3-E) — dog training: catalog (courses) + commerce; no canvas.
+#
+# A domain pack for dog training: catalog of courses, training modules, and
+# curricula, plus commerce (course purchases, enrollment, certification). No
+# canvas execute backend is declared; all production runs through Builders and
+# artifact writers.
+#
+# Extension rule (M7-A15, #1614): one enum member + one manifest. No new
+# package identity.
+pack_id: dog_training
+# Pack release version (M9-F3, #968): the identity Workspace activations are
+# recorded against; bump it when the manifest's defaults change.
+version: 1.0.0
+name: Dog Training Pack
+summary: >-
+  Catalog of dog training courses, modules, and curricula, plus commerce
+  (enrollments, certifications, payments); produced through Builders and
+  artifact writers on the same canonical loop.
+explore_focus:
+  - course_catalog
+  - training_methods
+  - curriculum_structure
+  - enrollment_setup
+execute_backends:
+  - builders
+  - file_artifact_writer
+artifact_kinds:
+  - course_description
+  - training_module
+  - curriculum_outline
+  - enrollment_record
+  - certification_credential
+# The judged artifact: the curriculum (M7-A15, #1614). Module materials live
+# in the tree; the curriculum is the judged object.
+artifact_payload_kind: curriculum_outline
+rubric_dimensions:
+  # Dog training design v1 (M3-E). Weights sum to exactly 1; the scale is 1-5
+  # with the named low/high anchors below; the method defaults to model_judge
+  # — a dimension marked `human` or `deterministic` says so.
+  - dimension_id: course_depth
+    name: Course depth
+    description: Training content covers skills from foundation to mastery.
+    weight: 0.25
+    low_anchor: Surface-level only
+    high_anchor: Foundation to mastery
+  - dimension_id: training_effectiveness
+    name: Training effectiveness
+    description: Methods produce measurable behavioral improvements.
+    weight: 0.20
+    low_anchor: No noticeable change
+    high_anchor: Consistent improvement
+  - dimension_id: curriculum_sequence
+    name: Curriculum sequence
+    description: Modules build skill step on step, not a topic list.
+    weight: 0.18
+    low_anchor: Topic list
+    high_anchor: Stepwise build
+  - dimension_id: certification_value
+    name: Certification value
+    description: Credentials are recognized and meaningful.
+    weight: 0.15
+    low_anchor: Participation certificate
+    high_anchor: Industry-recognized
+  - dimension_id: enrollment_friction
+    name: Enrollment friction
+    description: Sign-up and onboarding are smooth and reliable.
+    weight: 0.12
+    low_anchor: Friction-prone
+    high_anchor: Seamless
+  - dimension_id: dog_welfare
+    name: Dog welfare
+    description: Training prioritizes dog well-being and positive reinforcement.
+    weight: 0.10
+    low_anchor: Punitive methods
+    high_anchor: Positive reinforcement
+fence_points:
+  - explore.accept
+  - execute.park
+  - evaluate.accept
+  - refine.accept
+graph:
+  name: dog-training-loop
+  entry_node: explore.course_catalog
+  nodes:
+    - node_id: explore.course_catalog
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.training_methods
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.curriculum_structure
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.enrollment_setup
+      kind: pack.explore
+      phase: explore
+      fenced: true
+    - node_id: execute.build_modules
+      kind: pack.execute
+      phase: execute
+      fenced: true
+    - node_id: evaluate.rubric
+      kind: pack.evaluate
+      phase: evaluate
+      fenced: true
+    - node_id: refine.revise
+      kind: pack.refine
+      phase: refine
+  edges:
+    - [explore.course_catalog, explore.training_methods]
+    - [explore.training_methods, explore.curriculum_structure]
+    - [explore.curriculum_structure, explore.enrollment_setup]
+    - [explore.enrollment_setup, execute.build_modules]
+    - [execute.build_modules, evaluate.rubric]
+    - [evaluate.rubric, refine.revise]
