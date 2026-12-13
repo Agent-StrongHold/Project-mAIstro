@@ -89,6 +89,18 @@ _EXCLUDED_PACKAGE_PYTHON = frozenset(
         "packages/maistro-core/src/maistro/factory/dependency_gates.py",
         "packages/maistro-core/src/maistro/factory/ledger_reconcile.py",
         "packages/maistro-core/src/maistro/factory/verdicts.py",
+        # Pack-driven lane surface (#2826): PackLane/PackLaneSpec/receipt, the
+        # runner and quota-gate seams, and the budget accounting loop ship as
+        # the factory package's delegation contract, with its own execution-
+        # loop test coverage. The runtime consumer is the Factory worksurface
+        # wiring tracked by #2831/#2823; until it lands, the module has no
+        # import path from a process entry point and is classified here per
+        # the same #1893 inactive-contract-leaf precedent as its factory
+        # siblings above (the #41/#1852 pruning precedent applies when that
+        # wiring lands). Classified rather than dispositioned unreachable:
+        # the reachability baseline may grow only behind a prior landed
+        # reachability authorization (two-merge rule).
+        "packages/maistro-core/src/maistro/factory/pack_lanes.py",
         # Referral paid-membership qualification contract leaf (#2718, M7-B6):
         # the deterministic evaluator over authoritative billing events ships
         # first; the runtime consumers are separately reviewed lanes (attribution
