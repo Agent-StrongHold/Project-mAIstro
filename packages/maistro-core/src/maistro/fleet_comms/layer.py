@@ -3,13 +3,13 @@
 :class:`FleetComms` is the one object the fleet's tooling talks to: lane
 observations go in through :meth:`FleetComms.observe_lane`, attention through
 :meth:`FleetComms.report_attention`, rulings through
-:meth:`FleetComms.record_ruling`, lane-to-lane coordination through the
-handoff methods, and the owner's surfaces come back out through
-:meth:`FleetComms.poll` (the poll cycle) and :meth:`FleetComms.daily_digest`
-(the one daily digest).
+:meth:`FleetComms.record_ruling`, permission-ask decisions through
+:meth:`FleetComms.decide`, lane-to-lane coordination through the handoff
+methods, and the owner's surfaces come back out through :meth:`FleetComms.poll`
+(the poll cycle) and :meth:`FleetComms.daily_digest` (the one daily digest).
 
-It composes the four channel modules rather than replacing them — each
-module's contract stays independently importable and testable.
+It composes the channel modules rather than replacing them — each module's
+contract stays independently importable and testable.
 """
 
 from __future__ import annotations
@@ -22,6 +22,11 @@ from maistro.fleet_comms.decision_relay import (
     DecisionLedger,
     RelayedDecision,
     Ruling,
+)
+from maistro.fleet_comms.decision_stream import (
+    DecisionAuditEvent,
+    DecisionResult,
+    DecisionStreamRegistry,
 )
 from maistro.fleet_comms.digest import OwnerDigest, OwnerDigestBuilder
 from maistro.fleet_comms.escalation import (
@@ -49,6 +54,7 @@ class FleetComms:
     relay: OwnerRelay = field(init=False)
     attention: AttentionLedger = field(init=False)
     decisions: DecisionLedger = field(init=False)
+    decision_stream: DecisionStreamRegistry = field(init=False)
     board: HandoffBoard = field(init=False)
     digests: OwnerDigestBuilder = field(init=False)
     _policy: EscalationPolicy = field(init=False, repr=False)
@@ -59,12 +65,20 @@ class FleetComms:
         policy: EscalationPolicy | None = None,
         attention: AttentionLedger | None = None,
         decisions: DecisionLedger | None = None,
+        decision_stream: DecisionStreamRegistry | None = None,
         board: HandoffBoard | None = None,
     ) -> None:
         self._policy = policy if policy is not None else EscalationPolicy()
         self.relay = OwnerRelay(self._policy)
         self.attention = attention if attention is not None else AttentionLedger()
         self.decisions = decisions if decisions is not None else DecisionLedger()
+        # One inbox: the decision stream lands its events on the same bounded
+        # attention ledger the asks surface on (#1049, #2828).
+        self.decision_stream = (
+            decision_stream
+            if decision_stream is not None
+            else DecisionStreamRegistry(ledger=self.attention)
+        )
         self.board = board if board is not None else HandoffBoard()
         self.digests = OwnerDigestBuilder(
             relay=self.relay,
@@ -90,6 +104,69 @@ class FleetComms:
     def report_attention(self, event: AttentionEvent, *, at: str) -> AttentionEntry | None:
         """Record an attention event through the bounded, deduped ledger."""
         return self.attention.record(event, at=at)
+
+    # -- decision stream (#2828) ---------------------------------------------
+
+    def decide(
+        self,
+        *,
+        lane: str,
+        kind: str,
+        subject: str,
+        revision: str,
+        outcome: str,
+        reason: str,
+        at: str,
+    ) -> DecisionResult:
+        """Record one permission-ask decision on the shared decision stream.
+
+        The first decision wins; a repeat decision for the same ask comes back
+        with ``already_decided`` and the original outcome.
+        """
+        return self.decision_stream.record_decision(
+            lane=lane,
+            kind=kind,
+            subject=subject,
+            revision=revision,
+            outcome=outcome,
+            reason=reason,
+            at=at,
+        )
+
+    def corrective_result(self, kind: str, subject: str, revision: str) -> str | None:
+        """The corrective tool result the requesting lane sees on its next turn.
+
+        For a rejected ask this carries the rejection reason verbatim, so the
+        model retries differently instead of repeating the same request. For an
+        approval whose revision has moved on, it says the approval no longer
+        applies. ``None`` when there is nothing corrective to say.
+        """
+        reason = self.decision_stream.get_rejection_reason(kind, subject, revision)
+        if reason is not None:
+            return (
+                f"Permission denied for {kind}/{subject}@{revision}: {reason} "
+                "(decision already recorded; retry differently — do not repeat "
+                "the same request)"
+            )
+        record = self.decision_stream.get_decision(kind, subject, revision)
+        if record is None:
+            return None
+        if record.invalidated_by_revision:
+            return (
+                f"The earlier approval of {kind}/{subject} no longer applies: "
+                f"the artifact changed to revision {record.invalidated_by_revision}. "
+                "Request approval for the current revision."
+            )
+        if self.decision_stream.approval_applies(kind, subject, revision):
+            return (
+                f"Approval of {kind}/{subject}@{revision} still applies "
+                "(recorded by the shared decision stream)."
+            )
+        return None
+
+    def decision_audit(self) -> tuple[DecisionAuditEvent, ...]:
+        """The decision stream's audit trail, in write order."""
+        return self.decision_stream.audit_events()
 
     # -- decision relay -----------------------------------------------------
 
