@@ -1,0 +1,117 @@
+# Domain pack: social_media_workshop (M3-E) — social-media workshop: light canvas
+# (image generation) + catalog + commerce.
+#
+# A domain pack for a social-media workshop: catalog of themes, templates, and
+# posting schedules, plus light image generation canvas, plus commerce
+# (sponsored posts, merchandise sales, affiliate links). Canvas is an execute
+# backend binding, not a pack identity.
+#
+# Extension rule (M7-A15, #1614): one enum member + one manifest. No new
+# package identity.
+pack_id: social_media_workshop
+# Pack release version (M9-F3, #968): the identity Workspace activations are
+# recorded against; bump it when the manifest's defaults change.
+version: 1.0.0
+name: Social-Media Workshop Pack
+summary: >-
+  Catalog of themes, templates, and posting schedules, light image generation
+  canvas, plus commerce (sponsored posts, merchandise, affiliate links);
+  produced on the same canonical loop with canvas as an execute backend binding.
+explore_focus:
+  - theme_catalog
+  - template_library
+  - posting_schedule
+  - commerce_setup
+execute_backends:
+  - canvas
+  - builders
+  - file_artifact_writer
+artifact_kinds:
+  - operations_plan
+  - theme_definition
+  - post_template
+  - image_prompt
+  - posting_calendar
+  - sponsorship_deal
+# The judged artifact: the operations plan (M7-A15, #1614). Sponsored content
+# and merchandise trackers are artifact-tree rows; the plan is the judged object.
+artifact_payload_kind: operations_plan
+rubric_dimensions:
+  # Social-media workshop design v1 (M3-E). Weights sum to exactly 1; the scale
+  # is 1-5 with the named low/high anchors below; the method defaults to
+  # model_judge — a dimension marked `human` or `deterministic` says so.
+  - dimension_id: visual_consistency
+    name: Visual consistency
+    description: Generated images maintain a coherent visual style.
+    weight: 0.25
+    low_anchor: Incoherent style
+    high_anchor: Coherent brand style
+  - dimension_id: audience_alignment
+    name: Audience alignment
+    description: Content fits the named target audience.
+    weight: 0.20
+    low_anchor: Wrong audience
+    high_anchor: Right audience
+  - dimension_id: posting_frequency
+    name: Posting frequency
+    description: Schedule is sustainable and engaging.
+    weight: 0.15
+    low_anchor: Spammy cadence
+    high_anchor: Consistent engagement
+  - dimension_id: commerce_integration
+    name: Commerce integration
+    description: Sponsored posts and merchandise links are seamlessly integrated.
+    weight: 0.15
+    low_anchor: Forced promotions
+    high_anchor: Natural integration
+  - dimension_id: template_reusability
+    name: Template reusability
+    description: Templates can be reused across multiple campaigns.
+    weight: 0.15
+    low_anchor: Single-use only
+    high_anchor: Multi-campaign
+  - dimension_id: image_quality
+    name: Image quality
+    description: Generated images meet resolution and clarity standards.
+    weight: 0.10
+    low_anchor: Low resolution
+    high_anchor: High fidelity
+fence_points:
+  - explore.accept
+  - execute.park
+  - evaluate.accept
+graph:
+  name: social-media-workshop-loop
+  entry_node: explore.theme_catalog
+  nodes:
+    - node_id: explore.theme_catalog
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.template_library
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.posting_schedule
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.commerce_setup
+      kind: pack.explore
+      phase: explore
+      fenced: true
+    - node_id: execute.compose
+      kind: pack.execute
+      phase: execute
+      fenced: true
+    - node_id: evaluate.rubric
+      kind: pack.evaluate
+      phase: evaluate
+      fenced: true
+    - node_id: refine.revise
+      kind: pack.refine
+      phase: refine
+  edges:
+    - [explore.theme_catalog, explore.template_library]
+    - [explore.template_library, explore.posting_schedule]
+    - [explore.posting_schedule, explore.commerce_setup]
+    - [explore.commerce_setup, execute.compose]
+    - [execute.compose, evaluate.rubric]
+    - [evaluate.rubric, refine.revise]
