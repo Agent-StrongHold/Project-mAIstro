@@ -1,21 +1,20 @@
+# Attempt retrospective — lane L2810, verifier/writer round at b34c1c32c0
+
 ## What I tried
-- Snapshot: issue #2810 only; assigned branch at fd305dba3fbd20f5aab291c39fc4c3bd0d4ad0cf, initially clean. Inspect supplied dispatch/check logs, native voice production paths, related ADR/tests, and named CI gates. No GitHub mutations.
-- Scope assumption: writer repair lane; preserve existing implementation, repair only reproduced failures; do not invent owner/provider acceptance evidence.
-- Updated voiceLiveTransport.ts mute sender and post-await End guards; added frontend/tests/voice-live-transport.test.mjs and inventory note. Accepted ADRs 5fab and 51b9 retain canonical admission and containment; no authority changes.
+- Froze scope to #2810 at b34c1c32c089 (clean tree, no uncommitted salvage). Read driver check-0..4.log (uv sync, ruff check, format, 66 pytest, suite inventory 5590 — all green) and dispatch-context (issue body, 80 comments, prior retros).
+- Re-proved the AC3 transport repair first-hand, not from prior claims: ran `node --test packages/hive-conductor/frontend/tests/voice-live-transport.test.mjs` → 3/3 pass on HEAD; mirrored the same harness in /tmp against `b34c1c32c0^:…/voiceLiveTransport.ts` → 0 pass / 3 fail with the exact queued-frame, late-permission-track and late-module assertions. Repair is regression-proven.
+- Ran 158 backend voice pytest (sessions/CSP/auth/intent/gates/security-headers); Playwright control plate `npx playwright test --config voice-live.config.ts` → 5 passed (2.4m) incl. consent gating, latch/end, mute, no orphaned mic.
+- Ran CI gates with CI's exact argv: check-vulture-baseline (1196/1196), check-shipped-surface-truth --require-clean, check_enumerations, check-frontend-typed-client (67 tolerated, none new), check-security-inventory, check-ratchet-provenance, ruff check + format --check; frontend `npm run build` ✓.
+- Verified each prior finding's fix in code: httpx seam (security-inventory RC=0), enumeration gaps gone, typed-client ledger complete, per-user `active` count (voice_live.py:658), barge-in `speech_started → interrupt() → response.cancel` (transport.ts:244,329).
+
 ## What worked
-- Initial HEAD matches assigned starting ref; worktree clean.
-- Supplied check-0..4 logs: dependency sync, ruff check/format, 66 tests, backend inventory (5590) passed.
-- Required vulture gate: 1196 reviewed identities, 1196 findings, zero unclassified; no ledger amendment justified.
-- New transport tests: 3 failed before repair, 3 passed after. Independent `uv run ruff check .` / `uv run ruff format --check .` pass; `uv run pytest packages/hive-conductor/backend/tests/test_voice_live_sessions.py packages/hive-conductor/backend/tests/test_security_headers.py -x -q`: 45 passed.
-- `uv run python scripts/check-security-inventory.py`, `check_enumerations.py`, `check-frontend-typed-client.py` pass; frontend `npm run build` and `npm run lint` pass.
-- `uv run pytest tests/test_http_client_sites.py tests/test_shipped_surface_truth.py -x -q`: 52 passed; `git diff --check` clean.
-- ADR-121226-9f2e explicitly marks real-provider walkthrough, paired reports, real-browser privacy and owner ratification outstanding.
+- No develop drift: origin/develop is still 45850601b4, merge-base equals the assigned base; no sync conflict for Gate C.
+- Every executable acceptance check passes on this SHA with zero repairs needed; no ledger amendment was justified (vulture 1196/1196, unclassified 0).
+- The inventory note `docs/testing/inventory-notes/2810-live-voice-transport-privacy.md` exists with `inventory-delta:` front-matter; no inventory changes required this round.
+
 ## What didn't
-- Pre-fix Node tests reproduced AC3 defects: muted queued frame assertion "2 !== 1", late permission stopped-track assertion "false !== true", late module context count "2 !== 1". Repaired these paths; no cosmetic/scanner-only repair.
-- AC1 real provider, AC2 paired device/browser reports, AC3 real-browser wire privacy/failure walkthrough, AC4 owner ratification and hosted Gate C on the resulting SHA remain UNVERIFIED. Deterministic tests are not graduation evidence.
-- An initial guessed ADR filename returned "ENOENT"; resolved actual filename via bounded glob, not retried.
+- AC1 (real registered provider walkthrough), AC2 (paired device/browser report collection), AC3 real-browser wire privacy, and AC4 owner ratification remain owner-run: no worker attempt can register a consented native provider or ratify ADR-121226-9f2e. Hosted Gate C on the final merge SHA is likewise outside this environment. Not fixable by code.
+
 ## What might work next
-- Owner must register a consented native provider; demonstrate two hands-free turns, barge-in, text/voice roundtrip and End against authorized artifacts.
-- Collect paired task/device/browser reports and real-browser wire privacy/failure evidence; ratify Proposed ADR. Run hosted Gate C on resulting commit; local checks cannot prove hosted completion.
-- Run the standalone Node transport command from the inventory note in future validation; it is not automatically included in the existing Python/browser suites.
-- Snapshot outcome: checked 1 issue, done 1 bounded repair, skipped 0, remaining graduation blocked on owner evidence.
+- Owner: run hosted Gate C on the final merge SHA; register a consented native provider; demonstrate two hands-free turns, natural barge-in, text↔voice switch, explicit end; collect paired device/browser reports via `GET /v1/voice/live/report`; ratify ADR-121226-9f2e before default availability.
+- Re-run the standalone node transport command from the inventory note in future validation — it is not automatically included in CI.
