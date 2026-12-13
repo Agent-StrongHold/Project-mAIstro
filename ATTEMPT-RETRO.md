@@ -1,27 +1,23 @@
 ## What I tried
-- Froze #2724 only at assigned HEAD a0cdb783afaadb426af2c51c0d7430735c25237b and base d1564fe1e275096b32e45b025d86ffc549932d8f; ran `git log --oneline -20`, `git diff --stat`, `git status --short`, and resolved both refs/ancestry. Starting tree clean; existing implementation and sync commits preserved.
-- Read repository instructions, supplied dispatch issue body/prior result, accepted ADRs 081426-1f7c, 082826-d9f5, 090726-9a4e and Proposed 120826-b7f4; inspected canonical settlement, certification gate/ledger and adjacent HTTP/PG/OIDC tests.
-- Prior attempts stalled because local passes cannot supply deployed certification. Changed strategy to bounded acceptance checks and an explicit owner handoff, not speculative code or debt-ledger changes.
-- Ran CI-exact vulture, strict certification `--gate`, vector/certification pack, scoped core/server required-PG packs, backend HITL selection, ruff check/format, inventory and diff checks; full commands/outcomes in docs/testing/issue-2724-validation-a0cdb783af.md.
-- Reused inspected issue-owned maistro-2724-fe241628-pg (PostgreSQL 18.6, alembic 077), passing credentials privately via environment with MAISTRO_REQUIRE_PG_LEGS=1. No shared stack DB, migration, reset or service restart.
-- Changed only the new validation note and this retrospective; prior retrospective remains in starting commit history. No tests added/removed, inventory delta unnecessary. No quality-ledger/grant edits or GitHub mutations.
+- Froze #2724 only at assigned HEAD c77d7912db991e1ee017960a81b7c9f913f6d398, base d1564fe1e275096b32e45b025d86ffc549932d8f. `git log --oneline -12`, `git status --porcelain`, `git diff --stat` all clean at start; `git merge-base --is-ancestor d1564fe1… HEAD` exit 0 and `origin/develop` = d1564fe1e2, so no develop-sync conflict exists.
+- Diagnosed the immediate prior attempt: job 8eab8ffd result.json shows `success: false, failure_kind: "rate_limited"` (provider 413 ITPM ~1s after start, `checks: []`) — it did zero work, so this round inherited only context, not claims.
+- Read supplied dispatch-context.json (147 sources, captured 06:45Z): latest issue comments are agent retros (04:06Z/05:40Z/06:16Z); no new owner artifacts. Changed strategy accordingly: instead of re-running the full battery, proved a docs-only delta from the battery head a0cdb783af (`git diff a0cdb783af HEAD --stat` = 2 doc files only) and executed a focused fresh battery at the assigned head.
+- Executed in-lane (no check-*.log exists in job dir 7d11cc818b…): ruff check + format (exit 0, 8064 files), CI-exact vulture (exit 0, 1196=1196), default certification preflight (exit 0, ADMISSIBLE 9/9), strict `--gate` (exit 1, certified=False — fail-closed reproduced), vector/certification pytest pack (188 passed, 1 xfailed, ~41s), suite inventory (exit 0, 21 suites).
+- Caught and corrected a measurement error mid-round: exit codes piped through `tail` report tail's status, not the tool's; re-ran gate/vulture/preflight with output redirection to capture true exit codes before recording evidence.
+- Wrote docs/testing/issue-2724-validation-c77d7912db.md and this retrospective; committed locally. No tests added/removed (no inventory delta), no ledger/grant edits, no GitHub mutations, no production changes.
 
 ## What worked
-- CI-exact vulture exit 0: 1196 reviewed identities = 1196 findings, unclassified 0. Assigned scanner problem does not reproduce; no ledger amendment justified.
-- Vector/certification pack: 188 passed, 1 expected xfail; server pack: 50 passed, 0 skipped, including real loopback OIDC/JWKS, HTTP/PG continuation, independent progress, cancellation and SIGKILL/new-process restart.
-- Core selection: 97 passed, 0 skipped, including durable invites, cross-replica settlement races, independent branches, OIDC verification, canonical forwarding and fail-closed human verdicts.
-- Internal HITL regression: 90 passed (5459 deselected); combined with internal-door vector, fresh scoped AC3 evidence. Total focused tests: 425 passed, 1 expected xfail.
-- `uv run ruff check .`, `uv run ruff format --check .` (8064 files), `uv run python scripts/check-suite-inventory.py` (21 suites), `git diff --check`: exit 0.
-- Canonical Goal -> Graph -> Run -> NodeRun -> Attempt unchanged; no parallel authority introduced. Exact tested SHA and AC-by-AC limits are published in the new validation note.
+- Docs-only-delta strategy: `git diff a0cdb783af HEAD --stat` proves nothing executable changed since the full green battery (425+1x, real-PG legs) at a0cdb783af, so carry-over is valid and the round stayed cheap.
+- Strict gate reproduced fail-closed at the exact assigned SHA: `--gate` exit 1 with `- Verdict: **ADMISSIBLE** (admissible=True, certified=False)`; default preflight exit 0 (honest non-claim) — matches all prior rounds and explains why CI can be green while certification is not.
+- Vector/certification pack re-executed green at this SHA: 188 passed, 1 xfailed. Vulture 1196 reviewed = 1196 findings, unclassified 0 — no dead-code defect reproduces, no ledger amendment justified.
+- `uv sync --locked --all-extras` resolved cleanly; confirmed `maistro_server` resolves via pytest `pythonpath` config, so a bare import failure outside pytest is not a defect.
 
 ## What didn't
-- Strict gate exits 1: `Verdict: **ADMISSIBLE** (admissible=True, certified=False)` at a0cdb783af, 9/9 prerequisite surfaces. Ledger still has `"exit_ready": false`, `"candidate_sha": null`, `"claims": {}` (docs/testing/issue-2724-certification-evidence.json:6-7,46).
-- Supplied current job directory contains no check-*.log; driver validation cannot be inspected. Prior result also has `"checks": []`; neither absence is a pass.
-- Hosted CI at the exact candidate and deployed email -> Entra/Google -> scoped UI -> policy-required exact-effect signing -> canonical continuation UAT remain UNVERIFIED. Loopback provider tests and OIDC MFA are not that evidence.
-- Expected in-memory reconstruction xfail is not durable production certification; real-PG restart passed separately. Test output includes dependency deprecation warnings, not functional failures.
+- Hosted CI at a candidate SHA and deployed whole-path positive/negative UAT (delivered email → Entra/Google → scoped UI → policy-required exact-effect signing → canonical continuation, adversarial refusals) remain UNVERIFIED — no owner artifacts in the dispatch context; this cannot be produced in-lane.
+- Supplied job directory again contains no `check-*.log` (fourth consecutive round); driver verification unavailable, treated as absent evidence rather than a pass.
+- First gate run recorded GATE-EXIT=0 through a `tail` pipe — wrong; corrected before anything was documented. Lesson recorded for the next attempt.
 
 ## What might work next
-- Release owner supplies hosted CI and deployed whole-path positive/negative UAT for both Entra and Google at an exact candidate SHA, including delivered email, scoped UI, required exact-effect signing and adversarial refusals.
-- Populate existing certification ledger only from those artifacts, then require `uv run python scripts/check-external-interaction-certification.py --gate` exit 0 and rerun required-PG legs at that candidate.
-- Do not repeat local scans without new owner artifacts or an actual failing command; do not weaken certification, reclassify loopback coverage as deployment, or amend a passing debt ledger.
-- Checked=1 issue; done=0 certified; skipped=0 issues; errors=0 unexpected; next=owner certification artifacts. Verdict BLOCKED; local documentation commit is handoff only, not integration approval.
+- Release owner supplies hosted CI and deployed whole-path UAT at an exact candidate SHA; only then populate docs/testing/issue-2724-certification-evidence.json (exit_ready/candidate_sha/claims) and require `--gate` exit 0 plus a fresh required-PG battery at that candidate.
+- Do not repeat local batteries or scans absent new owner artifacts or an actual failing command; do not weaken certification, reclassify loopback coverage as deployment, or amend the passing vulture ledger.
+- Checked=1 issue; done=0 certified; skipped=0; errors=0 unexpected; next=owner certification artifacts. Verdict BLOCKED; the local docs commit is handoff only, not integration approval.
