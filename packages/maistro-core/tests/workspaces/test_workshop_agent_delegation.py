@@ -1,0 +1,901 @@
+"""Conformance and acceptance tests for Workshop Agent delegable principal (#2882).
+
+Runs the full grant/revoke/admission/resumption/isolation/audit contract across
+all three canonical stores: in-memory reference, SQLite, and PostgreSQL.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from maistro.events.envelope import InMemoryEventStore, SqliteEventStore
+from maistro.events.pg_envelope import PgEventStore
+from maistro.graph import Graph, Node
+from maistro.graph.durable_runs import (
+    InMemoryDurableRunStore,
+    durable_graph_launch_provenance,
+    resume_durable_graph,
+    run_durable_graph,
+)
+from maistro.graph.nodes.base import (
+    PAUSE_AWAITING_HARNESS,
+    BaseNode,
+    NodeContext,
+    NodeResult,
+)
+from maistro.projects.scope_store import InMemoryProjectScopeStore
+from maistro.runs.access import RunAuthorization
+from maistro.runs.model import RunStatus
+from maistro.runs.scoped_reads import RunNotVisible
+from maistro.runs.store import InMemoryRunStore
+from maistro.runs.store_boundary import RunStoreBoundary
+from maistro.security.sentinel.authz_types import Principal
+from maistro.testing.postgres import postgres_dsn
+from maistro.workspaces.agent_delegation import (
+    ADMITTED_EVENT_TYPE,
+    GRANT_EVENT_TYPE,
+    GRANT_PROVENANCE_KEY,
+    REVOKE_EVENT_TYPE,
+    TASK_SERVICE_PRINCIPAL_ID,
+    AgentAuthorityRefused,
+    InMemoryWorkshopAgentGrantStore,
+    PgWorkshopAgentGrantStore,
+    SqliteWorkshopAgentGrantStore,
+    WorkshopAgentAlreadyDelegated,
+    WorkshopAgentGrant,
+)
+from maistro.workspaces.authorization import WorkspaceAuthorizationDenied
+from maistro.workspaces.model import WorkspaceRole
+from maistro.workspaces.store import InMemoryWorkspaceStore
+
+
+def _uid(prefix: str) -> str:
+    return f"{prefix}-{uuid4().hex[:12]}"
+
+
+def _graph(workspace_id: str, project_id: str, *, node_type: str = "agent") -> Graph:
+    return Graph(
+        workspace_id=workspace_id,
+        project_id=project_id,
+        name="delegated-work",
+        nodes=[Node(node_id="step-1", node_type=node_type)],
+    )
+
+
+class _PauseOnceNode(BaseNode[dict[str, Any], dict[str, Any]]):
+    """Parks WAITING on its first execution so resumption is tested end to end."""
+
+    kind = "test.pause_once"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def run(self, inputs: dict[str, Any], context: NodeContext) -> NodeResult:
+        self.calls += 1
+        if self.calls == 1:
+            # The pause shape `_requires_continuation_redispatch` accepts: a
+            # registered elapsed-resumable `paused_reason` plus a top-level
+            # `resume_at` already due, so the resumed visit re-enters this body
+            # (calls == 2) instead of replaying the parked Attempt forever.
+            return NodeResult(
+                success=True,
+                status="paused",
+                output={"reason": PAUSE_AWAITING_HARNESS},
+                resume_at=datetime.now(UTC) - timedelta(seconds=1),
+                metadata={"paused_reason": PAUSE_AWAITING_HARNESS},
+            )
+        return NodeResult(success=True, status="completed", output={"resumed": True})
+
+
+@dataclass
+class _Harness:
+    workspaces: Any
+    projects: Any
+    runs: Any
+    events: Any
+    grants: Any
+    grants_peer: Any
+
+    def boundary(
+        self,
+        *,
+        grant_store: Any = ...,
+        service_principal_ids: tuple[str, ...] = (TASK_SERVICE_PRINCIPAL_ID,),
+    ) -> RunStoreBoundary:
+        effective = self.grants if grant_store is ... else grant_store
+        return RunStoreBoundary(
+            self.runs,
+            self.workspaces,
+            self.projects,
+            grant_store=effective,
+            service_principal_ids=service_principal_ids,
+        )
+
+
+@pytest.fixture(params=["memory", "sqlite", "postgres"])
+async def harness(request: pytest.FixtureRequest, tmp_path: Any) -> Any:
+    if request.param == "memory":
+        projects = InMemoryProjectScopeStore()
+        workspaces = InMemoryWorkspaceStore(project_store=projects)
+        runs = InMemoryRunStore(project_store=projects, workspace_store=workspaces)
+        events = InMemoryEventStore()
+        grants = InMemoryWorkshopAgentGrantStore(workspace_store=workspaces, event_store=events)
+        yield _Harness(
+            workspaces=workspaces,
+            projects=projects,
+            runs=runs,
+            events=events,
+            grants=grants,
+            grants_peer=grants,
+        )
+        return
+
+    if request.param == "sqlite":
+        import aiosqlite
+
+        from maistro.projects.sqlite_scope_store import SqliteProjectScopeStore
+        from maistro.runs.sqlite_store import SqliteRunStore
+        from maistro.workspaces.sqlite_store import SqliteWorkspaceStore
+
+        db_path = tmp_path / "delegation.db"
+        conn_a = await aiosqlite.connect(db_path)
+        conn_b = await aiosqlite.connect(db_path)
+        try:
+            projects_a = SqliteProjectScopeStore(conn_a)
+            workspaces_a = SqliteWorkspaceStore(conn_a, project_store=projects_a)
+            runs_a = SqliteRunStore(conn_a, project_store=projects_a, workspace_store=workspaces_a)
+            events_a = SqliteEventStore(conn_a)
+            grants_a = SqliteWorkshopAgentGrantStore(
+                conn_a, workspace_store=workspaces_a, event_store=events_a
+            )
+            await projects_a.ensure_schema()
+            await workspaces_a.ensure_schema()
+            await runs_a.ensure_schema()
+            await events_a.ensure_schema()
+            await grants_a.ensure_schema()
+
+            projects_b = SqliteProjectScopeStore(conn_b)
+            workspaces_b = SqliteWorkspaceStore(conn_b, project_store=projects_b)
+            events_b = SqliteEventStore(conn_b)
+            grants_b = SqliteWorkshopAgentGrantStore(
+                conn_b, workspace_store=workspaces_b, event_store=events_b
+            )
+            yield _Harness(
+                workspaces=workspaces_a,
+                projects=projects_a,
+                runs=runs_a,
+                events=events_a,
+                grants=grants_a,
+                grants_peer=grants_b,
+            )
+        finally:
+            await conn_b.close()
+            await conn_a.close()
+        return
+
+    dsn = postgres_dsn()
+    if not dsn:
+        if os.environ.get("MAISTRO_REQUIRE_PG_LEGS"):
+            raise RuntimeError(
+                "MAISTRO_REQUIRE_PG_LEGS is set but MAISTRO_TEST_PG_DSN is empty: "
+                "the PostgreSQL Workshop Agent delegation leg cannot be silently skipped"
+            )
+        pytest.skip("set MAISTRO_TEST_PG_DSN to a migrated PostgreSQL database")
+
+    asyncpg = pytest.importorskip("asyncpg")
+    from maistro.projects.pg_scope_store import PgProjectScopeStore
+    from maistro.runs.pg_store import PgRunStore
+    from maistro.workspaces.pg_store import PgWorkspaceStore
+
+    pool = await asyncpg.create_pool(dsn, min_size=2, max_size=4)
+    try:
+        projects = PgProjectScopeStore(pool)
+        workspaces = PgWorkspaceStore(pool, project_store=projects)
+        runs = PgRunStore(pool, project_store=projects, workspace_store=workspaces)
+        events = PgEventStore(pool)
+        await events.ensure_schema()
+        grants = PgWorkshopAgentGrantStore(pool, workspace_store=workspaces, event_store=events)
+        await grants.ensure_schema()
+        grants_peer = PgWorkshopAgentGrantStore(
+            pool, workspace_store=workspaces, event_store=events
+        )
+        yield _Harness(
+            workspaces=workspaces,
+            projects=projects,
+            runs=runs,
+            events=events,
+            grants=grants,
+            grants_peer=grants_peer,
+        )
+    finally:
+        await pool.close()
+
+
+async def _workspace_with_project(h: _Harness, owner: str, label: str) -> tuple[Any, Any, Any]:
+    ws = await h.workspaces.create(creator_user_id=owner, name=f"WS-{label}-{uuid4().hex[:6]}")
+    root = await h.projects.root_for_workspace(ws.workspace_id)
+    child = await h.projects.create(
+        workspace_id=ws.workspace_id,
+        parent_project_id=root.project_id,
+        name=f"Proj-{label}",
+    )
+    return ws, root, child
+
+
+class TestWorkshopAgentGrantModel:
+    @pytest.mark.parametrize("field_name", ["workspace_id", "agent_principal_id", "granted_by"])
+    def test_blank_identity_fields_refused(self, field_name: str) -> None:
+        kwargs: dict[str, Any] = {
+            "workspace_id": "ws-1",
+            "agent_principal_id": "agent-1",
+            "granted_by": "owner-1",
+        }
+        kwargs[field_name] = "   "
+        with pytest.raises(ValueError, match="non-empty"):
+            WorkshopAgentGrant(**kwargs)
+
+    @pytest.mark.parametrize("principal", [TASK_SERVICE_PRINCIPAL_ID, "  conductor  "])
+    def test_task_service_principal_cannot_be_modeled_as_grant(self, principal: str) -> None:
+        with pytest.raises(ValueError, match="task-service principal"):
+            WorkshopAgentGrant(
+                workspace_id="ws-1",
+                agent_principal_id=principal.strip(),
+                granted_by="owner-1",
+            )
+
+    def test_invalid_scope_self_delegation_and_revocation_invariants(self) -> None:
+        with pytest.raises(ValueError, match="scope must be"):
+            WorkshopAgentGrant(
+                workspace_id="ws-1",
+                agent_principal_id="agent-1",
+                granted_by="owner-1",
+                scope="global",
+            )
+        with pytest.raises(ValueError, match="delegate to itself"):
+            WorkshopAgentGrant(
+                workspace_id="ws-1",
+                agent_principal_id="owner-1",
+                granted_by="owner-1",
+            )
+        granted_at = datetime(2026, 12, 14, 12, 0, 0)
+        grant = WorkshopAgentGrant(
+            workspace_id="ws-1",
+            agent_principal_id="agent-1",
+            granted_by="owner-1",
+            granted_at=granted_at,
+        )
+        assert grant.granted_at.tzinfo is UTC
+        assert grant.active is True
+
+        with pytest.raises(ValueError, match="set or cleared together"):
+            WorkshopAgentGrant(
+                workspace_id="ws-1",
+                agent_principal_id="agent-1",
+                granted_by="owner-1",
+                revoked_at=datetime.now(UTC),
+            )
+        with pytest.raises(ValueError, match="cannot precede"):
+            WorkshopAgentGrant(
+                workspace_id="ws-1",
+                agent_principal_id="agent-1",
+                granted_by="owner-1",
+                granted_at=datetime(2026, 12, 14, 12, 0, 0, tzinfo=UTC),
+                revoked_at=datetime(2026, 12, 14, 11, 59, 0, tzinfo=UTC),
+                revoked_by="owner-1",
+            )
+
+
+class TestWorkshopAgentDelegationConformance:
+    async def test_grant_admit_records_actor_scope_and_audit_events(
+        self, harness: _Harness
+    ) -> None:
+        owner = _uid("owner")
+        agent = _uid("workshop-agent")
+        ws, root, child = await _workspace_with_project(harness, owner, "main")
+
+        grant = await harness.grants.grant(
+            workspace_id=ws.workspace_id,
+            agent_principal_id=agent,
+            principal_id=owner,
+            provenance={"reason": "unattended-evolution"},
+        )
+        assert grant.active is True
+        assert grant.workspace_id == ws.workspace_id
+        assert grant.agent_principal_id == agent
+        assert grant.granted_by == owner
+        assert grant.scope == "workspace"
+        assert grant.revoked_at is None
+        assert grant.revoked_by is None
+        assert grant.provenance == {"reason": "unattended-evolution"}
+        assert await harness.grants.get_active(ws.workspace_id, agent) == grant
+
+        boundary = harness.boundary()
+        root_run = await boundary.create_run(
+            _graph(ws.workspace_id, root.project_id),
+            delegated_agent_principal_id=agent,
+        )
+        child_run = await boundary.create_run(
+            _graph(ws.workspace_id, child.project_id),
+            delegated_agent_principal_id=agent,
+            provenance={"caller_note": "ok"},
+        )
+        for run, expected_project in ((root_run, root.project_id), (child_run, child.project_id)):
+            assert run.actor_principal_id == agent
+            assert run.acting_principal_id == agent
+            assert run.initiating_principal_id == owner
+            assert run.accounting_principal_id == agent
+            assert run.workspace_id == ws.workspace_id
+            assert run.project_id == expected_project
+            assert run.provenance[GRANT_PROVENANCE_KEY] == grant.grant_id
+            assert run.provenance["workshop_agent_granted_by"] == owner
+
+        stream_events = await harness.events.list_stream(f"workspace:{ws.workspace_id}")
+        by_type = [ev.type for ev in stream_events]
+        assert by_type.count(GRANT_EVENT_TYPE) == 1
+        assert by_type.count(ADMITTED_EVENT_TYPE) == 2
+
+        grant_ev = next(ev for ev in stream_events if ev.type == GRANT_EVENT_TYPE)
+        assert grant_ev.workspace_id == ws.workspace_id
+        assert grant_ev.actor_id == owner
+        assert grant_ev.correlation_id == grant.grant_id
+        assert grant_ev.payload["agent_principal_id"] == agent
+        assert grant_ev.payload["grant_id"] == grant.grant_id
+
+        admit_evs = [ev for ev in stream_events if ev.type == ADMITTED_EVENT_TYPE]
+        admitted_run_ids = {ev.run_id for ev in admit_evs}
+        assert admitted_run_ids == {root_run.run_id, child_run.run_id}
+        for ev in admit_evs:
+            assert ev.workspace_id == ws.workspace_id
+            assert ev.actor_id == agent
+            assert ev.causation_id == grant.grant_id
+            assert ev.correlation_id == ev.run_id
+            assert ev.payload["agent_principal_id"] == agent
+            assert ev.payload["granted_by"] == owner
+
+    async def test_only_workspace_administer_may_grant_or_revoke(self, harness: _Harness) -> None:
+        owner = _uid("owner")
+        second_owner = _uid("owner2")
+        member = _uid("member")
+        contributor = _uid("contrib")
+        outsider = _uid("outsider")
+        agent = _uid("workshop-agent")
+        ws, _, _ = await _workspace_with_project(harness, owner, "authz")
+        await harness.workspaces.set_membership(
+            ws.workspace_id, user_id=member, role=WorkspaceRole.MEMBER
+        )
+        await harness.workspaces.set_membership(
+            ws.workspace_id, user_id=contributor, role=WorkspaceRole.CONTRIBUTOR
+        )
+        await harness.workspaces.set_membership(
+            ws.workspace_id, user_id=second_owner, role=WorkspaceRole.OWNER
+        )
+
+        for non_admin in (member, contributor, outsider, ""):
+            with pytest.raises(WorkspaceAuthorizationDenied):
+                await harness.grants.grant(
+                    workspace_id=ws.workspace_id,
+                    agent_principal_id=agent,
+                    principal_id=non_admin,
+                )
+
+        with pytest.raises(WorkspaceAuthorizationDenied):
+            await harness.grants.grant(
+                workspace_id="missing-ws",
+                agent_principal_id=agent,
+                principal_id=owner,
+            )
+
+        grant = await harness.grants.grant(
+            workspace_id=ws.workspace_id,
+            agent_principal_id=agent,
+            principal_id=second_owner,
+        )
+        assert grant.granted_by == second_owner
+
+        for non_admin in (member, contributor, outsider):
+            with pytest.raises(WorkspaceAuthorizationDenied):
+                await harness.grants.revoke(
+                    workspace_id=ws.workspace_id,
+                    agent_principal_id=agent,
+                    principal_id=non_admin,
+                )
+
+        revoked = await harness.grants.revoke(
+            workspace_id=ws.workspace_id,
+            agent_principal_id=agent,
+            principal_id=owner,
+        )
+        assert revoked.revoked_by == owner
+        assert revoked.active is False
+
+    async def test_single_workspace_uniqueness_and_regrant_after_revocation(
+        self, harness: _Harness
+    ) -> None:
+        owner = _uid("owner")
+        agent = _uid("workshop-agent")
+        ws_a, _, _ = await _workspace_with_project(harness, owner, "a")
+        ws_b, _, _ = await _workspace_with_project(harness, owner, "b")
+
+        first = await harness.grants.grant(
+            workspace_id=ws_a.workspace_id,
+            agent_principal_id=agent,
+            principal_id=owner,
+        )
+        with pytest.raises(WorkshopAgentAlreadyDelegated):
+            await harness.grants.grant(
+                workspace_id=ws_a.workspace_id,
+                agent_principal_id=agent,
+                principal_id=owner,
+            )
+        with pytest.raises(WorkshopAgentAlreadyDelegated):
+            await harness.grants.grant(
+                workspace_id=ws_b.workspace_id,
+                agent_principal_id=agent,
+                principal_id=owner,
+            )
+
+        await harness.grants.revoke(
+            workspace_id=ws_a.workspace_id,
+            agent_principal_id=agent,
+            principal_id=owner,
+        )
+        second = await harness.grants.grant(
+            workspace_id=ws_a.workspace_id,
+            agent_principal_id=agent,
+            principal_id=owner,
+        )
+        assert second.grant_id != first.grant_id
+        active_only = await harness.grants.list(ws_a.workspace_id, principal_id=owner)
+        with_history = await harness.grants.list(
+            ws_a.workspace_id, principal_id=owner, include_revoked=True
+        )
+        assert [g.grant_id for g in active_only] == [second.grant_id]
+        assert {g.grant_id for g in with_history} == {first.grant_id, second.grant_id}
+
+    async def test_absent_revoked_foreign_and_stale_all_refuse_with_zero_runs(
+        self, harness: _Harness
+    ) -> None:
+        owner_a = _uid("owner-a")
+        owner_b = _uid("owner-b")
+        agent_unknown = _uid("unknown-agent")
+        agent_live = _uid("live-agent")
+        ws_a, _, proj_a = await _workspace_with_project(harness, owner_a, "a")
+        ws_b, _, proj_b = await _workspace_with_project(harness, owner_b, "b")
+        boundary = harness.boundary()
+
+        # 1. Absent grant -> no agent authority, zero Runs
+        with pytest.raises(AgentAuthorityRefused) as absent_exc:
+            await boundary.create_run(
+                _graph(ws_a.workspace_id, proj_a.project_id),
+                delegated_agent_principal_id=agent_unknown,
+            )
+        assert absent_exc.value.status == "no agent authority"
+        assert await harness.runs.list_recent_runs(ws_a.workspace_id) == []
+
+        # Blank agent or unwired grant_store -> no agent authority, zero Runs
+        for bad_agent in ("", "   "):
+            with pytest.raises(AgentAuthorityRefused) as blank_exc:
+                await boundary.create_run(
+                    _graph(ws_a.workspace_id, proj_a.project_id),
+                    delegated_agent_principal_id=bad_agent,
+                )
+            assert blank_exc.value.status == "no agent authority"
+        with pytest.raises(AgentAuthorityRefused) as no_store_exc:
+            await harness.boundary(grant_store=None).create_run(
+                _graph(ws_a.workspace_id, proj_a.project_id),
+                delegated_agent_principal_id=agent_live,
+            )
+        assert no_store_exc.value.status == "no agent authority"
+        assert await harness.runs.list_recent_runs(ws_a.workspace_id) == []
+
+        # 2. Foreign Workspace and cross-Workspace Project -> foreign workspace refusal, zero Runs
+        grant = await harness.grants.grant(
+            workspace_id=ws_a.workspace_id,
+            agent_principal_id=agent_live,
+            principal_id=owner_a,
+        )
+        with pytest.raises(AgentAuthorityRefused) as foreign_exc:
+            await boundary.create_run(
+                _graph(ws_b.workspace_id, proj_b.project_id),
+                delegated_agent_principal_id=agent_live,
+            )
+        assert foreign_exc.value.status == "agent authority foreign workspace"
+        assert await harness.runs.list_recent_runs(ws_b.workspace_id) == []
+
+        with pytest.raises(AgentAuthorityRefused) as foreign_proj_exc:
+            await boundary.resolve_workshop_agent_authorization(
+                workspace_id=ws_a.workspace_id,
+                project_id=proj_b.project_id,
+                agent_principal_id=agent_live,
+            )
+        assert foreign_proj_exc.value.status == "agent authority foreign workspace"
+
+        # 3. Stale cache: revoke through peer connection, then admit with cached grant
+        stale_cached = await harness.grants.get_active(ws_a.workspace_id, agent_live)
+        assert stale_cached is not None and stale_cached.grant_id == grant.grant_id
+        revoked = await harness.grants_peer.revoke(
+            workspace_id=ws_a.workspace_id,
+            agent_principal_id=agent_live,
+            principal_id=owner_a,
+        )
+        assert revoked.revoked_at is not None
+
+        with pytest.raises(AgentAuthorityRefused) as stale_exc:
+            await boundary.create_run(
+                _graph(ws_a.workspace_id, proj_a.project_id),
+                delegated_agent_principal_id=agent_live,
+                cached_grant=stale_cached,
+            )
+        assert stale_exc.value.status == "no agent authority"
+
+        # 4. Revoked refused identically to unknown principal, zero Runs
+        with pytest.raises(AgentAuthorityRefused) as revoked_exc:
+            await boundary.create_run(
+                _graph(ws_a.workspace_id, proj_a.project_id),
+                delegated_agent_principal_id=agent_live,
+            )
+        assert revoked_exc.value.status == absent_exc.value.status == "no agent authority"
+        assert str(revoked_exc.value) == str(absent_exc.value)
+        assert await harness.runs.list_recent_runs(ws_a.workspace_id) == []
+
+        # Revocation audit event persisted with exact correlation
+        stream_events = await harness.events.list_stream(f"workspace:{ws_a.workspace_id}")
+        revoke_evs = [ev for ev in stream_events if ev.type == REVOKE_EVENT_TYPE]
+        assert len(revoke_evs) == 1
+        assert revoke_evs[0].workspace_id == ws_a.workspace_id
+        assert revoke_evs[0].actor_id == owner_a
+        assert revoke_evs[0].correlation_id == grant.grant_id
+        assert revoke_evs[0].payload["agent_principal_id"] == agent_live
+        assert revoke_evs[0].payload["revoked_by"] == owner_a
+
+        # Second revoke fails closed
+        with pytest.raises(AgentAuthorityRefused) as second_revoke:
+            await harness.grants.revoke(
+                workspace_id=ws_a.workspace_id,
+                agent_principal_id=agent_live,
+                principal_id=owner_a,
+            )
+        assert second_revoke.value.status == "no agent authority"
+
+        # Re-granting produces a new grant_id; presenting the old stale_cached still refuses
+        regranted = await harness.grants.grant(
+            workspace_id=ws_a.workspace_id,
+            agent_principal_id=agent_live,
+            principal_id=owner_a,
+        )
+        assert regranted.grant_id != stale_cached.grant_id
+        with pytest.raises(AgentAuthorityRefused) as stale_regrant_exc:
+            await boundary.create_run(
+                _graph(ws_a.workspace_id, proj_a.project_id),
+                delegated_agent_principal_id=agent_live,
+                cached_grant=stale_cached,
+            )
+        assert stale_regrant_exc.value.status == "no agent authority"
+        assert await harness.runs.list_recent_runs(ws_a.workspace_id) == []
+
+    async def test_revocation_keeps_admitted_run_intact_but_blocks_resumption(
+        self, harness: _Harness
+    ) -> None:
+        owner = _uid("owner")
+        agent = _uid("workshop-agent")
+        ws, _, proj = await _workspace_with_project(harness, owner, "resume")
+        grant = await harness.grants.grant(
+            workspace_id=ws.workspace_id,
+            agent_principal_id=agent,
+            principal_id=owner,
+        )
+        boundary = harness.boundary()
+        graph = _graph(ws.workspace_id, proj.project_id, node_type=_PauseOnceNode.kind)
+        run = await boundary.create_run(
+            graph,
+            delegated_agent_principal_id=agent,
+            provenance=durable_graph_launch_provenance(inputs={}),
+            initial_status=RunStatus.QUEUED,
+        )
+
+        # Start durable graph under active grant -> parks WAITING on first visit
+        durable_store = InMemoryDurableRunStore()
+        node = _PauseOnceNode()
+        paused_record = await run_durable_graph(
+            graph,
+            store=durable_store,
+            node_resolver=lambda _node_id, _g: node,
+            run_id=run.run_id,
+            run_store=harness.runs,
+            run_boundary=boundary,
+        )
+        assert paused_record.run.status is RunStatus.WAITING
+        assert node.calls == 1
+
+        # Resumption check passes while grant is active
+        checked = await boundary.require_run_resumption(run.run_id, principal_id=owner)
+        assert checked.run_id == run.run_id
+
+        # Resuming a second paused Run while the grant is STILL active succeeds
+        active_graph = _graph(ws.workspace_id, proj.project_id, node_type=_PauseOnceNode.kind)
+        active_run = await boundary.create_run(
+            active_graph,
+            delegated_agent_principal_id=agent,
+            provenance=durable_graph_launch_provenance(inputs={}),
+            initial_status=RunStatus.QUEUED,
+        )
+        active_node = _PauseOnceNode()
+        active_durable = InMemoryDurableRunStore()
+        await run_durable_graph(
+            active_graph,
+            store=active_durable,
+            node_resolver=lambda _node_id, _g: active_node,
+            run_id=active_run.run_id,
+            run_store=harness.runs,
+            run_boundary=boundary,
+        )
+        from maistro.graph.durable_runs.executor import (
+            resume_durable_graph as compat_resume_durable_graph,
+        )
+
+        resumed_active = await compat_resume_durable_graph(
+            active_run.run_id,
+            store=active_durable,
+            node_resolver=lambda _node_id, _g: active_node,
+            run_store=harness.runs,
+            run_boundary=boundary,
+        )
+        assert resumed_active.run.status is RunStatus.COMPLETED
+        assert active_node.calls == 2
+
+        # Revoke the grant
+        await harness.grants_peer.revoke(
+            workspace_id=ws.workspace_id,
+            agent_principal_id=agent,
+            principal_id=owner,
+        )
+
+        # Existing admitted Run is unaffected and retains its recorded actor
+        preserved = await boundary.require_run(run.run_id, principal_id=owner)
+        assert preserved.actor_principal_id == agent
+        assert preserved.initiating_principal_id == owner
+        assert preserved.acting_principal_id == agent
+        assert preserved.provenance[GRANT_PROVENANCE_KEY] == grant.grant_id
+
+        # Resumption refuses at boundary and in resume_durable_graph (both with and without boundary)
+        with pytest.raises(AgentAuthorityRefused) as boundary_resume_exc:
+            await boundary.require_run_resumption(run.run_id)
+        assert boundary_resume_exc.value.status == "no agent authority"
+
+        with pytest.raises(AgentAuthorityRefused) as graph_resume_exc:
+            await resume_durable_graph(
+                run.run_id,
+                store=durable_store,
+                node_resolver=lambda _node_id, _g: node,
+                run_store=harness.runs,
+                run_boundary=boundary,
+            )
+        assert graph_resume_exc.value.status == "no agent authority"
+        assert node.calls == 1
+
+        with pytest.raises(AgentAuthorityRefused) as unguarded_resume_exc:
+            await resume_durable_graph(
+                run.run_id,
+                store=durable_store,
+                node_resolver=lambda _node_id, _g: node,
+                run_store=harness.runs,
+                run_boundary=None,
+            )
+        assert unguarded_resume_exc.value.status == "no agent authority"
+        assert node.calls == 1
+
+        # Even after a new grant is issued for the same agent, the Run bound to
+        # the revoked grant cannot be resumed under the revoked grant.
+        await harness.grants.grant(
+            workspace_id=ws.workspace_id,
+            agent_principal_id=agent,
+            principal_id=owner,
+        )
+        with pytest.raises(AgentAuthorityRefused) as old_grant_resume_exc:
+            await boundary.require_run_resumption(run.run_id)
+        assert old_grant_resume_exc.value.status == "no agent authority"
+
+    async def test_granting_principal_demotion_invalidates_granting_chain(
+        self, harness: _Harness
+    ) -> None:
+        alice = _uid("alice")
+        bob = _uid("bob")
+        agent = _uid("workshop-agent")
+        ws, _, proj = await _workspace_with_project(harness, alice, "chain")
+        await harness.workspaces.set_membership(
+            ws.workspace_id, user_id=bob, role=WorkspaceRole.OWNER
+        )
+
+        await harness.grants.grant(
+            workspace_id=ws.workspace_id,
+            agent_principal_id=agent,
+            principal_id=alice,
+        )
+        await harness.workspaces.set_membership(
+            ws.workspace_id, user_id=alice, role=WorkspaceRole.MEMBER, principal_id=bob
+        )
+
+        boundary = harness.boundary()
+        with pytest.raises(AgentAuthorityRefused) as exc:
+            await boundary.create_run(
+                _graph(ws.workspace_id, proj.project_id),
+                delegated_agent_principal_id=agent,
+            )
+        assert exc.value.status == "no agent authority"
+        assert await harness.runs.list_recent_runs(ws.workspace_id) == []
+
+    async def test_two_workspaces_cannot_see_each_others_grants(self, harness: _Harness) -> None:
+        owner_a = _uid("owner-a")
+        owner_b = _uid("owner-b")
+        agent_a = _uid("agent-a")
+        agent_b = _uid("agent-b")
+        ws_a, _, _ = await _workspace_with_project(harness, owner_a, "iso-a")
+        ws_b, _, _ = await _workspace_with_project(harness, owner_b, "iso-b")
+
+        grant_a = await harness.grants.grant(
+            workspace_id=ws_a.workspace_id,
+            agent_principal_id=agent_a,
+            principal_id=owner_a,
+        )
+        grant_b = await harness.grants.grant(
+            workspace_id=ws_b.workspace_id,
+            agent_principal_id=agent_b,
+            principal_id=owner_b,
+        )
+
+        assert [
+            g.grant_id for g in await harness.grants.list(ws_a.workspace_id, principal_id=owner_a)
+        ] == [grant_a.grant_id]
+        assert [
+            g.grant_id for g in await harness.grants.list(ws_b.workspace_id, principal_id=owner_b)
+        ] == [grant_b.grant_id]
+
+        assert (
+            await harness.grants.get_by_id(
+                grant_a.grant_id, workspace_id=ws_a.workspace_id, principal_id=owner_a
+            )
+            == grant_a
+        )
+        assert (
+            await harness.grants.get_by_id(
+                grant_b.grant_id, workspace_id=ws_a.workspace_id, principal_id=owner_a
+            )
+            is None
+        )
+        assert await harness.grants.get_active(ws_a.workspace_id, agent_b) is None
+        assert await harness.grants.get_active("", agent_a) is None
+        assert await harness.grants.get_active_for_agent("") is None
+
+        with pytest.raises(WorkspaceAuthorizationDenied):
+            await harness.grants.list(ws_b.workspace_id, principal_id=owner_a)
+        with pytest.raises(WorkspaceAuthorizationDenied):
+            await harness.grants.get_by_id(
+                grant_b.grant_id, workspace_id=ws_b.workspace_id, principal_id=owner_a
+            )
+        with pytest.raises(WorkspaceAuthorizationDenied):
+            await harness.grants.revoke(
+                workspace_id=ws_b.workspace_id,
+                agent_principal_id=agent_b,
+                principal_id=owner_a,
+            )
+        assert await harness.grants.get_active(ws_b.workspace_id, agent_b) == grant_b
+
+    async def test_task_service_principal_refused_as_workshop_agent(
+        self, harness: _Harness
+    ) -> None:
+        owner = _uid("owner")
+        ws, _, proj = await _workspace_with_project(harness, owner, "svc")
+
+        for bad in (TASK_SERVICE_PRINCIPAL_ID, f"  {TASK_SERVICE_PRINCIPAL_ID}  ", ""):
+            with pytest.raises(ValueError):
+                await harness.grants.grant(
+                    workspace_id=ws.workspace_id,
+                    agent_principal_id=bad,
+                    principal_id=owner,
+                )
+
+        boundary = harness.boundary(service_principal_ids=(TASK_SERVICE_PRINCIPAL_ID, "custom-svc"))
+        for service_id in (TASK_SERVICE_PRINCIPAL_ID, "custom-svc"):
+            with pytest.raises(AgentAuthorityRefused) as exc:
+                await boundary.create_run(
+                    _graph(ws.workspace_id, proj.project_id),
+                    delegated_agent_principal_id=service_id,
+                )
+            assert exc.value.status == "no agent authority"
+        assert await harness.runs.list_recent_runs(ws.workspace_id) == []
+
+    async def test_manual_request_actors_unchanged_with_no_grant(self, harness: _Harness) -> None:
+        owner = _uid("owner")
+        ws, _, proj = await _workspace_with_project(harness, owner, "manual")
+        boundary = harness.boundary()
+        graph = _graph(ws.workspace_id, proj.project_id)
+
+        run = await boundary.create_run(graph, actor_principal_id=owner)
+        assert run.actor_principal_id == owner
+        assert run.initiating_principal_id == owner
+        assert GRANT_PROVENANCE_KEY not in run.provenance
+        assert (await boundary.require_run_resumption(run.run_id)).run_id == run.run_id
+
+        with pytest.raises(ValueError, match="actor_principal_id is required"):
+            await boundary.create_run(graph, actor_principal_id=None)
+
+        with pytest.raises(ValueError, match="reserved"):
+            await boundary.create_run(
+                graph,
+                actor_principal_id=owner,
+                provenance={GRANT_PROVENANCE_KEY: "forged"},
+            )
+
+        with pytest.raises(ValueError, match="cannot be combined"):
+            await boundary.create_run(
+                graph,
+                actor_principal_id=owner,
+                delegated_agent_principal_id="agent-1",
+            )
+        with pytest.raises(ValueError, match="cannot be combined"):
+            await boundary.create_run(
+                graph,
+                authorization=RunAuthorization(
+                    workspace_id=ws.workspace_id,
+                    project_id=proj.project_id,
+                    authenticated_principal=Principal(id=owner, kind="human"),
+                ),
+                delegated_agent_principal_id="agent-1",
+            )
+        with pytest.raises(RunNotVisible):
+            await boundary.require_run_resumption("missing-run-id")
+
+        # Malformed grant provenance on a persisted Run fails closed at resumption
+        malformed_run = await harness.runs.create_run(
+            graph,
+            actor_principal_id=owner,
+            provenance={GRANT_PROVENANCE_KEY: "   "},
+        )
+        with pytest.raises(AgentAuthorityRefused) as malformed_exc:
+            await boundary.require_run_resumption(malformed_run.run_id)
+        assert malformed_exc.value.status == "no agent authority"
+
+    async def test_grant_store_without_event_store_still_enforces_lifecycle(
+        self, harness: _Harness
+    ) -> None:
+        owner = _uid("owner")
+        agent = _uid("no-events-agent")
+        ws, _, proj = await _workspace_with_project(harness, owner, "no-ev")
+
+        if isinstance(harness.grants, InMemoryWorkshopAgentGrantStore):
+            quiet: Any = InMemoryWorkshopAgentGrantStore(
+                workspace_store=harness.workspaces, event_store=None
+            )
+        elif isinstance(harness.grants, SqliteWorkshopAgentGrantStore):
+            quiet = SqliteWorkshopAgentGrantStore(
+                harness.grants._conn, workspace_store=harness.workspaces, event_store=None
+            )
+        else:
+            quiet = PgWorkshopAgentGrantStore(
+                harness.grants._pool, workspace_store=harness.workspaces, event_store=None
+            )
+
+        grant = await quiet.grant(
+            workspace_id=ws.workspace_id,
+            agent_principal_id=agent,
+            principal_id=owner,
+        )
+        boundary = harness.boundary(grant_store=quiet)
+        run = await boundary.create_run(
+            _graph(ws.workspace_id, proj.project_id),
+            delegated_agent_principal_id=agent,
+        )
+        assert run.actor_principal_id == agent
+        revoked = await quiet.revoke(
+            workspace_id=ws.workspace_id,
+            agent_principal_id=agent,
+            principal_id=owner,
+        )
+        assert revoked.grant_id == grant.grant_id
+        assert revoked.active is False
