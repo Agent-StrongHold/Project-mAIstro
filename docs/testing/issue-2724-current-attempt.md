@@ -1,5 +1,28 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Verifier/writer round at `c7d49bfe34` — job `ab539643d9ae461ebda0633d8e0e6362`
+
+**BLOCKED, not certified.** Exact head `c7d49bfe34586b2eba67f1fb79b1a347454e32ee`
+(first battery at this merged develop-sync head; base `c8580af36f82` is an
+ancestor). No driver `check-*.log` in the job directory (tenth consecutive
+round) — battery re-executed fresh. Full command table and disposition:
+`docs/testing/issue-2724-validation-c7d49bfe.md`. Highlights: ruff/format
+exit 0; CI-exact vulture 1195=1195; suite inventory 21 ok; certification gate
+`--json`/`--require-admissible` exit 0 (ADMISSIBLE, `certified=False`,
+`missing=[]`), strict `--gate` exit 1 as designed; ledger still
+`exit_ready=false`, `candidate_sha=null`, `claims={}`; focused pack 262 passed /
+1 xfailed; vectors `--runxfail` 1 failed (documented reference-store boundary)
+/ 34 passed; **fail-loud real-PG legs on a fresh PG18 database `cert2724_c7d49`
+at alembic `077 (head)`: 31 core + 50 server-door passed, 0 skipped**; HITL 39
+core + 169 hive passed; six documentation gates exit 0; quality-ledger delta vs
+develop is exactly the required +24 durable-table disclosure rows for alembic
+077. New recorded finding: `quality/durable-table-retention.json`
+`interaction_invites` note still claims raw-token persistence at rest — schema
+verified false (`token_hash` only; checked in migration 077, pg_store.py and
+live `\d interaction_invites`); left unedited under the no-ledger-edits rule.
+Owner-side AC4 (hosted CI at pinned candidate SHA; deployed email → Entra AND
+Google → scoped UI → exact-effect signing UAT) remains the sole blocker.
+
 ## Bounded assessment at `708234574810` — job `e8e4bf432c404dd4ac1f264e5fbaee7e`
 
 **BLOCKED, not certified.** Frozen scope: #2724 only, exact starting/tested SHA
