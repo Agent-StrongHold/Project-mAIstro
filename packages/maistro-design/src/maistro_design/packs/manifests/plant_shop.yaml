@@ -1,0 +1,113 @@
+# Domain pack: plant_shop (M3-E) — plant shop catalog + commerce; no canvas.
+#
+# A domain pack for a plant shop: catalog of plants, growing conditions, and
+# care instructions, plus commerce (purchases, orders, inventory). No canvas
+# execute backend is declared; all production runs through Builders and artifact
+# writers.
+#
+# Extension rule (M7-A15, #1614): one enum member + one manifest. No new
+# package identity.
+pack_id: plant_shop
+# Pack release version (M9-F3, #968): the identity Workspace activations are
+# recorded against; bump it when the manifest's defaults change.
+version: 1.0.0
+name: Plant Shop Pack
+summary: >-
+  Catalog of plants, growing conditions, and care instructions, plus commerce
+  (purchases, orders, inventory); produced through Builders and artifact
+  writers on the same canonical loop.
+explore_focus:
+  - plant_catalog
+  - growing_conditions
+  - care_instructions
+  - commerce_setup
+execute_backends:
+  - builders
+  - file_artifact_writer
+artifact_kinds:
+  - plant_entry
+  - care_sheet
+  - order_record
+  - inventory_snapshot
+  - purchase_receipt
+# The judged artifact: the operations plan (M7-A15, #1614). Trackers and
+# scripts are artifact-tree rows; the plan is the judged object.
+artifact_payload_kind: inventory_snapshot
+rubric_dimensions:
+  # Plant shop design v1 (M3-E). Weights sum to exactly 1; the scale is 1-5
+  # with the named low/high anchors below; the method defaults to model_judge
+  # — a dimension marked `human` or `deterministic` says so.
+  - dimension_id: variety
+    name: Plant variety
+    description: The shop carries a diverse selection of plant species.
+    weight: 0.25
+    low_anchor: Limited selection
+    high_anchor: Full diversity
+  - dimension_id: health_guidance
+    name: Health guidance quality
+    description: Care instructions are accurate and actionable.
+    weight: 0.20
+    low_anchor: Generic advice
+    high_anchor: Expert-curated
+  - dimension_id: inventory_management
+    name: Inventory management
+    description: Stock levels are maintained, not over- or under-stocked.
+    weight: 0.18
+    low_anchor: Unmanaged
+    high_anchor: Just-in-time
+  - dimension_id: commerce_experience
+    name: Commerce experience
+    description: Purchasing and ordering are smooth and reliable.
+    weight: 0.15
+    low_anchor: Friction-prone
+    high_anchor: Seamless
+  - dimension_id: species_suitability
+    name: Species suitability
+    description: Plants are rated for the intended growing environment.
+    weight: 0.12
+    low_anchor: Mismatched species
+    high_anchor: Environment-matched
+  - dimension_id: care_clarity
+    name: Care clarity
+    description: Care instructions are clear and easy to follow.
+    weight: 0.10
+    low_anchor: Confusing
+    high_anchor: Crystal clear
+fence_points:
+  - explore.accept
+  - evaluate.accept
+  - refine.accept
+graph:
+  name: plant-shop-loop
+  entry_node: explore.plant_catalog
+  nodes:
+    - node_id: explore.plant_catalog
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.growing_conditions
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.care_instructions
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.commerce_setup
+      kind: pack.explore
+      phase: explore
+      fenced: true
+    - node_id: execute.produce
+      kind: pack.execute
+      phase: execute
+    - node_id: evaluate.rubric
+      kind: pack.evaluate
+      phase: evaluate
+      fenced: true
+    - node_id: refine.revise
+      kind: pack.refine
+      phase: refine
+  edges:
+    - [explore.plant_catalog, explore.growing_conditions]
+    - [explore.growing_conditions, explore.care_instructions]
+    - [explore.care_instructions, explore.commerce_setup]
+    - [explore.commerce_setup, execute.produce]
+    - [execute.produce, evaluate.rubric]
+    - [evaluate.rubric, refine.revise]
