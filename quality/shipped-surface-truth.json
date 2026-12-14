@@ -3106,16 +3106,6 @@
       "effect_owner": "routes/chat.py stream_complete (LLM port)"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/pages/DeckBuilder.tsx",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/chat/complete",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "requests a completion through the real backend route",
-      "effect_owner": "routes/chat.py complete (LLM port)"
-    },
-    {
       "source": "packages/hive-conductor/frontend/src/lib/evolution.ts",
       "signal": "mutating-api-call",
       "method": "POST",
