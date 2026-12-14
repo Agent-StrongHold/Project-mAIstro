@@ -1,0 +1,100 @@
+{
+  "capture_command": "python -m tests.cross_product_parity.capture_builders",
+  "scenarios": {
+    "artifact_handoff_preserves_identity": {
+      "run_id": "builders-run-1",
+      "next": {
+        "run_id": "builders-run-1",
+        "worker": "mason",
+        "stage": "tests_written",
+        "repo": "acme/widget",
+        "issue_number": 42,
+        "branch": "feat/widget",
+        "workspace_ref": "workspace-1",
+        "artifacts": [
+          {
+            "artifact_id": "artifact-spec-1",
+            "type": "acceptance_spec",
+            "path": "runs/builders-run-1/acceptance.json",
+            "producer": "frank",
+            "content_type": "application/vnd.maistro.acceptance+json",
+            "version": "7",
+            "metadata": {
+              "schema": "acceptance-v2",
+              "reviewed": true
+            }
+          }
+        ],
+        "context": {
+          "runtime_version": "v1"
+        }
+      }
+    },
+    "failed_stage_terminalizes": {
+      "run_id": "builders-run-1",
+      "status": "failed",
+      "current_stage": "failed",
+      "final_event": {
+        "run_id": "builders-run-1",
+        "stage": "implementation_started",
+        "event": "runtime_failed",
+        "actor": "mason",
+        "message": "tests failed"
+      }
+    },
+    "retry_keeps_logical_run": {
+      "run_id": "builders-run-1",
+      "current_stage": "implementation_started",
+      "current_worker": "mason",
+      "retries": {
+        "implementation_started": 1
+      },
+      "final_event": {
+        "run_id": "builders-run-1",
+        "stage": "implementation_started",
+        "event": "retry_scheduled",
+        "actor": "system",
+        "message": "transient provider failure"
+      },
+      "request_before": {
+        "run_id": "builders-run-1",
+        "worker": "mason",
+        "stage": "implementation_started",
+        "repo": "acme/widget",
+        "issue_number": 42,
+        "branch": "feat/widget",
+        "workspace_ref": "workspace-1",
+        "artifacts": [],
+        "context": {
+          "runtime_version": "v1"
+        }
+      },
+      "request_after": {
+        "run_id": "builders-run-1",
+        "worker": "mason",
+        "stage": "implementation_started",
+        "repo": "acme/widget",
+        "issue_number": 42,
+        "branch": "feat/widget",
+        "workspace_ref": "workspace-1",
+        "artifacts": [],
+        "context": {
+          "runtime_version": "v1"
+        }
+      }
+    },
+    "revision_returns_to_implementation_same_run": {
+      "run_id": "builders-run-1",
+      "status": "running",
+      "current_stage": "implementation_started",
+      "current_worker": "mason",
+      "final_event": {
+        "run_id": "builders-run-1",
+        "stage": "implementation_started",
+        "event": "stage_advanced",
+        "actor": "system",
+        "message": "Advanced to implementation_started"
+      }
+    }
+  }
+}

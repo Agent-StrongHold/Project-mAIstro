@@ -1,0 +1,189 @@
+{
+  "capture_command": "python -m tests.cross_product_parity.capture_schedule_inspection",
+  "scenarios": {
+    "inspection_identifies_canonical_run": {
+      "id": "486986cba063498dbd224a461df13a53",
+      "canonical_run_id": "486986cba063498dbd224a461df13a53",
+      "user_id": "builders-parity-owner",
+      "dag_id": "parity-schedule-template",
+      "status": "completed",
+      "result": {},
+      "error": null,
+      "workspace_id": "parity-schedule-ws",
+      "project_id": "97f4a7a7752d42eaa93faf72fed874c2",
+      "event_count": 0,
+      "node_states": {},
+      "events": [],
+      "node_runs": [
+        {
+          "node_run_id": "82e2e440f35c43329fdee35d0c176394",
+          "node_id": "748389d1ce1f4785a221a1a540f2213e",
+          "ordinal": 1,
+          "status": "completed",
+          "result": {},
+          "error": null,
+          "attempts": [
+            {
+              "attempt_id": "485bc237992240a7afa92f1942a76733",
+              "ordinal": 1,
+              "status": "completed",
+              "runtime_id": "PythonExecutionRuntime",
+              "executor_id": "schedule-consumer",
+              "result": {},
+              "error": null,
+              "cancellation_cause": null
+            }
+          ]
+        }
+      ]
+    },
+    "inspection_exposes_run_evidence": {
+      "id": "486986cba063498dbd224a461df13a53",
+      "canonical_run_id": "486986cba063498dbd224a461df13a53",
+      "user_id": "builders-parity-owner",
+      "dag_id": "parity-schedule-template",
+      "status": "completed",
+      "result": {},
+      "error": null,
+      "workspace_id": "parity-schedule-ws",
+      "project_id": "97f4a7a7752d42eaa93faf72fed874c2",
+      "event_count": 0,
+      "node_states": {},
+      "events": [],
+      "node_runs": [
+        {
+          "node_run_id": "82e2e440f35c43329fdee35d0c176394",
+          "node_id": "748389d1ce1f4785a221a1a540f2213e",
+          "ordinal": 1,
+          "status": "completed",
+          "result": {},
+          "error": null,
+          "attempts": [
+            {
+              "attempt_id": "485bc237992240a7afa92f1942a76733",
+              "ordinal": 1,
+              "status": "completed",
+              "runtime_id": "PythonExecutionRuntime",
+              "executor_id": "schedule-consumer",
+              "result": {},
+              "error": null,
+              "cancellation_cause": null
+            }
+          ]
+        }
+      ]
+    },
+    "inspection_reopen_preserves_identities": {
+      "before": {
+        "id": "486986cba063498dbd224a461df13a53",
+        "canonical_run_id": "486986cba063498dbd224a461df13a53",
+        "user_id": "builders-parity-owner",
+        "dag_id": "parity-schedule-template",
+        "status": "completed",
+        "result": {},
+        "error": null,
+        "workspace_id": "parity-schedule-ws",
+        "project_id": "97f4a7a7752d42eaa93faf72fed874c2",
+        "event_count": 0,
+        "node_states": {},
+        "events": [],
+        "node_runs": [
+          {
+            "node_run_id": "82e2e440f35c43329fdee35d0c176394",
+            "node_id": "748389d1ce1f4785a221a1a540f2213e",
+            "ordinal": 1,
+            "status": "completed",
+            "result": {},
+            "error": null,
+            "attempts": [
+              {
+                "attempt_id": "485bc237992240a7afa92f1942a76733",
+                "ordinal": 1,
+                "status": "completed",
+                "runtime_id": "PythonExecutionRuntime",
+                "executor_id": "schedule-consumer",
+                "result": {},
+                "error": null,
+                "cancellation_cause": null
+              }
+            ]
+          }
+        ]
+      },
+      "after": {
+        "id": "486986cba063498dbd224a461df13a53",
+        "canonical_run_id": "486986cba063498dbd224a461df13a53",
+        "user_id": "builders-parity-owner",
+        "dag_id": "parity-schedule-template",
+        "status": "completed",
+        "result": {},
+        "error": null,
+        "workspace_id": "parity-schedule-ws",
+        "project_id": "97f4a7a7752d42eaa93faf72fed874c2",
+        "event_count": 0,
+        "node_states": {},
+        "events": [],
+        "node_runs": [
+          {
+            "node_run_id": "82e2e440f35c43329fdee35d0c176394",
+            "node_id": "748389d1ce1f4785a221a1a540f2213e",
+            "ordinal": 1,
+            "status": "completed",
+            "result": {},
+            "error": null,
+            "attempts": [
+              {
+                "attempt_id": "485bc237992240a7afa92f1942a76733",
+                "ordinal": 1,
+                "status": "completed",
+                "runtime_id": "PythonExecutionRuntime",
+                "executor_id": "schedule-consumer",
+                "result": {},
+                "error": null,
+                "cancellation_cause": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "stale_projection_cannot_resurrect": {
+      "before": {
+        "id": "parity-schedule",
+        "user_id": "builders-parity-owner",
+        "workspace_id": "parity-schedule-ws",
+        "project_id": "97f4a7a7752d42eaa93faf72fed874c2",
+        "name": "stale Hive name",
+        "description": "",
+        "cron_expression": "9 9 9 9 9",
+        "mission_template_id": "wrong-template",
+        "enabled": true,
+        "timezone": "UTC",
+        "max_runs": null,
+        "catchup_window_seconds": 3600.0,
+        "last_run": "2026-08-21T12:00:00Z",
+        "last_run_id": null,
+        "next_run": null
+      },
+      "after": {
+        "id": "parity-schedule",
+        "user_id": "builders-parity-owner",
+        "workspace_id": "parity-schedule-ws",
+        "project_id": "97f4a7a7752d42eaa93faf72fed874c2",
+        "name": "canonical parity schedule",
+        "description": "",
+        "cron_expression": "0 * * * *",
+        "mission_template_id": "parity-schedule-template",
+        "enabled": true,
+        "timezone": "UTC",
+        "max_runs": null,
+        "catchup_window_seconds": 3600.0,
+        "last_run": "2026-08-21T12:00:00Z",
+        "last_run_id": "486986cba063498dbd224a461df13a53",
+        "next_run": "2026-08-21T13:00:00Z"
+      },
+      "deleted_canonical": null,
+      "deleted_projection": null
+    }
+  }
+}

@@ -223,7 +223,11 @@ async def _schedule_conductor_scenario() -> ScenarioExecution:
     # pre-existing state by design, so a leaked `migrated` marker flips its
     # legacy-import tests into repair mode (ci.yml's leakage step runs
     # tests/ and packages/hive-conductor/backend/tests in one process).
-    from services.schedule_projection import reset_projection_health, schedule_migration
+    from services.schedule_projection import (
+        record_tombstone,
+        reset_projection_health,
+        schedule_migration,
+    )
 
     ledger_snapshot = dict(schedule_migration.items())
     try:
@@ -237,6 +241,7 @@ async def _schedule_conductor_scenario() -> ScenarioExecution:
         # with a pause it can actually wait out.
         monkey.setattr(sched, "_TICK_INTERVAL_S", 0.05)
         monkey.setattr(stores.schedules, "_data", {})
+        monkey.setattr(stores, "audit_log", {})
 
         container = await create_container(
             AgentConfig(
@@ -315,6 +320,12 @@ async def _schedule_conductor_scenario() -> ScenarioExecution:
         assert fired.provenance["schedule_id"] == _SCHEDULE_PARITY_ID
         assert fired.actor_principal_id == _PARITY_USER
         await _stop_schedule_lifespan(sched)
+        audit_rows = [
+            row
+            for row in stores.audit_log.values()
+            if row["target"] == _SCHEDULE_PARITY_ID and row["action"] == "schedule_run"
+        ]
+        assert len(audit_rows) == 1
 
         recorded = await container.schedule_store.get(_SCHEDULE_PARITY_ID)
         assert recorded is not None
@@ -376,14 +387,14 @@ async def _schedule_conductor_scenario() -> ScenarioExecution:
         # The stale row is reseeded to model the crash window, then the real
         # database is closed and reopened: nothing may resurrect from the
         # process-local dict or re-fire the already-claimed occurrence.
-        await _seed_stale_hive_schedule(container)
-        real_due = container.schedule_store.due
+        stale_before_reopen = await _seed_stale_hive_schedule(container)
         due_calls = 0
 
         async def counted_due(**kwargs: Any) -> Any:
             nonlocal due_calls
+            result = await real_due(**kwargs)
             due_calls += 1
-            return await real_due(**kwargs)
+            return result
 
         await container.aclose()
         monkey.setattr(
@@ -403,6 +414,7 @@ async def _schedule_conductor_scenario() -> ScenarioExecution:
             "_canonical_container",
             staticmethod(lambda: container),
         )
+        real_due = container.schedule_store.due
         monkey.setattr(container.schedule_store, "due", counted_due)
         sched.start_scheduler()
         deadline = time.monotonic() + 20.0
@@ -443,6 +455,18 @@ async def _schedule_conductor_scenario() -> ScenarioExecution:
         )
         reopened_detail = await visible_run_detail(_PARITY_USER, fired.run_id)
         assert reopened_detail is not None and reopened_detail["status"] == "completed"
+        assert reopened_detail["id"] == detail["id"] == fired.run_id
+        assert reopened_detail["canonical_run_id"] == detail["canonical_run_id"]
+        assert reopened_detail["node_runs"] == detail["node_runs"]
+
+        # An acknowledged deletion must not be reversed by the surviving Hive row.
+        assert await container.schedule_store.delete(_SCHEDULE_PARITY_ID)
+        record_tombstone(_SCHEDULE_PARITY_ID)
+        await sched.reconcile_schedule_projection()
+        deleted_canonical = await container.schedule_store.get(_SCHEDULE_PARITY_ID)
+        deleted_projection = stores.schedules.get(_SCHEDULE_PARITY_ID)
+        assert deleted_canonical is None
+        assert deleted_projection is None
 
         return ScenarioExecution(
             {
@@ -459,6 +483,17 @@ async def _schedule_conductor_scenario() -> ScenarioExecution:
                 "cursor_runs_so_far": resumed.runs_so_far,
                 "restart_new_runs": len(reopened_runs) - 1,
                 "stale_projection_repaired": True,
+                "inspection_detail": detail,
+                "inspection_reopened_detail": reopened_detail,
+                "schedule_run": fired.model_dump(mode="json"),
+                "schedule_run_audit": audit_rows[0],
+                "schedule_cursor": recorded.model_dump(mode="json"),
+                "schedule_reopened_cursor": resumed.model_dump(mode="json"),
+                "schedule_reopened_runs": [run.model_dump(mode="json") for run in reopened_runs],
+                "stale_schedule_projection": stale_before_reopen.model_dump(mode="json"),
+                "repaired_schedule_projection": repaired_after.model_dump(mode="json"),
+                "deleted_canonical_schedule": deleted_canonical,
+                "deleted_schedule_projection": deleted_projection,
             }
         )
     finally:
@@ -1377,6 +1412,96 @@ def test_shared_identity_contract_consumes_executable_ontology() -> None:
     projected = {**canonical, "terminal_state": "completed"}
 
     assert_ontology_identity_projection(canonical, projected)
+
+
+@pytest.mark.asyncio
+async def test_schedule_inspection_capture_keeps_evidence_across_reopen() -> None:
+    result = await _schedule_conductor_scenario()
+    assert result.observation is not None
+    detail = result.observation["inspection_detail"]
+    reopened = result.observation["inspection_reopened_detail"]
+    assert detail["id"] == detail["canonical_run_id"] == reopened["id"]
+    assert detail["node_runs"] == reopened["node_runs"]
+    assert detail["node_runs"][0]["attempts"]
+    assert result.observation["deleted_canonical_schedule"] is None
+    assert result.observation["deleted_schedule_projection"] is None
+
+
+@pytest.mark.asyncio
+async def test_schedule_admission_capture_exposes_audit_and_provenance() -> None:
+    result = await _schedule_conductor_scenario()
+    assert result.observation is not None
+    run = result.observation["schedule_run"]
+    audit = result.observation["schedule_run_audit"]
+    assert audit["detail"]["run_id"] == run["run_id"]
+    assert audit["detail"]["status"] == "queued"
+    assert run["provenance"]["admission_source"] == "schedule"
+    assert run["provenance"]["schedule_id"] == _SCHEDULE_PARITY_ID
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario_id",
+    [
+        "artifact_handoff_preserves_identity",
+        "failed_stage_terminalizes",
+        "retry_keeps_logical_run",
+        "revision_returns_to_implementation_same_run",
+    ],
+)
+async def test_builders_golden_observations_are_real_product_results(scenario_id: str) -> None:
+    from tests.cross_product_parity.capture_builders import capture_builders
+
+    observed = (await capture_builders())[scenario_id]
+    assert_matches_golden("builders", scenario_id, observed)
+    recorded_path = (
+        Path(__file__).resolve().parents[1] / "golden_baselines/observations/v2/builders.json"
+    )
+    recorded = json.loads(recorded_path.read_text(encoding="utf-8"))
+    assert observed == recorded["scenarios"][scenario_id]
+
+
+@pytest.mark.parametrize(
+    "scenario_id",
+    [
+        "late_occurrence_is_catchup",
+        "on_time_occurrence_is_not_catchup",
+        "overlap_skip_does_not_stack",
+    ],
+)
+def test_schedules_golden_decisions_are_real_engine_observations(scenario_id: str) -> None:
+    from tests.cross_product_parity.capture_schedule_inspection import evaluate_v1_schedules
+
+    observed = evaluate_v1_schedules()[scenario_id]
+    assert_matches_golden("schedules", scenario_id, observed)
+    recorded_path = (
+        Path(__file__).resolve().parents[1] / "golden_baselines/observations/v2/schedules.json"
+    )
+    recorded = json.loads(recorded_path.read_text(encoding="utf-8"))
+    assert observed == recorded["scenarios"][scenario_id]
+
+
+def test_golden_loader_uses_versioned_manifest_path(tmp_path: Path, monkeypatch: Any) -> None:
+    from tests.cross_product_parity import harness
+
+    baseline = tmp_path / "tests" / "golden_baselines"
+    fixture_path = baseline / "fixtures" / "v2" / "inspection.json"
+    fixture_path.parent.mkdir(parents=True)
+    fixture_path.write_text(json.dumps({"scenarios": [{"id": "inspected"}]}))
+    manifest = {
+        "schema_version": 2,
+        "required_products": ["inspection"],
+        "fixtures": [{"product": "inspection", "path": "fixtures/v2/inspection.json"}],
+    }
+    (baseline / "manifest.json").write_text(json.dumps(manifest))
+    monkeypatch.setattr(harness, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(harness, "require_dependencies", lambda *args: None)
+    scenario, _ = harness.load_golden_scenario("inspection", "inspected")
+    assert scenario["id"] == "inspected"
+    manifest["schema_version"] = 3
+    (baseline / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(ParityContractError, match="unsupported golden manifest schema"):
+        harness.load_golden_scenario("inspection", "inspected")
 
 
 def test_463_golden_fixtures_are_consumed_as_independent_oracle() -> None:
