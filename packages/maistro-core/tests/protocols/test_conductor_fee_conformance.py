@@ -126,7 +126,8 @@ class MemoryConductorFeeLedger:
     ) -> dict[str, Any]:
         if fee_key is not None and fee_key in self._receipts_by_key:
             return self._receipts_by_key[fee_key]
-        fee_sats = self._tier_fee(leg, amount_sats, fee_basis_sats or amount_sats)
+        fee_basis = amount_sats if fee_basis_sats is None else fee_basis_sats
+        fee_sats = self._tier_fee(leg, amount_sats, fee_basis)
         self._refuse_when_unpayable(
             leg=leg,
             amount_sats=amount_sats,
@@ -268,6 +269,26 @@ async def _check_external_spend_debits_larger(ledger: MemoryConductorFeeLedger) 
     )
     assert composed["fee_sats"] == expected
     assert composed["net_to_receiver_sats"] == cost
+
+
+async def _check_zero_cost_spend_keeps_explicit_zero_basis(
+    ledger: MemoryConductorFeeLedger,
+) -> None:
+    """A zero-cost provider purchase composes a nonzero price, and the explicit
+    `fee_basis_sats=0` must be honored: the fee prices the zero basis, never
+    the composed price (a fee on the fee)."""
+    _grant_chain(ledger, sats=100_000)
+    price = price_with_outbound_fee(0, ledger._schedule)
+    expected = ledger._schedule.rate_for(FeeTier.OUT).fee_for(0)
+    receipt = await ledger.settle_transfer(
+        leg=FeeLeg.PROVIDER_SPEND,
+        amount_sats=price,
+        from_principal_id=_MAISTRO,
+        to_principal_id="provider-account",
+        fee_basis_sats=0,
+    )
+    assert receipt["fee_sats"] == expected
+    assert receipt["net_to_receiver_sats"] == price - expected
 
 
 async def _check_rates_advertised_before_commit(ledger: MemoryConductorFeeLedger) -> None:
@@ -444,6 +465,7 @@ _RULES = {
     "consolidation-debits-mild": _check_consolidation_debits_mild,
     "stable-swap-debits-mild": _check_stable_swap_debits_mild,
     "external-spend-debits-larger": _check_external_spend_debits_larger,
+    "zero-cost-spend-keeps-explicit-zero-basis": _check_zero_cost_spend_keeps_explicit_zero_basis,
     "rates-advertised-before-commit": _check_rates_advertised_before_commit,
     "fee-equals-the-advertised-rate": _check_fee_equals_the_advertised_rate,
     "a-fee-never-a-hold": _check_a_fee_never_a_hold,

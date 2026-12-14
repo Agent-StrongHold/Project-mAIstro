@@ -230,6 +230,14 @@ class ConductorFeeSchedule:
     out_tier: FeeTierRate = FeeTierRate()
     version: str = "conductor-fee-1"
 
+    def __post_init__(self) -> None:
+        if self.in_tier != FeeTierRate():
+            raise ValueError(
+                "in_tier must be zero: the contract's in legs "
+                "(allocation, inbound earning, native deposits) debit zero "
+                "whatever the schedule says (#2893)"
+            )
+
     def rate_for(self, tier: FeeTier) -> FeeTierRate:
         """The advertised rate for one tier."""
         if tier is FeeTier.IN:
