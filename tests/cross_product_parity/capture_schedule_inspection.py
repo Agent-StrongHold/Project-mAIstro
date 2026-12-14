@@ -62,36 +62,59 @@ def evaluate_v1_schedules() -> dict[str, dict[str, Any]]:
     }
 
 
+async def capture_original_schedule_input() -> dict[str, Any]:
+    """Drive the v1 provenance input through the canonical scheduler tick."""
+    import pytest
+
+    from tests.cross_product_parity import test_cross_product_parity as parity
+
+    class LateClock:
+        @staticmethod
+        def now(tz: object = None) -> datetime:
+            return parity._SCHEDULE_PARITY_NOW + timedelta(minutes=5)
+
+    with pytest.MonkeyPatch.context() as monkey:
+        monkey.setattr(parity, "_SCHEDULE_PARITY_ID", "s-prov")
+        monkey.setattr(parity, "_SCHEDULE_PARITY_TEMPLATE", "sched-prov")
+        monkey.setattr(parity, "_FixedScheduleClock", LateClock)
+        result = await parity._schedule_conductor_scenario()
+        assert result.observation is not None
+        return dict(result.observation)
+
+
+def inspection_observations(observation: dict[str, Any]) -> dict[str, Any]:
+    detail = _without_wall_clock(observation["inspection_detail"])
+    reopened = _without_wall_clock(observation["inspection_reopened_detail"])
+    return {
+        "inspection_identifies_canonical_run": detail,
+        "inspection_exposes_run_evidence": detail,
+        "inspection_reopen_preserves_identities": {"before": detail, "after": reopened},
+        "stale_projection_cannot_resurrect": {
+            "before": _without_wall_clock(observation["stale_schedule_projection"]),
+            "after": _without_wall_clock(observation["repaired_schedule_projection"]),
+            "deleted_canonical": observation["deleted_canonical_schedule"],
+            "deleted_projection": observation["deleted_schedule_projection"],
+        },
+    }
+
+
 async def _capture() -> None:
+    original = await capture_original_schedule_input()
     result = await _schedule_conductor_scenario()
     assert result.observation is not None
     observation = result.observation
-    detail = _without_wall_clock(observation["inspection_detail"])
-    reopened = _without_wall_clock(observation["inspection_reopened_detail"])
     inspection = {
         "capture_command": _COMMAND,
-        "scenarios": {
-            "inspection_identifies_canonical_run": detail,
-            "inspection_exposes_run_evidence": detail,
-            "inspection_reopen_preserves_identities": {"before": detail, "after": reopened},
-            "stale_projection_cannot_resurrect": {
-                "before": _without_wall_clock(observation["stale_schedule_projection"]),
-                "after": _without_wall_clock(observation["repaired_schedule_projection"]),
-                "deleted_canonical": observation["deleted_canonical_schedule"],
-                "deleted_projection": observation["deleted_schedule_projection"],
-            },
-        },
+        "scenarios": inspection_observations(dict(observation)),
     }
     schedules = {
         "capture_command": _COMMAND,
+        "change_reason": "The v1 audit status completed drifted: canonical admission audits queued before the Run completes.",
         "scenarios": {
             **evaluate_v1_schedules(),
             "fire_produces_canonical_run_and_provenance": {
-                "run": _without_wall_clock(observation["schedule_run"]),
-                "audit": _without_wall_clock(observation["schedule_run_audit"]),
-                "status": "gap",
-                "reason": "This real tick uses a different schedule input from the v1 scenario; "
-                "the v1 literals have not yet been verified using their original inputs.",
+                "run": _without_wall_clock(original["schedule_run"]),
+                "audit": _without_wall_clock(original["schedule_run_audit"]),
             },
             "fire_advances_durable_cursor_once": _without_wall_clock(
                 observation["schedule_cursor"]

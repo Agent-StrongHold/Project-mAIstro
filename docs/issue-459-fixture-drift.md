@@ -33,3 +33,33 @@ The first two fixture rows pin catchup classification, the third overlap refusal
 ## PR #2833 Builders matcher
 
 PR head `b78edbc90c833acfa5ab3c2f33ad6482a89a6052` does **not** bypass the #463 matcher for its one Builders retry observation. Its capture scenario invokes `BuildersOrchestrator` and `BuildersRuntime` with a deterministic failing provider and calls `schedule_retry` (`test_cross_product_parity.py` at that head, lines 1195–1279). Its validator calls `assert_matches_golden("builders", "retry_keeps_logical_run", fresh)` before comparing to the record (same file, lines 1283–1295). At that head, `harness.py:741`–`:769` loads `fixtures/v1/builders.json`, selects that scenario and invokes `tests.golden_baselines.contract.assert_observation_matches`; the latter evaluates the locked expectation (`tests/golden_baselines/contract.py:181`–`:188`). The exact retry fields are still described by shipped Builders source cited above. This proves only that one Builders scenario, not all 15, and does not resolve the Conductor/inspection semantic mismatch.
+
+## v1 Builders fixture: all four scenarios were pre-cutover orchestrator internals
+
+The v1 #2833 Builders capture exercised `BuildersOrchestrator`, which has no
+production callers; v2 captures must use `BuilderPipeline.execute()` through
+`CanonicalGraphPipelineExecutor` instead. PR #2883 supersedes #2833's capture
+path. `RuntimeDispatcher.run` drops `RunResult.artifacts` and passes the output
+summary forward (`pipeline.py:482–499`); whether artifact references should flow
+through that dispatcher is a product question, not a parity fix. The actual
+pipeline puts stage output in the run context for the next stage
+(`graph_executor.py:365–388`), and the canonical Attempt also records the output.
+
+### v1 retry_keeps_logical_run: retired in v2
+
+Converged Builders stage policies set `max_attempts: 1`
+(`graph_executor.py:509,557,669`): a stage failure exhausts immediately and
+terminalizes its canonical Run. Retry moved to the lane level (`attempt_retro`).
+The successor `failed_stage_keeps_logical_run_identity` captures the canonical
+Run, failed NodeRun and single Attempt; restoring stage retry would be a product
+decision, not a parity gap. Gate-driven revision is separate: it routes back to
+an earlier stage under the same canonical Run (`graph_executor.py:285–314,535–541`).
+
+## Scheduler admission status drift
+
+The v1 `fire_produces_canonical_run_and_provenance` fixture asserted
+`audit.status == completed`, but canonical admission writes `queued` before the
+Run is executed (`scheduler.py:1042–1081`). The original v1 inputs (`s-prov`,
+`sched-prov`, 12:00 occurrence, late catch-up) were driven through the real
+scheduler in the v2 observation capture; the terminal `completed` status is a
+later Run state, not the admission audit status.

@@ -1428,6 +1428,29 @@ async def test_schedule_inspection_capture_keeps_evidence_across_reopen() -> Non
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario_id",
+    [
+        "inspection_identifies_canonical_run",
+        "inspection_exposes_run_evidence",
+        "inspection_reopen_preserves_identities",
+        "stale_projection_cannot_resurrect",
+    ],
+)
+async def test_inspection_golden_product_observation(scenario_id: str) -> None:
+    from tests.cross_product_parity.capture_schedule_inspection import inspection_observations
+    from tests.golden_baselines.contract import assert_observation_matches
+
+    result = await _schedule_conductor_scenario()
+    assert result.observation is not None
+    observed = inspection_observations(dict(result.observation))[scenario_id]
+    path = Path(__file__).resolve().parents[1] / "golden_baselines/fixtures/v2/inspection.json"
+    fixture = json.loads(path.read_text(encoding="utf-8"))
+    scenario = next(item for item in fixture["scenarios"] if item["id"] == scenario_id)
+    assert_observation_matches(scenario, observed)
+
+
+@pytest.mark.asyncio
 async def test_schedule_admission_capture_exposes_audit_and_provenance() -> None:
     result = await _schedule_conductor_scenario()
     assert result.observation is not None
@@ -1443,22 +1466,64 @@ async def test_schedule_admission_capture_exposes_audit_and_provenance() -> None
 @pytest.mark.parametrize(
     "scenario_id",
     [
-        "artifact_handoff_preserves_identity",
-        "failed_stage_terminalizes",
-        "retry_keeps_logical_run",
-        "revision_returns_to_implementation_same_run",
+        "stage_output_handoff_has_canonical_evidence",
+        "failed_stage_terminalizes_with_evidence",
+        "failed_stage_keeps_logical_run_identity",
+        "revision_revisits_stage_in_same_run",
     ],
 )
-async def test_builders_golden_observations_are_real_product_results(scenario_id: str) -> None:
+async def test_builders_canonical_product_observations(scenario_id: str) -> None:
     from tests.cross_product_parity.capture_builders import capture_builders
 
     observed = (await capture_builders())[scenario_id]
-    assert_matches_golden("builders", scenario_id, observed)
-    recorded_path = (
-        Path(__file__).resolve().parents[1] / "golden_baselines/observations/v2/builders.json"
+    from tests.golden_baselines.contract import assert_observation_matches
+
+    fixture_path = (
+        Path(__file__).resolve().parents[1] / "golden_baselines/fixtures/v2/builders.json"
     )
-    recorded = json.loads(recorded_path.read_text(encoding="utf-8"))
-    assert observed == recorded["scenarios"][scenario_id]
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    scenario = next(item for item in fixture["scenarios"] if item["id"] == scenario_id)
+    assert_observation_matches(scenario, observed)
+    run_id = observed["run_id"]
+    assert observed["receipt_run_id"] == run_id
+    assert all(call["run_id"] == run_id for call in observed["calls"])
+    for node in observed["node_runs"]:
+        assert node["run_id"] == run_id
+        assert len(node["attempts"]) == 1
+        assert node["attempts"][0]["node_run_id"] == node["node_run_id"]
+    if scenario_id.startswith("failed_stage_"):
+        assert observed["run_status"] == "failed"
+        assert observed["receipt_status"] == "failed at implement"
+        assert len(observed["node_runs"]) == 1
+        assert observed["node_runs"][0]["attempts"][0]["result"]["error_message"] == "tests failed"
+    elif scenario_id == "stage_output_handoff_has_canonical_evidence":
+        assert observed["node_runs"][0]["attempts"][0]["result"]["output"]["text"] == "spec ready"
+        assert observed["calls"][1]["prompt"] == "Use spec ready"
+    else:
+        assert observed["run_status"] == "completed"
+        assert observed["revisions"] == {"review": 1}
+        assert [call["node_name"] for call in observed["calls"]] == [
+            "implement",
+            "review",
+            "implement",
+            "review",
+        ]
+
+
+def test_builders_v2_rejects_changed_canonical_run_identity() -> None:
+    from tests.golden_baselines.contract import BaselineContractError, assert_observation_matches
+
+    path = Path(__file__).resolve().parents[1] / "golden_baselines/fixtures/v2/builders.json"
+    fixture = json.loads(path.read_text(encoding="utf-8"))
+    scenario = next(
+        item
+        for item in fixture["scenarios"]
+        if item["id"] == "failed_stage_keeps_logical_run_identity"
+    )
+    candidate = json.loads(json.dumps(scenario["example_observation"]))
+    candidate["node_runs"][0]["run_id"] = "different-canonical-run"
+    with pytest.raises(BaselineContractError, match=r"node_runs\.0\.run_id"):
+        assert_observation_matches(scenario, candidate)
 
 
 @pytest.mark.parametrize(
