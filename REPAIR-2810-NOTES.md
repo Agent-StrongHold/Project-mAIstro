@@ -51,3 +51,25 @@ outstanding AC1/AC2/AC4 and real-provider AC3 wire evidence is unchanged and
 remains owner-run: register a consented native provider, demonstrate two
 hands-free turns, natural barge-in, text↔voice roundtrip and explicit end,
 collect paired device/browser task reports, and ratify ADR-121226-9f2e.
+
+---
+
+# Issue #2810 repair checkpoint
+
+Snapshot: issue #2810 only; assigned branch auto-2810-2810-graduate-a-latching-hands-free-native, starting HEAD 4e153c7cfd6650a39e6b30777e05decc67c99c0c, base 48254f8d248fa194dcc2aa85c60cd7a76e34a118. Initial worktree clean. No GitHub mutations or re-enumeration.
+
+Scope: supplied check-0.log through check-4.log, native voice implementation/tests and governing ADRs, named vulture repair gate. Only evidence-supported repairs; no unrelated ledgers/grants. AC1–AC4 require real provider/browser/owner evidence, not merely unit-test success. Ambiguity: Gate C is reported in_progress, not a concrete failure; inspect local evidence before changing code.
+
+Current results: read all five driver logs: dependency sync, ruff lint/format, 66 backend tests and backend inventory (5590) passed. Independently executed the exact requested vulture gate: PASS, 1196 reviewed identities / 1196 findings, zero unclassified. No vulture amendment justified. ADR-121226-9f2e remains Proposed and explicitly lists real-provider walkthrough, paired device/browser reports, real-browser privacy verification and owner ratification as outstanding (lines 116–119). Accepted ADR-082826-51b9 forbids inventing action execution to fill that evidence gap. No production repair identified at this checkpoint.
+
+Independent focused validation at the assigned head (all exit 0):
+- `uv run pytest packages/hive-conductor/backend/tests/test_voice_live_sessions.py packages/hive-conductor/backend/tests/test_csp.py -x -q`: 66 passed, 2 dependency deprecation warnings.
+- `uv run ruff check .`: all checks passed; `uv run ruff format --check .`: 7995 files already formatted.
+- `uv run python scripts/check-security-inventory.py`: 67 paths resolve, 26 inventory rows match, 2 counted claims recomputed.
+- `uv run python scripts/check_enumerations.py`: no new gaps (one pre-existing tolerated voice/intent gap).
+- `uv run python scripts/check-frontend-typed-client.py`: no new declarations/fetch debt.
+- `cd packages/hive-conductor/frontend && node --test tests/voice-live-transport.test.mjs`: 3 passed. Executes shipped TypeScript with browser I/O doubles; proves queued-frame suppression and late permission/worklet cleanup, NOT real browser/provider privacy.
+
+Acceptance assessment: AC1 UNVERIFIED (no real registered-provider walkthrough or authorized artifact comparison); AC2 UNVERIFIED (no paired scenario/device/browser report); AC3 UNVERIFIED as a whole (focused server and transport-double tests pass, not real-browser outgoing-audio/membership/late-completion evidence); AC4 UNVERIFIED (Proposed ADR with privacy/cost/rollback text, but no owner ratification). Source inspection confirms final transcripts use the chat callback while partial transcripts only set display state (VoiceLiveControls.tsx:135–151,189–196); accepted ADR-083026-5fab retains canonical Run identity. Barge-in calls interrupt() at voiceLiveTransport.ts:244, refuting the stale prior finding that it has no call site. Provider session creation now uses shared_client (voice_live.py:180–185), and enumeration/typed-client prior gate failures do not reproduce.
+
+No tests or production code changed; inventory delta is unnecessary. Hosted Gate C completion remains UNVERIFIED: supplied status is in_progress and none of check-0..4 logs contains a canonical-install failure to repair. Do not fabricate a ledger change, provider evidence or owner approval. Stop here with BLOCKED; next action belongs to provider/browser evidence collection and owner review, not another deterministic rerun. Summary: checked 1 issue, completed 0 graduations, skipped 0, validation errors 0.
