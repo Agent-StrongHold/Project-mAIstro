@@ -31,6 +31,8 @@ class Principal:
     def __post_init__(self) -> None:
         if not self.id.strip():
             raise ValueError("Principal.id must be non-empty")
+        if self.kind == "human" and self.id.startswith("wa_"):
+            raise ValueError("Workshop Agent identity cannot be a human principal")
         if self.kind == "agent" and not self.owner:
             raise ValueError("agent Principals require an owner")
 

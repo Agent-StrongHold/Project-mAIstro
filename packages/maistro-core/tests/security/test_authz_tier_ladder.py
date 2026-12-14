@@ -139,3 +139,7 @@ class TestPrincipalIdentity:
     def test_agent_without_owner_is_refused(self) -> None:
         with pytest.raises(ValueError, match="owner"):
             Principal(id="agent-1", kind="agent")
+
+    def test_workshop_agent_id_cannot_be_a_human_principal(self) -> None:
+        with pytest.raises(ValueError, match="cannot be a human"):
+            Principal(id="wa_123", kind="human")

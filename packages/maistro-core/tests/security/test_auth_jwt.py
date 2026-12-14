@@ -75,6 +75,12 @@ class TestAuthenticate:
         assert ctx.auth_method == "jwt"
 
     @pytest.mark.asyncio
+    async def test_workshop_agent_subject_cannot_authenticate_as_user(self) -> None:
+        provider = make_provider(jwt_decode=lambda _: {"sub": "wa_123"})
+        with pytest.raises(AuthError, match="cannot authenticate as a user"):
+            await provider.authenticate("Bearer tok")
+
+    @pytest.mark.asyncio
     async def test_username_falls_back_to_name_then_sub(self) -> None:
         def decode(_token: str) -> dict[str, Any]:
             return {"sub": "u1", "name": "Alice Name"}

@@ -20,6 +20,25 @@ from maistro.security.sentinel.authz_types import Principal
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 
 
+@pytest.mark.asyncio
+async def test_workshop_agent_identity_requires_delegation() -> None:
+    projects = InMemoryProjectScopeStore()
+    project = await _project(projects, "workspace-a", "first")
+    store = InMemoryRunStore(project_store=projects)
+    graph = _graph(project.workspace_id, project.project_id)
+    with pytest.raises(ValueError, match="agent principal requires delegation"):
+        await store.create_run(graph, actor_principal_id="wa_123")
+    authorization = RunAuthorization(
+        workspace_id=project.workspace_id,
+        project_id=project.project_id,
+        authenticated_principal=Principal(id="operator", kind="human"),
+        acting_principal=Principal(id="wa_123", kind="agent", owner="operator"),
+    )
+    with pytest.raises(ValueError, match="agent principal requires delegation"):
+        await store.create_run(graph, authorization=authorization)
+    assert await store.list_recent_runs(workspace_id=project.workspace_id) == []
+
+
 async def _project(projects: InMemoryProjectScopeStore, workspace_id: str, name: str):
     try:
         root = await projects.root_for_workspace(workspace_id)

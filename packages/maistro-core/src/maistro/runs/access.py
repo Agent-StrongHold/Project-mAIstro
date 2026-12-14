@@ -79,6 +79,8 @@ def admission_identity_fields(
     """Resolve immutable Run identity facts before a Run can be persisted."""
     if authorization is None:
         actor = require_admitted_actor(legacy_actor_principal_id)
+        if actor.startswith("wa_"):
+            raise ValueError("agent principal requires delegation")
         return {
             "actor_principal_id": actor,
             "initiating_principal_id": actor,
@@ -89,6 +91,8 @@ def admission_identity_fields(
         or authorization.project_id != graph.project_id
     ):
         raise ValueError("Run authorization scope must match the Graph scope")
+    if authorization.acting_principal_id.startswith("wa_"):
+        raise ValueError("agent principal requires delegation")
     if (
         legacy_actor_principal_id is not None
         and legacy_actor_principal_id != authorization.acting_principal_id

@@ -82,9 +82,9 @@ class JWTAuthProvider:
             kind = IdentityKind.INTERACTIVE_AGENT
 
         if not user_id:
-            from maistro.protocols.auth import AuthError
-
             raise AuthError("Token missing 'sub' claim")
+        if kind == IdentityKind.USER and str(user_id).startswith("wa_"):
+            raise AuthError("Workshop Agent identity cannot authenticate as a user")
 
         on_behalf_of = ""
         if kind == IdentityKind.INTERACTIVE_AGENT:
