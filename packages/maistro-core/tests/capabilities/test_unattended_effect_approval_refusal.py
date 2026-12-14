@@ -30,6 +30,10 @@ from maistro.capabilities.slots.approval import ApprovalRequest
 from maistro.events.envelope import InMemoryEventStore
 from maistro.policy.types import Decision, PolicyVerdict
 
+# ADR-032 contract axis: this suite is the behavioral evidence ADR-121426-1c9d
+# cites for its fail-closed approval boundary.
+pytestmark = pytest.mark.contract("behavioral")
+
 
 @dataclass(frozen=True)
 class _Provider:
