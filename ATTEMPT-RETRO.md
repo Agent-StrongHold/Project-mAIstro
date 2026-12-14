@@ -1,3 +1,5 @@
+# Attempt retrospective — #2862 core.host / core.shell split (validation round)
+
 ## What I tried
 - Validated all CI gates at HEAD 7609e44d2d (repair round 4): ruff, mypy (1046 files), typed-client, bee-theme, workspace-retirement (89 entries), suite-inventory (21/21), design-egress, secret-field-labels, merge-markers, doc-links, vulture baseline (1195 matched).
 - Re-ran shell boundary gate: `npm run build` green (tsc×2 + boundary + vite); `node --test tests/ci/shell-boundary.test.cjs` 5/5; boundary check on actual source passes.
@@ -22,3 +24,8 @@
 - #2274 (or campaign owner) burns retirement rows for subsystem pages; their routes/chunks then drop out, completing AC1.
 - Sibling issues deliver pattern picker (#2861), import/export (#2863), widget registry (#2864) as product surfaces.
 - No code changes needed in this branch; the split mechanism and boundary enforcement are complete.
+
+### Develop lineage (5fe850ae09, #2888 decomposition round — preserved from the merge conflict)
+- Salvaged the mid-merge state left by the provider-errored prior attempt (MERGE_HEAD 5fe850ae09, staged auto-merges intact): resolved the single conflicted file (`ATTEMPT-RETRO.md`, per-lane scratch) and committed the merge. No reset/clean/restore.
+- Prior lane's retro (#2888 decomposition lane, auto-2888): read the full dispatch context; grounded the plan in reachable evidence (ADR-027/SPEC-018 Deferred status, `packages/maistro-core/src/maistro/identity/_crypto.py` `_PATHS:50-58` lacking a Lightning path, `protocols/coins.py:67` CoinLedger boundary, repo-wide grep proving no `lnd|keysend|lightning|bip322|lnrpc` runtime code); wrote `docs/planning/epic-2888-slices.md` + `.json` (7 slices, dependency order, exact `{slug,title,p}` schema); validated with doc-links (0 broken), ruff check/format.
+- That lane's lesson kept: every gap claim in the decomposition cites a verified file:line; the first draft's wrong `_crypto.py` line number (`:26` → `:20-24`) was caught by re-checking before commit.
