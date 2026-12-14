@@ -23,6 +23,14 @@ Invocation shape (an evaluator identity correlated to the scored Run, not a
 node), or should eval_judge remain a named reachable escape until #1036/#62
 settle representation of out-of-Run callers?
 
+## Run-scoped effects and evaluator Binding
+
+The Container's `evaluator_binding` names the operator-declared `model.chat`
+Binding for run-scoped scoring (Hive sets `MAISTRO_EVALUATOR_BINDING`). Missing,
+unknown, disabled, node-restricted, or cross-Workspace/Project Bindings refuse
+without an Invocation. The Project comes from the canonical scored Run; neither
+it nor the Binding is inferred from rubric content or re-scoped.
+
 ## Run-scoped effects under REQUIRE_APPROVAL
 
 Policy runs before provider resolution, as for node-scoped effects. A
