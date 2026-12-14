@@ -7,7 +7,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from maistro.capabilities.approval_store import (
     APPROVAL_DECISION_WINDOW,
@@ -272,21 +272,28 @@ class GovernedInvocationExecutionService:
         *,
         binding: Binding,
         run_id: str,
-        node_run_id: str,
-        attempt_id: str,
+        node_run_id: str | None,
+        attempt_id: str | None,
         effect_key: str,
         request: Any,
         effect_scope: str | None = None,
+        scope_kind: Literal["node", "run"] = "node",
         resolver: ProviderResolver,
         executor: ProviderExecutor,
         usage_from: UsageExtractor | None = None,
         expected_effect: ExpectedEffectEvidence | None = None,
         actor_id: str = "",
     ) -> Invocation:
+        if scope_kind == "run":
+            if node_run_id is not None or attempt_id is not None:
+                raise ValueError("run scope cannot carry node_run_id or attempt_id")
+            effect_scope = f"run:{run_id}:{effect_key}"
+        elif not node_run_id or not attempt_id:
+            raise ValueError("node scope requires node_run_id and attempt_id")
         context = InvocationPolicyContext(
             run_id=run_id,
-            node_run_id=node_run_id,
-            attempt_id=attempt_id,
+            node_run_id=node_run_id or "",
+            attempt_id=attempt_id or "",
             effect_key=effect_key,
             effect_scope=effect_scope,
         )
@@ -310,14 +317,24 @@ class GovernedInvocationExecutionService:
         if verdict.decision is Decision.DENY:
             raise InvocationDenied(verdict.reason or "capability invocation denied by policy")
 
-        existing_approval = await self._find_approval(
-            binding=binding,
-            run_id=run_id,
-            node_run_id=node_run_id,
-            effect_key=effect_key,
-            effect_scope=effect_scope,
+        if scope_kind == "run" and verdict.decision is Decision.REQUIRE_APPROVAL:
+            raise InvocationApprovalRequired(
+                f"run-scoped invocation for Binding {binding.binding_id!r} requires approval "
+                f"under policy {verdict.rule!r}: {verdict.reason}"
+            )
+        existing_approval = (
+            await self._find_approval(
+                binding=binding,
+                run_id=run_id,
+                node_run_id=node_run_id or "",
+                effect_key=effect_key,
+                effect_scope=effect_scope,
+            )
+            if scope_kind == "node"
+            else None
         )
         if existing_approval is not None or verdict.decision is Decision.REQUIRE_APPROVAL:
+            assert node_run_id is not None and attempt_id is not None
             policy_event = await self._enforce_approval(
                 binding=binding,
                 run_id=run_id,
@@ -340,6 +357,7 @@ class GovernedInvocationExecutionService:
                 attempt_id=attempt_id,
                 effect_key=effect_key,
                 effect_scope=effect_scope,
+                scope_kind=scope_kind,
                 request=request,
                 resolver=resolver,
                 executor=executor,
@@ -351,8 +369,9 @@ class GovernedInvocationExecutionService:
             await self._append_latest_terminal_event(
                 binding=binding,
                 run_id=run_id,
-                node_run_id=node_run_id,
+                node_run_id=node_run_id or "",
                 effect_key=effect_key,
+                effect_scope=effect_scope,
                 causation_id=policy_event.event_id,
             )
             raise
@@ -360,8 +379,9 @@ class GovernedInvocationExecutionService:
             await self._append_latest_terminal_event(
                 binding=binding,
                 run_id=run_id,
-                node_run_id=node_run_id,
+                node_run_id=node_run_id or "",
                 effect_key=effect_key,
+                effect_scope=effect_scope,
                 causation_id=policy_event.event_id,
             )
             raise
@@ -746,12 +766,14 @@ class GovernedInvocationExecutionService:
         node_run_id: str,
         effect_key: str,
         causation_id: str,
+        effect_scope: str | None = None,
     ) -> None:
         invocation = await self.latest_effect(
             binding=binding,
             run_id=run_id,
             node_run_id=node_run_id,
             effect_key=effect_key,
+            effect_scope=effect_scope,
         )
         if invocation is None or invocation.status not in {
             InvocationStatus.COMPLETED,
@@ -788,8 +810,8 @@ class GovernedInvocationExecutionService:
                 workspace_id=invocation.binding.workspace_id,
                 project_id=invocation.binding.project_id,
                 run_id=invocation.run_id,
-                node_run_id=invocation.node_run_id,
-                attempt_id=invocation.attempt_id,
+                node_run_id=invocation.node_run_id or "",
+                attempt_id=invocation.attempt_id or "",
                 invocation_id=invocation.invocation_id,
                 correlation_id=invocation.run_id,
                 causation_id=causation_id,

@@ -22,3 +22,13 @@ Owner decision needed: should canonical egress grow an explicit out-of-Run
 Invocation shape (an evaluator identity correlated to the scored Run, not a
 node), or should eval_judge remain a named reachable escape until #1036/#62
 settle representation of out-of-Run callers?
+
+## Run-scoped effects under REQUIRE_APPROVAL
+
+Policy runs before provider resolution, as for node-scoped effects. A
+run-scoped effect requiring approval emits the policy decision event naming
+the requested Binding and rule, then raises `InvocationApprovalRequired`.
+It creates neither an Invocation nor a DurableApproval: no provider was
+resolved and no truthful NodeRun requester exists. Whether unattended
+run-scoped evaluators should be approvable, and by whom, is a separate owner
+product decision.

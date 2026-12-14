@@ -921,11 +921,12 @@ class InvocationExecutionService:
         *,
         binding: Binding,
         run_id: str,
-        node_run_id: str,
-        attempt_id: str,
+        node_run_id: str | None,
+        attempt_id: str | None,
         effect_key: str,
         request: Any,
         effect_scope: str | None = None,
+        scope_kind: Literal["node", "run"] = "node",
         resolver: ProviderResolver,
         executor: ProviderExecutor,
         usage_from: UsageExtractor | None = None,
@@ -948,7 +949,16 @@ class InvocationExecutionService:
         """
 
         _require(effect_key, "effect_key")
-        resolved_effect_scope = effect_scope or _logical_effect_scope.get() or node_run_id
+        if scope_kind == "run":
+            if node_run_id is not None or attempt_id is not None:
+                raise ValueError("run scope cannot carry node_run_id or attempt_id")
+            resolved_effect_scope = f"run:{run_id}:{effect_key}"
+            if effect_scope is not None and effect_scope != resolved_effect_scope:
+                raise ValueError("run scope requires its canonical effect_scope")
+        else:
+            if not node_run_id or not attempt_id:
+                raise ValueError("node scope requires node_run_id and attempt_id")
+            resolved_effect_scope = effect_scope or _logical_effect_scope.get() or node_run_id
         async with self._effect_lock:
             history = await self._store.list_effect(
                 run_id=run_id,
@@ -968,6 +978,7 @@ class InvocationExecutionService:
                 attempt_id=attempt_id,
                 workspace_id=binding.workspace_id,
                 project_id=binding.project_id,
+                scope_kind=scope_kind,
                 actor_id=actor_id,
                 binding=resolved,
                 effect_key=effect_key,
