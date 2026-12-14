@@ -185,17 +185,64 @@ async def _write_after(
 
 async def _write_record(factory: Any, values: dict[str, Any]) -> None:
     """Upsert one TaskRecord. Failures are logged and swallowed (ADR-018):
-    persistence is best-effort and must never take task execution down."""
+    persistence is best-effort and must never take task execution down.
+
+    The session unwind is cancellation-atomic (#2876): once the write has
+    unwound -- after a mid-statement cancellation or a failed merge --
+    ``session.close()`` must run to completion even if this coroutine is
+    cancelled again. SQLAlchemy's ``AsyncSession.__aexit__`` shields its close
+    task but does not wait it out across a re-cancel, so a cancellation
+    arriving during the unwind (the persistence drain re-cancelling an
+    unsettled write at shutdown, or a teardown sweep hitting a task that is
+    already unwinding) leaves that close task running unawaited; the sweep
+    then cancels it mid-close and the pooled connection is abandoned. Its
+    eventual garbage-collection termination is exactly what spawns asyncpg's
+    unawaited ``Connection._cancel`` coroutine (#2876). The explicit
+    ``__aenter__``/``__aexit__`` shape here replaces ``async with`` so the
+    close is driven through that re-cancel window in every path.
+    """
     try:
-        async with factory() as session:
+        session_cm = factory()
+        session = await session_cm.__aenter__()
+        try:
             await session.merge(TaskRecord(**values))
             await session.commit()
+        except BaseException:
+            await _close_session_across_recancels(session)
+            raise
+        await _close_session_across_recancels(session)
     except Exception as exc:
         logger.warning(
             "task_record_persist_failed",
             task_id=values.get("id"),
             error=str(exc),
         )
+
+
+async def _close_session_across_recancels(session: Any) -> None:
+    """Close a session so its pooled connection always reaches the pool.
+
+    ``asyncio.shield`` alone is not enough: it protects the close task from
+    the re-cancel, but the awaited shield still raises, and the close task
+    would keep running unawaited for the next teardown sweep to cancel
+    mid-close. This waits out re-cancels until the close itself finishes (or
+    fails), so the connection is checked back in even when this coroutine is
+    cancelled again while the close is in flight.
+    """
+    close_task = asyncio.ensure_future(session.close())
+    try:
+        while True:
+            try:
+                await asyncio.shield(close_task)
+                return
+            except asyncio.CancelledError:
+                if close_task.done():
+                    raise
+                # This coroutine was re-cancelled, not the close; keep waiting
+                # so the connection still reaches the pool.
+    finally:
+        if not close_task.done():
+            close_task.cancel()
 
 
 # Maximum number of tasks stored in memory before pruning terminal tasks

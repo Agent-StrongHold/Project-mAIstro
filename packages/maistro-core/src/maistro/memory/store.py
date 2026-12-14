@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
 from collections.abc import AsyncGenerator
@@ -32,8 +33,8 @@ logger = logging.getLogger(__name__)
 
 
 @functools.lru_cache(maxsize=1)
-def get_engine() -> AsyncEngine | None:
-    """Return an async SQLAlchemy engine, or None if no database is configured.
+def _build_engine() -> AsyncEngine | None:
+    """Build the process-wide async engine, or None if no database is configured.
 
     Routed through `config.database.resolve_database_url` rather than reading
     `DATABASE_URL` directly (#187). This is the server's real startup path --
@@ -60,19 +61,145 @@ def get_engine() -> AsyncEngine | None:
         return None
 
 
-@functools.lru_cache(maxsize=1)
+#: The event loop that last obtained the cached engine. asyncpg connections are
+#: bound to the loop that creates them, so an engine that served one loop must
+#: never hand its pooled connections to another (#2876).
+_engine_loop: asyncio.AbstractEventLoop | None = None
+
+
+def get_engine() -> AsyncEngine | None:
+    """Return an async SQLAlchemy engine for the current event loop, or None.
+
+    The cached engine's pooled connections belong to whichever event loop
+    created them. When a second event loop asks for the engine after the first
+    has closed -- the pytest-per-test-loop shape, and any embedder that tears
+    down and rebuilds its loop -- reusing those pooled connections raises
+    ``RuntimeError: got Future attached to a different loop`` mid-statement,
+    and terminating such a connection is what spawns asyncpg's
+    ``Connection._cancel`` coroutine on the *dead* loop, whose unstarted
+    coroutine the garbage collector then reports (#2876).
+
+    So this getter retires a cached engine whose owning loop has closed: its
+    idle pooled connections are force-terminated synchronously (see
+    :func:`_retire_stale_engine`) and a fresh engine is built for the asking
+    loop. Within a single running loop the cache behaves exactly as before;
+    callers outside any loop see the plain cache. When the cached engine's
+    loop is still open (concurrent live loops), nothing is retired -- this
+    getter changes ownership only across loop *generations*, never mid-flight.
+    """
+    global _engine_loop
+    engine = _build_engine()
+    if engine is None:
+        _engine_loop = None
+        return None
+    loop = _running_loop()
+    if (
+        loop is not None
+        and _engine_loop is not loop
+        and (_engine_loop is None or _engine_loop.is_closed())
+    ):
+        _retire_stale_engine(engine)
+        _build_engine.cache_clear()
+        engine = _build_engine()
+    if loop is not None:
+        _engine_loop = loop
+    return engine
+
+
+def _running_loop() -> asyncio.AbstractEventLoop | None:
+    """The running event loop, or None when called outside one."""
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+
+def _retire_stale_engine(engine: AsyncEngine) -> None:
+    """Force-terminate the idle pooled connections of a closed-loop engine.
+
+    Graceful termination is the hazard this avoids: closing an asyncpg
+    connection that still carries a pending command makes the protocol spawn
+    ``Connection._cancel`` on the connection's *own* loop via
+    ``loop.create_task`` (asyncpg ``connection.py`` `_cancel_current_command`).
+    On a closed loop that task can never be scheduled, the coroutine object is
+    garbage-collected unstarted, and ``RuntimeWarning: coroutine
+    'Connection._cancel' was never awaited`` fires at the next collection.
+
+    asyncpg's ``terminate()`` aborts the transport synchronously without
+    touching protocol waiters, so it cannot spawn that coroutine. Best-effort:
+    a connection that cannot be terminated here falls back to today's
+    garbage-collection path. Connections still checked out on the dead loop
+    are unreachable from the pool and are left to the same path.
+    """
+    pool = engine.sync_engine.pool
+    # AsyncAdaptedQueue lazily creates its asyncio.Queue exactly to avoid
+    # binding it to the wrong loop, so an engine that never served a
+    # connection has no queue yet; only walk records that exist.
+    queue = getattr(getattr(pool, "_pool", None), "__dict__", {}).get("_queue")
+    idle = list(getattr(queue, "_queue", ()) or ())
+    for record in idle:
+        # SQLAlchemy 2.x exposes the raw asyncpg connection as the record's
+        # ``driver_connection``; the ``connection`` attribute is the deprecated
+        # DBAPI-level name and must not be touched here.
+        raw = getattr(record, "driver_connection", None)
+        terminate = getattr(raw, "terminate", None)
+        if not callable(terminate):
+            continue
+        try:
+            terminate()
+        except Exception:
+            logger.debug("stale_pool_connection_terminate_failed", exc_info=True)
+        finally:
+            # A closed loop cannot run the transport's connection-lost callback
+            # (abort schedules it via loop.call_soon), so the descriptor would
+            # otherwise be left to the garbage collector, whose transport
+            # __del__ then warns. Close the socket directly and clear the
+            # transport's reference, mirroring what _call_connection_lost
+            # would have done; the transport object is dead regardless.
+            transport = getattr(raw, "_transport", None)
+            if transport is not None:
+                sock = transport.get_extra_info("socket")
+                if sock is None:
+                    sock = getattr(transport, "_sock", None)
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except Exception:
+                        logger.debug("stale_pool_socket_close_failed", exc_info=True)
+                try:
+                    transport._sock = None
+                except Exception:
+                    logger.debug("stale_pool_transport_clear_failed", exc_info=True)
+
+
+#: The cached session factory, and the engine instance it was built for.
+_session_factory: async_sessionmaker[AsyncSession] | None = None
+_factory_engine: AsyncEngine | None = None
+
+
 def get_async_session_factory() -> async_sessionmaker[AsyncSession] | None:
-    """Return an async session factory, or None if no engine."""
+    """Return an async session factory, or None if no engine.
+
+    Derived from :func:`get_engine` so a retired engine's factory is rebuilt
+    alongside it; within one loop the factory is stable as before.
+    """
+    global _session_factory, _factory_engine
     engine = get_engine()
     if engine is None:
         return None
-    return async_sessionmaker(engine, expire_on_commit=False)
+    if _session_factory is None or _factory_engine is not engine:
+        _session_factory = async_sessionmaker(engine, expire_on_commit=False)
+        _factory_engine = engine
+    return _session_factory
 
 
 def reset_engine_cache() -> None:
     """Clear the engine/factory caches — for test isolation only."""
-    get_engine.cache_clear()
-    get_async_session_factory.cache_clear()
+    global _engine_loop, _session_factory, _factory_engine
+    _build_engine.cache_clear()
+    _engine_loop = None
+    _session_factory = None
+    _factory_engine = None
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:

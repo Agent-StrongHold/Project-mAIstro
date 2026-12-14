@@ -1,0 +1,58 @@
+---
+inventory-delta:
+  packages/maistro-core/tests: +8
+---
+
+# 2876: asyncpg `Connection._cancel` never awaited — loop-aware engine cache
+
+Issue #2876 traced the battery's `RuntimeWarning: coroutine 'Connection._cancel'
+was never awaited` to its allocation and fixed it. These eight maistro-core
+node IDs pin the two mechanisms the fix rests on; none of them encode
+garbage-collection timing or wall-clock bounds.
+
+## What the trace showed
+
+`TaskQueue._persist` writes receipts fire-and-forget through
+`maistro.memory.store.get_async_session_factory` — an `lru_cache(1)` engine
+whose pooled asyncpg connections are bound to the event loop that created
+them. Under per-test event loops (pytest-asyncio) the cached pool hands loop
+A's connections to loop B: the reuse fails mid-statement with
+`RuntimeError: got Future attached to a different loop`, SQLAlchemy
+invalidates the connection, and terminating a connection that still carries a
+pending command makes asyncpg's protocol spawn `Connection._cancel` on the
+connection's *own* loop via `loop.create_task` (asyncpg
+`connection.py:_cancel_current_command`). On a closed loop that task can
+never be scheduled, so the coroutine is garbage-collected unstarted — the
+warning, with every origin ending in SQLAlchemy's
+`_terminate_graceful_close` → asyncpg `close` → `_cancel_current_command`.
+
+## The deltas
+
+`packages/maistro-memory` engine-cache tests add five node IDs
+(`test_engine_loop_retirement.py`): calls within one loop share the engine;
+a closed loop never lends its engine to the next loop; an engine built
+outside any loop is retired for the first loop that asks; the session
+factory is rebuilt with the engine; and (live-PostgreSQL, skipped without
+`MAISTRO_TEST_PG_DSN`) retirement force-terminates the stale engine's idle
+connections deterministically instead of leaving them to the garbage
+collector — asserted via asyncpg's own `is_closed()`, not via warnings.
+
+`packages/maistro-tasks` receipt-write tests add three node IDs
+(`test_receipt_write_unwind.py`), holding `_write_record`'s session unwind to
+its cancellation-atomic contract against a stub session: a write cancelled
+mid-statement and cancelled *again* while its close is in flight still
+checks its connection back in (the re-cancel hole that a teardown sweep or
+`drain_persistence` can open); a failed write closes too; the happy path
+closes exactly once as `async with` did.
+
+## End-to-end evidence
+
+The #41 battery neighborhood (`packages/maistro-core/tests/tasks` + the named
+hive submission file, one pytest process, scratch PostgreSQL configured,
+asyncio debug + coroutine-origin tracking) went from **74 captured
+`Connection._cancel` RuntimeWarnings + 25 non-checked-in-connection
+SAWarnings** before the fix to **zero of each** after, with the same 916
+passing tests (913 pre-existing plus these three unwind tests; the five
+engine-cache tests live outside the battery's collection) and a run time
+drop from ~226s to ~38s because the cross-loop invalidation retries
+are gone.
