@@ -1,24 +1,25 @@
-# ATTEMPT-RETRO — L2863 repair round (CI-repair: maistro_catalog namespace/scope registration)
+# ATTEMPT-RETRO — L2863 CI-repair round (maistro_catalog shipped-surface registration) at 4589612aee
 
 ## What I tried
-- Resolved the expected `ATTEMPT-RETRO.md` re-conflict from merging origin/develop (c8580af36f: #2839 fusion, #2880) into the L2863 branch by keeping this landing lane's retro; develop-side rows remain in origin/develop history (appendix below). No reset/clean/restore.
-- Driver checks at 16d9a0b4c2 all passed (uv sync, ruff check, ruff format, 40 catalog tests, suite inventory). This round targets the hosted-CI registration gaps, not the issue's product code.
-- CI evidence: every failed job except pip-audit funnels to `maistro_catalog` missing from (a) FIRST_PARTY_OWNERS, (b) both namespace policies, (c) radon DEFAULT_SCAN, (d) interrogate floors; convergence-matrix test fails on the same unclassified root. pip-audit is an infra outage ("pip-audit produced no usable report after 3 attempts (last exit ${status}) — registry/network outage; retry the job").
-- Reproduced each failing gate locally with CI argv, fixed the registrations, re-ran to green.
+- Salvaged the mid-merge state inherited from 16d9a0b4c2: resolved the expected `ATTEMPT-RETRO.md` conflict from merging origin/develop c8580af36f by keeping this lane's retro (develop-side rows preserved in origin/develop history) → merge 6279aafc90; `git diff --numstat origin/develop -- quality/` empty (no ledger damage).
+- Reproduced all 8 hosted-CI test failures locally — every one funnels to `maistro_catalog` missing from shipped-surface registrations (FIRST_PARTY_OWNERS, both namespace policies, radon DEFAULT_SCAN, xenon roots, interrogate floors, convergence matrix).
+- Registered the namespace: `scripts/check-dependency-namespaces.py` FIRST_PARTY_OWNERS, `product_private_namespaces` in both `extensions/namespace-policy.json` and `extensions/reference-gallery/namespace-policy.json`, `scripts/check-radon-baseline.py` DEFAULT_SCAN, xenon run line + catalog interrogate floor in `quality.yml`.
+- Refactored `cli.py` `main`'s C(15) if-chain into a dispatch table (docstrings added) so the widened radon scan banks zero new debt — grants read from the merge base, so banking was not an option.
+- Added "Product catalog" ownership+disposition rows to `CONVERGENCE-MATRIX.md` (KEEP, ADR-035/ADR-031, `none` unreachable) with the census marker recomputed (53/75/31).
+- Removed never-imported `maistro-core` + `pydantic-settings` runtime deps from `packages/maistro-catalog/pyproject.toml` (pip_audit_gate direct-dependency usage gate), re-resolved `uv.lock`.
+- Updated `tests/fixtures/ci_quality_obligations.json` step digests for exactly the two deliberately-edited quality.yml steps (interrogate, xenon).
 
 ## What worked
-- Driver's deterministic battery confirms the catalog package itself is sound (40/40 tests, inventory match) — repairs are config-only.
-- All four issue bullets have executable evidence at 587eefba77 (retained from prior round): template variables/validation/wizard/versioning+lineage tests + live CLI render, ProductFormat spec/pricing/active pins, 3 widget manifests via `create_widget_manifests()` (types.py:449) with canonical capability refs (test_cli_widgets_expose_capability_refs), non-book jungle-coloring pattern through the same loader.
+- All gates re-run with CI's argv, exit 0: radon 124=124; vulture 1195=1195; xenon 124 blocks=baseline, 0 module/average (catalog contributes none); dependency-namespaces; extension imports (both policies); convergence matrix "53 subsystems classify all 1631 production modules"; reachability; suite inventory (22 suites, no delta — zero tests added); ratchet provenance; shipped-surface truth `--require-clean`; promotion surface; merge markers; doc links.
+- Full root `tests/` tree: **7237 passed, 142 skipped, 0 failed** (952s); catalog suite 40/40; live CLI `templates/template/formats/format/widgets` all render; mypy catalog clean (5 files); ruff check+format clean (8015 files).
+- Local pip-audit exit 0 ("0 known, all triaged in ALLOWED") + usage gate OK — proves the hosted Supply-chain failure is the logged registry outage, and surfaced the real branch-caused dep-justification failure that the outage had been masking.
 
 ## What didn't
-- `git merge-tree` dry-runs over per-lane scratch files are unreliable (prior rounds' "0 conflict markers" claim was wrong for ATTEMPT-RETRO.md).
-- pip-audit CI failure is environmental (registry outage in the run log) — no code change can fix it; retry required.
-- "Renders in the shell" remains proven at CLI scope only; no hive-conductor code references maistro_catalog (grep clean). UI-scope reading needs #2862's core.shell split — owner call open.
+- My first interrogate floor (-f 74) was wrong twice: the refactor's undocstringed handlers dropped coverage 74.0→69.5%; fixed by adding docstrings (75.6%) and flooring at the measured 75, not by lowering.
+- A first "xenon count 0" was bogus — `uv run xenon` failed to spawn in the locked venv (CI installs it separately) and `grep -c` counted nothing; installed xenon and re-measured to 124.
+- pip_audit_gate's dependency-usage check is invisible in hosted CI logs: the audit step exits first on the registry outage, so the gate step never runs — local audit success is the only way to see it.
 
 ## What might work next
-- Hosted CI re-run on this head; expect only pip-audit to need a re-run.
-- Follow-ups unchanged: SQLModel persistence + maistro-server catalog endpoints; fold "renders in the shell" into #2860's WidgetRegistry/CompositionRuntime (WORKSPACE-CUTOVER-PLAN P0.6); `# noqa: vulture -` rationale migration needs the two-merge grant dance.
-
-## Historical appendices (full text in git history)
-- **Develop-side (L2827 #2839/#2867/#2869 rounds, `fb5ff64db2`/`48254f8d24`)**: fusion graph nodes + M3-E workshop packs landed on origin/develop; their retros are preserved at `c8580af36f`.
-- **L2863 rounds 1–2 (`6a6172400c`/`587eefba77`)**: catalog package implementation, verifier-evidenced round, develop-sync merge; head 16d9a0b4c2.
+- Hosted CI re-run on 4589612aee: only pip-audit should need a re-run (infra outage per its own log message); expect the rest green. docker-build/hive-e2e/wheel-imports remain locally unproven, as in all prior rounds.
+- Follow-ups unchanged: SQLModel persistence + maistro-server catalog endpoints; the "renders in the shell" UI-scope owner decision (#2860/#2862) stays open.
+- When #2866's JSON workspace-pattern importer lands in-tree, the catalog's four patterns may need JSON exports alongside the YAML.
