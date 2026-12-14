@@ -28,8 +28,9 @@ Suite composition (88 collected node IDs):
   refusal of invalid shipping addresses before any provider call.
 - `test_services.py` — CommerceServiceImpl order lifecycle (create/confirm/
   preflight/submit/cancel), preflight service refusal, provider registry.
-- `test_widgets.py` — order table and fulfillment status widgets, governed
-  action authorization, widget registry.
+- `test_widgets.py` — order table and fulfillment status presentation,
+  status-dependent action metadata, widget registry. These tests do not execute
+  actions through a server-side authorization boundary.
 
 Delta history within this branch: the implementation commit recorded 89
 tests; this round removed `TestValidateOrderStatusTransition` (−3) because
