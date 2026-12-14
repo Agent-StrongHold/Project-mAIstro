@@ -538,3 +538,91 @@ test("mute stops the outgoing audio, and rapid double clicks never orphan the mi
   expect(eventOf("ended")).toBeTruthy();
   await expect(page.getByTestId("voice-live-toggle")).toHaveText(/Live/);
 });
+
+test("a microphone lost on its own (headset removal) is a default stop that says so; restart is deliberate", async () => {
+  await openChat();
+  // Swap the silent fake device for a plain fake stream whose track can be
+  // ended externally — the one thing a real MediaStream will not do on cue.
+  // A browser never fires `ended` for stop(), so neither does the fake: only
+  // the test fires it, standing in for the device disappearing. On this
+  // secure origin the beforeAll keeps the real AudioContext (see above),
+  // which rejects a non-MediaStream, so the audio layer is stubbed here at
+  // the same boundary the insecure-origin path already stubs it; only audio
+  // I/O is shimmed, the transport and plate are the product code.
+  await page.evaluate(() => {
+    const track = {
+      enabled: true,
+      stopped: false,
+      onended: null as (() => void) | null,
+      stop() {
+        this.stopped = true;
+      },
+    };
+    class FakeNode {
+      port = { onmessage: null as ((evt: unknown) => void) | null };
+      connect(): FakeNode {
+        return this;
+      }
+      disconnect(): void {}
+    }
+    class FakeCtx {
+      sampleRate = 24000;
+      currentTime = 0;
+      destination = new FakeNode();
+      get audioWorklet() {
+        return { addModule: async () => undefined };
+      }
+      createMediaStreamSource() {
+        return new FakeNode();
+      }
+      createBuffer() {
+        return {};
+      }
+      createBufferSource() {
+        return new FakeNode();
+      }
+      close(): void {}
+    }
+    (window as unknown as { __liveTrack: typeof track }).__liveTrack = track;
+    Object.defineProperty(window, "AudioContext", { value: FakeCtx, configurable: true });
+    Object.defineProperty(window, "AudioWorkletNode", { value: FakeNode, configurable: true });
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: { getUserMedia: async () => ({ getAudioTracks: () => [track] }) },
+      configurable: true,
+    });
+  });
+  await startLive();
+  const toggle = page.getByTestId("voice-live-toggle");
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+
+  // The device disappears (headset unplugged, the OS or another app took it).
+  await page.evaluate(() => {
+    const track = (window as unknown as { __liveTrack: { onended: (() => void) | null } }).__liveTrack;
+    track.onended?.();
+  });
+  // Default stop (#2810): the plate is Off, says why, and nothing is latched
+  // over a dead microphone. Telemetry is the terminal `disconnected` kind —
+  // not `ended`, so no DELETE — and the provider transport is released.
+  await expect(toggle).toHaveText("Live");
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByTestId("voice-live-mute")).toHaveCount(0);
+  await expect(page.getByTestId("voice-live-alert")).toContainText("microphone was lost");
+  await expect.poll(() => eventOf("disconnected"), { timeout: 5000 }).toBeTruthy();
+  expect(eventOf("ended")).toBeFalsy();
+  expect(deleteCalls).toHaveLength(0);
+  await expect.poll(() => providerSocket === null, { timeout: 5000 }).toBe(true);
+  expect(
+    await page.evaluate(
+      () => (window as unknown as { __liveTrack: { stopped: boolean } }).__liveTrack.stopped,
+    ),
+  ).toBe(true);
+
+  // Deliberate restart only: the next press re-asks for consent; it never
+  // re-captures unasked (which could grab a different device).
+  await toggle.click();
+  const dialog = page.getByRole("dialog", { name: "Hands-free live voice" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(startBodies).toHaveLength(1);
+  await expect(page.getByTestId("voice-live-toggle")).toHaveText("Live");
+});

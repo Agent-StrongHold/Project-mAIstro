@@ -34,7 +34,17 @@ Tests (both run the shipped transport via the vm harness):
 - "ending a session never reports a microphone loss when the track had been
   healthy": the degenerate-path control; passes before and after.
 
-Verified 2026-12-14 at the develop-synced head: `node --test` 5/5, `npm run
+The Playwright plate suite (`tests/e2e/voice-live-control.spec.ts`, run with
+`--config voice-live.config.ts`, also outside the pytest inventory) adds one
+browser scenario: a controllable fake track is ended externally mid-session;
+the plate must go Off with the "microphone was lost" alert, post the terminal
+`disconnected` kind (not `ended`, no DELETE), release the provider socket and
+the track, and the next press must re-ask for consent. Against the pre-fix
+transport and component the scenario fails with the plate still reading
+"Listening · Live ON" after the loss — the orphaned-mic state itself.
+
+Verified 2026-12-14 at the develop-synced head: `node --test` 5/5, Playwright
+6/6 (Chromium), `npm run
 lint`, `tsc --noEmit` (both configs), `npm run build`, accessibility floors,
 API-route resolution and the keyboard-controls check all pass. The real-browser
 half of this scenario (physical headset removal against a registered provider)
