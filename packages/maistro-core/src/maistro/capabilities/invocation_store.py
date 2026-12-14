@@ -22,8 +22,9 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from collections.abc import Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from maistro.capabilities.invocation import (
     Invocation,
@@ -353,9 +354,9 @@ class SqliteInvocationStore:
 
     @staticmethod
     def _row_values(invocation: Invocation) -> tuple[object, ...]:
-        # The scope column carries the logical effect identity: an empty
-        # ``effect_scope`` means the identity is the physical node_run_id, and
-        # the claim index keys the normalized value, never ``''``.
+        # Node effects fall back to their physical node_run_id. Run effects
+        # carry their mandatory run:<run_id>:<effect_key> scope. The claim
+        # index keys this logical identity, never an empty scope.
         return (
             invocation.invocation_id,
             invocation.run_id,
@@ -372,8 +373,8 @@ class SqliteInvocationStore:
         )
 
 
-def _row_to_invocation(row: object) -> Invocation:
-    payload, scope_kind = row  # type: ignore[misc]
+def _row_to_invocation(row: Sequence[Any]) -> Invocation:
+    payload, scope_kind = row
     invocation = Invocation.model_validate_json(str(payload))
     if invocation.scope_kind != scope_kind:
         raise ValueError("Invocation payload scope disagrees with persisted scope_kind")
