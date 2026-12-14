@@ -182,3 +182,91 @@ re-run: 21/21 suites match, 41530 identities, 0 duplicates).
   acceptance. Repair direction (per decision 7): migrate each subsystem
   surface to a contextual Project host and prove the replacement BEFORE
   removing its route/nav row — not a route purge.
+
+## Repair round 4 (2026-12-14, this branch) — contextual Project composition + Project-first nav
+
+Implementation round for the AC1 gap every prior verification recorded. Two
+lands, ordered per ADR-120326-b51e decision 7 (inventory-first, deletion-last;
+never a route purge):
+
+1. **Contextual Project hosts landed** (the replacement behavior decision 1
+   requires): `frontend/src/components/ProjectComposition.tsx` renders the ONE
+   shared composition runtime at Project scope inside the canonical Project
+   host (`pages/ProjectHost.tsx`), keyed to the resolved (workspace, project,
+   epoch). It speaks the existing backend authority — `routes/project_widgets.py`
+   GET/full-save/pin/adaptive and `routes/composition.py`'s Project granular
+   controls (add/configure/move/resize/remove/widget-data) — no new store, no
+   second authority. Subsystem capabilities (goals, runs, backlog, attention,
+   chat sessions, design, notes) are now reachable as composition widgets
+   inside any Project.
+2. **Project-first navigation (decision 1 compliance):** AppShell `fullNav`
+   shrinks to Home + Credentials + Settings (the "nearly every user needs
+   this" set plus the account utilities the migration inventory explicitly
+   carves out). All subsystem destinations (Chat, Goals, Attention, Approvals,
+   Design Studio, DAG Builder/Runs, Schedules, Missions, Backlog, Capabilities,
+   Quotas, Inner Temple, RSI, Containers, CLI, Audit) hold NO permanent nav
+   row; their deep-link routes stay registered (no route purge — #2274 owns
+   the burn) and the canvas manifest contributes no nav entry. The
+   capabilities-driven nav filter is gone — no permanent row carries a gate;
+   #373's contract lives at PermissionBoundary + the API. The machine-checked
+   inventory pair is reworked in step: `tests/e2e/navigation-coverage.spec.ts`
+   (permanent rows: Home/Credentials/Settings; URL-only walks for every
+   retired row, scoped ones under admin; "no rail entry claims a URL-only
+   destination" is now asserted) and `packages/hive-conductor/docs/route-inventory.md`.
+
+Spec updates (rail-transport → deep-link/same-document navigation, semantics
+preserved): `authorization.spec.ts` (RSI grant state now read at the
+PermissionBoundary, not the rail), `design-studio-truthfulness.spec.ts`,
+`goal-run-roundtrip.spec.ts`, `workspace-approvals-shell.spec.ts`,
+`workspace-attention-shell.spec.ts`, `workspace-capabilities-shell.spec.ts`,
+`app-shell-loading.spec.ts` (rail signal → Settings), `rsi-polling-resilience.spec.ts`
+and `dag-builder-unmount-cleanup.spec.ts`/`dag-builder-keyboard-save-race.spec.ts`
+(unmount-under-test steps stay SPA via same-document pushState+popstate;
+arrivals are fresh loads — the first post-login popstate arrival raced the
+login flow twice and was replaced with `goto`).
+
+New tests: `tests/e2e/project-composition.spec.ts` (3 intercepted Playwright
+cases: shared renderer at Project scope with honest ok/denied/unknown-module
+states and Project-scope widget-data reads; the durable controls hit the
+PROJECT composition endpoints revision-checked, never Home's; a refused write
+names the conflict and re-syncs). Executed against the CI-exact docker
+harness: **269 passed, 0 failed, 0 flaky** (includes every touched spec).
+
+inventory-delta: unchanged at backend +5 — the new tests live in the Playwright
+UI suite (`packages/hive-conductor/tests/e2e`), which the suite inventory does
+not count as a pytest suite (`scripts/check-suite-inventory.py` re-run:
+21/21 suites match, 41530 identities, 0 duplicates — identical to round 3).
+
+## Executed evidence (this round)
+
+- `npm run build` (frontend): boundary gate + tsc ×2 + vite — green; package
+  chunks unchanged (DesignStudio 78.69 kB, DeckBuilder 31.48 kB); ProjectHost
+  chunk grows to 11.62 kB with the composition host.
+- `npm run lint` + `check:keyboard`: green (93 baseline warning groups unchanged).
+- `node --test tests/ci/shell-boundary.test.cjs`: 5/5 (boundary decision
+  procedure unchanged; no shell file imports package UI).
+- Docker UI harness (CI-exact: `docker compose -f docker-compose.test.yml -f
+  docker-compose.e2e-port.yml --profile test up --build --abort-on-container-exit
+  --exit-code-from e2e-tests e2e-tests`): **269 passed, 0 failed, exit 0** —
+  navigation-coverage, authorization, project-composition, composition-runtime,
+  and every touched spec included.
+- Backend: `pytest test_shell_package_contract.py test_degraded_mode_surface.py
+  test_project_composition_routes.py test_project_composition.py
+  test_composition_runtime.py -q` — 104 passed.
+- Gates: ruff check/format clean; `check-frontend-typed-client.py` (13 raw fetch
+  / 46 hand-typed tolerated, none new); `check-frontend-no-bee-theme.py`,
+  `check-workspace-retirement.py` (89 entries unchanged), `check-frontend-accessibility.py`,
+  `check-design-model-egress.py`, `check-secret-field-labels.py`,
+  `check-merge-markers.py`, `check-doc-links.py` (0 broken), `check-suite-inventory.py`
+  (21/21) — all green.
+
+## Remaining AC1 gap (honest disposition)
+
+The deep-link routes still compile to lazy chunks (Goals 10.38 kB, Backlog
+22.75 kB, ...), so the "no page compiled in that fails the test" end-state is
+not yet reached — decision 7 forbids deleting those routes before their #2274
+retirement rows burn (replacement behavior landed this round; browser evidence
+included). Route/row retirement is #2274's authority and outside this lane's
+ledger permissions. AC1 is PARTIAL→substantially advanced: nav is Project-first
+(machine-checked), contextual Project composition is live and proven; the
+remaining step is the #2274 burn per migration-inventory rule 2.

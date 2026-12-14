@@ -12,13 +12,7 @@
       "label": "Canvas & Design Studio",
       "description": "Creative production: Design Studio, Deck Builder, fixed-page editing.",
       "requires_routers": ["routes.design", "routes.canvas"],
-      "nav": [
-        {
-          "to": "/design-studio",
-          "icon": "palette",
-          "label": "Design Studio"
-        }
-      ],
+      "nav": [],
       "routes": [
         {
           "path": "design-studio",

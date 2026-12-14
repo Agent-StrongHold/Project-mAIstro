@@ -96,7 +96,7 @@ test("the shell chrome appears before the auth chain finishes for a signed-in us
   // route further down must hold the navigation's whoami, not a login-page
   // leftover. The shell being usable is the fact that proves the calls are
   // done: the redirect they gate is what renders it.
-  await expect(page.getByRole("link", { name: "Chat", exact: true })).toBeVisible({
+  await expect(page.getByRole("link", { name: "Settings", exact: true })).toBeVisible({
     timeout: 15000,
   });
 
@@ -164,7 +164,7 @@ test("the shell chrome appears before the auth chain finishes for a signed-in us
   // account may hold no workspace, so the tab bar is not guaranteed, and the
   // hamburger only shows at narrow widths. The persistent nav rail is
   // neither.
-  await expect(page.getByRole("link", { name: "Chat", exact: true })).toBeVisible({
+  await expect(page.getByRole("link", { name: "Settings", exact: true })).toBeVisible({
     timeout: 15000,
   });
   await page.unroute("**/v1/auth/whoami");

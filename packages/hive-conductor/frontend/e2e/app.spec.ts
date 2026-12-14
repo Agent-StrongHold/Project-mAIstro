@@ -7,11 +7,20 @@ test.describe("App Shell", () => {
     await expect(sidebar).toBeVisible({ timeout: 10000 });
   });
 
-  test("sidebar navigation links work", async ({ page }) => {
+  test("sidebar navigation is the Project-first permanent set (#2862)", async ({ page }) => {
     await page.goto("/chat");
     const navLinks = page.locator("a.nav-icon");
-    const count = await navLinks.count();
-    expect(count).toBeGreaterThanOrEqual(8);
+    // ADR-120326-b51e decision 1: the permanent rail carries Home and the
+    // account utilities only — nearly every user needs these; subsystem
+    // destinations hold no permanent row (their contextual entry is the
+    // composition widget inside a Project, and their deep links stay
+    // registered until #2274 burns their rows).
+    for (const label of ["Home", "Credentials", "Settings"]) {
+      await expect(navLinks.filter({ hasText: label }).first()).toBeVisible({ timeout: 10000 });
+    }
+    for (const label of ["Goals", "Approvals", "Attention", "Backlog", "Capabilities", "DAG Builder", "DAG Runs", "Schedules", "Missions", "Quotas", "Inner Temple", "RSI", "Containers", "CLI", "Audit", "Chat", "Design Studio"]) {
+      await expect(navLinks.filter({ hasText: label })).toHaveCount(0);
+    }
   });
 });
 

@@ -36,3 +36,68 @@ DoD build-error mechanism is proven; all-criteria completion is not. Verdict: NE
 
 ## Checkpoint and residual risks
 Only #2862 was processed (checked 1, partial 1, completed 0, skipped 0). Resolve remaining shell scope using canonical Project/module composition, then run integrated acceptance. Incoming develop fusion changes were preserved unchanged, including its existing vulture row removal; this lane neither authored nor amended that ledger change. Broad fusion/runtime suites and hosted CI were not re-run. No GitHub mutations or destructive git operations used.
+
+---
+
+# Repair round 4 (2026-12-14) — contextual Project composition + Project-first nav (AC1 repair)
+
+Head: this branch (7c722d8a1f + this round's commit). No check-*.log files were
+supplied in this round's job directory either; all evidence below is executed
+locally at the final head.
+
+## What landed (decision-7 order: replacement first, no route purge)
+
+- `frontend/src/components/ProjectComposition.tsx` (new): the shared
+  composition runtime at Project scope inside `pages/ProjectHost.tsx`, wired to
+  the existing backend authority (`routes/project_widgets.py` GET/pin/adaptive;
+  `routes/composition.py` Project add/configure/move/resize/remove/widget-data).
+  No new store; the same `services.home_layouts` authority Home uses, one
+  revision contract, same shared renderer.
+- `frontend/src/components/AppShell.tsx`: permanent nav shrunk to Home +
+  Credentials + Settings (ADR-120326-b51e decision 1). All subsystem
+  destinations keep their deep-link routes but hold no permanent nav row;
+  capabilities-driven nav filter removed (no gated permanent rows remain).
+- `frontend/src/packages/manifest.json`: canvas package contributes no nav
+  entry (decision 1 names Design Studio); routes unchanged.
+- Machine-checked inventory reworked in step: `tests/e2e/navigation-coverage.spec.ts`
+  + `packages/hive-conductor/docs/route-inventory.md` (URL-only rows assert
+  render + rail absence + no active rail entry).
+- Spec transport updates (7 specs) preserving semantics: rail clicks → deep
+  links; SPA-under-test steps → same-document pushState+popstate (the first
+  post-login popstate arrival raced the login flow in two consecutive harness
+  runs, so test arrivals are fresh loads — documented in-file).
+- New: `tests/e2e/project-composition.spec.ts` (3 cases). Frontend e2e
+  `app.spec.ts` nav assertion now pins the Project-first rail.
+
+## Acceptance disposition after this round
+
+1. **AC1 — PARTIAL, substantially advanced.** core.shell's permanent chrome is
+   now the Project-first set (machine-checked); contextual Project hosts are
+   live and proven; no route/store/authorization authority duplicated (the
+   composition reuses `services.home_layouts` + the project authorization).
+   Remaining: deep-link routes still compile to lazy chunks; their deletion
+   waits on the #2274 burn (migration-inventory rule 2 — deletion-last, browser
+   evidence now exists). Pattern picker/import/export stay with #2861/#2863/#2864.
+2. **AC2 — PROVEN** (unchanged): boundary build error re-verified (5/5 node
+   tests + npm build/lint gates), package chunks unchanged.
+3. **AC3 — PROVEN** (unchanged) + strengthened: project composition exercises
+   the same package-mount honesty surface; 104 backend composition/contract
+   tests pass.
+4. **AC4 — PROVEN** for shipped copy: no-bee-theme gate green; new UI copy
+   avoids retired words.
+5. **AC5 — PROVEN**: retirement ledger untouched and matching (89 entries);
+   no duplicated authority introduced.
+
+## Executed evidence
+
+- `npm run build` / `npm run lint` / `check:keyboard` (frontend): green.
+- `node --test tests/ci/shell-boundary.test.cjs`: 5 passed.
+- Docker UI harness, CI-exact invocation (+ documented e2e-port override for
+  this machine's bound 8101): **269 passed, 0 failed, 0 flaky, exit 0** at the
+  final head (5.7m). Includes navigation-coverage, authorization,
+  project-composition (new), composition-runtime, and every touched spec.
+- `uv run pytest packages/hive-conductor/backend/tests/{test_shell_package_contract,test_degraded_mode_surface,test_project_composition_routes,test_project_composition,test_composition_runtime}.py -q`: 104 passed.
+- `uv run ruff check .` / `ruff format --check .`: clean (8013 files).
+- Gates: typed-client (none new), bee-theme, workspace-retirement (89 match),
+  a11y, design-model-egress (38 modules/4 pages), secret-field-labels,
+  merge-markers, doc-links (0 broken), suite-inventory (21/21, 41530 identities).

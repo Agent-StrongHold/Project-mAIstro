@@ -1,9 +1,20 @@
-# Route / entry-point inventory (#1417)
+# Route / entry-point inventory (#1417, Project-first rework by #2862)
 
 Reconciles the registered SPA route table with the entry points that reach
 each destination, per the clarified scope of
 [#1417](https://github.com/Agent-StrongHold/Project-mAIstro/issues/1417).
 Recorded at implementation commit `auto-1417` (base `b0912ce590d51bcfe4944da57770575e50ae2e8a`).
+
+**#2862 rework (ADR-120326-b51e):** primary navigation is Project-first.
+The permanent rail carries only what passes the issue's "nearly every user
+needs this" test — Workspace Home and the account utilities — plus whatever
+a package manifest contributes. Every subsystem destination lost its
+permanent nav row; its deep-link route stays registered (decision 7:
+migration is inventory-first, deletion-last — no route purge) until its
+#2274 retirement row burns, and its contextual entry is the module's
+composition widget inside a Project (`frontend/src/components/
+ProjectComposition.tsx`) or on Home. `tests/e2e/navigation-coverage.spec.ts`
+enforces both halves.
 
 Sources of truth:
 
@@ -12,7 +23,8 @@ Sources of truth:
   both the desktop icon rail and the narrow-screen drawer), the drawer user
   chip, and contextual links inside pages.
 - Dispositions: [WORKSPACE-CUTOVER-PLAN.md](../../../docs/architecture/WORKSPACE-CUTOVER-PLAN.md)
-  §5 retirement ledger and §9 v1.0 stakeholder amendments; [ROADMAP.md](../../../ROADMAP.md).
+  §5 retirement ledger and §9 v1.0 stakeholder amendments; [ROADMAP.md](../../../ROADMAP.md);
+  page-shape authority deferred to [ADR-120326-b51e](../../../docs/adr/ADR-120326-b51e-project-first-workspace-composition.md).
 
 ## Change made by #1417
 
@@ -25,42 +37,49 @@ MessageBoard / OptimizationInbox modules. The remaining legacy pages scheduled
 for replacement by Workspace projections stay URL-only with their owning
 issues.
 
-## Canonical surfaces (primary/grouped navigation entry)
+## Permanent primary navigation (Project-first, #2862)
 
-21 destinations, each reachable from both the desktop icon rail and the
-narrow-screen drawer (asserted by
-`tests/e2e/navigation-coverage.spec.ts`):
+3 destinations, each reachable from both the desktop icon rail and the
+narrow-screen drawer, asserted by `tests/e2e/navigation-coverage.spec.ts`:
 
-| Route | Surface | Nav label | Disposition (cutover plan §5/§9) | Replacement owner |
+| Route | Surface | Nav label | Disposition | Owner |
 |---|---|---|---|---|
-| `/home` | Home | Home | KEEP / default landing (Workspace Mission Control) | #1048 |
-| `/chat` | Chat | Chat | PROJECT → Workspace Agent chat | #1822 (M3-D; foundation #1037 closed) |
-| `/dashboard` | Dashboard | **DELETE** — page module removed; `Navigate` to `/home` (replace); must not revive `Dashboard.tsx` | #2274 |
-| `/goals` | Goals | Goals | PROJECT → Goal/Run inspection | #65/#1036 |
-| `/attention` | Attention | Attention | KEEP — Workspace orchestration projection (#1049; MERGE MessageBoard + OptimizationInbox; API requires `dags.write`) | #1049 |
-| `/approvals` | Approvals | Approvals | KEEP — Parity P-1 projection over capability + HITL APIs | #2278 |
-| `/design-studio` | Design Studio | Design Studio | KEEP / PROJECT v1.0 (blocker) | #95, #286, #773 |
-| `/dags` | DAG Builder | DAG Builder | PROJECT → Graph editing over canonical Graph | #65/#1036 |
-| `/dag-runs` | DAG Runs | DAG Runs | PROJECT → Goal/Run inspection | #65/#1036, #251 |
-| `/schedules` | Schedules | Schedules (shown only with `schedules.write`, below) | PROJECT → canonical `ScheduleStore` | #92 (M3-B) |
-| `/missions` | Missions | Missions | MERGE → Workspace backlog (DELETE v1.0) | #82 (M3-C) |
-| `/backlog` | Backlog | Backlog | Workspace backlog (canonical) | #82 |
-| `/capabilities` | Capabilities | Capabilities | KEEP — unified surface (#2273 / `conductor-407`) | #2273 |
-| `/quotas` | Quotas & Stats | Quotas | PROJECT → Invocation usage | #718 (M3) |
-| `/knowledge` | KnowledgeBase | Inner Temple | DELETE v1.0 → Workspace/user memory | #776, #1047 (M3-E) |
-| `/rsi` | RSI | RSI | PROJECT → Evolve/RSI Run inspection | #51/#50 (M4/M5) |
-| `/containers` | Containers | Containers (shown only with `containers.control`, below) | PROJECT v1.0 (retained contract) | #382 |
-| `/cli` | CLI | CLI | PROJECT v1.0 (retained contract) | #292 |
-| `/credentials` | Credentials | Credentials | PROJECT → credential router consumers | #58 |
-| `/audit` | Audit Log | Audit | PROJECT → core audit store | P0.4 (§5) |
-| `/settings` | Settings | Settings | PROJECT → settings service | #1050 (M3-E) |
+| `/home` | Home | Home | KEEP — default landing; the Workspace-wide composition projection surface | #1048 |
+| `/credentials` | Credentials | Credentials | KEEP — account utility; scope-correct surface sits outside any one Project | #58 |
+| `/settings` | Settings | Settings | KEEP — account utility | #1050 (M3-E) |
 
-`/schedules`, `/quotas`, `/containers`, `/cli` and `/audit` remain the #1417
-additions still on primary nav. `/messages` and `/optimizer` MERGEd into
-Attention (#1049); their page modules are deleted and old URLs redirect to
-`/attention`. Agents / Topology / Integrations / Skills left primary nav for
-Capabilities (#2273) and their page modules are deleted; old URLs redirect
-to `/capabilities`.
+## Subsystem surfaces: deep-link routes, no permanent nav row (#2862)
+
+These keep their registered route (decision 7: no route purge) but hold no
+permanent navigation entry: their contextual entry is the module's
+composition widget inside a Project or on Home, and their #2274 row burns
+after the replacement proof lands. Each must still render at its URL and
+never appear in the rail (asserted by `navigation-coverage.spec.ts`):
+
+| Route | Surface | Contextual entry (Project-first) | Replacement owner |
+|---|---|---|---|
+| `/chat` | Chat (standalone page) | Conversation dock (persistent, shell-level) + chat-sessions widget | #1822/#2556 |
+| `/goals` | Goals | goal-list / goal-card widgets + inspection hosts | #2553/#2554 (#65) |
+| `/attention` | Attention | attention-inbox widget | #2554 (#1049) |
+| `/approvals` | Approvals | Needs-you/approvals widget; action resolves the canonical governed action | #2553 (#2278) |
+| `/design-studio` | Design Studio | design-surface widget; editor host invocation | #95, #286, #773 |
+| `/dags` | DAG Builder | Graph editor as contextual editor host | #2554 (#65/#1036) |
+| `/dag-runs` | DAG Runs | run-list / run-card widgets + run inspector | #2554 (#65/#1036) |
+| `/schedules` | Schedules (scoped `schedules.write`) | Schedule widget + editor host | #2555 (#92) |
+| `/missions` | Missions | Backlog widget family (MERGE row) | #82 (M3-C) |
+| `/backlog` | Backlog | backlog-list / backlog-card widgets | #2555 (#82) |
+| `/capabilities` | Capabilities | Capability inspector/dialog from a Project | #2555 (#2273) |
+| `/quotas` | Quotas & Stats | Usage read-only widget where authorized | #718 (M3) |
+| `/knowledge` | KnowledgeBase | Memory widgets + inspector entries | #776, #1047 (M3-E) |
+| `/rsi` | RSI (scoped `rsi.execute`) | Run-inspection widgets over canonical RSI Runs | #51/#50 (M4/M5) |
+| `/containers` | Containers (scoped `containers.control`) | Operator utility widgets/inspector where scope allows | #382 |
+| `/cli` | CLI | Operator utility widgets/inspector where scope allows | #292 |
+| `/audit` | Audit Log | Audit utility entry from the Workspace surface | P0.4 (§5) |
+
+The scoped rows (`/schedules`, `/containers`, `/rsi`) render their page only
+for a principal the authorization policy lets act on the surface; the
+navigation-coverage walk covers them under the admin account and asserts
+their absence from both chrome modes for the daily user.
 
 ## Canonical surfaces with a contextual or parent entry (no primary nav row)
 
@@ -96,8 +115,9 @@ link for them.
 | `/topology` | Topology | **DELETE** — same; must not revive `Topology.tsx` |
 
 `navigation-coverage.spec.ts` and `workspace-capabilities-shell.spec.ts` assert
-these URLs land on Capabilities with the Capabilities heading active, and that
-legacy nav labels stay absent.
+these URLs land on Capabilities with the Capabilities heading rendered, and
+that legacy nav labels stay absent. #2862: Capabilities itself is URL-only,
+so no rail entry claims the destination either.
 
 ## Hidden for v1.0 (no shipped route; restore later)
 

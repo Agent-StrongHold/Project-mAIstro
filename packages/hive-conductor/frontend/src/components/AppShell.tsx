@@ -6,7 +6,6 @@ import { LandingSuggestionBanner } from "./LandingSuggestionBanner";
 import { LastSurfaceTracker } from "./LastSurfaceTracker";
 import { NavLink, Outlet } from "react-router-dom";
 import { useUser } from "../App";
-import { useAuthorization } from "../context/AuthorizationContext";
 import { AppearanceToggle } from "./AppearanceToggle";
 import { DegradedBanner } from "./DegradedBanner";
 import { WorkspaceTabs } from "./WorkspaceTabs";
@@ -17,87 +16,34 @@ import { WorkspaceToolBindings } from "./WorkspaceToolBindings";
 import { PersonaWizard } from "./PersonaWizard";
 import { WorkspaceAgentDock } from "./WorkspaceAgentDock";
 import {
-  MessageCircle,
   Home,
-  Target,
-  Flag,
-  Brain,
   KeyRound,
   Palette,
   Settings,
-  Workflow,
-  PlayCircle,
-  Boxes,
-  Repeat,
-  ListTodo,
-  CalendarClock,
-  Bell,
-  Gauge,
-  ScrollText,
-  Terminal,
-  Container,
-  ClipboardCheck,
 } from "lucide-react";
 
+// #2862 / ADR-120326-b51e decision 1: primary navigation is Project-first.
+// The permanent rail carries only what nearly every user needs: the
+// Workspace Home (the Workspace-wide composition projection surface) and
+// the account utilities whose scope-correct surface sits outside a Project
+// (the module migration inventory's utility carve-out). Every subsystem
+// destination (Chat, Goals, Attention, Approvals, DAG Builder, DAG Runs,
+// Schedules, Missions, Backlog, Capabilities, Quotas, Inner Temple, RSI,
+// Containers, CLI, Audit, Design Studio) keeps its deep-link route until
+// its #2274 retirement row burns (decision 7: deletion-last, never a route
+// purge), but holds no permanent nav row: its contextual entry is the
+// module's widget inside a Project composition (components/
+// ProjectComposition.tsx) or on Home, per
+// docs/architecture/PROJECT-FIRST-MODULE-MIGRATION-INVENTORY.md and
+// packages/hive-conductor/docs/route-inventory.md.
 const fullNav = [
-
   // #1048 / #2274: Home is the default Workspace landing; legacy Dashboard
   // page deleted (old /dashboard URL redirects to /home).
   { to: "/home", icon: Home, label: "Home" },
-  { to: "/chat", icon: MessageCircle, label: "Chat" },
-  { to: "/goals", icon: Flag, label: "Goals" },
-  // #1049: Attention projection. The API requires dags.write (HITL sensitivity);
-  // the setup daily user holds that grant, so the entry is not scope-gated in
-  // the shell the way Schedules/Containers are.
-  { to: "/attention", icon: Bell, label: "Attention" },
-  // #2278: minimal approvals projection (capability inbox + HITL) — same
-  // authority as API/CLI; not a parallel store.
-  { to: "/approvals", icon: ClipboardCheck, label: "Approvals" },
-  // #95/#2862: Design Studio is the parent creative-production surface, so
-  // it is a first-class nav destination at its canonical route — but it is
-  // package-contributed UI now, so its entry comes from the canvas package
-  // manifest (packageNav below), not this shell-owned list. Canvas is a tool
-  // it consumes, not a sibling studio; the implementation-era /cli/canvas
-  // path is only a compatibility redirect (App.tsx).
-  { to: "/dags", icon: Workflow, label: "DAG Builder" },
-  { to: "/dag-runs", icon: PlayCircle, label: "DAG Runs" },
-  // #1417: Schedules is a retained shipped surface (retirement ledger:
-  // PROJECT onto the canonical ScheduleStore, #92) that no link anywhere
-  // reached; it is entry-point discoverability, not a promotion decision —
-  // its replacement still owns the cutover, see docs/route-inventory.md.
-  // `scope` mirrors AuthMiddleware's mutation gate so the entry only shows
-  // for sessions that can actually act on the page (#1417 review).
-  { to: "/schedules", icon: CalendarClock, label: "Schedules", scope: "schedules.write" },
-  // Missions was reachable only from `pocNav`, so retiring POC mode left a
-  // live route with no entry point anywhere in the app — the page still
-  // renders, `App.tsx` still registers it, and a repo-wide search finds no
-  // other Link or NavLink to it (#129).
-  { to: "/missions", icon: Target, label: "Missions" },
-  // #99: editable backlog (board/list/detail) over the canonical service.
-  { to: "/backlog", icon: ListTodo, label: "Backlog" },
-  // #2273: one Capabilities surface; Agents / MCP / Skills / Topology pages
-  // are deleted (old URLs redirect to /capabilities — not revived).
-  { to: "/capabilities", icon: Boxes, label: "Capabilities" },
-  // #1049 MERGE: Optimizer + Messages nav entries removed — both surfaces
-  // project into Attention. Old /optimizer and /messages URLs redirect there.
-  // #1417: Quotas, Containers, CLI and Audit were registered routes with no
-  // navigation entry (audit GLO-01). Each is a retained surface per the
-  // cutover plan (PROJECT rows, and CLI/Containers under contracts #292/#382),
-  // so they stay discoverable; legacy pages scheduled for replacement
-  // (Agents, Topology, Integrations, Skills, Work Items, Memory) stay off
-  // this list — docs/route-inventory.md. Evolution: #2275 hid the route for
-  // v1.0 (restore v1.2 / #51).
-  { to: "/quotas", icon: Gauge, label: "Quotas" },
-  { to: "/knowledge", icon: Brain, label: "Inner Temple" },
-  { to: "/rsi", icon: Repeat, label: "RSI", surface: "rsi" },
-  // #1417: CLI and Containers keep their v1.0 contract lanes (#292, #382),
-  // so they stay shipped and must stay reachable while those run.
-  // `scope` as above: every Containers mutation requires containers.control
-  // (backend/middleware/auth.py), so hide the entry without it.
-  { to: "/containers", icon: Container, label: "Containers", scope: "containers.control" },
-  { to: "/cli", icon: Terminal, label: "CLI" },
+  // Account utilities (#58): credential router scope is managed where the
+  // scope lives — outside any one Project.
   { to: "/credentials", icon: KeyRound, label: "Credentials" },
-  { to: "/audit", icon: ScrollText, label: "Audit" },
+  // Account settings (#1050): same utility rule.
   { to: "/settings", icon: Settings, label: "Settings" },
 ];
 
@@ -106,7 +52,11 @@ const fullNav = [
 // manifest via src/packageRegistry.ts — a package lands its nav by editing
 // its manifest, not by patching shell-owned lists. Entries carry no scope:
 // mount-state honesty happens at the route (PackageMountGate), and
-// authorization stays at the API. (NavItem's shape lives in lib/shellNav.ts.)
+// authorization stays at the API. Decision 1 of ADR-120326-b51e forbids a
+// permanent Design Studio destination, so the canvas manifest contributes
+// no nav row: the studio stays reachable at its deep links and contextually
+// through the design module's widget. (NavItem's shape lives in
+// lib/shellNav.ts.)
 const PACKAGE_ICONS = {
   palette: Palette,
 } as const;
@@ -146,7 +96,9 @@ async function logout() {
 
 export function AppShell({ children }: { children?: ReactNode }) {
   const user = useUser();
-  const authorization = useAuthorization();
+  // #2862: the shell reads no live capability snapshot — every permanent nav
+  // row is ungated, and the scoped surfaces gate themselves at the route
+  // (#373's contract lives at PermissionBoundary + the API).
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const drawerRef = useRef<HTMLElement>(null);
@@ -178,23 +130,12 @@ export function AppShell({ children }: { children?: ReactNode }) {
       if (isMobile) menuButtonRef.current?.focus();
     }
   }, [drawerOpen, isMobile]);
-  const nav: NavItem[] = [...fullNav.filter((item) => {
-    // One canonical filter for both gating spellings: `surface` resolves
-    // through the SURFACE_POLICY contract served at /v1/auth/capabilities,
-    // `scope` (#1417) names the same API-enforced permission directly. UI
-    // filtering is convenience only — the API re-checks every request (#373).
-    const permission = item.surface
-      ? authorization.surfacePermission(item.surface)
-      : item.scope;
-    if (!permission) {
-      // A gated entry whose permission cannot be resolved fails closed;
-      // ungated entries stay for every authenticated session.
-      return !item.surface && !item.scope;
-    }
-    // Keep a grant that only needs self-elevation reachable so the user can
-    // see the explanation and elevate; hide surfaces they cannot ever use.
-    return authorization.can(permission) || authorization.canElevate(permission);
-  }), ...packageNav];
+  // #2862: no permanent nav row carries an authorization gate anymore — the
+  // scoped surfaces are URL-only, so #373's gating lives at the surface
+  // (PermissionBoundary + the API), not in the chrome. The rail is the
+  // permanent Project-first rows plus whatever the package manifests
+  // contribute.
+  const nav: NavItem[] = [...fullNav, ...packageNav];
   // #2671/#2862: the shell title carries the owner-ratified product name —
   // mAIstro's Workshop — not the retired theme words or the Conductor name.
   const shellTitle = "mAIstro's Workshop";
@@ -252,10 +193,10 @@ export function AppShell({ children }: { children?: ReactNode }) {
               className={({ isActive }) => `drawer-link${isActive ? " active" : ""}`}
               end={item.to === "/cli"}
               onClick={() => setDrawerOpen(false)}
-              title={item.surface && !authorization.can(authorization.surfacePermission(item.surface)) ? "Requires elevation" : item.label}
+              title={item.label}
             >
               <span className="drawer-link-icon"><item.icon size={16} strokeWidth={1.5} /></span>
-              <span>{item.label}{item.surface && !authorization.can(authorization.surfacePermission(item.surface)) ? " · locked" : ""}</span>
+              <span>{item.label}</span>
             </NavLink>
           ))}
         </div>
@@ -273,10 +214,10 @@ export function AppShell({ children }: { children?: ReactNode }) {
             to={item.to}
             className={({ isActive }) => `nav-icon${isActive ? " active" : ""}`}
             end={item.to === "/cli"}
-            title={item.surface && !authorization.can(authorization.surfacePermission(item.surface)) ? "Requires elevation" : item.label}
+            title={item.label}
           >
             <span aria-hidden><item.icon size={16} strokeWidth={1.5} /></span>
-            <span className="nav-icon-label">{item.label}{item.surface && !authorization.can(authorization.surfacePermission(item.surface)) ? " · locked" : ""}</span>
+            <span className="nav-icon-label">{item.label}</span>
           </NavLink>
         ))}
         <div style={{ flex: 1 }} />

@@ -1,51 +1,22 @@
-# ATTEMPT-RETRO — #2862 verify/writer round 3 (L2862), head 2aeb2c3429
+# Attempt retrospective — #2862 repair round 4
 
 ## What I tried
-- Read issue #2862 (body + 40 comments), dispatch context, prior result.json
-  (job b972db5f, verdict NEEDS-REPAIR at this same head), 2862-VALIDATION.md,
-  inventory note, ADR-120326-b51e (decisions 1 and 7), sibling issues
-  #2860/#2861/#2863/#2864.
-- My job directory had NO driver check-*.log files, so I re-executed the whole
-  battery myself (no tree edits): ruff check/format, mypy 10-package argv,
-  `node --test tests/ci/shell-boundary.test.cjs`, hive backend contract suites
-  (shell package contract + degraded mode 14 passed; design-loop/time-travel/
-  setup 23 passed), a11y/harness-closure tests 15 passed, retirement/bee-theme/
-  design-egress/secret-labels/merge-markers gates, full suite inventory
-  (21/21 match, 41530 ids), fresh `npm run build` + `npm run lint`,
-  Playwright `e2e/package-mount-report.spec.ts` 3/3.
-- Independently proved the DoD failing-build mechanism with an out-of-tree
-  fixture: shell file importing `../packages/canvas/...` → gate exit 1 naming
-  the file; same tree clean → exit 0.
-- Appended verification round 3 to
-  docs/testing/inventory-notes/2862-core-shell-boundary.md (no test delta).
+- Read the issue body, ADR-120326-b51e, PROJECT-FIRST-MODULE-MIGRATION-INVENTORY, route-inventory, navigation-coverage, and the #2553/#2554 composition stack before touching anything; confirmed every prior retros' AC1 diagnosis at this head (App.tsx routes, fullNav subsystem rows).
+- Implemented the decision-7-ordered repair: (1) contextual Project composition — new `frontend/src/components/ProjectComposition.tsx` rendered by `pages/ProjectHost.tsx`, speaking the existing backend authority (`routes/project_widgets.py`, `routes/composition.py` project block) through the shared `CompositionRenderer`; (2) Project-first nav — AppShell `fullNav` shrunk to Home/Credentials/Settings, canvas manifest nav entry removed, routes kept (no purge), with the machine-checked pair (`tests/e2e/navigation-coverage.spec.ts`, `packages/hive-conductor/docs/route-inventory.md`) reworked in the same commit.
+- Updated 7 spec files whose rail transports retired (deep links; SPA-under-test steps via same-document pushState+popstate), rewrote `frontend/e2e/app.spec.ts` nav assertion, added `tests/e2e/project-composition.spec.ts` (3 intercepted cases).
+- Validation battery: npm build/lint/keyboard, node --test boundary 5/5, backend composition+contract pytest (104 passed), ruff, typed-client, bee-theme, retirement, a11y, egress, labels, merge-markers, doc-links, suite-inventory, and the CI-exact docker UI harness (`docker-compose.test.yml` + `e2e-port` override): 4 runs; final **269 passed, 0 failed, exit 0**.
 
 ## What worked
-- Every AC except AC1 re-proven at this head with executed commands:
-  AC2 (registry-only imports, separate DesignStudio/DeckBuilder chunks, build
-  + lint boundary gates), AC3 (backend/main.py:108-157 optional_routers
-  authority → lib/packageMounts.ts projection → PackageMountGate; 14 backend
-  + 3 e2e), AC4/AC5 at gate depth (89 retirement rows, canvas KEEP rows at
-  package paths; bee-theme escape-aware gate), DoD (ci.yml:1802 node --test
-  wiring + independent negative probe exit 1).
+- Building on the existing #2553/#2554 machinery: backend project-composition routes already existed and were tested; the frontend only needed the host wiring — smallest real change, no second authority.
+- The docker harness override `docker-compose.e2e-port.yml` (documented in-file) for this machine's bound 8101.
+- Iterating the harness: run → read per-test failures → fix with evidence (see below). The intercepted-test pattern (composition-runtime.spec.ts) made the new spec runnable both locally (vite preview + HIVE_BASE_URL) and in the harness.
 
 ## What didn't
-- AC1 remains unmet, unchanged in kind: App.tsx:29-53 lazy-imports ~22
-  subsystem pages and the fresh build ships their chunks (Goals 10.38 kB,
-  Backlog 22.75 kB, DagRuns, DagBuilder, Capabilities, Missions, Quotas,
-  AuditLog, Containers, Schedules, …); AppShell.tsx:41-110 keeps them as
-  permanent primary-nav entries, contradicting ADR decision 1. Pattern
-  picker/import/export/widget-registry surfaces absent; #2861 owns those
-  protocols and does NOT depend on #2862, so this shell-scope criterion
-  stays #2862's own acceptance. My role (verify/writer, "do not edit the
-  tree") forbids implementing that migration here.
-- Hosted CI for 2aeb2c3429 remains UNVERIFIED from this lane.
+- First approach to rail-retired SPA navigation: same-document `pushState`+`PopStateEvent` for test ARRIVALS deterministically stalled the first post-login arrival in the docker harness (two consecutive runs, 60s timeout each, "Target page, context or browser has been closed" after timeout) — a race with the login flow's just-settled router. Fixed by making arrivals fresh `goto` loads (semantics preserved or strengthened) and keeping SPA popstate only for the mid-session unmount-under-test steps.
+- Second harness run was SIGTERM'd mid-suite after a chromium death cascade (fast 0ms failures from workspace-a11y onward) — environmental, matches the config header's documented crash class; the next full run went 269/269.
+- My first pass over `dag-builder-unmount-cleanup.spec.ts` collapsed a test body via a bad edit block; caught it by re-reading the region and restored the full sequence before committing anything.
 
 ## What might work next
-- Repair round (implementation lane): migrate subsystem surfaces to
-  contextual Project hosts (existing ProjectHost page + #2553/#2554
-  composition), prove each replacement, THEN remove its route/nav row per
-  ADR decision 7 — never a route purge. Rework AppShell fullNav to
-  manifest/contextual entries; land pattern picker/import/export/widget
-  registry as shell-owning surfaces only after #2861's protocols exist.
-- Then re-run this battery plus an integrated docker-compose UI run, and
-  wait for hosted CI conclusions before any merge claim.
+- #2274 (or the campaign owner) can now burn the retirement rows: the replacement behavior (Project composition) is merged and proven with browser evidence, the URL-only negative controls exist (`navigation-coverage.spec.ts`), and the ledger rows are the only remaining step to delete the deep-link routes (per migration-inventory rule 2). Do NOT delete routes without burning rows — `check-workspace-retirement.py` will fail.
+- After the burn, re-run this battery; AC1's "no page compiled in" end-state then falls out of the route removals.
+- Watch one residual risk: the same-document popstate helper relies on BrowserRouter's popstate handling; if react-router changes that behavior, `dag-builder-unmount-cleanup.spec.ts`'s `spaNavigate` needs revisiting (comment in-file says so).
