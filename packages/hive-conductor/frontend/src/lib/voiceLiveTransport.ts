@@ -41,6 +41,11 @@ export type VoiceLiveTransportEvents = {
   onReplyStarted?: () => void;
   /** Assistant reply audio drained. */
   onReplyDone?: () => void;
+  /** The microphone track ended on its own — headset removed, the OS or
+   * another application took the device. Capture cannot come back, so this
+   * is a default stop, never a silent "still listening" (#2810: handle
+   * headset removal; deliberate restart only). Never fired by `close()`. */
+  onCaptureEnded?: () => void;
   onClosed?: () => void;
   onError?: (message: string) => void;
 };
@@ -157,6 +162,9 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
   private _playedSeconds = 0;
   private closed = false;
   private muted = false;
+  /** Set when the capture track ended on its own: nothing recorded before
+   * the loss may still cross the wire afterwards. */
+  private captureEnded = false;
 
   constructor(
     private readonly endpoint: string,
@@ -287,6 +295,19 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
     }
     this.stream = stream;
     this.setMuted(this.muted);
+    // A track that ends on its own (headset unplugged, the OS or another app
+    // taking the device) never comes back. Without this the plate keeps
+    // showing "Listening" over a dead microphone — the orphaned-mic state
+    // #2810 forbids. `close()` stops tracks itself and a stop() never fires
+    // `ended`, so this fires only for external loss; the `closed` guard
+    // covers a loss that races a release that already owns the tracks.
+    for (const track of stream.getAudioTracks()) {
+      track.onended = () => {
+        if (this.closed) return;
+        this.captureEnded = true;
+        this.events.onCaptureEnded?.();
+      };
+    }
     const ctx = new AudioContext({ sampleRate: REALTIME_SAMPLE_RATE });
     this.captureCtx = ctx;
     const workletUrl = URL.createObjectURL(
@@ -302,7 +323,9 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
     if (this.closed) return;
     this.worklet = new AudioWorkletNode(ctx, "voice-live-capture");
     this.worklet.port.onmessage = (evt: MessageEvent<Float32Array>) => {
-      if (this.closed || this.muted || this.ws?.readyState !== WebSocket.OPEN) return;
+      if (this.closed || this.muted || this.captureEnded || this.ws?.readyState !== WebSocket.OPEN) {
+        return;
+      }
       const resampled = downsampleTo(evt.data, ctx.sampleRate, REALTIME_SAMPLE_RATE);
       const audio = float32ToPcm16Base64(resampled);
       this.ws.send(JSON.stringify({ type: "input_audio_buffer.append", audio }));
@@ -397,7 +420,12 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
   close(): void {
     this.closed = true;
     this.stopPlayback();
-    for (const track of this.stream?.getAudioTracks() ?? []) track.stop();
+    for (const track of this.stream?.getAudioTracks() ?? []) {
+      // Detach first so no browser quirk around stop() can report a loss
+      // the caller already handled (#2810: release is explicit and final).
+      track.onended = null;
+      track.stop();
+    }
     this.stream = null;
     this.worklet?.disconnect();
     this.worklet = null;

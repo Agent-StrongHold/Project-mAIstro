@@ -6,9 +6,9 @@ import ts from "typescript";
 
 // Execute the shipped transport, replacing only browser I/O boundaries. Drive
 // queued worklet messages explicitly: disabled tracks alone still emit silence.
-function harness() {
+function harness(events = {}) {
   const frames = [];
-  const track = { enabled: true, stopped: false, stop() { this.stopped = true; } };
+  const track = { enabled: true, stopped: false, onended: null, stop() { this.stopped = true; } };
   const stream = { getAudioTracks: () => [track] };
   let grant;
   let loadModule = async () => {};
@@ -45,10 +45,13 @@ function harness() {
     URL: { createObjectURL: () => "blob:test", revokeObjectURL() {} },
     Blob, btoa,
   });
-  const transport = new exports.OpenAICompatibleRealtimeTransport("wss://example.invalid", "ephemeral", {});
+  const transport = new exports.OpenAICompatibleRealtimeTransport("wss://example.invalid", "ephemeral", events);
   return {
     transport, frames, track, worklets, contexts,
     grant: () => grant(stream),
+    // The browser fires `ended` only for external loss (device gone), never
+    // for stop() — so the fake does the same: only the test fires it.
+    endTrack: () => track.onended?.(),
     delayModule: () => new Promise(resolve => { loadModule = () => new Promise(done => resolve(done)); }),
   };
 }
@@ -99,4 +102,40 @@ test("end during worklet loading never creates a late playback context or workle
   assert.equal(h.contexts.length, 1);
   assert.equal(h.contexts[0].closed, true);
   assert.equal(h.worklets.length, 0);
+});
+
+test("a microphone lost on its own (headset removal) is a default stop: reported once, nothing recorded before the loss crosses afterwards, and end never reports a loss", async () => {
+  let captureEnded = 0;
+  const h = harness({ onCaptureEnded: () => { captureEnded += 1; } });
+  await h.transport.connect();
+  const capture = h.transport.startCapture();
+  h.grant();
+  await capture;
+  const count = () => h.frames.filter(frame => frame.type === "input_audio_buffer.append").length;
+  const deliver = () => h.worklets[0].port.onmessage({ data: new Float32Array([0.5, -0.5]) });
+  deliver();
+  assert.equal(count(), 1, "capture must really send before the loss");
+  // The device disappears. The handler has not run yet (the plate would
+  // release), and still no pre-loss sample may cross the wire.
+  h.endTrack();
+  assert.equal(captureEnded, 1, "the loss must be reported exactly once");
+  deliver();
+  assert.equal(count(), 1, "a dead track must not keep streaming queued samples");
+  // The plate releases: close() stops the track, which must not read as a
+  // second loss, and a late `ended` racing the release is ignored.
+  h.transport.close();
+  assert.equal(h.track.stopped, true);
+  h.endTrack();
+  assert.equal(captureEnded, 1, "end must never be mistaken for a device loss");
+});
+
+test("ending a session never reports a microphone loss when the track had been healthy", async () => {
+  let captureEnded = 0;
+  const h = harness({ onCaptureEnded: () => { captureEnded += 1; } });
+  await h.transport.connect();
+  const capture = h.transport.startCapture();
+  h.grant();
+  await capture;
+  h.transport.close();
+  assert.equal(captureEnded, 0);
 });

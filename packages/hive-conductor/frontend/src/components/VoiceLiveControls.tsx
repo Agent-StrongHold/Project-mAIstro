@@ -169,6 +169,7 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
       onFinalTranscript: (text) => handlersRef.current.onFinalTranscript?.(text),
       onReplyStarted: () => handlersRef.current.onReplyStarted?.(),
       onReplyDone: () => handlersRef.current.onReplyDone?.(),
+      onCaptureEnded: () => handlersRef.current.onCaptureEnded?.(),
       onClosed: () => handlersRef.current.onClosed?.(),
       onError: (message) => handlersRef.current.onError?.(message),
     }),
@@ -208,6 +209,19 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
           // The transport died on its own: default stop, deliberate restart
           // only (#2810).
           setAlertText("Live voice disconnected. Press Live to start again.");
+          release("disconnected");
+        }
+      },
+      onCaptureEnded: () => {
+        if (!endingRef.current) {
+          // Headset removed / device taken (#2810: handle headset removal):
+          // the microphone is gone and will not come back, so the plate must
+          // stop and say so rather than keep showing "Listening" over a dead
+          // track. Deliberate restart only — never an automatic re-capture,
+          // which would re-prompt or grab a different device unasked.
+          setAlertText(
+            "Live voice microphone was lost (headset removed or device taken). Press Live to start again.",
+          );
           release("disconnected");
         }
       },
