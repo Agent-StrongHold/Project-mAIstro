@@ -43,8 +43,11 @@ API; sandbox-submission evidence remains a manual/secret-backed path. The
 shell-reachability DoD (finalized artifact → preflight → sandbox order from
 the shell) is not proven by this suite and stays open on the issue.
 
-CI-repair round 3 delta: 88 -> 128 (+40). The shell-reachability DoD listed
-above as unproven is now proven by the suite:
+CI-repair round 3 delta: 88 -> 128 (+40). The suite now exercises the
+production shell composition through a stubbed Lulu HTTP boundary. This proves
+local command/service reachability, not acceptance by the live Lulu sandbox or
+compatibility with an actual finalized BookMaker export; those DoD checks remain
+unverified:
 
 - `test_cli.py` (+23) — the production composition root end to end: the book
   path from a finalized PDF pair (real pypdf documents at the format's bleed
