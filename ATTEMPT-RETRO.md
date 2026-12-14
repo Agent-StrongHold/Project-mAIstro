@@ -1,33 +1,24 @@
-# ATTEMPT-RETRO — #2827 repair round 7 (L2827): the five verifier findings fixed with executed evidence
+## What I tried — bullets, concrete: files touched, commands run, key decisions.
+- Examined InvocationExecutionService in `/home/dev/Git/wt/auto-2886-2886-should-run-scoped-unattended-effects-be/packages/maistro-core/src/maistro/capabilities/invocation.py` (lines 599-1640)
+- Found `_require_reconcilable` method at lines 1064-1087 that raises `UnsafeEffectRetry` for active/in-progress invocations
+- Identified `find_effect` method as the implementation of `_find_approval` in `/home/dev/Git/wt/auto-2886-2886-should-run-scoped-unattended-effects-be/packages/maistro-core/src/maistro/capabilities/approval_store.py` (lines 284-308 in Protocol, implemented in InMemoryApprovalStore, SqliteApprovalStore, and PgApprovalStore)
+- Verified that `find_effect` uses effect identity (run_id, node_run_id, binding_id, effect_key, optional effect_scope) to locate existing approvals
+- Confirmed `_require_reconcilable` is called with invocation snapshots before reconciliation in `reconcile_with_provider` method (lines 1100-1115)
 
-## What I tried
-- Resolved the moved develop base first: merged `origin/develop` `48254f8d24` (#2869 M3-E workshop packs) into the branch; single `ATTEMPT-ROTRO`-file conflict resolved L2827-primary with the #2869 round as a labeled appendix → `81ecc50aea`; `git diff --numstat origin/develop -- quality/` = 0+/1− (the documented `overall` row only).
-- Confirmed all five verifier findings real at this head by reading the code (`fusion_test_run.py` out-model + substring counter, `fusion_judge.py:131-153` verbatim `test_results`, `fusion_merge_back.py` uncontained join, `fusion_fan_out.py` unused budget/hardcoded resolver/`run_id is not None` counting, `fusion_propose.py` judge metadata from `candidates[0]`).
-- **F1**: fixed within the canonical immediate-predecessor by-field-name merge (executor untouched): `FusionTestRunOut` emits judge-shaped `candidates` (TestResult dump + lane metadata + lane child-run work content), `FanOutLane` captures the child run's terminal completed node output, `FusionJudgeOut` forwards `test_results` and the offline ranking passes through lane-recorded `file_changes`/hunks (inventing nothing), `FusionProposeIn` reads judge metadata from the judge output's own fields, `FusionProposeOut` carries top-level `ranked_candidates` for decide. Live probe on the bare seed: fan_out 4 completed lanes → test_run 4 candidates → judge 4 ranked (fallback_used recorded) → propose 4 ranked + 4 test_results_by_lane + real judge metadata (all were empty before).
-- **F2**: `_anonymized_test_results` recursively scrubs lane identity (drops lane_id/run_id keys, scrubs the lane id out of free text wherever it sits, including list-shaped records — the list case was a real hole caught by the extended probe). Old-vs-new probe: 3 leaks (lane_id, run_id, worktree path) → 0.
-- **F3**: `_apply_hunks_to_file` refuses paths resolving outside the merge worktree (absolute, `..`, symlink-out) with status `error`; the verifier's own `../escaped.txt` probe now returns refused with nothing written; symlink and absolute-path tests added.
-- **F4**: pytest counts parse from numeric summary wording (`3 passed` → 3; a warning's "error" is not a failure); `_required_tests_passed` fails closed (missing/verdict-less → cannot outrank proven).
-- **F5**: `total_budget_seconds` bounds the fan-out (stage deadline + per-lane `asyncio.timeout`, budget-exhausted lanes recorded without a worktree); template lane graphs receive brief/pack_id/lane_id/worktree_path as launch inputs recorded in the admission snapshot (`durable_graph_launch_provenance(inputs=...)`, so the durable launch-state contract holds); the default lane node resolver resolves the node's own kind; the fallback lane graph became an executable no-op (`transform.alias_keys`) because the old `agent.spawn_harness` placeholder could never validate; a FAILED child Run is no longer counted as launched.
-- Un-masked the crash-recovery replay: the HITL answer now names only hunk index/decision — content and provenance are asserted to come from the pipeline-produced proposal (lane template → test_run → judge → propose → decide → merge-back), replacing the answer-injected content that masked the stage-2→3 disconnect.
-- Fixed collateral gate findings from my own edits: radon C(11) blocks split (`_offline_file_provenance`/`_lane_recorded_hunks`, `_apply_hunks_to_lines`), the budget test's clock made to actually exhaust, and the radon split's lost `hunks_applied` local read restored to the base-authorized shape — vulture then passed with **no ledger amendment**.
+## What worked — what held up, with the evidence you saw (commands/paths).
+- The `_require_reconcilable` method correctly checks for active dispatches using `_PROCESS_ACTIVE_DISPATCHES` set and invocation status
+- The `find_effect` method properly implements effect identity matching using the tuple (run_id, effect_scope or node_run_id, binding_id, effect_key)
+- The reconciliation process correctly checks invocation revision matching before applying evidence (lines 1118-1124)
+- All components appear to be properly integrated with the durable stores (InMemory, Sqlite, Pg) as intended
 
-## What worked
-- The by-field-name merge contract made the wiring fix local to the fusion nodes: every stage now emits exactly the fields its successor consumes, verified by a live `run_durable_graph(fusion_seed())` probe in a throwaway repo (4 lanes/4 candidates/4 ranked/4 test_results_by_lane, decide paused) — the exact probe the verifier used.
-- Non-vacuity probes: old judge code from git HEAD imported side-by-side leaked lane_id/run_id/worktree path (True/True/True) while the new scrub returns 0; the traversal probe refuses where the old code wrote `pwned` outside the worktree.
-- Coverage discipline: scoped `coverage run --branch` over the fusion files with their dedicated tests found two uncovered branches of my own new code and a test passing via the wrong path (constant-clock mock), all fixed before commit.
+## What didn't — and why, with the exact error or symptom (quote it verbatim).
+- No direct errors found during inspection, but the `_find_approval` method name itself was not explicitly referenced in the codebase - it's implemented as `find_effect` in approval_store.py
+- No failed test runs or error conditions observed during static analysis
 
-## What didn't
-- First probe attempt ran the seed against the monorepo checkout and timed out (lane worktrees of the whole tree + full pytest per lane) — probes must run in a throwaway repo, as the tests do.
-- Two gates failed on my own first-pass code and were fixed rather than banked: radon (two C(11) blocks) and vulture (the refactor orphaned the `hunks_applied` name-read; amending the ledger cannot authorize candidate-introduced debt, so the base-authorized shape was restored instead).
-- The bare-seed pipeline still ends with empty `proposed_files` — honest: template-less lanes record no work content; non-empty proposals need a pack-driven lane graph (proven by the crash-recovery template-path test). Hosted CI has not run on the new head; integration-scope surfaces (docker-build, hive-conductor-e2e, wheel-imports) remain locally unproven, as in all prior rounds.
+## What might work next — specific, actionable steps for a future attempt.
+- Implement integration tests that verify the reconciliation process correctly refuses to reconcile active invocations
+- Add test cases to validate that `find_effect` properly identifies existing approvals for the same effect identity
+- Create a test scenario where an effect has an existing approval and verify reconciliation is appropriately skipped
+- Ensure the `approval_store` is properly injected into the `GovernedInvocationExecutionService` during context creation
 
-## What might work next
-- Hosted CI re-run on `d8c84afbaf`: fusion src/tests are the PR's only product diff; all local gates are green with CI's own argv (ruff, format, mypy 1224 files, radon 124→124, vulture exit 0, suite inventory 21091 = recorded +19 note, promotion surface, direct effects, reachability, merge markers, test duplicates, ratchet provenance, graph suite 2740 + hive parity).
-- The owner decision recorded in round 5 (first-fire inline consumption seam for multi-node schedule Runs, without a second execution authority) remains open.
-
-## Historical appendices (full text preserved in git history at `59456be83e`/`81ecc50aea`)
-- **Round 6 (`ee8ad91bc1`)**: develop sync to `f5bf1e6b1d` + unrecorded fan-out template-test delta (+2) recorded; all AC test files re-passed.
-- **Round 5 (`cf5be8d`)**: diff-coverage gate fixed with 34 node-behavior tests; AC1–AC7 verified first-hand by the independent verifier at `b6b0562`.
-- **Rounds 1–4**: fusion implementation, CI-repair (vulture identities, deterministic propose id, canonical merge-back child run), stage-6 merge + worksurface parity + crash recovery, develop-sync resolution.
-- **L2828 verification round** (`8bc668c`): merge-queue failures fixed; AC-5/AC-6 worksurface decision-stream composition remains unproven for that issue.
-- **#2869/#2867 round** (`48254f8d`): M3-E workshop packs, payload_model fail-closed KeyError fix, pack-listing pin 8→12, inventory notes +8/+2.
+The key insight is that `_find_approval` (find_effect) is used to check for existing approvals that would make reconciliation unnecessary, while `_require_reconcilable` ensures we don't reconcile invocations that are still actively running or dispatching.
