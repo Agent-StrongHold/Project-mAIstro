@@ -22,3 +22,53 @@
 
 - Hosted merge-queue run on `2386844afa`: the named root-cause leg (quality-acceptance) is proven locally with CI's exact argv; "Quality gate (Pillars)", "Coverage gate" and the cancelled "coverage (root gates tree)" were pure dependency cascade of it; docker-build/wheel-imports carry first-hand local equivalents from the prior round (files untouched since); e2e/e2e-ui remain the only unproven legs.
 - #2828's durable decision-stream store and #804's canonical delegation record remain the two recorded follow-ups (no behavior change expected).
+
+---
+
+## Appendix — develop-side round merged in `0d811a2355` (L2886, issue #2886, commit #2897)
+
+Preserved verbatim from the develop-side `ATTEMPT-RETRO.md` at merge time (both sides of the
+conflict were lane retros; this branch keeps the L2870 round above as primary).
+
+### What they tried
+
+- Develop sync first: `git merge origin/develop` (`5fe850ae09`). One conflict, `ATTEMPT-RETRO.md`.
+- Grounded the issue: #2886 is a `[M3][decision]` issue from PR #2879's run-scoped
+  `InvocationScope` work (branch `fix/56-retire-dead-egress`, head `02cf555528`, still an
+  open draft — NOT in develop). Its own recommendation: keep fail-closed until #2882 (still
+  open) lands. The three prior retros pasted into the issue were #2827/#2882 content —
+  wrong issue; they did not follow them.
+- Implemented the decision durably:
+  - `docs/adr/ADR-121426-1c9d-run-scoped-approval-decision.md` (Proposed, pending owner
+    ratification, per the ADR-120826-2711 pattern) + ADR-INDEX row via
+    `check-adr-index.py --add-missing`.
+  - Guard in `GovernedInvocationExecutionService._enforce_approval`
+    (`packages/maistro-core/src/maistro/capabilities/governed_invocation.py`): a
+    REQUIRE_APPROVAL verdict with blank/whitespace NodeRun/Attempt identity raises
+    `InvocationApprovalRequired` (contract exception) after the policy event, before any
+    durable record — no DurableApproval, no Invocation, provider never reached.
+  - `packages/maistro-core/tests/capabilities/test_unattended_effect_approval_refusal.py`:
+    4 tests (blank identity, whitespace identity, audit-event + empty-ledger proof,
+    node-shaped control minting exactly one approval with requester=NodeRun), marked
+    `pytest.mark.contract("behavioral")`.
+  - `docs/testing/inventory-notes/auto-2886-2886-should-run-scoped-unattended-effects-be-51af.md`
+    (front matter `packages/maistro-core/tests: +4` + prose).
+- Rewrote the false `COMPLETED.md` left by a failed prior attempt into a truthful status.
+
+### What worked (develop side)
+
+- All 4 new tests pass, and fail against the unguarded behavior: with the guard temporarily
+  removed, the 3 refusal tests failed with `pydantic ValidationError ... for DurableApproval`.
+- Full local battery at their head, all green: ruff check/format; mypy
+  `packages/maistro-core/src` clean; pytest capabilities 947 passed/10 skipped; conformance +
+  testing + extensions 1518 passed; vulture 1195→1195 exit 0; radon 124→124; contract-markers
+  358→358; suite inventory 21 suites match (+4 recorded); promotion surface ok; reachability
+  1626 modules; shipped-surface truth complete; doc links resolve; ratchet provenance OK.
+
+### What might work next (develop side)
+
+- When #2882 lands, the successor record can expand approvals to run-scoped subjects with
+  the granting principal as approver (#2828 surface); ADR-121426-1c9d documents the exact
+  re-opening condition and neither authorizes nor precludes it.
+- Owner ratification of ADR-121426-1c9d (Proposed → Accepted) is the only open lifecycle
+  step; it changes nothing operationally.
