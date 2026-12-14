@@ -1,19 +1,21 @@
-# ATTEMPT-RETRO — #2888 decomposition lane (auto-2888-2888-decomposition)
+# ATTEMPT-RETRO — #2890 decomposition lane (auto-2890-2890-decomposition)
 
 ## What I tried
-- Read the full dispatch context (`/home/dev/maistro/jobs/0a835340778a43bb9025566bc9653729/dispatch-context.json`): issue #2888 body + its one comment (children #2889/#2890 dependency note) + the relevant #2882 owner-decision thread (three-chains model, "no Lightning derivation path yet").
-- Grounded the plan in reachable evidence: `docs/adr/ADR-021-conductor-seed.md`, `ADR-023-agent-crypto-ops.md:87-98`, `ADR-025-electrum-server.md` (Deferred, `:54`), `ADR-027-lightning-federation.md` (Deferred, `:6`), `docs/specs/SPEC-018-lightning-federation.md` (Proposed, `:6`), `packages/maistro-core/src/maistro/identity/_crypto.py` (`_SECP256K1_COIN_TYPES:34`, `_PATHS:50-58`, `derive_named:95`, import guard `:20-24`), `protocols/coins.py:67` (CoinLedger one-method boundary), `docker-compose.yml` (no Lightning service), bootstrap `plan.py` (no Lightning answer), and a repo-wide grep proving no `lnd|keysend|lightning|bip322|lnrpc` runtime code exists (one unrelated string literal hit).
-- Matched the house format of prior decompositions (`docs/planning/epic-2703-slices.md`, `epic-948-slices.md`, JSON item schema).
-- Wrote `docs/planning/epic-2888-slices.md` (7 slices, dependency order, per-slice scope + acceptance criteria, verified-state section, reconciliation notes) and `docs/planning/epic-2888-slices.json` (7 items, exact `{slug,title,p}` schema).
-- Validated: JSON schema assertion script (7 items, kebab slugs, P0–P3), `uv run python scripts/check-doc-links.py` → 0 broken relative links (4017 files), `uv run ruff check .` → passed, `uv run ruff format --check .` → 8011 files already formatted.
+- Read the dispatch context (`/home/dev/maistro/jobs/aed25be4f0eb4871a65df5c298fe5eca/dispatch-context.json`): issue #2890 body (4 scope bullets) + 22 comments. Prior attempt (job `21c1c1e5ae114bd28adb9314029e972e`) died on a provider 429 with `checks: []` — nothing to build on; started fresh.
+- Synced the moved develop base first: branch was 2 behind origin/develop and fast-forwardable → `git merge --ff-only origin/develop` → `5fe850ae09` (the lane brief's develop base; brought in the sibling `epic-2888-slices.md`/`.json` via PR #2894). No conflicts possible (ff-only, clean tree).
+- Verified every gap claim against this tree before writing: ADR-027 `status: Deferred` at `docs/adr/ADR-027-lightning-federation.md:6` with a conductor↔conductor-only `FriendHandshake` (`:95-105`, no user/maistro subject); in-process attenuation precedent at `packages/maistro-core/src/maistro/identity/lifecycle.py` (`Capability` Literal `:39`, `CapabilityToken` `:113`, `verify_capability_token` `:353`, unknown-token-is-revoked `:216-218`); ADR-068 (Accepted) "subset of that human's authority — never more" `:97`; ADR-084 `Proposed` `:6`; ADR-024 (Accepted) BIP-322 standard `:93` + scoped federation trust VCs `:85`; ADR-023 (Accepted) mobile-wallet BIP-322 signing `:85` + cold admin key `:88`; grep for `bip322|BIP-322|BIP322` over `packages/**/*.py` → zero hits; `_PATHS` at `_crypto.py:50-58` has no Lightning path (comes from #2888 slice 2).
+- Wrote `docs/planning/epic-2890-slices.md` (6 slices, dependency order, per-slice scope + acceptance criteria, verified-state section, cross-epic dependency and reconciliation notes) and `docs/planning/epic-2890-slices.json` (6 items, exact `{slug,title,p}` schema, P0×3/P1×2/P2×1).
+- Validated: JSON schema assertion (6 items, exact keys, kebab slugs, P0-P3, unique slugs) → OK; `uv run python scripts/check-doc-links.py` → 0 broken relative links (4020 files); `uv run ruff check .` → All checks passed; `uv run ruff format --check .` → 8016 files already formatted; `uv run python scripts/check-backlog-consistency.py` → OK (167 items).
 
 ## What worked
-- Evidence-first decomposition: every gap claim in the MD is a verified file:line (e.g. no Lightning path in `_PATHS` at `_crypto.py:50-58`; ADR-027 `status: Deferred` at `:6`), so slices cite real state, not issue-text assumptions.
-- Prior-epic format conventions made the JSON contract trivially satisfiable on the first schema check.
+- Evidence-first decomposition: every gap claim in the MD is a verified file:line (e.g. ADR-027's handshake genuinely names no user subject; no BIP-322 code exists; the in-process fail-closed revocation rule at `lifecycle.py:216-218` is the attenuation precedent the epic cites).
+- `--ff-only` develop sync aligned the branch with the sibling #2888 decomposition, so cross-epic dependencies (slices 1/2/5/6 of #2888) reference docs that actually exist in the tree.
+- Scope stayed exact: `git status` shows only the two new planning docs.
 
 ## What didn't
-- First draft cited "the import guard at `:26`" in `_crypto.py`; the raise is at `:20-24`. Caught it by re-checking line numbers before committing and fixed via edit.
+- Nothing blocking. The prior lane's three failures were provider 429s, not approach failures; no repeat needed.
+- Note for consumers of this JSON: `ruff format` wants trailing commas in `.json` (invalid JSON) — same pre-existing behavior as the sibling `epic-2888-slices.json`; ruff passed because the gate doesn't reformat JSON.
 
 ## What might work next
-- Supervisor validates `epic-2888-slices.json` and seeds the 7 slices into the backlog; the epic owner reviews scope boundaries (slice 5 must not grow CoinLedger balances — that stays #2889).
-- When slice 1 (ADR reactivation) lands first, slices 2–6 can proceed in order; none of this plan touches product code, ledgers, or gates.
+- Supervisor validates `docs/planning/epic-2890-slices.json` and seeds the 6 slices into the backlog; owner reviews the PR.
+- Slice seeds should encode the cross-epic blockers: `obo-delegation-decision-adr` after #2888 slice 1; `bip322-message-sign-verify` after #2888 slice 2 (paths only, no node needed — BIP-322 simple signatures verify offline); `user-to-maistro-delegation-chain` after `bip322-message-sign-verify`; `obo-handshake-peer-verification` after #2888 slice 6 + the chain slice; `grant-coupling-scope-consistency` parallel to the handshake slice; `obo-signet-adversarial-certification` last.

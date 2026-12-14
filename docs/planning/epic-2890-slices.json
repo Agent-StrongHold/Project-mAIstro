@@ -1,0 +1,8 @@
+[
+  {"slug": "obo-delegation-decision-adr", "title": "Decision ADR for the user→maistro BIP-322 delegation: format, shared scope vocabulary, custody split, revocation propagation", "p": "P0"},
+  {"slug": "bip322-message-sign-verify", "title": "Offline-verifiable BIP-322 simple-message sign/verify primitives over the ADR-021 seed-derived secp256k1 keys", "p": "P0"},
+  {"slug": "user-to-maistro-delegation-chain", "title": "User→maistro delegation chain with in-process attenuation semantics: scope ⊆ parent, revoked parent → revoked chain", "p": "P0"},
+  {"slug": "obo-handshake-peer-verification", "title": "Peer verification of the delegation chain in the ADR-027 handshake, fail-closed before session keys", "p": "P1"},
+  {"slug": "grant-coupling-scope-consistency", "title": "One grant derives external scope and in-process cap so they cannot disagree; clamp/revocation propagates", "p": "P1"},
+  {"slug": "obo-signet-adversarial-certification", "title": "Signet end-to-end certification of user→maistro→peer with the adversarial fail-closed matrix", "p": "P2"}
+]
