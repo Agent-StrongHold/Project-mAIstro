@@ -223,9 +223,11 @@ def test_effect_claim_revision_follows_the_chain_tip() -> None:
     # `072`, #37's tombstone/Project-FK fences renumber past that landed
     # revision as `073`, the canonical-Envelope -> durable-log projection
     # (#2506) appends past that as `074`, the durable per-stream high-water
-    # mark its projector reads appends past that as `075`, and the referral
-    # attribution ledger (#2717, M7-B5) appends past that as `076`.
-    assert directory.get_heads() == ["076"]
+    # mark its projector reads appends past that as `075`, the referral
+    # attribution ledger (#2717, M7-B5) appends past that as `076`, and the
+    # durable external-interaction invite/settlement store (#2724, A10)
+    # appends past that as `077`.
+    assert directory.get_heads() == ["077"]
     assert directory.get_revision("064").down_revision == "063"
     assert directory.get_revision("065").down_revision == "064"
     assert directory.get_revision("066").down_revision == "065"
@@ -235,6 +237,7 @@ def test_effect_claim_revision_follows_the_chain_tip() -> None:
     assert directory.get_revision("070").down_revision == "069"
     assert directory.get_revision("071").down_revision == "070"
     assert directory.get_revision("072").down_revision == "071"
+    assert directory.get_revision("077").down_revision == "076"
     walked = {item.revision for item in directory.walk_revisions("base", "062")}
     assert {
         "034_canonical_run_effect_claim",

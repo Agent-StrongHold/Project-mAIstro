@@ -9,6 +9,7 @@ Acceptance criteria coverage:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from datetime import UTC, datetime, timedelta
 
@@ -22,6 +23,7 @@ from maistro.interactions import (
     InteractionInviteStatus,
     InteractionPayload,
 )
+from maistro.interactions.store import InteractionInviteNotFound
 
 
 def _future(hours: int = 24) -> datetime:
@@ -820,6 +822,118 @@ class TestDerivedExpiry:
         )
         assert revoked.effective_status() is InteractionInviteStatus.REVOKED
         assert settled.effective_status() is InteractionInviteStatus.SETTLED
+
+
+class TestGuardedInviteConsumption:
+    """#2724: a prior resolve cannot reserve a use or outrank revocation."""
+
+    @pytest.mark.parametrize(
+        ("status", "uses"),
+        [
+            (InteractionInviteStatus.REVOKED, 0),
+            (InteractionInviteStatus.SETTLED, 0),
+            (InteractionInviteStatus.EXPIRED, 0),
+            (InteractionInviteStatus.ACTIVE, 1),
+        ],
+    )
+    async def test_record_use_refuses_closed_or_exhausted_without_mutation(
+        self,
+        store: InMemoryInteractionInviteStore,
+        status: InteractionInviteStatus,
+        uses: int,
+    ) -> None:
+        invite = await store.create(
+            InteractionInvite(
+                workspace_id="ws-1",
+                interaction_id="int-guarded",
+                external_identity="alice@example.com",
+                expires_at=_future(),
+                status=status,
+                uses=uses,
+                max_uses=1,
+            )
+        )
+        before = invite.model_dump()
+        with pytest.raises(InteractionInviteNotFound):
+            await store.record_use(invite.invite_id)
+        assert (await store.get_by_id(invite.invite_id)).model_dump() == before
+        assert not store.settlements
+
+    @pytest.mark.parametrize("max_uses", [1, 3])
+    async def test_concurrent_record_use_never_exceeds_live_budget(
+        self, store: InMemoryInteractionInviteStore, max_uses: int
+    ) -> None:
+        invite = await store.create(
+            InteractionInvite(
+                workspace_id="ws-1",
+                interaction_id="int-budget",
+                external_identity="alice@example.com",
+                expires_at=_future(),
+                max_uses=max_uses,
+            )
+        )
+        results = await asyncio.gather(
+            *(store.record_use(invite.invite_id) for _ in range(8)),
+            return_exceptions=True,
+        )
+        assert sum(isinstance(result, InteractionInvite) for result in results) == max_uses
+        assert sum(isinstance(result, InteractionInviteNotFound) for result in results) == (
+            8 - max_uses
+        )
+        assert (await store.get_by_id(invite.invite_id)).uses == max_uses
+
+    async def test_revocation_after_resolve_before_consumption_refuses_settlement(self) -> None:
+        reached = asyncio.Event()
+        release = asyncio.Event()
+
+        class PausingStore(InMemoryInteractionInviteStore):
+            async def record_use(self, invite_id: str) -> InteractionInvite:
+                reached.set()
+                await release.wait()
+                return await super().record_use(invite_id)
+
+        store = PausingStore()
+        gateway = ExternalInteractionGateway(store)
+        invite = await gateway.issue_invite(
+            InteractionInvite(
+                workspace_id="ws-1",
+                interaction_id="int-revoke-race",
+                external_identity="alice@example.com",
+                expires_at=_future(),
+            )
+        )
+        task = asyncio.create_task(
+            gateway.settle(
+                invite.token,
+                invite.external_identity,
+                InteractionPayload(interaction_id=invite.interaction_id, data={"answer": "yes"}),
+            )
+        )
+        try:
+            await asyncio.wait_for(reached.wait(), timeout=10)
+            revoked = await gateway.revoke_invite(invite.invite_id, invite.workspace_id)
+        finally:
+            release.set()
+            results = await asyncio.gather(task, return_exceptions=True)
+        refusal = results[0]
+        assert isinstance(refusal, InteractionGatewayError)
+        assert refusal.reason == "not_found"
+        assert refusal.message == "Interaction invite not found or not accessible"
+        assert (await store.get_by_id(invite.invite_id)).model_dump() == revoked.model_dump()
+        assert not store.settlements
+
+    async def test_delayed_mark_settled_cannot_overwrite_revocation(
+        self, store: InMemoryInteractionInviteStore, active_invite: InteractionInvite
+    ) -> None:
+        # A settlement consumed its use, then yielded; revocation won before
+        # the delayed status write. Reproduce the exact write ordering.
+        await store.record_use(active_invite.invite_id)
+        revoked = await store.revoke(active_invite.invite_id)
+        after = await store.mark_settled(active_invite.invite_id)
+        assert after.model_dump() == revoked.model_dump()
+        assert (await store.get_by_id(active_invite.invite_id)).status is (
+            InteractionInviteStatus.REVOKED
+        )
 
 
 # -----------------------------------------------------------------------

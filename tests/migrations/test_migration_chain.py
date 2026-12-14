@@ -174,6 +174,12 @@ EXPECTED_TABLES = frozenset(
         "graph_continuations",
         "graph_templates",
         "handler_invocations",
+        # The durable external-interaction invite and settlement state
+        # (#2724/#2721, 077): the invite lifecycle rows the gateway resolves,
+        # with the unique token index that makes a minting collision a store
+        # error, and the settlement audit rows a restarted process reads back.
+        "interaction_invites",
+        "interaction_settlements",
         "invocation_quota_allocations",
         "invocation_quota_budgets",
         "invocation_quota_evidence",
