@@ -75,6 +75,34 @@ spawns `Connection._cancel` on the connection's **own** loop via
   1195→1195, reachability, promotion surface, suite inventory (after the
   +8 note), test-duplicates, doc links, backlog consistency — all exit 0.
 
+### Round 3 re-validation at the merged head (develop synced, `d9f469c09a`)
+
+- The 8 structural tests pass with live PG (`8 passed` — the previously
+  skipped live retirement test now runs and passes).
+- Battery neighborhood re-run five times in one process at the merged head:
+  **916 passed, 4 skipped every time; 0 `Connection._cancel` RuntimeWarnings
+  in 3 of 5 runs; 0 `Connection._cancel` RuntimeWarnings of the fixed
+  (pool-retirement / session-unwind) allocation in all 5.** Logs:
+  `/tmp/2876-battery-merged-head.log`, `/tmp/2876-battery-merged-r{1..5}.log`.
+- Two of the five runs surfaced one **unraisable**
+  `PytestUnraisableExceptionWarning: Exception ignored in: <coroutine object
+  Connection._cancel ...>` each (GC-timing dependent, both GC-attributed to
+  `test_workspace_routing.py::test_two_workspaces_produce_runs_in_different_projects[postgres]`,
+  which is attribution, not allocation). The coroutine-origin traceback is
+  identical in both and is a *different door* from the two the fix controls:
+  asyncpg's out-of-band cancel connection — `connection.py:1682 _cancel` →
+  `connect_utils.py:1332/1350 _cancel` → `_create_ssl_connection` →
+  `loop.create_connection` interrupted by loop shutdown (`GeneratorExit` at
+  `await waiter`, then `transport.close()` → `call_soon` → `RuntimeError:
+  Event loop is closed`). An in-flight statement cancellation's cancel task
+  races event-loop shutdown; it is unreachable from `_write_record` (the
+  statement cancel fires inside asyncpg's protocol on the *connection's*
+  loop) and from the pool walk (the connection is mid-statement, not idle).
+  Same upstream-boundary family as the residual below; rare (2/5 runs under
+  `PYTHONASYNCIODEBUG=1`, 0/3 at the pre-sync head `ac3aae03e0` in the
+  previous round), versus the deterministic 74-warning poison this fix
+  removed. Recorded here as follow-up evidence for the same upstream issue.
+
 ### Residual (separate upstream defect, documented for follow-up)
 
 A cancellation landing inside SQLAlchemy's connect-event dispatch (after
