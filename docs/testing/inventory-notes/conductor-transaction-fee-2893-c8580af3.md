@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +59
+  packages/maistro-core/tests: +61
 ---
 
 # conductor-transaction-fee-2893-c8580af3
@@ -116,3 +116,25 @@ the 7 documented identities above. Two mutation checks executed and reverted:
 allocation-debits-zero, advertisement); dropping the fee from
 `price_with_outbound_fee` fails 4 tests across both suites. The suite counts
 above are unchanged — no test additions this round, delta stays +59.
+
+## Salvage round (2026-12-14, first-party at merge head `8aab8ea7dc`)
+
+Salvaged the prior attempt's uncommitted work (backed up to
+`incoming-2893.patch` before anything else touched the tree) and committed it
+as `998a814527` after validating it: (1) `MemoryConductorFeeLedger
+.settle_transfer` replaces the falsy-coercion `fee_basis_sats or amount_sats`
+with an explicit `None` check — an explicit `fee_basis_sats=0` (zero-cost
+provider purchase behind a composed price) previously priced the *composed*
+price, i.e. a fee on the fee; (2) new conformance rule
+`zero-cost-spend-keeps-explicit-zero-basis`, executed first-hand against the
+old coercion and failing there (fee 52 ≠ 50 on the loaded schedule), so it
+is not vacuous; (3) `ConductorFeeSchedule.__post_init__` refuses a nonzero
+`in_tier` — the contract's in legs debit zero whatever the schedule says, so
+a schedule claiming otherwise is unrepresentable; no production constructor
+outside the module/tests exists (grepped). The new rule adds 2 parametrized
+node IDs (single-user + multi-user adapter), hence `+59 → +61`; every other
+count in this note is unchanged. The develop sync block was also completed
+this round: merged `origin/develop` `09ad85d61e` (epic-2889 planning docs),
+resolving the single `ATTEMPT-RETRO.md` conflict per the house pattern (this
+lane primary, other lanes' retros as appendices) → `8aab8ea7dc`; `git diff
+--numstat origin/develop -- quality/` is empty (no ledger drift).
