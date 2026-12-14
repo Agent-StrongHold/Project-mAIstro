@@ -75,6 +75,13 @@ def stub_llm_allowed() -> bool:
         return False
 
 
+def refuse_ungoverned_llm(_on_response: OnResponseHook | None = None) -> Any:
+    """Preserve the unconfigured-gateway refusal without opening raw egress."""
+    if not llm_gateway_configured() and not stub_llm_allowed():
+        raise StubLLMNotAllowedError(STUB_LLM_REFUSAL)
+    raise RuntimeError("governed model authority unavailable for DAG node")
+
+
 _NODE_SCRIPT = """
 import json, os, sys
 import httpx
@@ -585,7 +592,7 @@ async def _run_llm_node(
                 model=model,
             )
         else:
-            builder = llm_builder or _build_llm_call
+            builder = llm_builder or refuse_ungoverned_llm
             response = await builder(on_response)(
                 [
                     {"role": "system", "content": system},

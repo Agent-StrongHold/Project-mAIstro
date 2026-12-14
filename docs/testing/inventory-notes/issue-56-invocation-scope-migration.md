@@ -2,7 +2,7 @@
 inventory-delta:
   tests: +2
   packages/maistro-core/tests: +11
-  packages/hive-conductor/backend/tests: +11
+  packages/hive-conductor/backend/tests: +13
 ---
 
 # Invocation scope migration
@@ -14,4 +14,5 @@ Two store cases exercise run-scope round-trip and SQL checks on SQLite and Postg
 Three cases cover run-scoped model egress, binder isolation, and approval refusal.
 Seven Hive cases cover evaluator correlation and missing or out-of-scope authority.
 Four more cover the substrate judge's admitted, refused and diagnostic paths and
-JSON-store workflow listing.
+JSON-store workflow listing. Two cases pin graph fallback refusal and ensure the
+production graph facade does not pass the raw builder.
