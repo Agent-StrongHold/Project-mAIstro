@@ -126,6 +126,12 @@ async def _generation_stack_items(*, workspace_id: str) -> list[_Item]:
         pending = await service.pending_generation_stack()
     except Exception:
         return []
+    service_workspace = getattr(service, "workspace_id", None)
+    if service_workspace is None or str(service_workspace) != workspace_id:
+        # The pending stack belongs to the Evolution service's own workspace.
+        # Projecting it into any other workspace would leak foreign Run IDs,
+        # chain evidence, and decision hrefs to its members (#2870 review).
+        return []
     if not pending:
         return []
     chain = [

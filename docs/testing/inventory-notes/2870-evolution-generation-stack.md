@@ -1,11 +1,11 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +10
+  packages/hive-conductor/backend/tests: +15
 ---
 # 2870-evolution-generation-stack
 
 `packages/hive-conductor/backend/tests/test_evolution_generation_stack.py`
-is new: 10 node IDs for stacked dependent Evolution generations and their
+is new: 14 node IDs for stacked dependent Evolution generations and their
 cascading approval (#2870 owner decision of 2026-12-13). The file pins the
 section-3 decision table through the real paths — real canonical admission
 (`create_run` through the same seam the cycle functions call, plus the real
@@ -26,6 +26,17 @@ gate, the real Attention projection and the real decision routes:
 - the cadence holds on a pending stack (no admission attempt, honest
   `generation_gate`) and continues after the human decides, admitting the
   next generation as a canonical child;
+- a rejection ends the chain: the post-denial generation roots a fresh
+  approval chain (no `parent_run_id` into the rejected Run) and is
+  approvable on its own chain;
+- a completed generation awaiting approval survives a process restart: the
+  recovered head is the newest completed evolve Run (newest-first
+  recent-runs page), and a denied head is never resurrected — recovery
+  answers None so the next cycle roots a fresh chain;
+- a rejection's correction is the next generation's declared, durable cycle
+  input (`evolve_rejection_correction` provenance on the tournament path;
+  `test_pack_search_domain.py` pins the pack path's consumption in every
+  proposed trial's origin detail, +1 ID);
 - the pending stack surfaces as one Attention item with chain evidence and
   decision hrefs, and leaves Attention once decided;
 - the decision routes require an authenticated actor (403 anonymous) and map

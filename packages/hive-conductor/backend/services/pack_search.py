@@ -401,6 +401,7 @@ def build_proposed_trials(
     seed_materialization: Mapping[str, Any],
     changes_catalog: Sequence[Mapping[str, Any]],
     created_at: str,
+    rejection_correction: str = "",
 ) -> list[PackTrial]:
     """Propose pack variants from telemetry and eval failure refs (pure).
 
@@ -410,6 +411,12 @@ def build_proposed_trials(
     variant so a cycle always has search work. The caller publishes the result
     under the propose exactly-once key before adopting it into the domain.
     """
+    # A human rejection's correction (#2870) is search signal: it rides in
+    # every proposed trial's origin so the durable proposal record carries
+    # the corrective feedback that shaped the cycle.
+    correction_detail = (
+        f"; rejection correction: {rejection_correction}" if rejection_correction else ""
+    )
     trials: list[PackTrial] = []
     refs: list[tuple[Literal["telemetry", "eval_failure"], str]] = [
         ("telemetry", ref) for ref in telemetry_refs
@@ -450,7 +457,11 @@ def build_proposed_trials(
                 changes=dict(delta),
                 materialization=materialization,
                 materialization_digest=content_digest(materialization),
-                origin=TrialOrigin(source=source, detail=ref, evidence_refs=[ref]),
+                origin=TrialOrigin(
+                    source=source,
+                    detail=f"{ref}{correction_detail}",
+                    evidence_refs=[ref],
+                ),
                 created_at=created_at,
             )
         )

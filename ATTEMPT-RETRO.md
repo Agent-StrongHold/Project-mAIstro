@@ -1,24 +1,26 @@
 ## What I tried
 
-- Verification round at `dfedae5685` (prior attempt's head; no check-*.log files were supplied in the job directory, so all evidence below is re-executed here).
-- Re-ran the full battery: `uv run ruff check .` / `ruff format --check .` clean; full `packages/hive-conductor/backend/tests` 5434 passed / 122 skipped (+3 skipped in `test_evolution_restart_replay_pg.py`, Postgres-gated); CI-argv mypy (10 packages) "Success: no issues found in 1216 source files"; route contracts 365 handlers; durable tables 136; suite inventory 21/21; cross-package imports; permission matrix; principal-identity 0; doc links; test duplicates; typed-client "none new".
-- `scripts/check-ratchet-provenance.py` **failed**: `check-lifecycle-provenance.py` — "invalid transition 'Accepted' → 'Accepted' in history: NEW lifecycle violation absent from trusted base" on ADR-113026-8c41. The prior attempt had recorded the 2026-12-13 amendment as a third `Accepted` front-matter history row and bumped `accepted:` to 2026-12-13.
-- Fixed ADR-113026-8c41 to the repo's amendment convention (ADR-082526 pattern): body blockquote + decision-history entry carry the amendment; front matter keeps `accepted: 2026-12-01` and the two-row `Proposed → Accepted` history. Synced the ADR-INDEX `Accepted` column back to 2026-12-01.
-- Removed the accidentally duplicated module-level `_MessageRows` / `_message_rows_provider` block from `packages/hive-conductor/backend/services/attention.py` (a diff artifact of the prior attempt's attention change).
-- Re-verified acceptance substance myself: charter AC-1..AC-9 tests resolve the delegated `workspace-agent:` principal through real `resolve_project_authorization` and real canonical admission (AC-5 asserts `run.actor_principal_id` + `workspace_id`); generation-stack tests drive real `run_canonical_evolution_cycle` admissions (canonical `parent_run_id` edge + `post_terminal_child` fact, `runs/` guard untouched — diff vs base is empty), real decision stream (first-wins/audit/correction), real `run_loop` gate, real routes (403/404/409); manual/cadence separation (AC-8) real.
+- Repair round at `e84ca9c5` with the prior attempt's uncommitted work present (10 files, 403 insertions). Backed it up first (`../incoming-2870.patch`), then verified rather than rewrote: the diff addresses all 5 Codex review findings on PR #2875 (fresh approval chain after rejection; generation-head recovery across restart; workspace-scoped Attention projection; rejection correction as declared cycle input on tournament+pack paths; Attention UI decision wiring) plus 5 new tests and the inventory-note delta (+10 → +15).
+- Re-ran the driver battery: `uv run ruff check .` / `ruff format --check .` clean; pytest (charter + generation-stack + evolution-service) 58 passed; `check-suite-inventory.py --suite packages/hive-conductor/backend/tests` 5564 OK. Broadened to 136 passing incl. pack-search-domain, attention-projection, model-correlation.
+- CI gates with exact argv: mypy (7 package srcs) "Success: no issues found in 1108 source files"; `check-ratchet-provenance.py` full battery OK (lifecycle 0→0); `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` 1196 = 1196; `check-api-route-contracts.py` 365 handlers OK; frontend `npm run lint` + `npm run build` + `check-frontend-accessibility.py` all pass.
+- Counterfactual proof: extracted HEAD versions of the 4 changed service files (`git show HEAD:...`), re-ran the 5 new tests — all 5 FAILED against pre-fix code; restored from backup, verified `git diff` byte-identical to the salvage patch.
+- Full suite: `uv run pytest packages/hive-conductor/backend/tests -q` → 5440 passed, 124 skipped (env-gated).
+- Found and fixed two real CI-gate failures at this head: (1) stale `packages/hive-conductor/frontend/src/api/types.gen.ts` — the branch added `/v1/evolution/generations*` routes without regenerating; re-ran CI's exact sequence (`dump-hive-openapi.py` + `gen:api`), committed the 190-line regen. (2) `check-shipped-surface-truth.py --require-clean` exit 1: the 3 new POST generation routes were unclassified; added exact domain-state entries to `quality/shipped-surface-truth.json` (gate's own classification data for surfaces this branch added — not a debt-ledger amendment), gate now exit 0.
 
 ## What worked
 
-- The lifecycle repair is minimal and convention-following: `check-lifecycle-provenance.py` now reports "0 accepted lifecycle violation(s) -> 0 current", `check-ratchet-provenance.py` full battery OK (adr-status-language, citation, promotion-surface, reachability, shell-execution, contract-markers, enumerations, lifecycle), `check-adr-index.py` OK, `check-adr-status-language.py` ok, registry `lint . --strict` 460 files 0 errors, `tests/tools/test_lint_lifecycle.py` 17 passed.
-- Attention edit regression-checked: attention-projection + generation-stack + charter suites 52 passed; full suite green after the edit.
+- Salvage-then-verify: the prior attempt's diff was coherent, complete for the Codex findings, and passed everything; committing it preserved three attempts' work instead of repeating it.
+- The counterfactual run proves each new test fails against the regression it names (fresh chain, head recovery, no resurrection, correction input, pack correction consumption) — not passing for the wrong reason.
+- `list_recent_runs` is documented newest-first (`packages/maistro-core/src/maistro/runs/store.py:605`), so the recovery can't resurrect the first-ever generation; the rejected-head guard reads the real decision stream.
 
 ## What didn't
 
-- First ratchet run exposed the real blocker (above) — the prior round's "ADR gates green" claim did not hold at this head; fixed by evidence, not by weakening anything.
-- `uv run mypy` with no args is not the CI invocation (errors out with "Missing target module"); CI's argv lists the 10 library package src dirs — used that.
+- First `check-shipped-surface-truth.py` run: exit 1 — `unclassified backend surface: .../routes/evolution.py:POST:/generations/...` ×3; the prior retros never ran this gate at this head.
+- First `gen:api` run revealed the stale types.gen.ts (CI's #1048 `git diff --exit-code` gate would fail).
+- Attention decision UI has no unit test (hive-conductor frontend has no vitest target; CI gates are lint/build/accessibility — all green).
 
 ## What might work next
 
-- Compose a durable decision-stream store into the hive registry (open #2828 composition work) so generation decisions survive restarts cross-process; semantics are proven on the real stream API, and the inventory note records this as the verification limit.
-- Add a two-cycle pack-search test proving `run_canonical_pack_search_cycle`'s `parent_run_id` linking (same admission seam as the proven tournament path).
-- Once #804's delegation machinery lands, swap the membership-grant-only delegation check for the canonical delegation record it defines (no behavior change expected).
+- Compose a durable decision-stream store into the hive registry (#2828) so generation decisions survive restarts cross-process; the in-memory registry + canonical Run state is the proven semantic seam.
+- Once #804's delegation machinery lands, swap the membership-grant-only charter check for the canonical delegation record (no behavior change expected).
+- `recover_generation_head` answers None on store failure by design (availability, never fabricated head); a bounded scan limit of 25 is honest but could be documented alongside the runs/ archive policy if the stack ever outlives the hot window.

@@ -1098,7 +1098,17 @@ class _EvolutionService:
         edges (services.evolution_generations), never from a second ledger.
         """
         if not self._last_run_id:
-            return None
+            # Restarted process: the in-memory head is gone, but a completed
+            # generation awaiting approval is durable canonical state. Recover
+            # the newest completed evolve Run as the generation head before
+            # deciding there is no stack, so the persisted pending decision
+            # still surfaces in Attention and holds the cadence gate (#2870).
+            # Interrupted (non-terminal) Runs are covered by the recovery
+            # cadence, not here.
+            recovered = await self._recover_generation_head()
+            if recovered is None:
+                return None
+            self._last_run_id = recovered
         from services.evolution_generations import GenerationStack
         from services.evolution_graph import (
             CanonicalExecutionUnavailable,
@@ -1113,6 +1123,55 @@ class _EvolutionService:
         if store is None:
             return None
         return GenerationStack(run_reader=store.get_run)
+
+    async def _recover_generation_head(self) -> str | None:
+        """The newest completed evolve Run, or ``None`` when none is durable.
+
+        ``list_by_status`` is oldest-first (#251), so paging it for "the newest
+        completed evolve Run" would resurrect the first generation ever
+        completed. The recent-runs page is the one canonical listing that is
+        newest-first: scan it bounded, newest first, for the first Run that
+        terminalized COMPLETED under the ``evolve`` admission source (both
+        cycle flavors stamp it, tournament and pack). A Run buried deeper
+        than the page, or a store failure, answers ``None`` — an availability
+        answer, never a fabricated head.
+        """
+        from services.evolution_graph import _admitted_by_evolve, canonical_execution_owner
+
+        workspace_id = self.workspace_id
+        if not workspace_id:
+            return None
+        try:
+            owner = canonical_execution_owner()
+            recent = await owner.run_store.list_recent_runs(workspace_id, limit=25)
+        except Exception as exc:
+            logger.warning(
+                "evolve_generation_head_recovery_failed: %s",
+                _public_failure(exc),
+                exc_info=True,
+            )
+            return None
+        recovered = next(
+            (
+                run.run_id
+                for run in recent
+                if run.status is RunStatus.COMPLETED and _admitted_by_evolve(run)
+            ),
+            None,
+        )
+        if recovered is None:
+            return None
+        # A rejected head must not be resurrected as the generation head:
+        # the chain it roots is fully decided (denials cascade), but the next
+        # generation attached under it would be unapprovable forever. Fresh
+        # work resumes on a new approval chain (Codex review, #2870).
+        from services.evolution_generations import DECISION_REJECTED, GenerationStack
+
+        stack = GenerationStack(run_reader=owner.run_store.get_run)
+        nodes = await stack.nodes(newest_run_id=recovered)
+        if nodes and nodes[-1].decision == DECISION_REJECTED:
+            return None
+        return recovered
 
     async def _generation_stack_state(self) -> tuple[bool, str | None, str | None]:
         """Whether the Agent may continue the stack, and why not when it may not.
@@ -1162,6 +1221,15 @@ class _EvolutionService:
         # /status carries it before the next tick consults the gate.
         _open, _reason, correction = await self._generation_stack_state()
         self._generation_correction = correction
+        if not approved:
+            # A denial ends this chain: every node is decided, so the gate
+            # reopens, but a fresh generation attached under the denied Run
+            # could never be approved — an ancestor's first decision is
+            # immutable, so approve-all over the extended chain is a no-op.
+            # Clear the head so the next cycle admits a new root generation
+            # on its own approval chain (the denial reason stays as the
+            # Agent's correction) (Codex review, #2870).
+            self._last_run_id = None
         return [node.as_dict() for node in nodes]
 
     async def approve_all_generations(
@@ -1247,7 +1315,12 @@ class _EvolutionService:
                 continue
             self._generation_gate = None
             try:
-                await self._run_one_cycle(actor_principal_id=actor)
+                await self._run_one_cycle(
+                    actor_principal_id=actor,
+                    # A rejection's correction is the next generation's input,
+                    # not just a status string (Codex review, #2870).
+                    rejection_correction=correction or "",
+                )
             except Exception as exc:
                 logger.warning("Evolution cycle failed: %s", exc, exc_info=True)
                 self._last_cycle_error = _public_failure(exc)
@@ -1265,11 +1338,24 @@ class _EvolutionService:
                 self._population.add(genome)
             return len(spawned), len(self._population.list_all())
 
-    async def _run_one_cycle(self, *, actor_principal_id: str | None = None) -> str:
+    async def _run_one_cycle(
+        self,
+        *,
+        actor_principal_id: str | None = None,
+        rejection_correction: str = "",
+    ) -> str:
         async with self._cycle_lock:
-            return await self._run_one_cycle_locked(actor_principal_id=actor_principal_id)
+            return await self._run_one_cycle_locked(
+                actor_principal_id=actor_principal_id,
+                rejection_correction=rejection_correction,
+            )
 
-    async def _run_one_cycle_locked(self, *, actor_principal_id: str | None = None) -> str:
+    async def _run_one_cycle_locked(
+        self,
+        *,
+        actor_principal_id: str | None = None,
+        rejection_correction: str = "",
+    ) -> str:
         from services.evolution_graph import (
             CanonicalExecutionUnavailable,
             canonical_execution_owner,
@@ -1314,7 +1400,10 @@ class _EvolutionService:
         from services.evolution_graph import resolve_search_mode
 
         if resolve_search_mode() == "pack":
-            return await self._run_pack_cycle_locked(actor_principal_id=actor_principal_id)
+            return await self._run_pack_cycle_locked(
+                actor_principal_id=actor_principal_id,
+                rejection_correction=rejection_correction,
+            )
 
         from maistro_evolve.cycle import EvolutionConfig
         from maistro_evolve.harness import EvalHarness
@@ -1337,6 +1426,9 @@ class _EvolutionService:
             # Stacked dependent generations (#2870): generation N is a
             # canonical child of generation N-1's Run.
             parent_run_id=self._last_run_id,
+            # A rejection's correction is a declared cycle input, not just a
+            # status string (Codex review, #2870).
+            rejection_correction=rejection_correction,
         )
         self._last_run_id = record.run_id
         self._last_run_status = record.run.status
@@ -1361,7 +1453,9 @@ class _EvolutionService:
         )
         return record.run_id
 
-    async def _run_pack_cycle_locked(self, *, actor_principal_id: str | None) -> str:
+    async def _run_pack_cycle_locked(
+        self, *, actor_principal_id: str | None, rejection_correction: str = ""
+    ) -> str:
         """One evidence-gated pack-search cycle as a canonical Run (#2829).
 
         Same charter, same governed model call, same durable publication key;
@@ -1378,7 +1472,7 @@ class _EvolutionService:
             raise EvolutionUnavailableError(
                 self._availability_reason, availability=self._availability
             )
-        config = self._build_pack_cycle_config()
+        config = self._build_pack_cycle_config(rejection_correction=rejection_correction)
         record = await run_canonical_pack_search_cycle(
             domain=self._pack_domain,
             config=config,
@@ -1412,7 +1506,7 @@ class _EvolutionService:
         )
         return record.run_id
 
-    def _build_pack_cycle_config(self) -> Any:
+    def _build_pack_cycle_config(self, *, rejection_correction: str = "") -> Any:
         """The declared pack-search cycle inputs, env-tunable, derived from the retired domain."""
         import os
 
@@ -1457,6 +1551,7 @@ class _EvolutionService:
             seed_materialization=seed_payload,
             base_ref=base_ref,
             changes_catalog=self._pack_changes_catalog(seed_payload),
+            rejection_correction=rejection_correction,
         )
 
     def _pack_seed_materialization(self) -> tuple[dict[str, Any], str]:

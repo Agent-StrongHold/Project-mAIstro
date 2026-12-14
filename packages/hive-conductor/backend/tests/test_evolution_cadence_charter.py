@@ -328,7 +328,9 @@ async def test_revoked_charter_stops_the_cadence_at_the_next_tick(charter_env):
     service: _EvolutionService = env.service
     seen_actors: list[str | None] = []
 
-    async def _first_tick_revokes(self_, *, actor_principal_id: str | None = None) -> str:
+    async def _first_tick_revokes(
+        self_, *, actor_principal_id: str | None = None, rejection_correction: str = ""
+    ) -> str:
         seen_actors.append(actor_principal_id)
         await env.scope.remove_membership(
             env.root.project_id, principal_id=evolution_cadence_principal_id(WORKSPACE_ID)
@@ -337,11 +339,16 @@ async def test_revoked_charter_stops_the_cadence_at_the_next_tick(charter_env):
 
     import services.evolution as evo
 
+    # Elide the 300s cadence sleep but keep it a real suspension point: if a
+    # tick stub ever mismatches run_loop's seam and the loop spins in its
+    # except arm, asyncio.wait_for below must still be able to preempt it
+    # (the #2315 CI-hang class).
+    original_sleep = evo.asyncio.sleep
+
     async def _no_sleep(_: float) -> None:
-        return None
+        await original_sleep(0)
 
     monkeypatch_sleep = _no_sleep
-    original_sleep = evo.asyncio.sleep
     evo.asyncio.sleep = monkeypatch_sleep  # type: ignore[assignment]
     original_cycle = _EvolutionService._run_one_cycle
     _EvolutionService._run_one_cycle = _first_tick_revokes  # type: ignore[assignment]

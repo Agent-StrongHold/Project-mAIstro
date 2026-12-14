@@ -1449,6 +1449,7 @@ async def run_canonical_evolution_cycle(
     archive: Any | None = None,
     domain_store: Any = None,
     parent_run_id: str | None = None,
+    rejection_correction: str = "",
 ) -> DurableRunRecord:
     """Execute one Evolve cycle as canonical Graph -> Run -> NodeRun -> Attempt work.
 
@@ -1504,6 +1505,10 @@ async def run_canonical_evolution_cycle(
         "evolve_membership_hash": _membership_hash(membership_ids),
         "evolve_battle_capacity": battle_slots,
         "evolve_parent_run_id": parent_run_id,
+        # A rejection's correction (#2870) is a declared, durable cycle input:
+        # on the retired tournament path it rides in Run provenance (the live
+        # pack path consumes it in the propose node's trial origins).
+        "evolve_rejection_correction": rejection_correction,
     }
     if parent_run_id is not None:
         # Stacked generations are filed beneath a terminal parent (generation
@@ -1954,6 +1959,10 @@ class PackSearchCycleConfig(BaseModel):
     seed_materialization: dict[str, Any] = Field(default_factory=dict)
     base_ref: str = ""
     changes_catalog: list[dict[str, Any]] = Field(default_factory=list)
+    # The correction recorded when a human rejection reopened the cadence
+    # (#2870, Codex review): declared cycle input, durable in Run provenance,
+    # consumed by the propose node so the next generation reflects it.
+    rejection_correction: str = ""
 
 
 class _PackProposeInput(BaseModel):
@@ -2109,6 +2118,7 @@ class _PackProposeNode(BaseNode[_PackProposeInput, _PackProposeOutput]):
             seed_materialization=config.seed_materialization,
             changes_catalog=config.changes_catalog,
             created_at=self._work.now(),
+            rejection_correction=config.rejection_correction,
         )
         winner = await _publish_pack_effect(
             self._work,

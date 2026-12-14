@@ -472,6 +472,133 @@ async def test_cadence_holds_on_a_pending_stack_and_continues_after_approval(sta
     assert service.cycle_count == 2
 
 
+@pytest.mark.ac("#2870/rejection-starts-fresh-chain")
+async def test_rejection_starts_a_fresh_approval_chain(stack_env):
+    """A denial does not poison the next generation's approvability.
+
+    After generation 1 is rejected, the next cycle must admit a fresh root
+    (no ``parent_run_id`` into the rejected Run), so it is approvable on its
+    own chain — otherwise an immutable rejected ancestor would make every
+    future generation permanently unapprovable (Codex review, #2870).
+    """
+    env = stack_env
+    await _delegate(env.scope, env.root)
+    service: _EvolutionService = env.service
+    actor, _reason = await service._resolve_cadence_actor()
+    assert actor is not None
+
+    first_run_id = await service._run_one_cycle(actor_principal_id=actor)
+    assert first_run_id is not None
+    denied = await service.decide_generation(
+        first_run_id, approved=False, decider="human-owner", reason="not good enough"
+    )
+    assert denied[0]["decision"] == "rejected"
+
+    second_run_id = await service._run_one_cycle(actor_principal_id=actor)
+    assert second_run_id != first_run_id
+    from services.evolution_generations import GenerationStack
+
+    store = env.owner.run_store
+    stack = GenerationStack(run_reader=store.get_run)
+    nodes = await stack.nodes(newest_run_id=second_run_id)
+    assert [node.run_id for node in nodes] == [second_run_id], (
+        "the post-denial generation roots a fresh chain, not the rejected Run"
+    )
+    assert nodes[0].parent_run_id is None
+    assert nodes[0].approvable and nodes[0].pending
+    approved = await service.decide_generation(second_run_id, approved=True, decider="human-owner")
+    assert approved[0]["decision"] == "approved"
+    # The fresh chain no longer carries the old denial as a pending correction.
+    assert service._generation_correction is None
+
+
+@pytest.mark.ac("#2870/generation-head-recovery")
+async def test_pending_stack_survives_a_process_restart(stack_env):
+    """A completed generation awaiting approval outlives the process.
+
+    ``_last_run_id`` is process memory; the pending human decision is durable
+    canonical state. A restarted service (empty head) must recover the newest
+    completed evolve Run from the canonical store — not the first one ever
+    completed, which ``list_by_status``'s oldest-first page would name — so
+    the stack still surfaces for decision and still holds the cadence gate
+    (#2870 review).
+    """
+    env = stack_env
+    run1 = await _admit_generation(env, cycle_number=1, parent_run_id=None)
+    await env.runs.transition_run(run1.run_id, RunStatus.RUNNING)
+    await env.runs.transition_run(run1.run_id, RunStatus.COMPLETED)
+    run2 = await _admit_generation(env, cycle_number=2, parent_run_id=run1.run_id)
+    await env.runs.transition_run(run2.run_id, RunStatus.RUNNING)
+    await env.runs.transition_run(run2.run_id, RunStatus.COMPLETED)
+    await _set_newest(env, run2)
+    service: _EvolutionService = env.service
+    pending = await service.pending_generation_stack()
+    assert [node["run_id"] for node in pending] == [run1.run_id, run2.run_id]
+
+    # The restart: the in-memory head is gone, the durable stack is not.
+    service._last_run_id = None
+    pending_after = await service.pending_generation_stack()
+    assert [node["run_id"] for node in pending_after] == [run1.run_id, run2.run_id], (
+        "the recovered head is the newest completed evolve Run, not the oldest"
+    )
+    assert service.last_run_id == run2.run_id
+
+
+@pytest.mark.ac("#2870/rejected-head-not-resurrected")
+async def test_a_rejected_head_is_not_resurrected_after_a_restart(stack_env):
+    """A denial ends the chain permanently, including across a restart.
+
+    The rejection decided every node, so the gate reopens; resurrecting the
+    denied Run as the generation head would attach the next generation under
+    an immutable rejection and make it unapprovable forever. Recovery must
+    answer ``None`` so the next cycle roots a fresh chain (#2870).
+    """
+    env = stack_env
+    await _delegate(env.scope, env.root)
+    service: _EvolutionService = env.service
+    run1 = await _admit_generation(env, cycle_number=1, parent_run_id=None)
+    await env.runs.transition_run(run1.run_id, RunStatus.RUNNING)
+    await env.runs.transition_run(run1.run_id, RunStatus.COMPLETED)
+    await _set_newest(env, run1)
+    denied = await service.decide_generation(run1.run_id, approved=False, decider="human-owner")
+    assert denied[0]["decision"] == "rejected"
+    # decide_generation cleared the in-memory head; the recovery seam — the
+    # same one a restarted process consults — must refuse to resurrect the
+    # denied Run, leaving no stack and no head to extend.
+    assert service.last_run_id is None
+    assert await service.pending_generation_stack() == []
+    assert service.last_run_id is None
+
+
+@pytest.mark.ac("#2870/rejection-correction-input")
+async def test_rejection_correction_rides_the_next_generation_provenance(stack_env):
+    """A rejection's correction is the next generation's declared input.
+
+    The denial reason is not just a status string: the next cycle carries it
+    as a declared, durable cycle input (``evolve_rejection_correction``) so
+    the generation the Agent plans reflects the corrective feedback (#2870
+    review). Pinned on the same ``_run_one_cycle`` seam ``run_loop`` ticks
+    through with the recorded correction.
+    """
+    env = stack_env
+    await _delegate(env.scope, env.root)
+    service: _EvolutionService = env.service
+    actor, _reason = await service._resolve_cadence_actor()
+    assert actor is not None
+    first = await service._run_one_cycle(actor_principal_id=actor)
+    denied = await service.decide_generation(
+        first, approved=False, decider="human-owner", reason="avoid the eval-dodge prompt"
+    )
+    assert denied[0]["decision"] == "rejected"
+    second = await service._run_one_cycle(
+        actor_principal_id=actor,
+        rejection_correction=service._generation_correction or "",
+    )
+    run = await env.runs.get_run(second)
+    assert run is not None
+    assert run.provenance["evolve_rejection_correction"] == "avoid the eval-dodge prompt"
+
+
 @pytest.mark.ac("#2870/attention-one-decision")
 async def test_attention_surfaces_the_pending_stack_as_one_decision(
     stack_env, monkeypatch: pytest.MonkeyPatch
@@ -492,6 +619,11 @@ async def test_attention_surfaces_the_pending_stack_as_one_decision(
     # Attention reads through the one evolution service seam; the fixture's
     # real service (real canonical Runs, real decision stream) is that seam.
     monkeypatch.setattr("services.evolution.get_evolution_service", lambda: env.service)
+    # The stack projects only into the Evolution service's own workspace
+    # (workspace-scoping review fix); point the canonical owner — and thus
+    # the service's workspace_id — at the workspace the test reads Attention
+    # from.
+    env.owner.config.workspace_id = workspace.id
 
     run1 = await _admit_generation(env, cycle_number=1, parent_run_id=None)
     run2 = await _admit_generation(env, cycle_number=2, parent_run_id=run1.run_id)
