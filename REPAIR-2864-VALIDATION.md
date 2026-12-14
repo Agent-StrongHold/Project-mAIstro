@@ -14,7 +14,7 @@ All gate commands below used `RATCHET_BASE_REV=5fe850ae093d3792725f70eddd3b68a73
 - `uv run python scripts/check-shipped-surface-truth.py --require-clean`: exit 0.
 - These match all three blocking commands in `.github/workflows/vulture-ratchet.yml:76-85`. The named exact-debt-ledger failure does **not** reproduce; no new ledger amendment is justified.
 - `uv run python scripts/check-execution-lifecycles.py`: exit 1: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
-- Before completing the pending merge, ratchet output correctly still names merge-base `c8580af36f82`; repeat against the committed merge before final handoff.
+- Completed the preserved merge as `89f1f2ede6`; `git merge-base HEAD 5fe850ae093d3792725f70eddd3b68a73a65ed61` now returns the supplied base. Repeated all four gates on that commit: Vulture=0, provenance=0, shipped-surface=0, execution-lifecycles=1. All ratchets now report trusted base `5fe850ae093d`; the exact same lifecycle authorization failure remains.
 - `uv run ruff check .`: exit 0.
 - `uv run ruff format --check .`: exit 0; 8043 files already formatted.
 - `uv run pytest packages/commerce/tests -x -q`: exit 0; 128 passed in 0.80s. Dependency warnings only (asyncio fixture scope unset; CallSpec2 renamed).
@@ -33,7 +33,7 @@ Read Accepted ADR-081226-a66b (Run/NodeRun/Attempt ownership) and ADR-081226-6b4
 
 ## Handoff
 - Checked 1 issue; completed focused validation; skipped 0 issues; 1 blocking gate. No speculative production, test, grant or quality-ledger edits.
-- Complete the preserved base merge and repeat gates using the committed merge-base. If the lifecycle failure remains, an authorized owner must land the policy decision separately on the trusted base.
+- Preserved base merge and post-merge gate validation are complete. The lifecycle failure remains; an authorized owner must land the policy decision separately on the trusted base.
 - Connect governed actions to the existing canonical authorization boundary with meaningful allow/deny tests; verify backend-only credential composition rather than only provider private methods.
 - Obtain finalized BookMaker PDFs and secret-backed sandbox access, then retain privacy-safe submission evidence. Hosted/integration CI remains UNVERIFIED.
 - Verdict: BLOCKED; this is not integration approval.
