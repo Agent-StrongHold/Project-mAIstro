@@ -1,5 +1,75 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Develop-sync salvage and real-PG verification at `b7519be3acea` — job `a4fc75e2c1f14bf7b7ddee1364249e04`
+
+**BLOCKED, not certified (owner hosted CI + deployed provider UAT boundary unchanged).**
+Frozen scope is #2724 only; starting head `451b4d798d597f7c8a6da9efd1abc040d92c568f`
+with an in-progress merge of `origin/develop` `fb5ff64db236f5a803117fa0d460bd2c0240913c`
+(#2839/#2827 fusion graph) left by rate-limited job `1902e3300db34329b816a6c1abf7671d`.
+Salvaged without reset/discard: resolved the sole conflict in `ATTEMPT-RETRO.md`,
+verified `quality/vulture-baseline.json` has zero diff vs `origin/develop` (the
+single deleted `overall` row came from `fb5ff64db2`), and committed the merge as
+`b7519be3acead510357c2605140623311abe7eb7`. No driver `check-*.log` files exist
+in this job directory; no driver verification claimed. Earlier `check-1.log`
+finding (`C901 lifespan` in `packages/hive-conductor/backend/main.py:213`) was
+confirmed already resolved (`ruff check .` exits 0).
+
+Fresh commands executed at `b7519be3acea` (all via `uv run`, 300–900s timeouts):
+
+- `python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`:
+  exit 0, **1195 reviewed identities -> 1195 findings**, unclassified 0 (no dead
+  identities; no ledger amendment warranted).
+- `ruff check .` (exit 0), `ruff format --check .` (exit 0, 8121 files),
+  `check-radon-baseline.py` (exit 0, 124 -> 124), `check-suite-inventory.py`
+  (exit 0, 21 suites / 41758 unique identities / 0 duplicates),
+  `check-reachability.py` (exit 0, 75/1632), `check-reachability-dispositions.py`
+  (exit 0, 75/75), `check-promotion-surface.py` (exit 0, 66 tolerated),
+  `check-durable-table-inventory.py` (exit 0, 138 tables),
+  `check-execution-lifecycles.py` (exit 0, 19 lifecycles),
+  `check-ratchet-provenance.py` (exit 0, 56 consumers),
+  `check-merge-markers.py` (exit 0), `check-test-duplicates.py` (exit 0, 2025 files).
+- `mypy --strict` on the 13 #2724 core source files (`maistro/interactions`,
+  `settings.py`, `attempt_executor.py`, `authoritative_fold.py`, `executor.py`):
+  exit 0 (`Success: no issues found in 13 source files`). Full
+  `mypy --strict packages/maistro-core/src` only flags `maistro_bootstrap.cli`
+  absent because the local venv has `--extra dev` rather than CI's `--all-extras`.
+- Real-PG18 setup resolved: inspected running container `maistro-2724-fe241628-pg`
+  (`127.0.0.1:55560`, `POSTGRES_DB=cert2724`, user `postgres`), confirmed
+  `alembic_version = 077` (`alembic heads` = `077 (head)`), and ran fail-loud
+  PG legs (`MAISTRO_REQUIRE_PG_LEGS=1`):
+  - Full #2724 real-PG + OIDC loopback + uvicorn SIGKILL restart + vectors battery
+    (`maistro-core/tests/interactions`, `test_pg_external_human_branch_requirements_2724.py`,
+    `test_pg_external_settlement_replicas.py`, `test_mixed_frontier_independence.py`,
+    `test_parked_pause_guards_2724.py`, `maistro-server/tests/api/test_pg_external_continuation_2724.py`,
+    `test_external_oidc_door_2724.py`, `test_process_restart_2724.py`,
+    `test_interaction_invite_store_composition.py`, `test_interactions_gateway_2719.py`,
+    `tests/test_external_interaction_certification.py`,
+    `tests/test_external_interaction_production_vectors_2724.py`):
+    **385 passed, 1 xfailed** (0 failed, 0 skipped; the 1 xfail is the documented
+    in-memory reference-store `TestInviteReconstructionBoundary`).
+  - `tests/migrations/test_migration_chain.py` against `cert2724_mig`: **18 passed**.
+  - AC3 internal HITL + interaction regression:
+    `packages/hive-conductor/backend/tests -k "hitl or interaction"`: **169 passed**;
+    `packages/maistro-core/tests/runs` (real PG18, `MAISTRO_REQUIRE_PG_LEGS=1`):
+    **2124 passed, 4 skipped** (provider-gated, not PG).
+- `check-external-interaction-certification.py` (default and `--require-admissible`):
+  exit 0, **ADMISSIBLE landed=9/9** at `b7519be3acea`; `--gate`: exit 1 as designed
+  (`exit_ready=false`, `candidate_sha=null`, `claims={}` untouched).
+
+Acceptance assessment at `b7519be3acea`:
+- AC1/AC2: all local shipped-composition, real-PG18 (`MAISTRO_REQUIRE_PG_LEGS=1`),
+  loopback JWKS OIDC, and real-process SIGKILL restart tests passed (385 passed,
+  1 documented reference-store xfail; migration chain 18 passed). Deployed
+  email -> Entra AND Google -> scoped browser UI -> policy-required exact-effect
+  signing -> canonical continuation remains **UNVERIFIED** (requires deployed
+  provider test environments outside this isolated lane).
+- AC3: internal HITL regression passed (169 hive-conductor HITL/interaction +
+  2124 real-PG `maistro-core/tests/runs`).
+- AC4 / DOD: candidate SHA published above, all local quality/ratchet/real-PG
+  gates green, but green hosted CI pinned to the candidate SHA and deployed
+  Entra/Google UAT remain **UNVERIFIED** (lane cannot push or access deployed
+  providers). Owner action required; no source, test, or ledger edits made.
+
 ## Focused verification at `22533ade50fd` — job `7b340b394c7943259eb02791e0a76ab4`
 
 **BLOCKED, not certified.** Frozen scope is #2724 only, supplied starting SHA
