@@ -1,5 +1,13 @@
 # Issue #2866 validation checkpoint
 
+## Round 4 — verifier re-validation at head 7ef0a0c978 (2026-12-14)
+
+- Job ef9fa71576 supplied no `check-*.log` files (manifest `checks` is empty), so every deterministic check below was executed fresh in this round; no code was edited (verifier role).
+- Battery at head 7ef0a0c978, all green: `ruff check .` (all passed), `ruff format --check .` (8016 files), focused suites (38 pattern + 162 adjacent = **200 passed**), FULL `packages/hive-conductor/backend/tests` = **5463 passed, 125 skipped** (8m11s), mypy (AGENTS.md seven-package argv) = **Success: no issues found in 1046 source files**, and the five CI gates: check-suite-inventory (21 suites match), check-api-route-contracts (364 handlers, 0 canned), check-conductor-permission-matrix (52 API/23 UI), check-route-permissions (43 declared, none new), check_enumerations (no new gaps); `git diff --check` clean.
+- AC-3 proven live again: bookmaker.json seed sha256 `b885181b5b6c423e`, 5474 bytes, byte-identical to `packages/maistro-canvas/frontend/server/templates/dragons_new_friend.yaml`; `hitl_gates` = story/style/character/storyboard/pages gates in the issue's order; `requires_modules` = canvas.studio + catalog.books + commerce.fulfillment. 14 bookmaker/route tests pass (`-k "bookmaker or route"`).
+- DoD "no BookMaker-specific shell code" re-proven structurally: branch delta vs base c8580af36f touches only backend + docs files, and `git grep -il bookmaker` over both frontend trees (`packages/hive-conductor/frontend`, `packages/maistro-canvas/frontend`) finds nothing.
+- External blockers re-confirmed in this round's fresh dispatch snapshot (captured 2026-12-14T07:57Z): #2859 open/draft/merged=False; #2861, #2863, #2864, #2865 all state=open issues. AC-4 and the finalized-PDF DoD remain UNVERIFIED for external reasons; AC-1 proven, AC-2 PARTIAL (worksurface-tab entity, documented), AC-3 proven.
+
 ## Round 3 — writer re-validation at merged head 5037f65ac7 (2026-12-14)
 
 - Prior five attempts (4598ce…8737ac) all died to provider/rate-limit errors before executing any command; head was unchanged at 639367a224. Every claim below was re-executed fresh, not adopted from earlier retros.
