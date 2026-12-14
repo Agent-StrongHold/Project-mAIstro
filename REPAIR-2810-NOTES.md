@@ -73,3 +73,23 @@ Independent focused validation at the assigned head (all exit 0):
 Acceptance assessment: AC1 UNVERIFIED (no real registered-provider walkthrough or authorized artifact comparison); AC2 UNVERIFIED (no paired scenario/device/browser report); AC3 UNVERIFIED as a whole (focused server and transport-double tests pass, not real-browser outgoing-audio/membership/late-completion evidence); AC4 UNVERIFIED (Proposed ADR with privacy/cost/rollback text, but no owner ratification). Source inspection confirms final transcripts use the chat callback while partial transcripts only set display state (VoiceLiveControls.tsx:135–151,189–196); accepted ADR-083026-5fab retains canonical Run identity. Barge-in calls interrupt() at voiceLiveTransport.ts:244, refuting the stale prior finding that it has no call site. Provider session creation now uses shared_client (voice_live.py:180–185), and enumeration/typed-client prior gate failures do not reproduce.
 
 No tests or production code changed; inventory delta is unnecessary. Hosted Gate C completion remains UNVERIFIED: supplied status is in_progress and none of check-0..4 logs contains a canonical-install failure to repair. Do not fabricate a ledger change, provider evidence or owner approval. Stop here with BLOCKED; next action belongs to provider/browser evidence collection and owner review, not another deterministic rerun. Summary: checked 1 issue, completed 0 graduations, skipped 0, validation errors 0.
+
+## Round: develop-sync repair (2026-12-14, head c04f33d96b73)
+
+Supplied state: merge of origin/develop already in progress at starting HEAD 294d9ca15c with only ATTEMPT-RETRO.md conflicted (MERGE_HEAD fb5ff64db2 = develop's #2839 fusion PR); the named previous block was a driver-side provider error (gemini thought_signature), not a repo defect; Gate C supplied status in_progress, no canonical-install failure command supplied.
+
+Resolution (salvage, no reset/abort/clean):
+- Resolved ATTEMPT-RETRO.md by keeping the #2810 lane retro primary and appending the L2827 fusion round retro as a labeled appendix; committed merge b9a53a75cb.
+- Merged origin/develop c8580af36f (remaining #2880 backup-artifact isolation + #2878 M1 closeout commits) -> c04f33d96b. `git merge-base --is-ancestor origin/develop HEAD` now true. `git diff --numstat origin/develop -- quality/` = 60+/0- on shipped-surface-truth.json only (this lane's own prior additive rows; zero rows lost by the merges).
+
+Full deterministic re-validation at merged head c04f33d96b (all exit 0):
+- ruff check . / ruff format --check . (8023 files) — pass.
+- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: exit 0, 1195 reviewed identities / 1195 findings (multiset matches; develop's fusion lane delta reconciled, no amendment made).
+- pytest voice live + csp: 66 passed. pytest tests/test_backup_isolation.py tests/test_backup_restore_oracle.py (new in develop): 84 passed.
+- pytest packages/maistro-core/tests/graph: 2739 passed, 155 skipped, 4 xfailed. Full hive backend suite: 5467 passed, 124 skipped, 0 failed (8:19).
+- check-suite-inventory.py: 21 suites, 41566 unique identities, ok (develop's new tests + notes reconciled; no new note needed).
+- check-security-inventory.py, check_enumerations.py, check-frontend-typed-client.py: exit 0 each.
+- node --test voice-live-transport.test.mjs: 0 fail. mypy (core/server/turing/canvas/bootstrap/registry/ext-sdk): Success, 1046 files.
+- check-promotion-surface.py, check-radon-baseline.py (124→124), check-reachability.py, check-shipped-surface-truth.py --require-clean: exit 0 each.
+
+Graduation acceptance unchanged: ADR-121226-9f2e:112-119 still requires real-provider walkthrough (AC1), paired device/browser reports (AC2), real-browser audio-privacy verification (AC3), owner ratification (AC4) — owner-evidence-only, UNVERIFIED here. Hosted Gate C remains in_progress/unverified. No production or ledger changes this round.
