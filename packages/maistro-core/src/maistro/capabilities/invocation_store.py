@@ -41,15 +41,18 @@ _TABLE_DDL = """
 CREATE TABLE IF NOT EXISTS capability_invocations (
     invocation_id TEXT PRIMARY KEY,
     run_id TEXT NOT NULL,
-    node_run_id TEXT NOT NULL,
-    attempt_id TEXT NOT NULL,
+    node_run_id TEXT,
+    attempt_id TEXT,
+    scope_kind TEXT NOT NULL DEFAULT 'node',
     binding_id TEXT NOT NULL,
     effect_key TEXT NOT NULL,
     effect_scope TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL,
     revision INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL,
-    payload_json TEXT NOT NULL
+    payload_json TEXT NOT NULL,
+    CHECK ((scope_kind = 'node' AND node_run_id IS NOT NULL AND attempt_id IS NOT NULL)
+        OR (scope_kind = 'run' AND node_run_id IS NULL AND attempt_id IS NULL))
 );
 CREATE INDEX IF NOT EXISTS idx_capability_invocation_effect
     ON capability_invocations (
@@ -111,6 +114,27 @@ class SqliteInvocationStore:
                 await self._conn.execute(
                     "ALTER TABLE capability_invocations ADD COLUMN revision INTEGER NOT NULL DEFAULT 0"
                 )
+            if "scope_kind" not in existing:
+                # SQLite cannot drop NOT NULL or add a table CHECK in place.
+                # Copy under the schema-upgrade transaction, preserving every row.
+                await self._conn.execute(
+                    "ALTER TABLE capability_invocations RENAME TO capability_invocations_legacy"
+                )
+                await self._conn.execute("DROP INDEX IF EXISTS idx_capability_invocation_effect")
+                await self._conn.execute("DROP INDEX IF EXISTS idx_capability_invocation_attempt")
+                await self._conn.execute(
+                    "DROP INDEX IF EXISTS uq_capability_invocation_active_effect"
+                )
+                await execute_schema_script(self._conn, _TABLE_DDL)
+                await self._conn.execute(
+                    """INSERT INTO capability_invocations (
+                        invocation_id, run_id, node_run_id, attempt_id, binding_id,
+                        effect_key, effect_scope, status, revision, created_at, payload_json
+                    ) SELECT invocation_id, run_id, node_run_id, attempt_id, binding_id,
+                        effect_key, effect_scope, status, revision, created_at, payload_json
+                    FROM capability_invocations_legacy"""
+                )
+                await self._conn.execute("DROP TABLE capability_invocations_legacy")
             await execute_schema_script(self._conn, _CLAIM_DDL)
 
     async def create(self, invocation: Invocation) -> Invocation:
@@ -148,8 +172,8 @@ class SqliteInvocationStore:
                 await self._conn.execute(
                     """INSERT INTO capability_invocations (
                         invocation_id, run_id, node_run_id, attempt_id, binding_id,
-                        effect_key, effect_scope, status, revision, created_at, payload_json
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                        effect_key, effect_scope, status, revision, created_at, payload_json, scope_kind
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                     self._row_values(invocation),
                 )
                 await self._conn.commit()
@@ -167,18 +191,18 @@ class SqliteInvocationStore:
 
     async def get(self, invocation_id: str) -> Invocation | None:
         cursor = await self._conn.execute(
-            "SELECT payload_json FROM capability_invocations WHERE invocation_id = ?",
+            "SELECT payload_json, scope_kind FROM capability_invocations WHERE invocation_id = ?",
             (invocation_id,),
         )
         row = await cursor.fetchone()
-        return Invocation.model_validate_json(str(row[0])) if row is not None else None
+        return _row_to_invocation(row) if row is not None else None
 
     async def save(self, invocation: Invocation) -> Invocation:
         async with self._lock:
             cursor = await self._conn.execute(
                 """UPDATE capability_invocations SET
                     run_id = ?, node_run_id = ?, attempt_id = ?, binding_id = ?,
-                    effect_key = ?, effect_scope = ?, status = ?, revision = ?, created_at = ?, payload_json = ?
+                    effect_key = ?, effect_scope = ?, status = ?, revision = ?, created_at = ?, payload_json = ?, scope_kind = ?
                    WHERE invocation_id = ? AND revision = ?""",
                 (
                     invocation.run_id,
@@ -193,6 +217,7 @@ class SqliteInvocationStore:
                     invocation.model_copy(
                         update={"revision": invocation.revision + 1}
                     ).model_dump_json(),
+                    invocation.scope_kind,
                     invocation.invocation_id,
                     invocation.revision,
                 ),
@@ -225,7 +250,7 @@ class SqliteInvocationStore:
             try:
                 await self._conn.execute("BEGIN IMMEDIATE")
                 cursor = await self._conn.execute(
-                    """SELECT payload_json FROM capability_invocations
+                    """SELECT payload_json, scope_kind FROM capability_invocations
                        WHERE run_id = ? AND effect_scope = ? AND binding_id = ?
                          AND effect_key = ?
                        ORDER BY created_at DESC, invocation_id DESC LIMIT 1""",
@@ -238,7 +263,7 @@ class SqliteInvocationStore:
                 )
                 row = await cursor.fetchone()
                 if row is not None:
-                    existing = Invocation.model_validate_json(str(row[0]))
+                    existing = _row_to_invocation(row)
                     if existing.status is InvocationStatus.COMPLETED:
                         await self._conn.rollback()
                         return existing
@@ -251,8 +276,8 @@ class SqliteInvocationStore:
                 await self._conn.execute(
                     """INSERT INTO capability_invocations (
                         invocation_id, run_id, node_run_id, attempt_id, binding_id,
-                        effect_key, effect_scope, status, revision, created_at, payload_json
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                        effect_key, effect_scope, status, revision, created_at, payload_json, scope_kind
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                     self._row_values(invocation),
                 )
                 await self._conn.commit()
@@ -281,12 +306,12 @@ class SqliteInvocationStore:
     ) -> list[Invocation]:
         params: tuple[str, ...]
         if effect_scope is not None:
-            query = """SELECT payload_json FROM capability_invocations
+            query = """SELECT payload_json, scope_kind FROM capability_invocations
                WHERE run_id = ? AND effect_scope = ? AND binding_id = ? AND effect_key = ?
                ORDER BY created_at ASC, invocation_id ASC"""
             params = (run_id, effect_scope, binding_id, effect_key)
         elif node_run_id is not None:
-            query = """SELECT payload_json FROM capability_invocations
+            query = """SELECT payload_json, scope_kind FROM capability_invocations
                WHERE run_id = ? AND node_run_id = ? AND binding_id = ? AND effect_key = ?
                ORDER BY created_at ASC, invocation_id ASC"""
             params = (run_id, node_run_id, binding_id, effect_key)
@@ -295,17 +320,17 @@ class SqliteInvocationStore:
             # binding+effect_key pair (the develop list_effect contract). In
             # SQL the discriminator is dropped rather than bound to NULL: an
             # ``= NULL`` comparison matches no row at all.
-            query = """SELECT payload_json FROM capability_invocations
+            query = """SELECT payload_json, scope_kind FROM capability_invocations
                WHERE run_id = ? AND binding_id = ? AND effect_key = ?
                ORDER BY created_at ASC, invocation_id ASC"""
             params = (run_id, binding_id, effect_key)
         cursor = await self._conn.execute(query, params)
         rows = await cursor.fetchall()
-        return [Invocation.model_validate_json(str(row[0])) for row in rows]
+        return [_row_to_invocation(row) for row in rows]
 
     async def list_ambiguous(self, *, stale_before: datetime) -> list[Invocation]:
         cursor = await self._conn.execute(
-            """SELECT payload_json FROM capability_invocations
+            """SELECT payload_json, scope_kind FROM capability_invocations
                WHERE status IN (?, ?, ?)
                ORDER BY created_at ASC, invocation_id ASC""",
             (
@@ -315,7 +340,7 @@ class SqliteInvocationStore:
             ),
         )
         rows = await cursor.fetchall()
-        items = [Invocation.model_validate_json(str(row[0])) for row in rows]
+        items = [_row_to_invocation(row) for row in rows]
         return [
             item
             for item in items
@@ -343,7 +368,16 @@ class SqliteInvocationStore:
             invocation.revision,
             invocation.created_at.timestamp(),
             invocation.model_dump_json(),
+            invocation.scope_kind,
         )
+
+
+def _row_to_invocation(row: object) -> Invocation:
+    payload, scope_kind = row  # type: ignore[misc]
+    invocation = Invocation.model_validate_json(str(payload))
+    if invocation.scope_kind != scope_kind:
+        raise ValueError("Invocation payload scope disagrees with persisted scope_kind")
+    return invocation
 
 
 __all__ = ["SqliteInvocationStore"]
