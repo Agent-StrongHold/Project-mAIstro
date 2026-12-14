@@ -1,33 +1,32 @@
 {
-  "baseline_set": "m1-pre-cutover-v1",
-  "captured_from_commit": "8f9fc22984b9598f5d7d6453a24d1f9239ddd3da",
-  "fixtures": [
-    {
-      "path": "fixtures/v1/builders.json",
-      "product": "builders",
-      "sha256": "dbef4122855bb12030babbba91eb801da8b9a3d8f09dd63527454a68ae118f25"
-    },
-    {
-      "path": "fixtures/v1/conductor.json",
-      "product": "conductor",
-      "sha256": "3e90b2e37fd01d7c852c7e186ed39cb17672b24c4002f1285cd6179b16d13aad"
-    },
-    {
-      "path": "fixtures/v1/evolve.json",
-      "product": "evolve",
-      "sha256": "0fd15bbf1b588c5510d3e2ed143d16bb85ac9806158b440986ee4a7f86a5012f"
-    },
-    {
-      "path": "fixtures/v1/schedules.json",
-      "product": "schedules",
-      "sha256": "4615d6c74f63f692c2e0dbba1811bf525338072da4470c2d30975e924bb4f619"
-    }
-  ],
+  "baseline_set": "m1-post-cutover-v2",
+  "schema_version": 2,
   "required_products": [
     "builders",
-    "conductor",
-    "evolve",
-    "schedules"
+    "inspection",
+    "schedules",
+    "evolve"
   ],
-  "schema_version": 1
+  "fixtures": [
+    {
+      "path": "fixtures/v2/builders.json",
+      "product": "builders",
+      "sha256": "c55aa5ebff690930d28a23f2dc05cf7443614719f73cd26ec2729d3c9f2e39d7"
+    },
+    {
+      "path": "fixtures/v2/inspection.json",
+      "product": "inspection",
+      "sha256": "3825018308103b9f5eba342962a7601e95c7dbd726c3e7154d4e742dd42372b7"
+    },
+    {
+      "path": "fixtures/v2/schedules.json",
+      "product": "schedules",
+      "sha256": "a68f34ad6cd161a39fdd52aae8b59820d22075ef403656d8e21f3a7fa9bb0fd6"
+    },
+    {
+      "path": "fixtures/v2/evolve.json",
+      "product": "evolve",
+      "sha256": "b1cccc0e0816c2f4e44e6df85dfed86c24217491d00e83bf7e5a8aa900acf61d"
+    }
+  ]
 }

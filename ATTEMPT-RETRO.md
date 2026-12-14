@@ -20,5 +20,11 @@
 
 ## What might work next
 - CI-repair/grant round: append the 3 new vulture identities to `quality/vulture-baseline.json` and prune the `sqlite_invocation_quota.py::unused method 'balance'` row (multiset — keep duplicates), keyed per `scripts/check-vulture-baseline.py` output.
-- Merge origin/develop (2 commits ahead: 48ec425421, 5fe850ae09; fast-forwardable, no overlap with my files expected) before integration.
+- Merge origin/develop (2 commits ahead: 48ec425421, 5fe850ae09) — resolved this round: single `ATTEMPT-RETRO.md` conflict, #2891 retro kept primary, #2888 decomposition round preserved as labeled appendix below.
 - Downstream: Stronghold adapter ports the conformance rules; #2888 Lightning node supplies the settle leg of `settle_report`.
+
+### Appendix — #2888 decomposition lane round (develop side, `5fe850ae09`)
+- Tried: read dispatch context (issue #2888 + the #2882 owner-decision thread); grounded in ADR-021/023/025/027, SPEC-018, `identity/_crypto.py` (`_PATHS:50-58`, derive_named:95, import guard `:20-24`), `protocols/coins.py:67` (CoinLedger one-method boundary), docker-compose/bootstrap (no Lightning answer), repo-wide grep proving no `lnd|keysend|lightning|bip322|lnrpc` runtime code. Wrote `docs/planning/epic-2888-slices.md` (7 slices, dependency order, per-slice scope + acceptance) and `epic-2888-slices.json` (exact `{slug,title,p}` schema). Validated: JSON schema script, `check-doc-links.py` (0 broken / 4017 files), ruff check + format (8011 files).
+- Worked: evidence-first decomposition (every gap claim a verified file:line); prior-epic format conventions → first-pass JSON schema pass.
+- Didn't: first draft cited "the import guard at `:26`" in `_crypto.py`; the raise is at `:20-24` — caught by re-checking line numbers before committing.
+- Next: supervisor validates `epic-2888-slices.json`, seeds the 7 slices into the backlog; epic owner reviews scope (slice 5 must not grow CoinLedger balances — stays #2889); slice 1 (ADR reactivation) lands first, then slices 2–6 in order. Plan touches no product code, ledgers, or gates.
