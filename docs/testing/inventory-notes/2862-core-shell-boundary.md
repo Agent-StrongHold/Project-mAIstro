@@ -372,3 +372,44 @@ green. AC1 remains PARTIAL (subsystem chunks still ship; burn is #2274's,
 shell scope with #2861/#2863/#2864); `packages/hive-conductor` byte-identical
 to f63d3f860e so the round-4 docker harness evidence (269 passed / 0 failed)
 carries over.
+
+## Verification round 8 (2026-12-15, head aa1942ed40) — verify phase, driver checks supplied + independent re-execution
+
+Verify/writer round at the exact assigned head aa1942ed40 (only delta over 02bd617e4d:
+round-8 repair docs). Driver check-*.log files supplied this time and all green:
+`uv sync --locked --extra dev` OK; `ruff check .` all checks passed; `ruff format
+--check .` 8026 files; pytest `test_first_run.py` + `test_no_ungoverned_model_path.py`
+16 passed; pytest hive contract suites (design-loop host, time-travel, setup-first-run,
+shell/degraded) 28 passed; suite-inventory hive-backend 5555 / maistro-core 21095 /
+maistro-design 783. Every claim below re-executed by the verifier at this head
+(inventory-delta unchanged at backend +5; full `check-suite-inventory.py`: 21/21
+suites, 41554 identities, 0 duplicates):
+
+- Boundary/DoD non-vacuously re-proven: `node --test tests/ci/shell-boundary.test.cjs`
+  5/5; independent out-of-tree fixture (`src/lib/Bad.tsx` re-exporting
+  `../packages/canvas/widget`) → gate exit 1 naming the file, clean fixture → exit 0;
+  fresh `npm run build` green (boundary gate first: package.json:8), DesignStudio
+  78.69 kB / DeckBuilder 31.48 kB as package chunks; ESLint `no-restricted-imports`
+  confirmed at eslint.config.js:84-95.
+- AC3 re-proven: shell/degraded/composition suites **104 passed**; backend authority
+  `backend/main.py:100-157` (`app.state.optional_routers`, kind-only public error);
+  `lib/packageMounts.ts` projects `/health` (no second authority); App.tsx:248-259
+  renders package routes only through the registry loop, each wrapped in
+  PackageMountGate; `e2e/package-mount-report.spec.ts` **3/3**.
+- AC4/AC5 re-proven: `check-frontend-no-bee-theme.py` OK (AppShell.tsx:141 "mAIstro's
+  Workshop", WorkspaceAgentDock.tsx:46 "Workshop Agent");
+  `check-workspace-retirement.py` 89 entries match; `check-merge-markers.py` OK;
+  CI-exact vulture exit 0 (1195 identities, base 09ad85d61ee5, unclassified 0).
+- Closure keywords: 0 in PR #2881 body ("Refs #2862" only) and 0 in commit subjects
+  09ad85d61ee5..HEAD (snapshot + git log scan).
+- Hosted CI at aa1942ed40: 81 check-runs — 39 success, 42 in_progress at snapshot →
+  integration UNVERIFIED.
+- AC1 end-state remains UNMET at this head, re-proven by the fresh build: subsystem
+  chunks still ship (Goals 10.38 kB, Backlog 22.75 kB, DagRuns 9.82, DagBuilder 20.89,
+  Missions 18.54, RSI 18.05, Chat 16.64, Attention 16.33, KnowledgeBase 17.03, …) and
+  App.tsx:30-53 still lazy-imports ~22 subsystem pages. Nav is Project-first
+  (AppShell fullNav = Home/Credentials/Settings only). Deep-link routes are retained
+  pending the open #2274 burn (ADR-120326-b51e decision 7, deletion-last); the
+  worksurface shell scope (pattern picker, import/export, widget registry) stays with
+  open siblings #2861/#2863/#2864 per the issue's dependency line. No in-lane repair
+  exists that does not duplicate another issue's authority.
