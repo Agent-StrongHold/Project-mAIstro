@@ -1,25 +1,25 @@
 ## What I tried
-- Confirmed assigned worktree/head (`0d448de5b083ef8a730cf7976b29eb01d750ebd4`) and clean starting state; read dispatch context, issue criteria, driver check logs, prior result, and commerce inventory note.
-- Reviewed ADR-081226-a66b (canonical Run/NodeRun/Attempt ownership), ADR-068 (authorization), ADR-097 (forward-only policy statuses), and proposed ADR-120826-2711 (commercial ownership boundary).
-- Ran the CI-exact vulture command and the execution-lifecycle gate against trusted base `c8580af36f82d78cbc152863e49daeb70638d924`.
-- Re-ran commerce tests and suite inventory; inspected widget production code and CLI integration coverage.
-- No implementation or test change is justified without an approved lifecycle policy authorization; wrote this retrospective for handoff.
+- Froze scope to issue #2864 at assigned head `82e323c60e84e602bfa409088e0aca8710eb906a`; verified clean tree and supplied base before running gates.
+- Read repository instructions, dispatch issue criteria, driver check-0..4 logs, historical retrospective, relevant ADRs and commerce implementation/adjacent tests.
+- Ran all three exact-debt-ledger commands, the execution-lifecycle gate, ruff check/format, commerce pytest and suite inventory with long timeouts.
+- Recorded acceptance evidence and limitations in `REPAIR-2864-VALIDATION.md`; no speculative production/test/ledger edits.
 
 ## What worked
-- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: exit 0; 1190 findings, `unclassified: 0`, `commerce-unused-function: 0`.
-- `uv run pytest packages/commerce/tests -x -q`: 128 passed; CLI tests exercise generated PDF fixtures through real local preflight and a stubbed Lulu client, plus non-book flows.
-- `uv run python scripts/check-suite-inventory.py --suite packages/commerce/tests`: 128 collected/unique IDs; inventory matches.
-- Driver logs `check-1.log` and `check-2.log` report ruff and format checks passed; `check-0.log` confirms dependency sync.
-- `packages/commerce/src/commerce/services/preflight.py` contains production preflight; `packages/commerce/tests/test_cli.py` exercises shell composition. No live provider acceptance is claimed.
+- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: exit 0, 1190 findings, 0 unclassified, 0 commerce-unused-function; repeated with explicit supplied RATCHET_BASE_REV.
+- `check-ratchet-provenance.py` and `check-shipped-surface-truth.py --require-clean` with supplied base: exit 0. Named exact-debt-ledger failure is not reproduced locally.
+- `uv run ruff check .` and `uv run ruff format --check .`: pass.
+- `uv run pytest packages/commerce/tests -x -q`: 128 passed; suite inventory: 128 unique identities, matches existing note, no test changes needed.
+- Local shell/preflight tests execute production composition with generated PDF fixtures and a stubbed Lulu HTTP boundary, including remote-URL refusal and non-book formats.
 
 ## What didn't
-- `RATCHET_BASE_REV=c8580af36f82d78cbc152863e49daeb70638d924 uv run python scripts/check-execution-lifecycles.py` exited 1: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
-- `packages/commerce/src/commerce/widgets/order_table.py:97-175` exposes state-based action metadata only; `packages/commerce/tests/test_widgets.py:148-208` checks metadata, not server-side reauthorization. Governed-action authorization remains UNVERIFIED.
-- `packages/commerce/tests/test_cli.py:133-214` generates PDFs and stubs Lulu HTTP; no actual finalized BookMaker artifact or secret-backed sandbox receipt is evidenced. Live sandbox acceptance remains UNVERIFIED.
-- An initial local JSON extraction used the wrong shape and failed with `AttributeError: 'list' object has no attribute 'get'`; corrected extraction yielded the complete issue criteria.
+- `RATCHET_BASE_REV=5fe850ae093d3792725f70eddd3b68a73a65ed61 uv run python scripts/check-execution-lifecycles.py` exits 1: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
+- Supplied base resolves but merge-base remains `c8580af36f82d78cbc152863e49daeb70638d924`; candidate changes cannot authorize this policy addition.
+- `widgets/order_table.py:97-175` exposes state-based action metadata; server-side governed-action reauthorization remains UNVERIFIED.
+- `tests/test_cli.py:35-65,136-215` uses generated blank PDFs and stubbed HTTP, not a finalized BookMaker export and actual sandbox receipt; live DoD remains UNVERIFIED.
+- Pytest emits dependency deprecation warnings: `asyncio_default_fixture_loop_scope` unset and `CallSpec2 has been renamed to CallSpec`; no test failures.
 
 ## What might work next
-- Obtain an authorized, already-landed lifecycle policy decision; rerun the lifecycle gate against that trusted base. Do not self-authorize from this candidate branch.
-- Identify the canonical governed-action handler and prove server-side allow/deny enforcement without adding a second authorization path.
-- Execute the shell order flow using an actual finalized BookMaker PDF pair and secret-backed sandbox credentials; retain the provider receipt.
-- Re-run CI-exact gates after those prerequisite evidence/policy gaps are addressed; do not change ledgers speculatively.
+- Authorized owner must land lifecycle authorization separately on the trusted base, then re-run the lifecycle gate; do not self-authorize a candidate grant or rename the enum to evade detection.
+- Wire governed actions through the existing canonical authorization boundary and prove allow/deny enforcement server-side; do not create another authorization authority.
+- Supply a finalized BookMaker PDF pair and secret-backed sandbox credentials, execute shell submission and retain a privacy-safe provider receipt.
+- Re-run integration CI after prerequisites are resolved; local exact-debt-ledger already passes and does not justify ledger amendments.
