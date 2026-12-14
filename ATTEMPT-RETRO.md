@@ -23,3 +23,6 @@
 
 ### Develop lineage (0d811a2355, #2886 run-scoped approval round — preserved from the merge conflict)
 - L2886's full retro as it landed on develop: develop sync to 5fe850ae09, grounded issue #2886 in PR #2879's run-scoped context, produced ADR-121426-1c9d (`docs/adr/ADR-121426-1c9d-run-scoped-approval-decision.md`) with the governed_invocation refusal test, inventory note + scratch files recorded on develop.
+
+### Develop lineage (09ad85d61e, #2889 decomposition repair round 2 — preserved from the merge conflict)
+- Full retro as it landed on develop: resolved the stale mid-merge state per house pattern (commits 683040f48a/8bb5b86db7), re-validated the epic-2889 slice plan (7 slices, JSON+MD contract, ruff, doc-links 4026 files/0 broken, fitness pytest 13 passed), re-verified every cited ADR/src path against reachable production code (`protocols/coins.py:67`, `runs/admission.py:85`, no `graph/admission.py`, no `fleet_ops` in packages/*/src). Noted driver check-*.log files absent from that job dir too.
