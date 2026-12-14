@@ -1,0 +1,9 @@
+[
+  {"slug": "lightning-node-decision-and-adr-reactivation", "title": "Decide node implementation, chain source, path naming and liquidity defaults; reactivate ADR-027", "p": "P0"},
+  {"slug": "lightning-seed-derivation-path", "title": "Add Lightning node/wallet derivation paths to the ADR-021 seed hierarchy for per-principal keys", "p": "P0"},
+  {"slug": "lightning-node-infra-opt-in-service", "title": "Run the Lightning node as an opt-in mAIstro infra service keyed from the seed hierarchy", "p": "P0"},
+  {"slug": "channel-liquidity-policy", "title": "Policy-gated channel open/close with durable, fail-closed liquidity caps and admin approval", "p": "P1"},
+  {"slug": "keysend-send-receive-transport", "title": "Keysend send/receive with custom TLV records, budget guards and payment provenance", "p": "P1"},
+  {"slug": "adr-027-friend-handshake-transport", "title": "ADR-027 friend handshake over keysend: discovery, BIP-322 scope request, session keys, substrate data plane", "p": "P1"},
+  {"slug": "signet-end-to-end-certification", "title": "Two-node signet certification executing the in-scope ADR-027 acceptance checklist", "p": "P2"}
+]

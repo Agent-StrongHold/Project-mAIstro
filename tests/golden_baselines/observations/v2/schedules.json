@@ -1,0 +1,171 @@
+{
+  "capture_command": "python -m tests.cross_product_parity.capture_schedule_inspection",
+  "change_reason": "The v1 audit status completed drifted: canonical admission audits queued before the Run completes.",
+  "scenarios": {
+    "late_occurrence_is_catchup": {
+      "scheduled_for": "2026-08-21T12:00:00+00:00",
+      "catchup": true
+    },
+    "on_time_occurrence_is_not_catchup": {
+      "scheduled_for": "2026-08-21T12:00:00+00:00",
+      "catchup": false
+    },
+    "overlap_skip_does_not_stack": {
+      "new_fire_count": 0
+    },
+    "fire_produces_canonical_run_and_provenance": {
+      "run": {
+        "run_id": "8e79ce74327d4a7a8134d192a00fec7d",
+        "workspace_id": "parity-schedule-ws",
+        "project_id": "80dbee07201a4b9c821be2c2384a1467",
+        "graph": {
+          "graph_id": "41760ec03f304bbea0527250486ae223",
+          "workspace_id": "parity-schedule-ws",
+          "project_id": "80dbee07201a4b9c821be2c2384a1467",
+          "content_hash": "08362d702e9198cb0cc55a8ea0e3008caed5cfe7a6dd885352d6d030ad4cded6",
+          "definition_json": "{\"graph_id\":\"41760ec03f304bbea0527250486ae223\",\"workspace_id\":\"parity-schedule-ws\",\"project_id\":\"80dbee07201a4b9c821be2c2384a1467\",\"name\":\"canonical parity schedule\",\"description\":\"\",\"nodes\":[{\"node_id\":\"6ba3fa3fe15f44d7a5bb47d12ff54870\",\"node_type\":\"transform.alias_keys\",\"name\":\"\",\"parameters\":{\"mapping\":{}},\"binding_ids\":[],\"permissions\":{},\"policies\":{},\"inputs\":{},\"outputs\":{},\"metadata\":{},\"source_template\":null}],\"edges\":[],\"metadata\":{\"entry_node\":\"6ba3fa3fe15f44d7a5bb47d12ff54870\"},\"source_template\":{\"template_id\":\"sched-prov\",\"template_version\":1,\"template_hash\":\"2593f2c04fdbf7682fa47a61fa3d8dcde1b29eef3b509afea06745c82bab73fd\"}}"
+        },
+        "status": "completed",
+        "parent_run_id": null,
+        "parent_node_run_id": null,
+        "persona_id": null,
+        "actor_principal_id": "builders-parity-owner",
+        "initiating_principal_id": "builders-parity-owner",
+        "acting_principal_id": "builders-parity-owner",
+        "provenance": {
+          "admission_source": "schedule",
+          "schedule_id": "s-prov",
+          "scheduled_for": "2026-08-21T12:00:00+00:00",
+          "catchup": true,
+          "scheduler_service_id": "hive-scheduler",
+          "schedule_trigger": "recurring",
+          "request_id": "5648d95f028b"
+        },
+        "retention_expires_at": null,
+        "goal_id": null,
+        "goal_revision": null,
+        "result": {},
+        "error": null
+      },
+      "audit": {
+        "id": "3ca37240-72d9-4758-99fc-1ddb8839dbb4",
+        "action": "schedule_run",
+        "actor": "system",
+        "target": "s-prov",
+        "detail": {
+          "dag_id": "sched-prov",
+          "run_id": "8e79ce74327d4a7a8134d192a00fec7d",
+          "status": "queued",
+          "template_version": 1
+        },
+        "severity": "info"
+      }
+    },
+    "fire_advances_durable_cursor_once": {
+      "schedule_id": "parity-schedule",
+      "workspace_id": "parity-schedule-ws",
+      "project_id": "d8a1ee4644e247d180cf7fc152a4fb8d",
+      "name": "canonical parity schedule",
+      "cron": "0 * * * *",
+      "timezone": "UTC",
+      "graph_template_id": "parity-schedule-template",
+      "template_version": null,
+      "inputs": {},
+      "enabled": true,
+      "overlap_policy": "skip",
+      "catchup_window_seconds": 3600.0,
+      "max_runs": null,
+      "runs_so_far": 1,
+      "last_fired_at": "2026-08-21T12:00:00Z",
+      "last_run_id": "8149bb713f9c47599307cf931786bfdf",
+      "next_due_at": "2026-08-21T13:00:00Z",
+      "recovered_occurrences": [],
+      "pending_fires": [],
+      "persona_id": null,
+      "actor_principal_id": "builders-parity-owner"
+    },
+    "restart_preserves_cursor_without_second_run": {
+      "before": {
+        "schedule_id": "parity-schedule",
+        "workspace_id": "parity-schedule-ws",
+        "project_id": "d8a1ee4644e247d180cf7fc152a4fb8d",
+        "name": "canonical parity schedule",
+        "cron": "0 * * * *",
+        "timezone": "UTC",
+        "graph_template_id": "parity-schedule-template",
+        "template_version": null,
+        "inputs": {},
+        "enabled": true,
+        "overlap_policy": "skip",
+        "catchup_window_seconds": 3600.0,
+        "max_runs": null,
+        "runs_so_far": 1,
+        "last_fired_at": "2026-08-21T12:00:00Z",
+        "last_run_id": "8149bb713f9c47599307cf931786bfdf",
+        "next_due_at": "2026-08-21T13:00:00Z",
+        "recovered_occurrences": [],
+        "pending_fires": [],
+        "persona_id": null,
+        "actor_principal_id": "builders-parity-owner"
+      },
+      "after": {
+        "schedule_id": "parity-schedule",
+        "workspace_id": "parity-schedule-ws",
+        "project_id": "d8a1ee4644e247d180cf7fc152a4fb8d",
+        "name": "canonical parity schedule",
+        "cron": "0 * * * *",
+        "timezone": "UTC",
+        "graph_template_id": "parity-schedule-template",
+        "template_version": null,
+        "inputs": {},
+        "enabled": true,
+        "overlap_policy": "skip",
+        "catchup_window_seconds": 3600.0,
+        "max_runs": null,
+        "runs_so_far": 1,
+        "last_fired_at": "2026-08-21T12:00:00Z",
+        "last_run_id": "8149bb713f9c47599307cf931786bfdf",
+        "next_due_at": "2026-08-21T13:00:00Z",
+        "recovered_occurrences": [],
+        "pending_fires": [],
+        "persona_id": null,
+        "actor_principal_id": "builders-parity-owner"
+      },
+      "runs": [
+        {
+          "run_id": "8149bb713f9c47599307cf931786bfdf",
+          "workspace_id": "parity-schedule-ws",
+          "project_id": "d8a1ee4644e247d180cf7fc152a4fb8d",
+          "graph": {
+            "graph_id": "8686199493bc48629534fa2bce101e6a",
+            "workspace_id": "parity-schedule-ws",
+            "project_id": "d8a1ee4644e247d180cf7fc152a4fb8d",
+            "content_hash": "a5ee8141a546dfc35813cf0cb8316ced92a98ce45abe830b4b140ecd07aef7c8",
+            "definition_json": "{\"graph_id\":\"8686199493bc48629534fa2bce101e6a\",\"workspace_id\":\"parity-schedule-ws\",\"project_id\":\"d8a1ee4644e247d180cf7fc152a4fb8d\",\"name\":\"canonical parity schedule\",\"description\":\"\",\"nodes\":[{\"node_id\":\"b5f4bc0276c64a828bf7c7f956c2da4e\",\"node_type\":\"transform.alias_keys\",\"name\":\"\",\"parameters\":{\"mapping\":{}},\"binding_ids\":[],\"permissions\":{},\"policies\":{},\"inputs\":{},\"outputs\":{},\"metadata\":{},\"source_template\":null}],\"edges\":[],\"metadata\":{\"entry_node\":\"b5f4bc0276c64a828bf7c7f956c2da4e\"},\"source_template\":{\"template_id\":\"parity-schedule-template\",\"template_version\":1,\"template_hash\":\"2593f2c04fdbf7682fa47a61fa3d8dcde1b29eef3b509afea06745c82bab73fd\"}}"
+          },
+          "status": "completed",
+          "parent_run_id": null,
+          "parent_node_run_id": null,
+          "persona_id": null,
+          "actor_principal_id": "builders-parity-owner",
+          "initiating_principal_id": "builders-parity-owner",
+          "acting_principal_id": "builders-parity-owner",
+          "provenance": {
+            "admission_source": "schedule",
+            "schedule_id": "parity-schedule",
+            "scheduled_for": "2026-08-21T12:00:00+00:00",
+            "catchup": false,
+            "scheduler_service_id": "hive-scheduler",
+            "schedule_trigger": "recurring",
+            "request_id": "535dd5079079"
+          },
+          "retention_expires_at": null,
+          "goal_id": null,
+          "goal_revision": null,
+          "result": {},
+          "error": null
+        }
+      ]
+    }
+  }
+}

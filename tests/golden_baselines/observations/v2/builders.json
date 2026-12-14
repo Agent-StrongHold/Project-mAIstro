@@ -1,0 +1,383 @@
+{
+  "capture_command": "python -m tests.cross_product_parity.capture_builders",
+  "scenarios": {
+    "stage_output_handoff_has_canonical_evidence": {
+      "run_id": "c9927a1f3749480895334cde7f101831",
+      "run_status": "completed",
+      "receipt_run_id": "c9927a1f3749480895334cde7f101831",
+      "receipt_status": "completed",
+      "revisions": {},
+      "calls": [
+        {
+          "run_id": "c9927a1f3749480895334cde7f101831",
+          "node_name": "spec",
+          "prompt": "analyze"
+        },
+        {
+          "run_id": "c9927a1f3749480895334cde7f101831",
+          "node_name": "implement",
+          "prompt": "Use spec ready"
+        }
+      ],
+      "node_runs": [
+        {
+          "node_run_id": "f80f438e9da14e7587a1897032b5fd09",
+          "run_id": "c9927a1f3749480895334cde7f101831",
+          "node_id": "builders-stage:spec",
+          "status": "completed",
+          "result": {
+            "stage_name": "spec",
+            "text": "spec ready",
+            "skipped": false,
+            "route": "proceed"
+          },
+          "error": null,
+          "attempts": [
+            {
+              "attempt_id": "36c9627c5e2d43a7996629df63eb2e75",
+              "node_run_id": "f80f438e9da14e7587a1897032b5fd09",
+              "status": "completed",
+              "result": {
+                "success": true,
+                "output": {
+                  "stage_name": "spec",
+                  "text": "spec ready",
+                  "skipped": false,
+                  "route": "proceed"
+                },
+                "error_code": null,
+                "error_message": null,
+                "tokens_used": 0,
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "model_used": null,
+                "cost_usd": 0.0,
+                "status": "completed",
+                "resume_at": null,
+                "metadata": {}
+              }
+            }
+          ]
+        },
+        {
+          "node_run_id": "dfecd69e2e4e4b82879af8abeb017961",
+          "run_id": "c9927a1f3749480895334cde7f101831",
+          "node_id": "builders-stage:implement",
+          "status": "completed",
+          "result": {
+            "stage_name": "implement",
+            "text": "implemented",
+            "skipped": false,
+            "route": "proceed"
+          },
+          "error": null,
+          "attempts": [
+            {
+              "attempt_id": "dcebe79f45ed4889835587419fbf87f3",
+              "node_run_id": "dfecd69e2e4e4b82879af8abeb017961",
+              "status": "completed",
+              "result": {
+                "success": true,
+                "output": {
+                  "stage_name": "implement",
+                  "text": "implemented",
+                  "skipped": false,
+                  "route": "proceed"
+                },
+                "error_code": null,
+                "error_message": null,
+                "tokens_used": 0,
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "model_used": null,
+                "cost_usd": 0.0,
+                "status": "completed",
+                "resume_at": null,
+                "metadata": {}
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "failed_stage_terminalizes_with_evidence": {
+      "run_id": "fbad1747942c45808f1df1ead2004a5d",
+      "run_status": "failed",
+      "receipt_run_id": "fbad1747942c45808f1df1ead2004a5d",
+      "receipt_status": "failed at implement",
+      "revisions": {},
+      "calls": [
+        {
+          "run_id": "fbad1747942c45808f1df1ead2004a5d",
+          "node_name": "implement",
+          "prompt": "implement"
+        }
+      ],
+      "node_runs": [
+        {
+          "node_run_id": "30e3275e06d94a0885acb7221607929c",
+          "run_id": "fbad1747942c45808f1df1ead2004a5d",
+          "node_id": "builders-stage:implement",
+          "status": "failed",
+          "result": null,
+          "error": "RuntimeError: tests failed",
+          "attempts": [
+            {
+              "attempt_id": "abf38f97f59f4de59ba1371a96192158",
+              "node_run_id": "30e3275e06d94a0885acb7221607929c",
+              "status": "completed",
+              "result": {
+                "success": false,
+                "output": null,
+                "error_code": "RuntimeError",
+                "error_message": "tests failed",
+                "tokens_used": 0,
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "model_used": null,
+                "cost_usd": 0.0,
+                "status": "failed",
+                "resume_at": null,
+                "metadata": {}
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "failed_stage_keeps_logical_run_identity": {
+      "run_id": "fbad1747942c45808f1df1ead2004a5d",
+      "run_status": "failed",
+      "receipt_run_id": "fbad1747942c45808f1df1ead2004a5d",
+      "receipt_status": "failed at implement",
+      "revisions": {},
+      "calls": [
+        {
+          "run_id": "fbad1747942c45808f1df1ead2004a5d",
+          "node_name": "implement",
+          "prompt": "implement"
+        }
+      ],
+      "node_runs": [
+        {
+          "node_run_id": "30e3275e06d94a0885acb7221607929c",
+          "run_id": "fbad1747942c45808f1df1ead2004a5d",
+          "node_id": "builders-stage:implement",
+          "status": "failed",
+          "result": null,
+          "error": "RuntimeError: tests failed",
+          "attempts": [
+            {
+              "attempt_id": "abf38f97f59f4de59ba1371a96192158",
+              "node_run_id": "30e3275e06d94a0885acb7221607929c",
+              "status": "completed",
+              "result": {
+                "success": false,
+                "output": null,
+                "error_code": "RuntimeError",
+                "error_message": "tests failed",
+                "tokens_used": 0,
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "model_used": null,
+                "cost_usd": 0.0,
+                "status": "failed",
+                "resume_at": null,
+                "metadata": {}
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "revision_revisits_stage_in_same_run": {
+      "run_id": "da6725ff4d454b9488261395387ad920",
+      "run_status": "completed",
+      "receipt_run_id": "da6725ff4d454b9488261395387ad920",
+      "receipt_status": "completed",
+      "revisions": {
+        "review": 1
+      },
+      "calls": [
+        {
+          "run_id": "da6725ff4d454b9488261395387ad920",
+          "node_name": "implement",
+          "prompt": "implement"
+        },
+        {
+          "run_id": "da6725ff4d454b9488261395387ad920",
+          "node_name": "review",
+          "prompt": "review"
+        },
+        {
+          "run_id": "da6725ff4d454b9488261395387ad920",
+          "node_name": "implement",
+          "prompt": "implement"
+        },
+        {
+          "run_id": "da6725ff4d454b9488261395387ad920",
+          "node_name": "review",
+          "prompt": "review"
+        }
+      ],
+      "node_runs": [
+        {
+          "node_run_id": "6c41d717e49a433c819d65d5b8ff59e1",
+          "run_id": "da6725ff4d454b9488261395387ad920",
+          "node_id": "builders-stage:implement",
+          "status": "completed",
+          "result": {
+            "stage_name": "implement",
+            "text": "implemented",
+            "skipped": false,
+            "route": "proceed"
+          },
+          "error": null,
+          "attempts": [
+            {
+              "attempt_id": "3afa3e1a064749fdab7fc78faa55e92a",
+              "node_run_id": "6c41d717e49a433c819d65d5b8ff59e1",
+              "status": "completed",
+              "result": {
+                "success": true,
+                "output": {
+                  "stage_name": "implement",
+                  "text": "implemented",
+                  "skipped": false,
+                  "route": "proceed"
+                },
+                "error_code": null,
+                "error_message": null,
+                "tokens_used": 0,
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "model_used": null,
+                "cost_usd": 0.0,
+                "status": "completed",
+                "resume_at": null,
+                "metadata": {}
+              }
+            }
+          ]
+        },
+        {
+          "node_run_id": "67487562bcf54fe5abc4921e51bd6545",
+          "run_id": "da6725ff4d454b9488261395387ad920",
+          "node_id": "builders-stage:review",
+          "status": "completed",
+          "result": {
+            "stage_name": "review",
+            "text": "VIOLATION: missing tests",
+            "skipped": false,
+            "route": "revise"
+          },
+          "error": null,
+          "attempts": [
+            {
+              "attempt_id": "a19a023601ab4d95b223dd246fc66fcd",
+              "node_run_id": "67487562bcf54fe5abc4921e51bd6545",
+              "status": "completed",
+              "result": {
+                "success": true,
+                "output": {
+                  "stage_name": "review",
+                  "text": "VIOLATION: missing tests",
+                  "skipped": false,
+                  "route": "revise"
+                },
+                "error_code": null,
+                "error_message": null,
+                "tokens_used": 0,
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "model_used": null,
+                "cost_usd": 0.0,
+                "status": "completed",
+                "resume_at": null,
+                "metadata": {}
+              }
+            }
+          ]
+        },
+        {
+          "node_run_id": "36eca66f836e4b8f8042781f1ac55e6b",
+          "run_id": "da6725ff4d454b9488261395387ad920",
+          "node_id": "builders-stage:implement",
+          "status": "completed",
+          "result": {
+            "stage_name": "implement",
+            "text": "implemented",
+            "skipped": false,
+            "route": "proceed"
+          },
+          "error": null,
+          "attempts": [
+            {
+              "attempt_id": "718db45aca8f4bc9bc8a8033da15dc0a",
+              "node_run_id": "36eca66f836e4b8f8042781f1ac55e6b",
+              "status": "completed",
+              "result": {
+                "success": true,
+                "output": {
+                  "stage_name": "implement",
+                  "text": "implemented",
+                  "skipped": false,
+                  "route": "proceed"
+                },
+                "error_code": null,
+                "error_message": null,
+                "tokens_used": 0,
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "model_used": null,
+                "cost_usd": 0.0,
+                "status": "completed",
+                "resume_at": null,
+                "metadata": {}
+              }
+            }
+          ]
+        },
+        {
+          "node_run_id": "9e3303c184774e41be0815bfa0231454",
+          "run_id": "da6725ff4d454b9488261395387ad920",
+          "node_id": "builders-stage:review",
+          "status": "completed",
+          "result": {
+            "stage_name": "review",
+            "text": "APPROVED",
+            "skipped": false,
+            "route": "proceed"
+          },
+          "error": null,
+          "attempts": [
+            {
+              "attempt_id": "0544e72e08c04b4492f06f9209815287",
+              "node_run_id": "9e3303c184774e41be0815bfa0231454",
+              "status": "completed",
+              "result": {
+                "success": true,
+                "output": {
+                  "stage_name": "review",
+                  "text": "APPROVED",
+                  "skipped": false,
+                  "route": "proceed"
+                },
+                "error_code": null,
+                "error_message": null,
+                "tokens_used": 0,
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "model_used": null,
+                "cost_usd": 0.0,
+                "status": "completed",
+                "resume_at": null,
+                "metadata": {}
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
