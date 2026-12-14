@@ -20,8 +20,8 @@ def load_yaml(path: str | Path, subdir: str = "templates") -> dict[str, Any]:
     """Load a YAML file and return the parsed dict."""
     path = Path(path)
     if not path.is_absolute():
-        # Package root is 3 levels up from this file: src/maistro_catalog/loader.py -> packages/maistro-catalog/
-        package_root = Path(__file__).parent.parent.parent
+        # Package root is the installed package directory, which bundles templates/ and formats/
+        package_root = Path(__file__).resolve().parent
         # If path already starts with subdir/, don't prepend it again
         path_str = str(path)
         if path_str.startswith(f"{subdir}/"):
@@ -51,7 +51,7 @@ def load_format_from_yaml(path: str | Path) -> ProductFormat:
         with open(path, encoding="utf-8") as f:
             data = yaml.safe_load(f)
     else:
-        package_root = Path(__file__).parent.parent.parent
+        package_root = Path(__file__).resolve().parent
         path_str = str(path)
         if path_str.startswith("formats/"):
             path = package_root / path
@@ -213,6 +213,6 @@ def _yaml_to_product_format(data: dict[str, Any]) -> ProductFormat:
 
 
 # Default template/format directories (package-root relative)
-_PACKAGE_ROOT = Path(__file__).parent.parent.parent
+_PACKAGE_ROOT = Path(__file__).resolve().parent
 DEFAULT_TEMPLATE_DIR = _PACKAGE_ROOT / "templates"
 DEFAULT_FORMAT_DIR = _PACKAGE_ROOT / "formats"

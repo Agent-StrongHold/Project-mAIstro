@@ -264,26 +264,21 @@ class ProductTemplate(BaseModel):
             errors.append("Must be true or false")
 
     def render_wizard_step(self, step_id: str, data: dict[str, Any]) -> WizardStepRender:  # noqa: vulture - public catalog API exercised by tests
-        """Render a wizard step with current data."""
+        """Render a wizard step with current data, validating each field."""
         step = next((s for s in self.wizard_steps if s.id == step_id), None)
         if step is None:
             raise ValueError(f"Wizard step not found: {step_id}")
 
-        fields_render: list[FieldRender] = []
-        for field_id in step.fields:
-            var = self.get_variable_spec(field_id)
-            if var is None:
-                continue
-            value = data.get(field_id, var.default)
-            fields_render.append(FieldRender(spec=var, value=value))
+        fields_render: list[FieldRender] = [
+            self._render_field(var, data.get(var.id, var.default))
+            for var in self._step_variables(step)
+        ]
 
-        # Check if step is complete (all required fields in this step have values)
-        step_required = []
-        for f in step.fields:
-            var = self.get_variable_spec(f)
-            if var is not None and var.required:
-                step_required.append(f)
-        is_complete = all(data.get(f) not in (None, "") for f in step_required)
+        # Step is complete when every required field has a value and no
+        # field-level validation errors (required or optional) remain.
+        is_complete = not any(fr.error for fr in fields_render) and (
+            self._required_fields_filled(step, data)
+        )
         can_advance = is_complete
 
         return WizardStepRender(
@@ -292,6 +287,32 @@ class ProductTemplate(BaseModel):
             is_complete=is_complete,
             can_advance=can_advance,
         )
+
+    def _step_variables(self, step: WizardStep) -> list[VariableSpec]:
+        """Resolve a step's field IDs to their variable specs, in step order."""
+        return [var for f in step.fields if (var := self.get_variable_spec(f)) is not None]
+
+    def _required_fields_filled(self, step: WizardStep, data: dict[str, Any]) -> bool:
+        """True when every required field of the step has a non-empty raw value."""
+        return all(
+            data.get(var.id) not in (None, "") for var in self._step_variables(step) if var.required
+        )
+
+    def _render_field(self, var: VariableSpec, value: Any) -> FieldRender:
+        """Validate one field value and attach the resulting error/warning."""
+        error: str | None = None
+        warning: str | None = None
+        if value in (None, ""):
+            if var.required:
+                error = f"{var.label} is required"
+            return FieldRender(spec=var, value=value, error=error, warning=warning)
+        if var.validation is not None:
+            errs, warns = self._validate_value(var, value)
+            if errs:
+                error = "; ".join(errs)
+            if warns:
+                warning = "; ".join(warns)
+        return FieldRender(spec=var, value=value, error=error, warning=warning)
 
 
 class ProductFormat(BaseModel):

@@ -186,6 +186,58 @@ class TestProductTemplate:
         assert render.is_complete is True
         assert render.can_advance is True
 
+    def test_template_render_wizard_step_field_validation_error(self):
+        """A rendered field that fails validation carries the error and blocks the step."""
+        template = load_template_from_yaml("templates/dragons_new_friend.yaml")
+
+        render = template.render_wizard_step(
+            "child_info", {"child_name": "Emma123", "child_age": 5}
+        )
+
+        name_field = render.fields[0]
+        assert name_field.value == "Emma123"
+        assert name_field.error is not None
+        assert "pattern" in name_field.error.lower()
+        assert name_field.warning is None
+        # The value is non-empty, but the validation error still blocks the step.
+        assert render.is_complete is False
+        assert render.can_advance is False
+
+    def test_template_render_wizard_step_missing_required_error(self):
+        """A missing required field renders with an explicit error naming the label."""
+        template = load_template_from_yaml("templates/dragons_new_friend.yaml")
+
+        render = template.render_wizard_step("child_info", {"child_age": 5})
+
+        name_field = render.fields[0]
+        assert name_field.value is None
+        assert name_field.error == "Child's first name is required"
+        age_field = render.fields[1]
+        assert age_field.value == 5
+        assert age_field.error is None
+        assert render.is_complete is False
+        assert render.can_advance is False
+
+    def test_template_render_wizard_step_optional_field_error_blocks_advance(self):
+        """An optional field's validation error also blocks the step; clearing it unblocks."""
+        template = load_template_from_yaml("templates/jungle_coloring.yaml")
+
+        render = template.render_wizard_step("preferences", {"favorite_animal": "Unicorn"})
+
+        animal = render.fields[0]
+        assert animal.spec.id == "favorite_animal"
+        assert animal.spec.required is False
+        assert animal.error is not None
+        assert "Must be one of:" in animal.error
+        # The preferences step has no required fields, so the error is the only blocker.
+        assert render.is_complete is False
+        assert render.can_advance is False
+
+        ok_render = template.render_wizard_step("preferences", {})
+        assert all(f.error is None for f in ok_render.fields)
+        assert ok_render.is_complete is True
+        assert ok_render.can_advance is True
+
     def test_template_versioning_and_parent_lineage(self):
         """Test version increments and parent lineage coerce per the protocol contract."""
         from uuid import UUID
