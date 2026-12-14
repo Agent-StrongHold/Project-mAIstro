@@ -276,6 +276,7 @@ REAL_GOLDEN_PRODUCT_OBSERVATION = Dependency(
     probes=(
         SourceProbe(
             _TEST_SUITE_PATH,
+            required_tokens=("REAL_SCENARIO_EVIDENCE: golden-v2",),
             forbidden_tokens=(
                 'assert_matches_golden("builders", "retry_keeps_logical_run", '
                 'scenario["example_observation"])',

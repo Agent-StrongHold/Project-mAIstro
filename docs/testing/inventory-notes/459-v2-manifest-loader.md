@@ -1,12 +1,13 @@
 ---
 inventory-delta:
-  tests/: +15
+  tests/: +20
 ---
 
-# #459 golden manifest loading and real product observations
+# #459 v2 golden parity
 
-Adds one manifest loader regression test, four canonical Builders capture
-checks, a planted identity negative, three scheduler-decision capture checks,
-two integration checks for inspection and scheduler admission, and four
-inspection fixture matcher checks. The remaining schedules v2 fixture,
-manifest and strict aggregate work is not complete.
+Adds the manifest loader check, canonical Builders captures and planted identity
+negative, scheduler decision and admission checks, inspection capture checks,
+three scheduler golden captures, fail-closed Evolve placeholder validation,
+and a planted admission-audit drift negative. The v2 manifest requires all
+non-retired Builders, inspection and schedules scenarios; Evolve is one named
+#2870 abstention.
