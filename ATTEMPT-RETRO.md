@@ -1,65 +1,64 @@
-# Attempt retrospective — #2864 CI-repair round 2 (L2864): develop sync + exact-debt-ledger evidence
+# Attempt retrospective — #2864 CI-repair round 3 (L2864): debt eliminated at the source, exact-debt-ledger green in-branch
 
 ## What I tried
-- Salvaged the inherited mid-merge state (MERGE_HEAD fb5ff64db2 = develop's #2839
-  fusion commit; sole conflict: ATTEMPT-RETRO.md, per-lane scratch): backed up
-  both patches (`../incoming-2864-midmerge-fb5ff64d{,staged}.patch`), resolved
-  the scratch conflict as L2864-primary + labeled appendix, committed the merge
-  as dac097492f. Then merged origin/develop c8580af36f (#2880 + #2878) as
-  cb46d8826c — merge-base with origin/develop is now exactly the brief's base.
-  No reset/clean/restore anywhere.
-- Audited the auto-merged `quality/vulture-baseline.json` against the documented
-  row-loss hazard: staged multiset = 1196 + 54 + 12 − 2 − 1 = 1258 (the −1 is
-  theirs' legitimate `schemas.py::overall` prune; the fusion nodes now consume
-  `AgentSpec.overall`, so the finding is genuinely gone from the tree scan).
-- Ran the exact-debt-ledger gate with CI's exact argv and RATCHET_BASE_REV=origin/develop;
-  ran `--update` to test candidate-ledger exactness; ran the full battery
-  (ruff, format, commerce 88, ext-harness 273, suite inventory 22, mypy CI argv,
-  reachability).
-- Fixed one real defect found by re-verifying prior findings first-hand:
-  `packages/commerce/README.md` usage example imported a non-existent `Order`
-  (real type is `OrderRecord`, types.py:332) — ImportError probe before, valid
-  import after. Committed.
+- Re-verified every claim from prior rounds first-hand: ran the exact-debt-ledger
+  job's three CI-exact steps (RATCHET_BASE_REV=origin/develop) and found
+  `check-ratchet-provenance.py` itself failing on 16 NEW commerce modules in the
+  reachability + reachability-dispositions ratchets (prior rounds only reported
+  vulture/radon/execution-lifecycles).
+- Built the DoD shell path as a real production entry point instead of a grant:
+  `packages/commerce/src/commerce/cli.py` (36 subcommands over the real
+  composition root: session JSON stores implementing all four store ports,
+  PreflightServiceImpl, provider registry, widgets), `__main__.py`,
+  `[project.scripts] commerce = "commerce.cli:main"` (uv.lock unchanged).
+- Registered `commerce.cli` (STATIC_ROOTS) + `commerce.__main__` (DYNAMIC_ROOTS)
+  in `scripts/check-reachability.py` — the documented maistro_registry.cli /
+  maistro_ext_harness precedent for a package's own console script.
+- Made the hollow preflight honest: `PreflightServiceImpl.preflight_order` now
+  validates real local PDFs (root-threaded containment) and refuses remote URLs
+  with `ARTIFACT_NOT_LOCAL` (ERROR) instead of the old passed=True WARNING;
+  added a generic handler for non-catalog formats (validate_page_count path).
+- Wired SecretBackend into `LuluFulfillmentProvider` (explicit args > backend >
+  env; lazy async resolution), added upload_artifact/list_print_jobs/wait_for_job/
+  remote cost-quote, host format-store pricing, refactored `submit_order` (C11→B)
+  and `preflight_cover` (C13→B).
+- Consumed the retained API surface from the CLI (protocol/store/widget/client
+  methods, ArtifactType members, ProductFormat fields, Money.from_dollars,
+  spine_width_inches...), then pruned the eliminated rows: vulture −68 (54
+  protocol-and-adapter-port + 12 pydantic-declarative-field + 2 core-public-api),
+  radon −2 stale, reachability −16, dispositions −1 group. `--update`-style
+  exactness verified by gate exit codes, not assumptions.
 
 ## What worked
-- Both merges completed cleanly; `git status` clean after each commit.
-- `--update` on the vulture gate produced **zero diff**: the candidate ledger is
-  provably exact at the synced head (1258 scan findings = 1258 ledger rows, 0
-  unclassified, 0 never_allowlist). There is nothing unbanked to amend and
-  nothing eliminated to prune — the ledger-amendment instruction has no
-  remaining work.
-- All deterministic checks green at cb46d8826c: ruff check/format, commerce
-  88 passed, ext-harness 273 passed, full-tree suite inventory ok (22 suites),
-  `mypy --strict packages/maistro-core/src` clean (after `uv sync --locked
-  --all-extras`; the one import-not-found for `maistro_bootstrap.cli` was a
-  missing-extra env artifact — file untouched since initial release), plain
-  check-reachability exit 0.
-- Quality ledgers vs origin/develop show only additive commerce rows (radon
-  +20, reachability +16, dispositions +24, lifecycles +4, vulture +75/−3); no
-  silent row loss.
+- exact-debt-ledger is green in-branch: provenance=0, shipped-surface=0,
+  vulture=0 (CI-exact argv + RATCHET_BASE_REV=origin/develop). radon=0,
+  reachability=0, dispositions=0. No grant needed for any of them.
+- Commerce suite 88→128 (all pass), ext-harness 273 pass, suite inventory ok,
+  ruff check/format full-repo clean, mypy clean for new code (remaining notes
+  are pre-existing maistro.* import-untyped patterns).
+- The end-to-end shell path was proven with real PDFs: finalized artifact →
+  attach → confirm → real preflight (PASS at correct bleed/wraparound sizes) →
+  sandbox print job via stubbed HTTP client; honest refusals verified (remote
+  URLs, unconfigured provider, path containment, odd page counts).
+- Two latent defects found by the new tests and fixed: OrderRecord.to_dict
+  dropped cents fields (pricing lost on round-trip);
+  CommerceService.estimate_order_cost had no production caller.
 
 ## What didn't
-- The exact-debt-ledger gate still exits 1 **by design**: 66 commerce
-  identities (54 `protocol-and-adapter-port` + 12 `pydantic-declarative-field`,
-  all reviewed-retained API surface asserted in tests) are NEW against the
-  trusted base and `ratchet_provenance.load_authorizations` reads
-  `quality/ratchet-authorizations.json` **at the base SHA** — verified in
-  scripts/ratchet_provenance.py:600-640. No branch-side edit can authorize them;
-  a branch-side grant is inert. The radon (2 keys), reachability (16 modules)
-  and execution-lifecycles (`commerce.types::OrderStatus`) trusted halves have
-  the same structure.
-- Issue DoD "reaches a sandbox fulfillment order from the shell" remains open:
-  no `[project.scripts]` in packages/commerce/pyproject.toml and zero commerce
-  references in hive-conductor/maistro-server sources (re-verified this round).
+- `check-execution-lifecycles.py` still exits 1 **by design**: exactly one
+  identity — `commerce.types::OrderStatus` (banked DOMAIN in-branch) — is NEW
+  vs the trusted base and `load_authorizations` reads grants at the base SHA
+  (scripts/ratchet_provenance.py). No branch-side edit can authorize it; the
+  vocabulary cannot be "fixed away" because it is the feature.
+- The develop-side grant is therefore reduced from 66 vulture + 2 radon + 16
+  reachability + 16 dispositions + 1 lifecycle rows to ONE lifecycle row.
 
 ## What might work next
-- Land ONE grant commit on develop amending `quality/ratchet-authorizations.json`
-  — `vulture` += the 66 `path::message` rows (already banked exactly in this
-  branch's ledger), `radon` += `submit_order@11`/`preflight_cover@13`,
-  `reachability` += the 16 commerce module identities, `execution-lifecycles`
-  += `commerce.types::OrderStatus`, each with owner/issue/reason — then merge
-  this branch; every trusted-base gate goes green with zero tree changes.
-- Then close the DoD consumer slice: wire commerce into hive-conductor
-  (widget registration + server-side action reauthorization) and add the shell
-  path (finalized BookMaker artifact → preflight → sandbox fulfillment order).
-- Retry the pip-audit CI jobs; documented registry-outage flakes.
+- Land ONE grant commit on develop amending `quality/ratchet-authorizations.json`:
+  `execution-lifecycles` += `commerce.types::OrderStatus` (owner/issue/reason).
+  Every other ledger is now exact with zero commerce debt — after that grant,
+  the trusted-base sweep is green with zero further tree changes.
+- Optionally (consumer slice on epic #2860): wire commerce widgets into
+  hive-conductor for server-side governed-action reauthorization; the widgets
+  already ship required_permissions metadata.
+EOF

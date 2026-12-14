@@ -29,7 +29,12 @@ class MockOrderStore:
         return order
 
     async def get_order(self, order_id, *, workspace_id):
-        return self.orders.get(order_id)
+        # Scoped predicate, per the store-port contract: a row in another
+        # workspace reads as absent.
+        order = self.orders.get(order_id)
+        if order is not None and order.workspace_id != workspace_id:
+            return None
+        return order
 
     async def update_order(self, order, *, workspace_id):
         self.orders[order.id] = order
@@ -539,3 +544,166 @@ class TestCommerceServiceImpl:
         with pytest.raises(Exception) as exc_info:
             await service.cancel_order(order.id, workspace_id=workspace_id)
         assert "OrderStatusTransitionError" in str(exc_info.type)
+
+
+def _write_pdf(path, pages, width_pt=558.0, height_pt=558.0):
+    """A real (blank) PDF via pypdf, sized in points."""
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(width=width_pt, height=height_pt)
+    with open(path, "wb") as fh:
+        writer.write(fh)
+    return path
+
+
+class TestOrderStoreWorkspaceScoping:
+    """The governed-action half: another workspace's rows read as absent."""
+
+    @pytest.mark.asyncio
+    async def test_get_order_scoped_to_workspace(self):
+        order_store = MockOrderStore()
+        ws_a, ws_b = uuid4(), uuid4()
+        order = OrderRecord(workspace_id=ws_a)
+        await order_store.create_order(order, workspace_id=ws_a)
+
+        assert await order_store.get_order(order.id, workspace_id=ws_a) is order
+        assert await order_store.get_order(order.id, workspace_id=ws_b) is None
+
+    @pytest.mark.asyncio
+    async def test_submit_from_other_workspace_denied(self):
+        order_store = MockOrderStore()
+        customer_store = MockCustomerStore()
+        service = CommerceServiceImpl(
+            order_store=order_store,
+            customer_store=customer_store,
+            product_format_store=MockProductFormatStore(),
+            preflight_service=MockPreflightService(),
+            fulfillment_registry=FulfillmentProviderRegistryImpl(),
+        )
+        ws_a, ws_b = uuid4(), uuid4()
+        customer = CustomerRecord(email="a@b.c", name="A")
+        await customer_store.create_customer(customer, workspace_id=ws_a)
+        order = await service.create_order(
+            workspace_id=ws_a, customer_id=customer.id, product_format_id="test.format"
+        )
+
+        address = ShippingAddress(name="X", street1="1 St", city="SF", postcode="94102")
+        with pytest.raises(Exception) as exc_info:
+            await service.submit_to_fulfillment(
+                order.id, workspace_id=ws_b, shipping_address=address, shipping_option="GROUND_HD"
+            )
+        assert "OrderNotFoundError" in str(exc_info.type)
+
+
+class TestPreflightOrderHonesty:
+    """The order-level gate validates real files and refuses what it cannot."""
+
+    @pytest.fixture
+    def service(self, tmp_path):
+        return PreflightServiceImpl(
+            format_store=MockProductFormatStore(), preflight_root=str(tmp_path)
+        )
+
+    @pytest.mark.asyncio
+    async def test_local_artifacts_validated_against_format(self, service, tmp_path):
+        interior = _write_pdf(str(tmp_path / "interior.pdf"), pages=32)
+        cover = _write_pdf(str(tmp_path / "cover.pdf"), pages=1)
+        order = OrderRecord(
+            customer_id=uuid4(),
+            workspace_id=uuid4(),
+            product_format_id="test.format",
+            interior_pdf_url=interior,
+            cover_pdf_url=cover,
+        )
+        result = await service.preflight_order(order)
+        assert result.passed is True
+        assert result.page_count == 32
+
+    @pytest.mark.asyncio
+    async def test_local_artifacts_failing_page_count_refused(self, service, tmp_path):
+        interior = _write_pdf(str(tmp_path / "interior.pdf"), pages=10)
+        cover = _write_pdf(str(tmp_path / "cover.pdf"), pages=1)
+        order = OrderRecord(
+            customer_id=uuid4(),
+            workspace_id=uuid4(),
+            product_format_id="test.format",
+            interior_pdf_url=interior,
+            cover_pdf_url=cover,
+        )
+        result = await service.preflight_order(order)
+        assert result.passed is False
+        # Generic (non-catalog) formats report via the format-store constraint
+        # check: the same honest refusal, with the generic code.
+        assert any(i.code == "PAGE_COUNT_INVALID" for i in result.issues)
+
+    @pytest.mark.asyncio
+    async def test_remote_urls_refused_not_waved_through(self, service):
+        """The hollow pass is gone: remote URLs are an ERROR, not a warning-pass."""
+        order = OrderRecord(
+            customer_id=uuid4(),
+            workspace_id=uuid4(),
+            product_format_id="test.format",
+            interior_pdf_url="https://cdn.example.com/interior.pdf",
+            cover_pdf_url="https://cdn.example.com/cover.pdf",
+        )
+        result = await service.preflight_order(order)
+        assert result.passed is False
+        codes = [i.code for i in result.errors]
+        assert "ARTIFACT_NOT_LOCAL" in codes
+
+        from commerce.types import PreflightFailedError
+
+        with pytest.raises(PreflightFailedError):
+            await service.preflight_order(order, refuse_honestly=True)
+
+    @pytest.mark.asyncio
+    async def test_paths_outside_root_refused(self, tmp_path):
+        outside = _write_pdf(str(tmp_path / "outside.pdf"), pages=32)
+        # A service rooted at a subdirectory refuses artifacts above it.
+        service_rooted = PreflightServiceImpl(
+            format_store=MockProductFormatStore(), preflight_root=str(tmp_path / "allowed")
+        )
+        order = OrderRecord(
+            customer_id=uuid4(),
+            workspace_id=uuid4(),
+            product_format_id="test.format",
+            interior_pdf_url=outside,
+            cover_pdf_url=outside,
+        )
+        result = await service_rooted.preflight_order(order)
+        assert result.passed is False
+        assert any(i.code == "PATH_OUTSIDE_ROOT" for i in result.issues)
+
+    @pytest.mark.asyncio
+    async def test_unknown_format_refused(self, service, tmp_path):
+        interior = _write_pdf(str(tmp_path / "interior.pdf"), pages=32)
+        cover = _write_pdf(str(tmp_path / "cover.pdf"), pages=1)
+        order = OrderRecord(
+            customer_id=uuid4(),
+            workspace_id=uuid4(),
+            product_format_id="not.known.format",
+            interior_pdf_url=interior,
+            cover_pdf_url=cover,
+        )
+        result = await service.preflight_order(order)
+        assert result.passed is False
+        assert any(i.code == "UNKNOWN_FORMAT" for i in result.issues)
+
+    @pytest.mark.asyncio
+    async def test_preflight_interior_threaded_root(self, tmp_path):
+        """The public interior/cover methods honor the root override."""
+        from pypdf import PdfWriter
+
+        writer = PdfWriter()
+        for _ in range(32):
+            writer.add_blank_page(width=558, height=558)
+        interior = tmp_path / "interior.pdf"
+        with open(interior, "wb") as fh:
+            writer.write(fh)
+
+        service = PreflightServiceImpl(format_store=MockProductFormatStore())
+        result = await service.preflight_interior(str(interior), "test.format", root=str(tmp_path))
+        assert result.passed is True
+        assert result.page_count == 32

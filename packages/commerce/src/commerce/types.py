@@ -149,6 +149,42 @@ class ProductFormat:
     def per_page_price(self) -> Money:
         return Money(self.per_page_price_cents)
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "trim_size_in": list(self.trim_size_in),
+            "bleed_size_in": list(self.bleed_size_in),
+            "min_pages": self.min_pages,
+            "max_pages": self.max_pages,
+            "binding": self.binding,
+            "paper": self.paper,
+            "cover_finish": self.cover_finish,
+            "interior_color": self.interior_color,
+            "print_quality": self.print_quality,
+            "base_price_cents": self.base_price_cents,
+            "per_page_price_cents": self.per_page_price_cents,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ProductFormat:
+        """Rebuild a product format from its serialized form."""
+        return cls(
+            id=data["id"],
+            name=data["name"],
+            trim_size_in=(float(data["trim_size_in"][0]), float(data["trim_size_in"][1])),
+            bleed_size_in=(float(data["bleed_size_in"][0]), float(data["bleed_size_in"][1])),
+            min_pages=int(data["min_pages"]),
+            max_pages=int(data["max_pages"]),
+            binding=data["binding"],
+            paper=data["paper"],
+            cover_finish=data["cover_finish"],
+            interior_color=data["interior_color"],
+            print_quality=data["print_quality"],
+            base_price_cents=int(data["base_price_cents"]),
+            per_page_price_cents=int(data["per_page_price_cents"]),
+        )
+
     def estimate_print_cost(self, page_count: int, quantity: int = 1) -> Money:
         """Estimate print cost for given page count and quantity."""
         unit_cents = self.base_price_cents + (page_count * self.per_page_price_cents)
@@ -229,6 +265,36 @@ class ArtifactRef:
     page_count: int | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "order_id": str(self.order_id) if self.order_id else None,
+            "artifact_type": self.artifact_type.value,
+            "url": self.url,
+            "filename": self.filename,
+            "size_bytes": self.size_bytes,
+            "mime_type": self.mime_type,
+            "page_count": self.page_count,
+            "metadata": self.metadata,
+            "created_at": self.created_at.isoformat(),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ArtifactRef:
+        """Rebuild an artifact reference from its serialized form."""
+        return cls(
+            id=data.get("id") or str(uuid4()),
+            order_id=_maybe_uuid(data.get("order_id")),
+            artifact_type=ArtifactType(data.get("artifact_type", ArtifactType.OTHER.value)),
+            url=data.get("url", ""),
+            filename=data.get("filename", ""),
+            size_bytes=int(data.get("size_bytes", 0)),
+            mime_type=data.get("mime_type", "application/pdf"),
+            page_count=data.get("page_count"),
+            metadata=dict(data.get("metadata") or {}),
+            created_at=_maybe_datetime(data.get("created_at")) or datetime.now(UTC),
+        )
 
 
 @dataclass(frozen=True)
@@ -327,6 +393,21 @@ class CustomerRecord:
             "updated_at": self.updated_at.isoformat(),
         }
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> CustomerRecord:
+        """Rebuild a customer from its serialized form (persistence round-trip)."""
+        return cls(
+            id=_maybe_uuid(data.get("id")) or uuid4(),
+            email=data.get("email", ""),
+            name=data.get("name", ""),
+            phone=data.get("phone", ""),
+            source=data.get("source", ""),
+            source_id=data.get("source_id", ""),
+            email_consent=bool(data.get("email_consent", False)),
+            created_at=_maybe_datetime(data.get("created_at")) or datetime.now(UTC),
+            updated_at=_maybe_datetime(data.get("updated_at")) or datetime.now(UTC),
+        )
+
 
 @dataclass
 class OrderRecord:
@@ -418,6 +499,10 @@ class OrderRecord:
             "tracking_number": self.tracking_number,
             "tracking_url": self.tracking_url,
             "tracking_carrier": self.tracking_carrier,
+            "price_paid_cents": self.price_paid_cents,
+            "print_cost_cents": self.print_cost_cents,
+            "shipping_cost_cents": self.shipping_cost_cents,
+            "tax_cost_cents": self.tax_cost_cents,
             "price_paid": str(self.price_paid),
             "print_cost": str(self.print_cost),
             "shipping_cost": str(self.shipping_cost),
@@ -463,6 +548,39 @@ class OrderRecord:
         }
         current = OrderStatus(self.status)
         return new_status in valid_transitions.get(current, set())
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> OrderRecord:
+        """Rebuild an order from its serialized form (persistence round-trip)."""
+        return cls(
+            id=_maybe_uuid(data.get("id")) or uuid4(),
+            customer_id=_maybe_uuid(data.get("customer_id")),
+            workspace_id=_maybe_uuid(data.get("workspace_id")),
+            product_format_id=data.get("product_format_id", ""),
+            status=data.get("status", OrderStatus.PENDING.value),
+            variables=dict(data.get("variables") or {}),
+            interior_pdf_url=data.get("interior_pdf_url", ""),
+            cover_pdf_url=data.get("cover_pdf_url", ""),
+            source_artifact_id=_maybe_uuid(data.get("source_artifact_id")),
+            provider_type=data.get("provider_type", FulfillmentProviderType.LULU.value),
+            provider_job_id=data.get("provider_job_id", ""),
+            provider_external_id=data.get("provider_external_id", ""),
+            tracking_number=data.get("tracking_number", ""),
+            tracking_url=data.get("tracking_url", ""),
+            tracking_carrier=data.get("tracking_carrier", ""),
+            price_paid_cents=int(data.get("price_paid_cents", 0)),
+            print_cost_cents=int(data.get("print_cost_cents", 0)),
+            shipping_cost_cents=int(data.get("shipping_cost_cents", 0)),
+            tax_cost_cents=int(data.get("tax_cost_cents", 0)),
+            error_message=data.get("error_message", ""),
+            error_code=data.get("error_code", ""),
+            created_at=_maybe_datetime(data.get("created_at")) or datetime.now(UTC),
+            updated_at=_maybe_datetime(data.get("updated_at")) or datetime.now(UTC),
+            confirmed_at=_maybe_datetime(data.get("confirmed_at")),
+            submitted_at=_maybe_datetime(data.get("submitted_at")),
+            shipped_at=_maybe_datetime(data.get("shipped_at")),
+            delivered_at=_maybe_datetime(data.get("delivered_at")),
+        )
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -520,6 +638,21 @@ class InvalidArtifactError(CommerceError):
 
 class CostEstimationError(CommerceError):
     code = "COST_ESTIMATION_ERROR"
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Deserialization helpers
+# ─────────────────────────────────────────────────────────────────────
+
+
+def _maybe_uuid(value: Any) -> UUID | None:
+    """Parse an optional serialized UUID (``""``/``None`` read as absent)."""
+    return UUID(value) if value else None
+
+
+def _maybe_datetime(value: Any) -> datetime | None:
+    """Parse an optional ISO-8601 timestamp (``""``/``None`` read as absent)."""
+    return datetime.fromisoformat(value) if value else None
 
 
 # ─────────────────────────────────────────────────────────────────────

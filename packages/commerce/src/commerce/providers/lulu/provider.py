@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Mapping
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 
+from commerce.protocols import ProductFormatStore
 from commerce.types import (
     CostBreakdown,
     FulfillmentProviderError,
@@ -18,14 +22,29 @@ from commerce.types import (
     validate_shipping_address,
 )
 
-from .client import LuluClient
+from maistro.protocols.secrets import SecretBackend
+
+from .client import LuluClient, LuluError
 from .constants import (
     DEFAULT_PACKAGE,
     SHIPPING_LEVELS,
     get_format,
 )
+from .preflight import contained_pdf_path
 
 logger = logging.getLogger("commerce.providers.lulu.provider")
+
+
+def _cost_money(data: dict[str, Any], key: str) -> Money:
+    """Parse a Lulu cost object (`{"amount": "5.55", "currency": "USD"}`)."""
+    entry = data.get(key)
+    if not isinstance(entry, dict) or "amount" not in entry:
+        raise FulfillmentProviderError(f"Cost response missing {key}")
+    try:
+        cents = int((Decimal(str(entry["amount"])) * 100).quantize(Decimal("1")))
+    except InvalidOperation as exc:
+        raise FulfillmentProviderError(f"Cost response {key} amount unparsable") from exc
+    return Money(cents, str(entry.get("currency", "USD")))
 
 
 class LuluFulfillmentProvider:
@@ -41,11 +60,23 @@ class LuluFulfillmentProvider:
         client_secret: str | None = None,
         contact_email: str | None = None,
         sandbox: bool | None = None,
+        secret_backend: SecretBackend | None = None,
+        secret_refs: Mapping[str, str] | None = None,
+        upload_root: str | None = None,
+        format_store: ProductFormatStore | None = None,
     ):
-        # Resolve credentials: explicit args > env vars > secret backend (future)
+        # Resolve credentials: explicit args > secret backend > env vars. The
+        # backend resolves lazily on first use (its API is async); refs come
+        # from the host's DI layer, never from config literals.
         self._client_key = client_key or os.environ.get("LULU_CLIENT_KEY", "")
         self._client_secret = client_secret or os.environ.get("LULU_CLIENT_SECRET", "")
         self._contact_email = contact_email or os.environ.get("LULU_CONTACT_EMAIL", "")
+        self._secret_backend = secret_backend
+        self._secret_refs: dict[str, str] = dict(secret_refs or {})
+        # Hosts may extend the catalog the provider prices against: a format
+        # outside the Lulu SKU table but present in the host's store is still
+        # estimable (print cost is format-driven, not provider-specific).
+        self._format_store = format_store
 
         # Sandbox default: true unless explicitly set to false
         if sandbox is None:
@@ -53,6 +84,12 @@ class LuluFulfillmentProvider:
             self._sandbox = sandbox_env != "false"
         else:
             self._sandbox = sandbox
+
+        # Where `upload_artifact` may read operator files from. The working
+        # directory is the natural shell default; hosts narrow it explicitly.
+        self._upload_root = os.path.realpath(
+            upload_root or os.environ.get("LULU_UPLOAD_ROOT") or os.getcwd()
+        )
 
         self._client: LuluClient | None = None
         if self._client_key and self._client_secret:
@@ -62,6 +99,34 @@ class LuluFulfillmentProvider:
                 contact_email=self._contact_email,
                 sandbox=self._sandbox,
             )
+
+    async def _resolve_secrets(self) -> bool:
+        """Resolve credentials through the injected SecretBackend; True when the
+        client could be built from what the backend returned."""
+        if self._client or not self._secret_backend:
+            return False
+        resolved: dict[str, str] = {}
+        for field_name, ref in self._secret_refs.items():
+            result = await self._secret_backend.get_secret(ref)
+            resolved[field_name] = result.value
+        self._client_key = resolved.get("client_key", self._client_key)
+        self._client_secret = resolved.get("client_secret", self._client_secret)
+        self._contact_email = resolved.get("contact_email", self._contact_email)
+        if self._client_key and self._client_secret:
+            self._client = LuluClient(
+                self._client_key,
+                self._client_secret,
+                contact_email=self._contact_email,
+                sandbox=self._sandbox,
+            )
+            return True
+        return False
+
+    async def _ensure_client(self) -> LuluClient:
+        """Client for an async path — resolves the secret backend once if needed."""
+        if not self._client and self._secret_backend:
+            await self._resolve_secrets()
+        return self._require_client()
 
     @property
     def provider_type(self) -> str:
@@ -87,6 +152,13 @@ class LuluFulfillmentProvider:
 
     # ── Cost Estimation ──
 
+    async def _lookup_format(self, product_format_id: str) -> ProductFormat | None:
+        """The format to price against: provider catalog first, then host store."""
+        fmt = get_format(product_format_id)
+        if fmt is None and self._format_store is not None:
+            fmt = await self._format_store.get_format(product_format_id)
+        return fmt
+
     async def estimate_cost(
         self,
         product_format_id: str,
@@ -94,10 +166,20 @@ class LuluFulfillmentProvider:
         quantity: int = 1,
         shipping_address: ShippingAddress | None = None,
         shipping_option: str | None = None,
+        remote: bool = False,
     ) -> CostBreakdown:
-        fmt = get_format(product_format_id)
+        fmt = await self._lookup_format(product_format_id)
         if not fmt:
             raise ValueError(f"Unknown product format: {product_format_id}")
+
+        if remote:
+            return await self._remote_cost(
+                fmt=fmt,
+                page_count=page_count,
+                quantity=quantity,
+                shipping_address=shipping_address,
+                shipping_option=shipping_option,
+            )
 
         # Estimate print cost
         print_cost = fmt.estimate_print_cost(page_count, quantity)
@@ -115,6 +197,32 @@ class LuluFulfillmentProvider:
             print_cost=print_cost,
             shipping_cost=shipping_cost,
         )
+
+    async def _remote_cost(
+        self,
+        fmt: ProductFormat,
+        page_count: int,
+        quantity: int,
+        shipping_address: ShippingAddress | None,
+        shipping_option: str | None,
+    ) -> CostBreakdown:
+        """Lulu cost-calculations quote for the line item (requires a configured client)."""
+        client = await self._ensure_client()
+        data = await client.calculate_cost(
+            line_items=[
+                {
+                    "pod_package_id": fmt.id,
+                    "page_count": page_count,
+                    "quantity": quantity,
+                }
+            ],
+            shipping_address=shipping_address.to_dict() if shipping_address else {},
+            shipping_option=shipping_option or "GROUND_HD",
+        )
+        excluding = _cost_money(data, "total_cost_excluding_shipping")
+        including = _cost_money(data, "total_cost_including_shipping")
+        shipping = Money(including.amount_cents - excluding.amount_cents, including.currency)
+        return CostBreakdown.calculate(print_cost=excluding, shipping_cost=shipping)
 
     async def get_shipping_options(
         self,
@@ -158,6 +266,25 @@ class LuluFulfillmentProvider:
 
     # ── Order Submission ──
 
+    def _prepare_submission(
+        self,
+        order: OrderRecord,
+        interior_pdf_url: str,
+        cover_pdf_url: str,
+    ) -> tuple[str, str, str]:
+        """Validate submission inputs; return (interior_url, cover_url, pod_package_id)."""
+        interior = interior_pdf_url or order.interior_pdf_url
+        cover = cover_pdf_url or order.cover_pdf_url
+        if not interior:
+            raise ValueError("Interior PDF URL required")
+        if not cover:
+            raise ValueError("Cover PDF URL required")
+
+        pod_package_id = order.product_format_id or DEFAULT_PACKAGE
+        if not get_format(pod_package_id):
+            raise ValueError(f"Unknown product format: {pod_package_id}")
+        return interior, cover, pod_package_id
+
     async def submit_order(
         self,
         order: OrderRecord,
@@ -174,31 +301,22 @@ class LuluFulfillmentProvider:
         if address_errors:
             raise FulfillmentProviderError("Invalid shipping address: " + "; ".join(address_errors))
 
-        client = self._require_client()
-
-        # Validate preflight before submission
-        if not order.interior_pdf_url and not interior_pdf_url:
-            raise ValueError("Interior PDF URL required")
-        if not order.cover_pdf_url and not cover_pdf_url:
-            raise ValueError("Cover PDF URL required")
-
-        # Use order's product format or default
-        product_format_id = order.product_format_id or DEFAULT_PACKAGE
-        fmt = get_format(product_format_id)
-        if not fmt:
-            raise ValueError(f"Unknown product format: {product_format_id}")
+        client = await self._ensure_client()
+        interior_url, cover_url, pod_package_id = self._prepare_submission(
+            order, interior_pdf_url, cover_pdf_url
+        )
 
         # Generate external ID for idempotency
         external_id = f"order-{order.id}"
 
         try:
             result = await client.create_print_job(
-                interior_url=interior_pdf_url or order.interior_pdf_url,
-                cover_url=cover_pdf_url or order.cover_pdf_url,
+                interior_url=interior_url,
+                cover_url=cover_url,
                 title=order.variables.get("title", f"Order {order.id}"),
                 shipping_address=shipping_address.to_dict(),
                 quantity=quantity,
-                pod_package_id=product_format_id,
+                pod_package_id=pod_package_id,
                 shipping_level=shipping_option,
                 external_id=external_id,
             )
@@ -211,19 +329,64 @@ class LuluFulfillmentProvider:
     # ── Status & Tracking ──
 
     async def get_order_status(self, provider_job_id: str) -> dict[str, Any]:
-        client = self._require_client()
+        client = await self._ensure_client()
         return await client.get_job_status(provider_job_id)
 
     async def cancel_order(self, provider_job_id: str) -> dict[str, Any]:
-        client = self._require_client()
+        client = await self._ensure_client()
         return await client.cancel_print_job(provider_job_id)
+
+    # ── Operator capabilities (shell tooling, #2864 DoD) ──
+
+    async def upload_artifact(self, pdf_path: str | Path) -> str:
+        """Upload a local artifact and return its provider-side URL.
+
+        The path must sit under the provider's upload root — the same
+        containment posture preflight applies to reads. The uploaded bytes are
+        exactly the file preflight validated, so the order's artifact URLs can
+        move from local paths to provider URLs without re-validation drift.
+        """
+        try:
+            candidate = contained_pdf_path(pdf_path, root=self._upload_root)
+        except ValueError as exc:
+            raise ValueError(
+                f"pdf_path must be inside the upload root ({self._upload_root})"
+            ) from exc
+        client = await self._ensure_client()
+        data = await client.upload_file(Path(candidate).read_bytes(), os.path.basename(candidate))
+        url = data.get("url") or (data.get("file") or {}).get("url")
+        if not url:
+            raise LuluError("Upload response missing url")
+        return str(url)
+
+    async def list_print_jobs(self) -> list[dict[str, Any]]:
+        """All print jobs the provider knows about (operator listing)."""
+        client = await self._ensure_client()
+        return await client.get_print_jobs()
+
+    async def wait_for_job(
+        self,
+        job_id: str,
+        *,
+        poll_interval: int = 60,
+        max_wait: int = 3600,
+    ) -> dict[str, Any]:
+        """Poll a print job until it reaches a terminal state."""
+        client = await self._ensure_client()
+        return await client.poll_until_complete(
+            job_id,
+            poll_interval=poll_interval,
+            max_wait=max_wait,
+        )
 
     # ── Health Check ──
 
     async def health_check(self) -> bool:
-        if not self._client:
+        try:
+            client = await self._ensure_client()
+        except (RuntimeError, LuluError):
             return False
-        return await self._client.health_check()
+        return await client.health_check()
 
     # ── Preflight (delegates to preflight module) ──
 

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/commerce/tests: +88
+  packages/commerce/tests: +128
 ---
 # auto-2864-commerce-package-order-fulfillmentprovider
 
@@ -42,3 +42,30 @@ services through fakes and the static Lulu cost tables, not the live Lulu
 API; sandbox-submission evidence remains a manual/secret-backed path. The
 shell-reachability DoD (finalized artifact → preflight → sandbox order from
 the shell) is not proven by this suite and stays open on the issue.
+
+CI-repair round 3 delta: 88 -> 128 (+40). The shell-reachability DoD listed
+above as unproven is now proven by the suite:
+
+- `test_cli.py` (+23) — the production composition root end to end: the book
+  path from a finalized PDF pair (real pypdf documents at the format's bleed
+  and wraparound sizes, only the Lulu HTTP client stubbed at its boundary)
+  through attach/confirm/real preflight to a sandbox print job; the honest
+  refusals (remote-URL artifacts fail the order gate with ARTIFACT_NOT_LOCAL
+  instead of the hollow warning-pass; unconfigured providers refuse before any
+  provider call); the non-book pattern (custom format registered from the
+  shell, generic preflight); session-store workspace scoping (a foreign
+  session reads another workspace's order as absent and cannot submit it);
+  serialization round-trips; catalog/provider/widget/table commands.
+- `test_lulu_provider.py` (+11) — credential resolution through the injected
+  SecretBackend (explicit args win; missing refs refuse), upload-artifact
+  containment, host-format-store pricing for non-catalog formats, and remote
+  cost-quote parsing.
+- `test_services.py` (+6) — workspace-scoped store predicates and the
+  cross-workspace submit denial; the real PreflightServiceImpl order gate
+  validating local PDFs against a format and refusing remote URLs, paths
+  outside the containment root, and unknown formats.
+
+Two latent defects surfaced while writing these: OrderRecord.to_dict dropped
+the raw cents fields (pricing silently lost on persistence round-trips) and
+CommerceService.estimate_order_cost had no production caller. Both are fixed;
+the ledger rows that banked their symptoms are pruned in the same commit.
