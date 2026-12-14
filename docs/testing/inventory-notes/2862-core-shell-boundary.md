@@ -352,3 +352,23 @@ this head (no driver check-*.log files supplied):
   widget registry) stay with #2274/#2861/#2863/#2864 per the issue's own
   dependency line. No in-lane repair exists that does not duplicate another
   issue's authority (shrink-only ledger + ADR decision 7).
+
+## Verification round 7 (2026-12-15, merged head e718da2583) — develop sync to 09ad85d61e resolved, fresh evidence
+
+Resolved the interrupted develop sync (one ATTEMPT-RETRO.md conflict, house
+pattern: this lane primary, #2889 retro as appendix; merge committed as
+e718da2583). The merge changed nothing under `packages/` and nothing in
+`quality/`; no tests added or changed — inventory-delta unchanged at backend
++5 (`scripts/check-suite-inventory.py` re-run: 21/21 suites match).
+
+Re-executed at the merged head: `node --test
+tests/ci/shell-boundary.test.cjs` 5/5; fresh `npm run build` green
+(DesignStudio 78.69 kB / DeckBuilder 31.48 kB package chunks); backend
+shell/degraded/composition suites 104 passed; `e2e/package-mount-report.spec.ts`
+3/3; `check-frontend-no-bee-theme.py` and `check-workspace-retirement.py`
+(89 entries) OK; ruff check/format clean; CI-exact vulture exit 0 (1195
+identities, base 09ad85d61ee5, no amendment); merge-markers + doc-links
+green. AC1 remains PARTIAL (subsystem chunks still ship; burn is #2274's,
+shell scope with #2861/#2863/#2864); `packages/hive-conductor` byte-identical
+to f63d3f860e so the round-4 docker harness evidence (269 passed / 0 failed)
+carries over.

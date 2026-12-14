@@ -247,3 +247,50 @@ behavior landed + browser-proven in round 4), and pattern picker / import /
 export / widget registry product surfaces are #2861/#2863/#2864's. No
 in-lane repair exists that does not duplicate another issue's authority.
 AC2/DoD, AC3, AC4, AC5 **PROVEN** as above.
+
+---
+
+## Verification round 7 (2026-12-15, merged head e718da2583) — develop sync to 09ad85d61e resolved, fresh evidence
+
+The previous block to resolve was the interrupted develop sync: the worktree
+was mid-merge (MERGE_HEAD 09ad85d61e staged, two planning files from develop
+already staged, one `ATTEMPT-RETRO.md` conflict). Resolved per house pattern
+(this lane's round-6 retro primary, #2889 round-2 retro as a develop-lineage
+appendix; full texts in git history at 09eabaf2ba / 09ad85d61e) and committed
+as **e718da2583**. The merge changed nothing under `packages/` and nothing in
+`quality/` (`git diff 09eabaf2ba HEAD -- quality/` empty; develop added none
+since base 0d811a2355 — so the branch-vs-develop quality deltas remain this
+branch's own documented ledger reconciliations, no rows lost or gained).
+
+Re-executed at the merged head (no driver check-*.log files supplied —
+again; no code changed, inventory-delta unchanged at backend +5):
+
+- **AC2/DoD:** `node --test tests/ci/shell-boundary.test.cjs` **5/5**;
+  fresh `npm run build` green (boundary gate first, package.json:8) with
+  DesignStudio 78.69 kB / DeckBuilder 31.48 kB still shipping as separate
+  package chunks.
+- **AC3:** backend shell/degraded/composition suites **104 passed**
+  (`test_shell_package_contract.py test_degraded_mode_surface.py
+  test_project_composition_routes.py test_project_composition.py
+  test_composition_runtime.py`); `e2e/package-mount-report.spec.ts`
+  **3/3** against the spec-owned Vite server.
+- **AC4/AC5:** `check-frontend-no-bee-theme.py` OK;
+  `check-workspace-retirement.py` 89 entries match / 78 tolerated importers.
+- **Shared CI gates:** ruff check clean + ruff format (8025 files already
+  formatted); suite-inventory **21/21**; CI-exact vulture
+  (`check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude
+  '*/third_party/*'`) **exit 0**, 1195 identities, base now 09ad85d61ee5 —
+  no ledger amendment needed; merge-markers and doc-links green (the
+  merged-in `docs/planning/epic-2889-slices.md` links all resolve).
+- **AC1 remains PARTIAL, unchanged in kind:** the fresh build at this head
+  still ships the subsystem chunks (Goals 10.38 kB, Backlog 22.75 kB,
+  DagRuns 9.82, DagBuilder 20.89, Capabilities, Missions, Quotas, AuditLog,
+  Containers, Schedules, Approvals, Attention, Chat, KnowledgeBase, RSI,
+  Memory, WorkItems, CLI); the route/row burn stays #2274's authority and
+  the remaining shell scope (pattern picker, import/export, widget registry)
+  stays with #2861/#2863/#2864 per the issue's own dependency line.
+  `packages/hive-conductor` is byte-identical to f63d3f860e
+  (`git diff f63d3f860e HEAD -- packages/hive-conductor` empty), so the
+  round-4 CI-exact docker harness evidence (269 passed / 0 failed) carries
+  over. Hosted CI still has not concluded on any head of this branch
+  (PR #2881 draft).
