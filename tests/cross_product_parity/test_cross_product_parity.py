@@ -1461,6 +1461,20 @@ async def test_schedule_admission_capture_exposes_audit_and_provenance() -> None
     assert run["provenance"]["admission_source"] == "schedule"
     assert run["provenance"]["schedule_id"] == _SCHEDULE_PARITY_ID
 
+    from tests.cross_product_parity.capture_schedule_inspection import (
+        capture_original_schedule_input,
+    )
+
+    original = await capture_original_schedule_input()
+    original_run = original["schedule_run"]
+    original_audit = original["schedule_run_audit"]
+    assert original_run["provenance"]["schedule_id"] == "s-prov"
+    assert original_run["provenance"]["scheduled_for"] == "2026-08-21T12:00:00+00:00"
+    assert original_run["provenance"]["catchup"] is True
+    assert original_audit["detail"]["dag_id"] == "sched-prov"
+    assert original_audit["detail"]["run_id"] == original_run["run_id"]
+    assert original_audit["detail"]["status"] == "queued"
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
