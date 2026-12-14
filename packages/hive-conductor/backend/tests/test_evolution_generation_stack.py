@@ -780,3 +780,167 @@ async def test_approve_all_route_and_unstarted_stack_listing(
     # An evolution service that has not started contributes no stack rows.
     empty_client = _route_client(monkeypatch, None)
     assert empty_client.get("/v1/evolution/generations").json() == []
+
+
+# --- Degenerate-path pins for the same seams (2026-12-14 coverage round) ---
+
+
+@pytest.mark.ac("ADR-113026-8c41/AC-23")
+async def test_generation_routes_report_unstarted_and_anonymous_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The route surface stays honest when the stack is absent or unattributed.
+
+    Listing with a started service returns the snapshot rows; approve-all
+    refuses an anonymous ask (403, nothing recorded), answers 503 while the
+    Evolution service has not started, and maps an absent stack (KeyError)
+    to 404; a decide ask against an unstarted service answers 503 the same
+    way (AC-23: fail closed and honestly).
+    """
+    listed = _StackServiceDouble([{"run_id": "run-1", "decision": "approved"}])
+    client = _route_client(monkeypatch, listed)
+    rows = client.get("/v1/evolution/generations")
+    assert rows.status_code == 200
+    assert rows.json() == [{"run_id": "run-1", "decision": "approved"}]
+
+    service = _StackServiceDouble([{"run_id": "run-1", "decision": "approved"}])
+    client = _route_client(monkeypatch, service)
+    assert client.post("/v1/evolution/generations/approve-all").status_code == 403
+    assert service.calls == []
+
+    unstarted = _route_client(monkeypatch, None)
+    assert (
+        unstarted.post(
+            "/v1/evolution/generations/approve-all",
+            headers={"x-test-actor": "human-owner"},
+        ).status_code
+        == 503
+    )
+    assert (
+        unstarted.post(
+            "/v1/evolution/generations/run-1/approve",
+            headers={"x-test-actor": "human-owner"},
+        ).status_code
+        == 503
+    )
+
+    missing = _StackServiceDouble(KeyError("no Evolution generation stack to approve"))
+    client = _route_client(monkeypatch, missing)
+    assert (
+        client.post(
+            "/v1/evolution/generations/approve-all",
+            headers={"x-test-actor": "human-owner"},
+        ).status_code
+        == 404
+    )
+
+
+@pytest.mark.ac("ADR-113026-8c41/AC-22")
+async def test_attention_stack_items_stay_silent_on_a_broken_or_foreign_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A degraded or foreign Evolution service contributes no Attention items.
+
+    A stack-read failure is degradation: the items drop, nothing fakes a
+    decision. A stack that belongs to another workspace is never projected
+    into this one — its Run IDs, chain evidence and decision hrefs would
+    leak to foreign members (#2870 review).
+    """
+    from services import attention as attention_module
+
+    class _Broken:
+        workspace_id = WORKSPACE_ID
+
+        async def pending_generation_stack(self) -> list[dict[str, Any]]:
+            raise RuntimeError("decision stream unavailable")
+
+    monkeypatch.setattr("services.evolution.get_evolution_service", lambda: _Broken())
+    assert await attention_module._generation_stack_items(workspace_id=WORKSPACE_ID) == []
+
+    class _Foreign:
+        workspace_id = "ws-someone-else"
+
+        async def pending_generation_stack(self) -> list[dict[str, Any]]:
+            return [{"run_id": "run-x", "status": "QUEUED"}]
+
+    monkeypatch.setattr("services.evolution.get_evolution_service", lambda: _Foreign())
+    assert await attention_module._generation_stack_items(workspace_id=WORKSPACE_ID) == []
+
+
+@pytest.mark.ac("ADR-113026-8c41/AC-10")
+@pytest.mark.parametrize("absent", [None, "", "   "])
+async def test_cadence_principal_refuses_an_absent_or_blank_workspace(absent: Any) -> None:
+    """No delegated principal is minted for an absent or blank Workspace id.
+
+    The delegated actor is a pure function of the Workspace id (#1037); an
+    absent or whitespace-only id resolves to no principal at all, while a
+    padded real id strips to the same stable ``workspace-agent:`` principal.
+    """
+    assert evolution_cadence_principal_id(absent) is None
+    assert evolution_cadence_principal_id(f" {WORKSPACE_ID} ") == (
+        f"workspace-agent:{WORKSPACE_ID}"
+    )
+
+
+@pytest.mark.ac("ADR-113026-8c41/AC-20")
+async def test_stack_seams_answer_honestly_when_the_owner_loses_its_run_store(
+    stack_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A degraded canonical owner yields absence, never a fabricated stack.
+
+    With a real generation admitted and the owner's run store gone, the
+    stack seams answer "no stack": the listing is empty and a decision ask
+    refuses with KeyError (the routes map it to 404) instead of pretending a
+    decidable stack exists.
+    """
+    env = stack_env
+    run1 = await _admit_generation(env, cycle_number=1, parent_run_id=None)
+    await _set_newest(env, run1)
+    degraded = SimpleNamespace(config=env.owner.config, project_scope_store=env.scope)
+    monkeypatch.setattr("services.evolution_graph.canonical_execution_owner", lambda: degraded)
+    service: _EvolutionService = env.service
+    assert await service.generation_stack_snapshot() == []
+    with pytest.raises(KeyError, match="no Evolution generation stack to decide"):
+        await service.decide_generation(run1.run_id, approved=True, decider="human-owner")
+    with pytest.raises(KeyError, match="no Evolution generation stack to approve"):
+        await service.approve_all_generations(decider="human-owner")
+
+
+@pytest.mark.ac("ADR-113026-8c41/AC-20")
+async def test_generation_head_recovery_answers_absent_without_a_workspace(
+    stack_env,
+) -> None:
+    """Recovery without a Workspace is an availability answer, not a guess."""
+    env = stack_env
+    env.owner.config.workspace_id = None
+    service: _EvolutionService = env.service
+    assert await service._recover_generation_head() is None
+
+
+@pytest.mark.ac("ADR-113026-8c41/AC-21")
+async def test_pending_gate_reason_carries_the_recorded_rejection_correction(
+    stack_env,
+) -> None:
+    """A pending stack beneath a recorded rejection keeps the correction visible.
+
+    The gate reason is the Agent's only tick-time view of why it may not
+    continue: when the stack it waits on sits beneath a recorded rejection,
+    the reason rides the rejection correction, not a bare pending note. The
+    child beneath the rejected root is admitted through real canonical
+    admission — the degenerate state the gate must describe honestly (its
+    own approval stays refused by the ancestor rule, so the stack can only
+    be decided or denied).
+    """
+    env = stack_env
+    run1 = await _admit_generation(env, cycle_number=1, parent_run_id=None)
+    await _set_newest(env, run1)
+    service: _EvolutionService = env.service
+    await service.decide_generation(
+        run1.run_id, approved=False, decider="human-owner", reason="wrong direction"
+    )
+    run2 = await _admit_generation(env, cycle_number=2, parent_run_id=run1.run_id)
+    await _set_newest(env, run2)
+    gate_open, gate_reason, correction = await service._generation_stack_state()
+    assert gate_open is False
+    assert correction == "wrong direction"
+    assert "rejection correction: wrong direction" in str(gate_reason)
