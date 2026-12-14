@@ -1,25 +1,25 @@
 ## What I tried
-- Frozen scope: issue #2864, assigned head 15567a1038456b432001b623c3feeec41f76c575, base c8580af36f82d78cbc152863e49daeb70638d924; only assigned worktree, no GitHub mutations or subagents.
-- Confirmed clean initial tree; preserved existing implementation. Read repository instructions, captured issue body and check-0 through check-4 logs in job 922803ea95c64337af9b3812aaa72f01.
-- Read accepted ADR-081226-a66b and ADR-068; inspected commerce production service/provider/widget paths and adjacent tests. Domain orders must not replace canonical execution or authorization.
-- Changed docs/testing/inventory-notes/auto-2864-commerce-package-order-fulfillmentprovider.md to remove an unsupported claim that widget tests prove governed action authorization. No tests or inventory counts changed.
-- Re-ran named exact-debt-ledger checks with RATCHET_BASE_REV=c8580af36f82d78cbc152863e49daeb70638d924; did not amend ledgers without an actual finding.
+- Confirmed assigned worktree/head (`0d448de5b083ef8a730cf7976b29eb01d750ebd4`) and clean starting state; read dispatch context, issue criteria, driver check logs, prior result, and commerce inventory note.
+- Reviewed ADR-081226-a66b (canonical Run/NodeRun/Attempt ownership), ADR-068 (authorization), ADR-097 (forward-only policy statuses), and proposed ADR-120826-2711 (commercial ownership boundary).
+- Ran the CI-exact vulture command and the execution-lifecycle gate against trusted base `c8580af36f82d78cbc152863e49daeb70638d924`.
+- Re-ran commerce tests and suite inventory; inspected widget production code and CLI integration coverage.
+- No implementation or test change is justified without an approved lifecycle policy authorization; wrote this retrospective for handoff.
+
 ## What worked
-- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: exit 0, 1190 findings, unclassified=0, commerce-unused-function=0; /tmp/2864-current-vulture.log.
-- `uv run python scripts/check-ratchet-provenance.py`: exit 0, 56 consumers have explicit provenance. `uv run python scripts/check-shipped-surface-truth.py --require-clean`: exit 0.
-- `uv run pytest packages/commerce/tests -x -q`: 128 passed, 1 warning. Tests cover order lifecycle/pricing, secret backend resolution at provider boundary, local PDF validation/refusals, custom non-book format and CLI composition.
-- `uv run ruff check .`: passed. `uv run ruff format --check .`: 8037 files already formatted.
-- `uv run python scripts/check-suite-inventory.py --suite packages/commerce/tests`: 128 unique identities, no duplicates, matches inventory.
-- `uv run commerce --help`: exit 0; /tmp/2864-current-help.log. Supplied driver logs agree with independently executed test/lint/format/inventory results.
+- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: exit 0; 1190 findings, `unclassified: 0`, `commerce-unused-function: 0`.
+- `uv run pytest packages/commerce/tests -x -q`: 128 passed; CLI tests exercise generated PDF fixtures through real local preflight and a stubbed Lulu client, plus non-book flows.
+- `uv run python scripts/check-suite-inventory.py --suite packages/commerce/tests`: 128 collected/unique IDs; inventory matches.
+- Driver logs `check-1.log` and `check-2.log` report ruff and format checks passed; `check-0.log` confirms dependency sync.
+- `packages/commerce/src/commerce/services/preflight.py` contains production preflight; `packages/commerce/tests/test_cli.py` exercises shell composition. No live provider acceptance is claimed.
+
 ## What didn't
-- `RATCHET_BASE_REV=c8580af36f82d78cbc152863e49daeb70638d924 uv run python scripts/check-execution-lifecycles.py`: exit 1, `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`; /tmp/2864-current-lifecycles.log.
-- scripts/check-execution-lifecycles.py:787 loads authorization from trusted base. Candidate edits cannot authorize this expansion; no authorized branch-local policy repair available.
-- Actual finalized BookMaker export and live sandbox receipt remain UNVERIFIED: packages/commerce/tests/test_cli.py generates blank PDFs and replaces LuluClient with StubLuluClient.
-- Server-side widget reauthorization remains UNVERIFIED: packages/commerce/tests/test_widgets.py checks metadata/rendering, not policy allow/deny enforcement.
-- Host-path search encountered `rg: packages/hive-conductor/src: No such file or directory (os error 2)`; no host integration claim is based on that search.
+- `RATCHET_BASE_REV=c8580af36f82d78cbc152863e49daeb70638d924 uv run python scripts/check-execution-lifecycles.py` exited 1: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
+- `packages/commerce/src/commerce/widgets/order_table.py:97-175` exposes state-based action metadata only; `packages/commerce/tests/test_widgets.py:148-208` checks metadata, not server-side reauthorization. Governed-action authorization remains UNVERIFIED.
+- `packages/commerce/tests/test_cli.py:133-214` generates PDFs and stubs Lulu HTTP; no actual finalized BookMaker artifact or secret-backed sandbox receipt is evidenced. Live sandbox acceptance remains UNVERIFIED.
+- An initial local JSON extraction used the wrong shape and failed with `AttributeError: 'list' object has no attribute 'get'`; corrected extraction yielded the complete issue criteria.
+
 ## What might work next
-- Obtain an authorized, already-landed lifecycle policy decision separately; rerun lifecycle gate against that trusted base. Do not add a self-authorizing candidate grant.
-- Obtain the immutable hosted failing revision/log for exact-debt-ledger before making speculative ledger changes; all three exact job checks pass at this head.
-- Identify the canonical governed-action handler and demonstrate server-side allow/deny policy enforcement for commerce widgets without adding a competing authorization path.
-- Run the shell flow with actual finalized BookMaker PDFs and secret-backed sandbox credentials; retain a real provider receipt. Stubbed HTTP is not that evidence.
-- Progress: checked=1, done=0, skipped=0, errors=1; BLOCKED on trusted-base lifecycle policy, with acceptance evidence gaps explicitly unverified.
+- Obtain an authorized, already-landed lifecycle policy decision; rerun the lifecycle gate against that trusted base. Do not self-authorize from this candidate branch.
+- Identify the canonical governed-action handler and prove server-side allow/deny enforcement without adding a second authorization path.
+- Execute the shell order flow using an actual finalized BookMaker PDF pair and secret-backed sandbox credentials; retain the provider receipt.
+- Re-run CI-exact gates after those prerequisite evidence/policy gaps are addressed; do not change ledgers speculatively.
