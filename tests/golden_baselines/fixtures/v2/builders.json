@@ -1,0 +1,1159 @@
+{
+  "baseline_id": "m1.builders.post_cutover.v2",
+  "behavior_coverage": {
+    "cancellation": {
+      "reason": "Existing migration characterization does not establish a stable cancellation contract.",
+      "state": "not-characterized"
+    },
+    "durable_ids_provenance": {
+      "reason": "Logical run identity and artifact identity survive handoff/retry.",
+      "state": "captured"
+    },
+    "errors_refusals": {
+      "reason": "Failed runtime results terminalize instead of advancing.",
+      "state": "captured"
+    },
+    "lifecycle": {
+      "reason": "Advance, retry, revision, and failure transitions are characterized.",
+      "state": "captured"
+    },
+    "observable_outputs": {
+      "reason": "Artifact handoff and terminal summaries are observable at stage boundaries.",
+      "state": "captured"
+    },
+    "restart": {
+      "reason": "Existing migration characterization is in-process and does not prove restart recovery.",
+      "state": "not-characterized"
+    }
+  },
+  "captured_from": {
+    "commit": "094c027f092b7fe4a915e627af832417a383fbca",
+    "evidence_tests": [
+      "tests/cross_product_parity/test_cross_product_parity.py::test_builders_canonical_product_observations"
+    ]
+  },
+  "change_reason": "Retire four dead orchestrator scenarios; canonical BuilderPipeline evidence supersedes them.",
+  "locked": true,
+  "product": "builders",
+  "scenarios": [
+    {
+      "disposition": "retired",
+      "id": "artifact_handoff_preserves_identity",
+      "reason": "Retired: RuntimeDispatcher discards RunResult.artifacts (pipeline.py:482\u2013499); superseded by stage_output_handoff_has_canonical_evidence."
+    },
+    {
+      "disposition": "retired",
+      "id": "failed_stage_terminalizes",
+      "reason": "Retired: orchestrator event is not canonical; superseded by failed_stage_terminalizes_with_evidence."
+    },
+    {
+      "disposition": "retired",
+      "id": "retry_keeps_logical_run",
+      "reason": "Converged Builders stages are policies={max_attempts: 1} by design (graph_executor.py:509,557,669); a failed stage is exhausted immediately and terminalizes the Run; stage-level retry moved to the lane level (attempt_retro). Superseded by failed_stage_keeps_logical_run_identity."
+    },
+    {
+      "disposition": "retired",
+      "id": "revision_returns_to_implementation_same_run",
+      "reason": "Retired: orchestrator stage_advanced event is not canonical; superseded by revision_revisits_stage_in_same_run."
+    },
+    {
+      "example_observation": {
+        "calls": [
+          {
+            "node_name": "spec",
+            "prompt": "analyze",
+            "run_id": "c9927a1f3749480895334cde7f101831"
+          },
+          {
+            "node_name": "implement",
+            "prompt": "Use spec ready",
+            "run_id": "c9927a1f3749480895334cde7f101831"
+          }
+        ],
+        "node_runs": [
+          {
+            "attempts": [
+              {
+                "attempt_id": "36c9627c5e2d43a7996629df63eb2e75",
+                "node_run_id": "f80f438e9da14e7587a1897032b5fd09",
+                "result": {
+                  "cost_usd": 0.0,
+                  "error_code": null,
+                  "error_message": null,
+                  "metadata": {},
+                  "model_used": null,
+                  "output": {
+                    "route": "proceed",
+                    "skipped": false,
+                    "stage_name": "spec",
+                    "text": "spec ready"
+                  },
+                  "resume_at": null,
+                  "status": "completed",
+                  "success": true,
+                  "tokens_in": 0,
+                  "tokens_out": 0,
+                  "tokens_used": 0
+                },
+                "status": "completed"
+              }
+            ],
+            "error": null,
+            "node_id": "builders-stage:spec",
+            "node_run_id": "f80f438e9da14e7587a1897032b5fd09",
+            "result": {
+              "route": "proceed",
+              "skipped": false,
+              "stage_name": "spec",
+              "text": "spec ready"
+            },
+            "run_id": "c9927a1f3749480895334cde7f101831",
+            "status": "completed"
+          },
+          {
+            "attempts": [
+              {
+                "attempt_id": "dcebe79f45ed4889835587419fbf87f3",
+                "node_run_id": "dfecd69e2e4e4b82879af8abeb017961",
+                "result": {
+                  "cost_usd": 0.0,
+                  "error_code": null,
+                  "error_message": null,
+                  "metadata": {},
+                  "model_used": null,
+                  "output": {
+                    "route": "proceed",
+                    "skipped": false,
+                    "stage_name": "implement",
+                    "text": "implemented"
+                  },
+                  "resume_at": null,
+                  "status": "completed",
+                  "success": true,
+                  "tokens_in": 0,
+                  "tokens_out": 0,
+                  "tokens_used": 0
+                },
+                "status": "completed"
+              }
+            ],
+            "error": null,
+            "node_id": "builders-stage:implement",
+            "node_run_id": "dfecd69e2e4e4b82879af8abeb017961",
+            "result": {
+              "route": "proceed",
+              "skipped": false,
+              "stage_name": "implement",
+              "text": "implemented"
+            },
+            "run_id": "c9927a1f3749480895334cde7f101831",
+            "status": "completed"
+          }
+        ],
+        "receipt_run_id": "c9927a1f3749480895334cde7f101831",
+        "receipt_status": "completed",
+        "revisions": {},
+        "run_id": "c9927a1f3749480895334cde7f101831",
+        "run_status": "completed"
+      },
+      "expect": {
+        "equals": {
+          "calls.0.node_name": "spec",
+          "calls.0.prompt": "analyze",
+          "calls.1.node_name": "implement",
+          "calls.1.prompt": "Use spec ready",
+          "node_runs.0.attempts.0.result.cost_usd": 0.0,
+          "node_runs.0.attempts.0.result.error_code": null,
+          "node_runs.0.attempts.0.result.error_message": null,
+          "node_runs.0.attempts.0.result.model_used": null,
+          "node_runs.0.attempts.0.result.output.route": "proceed",
+          "node_runs.0.attempts.0.result.output.skipped": false,
+          "node_runs.0.attempts.0.result.output.stage_name": "spec",
+          "node_runs.0.attempts.0.result.output.text": "spec ready",
+          "node_runs.0.attempts.0.result.resume_at": null,
+          "node_runs.0.attempts.0.result.status": "completed",
+          "node_runs.0.attempts.0.result.success": true,
+          "node_runs.0.attempts.0.result.tokens_in": 0,
+          "node_runs.0.attempts.0.result.tokens_out": 0,
+          "node_runs.0.attempts.0.result.tokens_used": 0,
+          "node_runs.0.attempts.0.status": "completed",
+          "node_runs.0.error": null,
+          "node_runs.0.node_id": "builders-stage:spec",
+          "node_runs.0.result.route": "proceed",
+          "node_runs.0.result.skipped": false,
+          "node_runs.0.result.stage_name": "spec",
+          "node_runs.0.result.text": "spec ready",
+          "node_runs.0.status": "completed",
+          "node_runs.1.attempts.0.result.cost_usd": 0.0,
+          "node_runs.1.attempts.0.result.error_code": null,
+          "node_runs.1.attempts.0.result.error_message": null,
+          "node_runs.1.attempts.0.result.model_used": null,
+          "node_runs.1.attempts.0.result.output.route": "proceed",
+          "node_runs.1.attempts.0.result.output.skipped": false,
+          "node_runs.1.attempts.0.result.output.stage_name": "implement",
+          "node_runs.1.attempts.0.result.output.text": "implemented",
+          "node_runs.1.attempts.0.result.resume_at": null,
+          "node_runs.1.attempts.0.result.status": "completed",
+          "node_runs.1.attempts.0.result.success": true,
+          "node_runs.1.attempts.0.result.tokens_in": 0,
+          "node_runs.1.attempts.0.result.tokens_out": 0,
+          "node_runs.1.attempts.0.result.tokens_used": 0,
+          "node_runs.1.attempts.0.status": "completed",
+          "node_runs.1.error": null,
+          "node_runs.1.node_id": "builders-stage:implement",
+          "node_runs.1.result.route": "proceed",
+          "node_runs.1.result.skipped": false,
+          "node_runs.1.result.stage_name": "implement",
+          "node_runs.1.result.text": "implemented",
+          "node_runs.1.status": "completed",
+          "receipt_status": "completed",
+          "run_status": "completed"
+        },
+        "keys": {
+          "": [
+            "calls",
+            "node_runs",
+            "receipt_run_id",
+            "receipt_status",
+            "revisions",
+            "run_id",
+            "run_status"
+          ],
+          "calls.0": [
+            "node_name",
+            "prompt",
+            "run_id"
+          ],
+          "calls.1": [
+            "node_name",
+            "prompt",
+            "run_id"
+          ],
+          "node_runs.0": [
+            "attempts",
+            "error",
+            "node_id",
+            "node_run_id",
+            "result",
+            "run_id",
+            "status"
+          ],
+          "node_runs.0.attempts.0": [
+            "attempt_id",
+            "node_run_id",
+            "result",
+            "status"
+          ],
+          "node_runs.0.attempts.0.result": [
+            "cost_usd",
+            "error_code",
+            "error_message",
+            "metadata",
+            "model_used",
+            "output",
+            "resume_at",
+            "status",
+            "success",
+            "tokens_in",
+            "tokens_out",
+            "tokens_used"
+          ],
+          "node_runs.0.attempts.0.result.metadata": [],
+          "node_runs.0.attempts.0.result.output": [
+            "route",
+            "skipped",
+            "stage_name",
+            "text"
+          ],
+          "node_runs.0.result": [
+            "route",
+            "skipped",
+            "stage_name",
+            "text"
+          ],
+          "node_runs.1": [
+            "attempts",
+            "error",
+            "node_id",
+            "node_run_id",
+            "result",
+            "run_id",
+            "status"
+          ],
+          "node_runs.1.attempts.0": [
+            "attempt_id",
+            "node_run_id",
+            "result",
+            "status"
+          ],
+          "node_runs.1.attempts.0.result": [
+            "cost_usd",
+            "error_code",
+            "error_message",
+            "metadata",
+            "model_used",
+            "output",
+            "resume_at",
+            "status",
+            "success",
+            "tokens_in",
+            "tokens_out",
+            "tokens_used"
+          ],
+          "node_runs.1.attempts.0.result.metadata": [],
+          "node_runs.1.attempts.0.result.output": [
+            "route",
+            "skipped",
+            "stage_name",
+            "text"
+          ],
+          "node_runs.1.result": [
+            "route",
+            "skipped",
+            "stage_name",
+            "text"
+          ],
+          "revisions": []
+        },
+        "length": {
+          "calls": 2,
+          "node_runs": 2,
+          "node_runs.0.attempts": 1,
+          "node_runs.1.attempts": 1
+        },
+        "present": [
+          "run_id",
+          "node_runs.0.node_run_id",
+          "node_runs.0.attempts.0.attempt_id",
+          "node_runs.1.node_run_id",
+          "node_runs.1.attempts.0.attempt_id"
+        ],
+        "same_as": {
+          "calls.0.run_id": "run_id",
+          "calls.1.run_id": "run_id",
+          "node_runs.0.attempts.0.node_run_id": "node_runs.0.node_run_id",
+          "node_runs.0.run_id": "run_id",
+          "node_runs.1.attempts.0.node_run_id": "node_runs.1.node_run_id",
+          "node_runs.1.run_id": "run_id",
+          "receipt_run_id": "run_id"
+        }
+      },
+      "id": "stage_output_handoff_has_canonical_evidence",
+      "input": {
+        "capture_command": "python -m tests.cross_product_parity.capture_builders"
+      }
+    },
+    {
+      "example_observation": {
+        "calls": [
+          {
+            "node_name": "implement",
+            "prompt": "implement",
+            "run_id": "fbad1747942c45808f1df1ead2004a5d"
+          }
+        ],
+        "node_runs": [
+          {
+            "attempts": [
+              {
+                "attempt_id": "abf38f97f59f4de59ba1371a96192158",
+                "node_run_id": "30e3275e06d94a0885acb7221607929c",
+                "result": {
+                  "cost_usd": 0.0,
+                  "error_code": "RuntimeError",
+                  "error_message": "tests failed",
+                  "metadata": {},
+                  "model_used": null,
+                  "output": null,
+                  "resume_at": null,
+                  "status": "failed",
+                  "success": false,
+                  "tokens_in": 0,
+                  "tokens_out": 0,
+                  "tokens_used": 0
+                },
+                "status": "completed"
+              }
+            ],
+            "error": "RuntimeError: tests failed",
+            "node_id": "builders-stage:implement",
+            "node_run_id": "30e3275e06d94a0885acb7221607929c",
+            "result": null,
+            "run_id": "fbad1747942c45808f1df1ead2004a5d",
+            "status": "failed"
+          }
+        ],
+        "receipt_run_id": "fbad1747942c45808f1df1ead2004a5d",
+        "receipt_status": "failed at implement",
+        "revisions": {},
+        "run_id": "fbad1747942c45808f1df1ead2004a5d",
+        "run_status": "failed"
+      },
+      "expect": {
+        "equals": {
+          "calls.0.node_name": "implement",
+          "calls.0.prompt": "implement",
+          "node_runs.0.attempts.0.result.cost_usd": 0.0,
+          "node_runs.0.attempts.0.result.error_code": "RuntimeError",
+          "node_runs.0.attempts.0.result.error_message": "tests failed",
+          "node_runs.0.attempts.0.result.model_used": null,
+          "node_runs.0.attempts.0.result.output": null,
+          "node_runs.0.attempts.0.result.resume_at": null,
+          "node_runs.0.attempts.0.result.status": "failed",
+          "node_runs.0.attempts.0.result.success": false,
+          "node_runs.0.attempts.0.result.tokens_in": 0,
+          "node_runs.0.attempts.0.result.tokens_out": 0,
+          "node_runs.0.attempts.0.result.tokens_used": 0,
+          "node_runs.0.attempts.0.status": "completed",
+          "node_runs.0.error": "RuntimeError: tests failed",
+          "node_runs.0.node_id": "builders-stage:implement",
+          "node_runs.0.result": null,
+          "node_runs.0.status": "failed",
+          "receipt_status": "failed at implement",
+          "run_status": "failed"
+        },
+        "keys": {
+          "": [
+            "calls",
+            "node_runs",
+            "receipt_run_id",
+            "receipt_status",
+            "revisions",
+            "run_id",
+            "run_status"
+          ],
+          "calls.0": [
+            "node_name",
+            "prompt",
+            "run_id"
+          ],
+          "node_runs.0": [
+            "attempts",
+            "error",
+            "node_id",
+            "node_run_id",
+            "result",
+            "run_id",
+            "status"
+          ],
+          "node_runs.0.attempts.0": [
+            "attempt_id",
+            "node_run_id",
+            "result",
+            "status"
+          ],
+          "node_runs.0.attempts.0.result": [
+            "cost_usd",
+            "error_code",
+            "error_message",
+            "metadata",
+            "model_used",
+            "output",
+            "resume_at",
+            "status",
+            "success",
+            "tokens_in",
+            "tokens_out",
+            "tokens_used"
+          ],
+          "node_runs.0.attempts.0.result.metadata": [],
+          "revisions": []
+        },
+        "length": {
+          "calls": 1,
+          "node_runs": 1,
+          "node_runs.0.attempts": 1
+        },
+        "present": [
+          "run_id",
+          "node_runs.0.node_run_id",
+          "node_runs.0.attempts.0.attempt_id"
+        ],
+        "same_as": {
+          "calls.0.run_id": "run_id",
+          "node_runs.0.attempts.0.node_run_id": "node_runs.0.node_run_id",
+          "node_runs.0.run_id": "run_id",
+          "receipt_run_id": "run_id"
+        }
+      },
+      "id": "failed_stage_terminalizes_with_evidence",
+      "input": {
+        "capture_command": "python -m tests.cross_product_parity.capture_builders"
+      }
+    },
+    {
+      "example_observation": {
+        "calls": [
+          {
+            "node_name": "implement",
+            "prompt": "implement",
+            "run_id": "fbad1747942c45808f1df1ead2004a5d"
+          }
+        ],
+        "node_runs": [
+          {
+            "attempts": [
+              {
+                "attempt_id": "abf38f97f59f4de59ba1371a96192158",
+                "node_run_id": "30e3275e06d94a0885acb7221607929c",
+                "result": {
+                  "cost_usd": 0.0,
+                  "error_code": "RuntimeError",
+                  "error_message": "tests failed",
+                  "metadata": {},
+                  "model_used": null,
+                  "output": null,
+                  "resume_at": null,
+                  "status": "failed",
+                  "success": false,
+                  "tokens_in": 0,
+                  "tokens_out": 0,
+                  "tokens_used": 0
+                },
+                "status": "completed"
+              }
+            ],
+            "error": "RuntimeError: tests failed",
+            "node_id": "builders-stage:implement",
+            "node_run_id": "30e3275e06d94a0885acb7221607929c",
+            "result": null,
+            "run_id": "fbad1747942c45808f1df1ead2004a5d",
+            "status": "failed"
+          }
+        ],
+        "receipt_run_id": "fbad1747942c45808f1df1ead2004a5d",
+        "receipt_status": "failed at implement",
+        "revisions": {},
+        "run_id": "fbad1747942c45808f1df1ead2004a5d",
+        "run_status": "failed"
+      },
+      "expect": {
+        "equals": {
+          "calls.0.node_name": "implement",
+          "calls.0.prompt": "implement",
+          "node_runs.0.attempts.0.result.cost_usd": 0.0,
+          "node_runs.0.attempts.0.result.error_code": "RuntimeError",
+          "node_runs.0.attempts.0.result.error_message": "tests failed",
+          "node_runs.0.attempts.0.result.model_used": null,
+          "node_runs.0.attempts.0.result.output": null,
+          "node_runs.0.attempts.0.result.resume_at": null,
+          "node_runs.0.attempts.0.result.status": "failed",
+          "node_runs.0.attempts.0.result.success": false,
+          "node_runs.0.attempts.0.result.tokens_in": 0,
+          "node_runs.0.attempts.0.result.tokens_out": 0,
+          "node_runs.0.attempts.0.result.tokens_used": 0,
+          "node_runs.0.attempts.0.status": "completed",
+          "node_runs.0.error": "RuntimeError: tests failed",
+          "node_runs.0.node_id": "builders-stage:implement",
+          "node_runs.0.result": null,
+          "node_runs.0.status": "failed",
+          "receipt_status": "failed at implement",
+          "run_status": "failed"
+        },
+        "keys": {
+          "": [
+            "calls",
+            "node_runs",
+            "receipt_run_id",
+            "receipt_status",
+            "revisions",
+            "run_id",
+            "run_status"
+          ],
+          "calls.0": [
+            "node_name",
+            "prompt",
+            "run_id"
+          ],
+          "node_runs.0": [
+            "attempts",
+            "error",
+            "node_id",
+            "node_run_id",
+            "result",
+            "run_id",
+            "status"
+          ],
+          "node_runs.0.attempts.0": [
+            "attempt_id",
+            "node_run_id",
+            "result",
+            "status"
+          ],
+          "node_runs.0.attempts.0.result": [
+            "cost_usd",
+            "error_code",
+            "error_message",
+            "metadata",
+            "model_used",
+            "output",
+            "resume_at",
+            "status",
+            "success",
+            "tokens_in",
+            "tokens_out",
+            "tokens_used"
+          ],
+          "node_runs.0.attempts.0.result.metadata": [],
+          "revisions": []
+        },
+        "length": {
+          "calls": 1,
+          "node_runs": 1,
+          "node_runs.0.attempts": 1
+        },
+        "present": [
+          "run_id",
+          "node_runs.0.node_run_id",
+          "node_runs.0.attempts.0.attempt_id"
+        ],
+        "same_as": {
+          "calls.0.run_id": "run_id",
+          "node_runs.0.attempts.0.node_run_id": "node_runs.0.node_run_id",
+          "node_runs.0.run_id": "run_id",
+          "receipt_run_id": "run_id"
+        }
+      },
+      "id": "failed_stage_keeps_logical_run_identity",
+      "input": {
+        "capture_command": "python -m tests.cross_product_parity.capture_builders"
+      }
+    },
+    {
+      "example_observation": {
+        "calls": [
+          {
+            "node_name": "implement",
+            "prompt": "implement",
+            "run_id": "da6725ff4d454b9488261395387ad920"
+          },
+          {
+            "node_name": "review",
+            "prompt": "review",
+            "run_id": "da6725ff4d454b9488261395387ad920"
+          },
+          {
+            "node_name": "implement",
+            "prompt": "implement",
+            "run_id": "da6725ff4d454b9488261395387ad920"
+          },
+          {
+            "node_name": "review",
+            "prompt": "review",
+            "run_id": "da6725ff4d454b9488261395387ad920"
+          }
+        ],
+        "node_runs": [
+          {
+            "attempts": [
+              {
+                "attempt_id": "3afa3e1a064749fdab7fc78faa55e92a",
+                "node_run_id": "6c41d717e49a433c819d65d5b8ff59e1",
+                "result": {
+                  "cost_usd": 0.0,
+                  "error_code": null,
+                  "error_message": null,
+                  "metadata": {},
+                  "model_used": null,
+                  "output": {
+                    "route": "proceed",
+                    "skipped": false,
+                    "stage_name": "implement",
+                    "text": "implemented"
+                  },
+                  "resume_at": null,
+                  "status": "completed",
+                  "success": true,
+                  "tokens_in": 0,
+                  "tokens_out": 0,
+                  "tokens_used": 0
+                },
+                "status": "completed"
+              }
+            ],
+            "error": null,
+            "node_id": "builders-stage:implement",
+            "node_run_id": "6c41d717e49a433c819d65d5b8ff59e1",
+            "result": {
+              "route": "proceed",
+              "skipped": false,
+              "stage_name": "implement",
+              "text": "implemented"
+            },
+            "run_id": "da6725ff4d454b9488261395387ad920",
+            "status": "completed"
+          },
+          {
+            "attempts": [
+              {
+                "attempt_id": "a19a023601ab4d95b223dd246fc66fcd",
+                "node_run_id": "67487562bcf54fe5abc4921e51bd6545",
+                "result": {
+                  "cost_usd": 0.0,
+                  "error_code": null,
+                  "error_message": null,
+                  "metadata": {},
+                  "model_used": null,
+                  "output": {
+                    "route": "revise",
+                    "skipped": false,
+                    "stage_name": "review",
+                    "text": "VIOLATION: missing tests"
+                  },
+                  "resume_at": null,
+                  "status": "completed",
+                  "success": true,
+                  "tokens_in": 0,
+                  "tokens_out": 0,
+                  "tokens_used": 0
+                },
+                "status": "completed"
+              }
+            ],
+            "error": null,
+            "node_id": "builders-stage:review",
+            "node_run_id": "67487562bcf54fe5abc4921e51bd6545",
+            "result": {
+              "route": "revise",
+              "skipped": false,
+              "stage_name": "review",
+              "text": "VIOLATION: missing tests"
+            },
+            "run_id": "da6725ff4d454b9488261395387ad920",
+            "status": "completed"
+          },
+          {
+            "attempts": [
+              {
+                "attempt_id": "718db45aca8f4bc9bc8a8033da15dc0a",
+                "node_run_id": "36eca66f836e4b8f8042781f1ac55e6b",
+                "result": {
+                  "cost_usd": 0.0,
+                  "error_code": null,
+                  "error_message": null,
+                  "metadata": {},
+                  "model_used": null,
+                  "output": {
+                    "route": "proceed",
+                    "skipped": false,
+                    "stage_name": "implement",
+                    "text": "implemented"
+                  },
+                  "resume_at": null,
+                  "status": "completed",
+                  "success": true,
+                  "tokens_in": 0,
+                  "tokens_out": 0,
+                  "tokens_used": 0
+                },
+                "status": "completed"
+              }
+            ],
+            "error": null,
+            "node_id": "builders-stage:implement",
+            "node_run_id": "36eca66f836e4b8f8042781f1ac55e6b",
+            "result": {
+              "route": "proceed",
+              "skipped": false,
+              "stage_name": "implement",
+              "text": "implemented"
+            },
+            "run_id": "da6725ff4d454b9488261395387ad920",
+            "status": "completed"
+          },
+          {
+            "attempts": [
+              {
+                "attempt_id": "0544e72e08c04b4492f06f9209815287",
+                "node_run_id": "9e3303c184774e41be0815bfa0231454",
+                "result": {
+                  "cost_usd": 0.0,
+                  "error_code": null,
+                  "error_message": null,
+                  "metadata": {},
+                  "model_used": null,
+                  "output": {
+                    "route": "proceed",
+                    "skipped": false,
+                    "stage_name": "review",
+                    "text": "APPROVED"
+                  },
+                  "resume_at": null,
+                  "status": "completed",
+                  "success": true,
+                  "tokens_in": 0,
+                  "tokens_out": 0,
+                  "tokens_used": 0
+                },
+                "status": "completed"
+              }
+            ],
+            "error": null,
+            "node_id": "builders-stage:review",
+            "node_run_id": "9e3303c184774e41be0815bfa0231454",
+            "result": {
+              "route": "proceed",
+              "skipped": false,
+              "stage_name": "review",
+              "text": "APPROVED"
+            },
+            "run_id": "da6725ff4d454b9488261395387ad920",
+            "status": "completed"
+          }
+        ],
+        "receipt_run_id": "da6725ff4d454b9488261395387ad920",
+        "receipt_status": "completed",
+        "revisions": {
+          "review": 1
+        },
+        "run_id": "da6725ff4d454b9488261395387ad920",
+        "run_status": "completed"
+      },
+      "expect": {
+        "equals": {
+          "calls.0.node_name": "implement",
+          "calls.0.prompt": "implement",
+          "calls.1.node_name": "review",
+          "calls.1.prompt": "review",
+          "calls.2.node_name": "implement",
+          "calls.2.prompt": "implement",
+          "calls.3.node_name": "review",
+          "calls.3.prompt": "review",
+          "node_runs.0.attempts.0.result.cost_usd": 0.0,
+          "node_runs.0.attempts.0.result.error_code": null,
+          "node_runs.0.attempts.0.result.error_message": null,
+          "node_runs.0.attempts.0.result.model_used": null,
+          "node_runs.0.attempts.0.result.output.route": "proceed",
+          "node_runs.0.attempts.0.result.output.skipped": false,
+          "node_runs.0.attempts.0.result.output.stage_name": "implement",
+          "node_runs.0.attempts.0.result.output.text": "implemented",
+          "node_runs.0.attempts.0.result.resume_at": null,
+          "node_runs.0.attempts.0.result.status": "completed",
+          "node_runs.0.attempts.0.result.success": true,
+          "node_runs.0.attempts.0.result.tokens_in": 0,
+          "node_runs.0.attempts.0.result.tokens_out": 0,
+          "node_runs.0.attempts.0.result.tokens_used": 0,
+          "node_runs.0.attempts.0.status": "completed",
+          "node_runs.0.error": null,
+          "node_runs.0.node_id": "builders-stage:implement",
+          "node_runs.0.result.route": "proceed",
+          "node_runs.0.result.skipped": false,
+          "node_runs.0.result.stage_name": "implement",
+          "node_runs.0.result.text": "implemented",
+          "node_runs.0.status": "completed",
+          "node_runs.1.attempts.0.result.cost_usd": 0.0,
+          "node_runs.1.attempts.0.result.error_code": null,
+          "node_runs.1.attempts.0.result.error_message": null,
+          "node_runs.1.attempts.0.result.model_used": null,
+          "node_runs.1.attempts.0.result.output.route": "revise",
+          "node_runs.1.attempts.0.result.output.skipped": false,
+          "node_runs.1.attempts.0.result.output.stage_name": "review",
+          "node_runs.1.attempts.0.result.output.text": "VIOLATION: missing tests",
+          "node_runs.1.attempts.0.result.resume_at": null,
+          "node_runs.1.attempts.0.result.status": "completed",
+          "node_runs.1.attempts.0.result.success": true,
+          "node_runs.1.attempts.0.result.tokens_in": 0,
+          "node_runs.1.attempts.0.result.tokens_out": 0,
+          "node_runs.1.attempts.0.result.tokens_used": 0,
+          "node_runs.1.attempts.0.status": "completed",
+          "node_runs.1.error": null,
+          "node_runs.1.node_id": "builders-stage:review",
+          "node_runs.1.result.route": "revise",
+          "node_runs.1.result.skipped": false,
+          "node_runs.1.result.stage_name": "review",
+          "node_runs.1.result.text": "VIOLATION: missing tests",
+          "node_runs.1.status": "completed",
+          "node_runs.2.attempts.0.result.cost_usd": 0.0,
+          "node_runs.2.attempts.0.result.error_code": null,
+          "node_runs.2.attempts.0.result.error_message": null,
+          "node_runs.2.attempts.0.result.model_used": null,
+          "node_runs.2.attempts.0.result.output.route": "proceed",
+          "node_runs.2.attempts.0.result.output.skipped": false,
+          "node_runs.2.attempts.0.result.output.stage_name": "implement",
+          "node_runs.2.attempts.0.result.output.text": "implemented",
+          "node_runs.2.attempts.0.result.resume_at": null,
+          "node_runs.2.attempts.0.result.status": "completed",
+          "node_runs.2.attempts.0.result.success": true,
+          "node_runs.2.attempts.0.result.tokens_in": 0,
+          "node_runs.2.attempts.0.result.tokens_out": 0,
+          "node_runs.2.attempts.0.result.tokens_used": 0,
+          "node_runs.2.attempts.0.status": "completed",
+          "node_runs.2.error": null,
+          "node_runs.2.node_id": "builders-stage:implement",
+          "node_runs.2.result.route": "proceed",
+          "node_runs.2.result.skipped": false,
+          "node_runs.2.result.stage_name": "implement",
+          "node_runs.2.result.text": "implemented",
+          "node_runs.2.status": "completed",
+          "node_runs.3.attempts.0.result.cost_usd": 0.0,
+          "node_runs.3.attempts.0.result.error_code": null,
+          "node_runs.3.attempts.0.result.error_message": null,
+          "node_runs.3.attempts.0.result.model_used": null,
+          "node_runs.3.attempts.0.result.output.route": "proceed",
+          "node_runs.3.attempts.0.result.output.skipped": false,
+          "node_runs.3.attempts.0.result.output.stage_name": "review",
+          "node_runs.3.attempts.0.result.output.text": "APPROVED",
+          "node_runs.3.attempts.0.result.resume_at": null,
+          "node_runs.3.attempts.0.result.status": "completed",
+          "node_runs.3.attempts.0.result.success": true,
+          "node_runs.3.attempts.0.result.tokens_in": 0,
+          "node_runs.3.attempts.0.result.tokens_out": 0,
+          "node_runs.3.attempts.0.result.tokens_used": 0,
+          "node_runs.3.attempts.0.status": "completed",
+          "node_runs.3.error": null,
+          "node_runs.3.node_id": "builders-stage:review",
+          "node_runs.3.result.route": "proceed",
+          "node_runs.3.result.skipped": false,
+          "node_runs.3.result.stage_name": "review",
+          "node_runs.3.result.text": "APPROVED",
+          "node_runs.3.status": "completed",
+          "receipt_status": "completed",
+          "revisions.review": 1,
+          "run_status": "completed"
+        },
+        "keys": {
+          "": [
+            "calls",
+            "node_runs",
+            "receipt_run_id",
+            "receipt_status",
+            "revisions",
+            "run_id",
+            "run_status"
+          ],
+          "calls.0": [
+            "node_name",
+            "prompt",
+            "run_id"
+          ],
+          "calls.1": [
+            "node_name",
+            "prompt",
+            "run_id"
+          ],
+          "calls.2": [
+            "node_name",
+            "prompt",
+            "run_id"
+          ],
+          "calls.3": [
+            "node_name",
+            "prompt",
+            "run_id"
+          ],
+          "node_runs.0": [
+            "attempts",
+            "error",
+            "node_id",
+            "node_run_id",
+            "result",
+            "run_id",
+            "status"
+          ],
+          "node_runs.0.attempts.0": [
+            "attempt_id",
+            "node_run_id",
+            "result",
+            "status"
+          ],
+          "node_runs.0.attempts.0.result": [
+            "cost_usd",
+            "error_code",
+            "error_message",
+            "metadata",
+            "model_used",
+            "output",
+            "resume_at",
+            "status",
+            "success",
+            "tokens_in",
+            "tokens_out",
+            "tokens_used"
+          ],
+          "node_runs.0.attempts.0.result.metadata": [],
+          "node_runs.0.attempts.0.result.output": [
+            "route",
+            "skipped",
+            "stage_name",
+            "text"
+          ],
+          "node_runs.0.result": [
+            "route",
+            "skipped",
+            "stage_name",
+            "text"
+          ],
+          "node_runs.1": [
+            "attempts",
+            "error",
+            "node_id",
+            "node_run_id",
+            "result",
+            "run_id",
+            "status"
+          ],
+          "node_runs.1.attempts.0": [
+            "attempt_id",
+            "node_run_id",
+            "result",
+            "status"
+          ],
+          "node_runs.1.attempts.0.result": [
+            "cost_usd",
+            "error_code",
+            "error_message",
+            "metadata",
+            "model_used",
+            "output",
+            "resume_at",
+            "status",
+            "success",
+            "tokens_in",
+            "tokens_out",
+            "tokens_used"
+          ],
+          "node_runs.1.attempts.0.result.metadata": [],
+          "node_runs.1.attempts.0.result.output": [
+            "route",
+            "skipped",
+            "stage_name",
+            "text"
+          ],
+          "node_runs.1.result": [
+            "route",
+            "skipped",
+            "stage_name",
+            "text"
+          ],
+          "node_runs.2": [
+            "attempts",
+            "error",
+            "node_id",
+            "node_run_id",
+            "result",
+            "run_id",
+            "status"
+          ],
+          "node_runs.2.attempts.0": [
+            "attempt_id",
+            "node_run_id",
+            "result",
+            "status"
+          ],
+          "node_runs.2.attempts.0.result": [
+            "cost_usd",
+            "error_code",
+            "error_message",
+            "metadata",
+            "model_used",
+            "output",
+            "resume_at",
+            "status",
+            "success",
+            "tokens_in",
+            "tokens_out",
+            "tokens_used"
+          ],
+          "node_runs.2.attempts.0.result.metadata": [],
+          "node_runs.2.attempts.0.result.output": [
+            "route",
+            "skipped",
+            "stage_name",
+            "text"
+          ],
+          "node_runs.2.result": [
+            "route",
+            "skipped",
+            "stage_name",
+            "text"
+          ],
+          "node_runs.3": [
+            "attempts",
+            "error",
+            "node_id",
+            "node_run_id",
+            "result",
+            "run_id",
+            "status"
+          ],
+          "node_runs.3.attempts.0": [
+            "attempt_id",
+            "node_run_id",
+            "result",
+            "status"
+          ],
+          "node_runs.3.attempts.0.result": [
+            "cost_usd",
+            "error_code",
+            "error_message",
+            "metadata",
+            "model_used",
+            "output",
+            "resume_at",
+            "status",
+            "success",
+            "tokens_in",
+            "tokens_out",
+            "tokens_used"
+          ],
+          "node_runs.3.attempts.0.result.metadata": [],
+          "node_runs.3.attempts.0.result.output": [
+            "route",
+            "skipped",
+            "stage_name",
+            "text"
+          ],
+          "node_runs.3.result": [
+            "route",
+            "skipped",
+            "stage_name",
+            "text"
+          ],
+          "revisions": [
+            "review"
+          ]
+        },
+        "length": {
+          "calls": 4,
+          "node_runs": 4,
+          "node_runs.0.attempts": 1,
+          "node_runs.1.attempts": 1,
+          "node_runs.2.attempts": 1,
+          "node_runs.3.attempts": 1
+        },
+        "present": [
+          "run_id",
+          "node_runs.0.node_run_id",
+          "node_runs.0.attempts.0.attempt_id",
+          "node_runs.1.node_run_id",
+          "node_runs.1.attempts.0.attempt_id",
+          "node_runs.2.node_run_id",
+          "node_runs.2.attempts.0.attempt_id",
+          "node_runs.3.node_run_id",
+          "node_runs.3.attempts.0.attempt_id"
+        ],
+        "same_as": {
+          "calls.0.run_id": "run_id",
+          "calls.1.run_id": "run_id",
+          "calls.2.run_id": "run_id",
+          "calls.3.run_id": "run_id",
+          "node_runs.0.attempts.0.node_run_id": "node_runs.0.node_run_id",
+          "node_runs.0.run_id": "run_id",
+          "node_runs.1.attempts.0.node_run_id": "node_runs.1.node_run_id",
+          "node_runs.1.run_id": "run_id",
+          "node_runs.2.attempts.0.node_run_id": "node_runs.2.node_run_id",
+          "node_runs.2.run_id": "run_id",
+          "node_runs.3.attempts.0.node_run_id": "node_runs.3.node_run_id",
+          "node_runs.3.run_id": "run_id",
+          "receipt_run_id": "run_id"
+        }
+      },
+      "id": "revision_revisits_stage_in_same_run",
+      "input": {
+        "capture_command": "python -m tests.cross_product_parity.capture_builders"
+      }
+    }
+  ],
+  "schema_version": 1,
+  "version": 1
+}

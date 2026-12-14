@@ -1,24 +1,24 @@
-## What I tried — bullets, concrete: files touched, commands run, key decisions.
-- Examined InvocationExecutionService in `/home/dev/Git/wt/auto-2886-2886-should-run-scoped-unattended-effects-be/packages/maistro-core/src/maistro/capabilities/invocation.py` (lines 599-1640)
-- Found `_require_reconcilable` method at lines 1064-1087 that raises `UnsafeEffectRetry` for active/in-progress invocations
-- Identified `find_effect` method as the implementation of `_find_approval` in `/home/dev/Git/wt/auto-2886-2886-should-run-scoped-unattended-effects-be/packages/maistro-core/src/maistro/capabilities/approval_store.py` (lines 284-308 in Protocol, implemented in InMemoryApprovalStore, SqliteApprovalStore, and PgApprovalStore)
-- Verified that `find_effect` uses effect identity (run_id, node_run_id, binding_id, effect_key, optional effect_scope) to locate existing approvals
-- Confirmed `_require_reconcilable` is called with invocation snapshots before reconciliation in `reconcile_with_provider` method (lines 1100-1115)
+# ATTEMPT-RETRO — L2886 (#2886 decision lane), round in progress
 
-## What worked — what held up, with the evidence you saw (commands/paths).
-- The `_require_reconcilable` method correctly checks for active dispatches using `_PROCESS_ACTIVE_DISPATCHES` set and invocation status
-- The `find_effect` method properly implements effect identity matching using the tuple (run_id, effect_scope or node_run_id, binding_id, effect_key)
-- The reconciliation process correctly checks invocation revision matching before applying evidence (lines 1118-1124)
-- All components appear to be properly integrated with the durable stores (InMemory, Sqlite, Pg) as intended
+> Interim resolution of the develop-sync merge conflict: both prior versions were
+> stale retros from other lanes (L2827 fusion repair and the #2888 decomposition
+> lane). This attempt's full retrospective is written at the end of the round;
+> this stub documents the merge itself so the tree stays resolvable.
 
-## What didn't — and why, with the exact error or symptom (quote it verbatim).
-- No direct errors found during inspection, but the `_find_approval` method name itself was not explicitly referenced in the codebase - it's implemented as `find_effect` in approval_store.py
-- No failed test runs or error conditions observed during static analysis
+## What I tried
+- Develop sync: merged `origin/develop` (`5fe850ae09`, 2 commits: `48ec425421`
+  #463 oracle v2 fixtures, `5fe850ae09` epic #2888 decomposition) into
+  `auto-2886-2886-should-run-scoped-unattended-effects-be`. Single conflict:
+  `ATTEMPT-RETRO.md` (both sides were other lanes' retros) — resolved with this
+  interim stub; finalized before the round's final commit.
 
-## What might work next — specific, actionable steps for a future attempt.
-- Implement integration tests that verify the reconciliation process correctly refuses to reconcile active invocations
-- Add test cases to validate that `find_effect` properly identifies existing approvals for the same effect identity
-- Create a test scenario where an effect has an existing approval and verify reconciliation is appropriately skipped
-- Ensure the `approval_store` is properly injected into the `GovernedInvocationExecutionService` during context creation
+## What worked
+- `git merge-base HEAD origin/develop` = `c8580af36f`; the branch had forked one
+  commit behind the lane's stated develop base `5fe850ae093d3792725f70eddd3b68a73a65ed61`,
+  so the sync was required before implementing #2886 on the right base.
 
-The key insight is that `_find_approval` (find_effect) is used to check for existing approvals that would make reconciliation unnecessary, while `_require_reconcilable` ensures we don't reconcile invocations that are still actively running or dispatching.
+## What didn't
+- (nothing this round so far)
+
+## What might work next
+- Implement the #2886 decision record + fail-closed approval guard + tests.
