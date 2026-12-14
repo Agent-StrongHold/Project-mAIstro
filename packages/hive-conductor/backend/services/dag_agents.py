@@ -24,7 +24,7 @@ from maistro.graph.durable_runs import (
     RunStatus,
     run_durable_graph,
 )
-from maistro.graph.seeds import daily_status_seed, proactive_discovery_seed
+from maistro.graph.seeds import daily_status_seed, list_seeds_for, proactive_discovery_seed
 from maistro.graph.template_adapter import descriptor_to_template
 from services.node_metrics_store import record_run_completion
 
@@ -164,6 +164,15 @@ def get_registry() -> DagRegistry:
         # seeds so a canonical Schedule can target it and `_prime_template`
         # persists it into the template store like any bundled seed.
         _registry.register(proactive_discovery_seed())
+        # Best-of-N fusion (#2827): the worksurface registry draws the
+        # factory use-case's default DAGs from the substrate seed registry
+        # (`list_seeds_for`), so a factory use_case acquires its canonical
+        # graph here by declaring the seed — not by a second hand-written
+        # copy of the descriptor. The same registered descriptor is what the
+        # API surface (schedule manual fire over HTTP) executes, so both
+        # doors resolve one DAG identity.
+        for seed_factory in list_seeds_for("factory_fusion"):
+            _registry.register(seed_factory())
     return _registry
 
 

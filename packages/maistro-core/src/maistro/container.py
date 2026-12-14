@@ -1499,6 +1499,7 @@ class Container:
             # trusting an admission-time closure. Unwired containers keep the
             # registry the Container itself lazily boots.
             capability_registry=self.capabilities,
+            graph_template_store=self.template_store,
         )
 
     async def recover_abandoned_attempts(
@@ -4737,6 +4738,7 @@ def build_node_resolver(
     graph_run_store: DurableRunStore | None = None,
     discovery_context: Any | None = None,
     capability_registry: Any = None,
+    graph_template_store: Any = None,
 ) -> Callable[[str, Any], Any]:
     """Build the production durable-executor node resolver.
 
@@ -4830,5 +4832,10 @@ def build_node_resolver(
         # kind's composition closed rather than resolving providers from
         # nothing.
         "capability_registry": capability_registry,
+        # Graph template store: `fusion.fan_out` resolves the pack-driven lane
+        # graph template by `lane_graph_id` at fan-out time. Optional; bare
+        # callers keep None and the node refuses template-driven lanes closed
+        # rather than silently falling back to the minimal placeholder graph.
+        "graph_template_store": graph_template_store,
     }
     return _resolver

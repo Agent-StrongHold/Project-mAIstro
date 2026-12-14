@@ -72,3 +72,14 @@
   and add the shell path for the DoD ("finalized BookMaker artifact → preflight
   → sandbox fulfillment order from the shell").
 - Retry the pip-audit jobs; they are documented registry-outage flakes.
+
+## Historical appendix — incoming round from fb5ff64db236 (L2827 fusion, round 7), preserved on develop sync
+- Resolved the moved develop base first: merged `origin/develop` `48254f8d24`
+  (#2869 M3-E workshop packs) into the branch; `ATTEMPT-RETRO.md` conflict
+  resolved L2827-primary with the #2869 round as a labeled appendix.
+- **F1–F5** fusion verifier findings fixed (by-field-name merge contract, lane
+  anonymization, worktree traversal refusal, pytest count parsing, budget
+  bounding); full text preserved in the L2827 lane history.
+- Two gates failed on first-pass code and were fixed rather than banked: radon
+  (two C(11) blocks) and vulture (ledger amendment cannot authorize
+  candidate-introduced debt; base-authorized shape restored instead).
