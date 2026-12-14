@@ -250,7 +250,12 @@ async def score_run(
         )
 
     run_id = str(getattr(run_record, "run_id", "") or "")
-    leader = _score_inflight.get(run_id) if run_id else None
+    # Join only the same canonical scope and actor: joining an unrelated
+    # request would otherwise bypass its Binding and scope checks entirely.
+    inflight_key: str | tuple[str, str, str, str] = (
+        (run_id, canonical_run_id, workspace_id, actor_id) if llm_call is None else run_id
+    )
+    leader = _score_inflight.get(inflight_key) if run_id else None
     if leader is not None and leader.get_loop() is asyncio.get_running_loop():
         # One logical scoring effect per run: joiners await the leader's
         # invocation instead of issuing a second paid model call. The await
@@ -272,9 +277,12 @@ async def score_run(
                 canonical_run_id=canonical_run_id,
             )
         )
-        _score_inflight[run_id] = task
+        _score_inflight[inflight_key] = task
 
-        def _release(t: asyncio.Task[dict[str, Any]] = task, rid: str = run_id) -> None:
+        def _release(
+            t: asyncio.Task[dict[str, Any]] = task,
+            rid: str | tuple[str, str, str, str] = inflight_key,
+        ) -> None:
             # Retain the registry entry until the scoring task itself
             # finishes: this caller may be cancelled mid-await while the
             # shared task keeps running, and later callers must still join
@@ -298,10 +306,10 @@ async def score_run(
     )
 
 
-#: One in-flight scoring invocation per run id (#2470). Process memory: a
+#: One in-flight scoring invocation per Run/scope/actor (#2470). Process memory: a
 #: restart drops it, which is exactly the chosen semantics — after a restart
 #: the persisted-verdict guard (not the registry) dedupes.
-_score_inflight: dict[str, asyncio.Task[dict[str, Any]]] = {}
+_score_inflight: dict[str | tuple[str, str, str, str], asyncio.Task[dict[str, Any]]] = {}
 
 
 def reset_score_dedupe_for_tests() -> None:

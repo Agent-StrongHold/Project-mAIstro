@@ -158,3 +158,35 @@ async def test_eval_judge_missing_authority_refuses_without_recording(
         )
         == []
     )
+
+
+@pytest.mark.asyncio
+async def test_singleflight_never_joins_another_run_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    seen: list[tuple[str, str, str]] = []
+
+    async def call(*, messages: Any, run_id: str, workspace_id: str, actor_id: str) -> str:
+        seen.append((run_id, workspace_id, actor_id))
+        await asyncio.sleep(0)
+        return '{"score":90,"rationale":"ok"}'
+
+    monkeypatch.setattr(eval_judge, "_governed_judge_call", call)
+    record = SimpleNamespace(run_id="same-projection", dag_id="dag", node_records=[])
+    first, second = await asyncio.gather(
+        eval_judge.score_run(record, canonical_run_id="r1", workspace_id="w1", actor_id="a1"),
+        eval_judge.score_run(record, canonical_run_id="r2", workspace_id="w2", actor_id="a2"),
+    )
+    assert first["status"] == second["status"] == "ok"
+    assert set(seen) == {("r1", "w1", "a1"), ("r2", "w2", "a2")}
+
+
+@pytest.mark.asyncio
+async def test_missing_canonical_scope_does_not_persist_verdict() -> None:
+    import stores
+
+    record = SimpleNamespace(run_id="scope-missing-record", dag_id="dag", node_records=[])
+    result = await eval_judge.score_run(record)
+    assert result["status"] == "error"
+    assert "requires canonical_run_id and workspace_id" in result["detail"]
+    assert record.run_id not in stores.eval_verdicts

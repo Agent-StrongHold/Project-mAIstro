@@ -2,7 +2,7 @@
 inventory-delta:
   tests/: +2
   packages/maistro-core/tests: +11
-  packages/hive-conductor/backend/tests: +13
+  packages/hive-conductor/backend/tests: +15
 ---
 
 # Invocation scope migration
@@ -15,4 +15,6 @@ Three cases cover run-scoped model egress, binder isolation, and approval refusa
 Seven Hive cases cover evaluator correlation and missing or out-of-scope authority.
 Four more cover the substrate judge's admitted, refused and diagnostic paths and
 JSON-store workflow listing. Two cases pin graph fallback refusal and ensure the
-production graph facade does not pass the raw builder.
+production graph facade does not pass the raw builder. One case verifies that
+concurrent scores with different canonical scope cannot join a shared call;
+one confirms missing canonical scope persists no verdict.
