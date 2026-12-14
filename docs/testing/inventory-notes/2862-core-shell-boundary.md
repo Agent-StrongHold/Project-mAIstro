@@ -270,3 +270,41 @@ included). Route/row retirement is #2274's authority and outside this lane's
 ledger permissions. AC1 is PARTIAL→substantially advanced: nav is Project-first
 (machine-checked), contextual Project composition is live and proven; the
 remaining step is the #2274 burn per migration-inventory rule 2.
+
+## Verification round 5 (2026-12-15, merged head 45538b3506) — develop sync resolved, fresh evidence
+
+The assigned repair round's first task was the blocked develop sync: the prior
+attempt died at the provider layer mid-merge (MERGE_HEAD 5fe850ae09 staged, one
+`ATTEMPT-RETRO.md` conflict). Salvaged in place (both retro sides preserved;
+merge committed as 13808aca7c), then `git merge origin/develop` (0d811a2355,
+#2897) completed the sync to the lane base (45538b3506). The merges changed
+nothing under `packages/hive-conductor/` and nothing in `quality/`; the
+branch-vs-develop quality deltas are this branch's own documented
+pages→packages ledger reconciliations (f55f1f90e7).
+
+Re-executed at the merged head (no driver check-*.log files supplied; no code
+changed — inventory-delta unchanged at backend +5):
+
+- Boundary/DoD non-vacuously re-proven: `node --test
+  tests/ci/shell-boundary.test.cjs` 5/5; out-of-tree violating fixture (shell
+  file importing `../packages/canvas/widget`) makes the gate exit 1 naming the
+  file, clean fixture exits 0; `npm run build` (boundary gate + tsc ×2 + vite)
+  and `npm run lint` + `check:keyboard` green; DesignStudio 78.69 kB /
+  DeckBuilder 31.48 kB still ship as separate package chunks.
+- AC3: shell/degraded/composition backend suites 104 passed (same set and count
+  as round 4); `e2e/package-mount-report.spec.ts` 3/3 against the spec-owned
+  Vite server; authority chain `backend/main.py:115,157` →
+  `lib/packageMounts.ts:64-67` intact.
+- AC4/AC5: `check-frontend-no-bee-theme.py` OK; `check-workspace-retirement.py`
+  89 entries match.
+- Shared CI gates with the merged develop content: ruff check/format clean
+  (8024 files), mypy (AGENTS.md argv) clean (1046 files), suite-inventory 21/21,
+  typed-client none new, merge-markers/doc-links/backlog-consistency OK,
+  CI-exact vulture (`check-vulture-baseline.py packages/*/src
+  --min-confidence 60 --exclude '*/third_party/*'`) exit 0 with 1195 identities
+  matched against base 0d811a2355eb.
+- Merged-in suites pass here: `test_unattended_effect_approval_refusal.py`
+  4 passed; golden-baseline/parity v2 suites 54 passed.
+- AC1 remains PARTIAL, unchanged in kind: subsystem routes still compile to
+  lazy chunks; nav is Project-first; the route/row burn stays #2274's authority
+  (decision 7), sibling shell scope stays with #2861/#2863/#2864.

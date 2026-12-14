@@ -101,3 +101,73 @@ locally at the final head.
 - Gates: typed-client (none new), bee-theme, workspace-retirement (89 match),
   a11y, design-model-egress (38 modules/4 pages), secret-field-labels,
   merge-markers, doc-links (0 broken), suite-inventory (21/21, 41530 identities).
+
+---
+
+# Verification round 5 (2026-12-15) — develop sync to 0d811a2355 + fresh evidence at merged head 45538b3506
+
+No check-*.log files were supplied in this round's job directory either; every
+claim below was re-executed locally at the merged head. No product/test code
+was added or changed (inventory-delta unchanged at backend +5).
+
+## Develop sync resolved (the block this round was assigned to resolve)
+
+- The prior attempt died at the provider layer mid-merge, leaving MERGE_HEAD
+  5fe850ae09 staged with one conflict (`ATTEMPT-RETRO.md`, per-lane scratch).
+  Salvaged in place — both retro sides backed up to `../salvage-2862/`, conflict
+  resolved preserving both retros (this lane primary, #2888 round as a
+  develop-lineage appendix), merge committed as 13808aca7c. No reset/clean/restore.
+- Completed the sync to the lane's develop base: `git merge origin/develop`
+  (0d811a2355, #2897) — again only `ATTEMPT-RETRO.md` conflicted (L2886's retro
+  landed on develop); resolved the same way, committed as 45538b3506.
+- Ledger drift check (AGENTS.md rule): `git diff --numstat origin/develop --
+  quality/` shows only this branch's own documented reconciliations
+  (typed-client 2/24, shipped-surface 0/10 — the pages→packages row moves of
+  f55f1f90e7, workspace-retirement 3/3 — the 89-entry split ledger). The merges
+  themselves changed nothing in quality/ (`git diff 13808aca7c 45538b3506 --
+  quality/` is empty): no rows lost by the sync.
+
+## What the sync brought in (and what it touches)
+
+`packages/maistro-core/.../capabilities/governed_invocation.py` +
+`test_unattended_effect_approval_refusal.py` (#2897), the cross-product parity
+oracle v2 + golden-baseline v2 fixtures (#2883), epic-2888 planning docs, and
+ADR-121426-1c9d. Nothing under `packages/hive-conductor/` changed — the #2862
+surface is untouched by the sync.
+
+## Executed evidence (merged head 45538b3506)
+
+- **DoD/AC2:** `node --test tests/ci/shell-boundary.test.cjs` 5/5; `npm run
+  build` (boundary gate + tsc ×2 + vite) green; `npm run lint` + `check:keyboard`
+  green. Non-vacuity probe (out-of-tree fixture): a shell file importing
+  `../packages/canvas/widget` makes the gate **exit 1** naming `src/lib/Bad.tsx`;
+  the same tree without the import **exits 0**. Build still ships DesignStudio
+  78.69 kB / DeckBuilder 31.48 kB as separate package chunks.
+- **AC3:** `pytest test_shell_package_contract.py test_degraded_mode_surface.py
+  test_project_composition_routes.py test_project_composition.py
+  test_composition_runtime.py -q` — 104 passed (identical to round 4);
+  `npx playwright test e2e/package-mount-report.spec.ts` — 3/3; authority chain
+  intact (`backend/main.py:115,157` records `app.state.optional_routers`;
+  `lib/packageMounts.ts:64-67` projects `/health`, no duplication).
+- **AC4/AC5:** `check-frontend-no-bee-theme.py` OK; `check-workspace-retirement.py`
+  89 entries match.
+- **Shared CI gates after the merge:** ruff check clean + 8024 files formatted;
+  mypy (AGENTS.md 7-package argv) clean in 1046 files; suite-inventory 21/21;
+  typed-client none new; merge-markers OK; doc-links all resolve;
+  `check-backlog-consistency.py` OK (167 items); **CI-exact vulture**
+  (`check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude
+  '*/third_party/*'`) exit 0 — 1195 reviewed identities matched, base
+  0d811a2355eb (no ledger amendment needed).
+- **Merged-in suites pass at this head:**
+  `test_unattended_effect_approval_refusal.py` 4 passed; `tests/`
+  golden-baseline + parity v2 suites 54 passed.
+
+## Acceptance disposition (unchanged in substance, re-proven at the new head)
+
+AC1 **PARTIAL** — App.tsx still lazy-imports the subsystem pages and the fresh
+build still ships their chunks (Goals 10.38 kB, Backlog 22.75 kB, DagRuns,
+DagBuilder, Capabilities, Missions, Quotas, AuditLog, Containers, Schedules,
+RSI, Memory, WorkItems, KnowledgeBase, Chat, Approvals, Attention, CLI, Docs);
+`fullNav` = Home/Credentials/Settings (decision-1 compliant). Route/row removal
+is #2274's burn authority (decision 7: deletion-last; replacement behavior
+landed and proven in round 4). AC2/DoD, AC3, AC4, AC5 **PROVEN** as above.
