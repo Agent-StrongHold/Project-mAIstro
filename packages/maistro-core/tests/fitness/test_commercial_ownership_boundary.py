@@ -126,19 +126,12 @@ def _coin_protocol_declarations(roots: list[Path]) -> list[Path]:
     The engine's own ``CoinLedger`` protocol declaration is excluded: declaring the seam
     is the engine's job (ADR-120826-2711 decision 2), owning the money is not.
 
-    Escrow ledger implementations (``EscrowLedger`` protocol) are also excluded:
-    they are a separate protocol seam for the paid-work marketplace (#2892), not the
-    coin-ledger commerce that ADR-120826-2711 assigns to Stronghold.
-
     A cheap substring prefilter keeps this a directory walk rather than a parse of the
     whole workspace, so the gate stays inside Pillar 7's per-test timeout.
     """
     found: list[Path] = []
     for root in roots:
         for path in sorted(root.rglob("*.py")):
-            # Skip escrow ledger files - they implement a different protocol
-            if "escrow_ledger" in str(path):
-                continue
             text = path.read_text(encoding="utf-8", errors="ignore")
             if "charge_usage" not in text:
                 continue
