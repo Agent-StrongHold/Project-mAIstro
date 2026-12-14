@@ -1,21 +1,25 @@
-# ATTEMPT-RETRO — #2892 paid-work marketplace (L2892), verification+develop-sync round at head b1c6c3361a
-
 ## What I tried
-- Resolved the named previous block's develop-sync half: fetched origin; develop advanced one commit to `09ad85d61e` (#2895 slice plan, docs-only) → merged into the branch; the single `ATTEMPT-RETRO.md` conflict resolved lane-primary with the develop round appended as a labeled appendix → merge commit `b1c6c3361a`; `git diff --numstat origin/develop -- quality/` = empty (no ledger drift).
-- Verified the grant did NOT land: `09ad85d61e` touches only ATTEMPT-RETRO.md + docs/planning/epic-2889-slices.{md,json}; its `quality/ratchet-authorizations.json` has 0 marketplace entries.
-- Re-ran the battery from scratch at `b1c6c3361a` (base `09ad85d61e`): ruff check/format clean (8027 files); `pytest packages/maistro-core/tests` → **19679 passed / 1443 skipped / 9 xfailed / 0 failed** (786s); mypy packages/maistro-core/src → 929 files clean; check-suite-inventory 21 suites OK; enumerations-provenance, check_enumerations, promotion-surface, shipped-surface-truth --require-clean, doc-links, contract-markers, test-duplicates, merge-markers, credential-authority, radon (124→124), cross-package-imports all exit 0.
-- CI-exact blocking gates re-run: `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` → exit 1 "New Vulture debt is not authorized by the trusted base … land a reviewed grant first"; `check-reachability-provenance.py` → exit 1: 3 NEW unreachable modules (maistro.marketplace{,.models,.service}) "absent from trusted base and not previously authorized"; `check-ratchet-provenance.py` aggregator exit 1 on the reachability sub-gate.
-- Re-verified all four ACs against production code (not just tests): cap gate `service.py:355-357` resolves ONLY via CapabilityResolver before any lock; `_release` re-checks Phantom fail-closed with adapter-read balances; `_reject`/`dispute_delivery` refund+strike; `get_bench_score` recorded-wins-then-resolver. No tree edits (verifier round).
+- Frozen scope: issue #2892 only, existing implementation at 3af9c83976, assigned worktree; no GitHub mutations, ref enumeration, ledger edits or code rewrite.
+- Inspected git log/diff, dispatch-context.json, prior retrospective, marketplace service/models/tests, and adjacent commercial-ownership fitness tests. Incoming worktree was clean; preserved all prior implementation commits.
+- Read ADR-027 (Deferred), ADR-120826-2711 (Proposed), and Accepted ADR-081226-69ee; preserved canonical execution and commercial boundaries. Proposed records were not treated as Accepted authority.
+- Updated docs/testing/inventory-notes/2892-paid-work-marketplace.md to distinguish library evidence from unproven production acceptance; retained the correct +36 delta (no new tests).
+- Ran focused pytest, repository ruff check/format check, suite inventory, CI-exact Vulture scan, reachability provenance and production caller search.
 
 ## What worked
-- Full core suite green at the merged head (19679 passed, 786s); marketplace 36 + commercial-boundary 5 = 41 targeted tests pass; inventory note (+36) matches the collected count exactly.
-- All four issue ACs proven by meaningful executed tests: AC1 `test_release_credits_maistro_and_owner_balances` (gross=10000/inbound=0/adapter-reported balances/HTLC consumed/bench 42.5), AC2 1e9-sat refusal + no-lock + owner-delegation + structural signature guard + DenyAll default, AC3 refund+strike (customer-only, state-guarded), AC4 `test_bench_score_resolvable_from_lightning_key` (unknown→None, recorded wins).
-- Merge resolution preserved every lane's retro (full texts in git history at `2f492b3383` / `09ad85d61e`).
+- `uv run pytest packages/maistro-core/tests/marketplace packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py -x -q`: 41 passed in 3.91s.
+- `uv run ruff check .`: all checks passed; `uv run ruff format --check .`: 8027 files already formatted.
+- `uv run python scripts/check-suite-inventory.py`: 21 suites match, 41585 unique identities; core count 21131.
+- Library AC evidence: test_marketplace.py:381 release/both balances, :282 cap refusal and :292 price independence, :482 refund/strike, :596 key-based bench resolution.
+- Production caller search (rg under packages excluding tests) finds only marketplace's own package; confirms reachability failure is substantive, not merely a scanner guess.
 
 ## What didn't
-- The driver's promised `check-*.log` files are absent from the job directory (only dispatch-context.json/events.jsonl/manifest.json/state.json) — every check was re-run locally instead.
-- The two grant-dependent gates remain red — fresh evidence confirms the grant has still not landed on develop (0 marketplace entries in `09ad85d61e`'s ratchet-authorizations.json), so the two-merge rule keeps them red regardless of any in-branch edit; not repairable in-lane.
+- Supplied job directory contains no `check-*.log` files; driver verification cannot be inspected.
+- Vulture: "New Vulture debt is not authorized by the trusted base. Running --update in this branch cannot authorize it; land a reviewed grant first." 46 new identities against 09ad85d61ee5, 1195 reviewed -> 1241 findings.
+- Reachability: "FAIL: reachability ratchet moved away from trusted state"; maistro.marketplace, .models and .service are new unreachable modules without trusted authorization or candidate banking.
+- Prior assertion that all ACs were proven overstated the evidence: Lightning balances/nesting, delegation, Phantom and bench registry are test fakes. No reachable production composition exists. AC1–AC4 are UNVERIFIED end-to-end.
+- Grant-only repair cannot prove production acceptance; ordinary lane ledger/grant edits are prohibited. No speculative gate suppression or new authority was introduced.
 
 ## What might work next
-- Land the grant PR on develop FIRST: quality/vulture-baseline.json +46 rows (24 pydantic-declarative-field, 6 dataclass-declarative-field, 14 core-public-api-surface, 2 protocol-and-adapter-port); quality/ratchet-authorizations.json vulture+reachability entries; quality/reachability-dispositions.json LIBRARY group for maistro.marketplace{,.models,.service} (pattern: events-envelope-library). Then this branch's gates go green with zero code change — verify with the same CI-exact commands.
-- After the grant: #2890 BIP-322 delegation wires into CapabilityResolver (seam already takes (maistro key, owner user id)); #2891's settle ledger adopts `settle_to_user`.
+- Resolve ownership/dependency contracts for production Lightning, delegation, Phantom and bench adapters, then compose this library at a legitimate product boundary outside execution/admission; test that reachable path with real adapter conformance.
+- Pursue separate reviewed trusted-base grants only if this surface is intentionally retained as a library; do not confuse that disposition with production readiness.
+- Re-run the two failing gates and end-to-end acceptance after those prerequisites. This round checked 1 issue, done 0, skipped 0, blocked 1; no integration approval.

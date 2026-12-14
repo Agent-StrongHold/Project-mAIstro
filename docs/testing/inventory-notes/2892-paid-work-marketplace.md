@@ -26,6 +26,27 @@ customer buys labor, not authority:
   `test_dispute_delivery_refunds_and_records_strike`.
 - **AC4** bench score from the Lightning key: `test_bench_score_resolvable_from_lightning_key`.
 
+## Verification boundary (fresh writer check)
+
+The 36 marketplace tests and five commercial-ownership fitness tests pass together
+(`uv run pytest packages/maistro-core/tests/marketplace
+packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py -x -q`:
+41 passed). Suite inventory also passes with the existing +36 delta; no tests were
+added in this verification round.
+
+These are **library-seam tests**, not production integration evidence. Money movement,
+owner-wallet nesting, delegation, Phantom verification and bench lookup are supplied
+by test fakes. A production-source search for `maistro.marketplace`,
+`MarketplaceService` and `create_marketplace_service` finds only the marketplace
+package itself. `check-reachability-provenance.py` reports all three marketplace
+modules unreachable. Consequently AC1–AC4 remain unverified end-to-end; passing
+these tests alone does not prove customers can use a deployed marketplace.
+Production adapter composition and integration evidence are still required. Any
+integration must preserve canonical Goal/Graph/Run/NodeRun/Attempt execution and
+must not introduce a second money ledger or authorization authority.
+
+## Additional library coverage
+
 Plus the holes the first attempt left: the maistro cannot release its own escrow
 (`test_maistro_cannot_release_its_own_escrow`), Phantom fails closed at release
 (`test_phantom_failing_delivery_cannot_be_released`, `..._rechecked_at_release...`), first
