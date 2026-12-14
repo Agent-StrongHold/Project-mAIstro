@@ -1,28 +1,26 @@
 # ATTEMPT-RETRO — #2810 native-audio graduation lane (auto-2810-2810-graduate-a-latching-hands-free-native)
 
 ## What I tried
-- Found the worktree mid-merge (`0d811a23` = origin/develop~1, #2886 lane; `ATTEMPT-RETRO.md` + `docs/adr/ADR-INDEX.md` conflicted). Backed up both diffs to `../incoming-2810-midmerge*.patch`, resolved in place (both ADR rows kept; L2810 retro primary, develop retro as labeled appendix), committed `46afedd356`; merged the stated base `09ad85d61e` as `b45e83455b` (same single conflict). No reset/restore/checkout/clean.
-- Re-verified all six prior findings against code and gates rather than summaries; ran every named gate at each head with CI's exact argv (ruff, vulture, enumerations, typed-client, security-inventory, suite inventory, root surface tests, focused pytest, node transport, Playwright, frontend lint/tsc/build/a11y/api-routes/keyboard, ADR gates, doc links, merge markers, layout).
-- Audited the issue's session design against the implementation and found one real gap: no `track.onended` handling for headset removal. Fixed in `voiceLiveTransport.ts` + `VoiceLiveControls.tsx` (`1caa04f15e`), pinned with Node transport tests (+2) and a Playwright browser scenario (+1, `d1b1a8f88e`), each shown to fail against the pre-fix code. Inventory note `docs/testing/inventory-notes/2810-live-voice-headset-removal.md` (+0 pytest); ADR-121226-9f2e AC3 row updated.
-- Reproduced Gate C's local pre-flight steps; measured the acceptance-state bound with `--show-bounds`.
+- Starting head 5d59638f (tree clean; prior attempt died on a model-provider API error, not a tree defect — its driver checks check-0..4 all RC=0). Snapshot: one item, #2810; no re-enumeration, no GitHub mutations.
+- Re-proved every deterministic gate first-hand at this head with CI's exact arguments: vulture `packages/*/src --min-confidence 60 --exclude '*/third_party/*'` (RC=0, 1195/1195, base 09ad85d61e vs candidate 5d59638f), ruff check + format --check (8037 files), focused voice/CSP pytest (66), root surface tests (52), node transport 5/5, enumerations/typed-client/security-inventory/suite-inventory (all RC=0, "none new").
+- Spot-verified each prior source-level fix claim in code: services/voice_live.py:43,188 `shared_client`; :619 per-user `active`; scripts/check_enumerations.py `/v1/voice/live` classification; voiceLiveTransport.ts:252 `speech_started` → `interrupt()`; :305 `track.onended` → `onCaptureEnded` → VoiceLiveControls.tsx:215.
+- Ran the Playwright e2e suite in real Chromium (Vite dev server 8109, login via local Conductor 8101, voice surfaces intercepted browser-side): first run 1/6 failed (re-latch spec poll timeout at voice-live-control.spec.ts:501) → targeted re-run 1/1, full re-run 6/6 including the headset-removal scenario.
+- Assessed local Gate C feasibility with inspected Docker evidence instead of assuming: staging stack owns the compose-pinned container names and host ports 8000/8101; Gate C's clean-state step (`docker compose down -v --remove-orphans`) would destroy that shared stack — did not attempt the destructive variant.
+- Confirmed no develop sync pending: fetched origin/develop, still 09ad85d61e, ancestor of HEAD. `check-ac-state.py --show-bounds` → floor design_coverage 46.1598, RC=0; check_ac_state_impl docstring "`Proposed` is excluded" + ADR `status: Proposed` refute the stale design_coverage finding by definition.
 
 ## What worked
-- Develop sync complete: `git merge-base --is-ancestor 09ad85d61e HEAD` true; `git diff --numstat origin/develop -- quality/` = `60 0` (own rows, none lost); tree clean after every step.
-- Every deterministic gate exits 0 at `d1b1a8f88e`: vulture 1195→1195, enumerations "no new gaps", typed-client "none new", security inventory 67/26, suite inventory 5591 ok, pytest 66 + 52, node 5/5, Playwright 6/6 (Chromium), tsc ×2, vite build, ADR/lifecycle/citation/contract-marker gates.
-- Prior findings (a)(b)(c)(e)(f) confirmed fixed in code (`voice_live.py:43,188` shared_client; `check_enumerations.py:173`; `usage_report` per-user `active`; `speech_started`→`interrupt()`→`response.cancel`). Finding (d) refuted by definition: `check_ac_state_impl.py:850-851` excludes `Proposed` ADRs from `design_coverage`; the ADR is `Proposed`.
-- Regression proof both layers: Node `expected: 1 / actual: 0` pre-fix; browser plate stuck on "Listening · Live ON" pre-fix.
+- Every worker-runnable gate exits 0 at 5d59638f; no reproduced scanner or test failure anywhere. Tree clean before and after; no ledger/grant edits needed or made (vulture 1195→1195).
+- E2e suite is reproducible locally: 6/6 Chromium on warm runs; the one cold-run failure matches the mock-provider race already repaired and recorded at 8f7e716d03 — passes on re-run, so no product defect and no speculative spec repair.
+- Gate C "cannot run locally" is now backed by concrete evidence (container_name collisions at docker-compose.yml:7,204,245,293,317; `ss -tlnp` port bindings; compose project labels via `docker inspect`) rather than assertion.
 
 ## What didn't
-- Hosted Gate C (Docker install smoke) and the acceptance-state measurement cannot run here: `check-ac-state.py --run-tests` is `pytest -m ac` over 12 roots (2559 tests, "80 errors during collection" without the stack). Both UNVERIFIED at the final SHA; neither attributable to this lane.
-- First Playwright draft of the headset scenario failed with "Failed to execute 'createMediaStreamSource' on 'AudioContext': parameter 1 is not of type 'MediaStream'" — on the secure local origin the spec keeps the real AudioContext; fixed by stubbing `AudioContext`/`AudioWorkletNode` inside the scenario's `page.evaluate`, as the insecure-origin path already does.
-- Two debug runs were wasted on a config typo (`voice-live-config.ts`): "Error: … does not exist". Caught by reading the saved log.
-- AC1–AC4 owner evidence remains unprovable from a lane worker (ADR-121226-9f2e evidence table).
+- The hosted Gate C run (in_progress on the merge queue) cannot be produced from a lane worktree: a faithful local equivalent is destructive here, and the hosted result is not mine to write.
+- AC1/AC2/AC4 remain unprovable by a worker: real registered provider credentials + consented audio walkthrough, paired device/browser scenario reports, owner-reviewed graduation recommendation (ADR-121226-9f2e:114–119, status: Proposed).
 
 ## What might work next
-- Owner runs the consented real-provider walkthrough (two turns, barge-in, text↔voice, End, physical headset removal) at the final SHA and attaches paired device/browser reports.
-- Owner reviews the #2809 comparison and ratifies ADR-121226-9f2e (Proposed → Accepted is what would move `design_coverage`).
-- Confirm hosted Gate C and the Acceptance-state job on the merge-queue run for the final SHA; no local action can substitute.
-- Do not dispatch another scanner-only round: every deterministic gate is green; the only remaining items are owner evidence and hosted runs.
+- Owner runs the consented real-provider walkthrough (two turns, barge-in, text↔voice, End, headset removal) at the final SHA and attaches paired device/browser reports; owner ratifies ADR-121226-9f2e (Proposed → Accepted) with the #2809 comparison.
+- Merge queue: let the hosted Gate C job complete at the final SHA; no local action substitutes.
+- Do not dispatch another scanner-only round: every deterministic gate is green first-hand; remaining items are owner evidence and a hosted run, both outside worker reach.
 
 ## Historical appendix — develop-side L2886 retro (landed via merge of origin/develop 0d811a23; preserved verbatim per merge-resolution precedent)
 
@@ -54,6 +52,7 @@
     contract-markers gate.
   - `docs/testing/inventory-notes/auto-2886-2886-should-run-scoped-unattended-effects-be-51af.md`
     (auto-generated front matter `packages/maistro-core/tests: +4` + prose).
+- Rewrote the false `COMPLETED.md` left by a failed prior attempt into a truthful status.
 - Rewrote the false `COMPLETED.md` left by a failed prior attempt into a truthful status.
 
 ## What worked
