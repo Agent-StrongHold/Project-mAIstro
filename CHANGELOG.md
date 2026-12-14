@@ -111,6 +111,14 @@ or placeholder-only section.
 
 ### Security
 
+- **Keep Conductor decryption keys and SQLite sidecars out of backup artifacts
+  (#88, #2254).** Capture only the online database snapshot, documented
+  ciphertext, and wizard-authored `persona_templates/*.yaml`; reject
+  overlapping backup/escrow roots and reused or unsafe destinations; and
+  refuse contaminated Conductor captures during restore verification.
+  Same-day retries must use fresh disjoint roots after preserving any
+  previous attempt.
+
 - **A session cookie can no longer answer for a caller that presented its own
   bearer, and the task-acceptance gate can be told to refuse
   (#2315 review round).** On a BFF deployment
@@ -3081,7 +3089,7 @@ or placeholder-only section.
   digest. All four production images rebuild and rescan clean under the
   gate's exact trivy (HIGH/CRITICAL, exit-code 1, ignore-unfixed) and grype
   (--fail-on high --only-fixed) invocations.
-
+|||
 - **Windows bootstrap no longer overrides execution policy when it elevates
   or resumes (#2110).** `get.ps1` removed the `-ExecutionPolicy Bypass`
   tokens from its `Invoke-Elevated` and RunOnce resume commands: an
@@ -3105,7 +3113,7 @@ or placeholder-only section.
   the rebuilt binaries rescan clean at HIGH/CRITICAL with fixes, and the
   conductor/observability runtime verify steps are unchanged.
 
-- **CodeQL / DevSkim backlog cleanup (path injection, stack-trace exposure,
+|||- **CodeQL / DevSkim backlog cleanup (path injection, stack-trace exposure,
   regex injection, and scan-scope noise)** (no linked issue: GitHub
   code-scanning backlog on develop, not a numbered tracker issue). Remaining
   open CodeQL findings are cleared with `realpath`+`startswith` containment
