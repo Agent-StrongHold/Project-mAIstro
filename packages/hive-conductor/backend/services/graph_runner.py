@@ -66,13 +66,6 @@ class CanonicalDagExecutionError(RuntimeError):
         super().__init__(detail)
 
 
-def _canonical_llm_builder(on_response: Any = None) -> Any:
-    """Refuse the raw transport when canonical model composition is absent."""
-    if _build_llm_call is _legacy_dag_node._build_llm_call:
-        raise RuntimeError("canonical model egress is unavailable for this DAG node")
-    return _build_llm_call(on_response)
-
-
 async def execute_dag(dag_data: dict, **kwargs: Any) -> dict[str, Any]:
     """Run through the canonical durable executor and fail closed on failure.
 
@@ -81,13 +74,17 @@ async def execute_dag(dag_data: dict, **kwargs: Any) -> dict[str, Any]:
     ``completed`` instead of letting old wrappers stamp a failed Run as
     completed.
 
-    Nodes use governed Binding -> Invocation egress. Without that composition
-    the compatibility builder refuses rather than dispatching raw HTTP; the
-    existing injected builder seam remains available to tests.
+    The raw ``_build_llm_call`` handed to the canonical executor is a
+    compatibility fallback only (#718): when the bridge Container and gateway
+    are configured, a node's model call crosses the governed Binding ->
+    Invocation egress and this builder is never used for it; the canonical
+    Invocation authority records the quota evidence. The injection stays so
+    tests that patch this module's attribute keep working. New Graph work
+    always requires the canonical Run and continuation owners (#1113).
     """
     result = await _canonical_execute_dag(
         dag_data,
-        llm_builder=_canonical_llm_builder,
+        llm_builder=_build_llm_call,
         **kwargs,
     )
     if result.get("status") != "completed":
