@@ -234,6 +234,7 @@ async def _run_loop_ticks(env: Any, *, ticks: int = 1) -> None:
 
 
 @pytest.mark.ac("ADR-113026-8c41/AC-1")
+@pytest.mark.ac("ADR-113026-8c41/AC-10")
 async def test_absent_charter_yields_no_run_and_honest_cadence_status(charter_env):
     """No charter row: the cadence never attempts admission and says so."""
     env = charter_env
@@ -251,6 +252,7 @@ async def test_absent_charter_yields_no_run_and_honest_cadence_status(charter_en
 
 
 @pytest.mark.ac("ADR-113026-8c41/AC-2")
+@pytest.mark.ac("ADR-113026-8c41/AC-10")
 async def test_foreign_scope_charter_yields_no_run(charter_env):
     """A charter in a foreign Workspace does not travel to this one."""
     env = charter_env
@@ -292,6 +294,7 @@ async def test_denied_grant_overrides_an_apparent_charter(charter_env):
 
 
 @pytest.mark.ac("ADR-113026-8c41/AC-5")
+@pytest.mark.ac("ADR-113026-8c41/AC-10")
 async def test_valid_charter_admits_a_canonical_run_with_chartered_provenance(charter_env):
     """The chartered tick admits one canonical Run owned by the chartered
     principal in the chartered workspace -- the same production seam the

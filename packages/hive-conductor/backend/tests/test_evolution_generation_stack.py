@@ -254,7 +254,7 @@ async def _set_newest(env: Any, run: Any) -> None:
     env.service._last_run_status = run.status
 
 
-@pytest.mark.ac("#2870/generations-edge")
+@pytest.mark.ac("ADR-113026-8c41/AC-11")
 async def test_generations_link_by_the_canonical_dependency_edge(stack_env):
     """Generation 2 is admitted as a canonical child of generation 1's Run.
 
@@ -302,7 +302,7 @@ async def test_generations_link_by_the_canonical_dependency_edge(stack_env):
     assert snapshot[1]["parent_run_id"] == first.run_id
 
 
-@pytest.mark.ac("#2870/approve-all")
+@pytest.mark.ac("ADR-113026-8c41/AC-12")
 async def test_approve_all_approves_the_whole_stack(stack_env):
     """Approve all approves every undecided generation; the Agent continues."""
     env = stack_env
@@ -325,7 +325,7 @@ async def test_approve_all_approves_the_whole_stack(stack_env):
     assert gate_open and gate_reason is None
 
 
-@pytest.mark.ac("#2870/approve-prefix")
+@pytest.mark.ac("ADR-113026-8c41/AC-13")
 async def test_approve_prefix_leaves_the_descendant_pending(stack_env):
     """Approve 1, 2 approves a prefix; run 3 stays pending until its parent."""
     env = stack_env
@@ -344,7 +344,7 @@ async def test_approve_prefix_leaves_the_descendant_pending(stack_env):
     assert "pending approval" in str(gate_reason)
 
 
-@pytest.mark.ac("#2870/deny-cascade")
+@pytest.mark.ac("ADR-113026-8c41/AC-14")
 async def test_deny_cascades_downward_and_leaves_ancestors_approved(stack_env):
     """Deny 2 auto-denies run 3 and every descendant; run 1 stays approved.
 
@@ -375,7 +375,7 @@ async def test_deny_cascades_downward_and_leaves_ancestors_approved(stack_env):
     assert status["generation_correction"] is not None
 
 
-@pytest.mark.ac("#2870/undecided-parent")
+@pytest.mark.ac("ADR-113026-8c41/AC-15")
 async def test_node_with_undecided_parent_cannot_be_approved(stack_env):
     """A generation is approvable only if every ancestor is approved."""
     env = stack_env
@@ -390,7 +390,7 @@ async def test_node_with_undecided_parent_cannot_be_approved(stack_env):
     assert [node["decision"] for node in snapshot] == [None, None]
 
 
-@pytest.mark.ac("#2870/first-decision-wins")
+@pytest.mark.ac("ADR-113026-8c41/AC-16")
 async def test_first_decision_wins_on_a_generation_ask(stack_env):
     """A decided generation refuses re-decision: the first outcome stands."""
     env = stack_env
@@ -408,7 +408,7 @@ async def test_first_decision_wins_on_a_generation_ask(stack_env):
     assert snapshot[0]["decision"] == "approved"
 
 
-@pytest.mark.ac("#2870/cadence-holds")
+@pytest.mark.ac("ADR-113026-8c41/AC-17")
 async def test_cadence_holds_on_a_pending_stack_and_continues_after_approval(stack_env):
     """No tick into a pending stack; the human's decision resumes the cadence.
 
@@ -472,7 +472,7 @@ async def test_cadence_holds_on_a_pending_stack_and_continues_after_approval(sta
     assert service.cycle_count == 2
 
 
-@pytest.mark.ac("#2870/rejection-starts-fresh-chain")
+@pytest.mark.ac("ADR-113026-8c41/AC-18")
 async def test_rejection_starts_a_fresh_approval_chain(stack_env):
     """A denial does not poison the next generation's approvability.
 
@@ -512,7 +512,7 @@ async def test_rejection_starts_a_fresh_approval_chain(stack_env):
     assert service._generation_correction is None
 
 
-@pytest.mark.ac("#2870/generation-head-recovery")
+@pytest.mark.ac("ADR-113026-8c41/AC-19")
 async def test_pending_stack_survives_a_process_restart(stack_env):
     """A completed generation awaiting approval outlives the process.
 
@@ -544,7 +544,7 @@ async def test_pending_stack_survives_a_process_restart(stack_env):
     assert service.last_run_id == run2.run_id
 
 
-@pytest.mark.ac("#2870/rejected-head-not-resurrected")
+@pytest.mark.ac("ADR-113026-8c41/AC-20")
 async def test_a_rejected_head_is_not_resurrected_after_a_restart(stack_env):
     """A denial ends the chain permanently, including across a restart.
 
@@ -570,7 +570,7 @@ async def test_a_rejected_head_is_not_resurrected_after_a_restart(stack_env):
     assert service.last_run_id is None
 
 
-@pytest.mark.ac("#2870/rejection-correction-input")
+@pytest.mark.ac("ADR-113026-8c41/AC-21")
 async def test_rejection_correction_rides_the_next_generation_provenance(stack_env):
     """A rejection's correction is the next generation's declared input.
 
@@ -599,7 +599,7 @@ async def test_rejection_correction_rides_the_next_generation_provenance(stack_e
     assert run.provenance["evolve_rejection_correction"] == "avoid the eval-dodge prompt"
 
 
-@pytest.mark.ac("#2870/attention-one-decision")
+@pytest.mark.ac("ADR-113026-8c41/AC-22")
 async def test_attention_surfaces_the_pending_stack_as_one_decision(
     stack_env, monkeypatch: pytest.MonkeyPatch
 ):
@@ -707,7 +707,7 @@ def _route_client(monkeypatch: pytest.MonkeyPatch, service: Any | None) -> Any:
     return TestClient(app)
 
 
-@pytest.mark.ac("#2870/generation-routes")
+@pytest.mark.ac("ADR-113026-8c41/AC-23")
 async def test_generation_decision_routes_require_an_actor_and_map_failures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -763,7 +763,7 @@ async def test_generation_decision_routes_require_an_actor_and_map_failures(
     assert service4.calls[-1]["approved"] is False
 
 
-@pytest.mark.ac("#2870/generation-routes")
+@pytest.mark.ac("ADR-113026-8c41/AC-23")
 async def test_approve_all_route_and_unstarted_stack_listing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
