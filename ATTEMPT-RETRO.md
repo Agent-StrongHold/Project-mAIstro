@@ -1,22 +1,25 @@
-# ATTEMPT-RETRO — issue #2866 (pattern schema + BookMaker as importable data)
-
 ## What I tried
-- Validation-only round at head `5e7b79ee66` (tree left by the prior round; job manifest `"checks": []`, no `check-*.log` files — ran the whole battery myself, no claim taken on trust).
-- Fresh dispatch evidence (captured 23:09Z, after the last retro): PR #2859 still `open draft=true merged=false`; issues #2861/#2863/#2864/#2865 still `open` → external blockers persist; `origin/develop` still `48254f8d24` so no new sync was needed.
-- Re-verified the seed claim independently: `bookmaker.json` seed `story_template_yaml` sha256 `b885181b5b6c423e` is byte-identical to `packages/maistro-canvas/frontend/server/templates/dragons_new_friend.yaml` (5466/5474 B incl. trailing newline); test at `test_workspace_patterns.py:193` pins it against the repo file.
-- Battery: `ruff check .` + `ruff format --check .` clean; 34/34 `test_workspace_patterns.py`; `check-suite-inventory.py` ok (5583 = 5549 + note's +34); adjacent suites module_registry/home_layouts/composition_runtime/home_routes (162) + project_composition (+62) = 224 passed, matching the note's evidence; `packages/maistro-core/tests/graph` 2610 passed/155 skipped; `check-api-route-contracts.py` OK (364 handlers, 0 canned); `check-conductor-permission-matrix.py` OK; full backend suite 5458 passed / 125 skipped (9:09) — identical to the prior round's numbers.
-- Verified the DoD shell clause by diff: `git diff --name-only 48254f8d24..HEAD` touches no frontend/CSS/TS files.
+- Preserved clean starting HEAD 0122cb7848 and prior implementation; froze scope to issue #2866 and the supplied dispatch snapshot. No driver check-*.log files existed.
+- Read repository instructions, accepted ADR-081226-69ee / ADR-081226-9944, pattern service/routes/data/tests and adjacent Home route tests.
+- Added four regression cases in backend/tests/test_workspace_patterns.py and an inventory note; repaired routes/patterns.py and services/workspace_patterns.py.
+- Ran failing-before regression commands, focused pytest, root ruff check/format check, suite inventory, API route contracts, permission matrix and git diff --check.
+- Recorded detailed acceptance mapping and limitations in VALIDATION-2866.md; did not expand into other issues or mutate GitHub.
 
 ## What worked
-- Every locally provable acceptance criterion reproduces from scratch at this head: schema refusals against the real registry, authority-preserving import, verified byte-stable export incl. over HTTP (`test_workspace_patterns.py:659` asserts `exported.content == canonical_in`), drift refusals 409.
-- The inventory note (`docs/testing/inventory-notes/2866-workspace-patterns.md`) checked out fact-accurate (delta, suite counts, scope note) — no edit needed, and cosmetic churn was prohibited.
+- Malformed pattern documents now answer 422 instead of escaping the HTTP adapter; tests verify user layout and import records remain unchanged.
+- Identical imports now create separate Workspace-owned canonical templates; tests prove catalog discovery, byte-stable export, and refusal of cross-Workspace legacy references.
+- Final focused battery: 200 passed (38 pattern + 162 adjacent tests), /tmp/2866-final-focused.log.
+- Root lint and format passed (7988 files); inventory passed (5587); API contracts passed (364 handlers); permission matrix passed (52 API entries, 23 UI mutations).
+- Canonical stores and execution model preserved; no parallel scheduler or authorization authority introduced.
 
 ## What didn't
-- AC-4 (shell CSS tokens/geometry from #2859 + visual regression) remains unreachable: #2859 is still an unmerged draft in the freshest dispatch capture; shell work is outside this lane.
-- DoD end-to-end (import BookMaker → finalized PDF → lossless re-import) stays sequenced behind #2863/#2864/#2865 (all open): live import honestly refuses 422 `UnknownPackage: canvas.studio` (pinned at `test_workspace_patterns.py:698`) until they register the named packages/widgets.
-- No repairable defect surfaced — verdict stays BLOCKED for external reasons only, not code quality.
+- Before repair: "pydantic_core._pydantic_core.ValidationError: 1 validation error for PatternDocument" escaped the actual import route; /tmp/2866-regression-before.log.
+- Before template repair: "AssertionError: assert 'test.studio.graph' != 'test.studio.graph'" proved Workspace identity collision; /tmp/2866-workspace-before.log.
+- Initial new layout assertion compared synthesized unsaved timestamps; seeded a persisted user row instead. One format-check failure was corrected before the final clean run.
+- Actual BookMaker HTTP import still refuses 422 naming "canvas.studio" (test_workspace_patterns.py:724); missing package integration prevents the PDF DoD.
+- AC-4 remains UNVERIFIED: supplied #2859 is open/draft/unmerged; this delta has no shell/visual-regression implementation. AC-2 also lacks materialized worksurface tabs.
 
 ## What might work next
-- Land #2859, then derive shell tokens/geometry (AC-4) and visual regression with canonical state.
-- When #2863/#2864/#2865 register `canvas.studio`/`catalog.books`/`commerce.fulfillment` with the widget ids in `bookmaker.json`, the HTTP import door works with no further code — re-verify import goes green end-to-end.
-- Move the seed's durable home from the import record into #2863's ProductTemplate store when it exists (consensus in 3/3 retros; documented in `workspace_patterns.py` module docstring).
+- Land #2859 shell and owning #2863/#2864/#2865 package integrations; validate canonical-state visuals and import → approved book → finalized PDF → export/re-import.
+- Re-import legacy cross-Workspace pattern records to obtain correctly scoped templates; no migration was attempted here.
+- Run broader backend/core suites and relevant integration/visual checks after those dependencies land; do not treat prior retrospective claims as fresh evidence.

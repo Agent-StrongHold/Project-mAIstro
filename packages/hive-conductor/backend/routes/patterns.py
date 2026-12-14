@@ -29,7 +29,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 from services import workspace_patterns
 from services.request_principal import require_actor_id
 from services.workspace_authority import member_role, visible_view
@@ -94,6 +94,7 @@ async def import_pattern(
             actor=user_id,
         )
     except (
+        ValidationError,
         workspace_patterns.UnknownPackage,
         workspace_patterns.IncompatibleHostVersion,
         workspace_patterns.UnknownWidget,

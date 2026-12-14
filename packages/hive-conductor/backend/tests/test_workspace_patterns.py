@@ -374,7 +374,7 @@ async def test_import_persists_layout_and_graph_through_the_existing_authorities
         receipt.layout_region_count
         == len(home_layouts.default_layout().regions) + receipt.pattern_region_count
     )
-    assert receipt.template_id == "test.studio.graph"
+    assert receipt.template_id == "ws-patterns:test.studio.graph"
     assert receipt.template_version == 1
     assert receipt.graph_hitl_gates == 1
     assert receipt.adaptive_slots == 2
@@ -399,7 +399,7 @@ async def test_import_persists_layout_and_graph_through_the_existing_authorities
 
     # The graph landed as a canonical GraphTemplate in the one template store.
     store = optimizer_candidates.template_store()
-    template = await store.get("test.studio.graph", version=1)
+    template = await store.get(receipt.template_id, version=1)
     assert template is not None
     assert {node.node_type for node in template.nodes} == {"agent", "human"}
     assert template.metadata["hitl_gates"] == ["review"]
@@ -408,6 +408,32 @@ async def test_import_persists_layout_and_graph_through_the_existing_authorities
     record = workspace_patterns.get_record(receipt.record_id)
     assert record["document"]["seed"] == {"story": "unit"}
     assert record["layout_revision"] == receipt.layout_revision
+
+
+async def test_import_files_distinct_templates_for_each_workspace() -> None:
+    first = await workspace_patterns.import_pattern(
+        _document(), workspace_id="ws-first", actor="tester"
+    )
+    second = await workspace_patterns.import_pattern(
+        _document(), workspace_id="ws-second", actor="tester"
+    )
+    store = optimizer_candidates.template_store()
+    assert second.template_id != first.template_id
+    for workspace_id, receipt in (("ws-first", first), ("ws-second", second)):
+        template = await store.get(receipt.template_id, version=receipt.template_version)
+        assert template is not None
+        assert template.workspace_id == workspace_id
+        assert [item.template_id for item in await store.list_for_workspace(workspace_id)] == [
+            receipt.template_id
+        ]
+        assert await workspace_patterns.export_pattern(receipt.record_id) == _canonical(_document())
+
+    # Legacy/shared IDs must not let export endorse another Workspace's row.
+    record = workspace_patterns.get_record(second.record_id)
+    record["template_id"] = first.template_id
+    workspace_patterns._records()[second.record_id] = record
+    with pytest.raises(PatternStateDrift, match="no longer matches"):
+        await workspace_patterns.export_pattern(second.record_id)
 
 
 async def test_import_keeps_user_rows_and_replaces_only_its_own() -> None:
@@ -529,7 +555,7 @@ async def test_export_refuses_when_the_template_changed() -> None:
     )
 
     store = optimizer_candidates.template_store()
-    template = await store.get("test.studio.graph", version=1)
+    template = await store.get(receipt.template_id, version=1)
     assert template is not None
     tampered = template.model_copy(deep=True, update={"description": "tampered"})
     with pytest.raises(Exception, match="already"):
@@ -671,7 +697,7 @@ def test_pattern_import_route_installs_and_export_round_trips_over_http(admin: A
     receipt = r.json()
     assert receipt["pattern_id"] == "test.studio"
     assert receipt["workspace_id"] == ws
-    assert receipt["template_id"] == "test.studio.graph"
+    assert receipt["template_id"] == f"{ws}:test.studio.graph"
     assert receipt["graph_hitl_gates"] == 1
 
     # The composition landed in the one layout store, under the Workspace.
@@ -719,6 +745,30 @@ def test_pattern_import_route_refuses_an_unreviewed_envelope(admin: Any) -> None
     assert (
         admin.post(f"/v1/workspaces/{ws}/patterns/import", json={"pattern": 7}).status_code == 422
     )
+
+
+@pytest.mark.parametrize(
+    "invalid_fields",
+    [
+        {"schema_version": 2},
+        {"unreviewed": True},
+        {"identity": {"pattern_id": "bad id"}},
+    ],
+)
+def test_pattern_import_route_rejects_invalid_document_without_writes(
+    admin: Any, invalid_fields: dict[str, Any]
+) -> None:
+    ws = _create_workspace(admin)
+    scope = CompositionScope(host="home", workspace_id=ws)
+    home_layouts.save_composition(
+        scope, HomeLayout(regions=[HomeRegion(id="user.own", kind="note", pinned=True)])
+    )
+    before = home_layouts.load_scope(scope).model_dump()
+    document = _document(**invalid_fields)
+    response = admin.post(f"/v1/workspaces/{ws}/patterns/import", json={"pattern": document})
+    assert response.status_code == 422, response.text
+    assert home_layouts.load_scope(scope).model_dump() == before
+    assert admin.get(f"/v1/workspaces/{ws}/patterns").json() == []
 
 
 def test_pattern_export_route_scopes_records_to_their_workspace(

@@ -865,7 +865,10 @@ async def import_pattern(
     template_version: int | None = None
     hitl_gates = 0
     if parsed.graph is not None:
-        template_id = f"{parsed.identity.pattern_id}.graph"
+        # Template stores key by (id, version), and the content hash excludes
+        # workspace_id. Namespace the id so identical patterns in different
+        # Workspaces cannot reuse the first Workspace's template row.
+        template_id = f"{workspace_id}:{parsed.identity.pattern_id}.graph"
         template, hitl_gates = _build_template(
             parsed, workspace_id=workspace_id, template_id=template_id
         )
@@ -1035,7 +1038,10 @@ async def _verify_graph(record: dict[str, Any], document: PatternDocument) -> No
         workspace_id=str(record["workspace_id"]),
         template_id=str(template_id),
     )
-    if template.content_hash != fresh.content_hash:
+    if (
+        template.workspace_id != str(record["workspace_id"])
+        or template.content_hash != fresh.content_hash
+    ):
         raise PatternStateDrift(f"template {template_id!r} no longer matches the recorded import")
 
 
