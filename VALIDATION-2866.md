@@ -1,5 +1,16 @@
 # Issue #2866 validation checkpoint
 
+## Round 5 — bounded writer verification (job 4e0ac0b85f6a437e94b8cf65501f77b0)
+
+- Frozen scope: issue #2866 only; starting HEAD 080618b64ad41762759c7a0ad952561ff1c0387b, base c8580af36f82d78cbc152863e49daeb70638d924; use supplied dispatch snapshot, no remote enumeration.
+- Worktree initially clean; prior implementation preserved. No driver check-*.log files supplied. Prior rounds stopped on missing product integrations; repeating a full backend run cannot supply those integrations.
+- Assumption: writer validation only; do not implement other owning lanes' shell/package work. Recheck reachable production code and run focused tests/gates; record unproven criteria honestly.
+- Fresh validation: `uv run ruff check .` passed; `uv run ruff format --check .` passed (8016 files); `uv run pytest packages/hive-conductor/backend/tests/{test_workspace_patterns,test_module_registry,test_home_layout_service,test_composition_runtime,test_home_routes}.py -x -q` passed (200 tests, 11.75s). Dependency deprecation warnings only.
+- Source inspection: accepted ADR-081226-69ee/9944 require Workspace-wide templates and canonical execution; service uses that template authority without introducing an executor. Its lines 59–68 explicitly defer worksurface tabs and refuse absent BookMaker modules. Snapshot reconfirms #2859 open/draft/unmerged and #2861/#2863/#2864/#2865 open. No frontend files in branch delta vs assigned base.
+- Fresh CI gates: `uv run python scripts/check-suite-inventory.py` passed (21 suites; backend 5588); `check-api-route-contracts.py` passed (364 handlers, 0 canned); `check-conductor-permission-matrix.py` passed (52 API/23 UI); `check-route-permissions.py` passed (43 declared, none new). `git diff --check` passed. No tests added, removed or renamed; existing +34/+4 inventory notes need no change.
+- Acceptance: AC-1 schema/refusals proven within the registry's same-major version-floor contract (not arbitrary range expressions); AC-2 PARTIAL, real mounted HTTP round-trip proven but worksurface entities absent; AC-3 data proven by five-gate and verbatim YAML tests, execution UNVERIFIED; AC-4 UNVERIFIED (no real-state visual validation); DoD UNVERIFIED because actual BookMaker HTTP import refuses 422 naming canvas.studio (`tests/test_workspace_patterns.py:724`). No BookMaker shell code added in branch delta. Full backend suite/typecheck not rerun this bounded round; earlier results are historical only.
+- Outcome: BLOCKED, not integration approval. Checked 1 issue, done 1 bounded verification, skipped 0, validation errors 0. Next: owning lanes supply shell and package integrations, then prove import → approved book → finalized PDF → export/re-import against real canonical state. Repeating this unchanged branch's battery cannot satisfy missing product behavior.
+
 ## Round 4 — verifier re-validation at head 7ef0a0c978 (2026-12-14)
 
 - Job ef9fa71576 supplied no `check-*.log` files (manifest `checks` is empty), so every deterministic check below was executed fresh in this round; no code was edited (verifier role).
