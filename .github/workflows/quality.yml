@@ -1883,6 +1883,7 @@ jobs:
           uv run xenon --max-absolute B --max-modules B --max-average A \
             -i third_party \
             packages/maistro-bootstrap/src packages/maistro-canvas/src \
+            packages/maistro-catalog/src \
             packages/maistro-core/src packages/maistro-design/src \
             packages/maistro-ext-sdk/src \
             packages/maistro-evolve/src packages/maistro-registry/src \
@@ -3340,6 +3341,10 @@ jobs:
           uv run interrogate -f 50 packages/maistro-registry/src
           uv run interrogate -f 45 packages/maistro-bootstrap/src
           uv run interrogate -f 36 packages/maistro-canvas/src
+          # The product catalog (#2863). Floored at its measured coverage
+          # (75.6%); measured when the package registered with this step's
+          # scope pin (test_interrogate_floors_every_shipped_package).
+          uv run interrogate -f 75 packages/maistro-catalog/src
           uv run interrogate -f 24 packages/maistro-turing/src
           # The shipped extension SDK. Floored at its measured coverage
           # (73.1%); it was unmeasured until this PR -- xenon watched it, but

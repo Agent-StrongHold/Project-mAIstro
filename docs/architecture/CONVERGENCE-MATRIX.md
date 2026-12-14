@@ -45,7 +45,7 @@ Three further rules follow from the columns' meanings. A `KEEP` column whose eve
 
 **What is not checked.** A cell may instead describe a non-module owner in prose — “age-encrypted file”, “OS file permissions”, “per-route”. Those are honest and unverifiable, and pretending otherwise would be the same defect this section fixes. The census below is checked, so the size of that gap cannot drift: of the 156 owner cells, 52 name a module, 73 declare there is no module owner, and 31 are prose the checker cannot reach.
 
-<!-- matrix:ownership-census claims=53 declared=73 prose=30 -->
+<!-- matrix:ownership-census claims=53 declared=75 prose=31 -->
 <!-- matrix:ownership -->
 | Subsystem | Modules | Canonical concept | Lifecycle owner | Persistence owner | Authorization owner |
 |---|---|---|---|---|---|
@@ -101,6 +101,7 @@ Three further rules follow from the columns' meanings. A `KEEP` column whose eve
 | Turing self-model | `maistro_turing`, `maistro-turing-backend` | Optional cognitive Providers | `turing.runtime` actor + chat session; no universal work-state machine | backend DB via `TuringMemoryBridge` | backend `middleware.auth` |
 | ADR/spec registry CLI | `maistro_registry` | Governance tooling | n/a | filesystem | — |
 | Bootstrap installer | `maistro_bootstrap` | Installer | n/a | filesystem | — |
+| Product catalog | `maistro_catalog` | ProductTemplate/ProductFormat protocol implementations and the widget manifests pattern shells consume (#2863) | n/a | filesystem | — |
 
 ## Disposition and evidence
 
@@ -173,6 +174,7 @@ A share rather than the `19/62` this column used to carry, because the denominat
 | Turing self-model | `maistro_turing.runtime`, turing backend `main` | `none` | MIGRATE — reachable paths only; cognition remains gated | — | reachable Turing execution carries Run/Invocation correlation | #54 |
 | ADR/spec registry CLI | `maistro_registry.cli` | `none` | KEEP — lifecycle relationships are now prospectively validated | ADR-031, ADR-062026-9b30, ADR-097 | strict registry validation + #239 lifecycle-evidence cases | #30, #239 |
 | Bootstrap installer | `maistro_bootstrap` console script | `none` | KEEP | ADR-020, ADR-033 | installer smoke tests | — |
+| Product catalog | `maistro-catalog` console script | `none` | KEEP — static catalog of template/format/widget manifests loaded from the package's YAML; the ADR-035 split keeps the engine-side catalog simple while Stronghold owns multi-tenancy | ADR-035, ADR-031 | CLI render tests (`packages/maistro-catalog/tests`); template versioning/lineage, format physical+pricing specs and widget capability refs all pinned | #2863 |
 
 ## Current convergence boundary after M0
 

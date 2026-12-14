@@ -105,36 +105,58 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _cmd_templates(args: argparse.Namespace) -> int:
+    """Render every catalog template as its summary row."""
+    _emit([_template_summary(t) for t in load_all_templates_from_dir()], as_json=args.json)
+    return 0
+
+
+def _cmd_template(args: argparse.Namespace) -> int:
+    """Render one template in full; exit 1 when the slug matches nothing."""
+    slug = args.slug
+    matches = [t for t in load_all_templates_from_dir() if t.slug == slug]
+    if not matches:
+        print(f"no template with slug {slug!r}", file=sys.stderr)
+        return 1
+    _emit([_template_detail(matches[0])], as_json=args.json)
+    return 0
+
+
+def _cmd_formats(args: argparse.Namespace) -> int:
+    """Render every catalog format as its summary row."""
+    _emit([_format_summary(f) for f in load_all_formats_from_dir()], as_json=args.json)
+    return 0
+
+
+def _cmd_format(args: argparse.Namespace) -> int:
+    """Render one format's summary; exit 1 when the id matches nothing."""
+    format_id = args.format_id
+    format_matches = [f for f in load_all_formats_from_dir() if f.id == format_id]
+    if not format_matches:
+        print(f"no format with id {format_id!r}", file=sys.stderr)
+        return 1
+    _emit([_format_summary(format_matches[0])], as_json=args.json)
+    return 0
+
+
+def _cmd_widgets(args: argparse.Namespace) -> int:
+    """Render the widget manifests the catalog contributes."""
+    _emit([_widget_summary(w) for w in create_widget_manifests()], as_json=args.json)
+    return 0
+
+
+_COMMANDS = {
+    "templates": _cmd_templates,
+    "template": _cmd_template,
+    "formats": _cmd_formats,
+    "format": _cmd_format,
+    "widgets": _cmd_widgets,
+}
+
+
 def main(argv: list[str] | None = None) -> int:  # noqa: vulture - console-script entry point ([project.scripts] maistro-catalog), the maistro_registry.cli precedent
     args = build_parser().parse_args(argv)
-    as_json: bool = args.json
-
-    if args.command == "templates":
-        _emit(
-            [_template_summary(t) for t in load_all_templates_from_dir()],
-            as_json=as_json,
-        )
-        return 0
-    if args.command == "template":
-        slug = args.slug
-        matches = [t for t in load_all_templates_from_dir() if t.slug == slug]
-        if not matches:
-            print(f"no template with slug {slug!r}", file=sys.stderr)
-            return 1
-        _emit([_template_detail(matches[0])], as_json=as_json)
-        return 0
-    if args.command == "formats":
-        _emit([_format_summary(f) for f in load_all_formats_from_dir()], as_json=as_json)
-        return 0
-    if args.command == "format":
-        format_id = args.format_id
-        format_matches = [f for f in load_all_formats_from_dir() if f.id == format_id]
-        if not format_matches:
-            print(f"no format with id {format_id!r}", file=sys.stderr)
-            return 1
-        _emit([_format_summary(format_matches[0])], as_json=as_json)
-        return 0
-    if args.command == "widgets":
-        _emit([_widget_summary(w) for w in create_widget_manifests()], as_json=as_json)
-        return 0
-    return 2
+    handler = _COMMANDS.get(args.command)
+    if handler is None:
+        return 2
+    return handler(args)
