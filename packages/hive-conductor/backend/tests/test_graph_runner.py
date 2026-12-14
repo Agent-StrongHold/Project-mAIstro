@@ -206,7 +206,7 @@ async def test_execute_dag_streaming_fails_when_llm_unconfigured(
     statuses = [ev["status"] for ev in events]
     assert "completed" not in statuses
     assert statuses[-1] == "failed"
-    assert "ALLOW_STUB_LLM" in events[-1]["error"]
+    assert events[-1]["error"] == "CanonicalDagExecutionError: execution failed; see server logs"
 
 
 async def test_build_llm_call_real_httpx_posts_and_extracts(
@@ -447,6 +447,14 @@ async def test_build_llm_call_no_api_key_no_auth_header(
 
 
 # --- execute_dag --------------------------------------------------------
+
+
+def test_canonical_llm_builder_refuses_raw_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    import services.graph_runner as gr
+
+    monkeypatch.setattr(gr, "_build_llm_call", gr._legacy_dag_node._build_llm_call)
+    with pytest.raises(RuntimeError, match="canonical model egress is unavailable"):
+        gr._canonical_llm_builder()
 
 
 async def test_execute_dag_builds_config_and_returns_shape(
