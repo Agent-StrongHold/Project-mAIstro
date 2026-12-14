@@ -37,6 +37,7 @@ from maistro.protocols.secrets import SecretBackend, SecretResult
 from maistro.protocols.skills import SkillForge, SkillLoader, SkillMarketplace
 from maistro.protocols.spec import SpecStore, SpecVerifier
 from maistro.protocols.strikes import StrikeTracker
+from maistro.protocols.escrow_ledger import EscrowLedger
 from maistro.protocols.tools import ToolExecutor, ToolPlugin, ToolRegistry
 from maistro.protocols.tracing import Span, Trace, TracingBackend
 
@@ -78,6 +79,7 @@ __all__ = [
     "SpecStore",
     "SpecVerifier",
     "StrikeTracker",
+    "EscrowLedger",
     "ToolExecutor",
     "ToolPlugin",
     "ToolRegistry",
