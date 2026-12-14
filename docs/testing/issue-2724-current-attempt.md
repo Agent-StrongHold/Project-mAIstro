@@ -1,5 +1,63 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Bounded assessment at `708234574810` — job `e8e4bf432c404dd4ac1f264e5fbaee7e`
+
+**BLOCKED, not certified.** Frozen scope: #2724 only, exact starting/tested SHA
+`70823457481010403e014b7b013f6699a636e327`, base
+`fb5ff64db236f5a803117fa0d460bd2c0240913c`. Starting tree clean; preserved
+all prior implementation and commits. Supplied job directory contains no
+`check-*.log` files, so no driver verification is claimed. Prior rounds already
+identified the owner-evidence boundary; this round does not invent a code or
+ledger repair to bypass it.
+
+Read accepted ADR-083026-6c72 and proposed (not accepted) ADR-120826-b7f4,
+the canonical forwarding adapter and its adjacent tests. The adapter calls
+`settle_interaction` with durable invite binding; the canonical store remains
+settlement authority. No execution, authorization or scheduler change made.
+
+Fresh validation (all Python via `uv run`, 1200-second timeouts):
+
+- `python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60
+  --exclude '*/third_party/*'`: exit 0, **1195 reviewed identities / 1195
+  findings, unclassified 0**. No ledger amendment warranted by actual findings.
+- `ruff check .`: exit 0; `ruff format --check .`: exit 0, 8121 files.
+- `python scripts/check-external-interaction-certification.py --gate`: exit 1,
+  **ADMISSIBLE 9/9, certified=False**. Worker-generated output saved to
+  `worker-certification.log` in this job directory, not presented as driver output.
+  Ledger remains `exit_ready=false`, `candidate_sha=null`, `claims={}`.
+- Focused `pytest -x -q`: core
+  `graph/durable_runs/test_hitl_settlement.py` and
+  `interactions/test_external_canonical_settlement_2724.py`, server
+  `api/test_interactions_gateway_2719.py` and
+  `api/test_interaction_invite_store_composition.py`, root
+  `test_external_interaction_certification.py` and
+  `test_external_interaction_production_vectors_2724.py`:
+  **318 passed, 1 xfailed**. Reference in-memory reconstruction xfail is not
+  production restart evidence.
+- `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -x -q`:
+  **169 passed, 5381 deselected**.
+- `python scripts/check-suite-inventory.py`: exit 0, 21 suites / 41758 unique
+  identities, zero duplicates. No tests added/changed; no inventory delta needed.
+- `git diff --check`: exit 0.
+
+Acceptance at this tested SHA:
+- AC1/AC2: local executable positive/negative composition tests passed above;
+  **current-round real-PG, process-restart, deployed email -> Entra AND Google ->
+  scoped UI -> exact-effect signing -> canonical continuation UNVERIFIED**.
+  Earlier real-PG results below are historical, not re-executed evidence here.
+- AC3: internal HITL regression executed, 169 passed, plus core settlement
+  coverage in the focused battery.
+- AC4: exact tested SHA published above; green hosted CI and deployed provider
+  UAT at this candidate **UNVERIFIED**. Lane cannot push or mutate GitHub.
+- DOD: **UNVERIFIED**; source admissibility does not certify production lifecycle.
+
+Next: owner supplies hosted CI and deployed Entra/Google positive/negative UAT
+pinned to the candidate; run fail-loud real-PG battery at that candidate and only
+record claims supported by those artifacts. Do not weaken certification or
+amend an already matching debt ledger. Checked=1, done=1 bounded assessment,
+skipped=0 issues, unexpected validation failures=0; strict certification refusal
+is the unresolved blocker. Only this evidence note and `ATTEMPT-RETRO.md` changed.
+
 ## Develop-sync salvage and real-PG verification at `b7519be3acea` — job `a4fc75e2c1f14bf7b7ddee1364249e04`
 
 **BLOCKED, not certified (owner hosted CI + deployed provider UAT boundary unchanged).**
