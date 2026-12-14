@@ -52,3 +52,19 @@
   `ConductorFeeSchedule` (out tier) so the two seams share one rate source.
 - Deposit-rail slices (#2888 Lightning, fiat processor port) implement the
   rails; the fee rules they must honor are already conformed here.
+
+## Historical appendices (full texts preserved in git history at `09ad85d61e` / `8bb5b86db7`)
+- **#2889 decomposition repair round 2** (`09ad85d61e`, develop): two-merge
+  develop sync to `0d811a2355` (4 ahead / 0 behind, 0 quality-ledger drift);
+  re-validated the 7-slice plan (`docs/planning/epic-2889-slices.{md,json}`)
+  against reachable code (`protocols/coins.py:67` one-method CoinLedger,
+  `runs/admission.py:85`, no `fleet_ops`/`quota_pacing`/`shadow_price` in
+  `packages/*/src`); ruff/format/doc-links/coin+fitness tests green.
+- **#2889 salvage round 1** (`f7f4497819`→`192eeb06be`): salvaged Slice 3
+  zero-balance-gate placement outside the admission spine per ADR-120826-2711
+  Decisions 2–3; fixed nonexistent `graph/admission.py`→`runs/admission.py`;
+  fitness gate 5 passed.
+- **#2888 decomposition lane** (`5fe850ae09`): 7 Lightning-node slices with
+  evidence-first file:line citations (`epic-2888-slices.{md,json}`).
+- **L2886 round** (`0d811a2355`): run-scoped approval refusal guard in
+  `governed_invocation.py` + ADR-121426-1c9d (Proposed) + 4 refusal tests.
