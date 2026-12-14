@@ -1,42 +1,39 @@
 # Issue #2864 repair validation
 
-## Frozen scope
-- Issue #2864 only; assigned head `82e323c60e84e602bfa409088e0aca8710eb906a`, supplied base `5fe850ae093d3792725f70eddd3b68a73a65ed61`.
-- Process local commerce implementation/tests, relevant ADRs, CI exact-debt-ledger and execution-lifecycle gates; no remote enumeration or GitHub mutation.
-- Starting tree clean. Existing implementation and historical retrospective preserved in git history.
-- Writer assumption: explicit repair assignment permits focused edits and requires a committed retrospective; verifier-only no-edit instruction does not apply to this writer lane.
+## Frozen scope and preserved work
+- Issue #2864 only; assigned head `550fd8838787c6845d557ff2729babed6069bddd`, supplied base `5fe850ae093d3792725f70eddd3b68a73a65ed61`.
+- Writer lane: focused validation, resolve the already-started develop merge, and commit locally. No remote enumeration or GitHub mutation.
+- Initial tree was **not clean**: the supplied base was already `MERGE_HEAD`, 18 incoming paths were staged, and only `ATTEMPT-RETRO.md` conflicted. All incoming product/test/planning changes were preserved unchanged.
+- Before editing, saved unstaged/staged diffs and the conflicted report to `../incoming-2864.patch`, `../incoming-2864-index.patch`, and `../incoming-2864-ATTEMPT-RETRO.md`. Replaced the generated retrospective with this attempt's required four-section report.
+- Inspected supplied check-0..4 logs: dependency sync, ruff, format, 128 commerce tests and inventory passed. Independently repeated acceptance-relevant validation below rather than relying on those claims.
 
-## Initial evidence
-- Driver check-0..4 logs inspected: dependency sync, ruff, format, commerce tests (128 passed), inventory (128 unique) all passed.
-- Prior claims are not acceptance evidence for this attempt; independently validate the named gate and remaining blockers before deciding whether code changes are warranted.
-
-## Gate results
-- CI-exact `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: exit 0, 1190 findings, 0 unclassified, 0 commerce-unused-function. No actual unbanked identities; no ledger amendment justified.
-- `RATCHET_BASE_REV=5fe850ae093d3792725f70eddd3b68a73a65ed61 uv run python scripts/check-ratchet-provenance.py`: exit 0.
-- Same base with `check-shipped-surface-truth.py --require-clean`: exit 0.
-- Same base with `check-execution-lifecycles.py`: exit 1, `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
-- Verified supplied base exists; merge-base is `c8580af36f82d78cbc152863e49daeb70638d924`. The lifecycle block is reproduced against supplied integration base, not an assumed earlier ref.
-- Read accepted ADR-081226-a66b, ADR-068, ADR-097 and proposed ADR-120826-2711. No new execution or authorization authority will be introduced to bypass policy. Proposed commercial ADR is context, not authorization.
-- Status: named debt gate passes; policy blocker remains. No production repair justified by the named failure.
-
-## Independently executed validation
+## Executed validation on the merged working tree
+All gate commands below used `RATCHET_BASE_REV=5fe850ae093d3792725f70eddd3b68a73a65ed61`.
+- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: exit 0; 1190 findings, 0 unclassified, 0 commerce-unused-function.
+- `uv run python scripts/check-ratchet-provenance.py`: exit 0; 56 quality JSON consumers have explicit provenance.
+- `uv run python scripts/check-shipped-surface-truth.py --require-clean`: exit 0.
+- These match all three blocking commands in `.github/workflows/vulture-ratchet.yml:76-85`. The named exact-debt-ledger failure does **not** reproduce; no new ledger amendment is justified.
+- `uv run python scripts/check-execution-lifecycles.py`: exit 1: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
+- Before completing the pending merge, ratchet output correctly still names merge-base `c8580af36f82`; repeat against the committed merge before final handoff.
 - `uv run ruff check .`: exit 0.
-- `uv run ruff format --check .`: exit 0 (8038 files).
-- `uv run pytest packages/commerce/tests -x -q`: exit 0, 128 passed; pytest asyncio fixture-scope and anyio CallSpec2 deprecation warnings only.
-- `uv run python scripts/check-suite-inventory.py --suite packages/commerce/tests`: exit 0; 128 collected / unique identities, no duplicates. Existing inventory note correctly describes test limits; no tests added or inventory changes needed.
-- Repeated CI-exact Vulture scan with explicit supplied `RATCHET_BASE_REV`: exit 0, same 1190 findings / 0 unclassified.
+- `uv run ruff format --check .`: exit 0; 8043 files already formatted.
+- `uv run pytest packages/commerce/tests -x -q`: exit 0; 128 passed in 0.80s. Dependency warnings only (asyncio fixture scope unset; CallSpec2 renamed).
+- `uv run python scripts/check-suite-inventory.py --suite packages/commerce/tests`: exit 0; 128 unique identities, no duplicate evidence, recorded inventory matches.
+- No tests added or changed by this repair. Existing commerce inventory note accurately states the +128 count and the stubbed/live acceptance boundary; no inventory amendment needed. Incoming develop tests and their inventory note were preserved.
 
-## Acceptance assessment
-- Order lifecycle, variables, artifact refs, price/cost: local type/service/session tests pass (`test_types.py:191-247`, `test_services.py:328-493`, `test_cli.py:624`); policy authorization for the new lifecycle remains BLOCKED. No payment implementation added.
-- Fulfillment provider estimate/preflight/submit, default sandbox and SecretBackend seam: local provider/CLI tests pass, including `test_lulu_provider.py:184,374-424` and `test_cli.py:136-215`. Real provider acceptance remains UNVERIFIED: client is stubbed at `test_cli.py:49-65,90-92`.
-- Preflight format validation / honest refusal: executed tests at `test_cli.py:218-300` and `test_services.py:600-708` exercise production local-PDF validation and refusal of remote URLs, invalid page counts and escaped paths.
-- Widgets: presentation covered by `test_widgets.py`; server-side governed-action reauthorization UNVERIFIED. `widgets/order_table.py:97-175` returns state-dependent metadata, not authorization. Service methods enforce workspace lookup/state transitions, not a principal policy decision (`services/commerce.py:82-150`). Scope isolation tests are not proof of action authorization.
-- Finalized BookMaker artifact -> sandbox fulfillment order from shell: UNVERIFIED. `test_cli.py:35-46,136-215` uses generated blank PDF documents and a stub HTTP client, not an actual BookMaker export/provider receipt.
-- Non-book orders without canvas: executed `test_cli.py:349-531` covers custom-format local shell flow using generic preflight and stubbed provider; live submission remains UNVERIFIED.
+## Architecture and acceptance reconciliation
+Read Accepted ADR-081226-a66b (Run/NodeRun/Attempt ownership) and ADR-081226-6b46 (authorized Binding/Provider/Invocation and just-in-time credentials). Proposed ADR-120826-2711 is contextual only, not policy authorization. No scheduler, execution authority, payment ledger, authorization path, or candidate grant was added. The lifecycle policy blocker cannot be repaired by renaming the enum or self-authorizing a candidate grant.
+
+- **Order lifecycle, variables, artifact refs, price and cost:** `types.py:24,413-571` plus executed `test_types.py`, service and CLI serialization tests cover the domain data and local transitions. No payment processing added. Lifecycle policy remains BLOCKED by the actual gate failure.
+- **Print-on-demand estimate/preflight/submit, sandbox default, secrets backend:** production provider is `providers/lulu/provider.py:49-144`; executed provider and CLI tests cover local quotes, PDF validation, HTTP-stubbed submission, sandbox default, and provider-level lazy SecretBackend resolution (`test_lulu_provider.py:374-424`). Live provider acceptance and fully composed backend-only service submission remain UNVERIFIED; the service checks synchronous `is_configured` before calling the provider (`services/commerce.py:167-171`), while provider backend resolution is lazy. Do not infer integration acceptance from private-method tests.
+- **Honest preflight:** production `services/preflight.py:175-252` reads local artifacts and rejects remote URLs; `services/commerce.py:118-150` gates submission on passed preflight state. Executed CLI/service tests cover real generated PDFs, remote URL refusal, invalid page counts, missing artifacts and containment escape.
+- **Order table and fulfillment status widgets:** executed `test_widgets.py` covers presentation. **Server-side governed-action reauthorization UNVERIFIED**: `widgets/order_table.py:97-175` only emits status-based metadata; service mutations accept workspace identity, not a principal policy decision (`services/commerce.py:82-150`). Workspace isolation is not action authorization.
+- **Finalized BookMaker artifact -> sandbox order from shell:** **UNVERIFIED**. `test_cli.py:35-65,136-215` runs the production shell dispatch with generated blank PDFs and a stubbed Lulu HTTP client, not a finalized BookMaker export and actual provider receipt. No artifact pair or sandbox credentials supplied for live execution.
+- **Non-book orders without canvas:** executed `test_cli.py:349-531` registers a custom poster format, creates orders and performs generic preflight/estimation through production dispatch. No canvas dependency is required; this does not prove a live provider accepts arbitrary non-catalog formats.
 
 ## Handoff
-- Checked 1 issue; completed 1 bounded validation; skipped 0; errors/blockers 1 (lifecycle policy); no new items started.
-- Authorized owner must land the lifecycle policy separately on the trusted base; candidate ledger edits cannot self-authorize it. Then re-run the lifecycle gate and integration checks.
-- Product follow-up must connect widget actions to the existing canonical authorization boundary and prove server-side allow/deny; do not add a parallel authorization system.
-- Obtain an actual finalized BookMaker export and secret-backed sandbox receipt for DoD. No credentials or artifact inputs were supplied for live acceptance in this repair.
-- No production, test, or ledger files changed; only this evidence document and ATTEMPT-RETRO.md. Verdict BLOCKED, not integration approval.
+- Checked 1 issue; completed focused validation; skipped 0 issues; 1 blocking gate. No speculative production, test, grant or quality-ledger edits.
+- Complete the preserved base merge and repeat gates using the committed merge-base. If the lifecycle failure remains, an authorized owner must land the policy decision separately on the trusted base.
+- Connect governed actions to the existing canonical authorization boundary with meaningful allow/deny tests; verify backend-only credential composition rather than only provider private methods.
+- Obtain finalized BookMaker PDFs and secret-backed sandbox access, then retain privacy-safe submission evidence. Hosted/integration CI remains UNVERIFIED.
+- Verdict: BLOCKED; this is not integration approval.
