@@ -1,10 +1,11 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +1
+  packages/hive-conductor/backend/tests: 0
 ---
 
 # Graph runner refuses uncomposed model egress
 
-One regression test pins refusal of the raw compatibility builder when the
-canonical model composition is absent. Existing injected test builders remain
-usable. The streaming failure assertion follows the existing safe projection.
+The original regression test was removed by the fleet integration commit
+64227ef858. Replacement graph-refusal coverage is counted separately in the
+invocation-scope migration note. The streaming failure assertion follows the
+existing safe projection.
