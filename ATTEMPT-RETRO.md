@@ -1,21 +1,26 @@
 ## What I tried
-- Re-read the #2864 dispatch acceptance criteria and the captured check-0..4 logs; confirmed the worktree started clean at `d0926a85a4a4366c0fbdc0801d2e15fb5b65053a`.
-- Inspected ADR-032 (lifecycle discovery/classification and two-merge authorization contract), commerce service/provider/CLI paths, and existing tests/inventory notes.
-- Ran `uv run python scripts/check-execution-lifecycles.py`, the CI-exact Vulture scan, and `uv run pytest packages/commerce/tests -x -q`.
-- Made no implementation, test, quality ledger, or inventory edits: the named exact-debt-ledger failure is already fixed, and lifecycle policy cannot be self-authorized. Recorded this required retrospective only.
+- Froze #2864 scope at head `40de3ae2cbc7c3877bf236aabddd0b0497ec02b3`, base `09ad85d61ee53730151f1b757bcb3cb027c3f643`; initial worktree clean.
+- Read repository instructions, supplied dispatch/check-0..4.log, ADR-032 and ADR-081226-6b46; inspected commerce production paths and adjacent tests.
+- Ran all three exact-debt-ledger workflow commands with the resolved trusted base, execution-lifecycle gate, Ruff check/format, commerce pytest, inventory, and git diff check.
+- Added `REPAIR-2864-CURRENT.md` with independent results and acceptance limits; replaced this retrospective. No production, test, inventory, ledger, or grant edits: no reproduced Vulture defect justifies them.
 
 ## What worked
-- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` exited 0: 1190 findings, 0 unclassified, and `commerce-unused-function: 0`.
-- `uv run pytest packages/commerce/tests -x -q` exited 0: 128 passed. Driver logs `check-0..4.log` also show dependency sync, Ruff check/format, and the 128-test inventory gate passing.
-- Production shell flow reaches order preflight and submit handlers (`packages/commerce/src/commerce/cli.py:901-933`); service submission requires `SUBMITTING` (`packages/commerce/src/commerce/services/commerce.py:146-150`); Lulu defaults to sandbox (`packages/commerce/src/commerce/providers/lulu/provider.py:81-86`). Existing tests exercise local PDFs and stub provider boundaries.
+- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: exit 0, 1190 findings, 0 unclassified, commerce-unused-function 0.
+- `uv run python scripts/check-ratchet-provenance.py` and `uv run python scripts/check-shipped-surface-truth.py --require-clean`: exit 0 with RATCHET_BASE_REV set to the assigned base.
+- `uv run ruff check .` and `uv run ruff format --check .`: pass.
+- `uv run pytest packages/commerce/tests -x -q`: 128 passed. `uv run python scripts/check-suite-inventory.py --suite packages/commerce/tests`: 128 unique identities, pass; existing +128 note needs no update.
+- Production service/CLI reachability is covered by generated local PDFs and a stub Lulu client; non-book order creation/preflight test passes without Canvas.
 
 ## What didn't
-- `uv run python scripts/check-execution-lifecycles.py` exited 1: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`. ADR-032 states candidate-only identities need an already-landed grant; no candidate grant or enum rename was attempted.
-- The DoD's actual finalized BookMaker artifact to sandbox fulfillment submission remains UNVERIFIED: tests use generated PDFs and a stub Lulu client, and no finalized artifact pair or secret-backed sandbox access was provided.
-- Governed widget actions reauthorized server-side remain UNVERIFIED: current widget code presents action metadata; these validations do not prove a canonical server authorization boundary.
+- `uv run python scripts/check-execution-lifecycles.py`: exit 1, `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
+- ADR-032 requires prior trusted-base authorization; script line 787 loads grants from that base. Candidate grants or renaming states cannot legitimately repair this.
+- Server widget reauthorization remains UNVERIFIED: registry permission strings/action metadata are not an executed authorization boundary (`widgets/registry.py:54,62`, `widgets/order_table.py:97-175`).
+- Actual finalized BookMaker artifacts reaching live sandbox fulfillment remain UNVERIFIED: CLI tests generate blank PDFs and inject StubLuluClient (`tests/test_cli.py:36-99`).
+- Secret-only service submission remains UNVERIFIED: service checks is_configured before provider submission, but provider initializes backend-only credentials lazily (`services/commerce.py:168`, `providers/lulu/provider.py:125-141`).
 
 ## What might work next
-- Have the authorized policy owner land the `OrderStatus` lifecycle authorization on trusted develop in a separate commit; sync and rerun `uv run python scripts/check-execution-lifecycles.py`.
-- Connect widget actions to the existing canonical governed-invocation/authorization boundary, with allow/deny tests; do not add a competing authorization path.
-- With approved sandbox credentials and finalized BookMaker artifacts, run a privacy-safe shell acceptance test through preflight and sandbox submission. Keep live provider acceptance explicitly unverified until then.
-- No inventory delta is needed unless tests change; the existing commerce suite note and measured count are +128.
+- Authorized owner lands OrderStatus lifecycle approval on trusted develop separately; sync and rerun the failing gate without changing its policy.
+- Integrate widget actions through canonical authorized Binding/Invocation and add server allow/deny tests with an inventory delta.
+- Validate backend-only credentials through the complete service path, not only provider-private secret resolution.
+- Supply finalized BookMaker PDFs and approved sandbox credentials for a privacy-safe real shell submission; record actual provider acceptance.
+- Checked 1 issue; done 1 bounded repair evaluation; skipped 0; errors 1 lifecycle gate. Named exact-debt-ledger failure was not reproduced; disposition remains BLOCKED.
