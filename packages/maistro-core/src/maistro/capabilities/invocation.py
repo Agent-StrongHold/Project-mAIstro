@@ -28,10 +28,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Protocol, runtime_checkable
+from typing import Annotated, Any, Literal, Protocol, runtime_checkable
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 from maistro.capabilities.binding import Binding, ResolvedBinding, ResolvedCapabilityProvider
 from maistro.capabilities.expected_effect import ExpectedEffectEvidence
@@ -156,8 +156,8 @@ class InvocationReconciliation(BaseModel):
     workspace_id: str
     project_id: str
     run_id: str
-    node_run_id: str
-    attempt_id: str
+    node_run_id: str | None
+    attempt_id: str | None
     invocation_id: str
     observed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
@@ -173,11 +173,14 @@ class InvocationReconciliation(BaseModel):
             "actor",
             "reason",
             "run_id",
-            "node_run_id",
-            "attempt_id",
             "invocation_id",
         ):
             _require(getattr(self, field), field)
+        if (self.node_run_id is None) != (self.attempt_id is None):
+            raise ValueError("reconciliation requires both node identifiers or neither")
+        for value in (self.node_run_id, self.attempt_id):
+            if value is not None:
+                _require(value, "node identifier")
         return self
 
 
@@ -228,17 +231,55 @@ def _correlate_scope(invocation: Invocation) -> None:
             raise ValueError("Invocation project_id does not match its resolved Binding")
 
 
+class NodeInvocationScope(BaseModel):
+    """The physical Attempt that dispatched an effect."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["node"] = "node"
+    run_id: str
+    node_run_id: str
+    attempt_id: str
+
+    @model_validator(mode="after")
+    def _validate_ids(self) -> NodeInvocationScope:
+        for field in ("run_id", "node_run_id", "attempt_id"):
+            _require(getattr(self, field), field)
+        return self
+
+
+class RunInvocationScope(BaseModel):
+    """An effect on a Run, not attributed to a physical Attempt."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["run"] = "run"
+    run_id: str
+    workspace_id: str
+    project_id: str
+
+    @model_validator(mode="after")
+    def _validate_ids(self) -> RunInvocationScope:
+        _require(self.run_id, "run_id")
+        _require(self.workspace_id, "workspace_id")
+        return self
+
+
+InvocationScope = Annotated[NodeInvocationScope | RunInvocationScope, Field(discriminator="kind")]
+
+
 class Invocation(BaseModel):
-    """One actual provider call beneath one physical Attempt."""
+    """One actual provider call, scoped to an Attempt or a Run."""
 
     model_config = ConfigDict(extra="forbid")
 
     invocation_id: str = Field(default_factory=_id)
     run_id: str
-    node_run_id: str
-    attempt_id: str
+    node_run_id: str | None = None
+    attempt_id: str | None = None
     workspace_id: str = ""
     project_id: str = ""
+    scope_kind: Literal["node", "run"] = "node"
     # Principal the quota door attributes this physical effect to. Empty when
     # the caller has no actor; budget matching treats that as "system".
     actor_id: str = ""
@@ -269,10 +310,9 @@ class Invocation(BaseModel):
     def _validate_invocation(self) -> Invocation:
         _require(self.invocation_id, "invocation_id")
         _require(self.run_id, "run_id")
-        _require(self.node_run_id, "node_run_id")
-        _require(self.attempt_id, "attempt_id")
         _require(self.effect_key, "effect_key")
         _correlate_scope(self)
+        self._validate_scope()
         if self.revision < 0:
             raise ValueError("revision cannot be negative")
         terminal = self.status in TERMINAL_INVOCATION_STATUSES
@@ -286,13 +326,47 @@ class Invocation(BaseModel):
                 object.__setattr__(self, field, _utc(value))
         return self
 
+    def _validate_scope(self) -> None:
+        if self.scope_kind == "node":
+            if self.node_run_id is None or self.attempt_id is None:
+                raise ValueError("node scope requires node_run_id and attempt_id")
+            NodeInvocationScope(
+                run_id=self.run_id, node_run_id=self.node_run_id, attempt_id=self.attempt_id
+            )
+        else:
+            if self.node_run_id is not None or self.attempt_id is not None:
+                raise ValueError("run scope cannot carry node_run_id or attempt_id")
+            RunInvocationScope(
+                run_id=self.run_id, workspace_id=self.workspace_id, project_id=self.project_id
+            )
+            if self.effect_scope != f"run:{self.run_id}:{self.effect_key}":
+                raise ValueError("run scope requires its canonical effect_scope")
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: Any) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if self.scope_kind == "node":
+            data.pop("scope_kind", None)
+        return data
+
+    @property
+    def scope(self) -> InvocationScope:
+        if self.scope_kind == "run":
+            return RunInvocationScope(
+                run_id=self.run_id, workspace_id=self.workspace_id, project_id=self.project_id
+            )
+        assert self.node_run_id is not None and self.attempt_id is not None
+        return NodeInvocationScope(
+            run_id=self.run_id, node_run_id=self.node_run_id, attempt_id=self.attempt_id
+        )
+
     @property
     def effect_identity(self) -> tuple[str, str, str, str]:
         """Logical effect identity stable across physical Attempt retries."""
 
         return (
             self.run_id,
-            self.effect_scope or self.node_run_id,
+            self.effect_scope or self.node_run_id or "",
             self.binding.binding_id,
             self.effect_key,
         )
@@ -742,7 +816,7 @@ class InvocationExecutionService:
         self,
         *,
         run_id: str,
-        node_run_id: str,
+        node_run_id: str | None,
         # The id, not the binding. The only caller holds a candidate
         # Invocation, whose `binding` is the persisted `ResolvedBinding`
         # snapshot rather than the live `Binding`; annotating this `Binding`
@@ -991,8 +1065,8 @@ class InvocationExecutionService:
             workspace_id=invocation.workspace_id,
             project_id=invocation.project_id,
             run_id=invocation.run_id,
-            node_run_id=invocation.node_run_id,
-            attempt_id=invocation.attempt_id,
+            node_run_id=invocation.node_run_id or "",
+            attempt_id=invocation.attempt_id or "",
             invocation_id=invocation.invocation_id,
             correlation_id=invocation.run_id,
             source="maistro.capabilities.tools",
@@ -1296,13 +1370,16 @@ __all__ = [
     "InvocationQuota",
     "InvocationReconciliation",
     "InvocationReconciliationEvidence",
+    "InvocationScope",
     "InvocationStatus",
     "InvocationStore",
     "InvocationUsage",
+    "NodeInvocationScope",
     "ProviderExecutor",
     "ProviderReconciliationAdapter",
     "ProviderResolver",
     "ReconciliationDisposition",
+    "RunInvocationScope",
     "StaleInvocationUpdate",
     "UnsafeEffectRetry",
     "UsageExtractor",
