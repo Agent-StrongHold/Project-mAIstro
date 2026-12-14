@@ -23,9 +23,12 @@ as product surfaces) remains with the epic's sibling issues (#2861, #2863,
 - **Shell contract:** `src/packages/manifest.json` + `src/packageRegistry.ts`
   (typed contract, literal lazy loaders, own chunks); App.tsx renders package
   routes only through the registry; AppShell nav entries come from the
-  manifest. No page is compiled into the shell bundle that a minimal
-  deployment does not need (DesignStudio/DeckBuilder ship as separate lazy
-  chunks, ~78 kB + ~31 kB).
+  manifest. DesignStudio/DeckBuilder ship as separate lazy chunks (~78 kB +
+  ~31 kB), not eager shell imports. This does **not** prove the issue's
+  minimal-shell criterion: App.tsx still compiles other subsystem pages and
+  AppShell.tsx still places them in primary navigation. Accepted
+  ADR-120326-b51e decision 1 requires contextual Project surfaces; decision 7
+  requires replacement proof before deleting their legacy routes.
 - **Boundary is a build error (DoD):** `scripts/check-shell-boundary.mjs`
   wired into `npm run build` and `npm run lint`, plus a `no-restricted-imports`
   ESLint rule (src/** except packageRegistry.ts and packages/**).

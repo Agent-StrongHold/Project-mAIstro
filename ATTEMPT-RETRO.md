@@ -1,24 +1,25 @@
-# Attempt retrospective — #2862 core.host/core.shell split (develop-sync round 2 + cross-lane repair)
-
 ## What I tried
-- Resolved the preserved origin/develop sync (48254f8d24, the #2867/#2869 cohort commit) as merge f943fe7198: the only conflict was ATTEMPT-RETRO.md (per-lane scratch), resolved in place preserving both retros; develop's staged auto-merges (4 pack manifests, artifacts.py KeyError fail-closed fix, test_packs.py cohort pins, 12-pack route pin, two 2867 inventory notes) intact. No driver check-*.log files existed in the job dir, so all validation below ran locally.
-- Focused validation at the merge head exposed three real cross-lane drifts (each latent — the gate had never been run on this branch's split layout), repaired on evidence:
-  1. Design-egress gate + its pytest twin still pointed at `frontend/src/pages`: repointed `FRONTEND_PAGES` to `src/packages/canvas` in `scripts/check-design-model-egress.py` (+ its failure message) and `packages/maistro-design/tests/test_no_ungoverned_model_path.py`. Pre-repair failure named all 4 pages missing (non-vacuity); post-repair reports "4 Design Studio pages checked".
-  2. `quality/shipped-surface-truth.json` carried a stale DeckBuilder row (old path + raw fetch): the split moved the file and migrated the call to governed `apiPost`, which the scanner cannot see. Removed the row — scanner discovers nothing under `src/packages/canvas`, two-way coverage then passes; `--require-clean` exit 0.
-  3. `check-secret-field-labels` failed on Setup.tsx:461 — root-caused to the AC-4 branding copy: the JSX-text apostrophe in the title desyncs the gate's comment-blanker quote tracker (pre-existing JSX-text-unaware lexer; measured desynced in 5 .tsx files), so an explanatory comment containing a literal `<input>` leaked through as a false finding. Fixed the trigger copy to `mAIstro&apos;s` (rendered text identical by JSX entity semantics; e2e asserts rendered DOM). The lexer fragility itself is recorded as residual, not redesigned here.
+- Salvaged #2862 at f55f1f90e7 with an unfinished develop merge (fb5ff64db2); backed up worktree/index diffs and both retrospective sides outside the worktree before resolving.
+- Froze scope in 2862-VALIDATION.md; inspected the existing shell registry, boundary checker, App routes, mount projection and adjacent backend/browser tests.
+- Read accepted ADR-120326-b51e and cutover P0.6; retained incoming merge changes unchanged. Earlier retros remain in both merge parents and external backups.
+- Ran node boundary fixtures, targeted uv pytest, ruff, inventory/retirement/branding/egress/secret/merge-marker gates; npm build/lint and Playwright mount tests. Detailed results: 2862-VALIDATION.md.
+- Corrected docs/testing/inventory-notes/2862-core-shell-boundary.md: lazy chunks do not prove minimal shell ownership. No tests added and no new ledger edits.
 
 ## What worked
-- Full battery green at the repaired head: CI-exact one-process step `pytest tests/ packages/hive-conductor/backend/tests packages/maistro-design/tests -q --timeout=60` = 13450 passed / 266 skipped / 0 failed (was 4 failed pre-repair); maistro-design 782 passed / 1 skipped; hive backend 5430 / 124 skipped; suite inventory 21/21 (41337 identities) at the final tree; ruff check + format clean; `mypy --strict packages/maistro-core/src` (CI argv) success in 918 files; vulture ledger 1196 → 1196 exit 0 from merge base; workspace retirement 89 entries OK; test-duplicates OK; doc-links OK; bee-theme OK.
-- #2862 ACs hold at this head: DoD live probe — a probe file importing package UI makes `npm run build`'s boundary gate exit 1 naming `src/BoundaryProbe.tsx`; clean tree ⇒ exit 0, tree restored; `node --test tests/ci/shell-boundary.test.cjs` 5/5; npm build green with DesignStudio 78.69 kB / DeckBuilder 31.48 kB as separate lazy chunks; npm lint green; package-mount e2e 3/3.
-- Composition safety: every src file in the merged tree is byte-identical to one of two previously-validated trees (develop 48254f8d24, branch f62183407a); no quality ledgers gained rows (vulture unchanged; shipped-surface lost only a row whose source no longer exists).
+- git merge-base --is-ancestor MERGE_HEAD origin/develop returned 0: this is an interrupted develop sync, not unrelated new implementation to invent.
+- The only unresolved path was ATTEMPT-RETRO.md; staged product changes were preserved.
+- Backend: 14 mount/degraded tests + 23 moved-page/setup tests passed. Browser: 3 mount tests passed. Boundary fixtures: 5 passed.
+- npm build/lint passed; actual npm build with a temporary forbidden-import probe failed with the expected named violation, probe removed in finally.
+- ruff check/format passed; suite inventory 21/21, 41467 identities; retirement 89 entries; branding/egress/secret/merge-marker gates passed.
 
 ## What didn't
-- First one-process run failed 4 tests (`test_repository_surface_matrix_is_complete`, `test_checker_cli_reports_the_clean_matrix`, `test_the_shipped_frontend_passes`, `test_the_gate_runs_as_a_script_too`) — all four traced to the drifts above and fixed; none were flakes or env gaps.
-- The merge itself was clean apart from ATTEMPT-RETRO.md; no pyproject/uv.lock/package-lock deltas, so no dependency re-sync issues. The root-env quirk remains: `uv run python` can't import maistro_design (member, not root dep) — pytest pythonpath covers it.
-- Setup e2e specs (live-stack) not re-run after the Setup.tsx copy fix: rendered-text equivalence is guaranteed by JSX entity semantics and proven by tsc/vite build + lint, but the live browser assertion is unverified locally (needs the docker stack).
+- Initial git status reported "UU ATTEMPT-RETRO.md"; repeated provider failures left the prior merge unfinished.
+- No check-*.log files exist in the assigned job directory; prior green claims cannot stand in for fresh validation.
+- First npm invocation used repository root: "ENOENT: no such file or directory" for package.json; reran successfully from packages/hive-conductor/frontend.
+- App.tsx:27-51 still imports subsystem pages; AppShell.tsx:42-110 registers permanent primary destinations. ADR-120326-b51e decision 1 forbids this; the build still emits subsystem chunks. AC1 is partial, not complete.
+- Full Docker/live-stack acceptance and exhaustive branding/authority equivalence were not executed this round; no MERGE-READY claim.
 
 ## What might work next
-- Hosted CI re-run for runner parity — the standing ask from prior retros (test/lint-and-type-check/coverage/sast jobs); everything this branch touches is now proven locally at this head.
-- Make `check-secret-field-labels._without_comments` JSX-text-aware (5 files currently desync its comment blanking; only Setup.tsx produced a visible false finding); then the `&apos;` can revert to a literal apostrophe if wanted.
-- Remaining shell scope (pattern picker, import/export, widget registry as product surfaces) stays with epic siblings #2861/#2863/#2864.
-- Prior-round appendix: L2826 round = pack-lane spawn-refusal repair (`pack_lanes.py` CREATED→CANCELLED, factory suite 101 passed); L2828 = REPAIR-2828-NOTES.md (d9f8fc5cb4); earlier L2862 rounds built the split + branding + ledger-reconciliation evidence chain (f013ed1d2e, 70ceaf8f00).
+- Use the committed 2862-VALIDATION.md evidence to continue from this salvage, rather than repeating the provider-failed runs or trusting historical green claims.
+- Complete contextual module migration using the existing Project registry/composition service; do not delete routes before replacement proof (ADR decision 7).
+- Revalidate the integrated shell, not only manifest shape or static boundary fixtures.
