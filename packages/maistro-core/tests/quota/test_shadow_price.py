@@ -22,10 +22,12 @@ from maistro.quota.shadow_price import (
     set_default_shadow_price_board,
     shadow_price_quote,
 )
-from maistro.router.scarcity import OVER_QUOTA_FLOOR, compute_effective_cost
+from maistro.router.scarcity import OVER_QUOTA_FLOOR
+from maistro.router.scorer import score_candidate
 from maistro.router.selector import RouterEngine
+from maistro.types.config import RoutingConfig
 from maistro.types.intent import Intent
-from maistro.types.model import ProviderConfig
+from maistro.types.model import ModelCandidate, ProviderConfig
 
 pytestmark = pytest.mark.scope("unit")
 
@@ -278,21 +280,42 @@ class _PaygoProvider(ProviderConfig):
 
 
 class TestRoutingConsumesTheRealPrice:
+    @staticmethod
+    def _scored(provider: ProviderConfig, shadow_multiplier: float | None = None) -> ModelCandidate:
+        """Score a fully over-quota provider under the board's multiplier.
+
+        The scorer is where the board's price is applied (its
+        `shadow_multiplier` rescales the paid-overage term);
+        `compute_effective_cost` stays the static-rate function.
+        """
+        scored = score_candidate(
+            "m",
+            _model_cfg(),
+            provider,
+            Intent(task_type="chat", tier="P2"),
+            RoutingConfig(),
+            usage_pct=1.0,
+            shadow_multiplier=shadow_multiplier,
+        )
+        assert scored is not None
+        return scored
+
     def test_multiplier_scales_the_paygo_rate(self) -> None:
         provider = _PaygoProvider(0.01)
-        static = compute_effective_cost(1.0, provider)
-        assert static == pytest.approx(OVER_QUOTA_FLOOR + 0.01)
+        static = self._scored(provider)
+        # The static paid-overage price is exactly the pre-#2891 arithmetic.
+        assert static.effective_cost == pytest.approx(OVER_QUOTA_FLOOR + 0.01)
         # Underburned supply ranks cheaper than the static rate; overburned
         # dearer. Both stay above the paygo floor (never cheaper than free).
-        under = compute_effective_cost(1.0, provider, shadow_multiplier=0.2)
-        over = compute_effective_cost(1.0, provider, shadow_multiplier=2.0)
-        assert under < static < over
-        assert under > OVER_QUOTA_FLOOR
+        under = self._scored(provider, shadow_multiplier=0.2)
+        over = self._scored(provider, shadow_multiplier=2.0)
+        assert under.effective_cost < static.effective_cost < over.effective_cost
+        assert under.effective_cost > OVER_QUOTA_FLOOR
 
     def test_no_multiplier_keeps_the_static_rate(self) -> None:
         provider = _PaygoProvider(0.01)
-        assert compute_effective_cost(1.0, provider) == pytest.approx(
-            compute_effective_cost(1.0, provider, shadow_multiplier=None)
+        assert self._scored(provider, shadow_multiplier=None).effective_cost == pytest.approx(
+            self._scored(provider).effective_cost
         )
 
     def test_router_selects_the_underburned_provider(self) -> None:
@@ -318,8 +341,6 @@ class TestRoutingConsumesTheRealPrice:
         board.install(cheap)
         board.install(dear)
 
-        from maistro.types.config import RoutingConfig
-
         intent = Intent(task_type="chat", tier="P2")
         routing_cfg = RoutingConfig()
         models = {
@@ -339,8 +360,6 @@ class TestRoutingConsumesTheRealPrice:
         assert [c.model_id for c in selection.candidates] == ["cheap-model", "dear-model"]
 
     def test_router_without_quotes_keeps_static_ranking(self) -> None:
-        from maistro.types.config import RoutingConfig
-
         intent = Intent(task_type="chat", tier="P2")
         models = {
             "cheap-model": replace(_model_cfg(), provider="underburned"),

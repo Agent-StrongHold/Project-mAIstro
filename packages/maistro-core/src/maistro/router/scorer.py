@@ -81,9 +81,9 @@ def score_candidate(
     """Score a single model candidate. Returns None if ineligible (filtered).
 
     `shadow_multiplier`, when the quota board has published a quote for this
-    model+provider (#2891), scales the paygo overage rate so the router ranks
-    by the real current price rather than the static presented one. See
-    `maistro.router.scarcity.compute_effective_cost`.
+    model+provider (#2891), rescales the paid-overage term of the cost so the
+    router ranks by the real current price rather than the static presented
+    one; see the "The board's real price" block below.
 
     Formula: quality^(quality_weight * priority_mult) / (1 + normalized_cost)^cost_weight
 
@@ -120,9 +120,23 @@ def score_candidate(
     adjusted_quality = quality * (1.0 + speed_bonus)
 
     # --- Cost ---
-    effective_cost = compute_effective_cost(
-        usage_pct, provider_cfg, shadow_multiplier=shadow_multiplier
-    )
+    effective_cost = compute_effective_cost(usage_pct, provider_cfg)
+
+    # --- The board's real price (#2891) ---
+    # `compute_effective_cost` prices paid overage at the provider's static
+    # rate: OVER_QUOTA_FLOOR plus a term proportional to that rate. The quota
+    # board's shadow price replaces the static rate for ranking — underburned
+    # supply ranks cheaper, overburned dearer — so only the overage term is
+    # the board's to scale. In-budget scarcity cost is evidence-free and stays
+    # put, and over-quota-without-paygo (INELIGIBLE_COST) stays filtered: a
+    # price never makes an unpaid route eligible. Board quotes are positive
+    # by construction (`ShadowPriceQuote` refuses otherwise), which is what
+    # keeps a rescaled paid route above the floor; a direct caller handing in
+    # anything else fails loudly here rather than corrupting the ordering.
+    if shadow_multiplier is not None and shadow_multiplier <= 0.0:
+        raise ValueError("shadow_multiplier must be positive when given")
+    if shadow_multiplier is not None and OVER_QUOTA_FLOOR <= effective_cost < INELIGIBLE_COST:
+        effective_cost = OVER_QUOTA_FLOOR + (effective_cost - OVER_QUOTA_FLOOR) * shadow_multiplier
 
     has_paygo = (
         provider_cfg.overage_cost_per_1k_input > 0 or provider_cfg.overage_cost_per_1k_output > 0
