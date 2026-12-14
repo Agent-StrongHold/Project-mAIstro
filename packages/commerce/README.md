@@ -23,7 +23,7 @@ uv add commerce
 
 ```python
 from commerce.protocols import OrderStore, FulfillmentProvider, PreflightService
-from commerce.types import Order, OrderStatus, ProductFormat
+from commerce.types import OrderRecord, OrderStatus, ProductFormat
 
 # Use protocols via DI container
 ```
