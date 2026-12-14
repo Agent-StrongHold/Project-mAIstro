@@ -1,30 +1,24 @@
-# ATTEMPT-RETRO — #2891 (L2891, implement)
+# ATTEMPT-RETRO — #2891 (L2891): develop-sync resolution + verification round (implement)
 
 ## What I tried
-- Read dispatch-context (issue body + 36 comments: fee-tier owner decisions), ADR-120826-2711, ADR-027, fitness gates, coin-ledger seam + its conformance precedent.
-- Prior attempts all died pre-work (429 provider quota); worktree was clean at c8580af36f — implemented from scratch.
-- New: `quota/shadow_price.py` (board burn ratio → sats quote + registry), `protocols/exchange.py` (CreditExchange seam, declaration-only per ADR-2711), container `credit_exchange` + `_require_exchange_balance` guard at the chat admission door; router scarcity/scorer/selector consume the quote multiplier.
-- Tests: 18 shadow-price, 13 exchange conformance (broken adapters prove each rule), 4 container refusal (real store, no Run minted). Inventory note `api-credit-exchange-2891-c8580af3.md` (+35).
-- Gates run with CI argv: ruff, format, mypy --strict (928 files), radon, vulture baseline, suite inventory, contract markers; targeted pytest (fitness 101, quota/router/protocols 367, container/runs/agents 1856). Committed fcddf2bad4.
+- Resolved the preserved develop-sync conflict first: merge of `origin/develop` `5fe850ae09` was mid-flight with one conflicted file (`ATTEMPT-RETRO.md`); resolved primary-lane + labeled appendix per the house precedent → `19f6e87c99`. `git diff --numstat origin/develop -- quality/` = empty (no candidate ledger drift).
+- Re-verified the #2891 implementation (`fcddf2bad4`: `quota/shadow_price.py`, `protocols/exchange.py` declaration-only seam per ADR-120826-2711, container `_require_exchange_balance` admission guard, router scarcity/scorer/selector shadow-multiplier consumption) against the issue body + 39 comments. Owner fee-tier decisions (price = provider cost + larger outbound tier, visible pre-commit) are encoded in the `quote-before-commit` rule and `test_fee_rides_on_top_and_is_visible_separately`.
+- Ran the full gate battery with CI's exact argv (grep'd the workflows): ruff ✓, format ✓ (8021 files), mypy --strict maistro-core ✓ (928 files), repo-wide mypy ✓ (1226 files), radon 124→124 ✓, suite inventory 21 suites ✓, contract markers ✓, test duplicates ✓, doc-links ✓, backlog ✓, merge-markers ✓, layout ✓, promotion surface ✓, reachability 75-unreachable all dispositioned ✓, wiring-reads ✓, direct-effects ✓.
+- Targeted pytest post-merge: exchange 35 ✓ (18 shadow-price, 13 conformance incl. 4 broken-adapter non-vacuity, 4 container refusal w/ run-store count 0); quota/router/protocols 367 ✓; container admission 94 ✓; fitness 101 ✓; parity v2 + golden baselines (develop side) 45 ✓; full `packages/maistro-core/tests` 19674 passed / 1443 skipped / 9 xfailed in 13:16 ✓.
+- vulture gate (CI argv) — actual output, 5 NEW not 3 as the prior retro guessed: 3 `protocols/exchange.py` methods (`exchange_credits`/`credit_earnings`/`settle_report`, declaration-only port) + 2 `shadow_price.py` dataclass fields (`burn_ratio`/`quoted_at_ts`, downstream-read evidence); 1 FIXED (`sqlite_invocation_quota.py::balance`) to prune. Executed the lane brief's CI-repair instruction via the script's own `--update` → verified diff exactly +5/−1 → `68728836b2`.
 
 ## What worked
-- ADR-2711 reconciliation: money stays out of repo; engine ships price evidence + seam + admission refusal. Fitness gates stayed green (101 passed) — no commercial import in the spine.
-- Coin-ledger conformance posture (rules in tests, broken adapters for non-vacuity) satisfied the "no src-driven dead code" vulture economy for the contract itself.
-- Extracting the guard into `_require_exchange_balance` restored radon to 124→124, 0 new/0 stale.
-- `uv sync --locked --all-extras` (CI's sync) fixed a misleading mypy import error.
+- The two-merge dance is now correctly staged: candidate bookkeeping is clean (banked + pruned), and the gate's sole residual is "New Vulture debt is not authorized by the trusted base. Running --update in this branch cannot authorize it; land a reviewed grant first." — the documented posture, not a code defect. Grant keys: `protocols/exchange.py::unused method 'exchange_credits'|'credit_earnings'|'settle_report'`, `quota/shadow_price.py::unused variable 'burn_ratio'|'quoted_at_ts'` (owner @BlakeMatthews-dev, issue #2891).
+- Full maistro-core suite in one process after the merge caught nothing — the develop sync (docs/planning + parity v2 tests) and the exchange feature are independently green and co-green.
+- The gate output was the source of truth for the ledger amendment (it surfaced 2 dataclass identities the prior retro's 3-identity list missed); banking via `--update` guaranteed canonical formatting and multiset correctness.
 
 ## What didn't
-- vulture gate: 3 NEW identities (`protocols/exchange.py` methods `exchange_credits`/`credit_earnings`/`settle_report` — no in-repo caller by design) and 1 FIXED identity to prune (`sqlite_invocation_quota.py::balance`, now referenced by the guard). Per lane prohibition the ledger was NOT edited → quality-vulture will fail until the standard grant-then-change round. Quote: "New Vulture debt is not authorized by the trusted base."
-- First container test run: unauthenticated turns resolve to principal `'anonymous'`, so the guard refused them — resolved as intended fail-closed behavior (ADR-072726-0d6b posture), test updated to pin it.
-- Conformance ratio helper bug (elapsed 0.5 ⇒ ratio = 2×used/cap) and a helper using its own empty board — both caught by my own tests before finalizing.
+- The vulture gate cannot go green on this branch by construction: `load_authorizations` reads `quality/ratchet-authorizations.json` at the merge base, and develop has no grant for the 5 keys. Local exit 1 remains until the develop-side grant lands and this branch re-syncs; CI will show the same single finding in the meantime.
+- Prior rounds' unresolved item "hosted CI re-run" stays unproven here (no GitHub mutations from lanes): integration-scope surfaces (docker-build, hive-conductor-e2e, wheel-imports) remain locally unverified.
 
 ## What might work next
-- CI-repair/grant round: append the 3 new vulture identities to `quality/vulture-baseline.json` and prune the `sqlite_invocation_quota.py::unused method 'balance'` row (multiset — keep duplicates), keyed per `scripts/check-vulture-baseline.py` output.
-- Merge origin/develop (2 commits ahead: 48ec425421, 5fe850ae09) — resolved this round: single `ATTEMPT-RETRO.md` conflict, #2891 retro kept primary, #2888 decomposition round preserved as labeled appendix below.
-- Downstream: Stronghold adapter ports the conformance rules; #2888 Lightning node supplies the settle leg of `settle_report`.
+- Supervisor CI-repair round: append the 5 grant keys above to `quality/ratchet-authorizations.json` (`vulture` map: owner/issue/reason) in a PR that touches ONLY that file (its own scan is unchanged, so it passes), then merge this branch — the gate goes green with zero further edits.
+- Downstream per the issue: Stronghold ports the conformance rules; #2888 Lightning node supplies the `settle_report` leg; #2893 fee tiers feed `fee_rate`.
 
 ### Appendix — #2888 decomposition lane round (develop side, `5fe850ae09`)
-- Tried: read dispatch context (issue #2888 + the #2882 owner-decision thread); grounded in ADR-021/023/025/027, SPEC-018, `identity/_crypto.py` (`_PATHS:50-58`, derive_named:95, import guard `:20-24`), `protocols/coins.py:67` (CoinLedger one-method boundary), docker-compose/bootstrap (no Lightning answer), repo-wide grep proving no `lnd|keysend|lightning|bip322|lnrpc` runtime code. Wrote `docs/planning/epic-2888-slices.md` (7 slices, dependency order, per-slice scope + acceptance) and `epic-2888-slices.json` (exact `{slug,title,p}` schema). Validated: JSON schema script, `check-doc-links.py` (0 broken / 4017 files), ruff check + format (8011 files).
-- Worked: evidence-first decomposition (every gap claim a verified file:line); prior-epic format conventions → first-pass JSON schema pass.
-- Didn't: first draft cited "the import guard at `:26`" in `_crypto.py`; the raise is at `:20-24` — caught by re-checking line numbers before committing.
-- Next: supervisor validates `epic-2888-slices.json`, seeds the 7 slices into the backlog; epic owner reviews scope (slice 5 must not grow CoinLedger balances — stays #2889); slice 1 (ADR reactivation) lands first, then slices 2–6 in order. Plan touches no product code, ledgers, or gates.
+- Wrote `docs/planning/epic-2888-slices.md` (7 slices, dependency order) + `epic-2888-slices.json` (`{slug,title,p}` schema), evidence-first (ADR-021/023/025/027, SPEC-018, `_crypto.py` `_PATHS:50-58`); validated JSON schema, doc-links (0 broken/4017 files), ruff. Slice 5 must not grow CoinLedger balances (stays #2889). No product code/ledgers/gates touched.
