@@ -1,5 +1,16 @@
 # Issue #2866 validation checkpoint
 
+## Round 3 — writer re-validation at merged head 5037f65ac7 (2026-12-14)
+
+- Prior five attempts (4598ce…8737ac) all died to provider/rate-limit errors before executing any command; head was unchanged at 639367a224. Every claim below was re-executed fresh, not adopted from earlier retros.
+- Re-proved document claims live: BookMaker seed `story_template_yaml` sha256 prefix `b885181b5b6c423e`, 5474 bytes, byte-identical to `packages/maistro-canvas/frontend/server/templates/dragons_new_friend.yaml`; graph is 10 nodes (story_agent→story_gate→style_agent→style_gate→character_agent→character_gate→storyboard_agent→storyboard_gate→pages_agent→pages_gate) with `hitl_gates` naming all five human gates in the issue's Story→Style→Character→Storyboard→Pages order; `requires_modules` = canvas.studio, catalog.books, commerce.fulfillment.
+- develop had moved to c8580af36f (#2878 docs, #2839 fusion, #2880 backup isolation). Merged origin/develop into the branch (5037f65ac7); the only conflict was `ATTEMPT-RETRO.md` (develop carries another lane's retro) — resolved to this lane's version per the 1d649e56f0/e14735f65d convention.
+- Battery at the merged head, all green: `uv run ruff check .` + `ruff format --check .` (8016 files); focused suites `test_workspace_patterns.py test_module_registry.py test_home_layout_service.py test_composition_runtime.py test_home_routes.py` = **200 passed** (38 pattern + 162 adjacent); full `packages/hive-conductor/backend/tests` = **5463 passed, 125 skipped** (7m48s; +12 vs prior round from develop's incoming backup-isolation tests); mypy CI-exact ten-package argv = **Success: no issues found in 1224 source files**; `check-suite-inventory.py` (21 suites match), `check-api-route-contracts.py` (364 handlers, 0 canned), `check_enumerations.py` (no new gaps), `check-conductor-permission-matrix.py` (52 API entries, 23 UI mutations), `check-route-permissions.py` (43 declared, none new), `git diff --check` clean.
+- Branch delta vs the new base enumerates exactly the issue surfaces: `services/workspace_patterns.py`, `routes/patterns.py`, `main.py` (+7 router mount), `data/patterns/bookmaker.json`, `tests/test_workspace_patterns.py`, the two 2866 inventory notes, VALIDATION-2866.md, ATTEMPT-RETRO.md — **no frontend/shell file touched**, so "the shell gained no BookMaker-specific code" holds structurally.
+- Acceptance mapping unchanged: AC-1/AC-3 proven by the green suite; AC-2 PARTIAL (no materialized worksurface-tab entity); AC-4 and the finalized-PDF DoD remain externally blocked (#2859 draft-unmerged; #2861/#2863/#2864/#2865 open — re-confirmed in this round's dispatch snapshot). The issue stays BLOCKED on unimplemented product dependencies; this branch's slice is merge-ready as a handoff.
+
+## Round 2 — writer validation at 639367a224 (2026-12-14, prior round)
+
 - Frozen scope: issue #2866, starting HEAD 0122cb78489085592ff3a234001c93b5994dae5a, supplied dispatch-context.json only; no remote enumeration or integration actions.
 - Initial worktree clean; existing implementation commits 310ffee06c and 90caacc547 preserved. Prior attempts produced code but stopped on external shell/PDF dependencies, not lack of implementation.
 - No check-*.log files supplied in job 4598ce2c6cfa40abbad0a3f6f5f0c285. Independently validate focused behavior and applicable gates.
