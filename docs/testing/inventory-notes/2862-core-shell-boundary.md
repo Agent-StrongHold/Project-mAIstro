@@ -140,3 +140,45 @@ a11y + bee-theme + no-shell-boundary drift, `npm run build`/`lint`,
 node --test boundary 5/5, package-mount e2e 3/3, shell-contract backend
 suites. The `conductor_name` Python identifier/setting key stays (API
 contract); worksurface-level shell scope stays with epic siblings.
+
+## Verification round 3 (2026-12-14, head 2aeb2c3429) — fresh evidence, no tree edits
+
+The assigned verify job supplied no driver check-*.log files, so every
+claim below was re-executed at this head; no tests were added or changed
+(inventory-delta unchanged at +5; full `scripts/check-suite-inventory.py`
+re-run: 21/21 suites match, 41530 identities, 0 duplicates).
+
+- Boundary/DoD re-proven: `node --test tests/ci/shell-boundary.test.cjs`
+  5/5; an independent out-of-tree fixture (a shell file importing
+  `../packages/canvas/...` into `src/`) makes the gate exit 1 naming the
+  file, and the same tree without the import exits 0. `npm run build` and
+  `npm run lint` green (boundary gate runs in both; package.json:8,10).
+- AC2 chunk separation re-proven by a fresh build: DesignStudio 78.69 kB
+  and DeckBuilder 31.48 kB ship as package chunks; App.tsx imports the
+  canvas pages only via `src/packageRegistry.ts`.
+- AC3 re-proven: `test_shell_package_contract.py` +
+  `test_degraded_mode_surface.py` 14 passed;
+  `e2e/package-mount-report.spec.ts` 3 passed against a real Vite server;
+  backend authority confirmed at `backend/main.py:108-157`
+  (`app.state.optional_routers`), projected (not duplicated) by
+  `lib/packageMounts.ts`.
+- AC4/AC5 gates re-run green: `check-frontend-no-bee-theme.py`,
+  `check-workspace-retirement.py` (89 entries, 78 tolerated importers,
+  canvas KEEP rows at their package paths), `check-design-model-egress.py`,
+  `check-secret-field-labels.py`, `check-merge-markers.py`; hive backend
+  contract suites 23 passed; ruff check/format clean; mypy 10-package argv
+  clean (1046 files); `tests/test_check_frontend_accessibility.py` +
+  `tests/test_playwright_harness_import_closure.py` 15 passed.
+- AC1 remains UNMET at this head, unchanged in kind: `App.tsx:29-53` still
+  lazy-imports ~22 subsystem pages and the fresh build still ships their
+  chunks (Goals 10.38 kB, Backlog 22.75 kB, DagRuns, DagBuilder,
+  Capabilities, Missions, Quotas, AuditLog, Containers, Schedules, RSI,
+  Memory, WorkItems, KnowledgeBase, Chat, Approvals, Attention, CLI);
+  `AppShell.tsx:41-110` still registers them as permanent primary-nav
+  entries (ADR-120326-b51e decision 1 disallows permanent subsystem
+  destinations). Pattern picker / import / export / widget registry product
+  surfaces do not exist in the shell; #2861 owns their protocol layer and
+  does not depend on #2862, so this shell-scope criterion stays #2862's own
+  acceptance. Repair direction (per decision 7): migrate each subsystem
+  surface to a contextual Project host and prove the replacement BEFORE
+  removing its route/nav row — not a route purge.

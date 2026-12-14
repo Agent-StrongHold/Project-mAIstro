@@ -1,25 +1,51 @@
+# ATTEMPT-RETRO — #2862 verify/writer round 3 (L2862), head 2aeb2c3429
+
 ## What I tried
-- Salvaged #2862 at f55f1f90e7 with an unfinished develop merge (fb5ff64db2); backed up worktree/index diffs and both retrospective sides outside the worktree before resolving.
-- Froze scope in 2862-VALIDATION.md; inspected the existing shell registry, boundary checker, App routes, mount projection and adjacent backend/browser tests.
-- Read accepted ADR-120326-b51e and cutover P0.6; retained incoming merge changes unchanged. Earlier retros remain in both merge parents and external backups.
-- Ran node boundary fixtures, targeted uv pytest, ruff, inventory/retirement/branding/egress/secret/merge-marker gates; npm build/lint and Playwright mount tests. Detailed results: 2862-VALIDATION.md.
-- Corrected docs/testing/inventory-notes/2862-core-shell-boundary.md: lazy chunks do not prove minimal shell ownership. No tests added and no new ledger edits.
+- Read issue #2862 (body + 40 comments), dispatch context, prior result.json
+  (job b972db5f, verdict NEEDS-REPAIR at this same head), 2862-VALIDATION.md,
+  inventory note, ADR-120326-b51e (decisions 1 and 7), sibling issues
+  #2860/#2861/#2863/#2864.
+- My job directory had NO driver check-*.log files, so I re-executed the whole
+  battery myself (no tree edits): ruff check/format, mypy 10-package argv,
+  `node --test tests/ci/shell-boundary.test.cjs`, hive backend contract suites
+  (shell package contract + degraded mode 14 passed; design-loop/time-travel/
+  setup 23 passed), a11y/harness-closure tests 15 passed, retirement/bee-theme/
+  design-egress/secret-labels/merge-markers gates, full suite inventory
+  (21/21 match, 41530 ids), fresh `npm run build` + `npm run lint`,
+  Playwright `e2e/package-mount-report.spec.ts` 3/3.
+- Independently proved the DoD failing-build mechanism with an out-of-tree
+  fixture: shell file importing `../packages/canvas/...` → gate exit 1 naming
+  the file; same tree clean → exit 0.
+- Appended verification round 3 to
+  docs/testing/inventory-notes/2862-core-shell-boundary.md (no test delta).
 
 ## What worked
-- git merge-base --is-ancestor MERGE_HEAD origin/develop returned 0: this is an interrupted develop sync, not unrelated new implementation to invent.
-- The only unresolved path was ATTEMPT-RETRO.md; staged product changes were preserved.
-- Backend: 14 mount/degraded tests + 23 moved-page/setup tests passed. Browser: 3 mount tests passed. Boundary fixtures: 5 passed.
-- npm build/lint passed; actual npm build with a temporary forbidden-import probe failed with the expected named violation, probe removed in finally.
-- ruff check/format passed; suite inventory 21/21, 41467 identities; retirement 89 entries; branding/egress/secret/merge-marker gates passed.
+- Every AC except AC1 re-proven at this head with executed commands:
+  AC2 (registry-only imports, separate DesignStudio/DeckBuilder chunks, build
+  + lint boundary gates), AC3 (backend/main.py:108-157 optional_routers
+  authority → lib/packageMounts.ts projection → PackageMountGate; 14 backend
+  + 3 e2e), AC4/AC5 at gate depth (89 retirement rows, canvas KEEP rows at
+  package paths; bee-theme escape-aware gate), DoD (ci.yml:1802 node --test
+  wiring + independent negative probe exit 1).
 
 ## What didn't
-- Initial git status reported "UU ATTEMPT-RETRO.md"; repeated provider failures left the prior merge unfinished.
-- No check-*.log files exist in the assigned job directory; prior green claims cannot stand in for fresh validation.
-- First npm invocation used repository root: "ENOENT: no such file or directory" for package.json; reran successfully from packages/hive-conductor/frontend.
-- App.tsx:27-51 still imports subsystem pages; AppShell.tsx:42-110 registers permanent primary destinations. ADR-120326-b51e decision 1 forbids this; the build still emits subsystem chunks. AC1 is partial, not complete.
-- Full Docker/live-stack acceptance and exhaustive branding/authority equivalence were not executed this round; no MERGE-READY claim.
+- AC1 remains unmet, unchanged in kind: App.tsx:29-53 lazy-imports ~22
+  subsystem pages and the fresh build ships their chunks (Goals 10.38 kB,
+  Backlog 22.75 kB, DagRuns, DagBuilder, Capabilities, Missions, Quotas,
+  AuditLog, Containers, Schedules, …); AppShell.tsx:41-110 keeps them as
+  permanent primary-nav entries, contradicting ADR decision 1. Pattern
+  picker/import/export/widget-registry surfaces absent; #2861 owns those
+  protocols and does NOT depend on #2862, so this shell-scope criterion
+  stays #2862's own acceptance. My role (verify/writer, "do not edit the
+  tree") forbids implementing that migration here.
+- Hosted CI for 2aeb2c3429 remains UNVERIFIED from this lane.
 
 ## What might work next
-- Use the committed 2862-VALIDATION.md evidence to continue from this salvage, rather than repeating the provider-failed runs or trusting historical green claims.
-- Complete contextual module migration using the existing Project registry/composition service; do not delete routes before replacement proof (ADR decision 7).
-- Revalidate the integrated shell, not only manifest shape or static boundary fixtures.
+- Repair round (implementation lane): migrate subsystem surfaces to
+  contextual Project hosts (existing ProjectHost page + #2553/#2554
+  composition), prove each replacement, THEN remove its route/nav row per
+  ADR decision 7 — never a route purge. Rework AppShell fullNav to
+  manifest/contextual entries; land pattern picker/import/export/widget
+  registry as shell-owning surfaces only after #2861's protocols exist.
+- Then re-run this battery plus an integrated docker-compose UI run, and
+  wait for hosted CI conclusions before any merge claim.
