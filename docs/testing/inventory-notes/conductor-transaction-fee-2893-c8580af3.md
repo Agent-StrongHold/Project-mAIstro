@@ -95,3 +95,24 @@ its `quote` is expected to source its fee leg from this schedule.
   `tests/fitness/` (101 passed, 2 xfailed — includes the commercial-ownership
   boundary gate over the new module), `tests/quota/ + tests/router/`
   (unaffected, re-run green).
+
+## Verification round (2026-12-14, first-party at merge head `ff6b30e79012`)
+
+The develop-sync round resolved the preserved `ATTEMPT-RETRO.md` conflict
+(both incoming sides were other lanes' retros, kept in their own histories;
+`ff6b30e79012` merges `origin/develop` `0d811a2355eb` — `git diff --numstat
+origin/develop -- quality/` is empty, no ledger drift; branch diff vs develop
+is exactly this PR's 6 files). Re-executed with CI's argv, all first-party:
+ruff check/format clean; radon 124→124; suite inventory ok (21 suites, core
+21154 incl. the +59 note); promotion surface ok; contract markers OK;
+reachability 1627/75 unchanged; ratchet provenance 0 violations; direct
+effects 49 sites dispositioned; `mypy --strict packages/maistro-core/src`
+(927 files) and CI's cross-package mypy (1225 files) clean; merge markers and
+cross-package imports ok. Suites: protocols 59 passed; coin-ledger
+conformance 8 passed (sibling seam unaffected); cross-product parity 45 and
+M1 golden baselines 9 passed on the merged tree. Vulture reproduces exactly
+the 7 documented identities above. Two mutation checks executed and reverted:
+`LEG_TIERS[ALLOCATION]` IN→OUT fails 3 schedule tests (policy table,
+allocation-debits-zero, advertisement); dropping the fee from
+`price_with_outbound_fee` fails 4 tests across both suites. The suite counts
+above are unchanged — no test additions this round, delta stays +59.
