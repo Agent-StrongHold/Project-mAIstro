@@ -1,25 +1,19 @@
+# ATTEMPT-RETRO — #2889 salvage lane (auto-2889-2889-decomposition @ f7f4497819c0)
+
 ## What I tried
-- Read the epic issue #2889 and all comments from dispatch-context.json
-- Reviewed relevant ADRs: ADR-100826-c0e1 (CoinLedger), ADR-027 (Lightning federation), ADR-023 (Agent crypto ops), ADR-021 (Conductor seed), ADR-120826-2711 (Commercial ownership)
-- Examined existing CoinLedger protocol and conformance tests in `packages/maistro-core/src/maistro/protocols/coins.py` and `test_coin_ledger_conformance.py`
-- Studied the trial/promotional entitlement policy (ADR-120726-a70e, SPEC-120726-a70f) as a reference for wallet/balance patterns
-- Analyzed the AgentSpec, Spawner, and Factory code for subagent creation flow
-- Created `docs/planning/epic-2889-slices.md` — human-readable slice plan with 7 slices in dependency order
-- Created `docs/planning/epic-2889-slices.json` — JSON array with 7 slice definitions matching required schema
+- Read dispatch-context.json (issue body + 12 comments), prior result.json, and the full `docs/planning/epic-2889-slices.md` + `epic-2889-slices.json` committed at HEAD f7f4497819c0.
+- Salvaged the uncommitted edit to Slice 3 (zero-balance gate moved outside the admission spine, citing ADR-120826-2711 Decisions 2–3): verified it against the actual ADR text and the executed fitness gate before keeping it — it is evidence-based, not cosmetic. The original committed Slice 3 put balance checks inside `chat_admission.py`/graph admission, which the fitness gate forbids.
+- Applied 3 targeted accuracy fixes: `graph/admission.py` → real `runs/admission.py` path (no such file exists); validation-checklist test path aligned with the salvaged Slice 3 (`tests/commercial/test_pre_admission_balance_gate.py`); Slice 6 shadow-price board marked "new in this epic" (no `quota_pacing` module exists in packages/*/src today, despite the owner comment saying "already computes").
+- Validated: `uv run ruff check .`, `uv run ruff format --check .`, JSON contract check (7 items, exact {slug,title,p} keys, slugs match md), `uv run pytest packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py -x -q` (5 passed).
 
 ## What worked
-- JSON validation passes (valid JSON, 7 slices, each with slug/title/p fields, priorities P0-P2)
-- Markdown format check passes (ruff format --check)
-- Backlog consistency check passes (`uv run python scripts/check-backlog-consistency.py`)
-- Slice decomposition follows dependency order: wallet model → subagent spawn → admission gate → revocation → settlement → credit exchange → platform fee
-- Each slice maps to epic acceptance criteria (AC-1 through AC-4)
-- Cross-cutting concerns documented (conformance, commercial boundary, quota separation, test isolation, observability)
+- `test_commercial_ownership_boundary.py` (5 passed) proves the Pillar 7 blocking gate exists and forbids coin seams in the admission spine (`maistro/graph`, `scheduling`, `runs`, `tasks`, `orchestrator`) — the salvaged Slice 3 placement is enforced by CI, not just prose.
+- CoinLedger protocol at `packages/maistro-core/src/maistro/protocols/coins.py:67` has exactly one method (`charge_usage`), matching the issue body and Slice 1's extension plan. JSON contract validates clean (7 slugs, P0/P1/P2).
 
 ## What didn't
-- Ruff format check on JSON files wants trailing commas (invalid JSON) — existing epic slice JSON files in repo have same behavior; CI likely only runs ruff on Python src directories
-- No product code changes were made (per lane assignment: "NO product code changes — the only allowed diff is the two new docs")
+- `graph/admission.py` and `fleet_ops/quota_pacing.py` referenced in the committed doc do not exist in-repo (real graph admission is `runs/admission.py` `admit_direct_work`); fixed the first, annotated the second. No other doc/path mismatches found among the 11 referenced production paths.
 
 ## What might work next
-- Supervisor validates JSON and seeds slices into backlog
-- Owner reviews PR with slice decomposition
-- Implementation lanes can pick up individual slices (wallet-balance-model first as P0 foundation)
+- Supervisor validates JSON and seeds the 7 slices into the backlog; implementation lanes pick up `wallet-balance-model` (P0) first.
+- Slice 6 implementer should decide where the shadow-price board lives in-repo vs Stronghold side, since `fleet-ops/quota_pacing.py` is currently absent here.
+- Slice 3 implementer must add a negative fitness assertion if the pre-admission gate ever drifts toward the spine; conformance rules go in `test_coin_ledger_conformance.py` (exists, referenced correctly).

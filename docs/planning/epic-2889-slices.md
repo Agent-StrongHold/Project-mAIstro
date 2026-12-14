@@ -85,23 +85,22 @@ This epic introduces a **wallet economy** where every principal (user, maistro, 
 **Priority**: P0 | **Depends on**: Slice 1, Slice 2
 
 **Scope**
-- Extend admission path (`maistro.runs.chat_admission`, graph admission) to check `CoinLedger.get_balance(principal_id)` before creating Run
-- If `balance_microchips == 0` → raise `InsufficientBalanceError` (new), no Run created, no charge
+- Place the zero-balance gate at the commercial boundary, **outside** the canonical admission spine, per ADR-120826-2711 Decisions 2–3 (no balance read or commercial branching inside `maistro.runs`/`maistro.graph` admission): the Stronghold `CoinLedger` adapter exposes a pre-admission check that callers invoke before requesting admission; the admission modules themselves stay commercial-free
+- If `balance_microchips == 0` → the commercial gate refuses before admission is invoked; no Run created, no charge
 - Charge path (`Agent._record_outcome` → `CoinLedger.charge_usage`) already debits balance via conformance
 - Ensure `charge_key` = Run id preserves canonical-retry-charges-once for subagent Runs
 
 **Acceptance**
-- [ ] Subagent with zero balance: admission returns `InsufficientBalanceError`, no Run record
+- [ ] Subagent with zero balance: commercial gate refuses before admission, no Run record
 - [ ] Subagent with balance: admission succeeds, Run created, charge debits subagent's balance
 - [ ] Retry of same Run (same `charge_key`) charges once; balance decremented once
 - [ ] Parent maistro's balance unaffected by subagent's spend
 - [ ] Test: zero-balance subagent → admission refused; funded subagent → spends own balance
 
 **Files to Create/Modify**
-- `packages/maistro-core/src/maistro/runs/chat_admission.py` — balance check before Run creation
-- `packages/maistro-core/src/maistro/graph/admission.py` — graph admission balance check
+- `packages/maistro-core/src/maistro/commercial/` (or adapter package) — pre-admission balance gate outside the spine; `runs/chat_admission.py` and `runs/admission.py` (the real graph-run admission module; there is no `graph/admission.py`) unchanged and remain commercial-free per ADR-120826-2711 and the Pillar 7 fitness gate
 - `packages/maistro-core/src/maistro/agents/base.py` — ensure charge uses subagent principal
-- `packages/maistro-core/tests/runs/test_admission_balance_gate.py` — new admission tests
+- `packages/maistro-core/tests/commercial/test_pre_admission_balance_gate.py` — new gate tests
 
 ---
 
@@ -161,7 +160,7 @@ This epic introduces a **wallet economy** where every principal (user, maistro, 
 **Priority**: P1 | **Depends on**: Slice 1, Slice 3, ADR-085 (quota pacing), #2891 (child issue)
 
 **Scope**
-- Shadow price board (`fleet-ops/quota_pacing.py`) exposes `get_shadow_price(model, tier)` → sats per 1k tokens
+- Shadow-price board (`fleet_ops/quota_pacing.py`, new in this epic — no pacing module exists in-repo today) exposes `get_shadow_price(model, tier)` → sats per 1k tokens
 - `CoinLedger` extension: `exchange_sats_for_credits(principal_id, model, sats)` → returns `provider_credits`
 - Conductor acts as counterparty: holds sats, issues provider credits (OpenRouter, etc.)
 - Self-expansion loop: agent earns sats → buys credits → more capacity → solves more → earns more
@@ -263,7 +262,7 @@ Before marking the epic complete, verify:
 - [ ] `uv run pytest packages/maistro-core/tests/agents/test_coin_ledger_conformance.py` passes (all conformance rules)
 - [ ] `uv run pytest packages/maistro-core/tests/agents/test_wallet_balance.py` passes
 - [ ] `uv run pytest packages/maistro-core/tests/agents/spawner/test_wallet_spawn.py` passes
-- [ ] `uv run pytest packages/maistro-core/tests/runs/test_admission_balance_gate.py` passes
+- [ ] `uv run pytest packages/maistro-core/tests/commercial/test_pre_admission_balance_gate.py` passes
 - [ ] `uv run pytest packages/maistro-core/tests/agents/test_revocation_cascade.py` passes
 - [ ] `uv run pytest packages/maistro-core/tests/quota/test_wallet_reconciliation.py` passes
 - [ ] `uv run pytest packages/maistro-core/tests/fleet_ops/test_credit_exchange.py` passes
