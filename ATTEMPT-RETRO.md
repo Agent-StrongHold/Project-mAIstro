@@ -1,19 +1,25 @@
 ## What I tried
-- Arrived at HEAD 294d9ca15c with a merge of origin/develop (fb5ff64db2, #2839 fusion) already in progress and only `ATTEMPT-RETRO.md` conflicted. Salvaged it instead of aborting: resolved the conflict by keeping this lane's retro primary with the L2827 fusion retro appended as a labeled appendix, committed merge `b9a53a75cb`.
-- Completed the develop sync to the assigned base: merged `origin/develop` `c8580af36f` (#2880 backup-artifact isolation, #2878 M1 closeout) → merge `c04f33d96b`. `git merge-base --is-ancestor origin/develop HEAD` true; `git diff --numstat origin/develop -- quality/` = 60+/0− (this lane's own prior additive shipped-surface rows; no rows lost).
-- Re-ran the full deterministic gate battery with CI argv at `c04f33d96b` and appended the round record to `REPAIR-2810-NOTES.md`. No production/test/ledger/grant changes.
+- Verified assigned clean head a42ad8ad4aba and froze scope to #2810 in REPAIR-2810-NOTES.md; no remote mutations or product changes.
+- Inspected supplied dispatch-context.json and check-0..4.log; read proposed ADR-121226-9f2e and accepted containment ADR-082826-51b9, canonical transcript callback and transport regression harness.
+- Ran requested exact vulture command, focused backend pytest, Node transport tests, ruff lint/format, security inventory, enumeration, frontend typed-client and suite inventory checks.
+- Updated only REPAIR-2810-NOTES.md and this retrospective; no test or inventory delta, no ledger amendment justified.
 
 ## What worked
-- Merge resolution: no marker files left; both merges clean; tree clean at `c04f33d96b`.
-- Gates, all exit 0: `ruff check .`; `ruff format --check .` (8023 files); vulture CI argv (`check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`, 1195 identities = findings, no amendment needed); `check-security-inventory.py`; `check_enumerations.py`; `check-frontend-typed-client.py`; `check-suite-inventory.py` (21 suites, 41566 unique identities); `check-promotion-surface.py`; `check-radon-baseline.py` (124→124); `check-reachability.py`; `check-shipped-surface-truth.py --require-clean`; mypy 7 packages (1046 files).
-- Tests: voice live + csp 66 passed; `tests/test_backup_isolation.py` + oracle (new from develop) 84 passed; `packages/maistro-core/tests/graph` 2739 passed/155 skipped/4 xfailed; full hive backend suite 5467 passed, 124 skipped, 0 failed (8:19); `node --test voice-live-transport.test.mjs` 0 fail.
+- Exact vulture gate: 1195 reviewed identities / 1195 findings, unclassified 0, never_allowlist 0 against c8580af36f82.
+- `uv run pytest packages/hive-conductor/backend/tests/test_voice_live_sessions.py packages/hive-conductor/backend/tests/test_csp.py -x -q`: 66 passed.
+- `node --test packages/hive-conductor/frontend/tests/voice-live-transport.test.mjs`: 3 passed (browser I/O doubles).
+- `uv run ruff check .` and `uv run ruff format --check .`: passed, 8023 files formatted.
+- Security inventory, enumeration and frontend typed-client gates passed; corrected full-path suite inventory passed, 5591 unique identities.
+- Supplied base is an ancestor of HEAD; `git diff --check` passed.
 
 ## What didn't
-- Graduation remains UNVERIFIED, owner-evidence-only: ADR-121226-9f2e:112–119 — "Real-provider walkthrough still required" (AC1); "Paired device/browser scenario reports not yet collected" (AC2); "Real-browser audio-privacy verification still required" (AC3); "Owner ratification outstanding; recommendation cannot be self-accepted" (AC4).
-- Gate C supplied status is "in_progress"; no canonical-install failure command was supplied to repair, and the "previous block" named in dispatch is a driver-side provider error (gemini thought_signature), not a repo defect. Hosted Gate C completion remains UNVERIFIED.
-- No provider/browser/owner evidence exists at this head; deterministic reruns cannot substitute for it (accepted ADR-082826-51b9 containment).
+- Inventory shorthand `--suite backend/tests` exited 2: "error: no collection recipe for ['backend/tests']". Corrected to `--suite packages/hive-conductor/backend/tests` successfully.
+- Primary #2810 body was not found as a dispatch sources entry in bounded inspection; original issue wording remains UNRESOLVED. Used in-tree ADR criteria conservatively.
+- ADR-121226-9f2e:116–119 explicitly says "Real-provider walkthrough still required", "Paired device/browser scenario reports not yet collected.", "Real-browser audio-privacy verification still required.", and "Owner ratification outstanding; recommendation cannot be self-accepted."
+- Gate C supplied status "in_progress" supplies no canonical-install failure to repair and proves no completion. Deterministic checks cannot establish real-provider/browser/owner evidence.
 
 ## What might work next
-- Owner: configure a consented real native provider at the final SHA; record two hands-free turns, natural barge-in, text→voice roundtrip, explicit End, and authorized artifact comparison (AC1).
-- Owner: collect paired task/device/browser reports plus outgoing-audio-after-mute/end, background restart, cross-Project, permission-denial, expired-credential and late-completion checks (AC2–AC3).
-- Owner: review ADR-121226-9f2e against #2809 and ratify/reject graduation; obtain final-SHA Gate C completion (AC4). Prior-round retros and the L2827 fusion retro are preserved in git history (`294d9ca15c`, `fb5ff64db2`, `b9a53a75cb`).
+- Owner: run consented real-provider two-turn, barge-in, text/voice switch and End walkthrough at final SHA, comparing canonical authorized artifacts.
+- Collect paired device/browser task reports and real-browser wire privacy/failure-matrix evidence for AC2–AC3.
+- Obtain original issue acceptance wording, owner review/ratification against #2809 and completed hosted final-SHA canonical-install evidence.
+- Do not rerun unchanged deterministic batteries as a substitute for these external evidence gaps; do not self-accept the ADR or enable default availability.
