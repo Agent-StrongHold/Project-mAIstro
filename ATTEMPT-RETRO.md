@@ -1,23 +1,56 @@
 # ATTEMPT-RETRO — #2888 slice 1 lane (auto-2888-2888-lightning-node-decision-1)
 
 ## What I tried
-- Job dir had **no `check-*.log` files** (manifest `checks: []`); treated this as an implement attempt per manifest `phase: implement`. Prior attempt landed the 7-slice decomposition (PR #2894 → squash `5fe850ae09`); lane name `lightning-node-decision` matches **slice 1** of `docs/planning/epic-2888-slices.md`.
-- Baseline gates on clean tree: registry lint --strict, `tools/lint_lifecycle.py`, `check-adr-index`, `check-adr-status-language`, `check-doc-links` — all green; provenance adapters refused to run (base == head), recorded as environment artifact.
-- Implemented slice 1 (docs only): ADR-027 Deferred→Accepted (front matter + dated history entry whose reason cites the owner decision 2026-12-14 on #2882); new "Node-infra decision (2026-12-14)" section naming the 5 delegated decisions with reasons, each checked against ADR-021/023/025/074; "LN node implementation" out-of-scope bullet marked superseded; SPEC-018 Proposed→Accepted; ADR-INDEX row updated.
-- Verified claims before writing: 9001 coin type already claimed (SPEC-070626-5341 local CA) → chose 9002; all `substrate` targets of reactivated ADR-027/SPEC-018 are Accepted → citation-gate safe.
-- Post-change gates: registry lint (0 err/0 warn), lifecycle (0), adr-index, status-language, citation-status (0 exceptions), doc-links (0 broken), spec-AC-index (no diff), ruff check+format, backlog consistency; provenance gates with `RATCHET_BASE_REV=origin/develop` → 0→0 both. Committed `cde2e93b6b`.
+- Salvaged the conflicted merge left by two rate-limited attempts: `git merge 0d811a2355`
+  (develop's WIP run-scoped-approval commit) was mid-merge with one conflict, `ATTEMPT-RETRO.md`
+  (three-way: decomposition-lane base / this lane / L2886 lane). Resolved by keeping this lane's
+  retro (each lane overwrites that scratch file; L2886's retro stays durable in develop history)
+  and committed the sync as `f000e8c2e2`.
+- Reproduced the failed CI job "Quality / Acceptance state" end-to-end: dedicated pgvector/pg18
+  container (port 55500), `uv sync --locked --all-extras`, `uv pip install -e
+  packages/maistro-evolve`, age present, `uv run alembic upgrade head` → 076, then
+  `uv run python scripts/check-ac-state.py --run-tests --ratchet --mandate 09ad85d61ee...`.
+- Ran the rest of the battery: ruff check/format, check-adr-index, adr-status-language
+  (+provenance), citation-status (+provenance), check-ratchet-provenance (all ledgers 0→0),
+  check-backlog-consistency, check-doc-links (0 broken), maistro-registry lint --strict
+  (0 err/0 warn), tools/lint_lifecycle.py, check-vulture-baseline.py with CI's exact args
+  (1195→1195, exit 0), check-suite-inventory (21 suites match).
+- Traced the failure to its mechanism: `design_coverage()` in
+  `scripts/check_ac_state_impl.py:843` (denominator = taken ADRs), the regression compare
+  `_compare(_lowered(bound.counters, effective_floors), totals)`, and
+  `scripts/ratchet_provenance.py:600 load_authorizations` (grants read at base only).
 
 ## What worked
-- Front matter is canonical: status+history first, then ADR-INDEX mirror → `check-adr-index` green on first run.
-- Reading `maistro_registry/citations.py` before writing (governing = `substrate`/`implements` only; `related` navigational; active authority = Accepted/Implemented) avoided citing Deferred ADR-025 as authority — recorded as interaction, not dependency.
-- House precedents: ADR-021's dated "Amendment" section pattern; ADR-097 transition table (`Deferred → Accepted` legal); legacy-doc exemption from the 2026-08-24 lifecycle-evidence schema rules.
+- Merge salvage: tree clean at `f000e8c2e2`, develop `0d811a2355` synced; provenance gates pass
+  on the merged tree (base resolves to `0d811a2355eb`, candidate `f000e8c2e269`, all 0→0).
+- The AC-test half of quality-acceptance PASSES: "passing rung measured: yes",
+  ticked-but-unproven 0, acceptance/chain/decision mandates all OK — exactly one counter fails.
+- Root cause pinned by arithmetic: 46.1598 × 170/171 = 45.8899 — ADR-027 Deferred→Accepted adds
+  exactly one taken decision (SPEC-018's criteria unexecuted → fraction 0) to the denominator.
+- Suite inventory after the merge: 21 suites match (the L2886 +4 tests are covered by the note
+  that arrived with `0d811a2355`). Vulture ledger (the lane's named repair surface) is green.
 
 ## What didn't
-- First chose `m/44'/9001'/0'` for the Lightning paths; repo-wide grep showed SPEC-070626-5341 claims `9001` (`_CA_PATH = "m/44'/9001'/0'"`). Caught pre-commit; chose `9002` (verified free via repo-wide `m/44'` path grep).
-- `check-citation-status-provenance` / `check-adr-status-language-provenance` fail out of the box: "the base revision resolves to HEAD itself (5fe850ae093d) and the worktree matches it" — base==head artifact; both pass after commit with `RATCHET_BASE_REV=origin/develop`.
-- `check-suite-inventory` reports collection ERRORs in `extensions/*` and `packages/maistro-ext-harness/tests` — pre-existing (lane brief: "~34 collection errors without all services up"); diff touches only 3 docs files, so no suite is affected. Not drift.
+- The named gate cannot be fixed in-branch: floors fold by `max` over base notes
+  (`scripts/ac_state_notes.py:198 fold()`; the 46.1598 note is auto-2315-*.json), notes are read
+  at the base, and grants are read at the base too — `ratchet_provenance.py:616`: "a new grant
+  does not take effect in the change that introduces it". No bank/note/grant edit on this branch
+  can lower the floor. The lane's only ledger exception (vulture) needed no amendment: 1195→1195.
+- `gh run view --log` produced no lines (no auth/network); the local reproduction is
+  deterministic and matches the CI tail (exit 1) at both `c870f0f` (base `5fe850ae09`) and
+  `f000e8c2e2` (base `0d811a2355eb`).
 
 ## What might work next
-- Slice 2 (`lightning-seed-derivation-path`) is unblocked: add `lightning_node m/44'/9002'/0'` + `lightning_hot m/44'/9002'/1'` to `_PATHS` and `"9002'"` to `_SECP256K1_COIN_TYPES` in `packages/maistro-core/src/maistro/identity/_crypto.py`, with tests in `packages/maestro-core/tests/identity/` + an inventory note.
-- Supervisor can cite commit `cde2e93b6b` as the decision record when seeding slice issues or updating the epic thread.
-- If LND hits a certification blocker at slice 7, re-point decision 1 via a dated amendment (CLN fallback already recorded in ADR-027).
+- SUPERVISOR (house precedent, two-merge rule): land a grant-only PR to develop —
+  `chore(quality): authorize design_coverage fall to measured 45.8899 (two-merge rule)` — adding
+  under `"ac-state"` in `quality/ratchet-authorizations.json`:
+  `"design_coverage@45.8899": {"owner": "@BlakeMatthews-dev", "issue": "#2888", "reason":
+  "ADR-027 Deferred→Accepted (owner decision 2026-12-14) adds one taken decision whose SPEC-018
+  criteria are unexecuted; denominator 170→171, measured 46.1598→45.8899; slice 1 is docs-only
+  by its own AC"}`. Precedents: `6c739f054f` (#2145), `e8793477ec` (#1853).
+- After the grant lands on develop, re-evaluate this branch unchanged: the regression floor
+  lowers to 45.8899 = measured → quality-acceptance passes (exact target lowers with the grant).
+  Banking a note is optional — it folds under the 46.1598 max and changes nothing.
+- Then slice 2 (`lightning-seed-derivation-path`) per prior retros: `lightning_node
+  m/44'/9002'/0'` + `lightning_hot m/44'/9002'/1'` into `_PATHS`, `"9002'"` into
+  `_SECP256K1_COIN_TYPES` (`packages/maistro-core/src/maistro/identity/_crypto.py`).
