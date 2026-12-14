@@ -1,8 +1,8 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +11
+  packages/hive-conductor/backend/tests: +15
 ---
-# 2885 stacked dependent-Run decisions in Attention (+11)
+# 2885 stacked dependent-Run decisions in Attention (+15)
 
 Adds `packages/hive-conductor/backend/tests/test_stacked_run_decisions.py`
 (+11 tests) verifying issue #2885's stacked dependent-Run decision contract
@@ -51,3 +51,34 @@ against the real Attention projection, FastAPI routes, #2828 durable
   collapsed member HITL deadlines preserve `time_sensitive` urgency /
   `rising` status on the single stacked Attention item and verifies the
   canonical `ScopedRunReader.list_recent_runs` path.
+- `test_transient_event_store_outage_heals_on_retry_with_exact_causation`:
+  failure-injection regression for ADR-081226-7248's outbox/reconciliation
+  rule — a deny whose direct canonical append raises a transient OSError
+  still commits its decision (fail-closed HTTP 503), and retrying the same
+  deny reconciles the missing event idempotently (no duplicates) with exact
+  `decision_id` / `causation_id` correlation. Falsified against the
+  pre-repair service: the raw OSError escaped and the event stayed missing.
+- `test_approve_event_outage_heals_on_retry`: same outbox duty for the
+  approve path — an approve_all whose mid-stack append fails commits the
+  earlier approvals; the retry heals the missing approval event (no
+  duplicates) while finishing the remaining targets.
+- `test_cascade_event_outage_heals_causation_after_restart`: failure-injection
+  regression — the cascade append fails after the direct denial landed; both
+  decisions survive a (cached-handle reset) restart, and the retry heals the
+  missing cascade event with causation pointing at the direct event written
+  by the previous process (causation is derived from the durable decision
+  record, not in-memory emission state).
+- `test_concurrent_stack_decisions_serialize_on_one_stack_lock`: concurrency
+  regression — two concurrent decisions on ONE stack are serialized by the
+  per-(workspace, root) lock: both actions enter concurrently, but the second
+  cannot interleave validation/emission/outcome rebuild, and canonical
+  emissions never overlap. Falsified with the lock removed: phases interleave
+  (`list, list, emit…`) and emissions overlap.
+
+Repair note (this round): canonical stacked-decision events now carry
+`stkdec-<decision_id>` ids derived from the durable #2828 record, and every
+decide action first reconciles the stack's decided nodes through the
+canonical store's event-id dedupe — the ADR-081226-7248 outbox/reconciliation
+strategy. A committed decision under a transient event-store outage can no
+longer permanently lack its event, and cascade causation is exact across
+attempts and restarts.

@@ -24,6 +24,7 @@ are created:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections import deque
@@ -713,45 +714,86 @@ def _select_approval_targets(
     return _select_single_node_target(stack, target_run_id)
 
 
+def _decision_event_id(decision_id: str) -> str:
+    """The canonical event id for one decision record's stacked-decision event.
+
+    Deriving the id from the durable ``decision_id`` — minted by #2828's
+    decision stream, not by this projection — is the reconciliation contract
+    ADR-081226-7248 requires when a state transition and its event persistence
+    cannot be one transaction: the #2828 decide commit and the canonical append
+    are two separate durable writes, so the durable decision stream acts as the
+    outbox and every emission (first attempt or reconciled retry) is made with
+    the SAME id. The canonical store's event-id dedupe then decides whether
+    anything is written: a decision committed before a transient spine outage
+    can never permanently lack its event, because the retry re-emits and the
+    store either inserts or returns the already-durable event. No second event
+    store, sequence authority, or execution authority is involved.
+    """
+    return f"stkdec-{decision_id}"
+
+
+def _decision_event_type(record: DecisionRecord, *, cascade: bool) -> str:
+    """Pick the event type from the record's durable outcome, not the request."""
+    if record.outcome == "approved":
+        return EVENT_RUN_DECISION_APPROVED
+    return EVENT_RUN_DECISION_CASCADE_DENIED if cascade else EVENT_RUN_DECISION_DENIED
+
+
 async def _emit_decision_event(
     publisher: CanonicalEventPublisher,
     *,
-    event_type: str,
+    record: DecisionRecord,
     node: StackedRunNodeView,
     stack_root_run_id: str,
-    actor_id: str,
-    decision_id: str,
-    outcome: str,
-    reason: str,
+    cascade: bool,
     causation_id: str = "",
     cascade_from_run_id: str | None = None,
     correction: str | None = None,
 ) -> dict[str, Any]:
+    """Emit the canonical event FOR one durable decision record.
+
+    The envelope is built from the record (outcome, reason, deciding lane,
+    decision_id, revision) — never from the current request's intent — so a
+    reconciled emission after ``already_decided`` describes the decision that
+    actually won, whoever made it. A failed append raises
+    :class:`CanonicalEventSpineUnavailable`: the decision stays committed (the
+    decision stream is the outbox) and any retry of the same action reconciles
+    the missing event idempotently.
+    """
     payload: dict[str, Any] = {
-        "decision_id": decision_id,
+        "decision_id": record.decision_id,
         "stack_root_run_id": stack_root_run_id,
         "run_id": node.run_id,
         "parent_run_id": node.parent_run_id,
-        "revision": node.revision,
-        "outcome": outcome,
-        "reason": reason,
+        "revision": record.approved_revision,
+        "outcome": record.outcome,
+        "reason": record.reason,
     }
     if cascade_from_run_id is not None:
         payload["cascade_from_run_id"] = cascade_from_run_id
     if correction is not None:
         payload["correction"] = correction
     envelope = EventEnvelope(
-        type=event_type,
+        type=_decision_event_type(record, cascade=cascade),
+        event_id=_decision_event_id(record.decision_id),
         workspace_id=node.workspace_id,
         project_id=node.project_id,
         run_id=node.run_id,
-        actor_id=actor_id,
+        actor_id=record.stream_id.lane,
         correlation_id=stack_root_run_id,
         causation_id=causation_id,
         source="attention.stacked_decision",
         payload=payload,
     )
-    persisted = await publisher.emit(envelope)
+    try:
+        persisted = await publisher.emit(envelope)
+    except CanonicalEventSpineUnavailable:
+        raise
+    except Exception as exc:
+        raise CanonicalEventSpineUnavailable(
+            f"canonical event spine did not accept stacked decision event "
+            f"{envelope.event_id} for Run {node.run_id}: {exc}"
+        ) from exc
     return {
         "event_id": persisted.event_id,
         "sequence": persisted.sequence,
@@ -760,6 +802,85 @@ async def _emit_decision_event(
         "causation_id": persisted.causation_id,
         "correlation_id": persisted.correlation_id,
     }
+
+
+_STACK_DECISION_LOCKS: dict[tuple[str, str], asyncio.Lock] = {}
+
+
+def _stack_decision_lock(workspace_id: str, root_run_id: str) -> asyncio.Lock:
+    """Serialize stack decisions per (workspace, root) so concurrent requests
+    cannot interleave validation and mutation of the same stack (#2885).
+
+    Targets are selected from a snapshot and each canonical emission yields to
+    the event loop; first-decision-wins in the #2828 store keeps the stream
+    correct regardless, but without this lock a concurrent action could decide
+    nodes between an in-flight action's snapshot and its writes — splitting the
+    affected set, emitting interleaved event orders, and rebuilding the outcome
+    stack across another action's decisions.
+    """
+
+    key = (workspace_id, root_run_id)
+    lock = _STACK_DECISION_LOCKS.get(key)
+    if lock is None:
+        lock = _STACK_DECISION_LOCKS.setdefault(key, asyncio.Lock())
+    return lock
+
+
+async def _reconcile_stack_decided_events(
+    *,
+    stack: RunStackView,
+    kind: str,
+    comms: FleetComms,
+    publisher: CanonicalEventPublisher,
+    events: list[dict[str, Any]],
+) -> None:
+    """Heal every decided stack node whose canonical event is missing.
+
+    ADR-081226-7248's outbox rule: where a state transition (#2828 decide
+    commit) and its event persistence (canonical append) cannot be one
+    transaction, the durable decision stream is the outbox and every
+    decision's canonical event id is derived from its durable decision_id
+    (see :func:`_decision_event_id`). Re-emitting each decided node's event
+    idempotently therefore converges the stack: a committed decision can
+    never permanently lack its event, no matter which attempt or outage
+    recorded it — and no event can claim a decision that never committed.
+    Present events are deduped by the canonical store (no duplicates, no
+    rewrites). Runs BEFORE the caller's own decides so healed history is
+    ordered before this action's new events.
+    """
+    nodes_map = {node.run_id: node for node in stack.nodes}
+    for node in stack.nodes:
+        if node.decision_status == "pending":
+            continue
+        record = comms.decision_stream.get_decision(kind, node.run_id, node.revision)
+        if record is None:
+            continue
+        cascade_from: str | None = None
+        causation_id = ""
+        correction: str | None = None
+        if record.outcome == "rejected":
+            cascade_from = _cascade_source_from_reason(record.reason)
+            if cascade_from is not None:
+                ancestor = nodes_map.get(cascade_from)
+                if ancestor is not None:
+                    ancestor_record = comms.decision_stream.get_decision(
+                        kind, cascade_from, ancestor.revision
+                    )
+                    if ancestor_record is not None:
+                        causation_id = _decision_event_id(ancestor_record.decision_id)
+            correction = comms.corrective_result(kind, node.run_id, node.revision)
+        events.append(
+            await _emit_decision_event(
+                publisher,
+                record=record,
+                node=node,
+                stack_root_run_id=stack.root_run_id,
+                cascade=cascade_from is not None,
+                causation_id=causation_id,
+                cascade_from_run_id=cascade_from,
+                correction=correction,
+            )
+        )
 
 
 async def decide_stacked_runs(
@@ -778,6 +899,39 @@ async def decide_stacked_runs(
     event_publisher: CanonicalEventPublisher | None = None,
 ) -> StackDecisionOutcome:
     """Apply approve_all / approve_prefix / approve_node / deny on one stack."""
+    async with _stack_decision_lock(workspace_id, root_run_id):
+        return await _decide_stacked_runs_locked(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            root_run_id=root_run_id,
+            action=action,
+            actor_id=actor_id,
+            target_run_id=target_run_id,
+            run_ids=run_ids,
+            reason=reason,
+            now=now,
+            runs=runs,
+            comms=comms,
+            event_publisher=event_publisher,
+        )
+
+
+async def _decide_stacked_runs_locked(
+    *,
+    user_id: str,
+    workspace_id: str,
+    root_run_id: str,
+    action: StackAction,
+    actor_id: str,
+    target_run_id: str | None = None,
+    run_ids: Sequence[str] | None = None,
+    reason: str = "",
+    now: datetime | None = None,
+    runs: Sequence[Run] | None = None,
+    comms: FleetComms | None = None,
+    event_publisher: CanonicalEventPublisher | None = None,
+) -> StackDecisionOutcome:
+    """Apply the decision with the stack lock already held."""
     active_comms = comms if comms is not None else get_decision_comms()
     source_runs = (
         list(runs) if runs is not None else await list_workspace_runs(user_id, workspace_id)
@@ -846,6 +1000,15 @@ async def _apply_approve(
     events: list[dict[str, Any]] = []
     all_already_decided = True
 
+    # Heal any decided node whose canonical event is missing before this
+    # action's own decides (ADR-081226-7248 outbox reconciliation): retries
+    # and stacked actions converge the whole stack, including nodes this
+    # action's target selection no longer contains.
+    if publisher is not None:
+        await _reconcile_stack_decided_events(
+            stack=stack, kind=kind, comms=comms, publisher=publisher, events=events
+        )
+
     for node in targets:
         result = comms.decide(
             lane=actor_id,
@@ -857,6 +1020,8 @@ async def _apply_approve(
             at=at_iso,
         )
         if result.already_decided:
+            # First decision wins; its canonical event was already reconciled
+            # by the stack-wide pass above (echo records are never re-decided).
             continue
         all_already_decided = False
         affected.append(node.run_id)
@@ -864,13 +1029,10 @@ async def _apply_approve(
             events.append(
                 await _emit_decision_event(
                     publisher,
-                    event_type=EVENT_RUN_DECISION_APPROVED,
+                    record=result.record,
                     node=node,
                     stack_root_run_id=stack.root_run_id,
-                    actor_id=actor_id,
-                    decision_id=result.record.decision_id,
-                    outcome="approved",
-                    reason=approval_reason,
+                    cascade=False,
                 )
             )
 
@@ -888,6 +1050,70 @@ async def _apply_approve(
         events=tuple(events),
         corrections=updated.corrections,
     )
+
+
+async def _apply_cascade_denial(
+    *,
+    descendant_ids: Sequence[str],
+    nodes_map: Mapping[str, StackedRunNodeView],
+    stack: RunStackView,
+    target: StackedRunNodeView,
+    cascade_reason: str,
+    actor_id: str,
+    at_iso: str,
+    kind: str,
+    comms: FleetComms,
+    publisher: CanonicalEventPublisher,
+    causation_event_id: str,
+    affected: list[str],
+    cascaded: list[str],
+    events: list[dict[str, Any]],
+    corrections: list[dict[str, str]],
+) -> None:
+    """Deny every non-approved descendant of ``target``, downward only.
+
+    Each descendant is decided on #2828's stream (first decision wins), its
+    correction is composed, and its canonical ``cascade_denied`` event is
+    written with ``causation_event_id`` — the direct denial event's
+    deterministic id — so the cascade correlation holds in every attempt.
+    """
+    for desc_id in descendant_ids:
+        desc_node = nodes_map[desc_id]
+        if desc_node.decision_status == "approved":
+            continue
+        desc_result = comms.decide(
+            lane=actor_id,
+            kind=kind,
+            subject=desc_node.run_id,
+            revision=desc_node.revision,
+            outcome="rejected",
+            reason=cascade_reason,
+            at=at_iso,
+        )
+        desc_correction = comms.corrective_result(kind, desc_node.run_id, desc_node.revision)
+        if desc_correction is not None:
+            corrections.append(
+                {
+                    "run_id": desc_node.run_id,
+                    "revision": desc_node.revision,
+                    "corrective_result": desc_correction,
+                }
+            )
+        if not desc_result.already_decided:
+            affected.append(desc_node.run_id)
+            cascaded.append(desc_node.run_id)
+            events.append(
+                await _emit_decision_event(
+                    publisher,
+                    record=desc_result.record,
+                    node=desc_node,
+                    stack_root_run_id=stack.root_run_id,
+                    cascade=True,
+                    causation_id=causation_event_id,
+                    cascade_from_run_id=target.run_id,
+                    correction=desc_correction,
+                )
+            )
 
 
 async def _apply_deny(
@@ -924,6 +1150,14 @@ async def _apply_deny(
     events: list[dict[str, Any]] = []
     corrections: list[dict[str, str]] = []
 
+    # Heal any decided node whose canonical event is missing before this
+    # denial's own decides (ADR-081226-7248 outbox reconciliation) — including
+    # a direct denial committed by an earlier attempt whose emission hit a
+    # transient spine outage.
+    await _reconcile_stack_decided_events(
+        stack=stack, kind=kind, comms=comms, publisher=publisher, events=events
+    )
+
     direct_result = comms.decide(
         lane=actor_id,
         kind=kind,
@@ -943,67 +1177,45 @@ async def _apply_deny(
             }
         )
 
-    causation_event_id = ""
+    # Causation is derived from the durable decision record, not from whether
+    # the direct emission succeeded: the direct event's canonical id is
+    # deterministic (see _decision_event_id), so every cascade event written
+    # in ANY attempt carries the exact direct event id, even when the direct
+    # event itself only lands on a later reconciling retry.
+    causation_event_id = _decision_event_id(direct_result.record.decision_id)
     if not direct_result.already_decided:
         affected.append(target.run_id)
-        emitted = await _emit_decision_event(
-            publisher,
-            event_type=EVENT_RUN_DECISION_DENIED,
-            node=target,
-            stack_root_run_id=stack.root_run_id,
-            actor_id=actor_id,
-            decision_id=direct_result.record.decision_id,
-            outcome="rejected",
-            reason=deny_reason,
-            correction=direct_correction,
+        events.append(
+            await _emit_decision_event(
+                publisher,
+                record=direct_result.record,
+                node=target,
+                stack_root_run_id=stack.root_run_id,
+                cascade=False,
+                correction=direct_correction,
+            )
         )
-        events.append(emitted)
-        causation_event_id = str(emitted["event_id"])
 
     cascade_reason = (
         f"Cascade-denied because ancestor Run {target.run_id} was denied: {deny_reason}"
     )
-    for desc_id in descendant_ids:
-        desc_node = nodes_map[desc_id]
-        if desc_node.decision_status == "approved":
-            continue
-        desc_result = comms.decide(
-            lane=actor_id,
-            kind=kind,
-            subject=desc_node.run_id,
-            revision=desc_node.revision,
-            outcome="rejected",
-            reason=cascade_reason,
-            at=at_iso,
-        )
-        desc_correction = comms.corrective_result(kind, desc_node.run_id, desc_node.revision)
-        if desc_correction is not None:
-            corrections.append(
-                {
-                    "run_id": desc_node.run_id,
-                    "revision": desc_node.revision,
-                    "corrective_result": desc_correction,
-                }
-            )
-        if desc_result.already_decided:
-            continue
-        affected.append(desc_node.run_id)
-        cascaded.append(desc_node.run_id)
-        events.append(
-            await _emit_decision_event(
-                publisher,
-                event_type=EVENT_RUN_DECISION_CASCADE_DENIED,
-                node=desc_node,
-                stack_root_run_id=stack.root_run_id,
-                actor_id=actor_id,
-                decision_id=desc_result.record.decision_id,
-                outcome="rejected",
-                reason=cascade_reason,
-                causation_id=causation_event_id,
-                cascade_from_run_id=target.run_id,
-                correction=desc_correction,
-            )
-        )
+    await _apply_cascade_denial(
+        descendant_ids=descendant_ids,
+        nodes_map=nodes_map,
+        stack=stack,
+        target=target,
+        cascade_reason=cascade_reason,
+        actor_id=actor_id,
+        at_iso=at_iso,
+        kind=kind,
+        comms=comms,
+        publisher=publisher,
+        causation_event_id=causation_event_id,
+        affected=affected,
+        cascaded=cascaded,
+        events=events,
+        corrections=corrections,
+    )
 
     updated = next(
         s

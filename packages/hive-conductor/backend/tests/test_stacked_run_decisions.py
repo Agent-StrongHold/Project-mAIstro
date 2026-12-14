@@ -10,6 +10,8 @@ Agent turn (`services.chat_completion.complete_chat`).
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,7 +22,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from models.schemas import ChatCompletionRequest
 from routes import attention as attention_routes
-from services import chat_completion, dag_agents
+from services import chat_completion, dag_agents, stacked_run_decisions
 from services import engine as engine_service
 from services.attention import list_attention
 from services.stacked_run_decisions import (
@@ -657,3 +659,387 @@ async def test_stacked_deadline_preservation_and_scoped_run_reader(
     assert len(stacked) == 1
     assert stacked[0]["attention_class"] == "time_sensitive"
     assert body["summary"]["rising"] == ["run-1"]
+
+
+class _FailOnceEventStore:
+    """Canonical EventStore injecting ONE transient append outage (ADR-081226-7248).
+
+    The first append whose envelope satisfies ``fail_when`` raises a real
+    OSError (what a SQLite/Postgres event store raises under a transient
+    outage); every other append — before and after — passes through to the
+    inner store untouched. Targeting by envelope keeps the injected failure on
+    the exact emission under test regardless of how many idempotent
+    reconciliation appends precede it.
+    """
+
+    def __init__(
+        self,
+        inner: InMemoryEventStore,
+        *,
+        fail_when: Callable[[Any], bool],
+    ) -> None:
+        self._inner = inner
+        self._fail_when = fail_when
+        self._failed = False
+
+    async def append(self, event):  # type: ignore[no-untyped-def]
+        if not self._failed and self._fail_when(event):
+            self._failed = True
+            raise OSError("injected canonical event-store outage")
+        return await self._inner.append(event)
+
+    async def append_with_disposition(self, event):  # type: ignore[no-untyped-def]
+        if not self._failed and self._fail_when(event):
+            self._failed = True
+            raise OSError("injected canonical event-store outage")
+        return await self._inner.append_with_disposition(event)
+
+    async def get(self, event_id: str):  # type: ignore[no-untyped-def]
+        return await self._inner.get(event_id)
+
+    async def stream_watermark(self, stream_id: str):  # type: ignore[no-untyped-def]
+        return await self._inner.stream_watermark(stream_id)
+
+    async def list_stream(self, stream_id: str, *, after_sequence: int = 0, limit: int = 100):  # type: ignore[no-untyped-def]
+        return await self._inner.list_stream(stream_id, after_sequence=after_sequence, limit=limit)
+
+
+class _ConcurrentEmitProbeStore:
+    """Wraps an EventStore; yields to the loop before each append and counts overlap."""
+
+    def __init__(self, inner: InMemoryEventStore, phases: list[str]) -> None:
+        self._inner = inner
+        self._phases = phases
+        self.in_flight = 0
+        self.max_concurrent = 0
+
+    async def append(self, event):  # type: ignore[no-untyped-def]
+        self.in_flight += 1
+        self.max_concurrent = max(self.max_concurrent, self.in_flight)
+        try:
+            self._phases.append(f"emit:{event.run_id}")
+            # A second unlocked action's emission could overlap exactly here.
+            await asyncio.sleep(0)
+            return await self._inner.append(event)
+        finally:
+            self.in_flight -= 1
+
+    async def append_with_disposition(self, event):  # type: ignore[no-untyped-def]
+        return await self.append(event)
+
+    async def get(self, event_id: str):  # type: ignore[no-untyped-def]
+        return await self._inner.get(event_id)
+
+    async def stream_watermark(self, stream_id: str):  # type: ignore[no-untyped-def]
+        return await self._inner.stream_watermark(stream_id)
+
+    async def list_stream(self, stream_id: str, *, after_sequence: int = 0, limit: int = 100):  # type: ignore[no-untyped-def]
+        return await self._inner.list_stream(stream_id, after_sequence=after_sequence, limit=limit)
+
+
+async def test_transient_event_store_outage_heals_on_retry_with_exact_causation(
+    stacked_env,
+) -> None:
+    """AC2: a committed denial under a transient event-store outage is never
+    permanently event-less. The #2828 stream is the outbox; retrying the same
+    deny reconciles the missing canonical event idempotently with exact
+    decision_id / causation_id correlation (ADR-081226-7248)."""
+    ws = await _workspace("admin", "Outage Heal")
+    await stacked_env.run_store.create(_stacked_record("run-1", workspace_id=ws))
+    await stacked_env.run_store.create(
+        _stacked_record("run-2", workspace_id=ws, parent_run_id="run-1")
+    )
+    await stacked_env.run_store.create(
+        _stacked_record("run-3", workspace_id=ws, parent_run_id="run-2")
+    )
+
+    client = _make_client()
+    assert (
+        client.post(
+            f"/v1/workspaces/{ws}/attention/stacks/run-1/decide",
+            json={"action": "approve_node", "targetRunId": "run-1"},
+        ).status_code
+        == 200
+    )
+
+    # Inject the outage on the FIRST deny append: the direct denied event.
+    fail_store = _FailOnceEventStore(
+        stacked_env.event_store, fail_when=lambda event: event.run_id == "run-2"
+    )
+    stacked_env.container.canonical_event_publisher = CanonicalEventPublisher(fail_store)
+
+    outage = client.post(
+        f"/v1/workspaces/{ws}/attention/stacks/run-1/decide",
+        json={"action": "deny", "targetRunId": "run-2", "reason": "Outage"},
+    )
+    assert outage.status_code == 503, outage.text
+    assert "canonical event spine" in outage.json()["detail"]
+
+    # The decision itself is durable (the decision stream is the outbox), but
+    # its canonical event is missing and the descendant cascade never ran.
+    after_outage = client.get(f"/v1/workspaces/{ws}/attention/stacks/run-1")
+    nodes = {n["run_id"]: n for n in after_outage.json()["nodes"]}
+    assert nodes["run-2"]["decision_status"] == "denied"
+    assert nodes["run-3"]["decision_status"] == "pending"
+    durable_decision_id = nodes["run-2"]["decision_id"]
+    events_after_outage = await stacked_env.event_store.list_stream(f"workspace:{ws}")
+    assert [
+        e.type
+        for e in events_after_outage
+        if e.type in {EVENT_RUN_DECISION_DENIED, EVENT_RUN_DECISION_CASCADE_DENIED}
+    ] == []
+
+    # Restore the spine and retry the SAME deny: the echo reconciles the
+    # missing direct event, then the fresh cascade runs with exact causation.
+    stacked_env.container.canonical_event_publisher = stacked_env.publisher
+    retried = client.post(
+        f"/v1/workspaces/{ws}/attention/stacks/run-1/decide",
+        json={"action": "deny", "targetRunId": "run-2", "reason": "Outage"},
+    )
+    assert retried.status_code == 200, retried.text
+    body = retried.json()
+    assert body["already_decided"] is False
+    assert body["affected_run_ids"] == ["run-3"]
+    assert body["cascade_denied_run_ids"] == ["run-3"]
+
+    events = await stacked_env.event_store.list_stream(f"workspace:{ws}")
+    denial_events = [
+        e
+        for e in events
+        if e.type in {EVENT_RUN_DECISION_DENIED, EVENT_RUN_DECISION_CASCADE_DENIED}
+    ]
+    assert [(e.type, e.run_id) for e in denial_events] == [
+        (EVENT_RUN_DECISION_DENIED, "run-2"),
+        (EVENT_RUN_DECISION_CASCADE_DENIED, "run-3"),
+    ]
+    direct, cascade = denial_events
+    assert direct.payload["decision_id"] == durable_decision_id
+    assert direct.payload["reason"] == "Outage"
+    assert cascade.causation_id == direct.event_id
+    assert cascade.payload["cascade_from_run_id"] == "run-2"
+    assert (
+        cascade.payload["decision_id"]
+        == {n["run_id"]: n["decision_id"] for n in body["stack"]["nodes"]}["run-3"]
+    )
+
+    # A third call reconciles again and writes NOTHING new (idempotent outbox).
+    again = client.post(
+        f"/v1/workspaces/{ws}/attention/stacks/run-1/decide",
+        json={"action": "deny", "targetRunId": "run-2", "reason": "Outage"},
+    )
+    assert again.status_code == 200
+    assert again.json()["already_decided"] is True
+    assert len(await stacked_env.event_store.list_stream(f"workspace:{ws}")) == len(events)
+
+
+async def test_approve_event_outage_heals_on_retry(stacked_env) -> None:
+    """The approve path has the same outbox duty as deny (ADR-081226-7248): an
+    approve_all whose mid-stack append fails commits the earlier approvals and
+    must reconcile them on retry while finishing the remaining targets."""
+    ws = await _workspace("admin", "Approve Outage")
+    await stacked_env.run_store.create(_stacked_record("run-1", workspace_id=ws))
+    await stacked_env.run_store.create(
+        _stacked_record("run-2", workspace_id=ws, parent_run_id="run-1")
+    )
+    await stacked_env.run_store.create(
+        _stacked_record("run-3", workspace_id=ws, parent_run_id="run-2")
+    )
+
+    client = _make_client()
+    # run-1's approval emits fine; run-2's (the mid-stack) append fails.
+    fail_store = _FailOnceEventStore(
+        stacked_env.event_store, fail_when=lambda event: event.run_id == "run-2"
+    )
+    stacked_env.container.canonical_event_publisher = CanonicalEventPublisher(fail_store)
+
+    outage = client.post(
+        f"/v1/workspaces/{ws}/attention/stacks/run-1/decide",
+        json={"action": "approve_all", "reason": "Approve outage"},
+    )
+    assert outage.status_code == 503, outage.text
+
+    after = client.get(f"/v1/workspaces/{ws}/attention/stacks/run-1")
+    nodes = {n["run_id"]: n for n in after.json()["nodes"]}
+    assert nodes["run-1"]["decision_status"] == "approved"
+    assert nodes["run-2"]["decision_status"] == "approved"
+    assert nodes["run-3"]["decision_status"] == "pending"
+    decision_ids = {rid: nodes[rid]["decision_id"] for rid in ("run-1", "run-2")}
+    pre_events = await stacked_env.event_store.list_stream(f"workspace:{ws}")
+    assert [e.run_id for e in pre_events if e.type == EVENT_RUN_DECISION_APPROVED] == ["run-1"]
+
+    stacked_env.container.canonical_event_publisher = stacked_env.publisher
+    retried = client.post(
+        f"/v1/workspaces/{ws}/attention/stacks/run-1/decide",
+        json={"action": "approve_all"},
+    )
+    assert retried.status_code == 200, retried.text
+    body = retried.json()
+    assert body["already_decided"] is False
+    assert body["affected_run_ids"] == ["run-3"]
+
+    healed = await stacked_env.event_store.list_stream(f"workspace:{ws}")
+    approvals = [e for e in healed if e.type == EVENT_RUN_DECISION_APPROVED]
+    assert [e.run_id for e in approvals] == ["run-1", "run-2", "run-3"]
+    assert all(e.correlation_id == "run-1" for e in approvals)
+    assert approvals[0].payload["decision_id"] == decision_ids["run-1"]
+    assert approvals[1].payload["decision_id"] == decision_ids["run-2"]
+    # Exactly one event per decision: the healed run-2 append was not duplicated.
+    assert len(healed) == len(pre_events) + 2
+
+
+async def test_cascade_event_outage_heals_causation_after_restart(stacked_env) -> None:
+    """AC2/AC5: when the CASCADE append fails after the direct denial landed,
+    the decision history survives restart and the retry heals the missing
+    cascade event with causation pointing at the direct event written by the
+    PREVIOUS process — causation is derived from the durable decision record,
+    never from in-memory emission state."""
+    ws = await _workspace("admin", "Cascade Outage")
+    await stacked_env.run_store.create(_stacked_record("run-1", workspace_id=ws))
+    await stacked_env.run_store.create(
+        _stacked_record("run-2", workspace_id=ws, parent_run_id="run-1")
+    )
+    await stacked_env.run_store.create(
+        _stacked_record("run-3", workspace_id=ws, parent_run_id="run-2")
+    )
+
+    client = _make_client()
+    assert (
+        client.post(
+            f"/v1/workspaces/{ws}/attention/stacks/run-1/decide",
+            json={"action": "approve_node", "targetRunId": "run-1"},
+        ).status_code
+        == 200
+    )
+
+    # The direct denied append succeeds; the first cascade append fails.
+    fail_store = _FailOnceEventStore(
+        stacked_env.event_store,
+        fail_when=lambda event: event.type == EVENT_RUN_DECISION_CASCADE_DENIED,
+    )
+    stacked_env.container.canonical_event_publisher = CanonicalEventPublisher(fail_store)
+    outage = client.post(
+        f"/v1/workspaces/{ws}/attention/stacks/run-1/decide",
+        json={"action": "deny", "targetRunId": "run-2", "reason": "Cascade outage"},
+    )
+    assert outage.status_code == 503, outage.text
+
+    pre_restart = client.get(f"/v1/workspaces/{ws}/attention/stacks/run-1")
+    nodes = {n["run_id"]: n for n in pre_restart.json()["nodes"]}
+    assert nodes["run-2"]["decision_status"] == "denied"
+    assert nodes["run-3"]["decision_status"] == "denied"
+    decision_ids = {rid: nodes[rid]["decision_id"] for rid in ("run-2", "run-3")}
+    pre_events = await stacked_env.event_store.list_stream(f"workspace:{ws}")
+    assert [
+        (e.type, e.run_id)
+        for e in pre_events
+        if e.type in {EVENT_RUN_DECISION_DENIED, EVENT_RUN_DECISION_CASCADE_DENIED}
+    ] == [(EVENT_RUN_DECISION_DENIED, "run-2")]
+
+    # Simulate process restart: reopen the durable SQLite decision stream.
+    reset_decision_comms_cache()
+    stacked_env.container.canonical_event_publisher = stacked_env.publisher
+
+    retried = client.post(
+        f"/v1/workspaces/{ws}/attention/stacks/run-1/decide",
+        json={"action": "deny", "targetRunId": "run-2", "reason": "Cascade outage"},
+    )
+    assert retried.status_code == 200, retried.text
+    body = retried.json()
+    assert body["already_decided"] is True
+    assert body["affected_run_ids"] == []
+
+    healed = await stacked_env.event_store.list_stream(f"workspace:{ws}")
+    denial_events = [
+        e
+        for e in healed
+        if e.type in {EVENT_RUN_DECISION_DENIED, EVENT_RUN_DECISION_CASCADE_DENIED}
+    ]
+    assert [(e.type, e.run_id) for e in denial_events] == [
+        (EVENT_RUN_DECISION_DENIED, "run-2"),
+        (EVENT_RUN_DECISION_CASCADE_DENIED, "run-3"),
+    ]
+    direct, cascade = denial_events
+    assert direct.payload["decision_id"] == decision_ids["run-2"]
+    assert cascade.payload["decision_id"] == decision_ids["run-3"]
+    # Exact causation across the restart boundary: the healed cascade event
+    # links to the direct event written by the previous process.
+    assert cascade.causation_id == direct.event_id
+    assert cascade.payload["cascade_from_run_id"] == "run-2"
+    # Reconciliation wrote exactly one new event: no duplicates.
+    assert len(healed) == len(pre_events) + 1
+
+
+async def test_concurrent_stack_decisions_serialize_on_one_stack_lock(
+    stacked_env, monkeypatch
+) -> None:
+    """Two concurrent decisions on ONE stack are serialized per (workspace, root):
+    both actions run concurrently at entry, but once one holds the stack lock
+    the other cannot interleave validation, emission, or outcome rebuilds."""
+    ws = await _workspace("admin", "Serialized")
+    await stacked_env.run_store.create(_stacked_record("run-1", workspace_id=ws))
+    await stacked_env.run_store.create(
+        _stacked_record("run-2", workspace_id=ws, parent_run_id="run-1")
+    )
+    await stacked_env.run_store.create(
+        _stacked_record("run-3", workspace_id=ws, parent_run_id="run-2")
+    )
+
+    phases: list[str] = []
+    probe_store = _ConcurrentEmitProbeStore(stacked_env.event_store, phases)
+    stacked_env.container.canonical_event_publisher = CanonicalEventPublisher(probe_store)
+
+    real_list = stacked_run_decisions.list_workspace_runs
+
+    async def _spy_list(user_id: str, workspace_id: str):
+        phases.append("list")
+        await asyncio.sleep(0)
+        return await real_list(user_id, workspace_id)
+
+    monkeypatch.setattr(stacked_run_decisions, "list_workspace_runs", _spy_list)
+
+    approve_task = asyncio.create_task(
+        stacked_run_decisions.decide_stacked_runs(
+            user_id="admin",
+            workspace_id=ws,
+            root_run_id="run-1",
+            action="approve_prefix",
+            actor_id="approver",
+            target_run_id="run-2",
+        )
+    )
+    deny_task = asyncio.create_task(
+        stacked_run_decisions.decide_stacked_runs(
+            user_id="admin",
+            workspace_id=ws,
+            root_run_id="run-1",
+            action="deny",
+            actor_id="denier",
+            target_run_id="run-3",
+        )
+    )
+    approved, denied = await asyncio.gather(approve_task, deny_task)
+
+    kinds = [phase.split(":")[0] for phase in phases]
+    assert kinds.count("list") == 2, phases
+    first_emit = kinds.index("emit")
+    second_list = kinds.index("list", kinds.index("list") + 1)
+    # The second action listed only AFTER the first action's emissions began:
+    # it was blocked on the stack lock, not free to interleave validation.
+    assert second_list > first_emit, phases
+    assert probe_store.max_concurrent == 1
+
+    # Approver settled first (serialized): prefix approved, then the deny ran.
+    assert approved.affected_run_ids == ("run-1", "run-2")
+    assert denied.affected_run_ids == ("run-3",)
+    assert [n.decision_status for n in denied.stack.nodes] == [
+        "approved",
+        "approved",
+        "denied",
+    ]
+    events = await stacked_env.event_store.list_stream(f"workspace:{ws}")
+    assert [(e.type, e.run_id) for e in events] == [
+        (EVENT_RUN_DECISION_APPROVED, "run-1"),
+        (EVENT_RUN_DECISION_APPROVED, "run-2"),
+        (EVENT_RUN_DECISION_DENIED, "run-3"),
+    ]
+    assert len({e.event_id for e in events}) == len(events)
