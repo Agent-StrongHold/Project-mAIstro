@@ -1,19 +1,23 @@
-# ATTEMPT-RETRO — #2888 decomposition lane (auto-2888-2888-decomposition)
+# ATTEMPT-RETRO — #2888 slice 1 lane (auto-2888-2888-lightning-node-decision-1)
 
 ## What I tried
-- Read the full dispatch context (`/home/dev/maistro/jobs/0a835340778a43bb9025566bc9653729/dispatch-context.json`): issue #2888 body + its one comment (children #2889/#2890 dependency note) + the relevant #2882 owner-decision thread (three-chains model, "no Lightning derivation path yet").
-- Grounded the plan in reachable evidence: `docs/adr/ADR-021-conductor-seed.md`, `ADR-023-agent-crypto-ops.md:87-98`, `ADR-025-electrum-server.md` (Deferred, `:54`), `ADR-027-lightning-federation.md` (Deferred, `:6`), `docs/specs/SPEC-018-lightning-federation.md` (Proposed, `:6`), `packages/maistro-core/src/maistro/identity/_crypto.py` (`_SECP256K1_COIN_TYPES:34`, `_PATHS:50-58`, `derive_named:95`, import guard `:20-24`), `protocols/coins.py:67` (CoinLedger one-method boundary), `docker-compose.yml` (no Lightning service), bootstrap `plan.py` (no Lightning answer), and a repo-wide grep proving no `lnd|keysend|lightning|bip322|lnrpc` runtime code exists (one unrelated string literal hit).
-- Matched the house format of prior decompositions (`docs/planning/epic-2703-slices.md`, `epic-948-slices.md`, JSON item schema).
-- Wrote `docs/planning/epic-2888-slices.md` (7 slices, dependency order, per-slice scope + acceptance criteria, verified-state section, reconciliation notes) and `docs/planning/epic-2888-slices.json` (7 items, exact `{slug,title,p}` schema).
-- Validated: JSON schema assertion script (7 items, kebab slugs, P0–P3), `uv run python scripts/check-doc-links.py` → 0 broken relative links (4017 files), `uv run ruff check .` → passed, `uv run ruff format --check .` → 8011 files already formatted.
+- Job dir had **no `check-*.log` files** (manifest `checks: []`); treated this as an implement attempt per manifest `phase: implement`. Prior attempt landed the 7-slice decomposition (PR #2894 → squash `5fe850ae09`); lane name `lightning-node-decision` matches **slice 1** of `docs/planning/epic-2888-slices.md`.
+- Baseline gates on clean tree: registry lint --strict, `tools/lint_lifecycle.py`, `check-adr-index`, `check-adr-status-language`, `check-doc-links` — all green; provenance adapters refused to run (base == head), recorded as environment artifact.
+- Implemented slice 1 (docs only): ADR-027 Deferred→Accepted (front matter + dated history entry whose reason cites the owner decision 2026-12-14 on #2882); new "Node-infra decision (2026-12-14)" section naming the 5 delegated decisions with reasons, each checked against ADR-021/023/025/074; "LN node implementation" out-of-scope bullet marked superseded; SPEC-018 Proposed→Accepted; ADR-INDEX row updated.
+- Verified claims before writing: 9001 coin type already claimed (SPEC-070626-5341 local CA) → chose 9002; all `substrate` targets of reactivated ADR-027/SPEC-018 are Accepted → citation-gate safe.
+- Post-change gates: registry lint (0 err/0 warn), lifecycle (0), adr-index, status-language, citation-status (0 exceptions), doc-links (0 broken), spec-AC-index (no diff), ruff check+format, backlog consistency; provenance gates with `RATCHET_BASE_REV=origin/develop` → 0→0 both. Committed `cde2e93b6b`.
 
 ## What worked
-- Evidence-first decomposition: every gap claim in the MD is a verified file:line (e.g. no Lightning path in `_PATHS` at `_crypto.py:50-58`; ADR-027 `status: Deferred` at `:6`), so slices cite real state, not issue-text assumptions.
-- Prior-epic format conventions made the JSON contract trivially satisfiable on the first schema check.
+- Front matter is canonical: status+history first, then ADR-INDEX mirror → `check-adr-index` green on first run.
+- Reading `maistro_registry/citations.py` before writing (governing = `substrate`/`implements` only; `related` navigational; active authority = Accepted/Implemented) avoided citing Deferred ADR-025 as authority — recorded as interaction, not dependency.
+- House precedents: ADR-021's dated "Amendment" section pattern; ADR-097 transition table (`Deferred → Accepted` legal); legacy-doc exemption from the 2026-08-24 lifecycle-evidence schema rules.
 
 ## What didn't
-- First draft cited "the import guard at `:26`" in `_crypto.py`; the raise is at `:20-24`. Caught it by re-checking line numbers before committing and fixed via edit.
+- First chose `m/44'/9001'/0'` for the Lightning paths; repo-wide grep showed SPEC-070626-5341 claims `9001` (`_CA_PATH = "m/44'/9001'/0'"`). Caught pre-commit; chose `9002` (verified free via repo-wide `m/44'` path grep).
+- `check-citation-status-provenance` / `check-adr-status-language-provenance` fail out of the box: "the base revision resolves to HEAD itself (5fe850ae093d) and the worktree matches it" — base==head artifact; both pass after commit with `RATCHET_BASE_REV=origin/develop`.
+- `check-suite-inventory` reports collection ERRORs in `extensions/*` and `packages/maistro-ext-harness/tests` — pre-existing (lane brief: "~34 collection errors without all services up"); diff touches only 3 docs files, so no suite is affected. Not drift.
 
 ## What might work next
-- Supervisor validates `epic-2888-slices.json` and seeds the 7 slices into the backlog; the epic owner reviews scope boundaries (slice 5 must not grow CoinLedger balances — that stays #2889).
-- When slice 1 (ADR reactivation) lands first, slices 2–6 can proceed in order; none of this plan touches product code, ledgers, or gates.
+- Slice 2 (`lightning-seed-derivation-path`) is unblocked: add `lightning_node m/44'/9002'/0'` + `lightning_hot m/44'/9002'/1'` to `_PATHS` and `"9002'"` to `_SECP256K1_COIN_TYPES` in `packages/maistro-core/src/maistro/identity/_crypto.py`, with tests in `packages/maestro-core/tests/identity/` + an inventory note.
+- Supervisor can cite commit `cde2e93b6b` as the decision record when seeding slice issues or updating the epic thread.
+- If LND hits a certification blocker at slice 7, re-point decision 1 via a dated amendment (CLN fallback already recorded in ADR-027).
