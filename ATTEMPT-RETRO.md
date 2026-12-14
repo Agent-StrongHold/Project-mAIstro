@@ -1,24 +1,23 @@
+# ATTEMPT-RETRO — #2876 round 2 (L2876): warning reproduced, coroutine-origin trace captured
+
 ## What I tried
-- Froze scope to #2876 at c8580af36f; inspected dispatch evidence, workspace submission tests, LocalTaskBackend, TaskQueue, PG fixtures, and accepted runtime-contract ADR-081426-1f7c.
-- Added ISSUE-2876-NOTES.md with executed results, replay command, and acceptance gaps. No production code or tests changed; no inventory delta.
-- Ran `uv sync --locked --extra dev`, named-file tracing, bounded full-hive tracing, and combined named-test/live-PG tracing with asyncio debug, tracemalloc depth 25, coroutine-origin depth 25, and runtime/unraisable warnings as errors.
-- Ran `uv run ruff check .` and `uv run ruff format --check .`.
-- Replaced this pre-existing, unrelated #2827 retrospective; original preserved in starting commit c8580af36f:ATTEMPT-RETRO.md.
+- Built on prior commit 08365d0b20 (blocked: unreproduced). Read dispatch evidence: issue body names the #41 battery (`packages/maistro-core/tests/tasks/test_pg_admission*.py`) and full hive suite in one process as the reproduction conditions; captured sources contain no verbatim original battery command.
+- Source-level asyncpg analysis: `Connection._cancel` is spawned only by `_cancel_current_command` (connection.py:1711-1713) via `protocol._request_cancel` (protocol.pyx:616-633, fired when a query waiter is cancelled or command times out); warning fires only if the loop stops before that task's first step.
+- Found the poison: `TaskQueue._persist` writes receipts fire-and-forget through `maistro.memory.store.get_async_session_factory` — an `lru_cache(1)` engine built from the first-configured `DATABASE_URL`; the hive suite's autouse env scrub cannot evict it, so a DB-configured earlier test leaves every later test (incl. the named one) writing to a real asyncpg engine.
+- Ran the locate pass the prior retros prescribed: whole battery dir `packages/maistro-core/tests/tasks` (898 tests) + the named hive file, ONE pytest process, suite order, scratch PG configured (`DATABASE_URL`/`MAISTRO_TEST_PG_DSN`), `PYTHONASYNCIODEBUG=1` + origin tracking 25, custom locator plugin (no tracemalloc). `/tmp/2876-battery-locate.log`.
+- Turned the first warning into an error (`-W error::RuntimeWarning`) to name the first order-dependent test; wrote a 3-test minimal probe (`/tmp/probe2876_chain.py`: poison → instant-return named shape → `gc.collect()`).
 
 ## What worked
-- Named workspace submission file: 19 passed in 83.38s; /tmp/2876-named-trace.log.
-- Dedicated scratch DB issue2876_trace_80d5479b on maistro-2876-pg:5499 migrated through 076; combined foreign-task + two live-PG admission suites: 6 passed in 42.57s, no skips; /tmp/2876-pg-trace.log.
-- Ruff check and format check both exit 0 (8011 files formatted); /tmp/2876-ruff.log and /tmp/2876-format.log.
-- Preserved the no-speculative-asyncpg-change constraint; targeted runs did not reproduce Connection._cancel.
+- The battery run: **913 passed, 4 skipped in 226.19s, 74 captured `RuntimeWarning: coroutine 'Connection._cancel' was never awaited`** across 14 battery files, each with the full origin traceback ending in `sqlalchemy ... _terminate_graceful_close` → asyncpg `Connection.close` → `_cancel_current_command` (connection.py:1713) — the trace the issue asked for. Companion `SAWarning: garbage collector is cleaning up non-checked-in connection` names the abandonment.
+- The minimal probe reproduced the whole chain in 2.7s: poisoned cache → write task destroyed pending at `Runner.close` (`_cancel_all_tasks` destroys a task mid-query, its session unwind never runs) → pooled connection abandoned → later GC finalizes it via `_terminate_graceful_close` → in-flight command cancel spawns `_cancel` → loop stops before its first step.
+- `uv run ruff check .` and `ruff format --check .`: both exit 0. Documentation-only change; no inventory delta.
 
 ## What didn't
-- Full hive tracing did not finish: 900-second timeout with kill escalation returned 137. Summary: "4 failed, 487 passed, 22 warnings in 872.83s (0:14:32)"; /tmp/2876-full-hive-trace.log.
-- Two unrelated failures captured "RuntimeWarning: coroutine 'Agent._deny_unauthorizable_tool' was never awaited" at agents/base.py:1011. Other failures: scan HTTP "assert 503 == 413" after time-budget expiry, and million-row fixture writer timeout. Not repaired outside scope.
-- No Connection._cancel allocation traceback captured; therefore no justified production repair or new regression test.
-- No check-*.log files supplied in the job directory. Supplied historical retros concern fusion #2827, not this issue; their verification claims are not acceptance evidence.
+- The allocation-level fix was NOT implemented: three candidate repairs exist (shield the write's session unwind in `_write_record`; stop `_settle_cancelled` re-cancelling mid-unwind tasks; engine-cache reset in fixtures), each touching ADR-018/#849 receipt semantics, and the destruction path is not fixed by shielding alone. Validating them against the 898-test battery exceeded the round budget.
+- No regression test added: the warning is GC-timing dependent; a faithful pin needs a structural assertion plus an inventory note — deliberately deferred.
+- The prior full-hive traced slice (7%) could never reproduce: with no PG configured the memory-store factory is `None`, no asyncpg connection exists, and the run ended alphabetically before the named file.
 
 ## What might work next
-- Run full hive with the documented tracing command and a much larger budget on an idle runner; 25-frame allocation tracing is expensive even for the named file.
-- Obtain the exact original #41 battery order and shutdown conditions rather than guessing from test names.
-- If necessary, locate the failing neighborhood with cheaper allocation tracing, then replay it with 25 frames; never filter away the warning or modify production asyncpg paths without its trace.
-- Preserve scratch DB and logs for follow-up. Verdict BLOCKED: reproduction and allocation-level fix remain unverified.
+- Implement (a) shielded session unwind in `TaskQueue._write_record` + (b) `_settle_cancelled` single-cancel discipline; re-run the one-process battery command in ISSUE-2876-NOTES.md and require the `_cancel` warning count to drop to 0, SAWarnings included.
+- Decide whether suite fixtures should `reset_engine_cache()` per test (fix c) — that is test-isolation policy, arguably part of the poison rather than the allocation; keep it explicit.
+- Add a structural regression test (cancelled write checks its connection back in; no non-checked-in GC warnings under `gc.collect()`), with its inventory note.

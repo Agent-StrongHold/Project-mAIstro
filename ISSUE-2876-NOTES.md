@@ -1,5 +1,47 @@
 # Issue #2876 investigation
 
+## RESOLVED THIS ROUND (2026-12-14, follow-up round): warning reproduced, coroutine-origin trace captured
+
+Prior rounds ran the named file and the two PG admission suites in isolation and a bounded traced slice of the full hive suite (7%, no PG configured). Both missed the warning. This round ran the **#41 battery neighborhood** — the whole `packages/maistro-core/tests/tasks` directory (898 tests) plus the named hive file, **one pytest process, suite order** — with the DB configured (`DATABASE_URL` + `MAISTRO_TEST_PG_DSN` on the lane's migrated scratch PostgreSQL, issue2876_trace_80d5479b), `PYTHONASYNCIODEBUG=1` and `sys.set_coroutine_origin_tracking_depth(25)` (no tracemalloc: cheap locate pass, as the prior retros prescribed):
+
+```sh
+PYTHONPATH=/tmp PYTHONASYNCIODEBUG=1 \
+MAISTRO_TEST_PG_DSN=... DATABASE_URL=... timeout 1200 \
+uv run python -c "import sys, pytest; sys.set_coroutine_origin_tracking_depth(25); raise SystemExit(pytest.main(['packages/maistro-core/tests/tasks','packages/hive-conductor/backend/tests/test_workspace_scoped_submission.py','-q','-p','maistro2876_locator']))"
+```
+
+Result: **913 passed, 4 skipped in 226s**, and **74 captured `RuntimeWarning: coroutine 'Connection._cancel' was never awaited`** across 14 battery files (test_admission.py 16, test_attempt_execution.py 19, test_cancel_receipt_1242.py 5, test_idempotency.py 8, ...), each with the full coroutine-origin traceback. Log: `/tmp/2876-battery-locate.log`.
+
+### The captured origin (the trace the issue asked for)
+
+Every occurrence's origin ends in the same three frames:
+
+```
+File ".../sqlalchemy/dialects/postgresql/asyncpg.py", line 912, in _terminate_graceful_close
+    await self._connection.close(timeout=2)
+File ".../asyncpg/connection.py", line 1536, in close
+    await self._protocol.close(timeout)
+File ".../asyncpg/connection.py", line 1713, in _cancel_current_command
+    self._cancel(waiter, cancel_waiter)))
+```
+
+Companion evidence in the same run: `SAWarning: The garbage collector is trying to clean up non-checked-in connection <AdaptedConnection <asyncpg.connection.Connection ...>> which will be terminated.`
+
+### Mechanism (all steps evidence-backed)
+
+1. `TaskQueue._persist` (queue.py:611-641) schedules fire-and-forget receipt writes through `maistro.memory.store.get_async_session_factory` — an `functools.lru_cache(maxsize=1)` engine built from whatever `DATABASE_URL`/`DB_*` was configured at first use. The hive suite's autouse `_no_inherited_database` scrubs the env per test but cannot evict this cache.
+2. When the owning event loop dies with a write still in flight (test teardown via pytest-asyncio `Runner.close` → `_cancel_all_tasks`, or production loop death without a drain), the write task is destroyed pending: its coroutine stays suspended inside `session.merge`, the `async with factory() as session` unwind never runs, and the SQLAlchemy pooled connection is abandoned mid-query.
+3. A later GC pass finalizes the abandoned connection: SQLAlchemy `_finalize_fairy` warns (the SAWarning) and terminates it via `_terminate_graceful_close` → asyncpg `Connection.close()`. Closing a connection with a pending command makes the protocol spawn `create_task(con._cancel(...))` (asyncpg connection.py:1711-1713).
+4. The loop stops before that task's first step (shutdown callbacks batch ahead of it), so the `_cancel` coroutine is GC'd unstarted → the RuntimeWarning. That is why the warning surfaces at *later* tests (GC-time attribution) and why isolated runs never saw it: without a configured DB the factory is `None` and no asyncpg connection exists at all.
+
+### Minimal reproduction (3 tests, one process, 2.7s — `/tmp/probe2876_chain.py`)
+
+test A sets `DATABASE_URL` to a live migrated PG and touches the engine cache (poison); test B is the exact named-test shape (`TaskQueue.submit` + instant return, no drain); test C runs `gc.collect()`. The warnings summary shows the identical `Connection._cancel` origin trace from test C's GC — chain proven end to end.
+
+### Allocation root and fix decision (open, architecture-level)
+
+The allocation to fix is the abandoned non-checked-in pooled connection — not the asyncpg coroutine, not a warning filter. The fire-and-forget write machinery (ADR-018, drain ownership per #849 in `TaskQueue.drain_persistence`) already reaps cancellations on graceful shutdown; the residual hole is a write destroyed pending with its loop (or re-cancelled mid-unwind, e.g. `TaskRunner._settle_cancelled`'s second `cancel()` landing inside the session `__aexit__`). Candidate repairs, in order of blast radius: (a) harden the write unwind so the session close cannot be interrupted by a second cancellation (shield `session.__aexit__` in `_write_record`); (b) make `_settle_cancelled` await the first unwind instead of re-cancelling; (c) suite fixtures reset the engine cache between tests. A regression test must not encode GC timing; it needs a structural pin (e.g. asserting a cancelled write checks its connection back in) — it was not added this round for lack of validation budget; adding one requires an inventory note.
+
 ## Frozen scope
 - One item: #2876 at c8580af36f82d78cbc152863e49daeb70638d924.
 - Inspect the named workspace submission test, hive backend fixtures/local backend lifecycle, PG admission tests, and relevant execution/lifecycle ADRs.
