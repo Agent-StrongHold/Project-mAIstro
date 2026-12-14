@@ -171,3 +171,79 @@ RSI, Memory, WorkItems, KnowledgeBase, Chat, Approvals, Attention, CLI, Docs);
 `fullNav` = Home/Credentials/Settings (decision-1 compliant). Route/row removal
 is #2274's burn authority (decision 7: deletion-last; replacement behavior
 landed and proven in round 4). AC2/DoD, AC3, AC4, AC5 **PROVEN** as above.
+
+---
+
+# Verification round 6 (2026-12-15, this head f63d3f860e) — full independent re-verification, no tree changes
+
+The verify/writer round re-executed every acceptance surface at HEAD
+f63d3f860e (no check-*.log files in this round's job directory; no product or
+test code added or changed — inventory-delta unchanged at backend +5).
+
+## Executed evidence (all run this round at this head)
+
+- **AC2/DoD, non-vacuously:** `node --test tests/ci/shell-boundary.test.cjs`
+  5/5 (including the violating and dynamic-import negative fixtures); an
+  independent out-of-tree fixture (`src/lib/Bad.tsx` importing
+  `../packages/canvas/widget`) makes the gate **exit 1** naming the file, and
+  the same tree without the import **exits 0**. `npm run build` (boundary
+  gate first in the chain: package.json:8), `npm run lint` (package.json:10),
+  `check:keyboard` green; ESLint `no-restricted-imports` present
+  (eslint.config.js:86). Build ships DesignStudio 78.69 kB / DeckBuilder
+  31.48 kB as separate package chunks.
+- **AC3:** backend shell/degraded/composition suites — `pytest
+  test_shell_package_contract.py test_degraded_mode_surface.py
+  test_project_composition_routes.py test_project_composition.py
+  test_composition_runtime.py -q` — **104 passed**; Playwright
+  `e2e/package-mount-report.spec.ts` **3/3** against the spec-owned Vite
+  server; authority chain inspected (`backend/main.py:115,157`
+  `app.state.optional_routers` → `lib/packageMounts.ts:64-67` projection, no
+  duplication).
+- **AC4:** `check-frontend-no-bee-theme.py` OK; copy inspected: shell title
+  "mAIstro's Workshop" (AppShell.tsx:141), "Workshop Agent" dock
+  (WorkspaceAgentDock.tsx:46), `DEFAULT_CONDUCTOR_NAME = "mAIstro's Workshop"`
+  (maistro/config/first_run.py:42).
+- **AC5:** `check-workspace-retirement.py` — 89 entries match, 78 tolerated
+  importers unchanged; canvas KEEP rows at `src/packages/canvas/` paths;
+  ProjectComposition.tsx reuses `services.home_layouts` (one store behind
+  Home and Project hosts — no second authority), no new store created.
+- **AC1:** App.tsx still lazy-imports the subsystem pages and the fresh build
+  still ships their chunks (Goals 10.38 kB, Backlog 22.75 kB, DagRuns,
+  DagBuilder, Capabilities, Missions, Quotas, AuditLog, Containers,
+  Schedules, RSI, Memory, WorkItems, KnowledgeBase, Chat, Approvals,
+  Attention, CLI, Docs); `fullNav` = Home/Credentials/Settings. Dependency
+  #2274 (burn-down owner) confirmed **open** in the dispatch snapshot.
+- **Shared CI gates:** ruff check clean, ruff format 8024 files already
+  formatted; mypy (AGENTS.md 7-package argv) clean in 1046 files;
+  `check-suite-inventory.py` 21/21; typed-client (13 raw fetch / 46
+  hand-typed, none new); **CI-exact vulture** (`check-vulture-baseline.py
+  packages/*/src --min-confidence 60 --exclude '*/third_party/*'`) **exit 0**,
+  1195 identities matched, base 0d811a2355eb — no ledger amendment needed;
+  radon 124→124; reachability 75 unreachable / dispositions 28 groups OK;
+  promotion-surface, shipped-surface-truth (--require-clean), retired-guidance
+  (505 files), frontend-api-routes (207 call sites → 307 routes),
+  merge-markers, doc-links, backlog-consistency (167 items),
+  frontend-accessibility, secret-field-labels, design-model-egress (38
+  modules / 4 pages) — all green. `check-m3e-conformance-exit.py` **exit 0**
+  (epic exit-readiness waits on siblings #2549/#2551/#2554/#2558/#2274 —
+  consistent with this lane's disposition).
+- **Develop-synced content passes at this head:** parity/golden v2 suites 54
+  passed; `test_unattended_effect_approval_refusal.py` 4 passed;
+  `test_first_run.py` + `test_no_ungoverned_model_path.py` 16 passed.
+- **Docker-harness differential argument (in lieu of a 5.7-min re-run):**
+  `git diff 7609e44d2d HEAD -- packages/hive-conductor` is **empty** — the
+  package is byte-identical to the head where the CI-exact docker e2e harness
+  ran **269 passed, 0 failed, exit 0** (round 4), and the sync's only new
+  runtime module (`governed_invocation.py`) is not in hive-conductor's import
+  closure (grep over backend sources: no match).
+
+## Acceptance disposition (unchanged in substance, re-proven)
+
+AC1 **PARTIAL** — the end-state "no page compiled in that fails the test" is
+blocked on open sibling issues, exactly as the issue's own dependency line
+("Depends on #2861, #2551, #2274") assigns it: the route/chunk burn is
+#2274's (open; shrink-only ledger, decision 7 deletion-last, replacement
+behavior landed + browser-proven in round 4), and pattern picker / import /
+export / widget registry product surfaces are #2861/#2863/#2864's. No
+in-lane repair exists that does not duplicate another issue's authority.
+AC2/DoD, AC3, AC4, AC5 **PROVEN** as above.

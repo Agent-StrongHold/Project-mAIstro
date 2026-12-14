@@ -308,3 +308,47 @@ changed — inventory-delta unchanged at backend +5):
 - AC1 remains PARTIAL, unchanged in kind: subsystem routes still compile to
   lazy chunks; nav is Project-first; the route/row burn stays #2274's authority
   (decision 7), sibling shell scope stays with #2861/#2863/#2864.
+
+## Verification round 6 (2026-12-15, head f63d3f860e) — full independent re-verification, no tree changes
+
+Verify/writer round; no product or test code added or changed
+(inventory-delta unchanged at backend +5). Every claim below re-executed at
+this head (no driver check-*.log files supplied):
+
+- Boundary/DoD non-vacuously re-proven: `node --test
+  tests/ci/shell-boundary.test.cjs` 5/5; independent out-of-tree fixture
+  (shell file importing `../packages/canvas/widget`) → gate **exit 1** naming
+  `src/lib/Bad.tsx`, clean fixture → **exit 0**; `npm run build` (boundary
+  gate first: package.json:8) + `npm run lint` (package.json:10) +
+  `check:keyboard` green; ESLint `no-restricted-imports` at
+  eslint.config.js:86; DesignStudio 78.69 kB / DeckBuilder 31.48 kB ship as
+  package chunks.
+- AC3 re-proven: backend shell/degraded/composition suites **104 passed**;
+  `e2e/package-mount-report.spec.ts` **3/3**; authority chain
+  `backend/main.py:115,157` → `lib/packageMounts.ts:64-67` projection
+  inspected.
+- AC4/AC5 re-proven: `check-frontend-no-bee-theme.py` OK; copy spot-checked
+  (AppShell.tsx:141, WorkspaceAgentDock.tsx:46, first_run.py:42);
+  `check-workspace-retirement.py` 89 entries match; ProjectComposition
+  reuses `services.home_layouts` — no second store/authority.
+- Shared CI gates: ruff check/format clean (8024 files), mypy (AGENTS.md
+  argv) clean (1046 files), suite-inventory 21/21, typed-client none new,
+  CI-exact vulture exit 0 (1195 identities, base 0d811a2355eb), radon
+  124→124, reachability/dispositions OK, promotion-surface,
+  shipped-surface-truth (--require-clean), retired-guidance,
+  frontend-api-routes, merge-markers, doc-links, backlog-consistency,
+  frontend-accessibility, secret-field-labels, design-model-egress all
+  green; `check-m3e-conformance-exit.py` exit 0.
+- Merged-in content: parity/golden v2 54 passed;
+  `test_unattended_effect_approval_refusal.py` 4 passed; `test_first_run.py`
+  + `test_no_ungoverned_model_path.py` 16 passed.
+- Docker-harness differential: `git diff 7609e44d2d HEAD --
+  packages/hive-conductor` empty (byte-identical to the head where the
+  CI-exact harness ran 269 passed / 0 failed), and the sync's
+  `governed_invocation.py` is not in hive's import closure.
+- AC1 remains PARTIAL, unchanged: fresh build still ships subsystem chunks
+  (Goals 10.38 kB, Backlog 22.75 kB, …); dependency #2274 confirmed **open**;
+  the burn and the remaining shell scope (pattern picker, import/export,
+  widget registry) stay with #2274/#2861/#2863/#2864 per the issue's own
+  dependency line. No in-lane repair exists that does not duplicate another
+  issue's authority (shrink-only ledger + ADR decision 7).
