@@ -43,7 +43,12 @@ def _daily_budget(provider: ProviderConfig) -> float:
     return normalized_daily_budget(provider.free_tokens, provider.billing_cycle)
 
 
-def compute_effective_cost(usage_pct: float, provider: ProviderConfig) -> float:
+def compute_effective_cost(
+    usage_pct: float,
+    provider: ProviderConfig,
+    *,
+    shadow_multiplier: float | None = None,
+) -> float:
     """Compute effective cost based on token scarcity.
 
     cost = 1 / ln(remaining_daily_tokens)
@@ -53,6 +58,14 @@ def compute_effective_cost(usage_pct: float, provider: ProviderConfig) -> float:
     - Over quota without paygo: INELIGIBLE_COST (the scorer filters, never scores)
     - Over quota with paygo: above the in-budget ceiling, scaled by overage rate
     - Zero free tokens: 1.0
+
+    `shadow_multiplier` is the quota board's real price signal (#2891): the
+    board's computed burn ratio times the conductor's outbound fee factor.
+    When the board has spoken for this provider, it scales the paygo overage
+    rate — underburned supply ranks cheaper, overburned dearer — replacing the
+    static config rate, which was a presented price that never reflected how
+    fast the quota behind it was actually burning. No quote → the static rate
+    stands, exactly as before.
     """
     has_paygo = provider.overage_cost_per_1k_input > 0 or provider.overage_cost_per_1k_output > 0
 
@@ -63,11 +76,15 @@ def compute_effective_cost(usage_pct: float, provider: ProviderConfig) -> float:
             # always cost MORE than any in-budget free provider, otherwise the
             # router (which divides by cost) would prefer paying over using
             # free in-budget quota. Anchor the floor just above that ceiling,
-            # then add a term proportional to the average overage rate so that
-            # pricier providers rank below cheaper ones.
+            # then add a term proportional to the overage rate so that pricier
+            # providers rank below cheaper ones. The rate is the board's real
+            # shadow price when the board has one (#2891); the static config
+            # rate only when it does not.
             avg_rate = (
                 provider.overage_cost_per_1k_input + provider.overage_cost_per_1k_output
             ) / 2.0
+            if shadow_multiplier is not None:
+                avg_rate = avg_rate * shadow_multiplier
             return _OVER_QUOTA_FLOOR + avg_rate
         return INELIGIBLE_COST
 

@@ -76,8 +76,14 @@ def score_candidate(
     intent: Intent,
     routing_cfg: RoutingConfig,
     usage_pct: float,
+    shadow_multiplier: float | None = None,
 ) -> ModelCandidate | None:
     """Score a single model candidate. Returns None if ineligible (filtered).
+
+    `shadow_multiplier`, when the quota board has published a quote for this
+    model+provider (#2891), scales the paygo overage rate so the router ranks
+    by the real current price rather than the static presented one. See
+    `maistro.router.scarcity.compute_effective_cost`.
 
     Formula: quality^(quality_weight * priority_mult) / (1 + normalized_cost)^cost_weight
 
@@ -114,7 +120,9 @@ def score_candidate(
     adjusted_quality = quality * (1.0 + speed_bonus)
 
     # --- Cost ---
-    effective_cost = compute_effective_cost(usage_pct, provider_cfg)
+    effective_cost = compute_effective_cost(
+        usage_pct, provider_cfg, shadow_multiplier=shadow_multiplier
+    )
 
     has_paygo = (
         provider_cfg.overage_cost_per_1k_input > 0 or provider_cfg.overage_cost_per_1k_output > 0
