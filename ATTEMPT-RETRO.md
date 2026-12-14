@@ -5,6 +5,7 @@
 - Updated docs/testing/issue-2724-current-attempt.md with current-head results, not earlier claims. Worker logs are in job 7b340b394c7943259eb02791e0a76ab4.
 - Tried existing real-PG container with observed configuration and an in-container SQL identity probe; stopped bounded setup investigation after two failures rather than infer a migrated DB.
 - Smallest independent deliverable is truthful current-head verification; earlier no-artifact cycles cannot be solved by repeating local-only tests or manufacturing owner evidence.
+- Salvaged and completed in-progress merge of origin/develop `fb5ff64db236f5a803117fa0d460bd2c0240913c` (#2839/#2827 fusion graph) by resolving the sole conflict in `ATTEMPT-RETRO.md` (preserving L2724 retrospective; #2827 retro preserved in `fb5ff64db2`).
 
 ## What worked
 - Exact vulture: 1196 reviewed identities -> 1196 findings, unclassified 0 (worker-vulture.log). No ledger repair justified.
