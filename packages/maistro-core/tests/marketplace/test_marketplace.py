@@ -286,7 +286,7 @@ async def test_accept_bounty_with_insufficient_cap_fails() -> None:
         await rig.accept(bounty)
     assert (await rig.service.get_bounty(bounty.id)).status == BountyStatus.OPEN
     assert rig.lightning.locks == {}  # nothing locked, nothing charged
-    assert await rig.service.escrow_store.get_by_bounty(bounty.id) is None
+    assert (await rig.service.get_bounty(bounty.id)).escrow_agreement_id is None
 
 
 async def test_accept_bounty_price_irrelevant_if_cap_missing() -> None:
@@ -725,9 +725,9 @@ async def test_in_memory_bounty_store() -> None:
     await store.create(bounty)
     assert await store.get("b1") == bounty
     assert await store.get("nonexistent") is None
-    assert (
-        await store.list_by_customer("c1") == [bounty] and await store.list_by_customer("zz") == []
-    )
+    assert await store.list_open() == [bounty]
+    await store.update(bounty.with_status(BountyStatus.SETTLED))
+    assert await store.list_open() == []
 
 
 async def test_in_memory_escrow_store() -> None:
@@ -735,7 +735,7 @@ async def test_in_memory_escrow_store() -> None:
     escrow = EscrowAgreement(id="e1", bounty_id="b1")
     await store.create(escrow)
     assert await store.get("e1") == escrow
-    assert await store.get_by_bounty("b1") == escrow and await store.get_by_bounty("zz") is None
+    assert await store.get("nonexistent") is None
 
 
 def test_marketplace_ships_no_money_ledger() -> None:

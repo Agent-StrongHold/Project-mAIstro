@@ -73,15 +73,12 @@ class BountyStore(Protocol):
     async def get(self, bounty_id: str) -> Bounty | None: ...
     async def update(self, bounty: Bounty) -> Bounty: ...
     async def list_open(self, bounty_type: BountyType | None = None) -> list[Bounty]: ...
-    async def list_by_customer(self, customer_id: str) -> list[Bounty]: ...
-    async def list_by_maistro(self, maistro_id: str) -> list[Bounty]: ...
 
 
 @runtime_checkable
 class EscrowStore(Protocol):
     async def create(self, agreement: EscrowAgreement) -> EscrowAgreement: ...
     async def get(self, agreement_id: str) -> EscrowAgreement | None: ...
-    async def get_by_bounty(self, bounty_id: str) -> EscrowAgreement | None: ...
     async def update(self, agreement: EscrowAgreement) -> EscrowAgreement: ...
 
 
@@ -89,7 +86,6 @@ class EscrowStore(Protocol):
 class DeliveryStore(Protocol):
     async def create(self, attestation: DeliveryAttestation) -> DeliveryAttestation: ...
     async def get(self, attestation_id: str) -> DeliveryAttestation | None: ...
-    async def get_by_escrow(self, escrow_id: str) -> list[DeliveryAttestation]: ...
     async def update(self, attestation: DeliveryAttestation) -> DeliveryAttestation: ...
 
 
@@ -103,7 +99,6 @@ class ReputationStore(Protocol):
 class StrikeStore(Protocol):
     async def create(self, strike: StrikeRecord) -> StrikeRecord: ...
     async def get_by_maistro(self, maistro_key: str) -> list[StrikeRecord]: ...
-    async def count_by_maistro(self, maistro_key: str) -> int: ...
 
 
 # ---------------------------------------------------------------------------
@@ -201,12 +196,6 @@ class InMemoryBountyStore:
             bounties = [b for b in bounties if b.bounty_type == bounty_type]
         return bounties
 
-    async def list_by_customer(self, customer_id: str) -> list[Bounty]:
-        return [b for b in self._bounties.values() if b.customer_id == customer_id]
-
-    async def list_by_maistro(self, maistro_id: str) -> list[Bounty]:
-        return [b for b in self._bounties.values() if b.accepted_by == maistro_id]
-
 
 class InMemoryEscrowStore:
     def __init__(self) -> None:
@@ -218,12 +207,6 @@ class InMemoryEscrowStore:
 
     async def get(self, agreement_id: str) -> EscrowAgreement | None:
         return self._agreements.get(agreement_id)
-
-    async def get_by_bounty(self, bounty_id: str) -> EscrowAgreement | None:
-        for a in self._agreements.values():
-            if a.bounty_id == bounty_id:
-                return a
-        return None
 
     async def update(self, agreement: EscrowAgreement) -> EscrowAgreement:
         self._agreements[agreement.id] = agreement
@@ -240,9 +223,6 @@ class InMemoryDeliveryStore:
 
     async def get(self, attestation_id: str) -> DeliveryAttestation | None:
         return self._attestations.get(attestation_id)
-
-    async def get_by_escrow(self, escrow_id: str) -> list[DeliveryAttestation]:
-        return [a for a in self._attestations.values() if a.escrow_agreement_id == escrow_id]
 
     async def update(self, attestation: DeliveryAttestation) -> DeliveryAttestation:
         self._attestations[attestation.id] = attestation
@@ -271,9 +251,6 @@ class InMemoryStrikeStore:
 
     async def get_by_maistro(self, maistro_key: str) -> list[StrikeRecord]:
         return [s for s in self._strikes.values() if s.maistro_lightning_key == maistro_key]
-
-    async def count_by_maistro(self, maistro_key: str) -> int:
-        return len(await self.get_by_maistro(maistro_key))
 
 
 class DenyAllCapabilityResolver:

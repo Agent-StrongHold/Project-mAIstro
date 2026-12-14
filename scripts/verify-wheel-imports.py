@@ -113,6 +113,7 @@ CORE_PUBLIC_SURFACE = [
     # as a gap.
     "maistro.interactions",
     "maistro.http",
+    "maistro.marketplace",
     "maistro.memory",
     "maistro.ontology",
     "maistro.orchestrator",
