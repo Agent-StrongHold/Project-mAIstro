@@ -138,6 +138,23 @@ class TestShadowPriceQuote:
         assert quote.routing_multiplier is None
         assert quote.sats_per_1k_tokens == 1100
 
+    def test_zero_burn_window_is_estimated_not_zero_multiplier(self) -> None:
+        # A valid active window with used == 0 ratios to 0.0: no scarcity
+        # evidence, and 0.0 would trip the quote's positivity guard, so fall
+        # back to the estimated price instead of failing publication.
+        quote = shadow_price_quote(
+            model="m",
+            provider="p",
+            reading=_reading(0.0),
+            fee_rate=0.1,
+            sats_base_per_1k=1000.0,
+            price_version="v1",
+        )
+        assert quote.burn_ratio is None
+        assert quote.estimated is True
+        assert quote.routing_multiplier is None
+        assert quote.sats_per_1k_tokens == 1100
+
     def test_unscorable_window_is_estimated_too(self) -> None:
         # The board has a reading, but the window is expired: no ratio exists,
         # so nothing pretends scarcity.

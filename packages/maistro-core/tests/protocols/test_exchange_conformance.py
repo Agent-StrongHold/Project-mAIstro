@@ -280,6 +280,20 @@ class NegativeBalanceExchange(MemoryCreditExchange):
         }
 
 
+class SilentUnfundedExchange(MemoryCreditExchange):
+    """Violates `zero-balance-refuses`: accepts an uncovered exchange and
+    grants provider credits without ever refusing or moving the balance."""
+
+    async def exchange_credits(
+        self, *, agent_principal_id: str, sats: int, quote: dict[str, Any]
+    ) -> dict[str, Any]:
+        return {
+            "credited_provider_credits": _thousands(quote["input_tokens"], quote["output_tokens"]),
+            "charged_sats": 0,
+            "remaining_balance_sats": self._balances.get(agent_principal_id, 0),
+        }
+
+
 # --- the rules, asserted against any adapter --------------------------------
 
 
@@ -378,6 +392,7 @@ async def assert_zero_balance_refuses(exchange: CreditExchange) -> None:
     nothing — no charge, no negative balance."""
     exchange.grant("agent", sats=0, cap_sats=8000)
     quote = await exchange.quote(model_used="m", provider="p", input_tokens=1000, output_tokens=0)
+    excinfo: ExchangeBalanceRefused | None = None
     refused = False
     try:
         await exchange.exchange_credits(
@@ -385,18 +400,15 @@ async def assert_zero_balance_refuses(exchange: CreditExchange) -> None:
             sats=quote["sats_per_1k_tokens"],
             quote=quote,
         )
-    except ExchangeBalanceRefused as excinfo:
+    except ExchangeBalanceRefused as exc:
+        excinfo = exc
         refused = True
         assert excinfo.agent_principal_id == "agent"
         assert excinfo.available_sats == 0
     position = await exchange.balance(agent_principal_id="agent")
-    assert refused or position["available_sats"] == 0, (
-        "an uncovered exchange was neither refused nor left the balance at zero"
-    )
-    if refused:
-        assert position["available_sats"] == 0, "the refusal left a negative balance"
-    else:
-        assert position["available_sats"] == 0, "an uncovered exchange was charged anyway"
+    assert refused, "an uncovered exchange must raise ExchangeBalanceRefused"
+    assert excinfo is not None
+    assert position["available_sats"] == 0, "the refusal left a negative balance"
 
 
 async def assert_settle_reconciles_within_rounding(exchange: CreditExchange) -> None:
@@ -479,5 +491,9 @@ class TestBrokenAdaptersFailTheirRule:
             await assert_cap_only_shrinks(CapRaisingExchange())
 
     async def test_negative_balance_fails_zero_balance_refuses(self) -> None:
-        with pytest.raises(AssertionError, match="neither refused nor left the balance at zero"):
+        with pytest.raises(AssertionError, match="must raise ExchangeBalanceRefused"):
             await assert_zero_balance_refuses(NegativeBalanceExchange())
+
+    async def test_silent_unfunded_exchange_fails_zero_balance_refuses(self) -> None:
+        with pytest.raises(AssertionError, match="must raise ExchangeBalanceRefused"):
+            await assert_zero_balance_refuses(SilentUnfundedExchange())

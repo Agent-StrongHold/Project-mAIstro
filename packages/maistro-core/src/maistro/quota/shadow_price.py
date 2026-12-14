@@ -179,7 +179,10 @@ def shadow_price_quote(
             quoted_at_ts=quoted_at,
         )
     ratio = board_burn_ratio(reading)
-    if ratio is None:
+    # A zero ratio (valid window, `used == 0`) carries no scarcity evidence —
+    # a 0.0 multiplier would both be rejected by the quote's positivity guard
+    # and wrongly advertise a free route — so fall back to the estimated price.
+    if ratio is None or ratio == 0.0:
         multiplier = None
         sats = round(sats_base_per_1k * (1 + fee_rate))
         return ShadowPriceQuote(
