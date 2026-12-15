@@ -40,6 +40,14 @@ export const LANDING_NAV_PATTERN_KEY = "hive_landing_nav_pattern";
 /** JSON string[] of paths whose landing suggestion was dismissed. */
 export const LANDING_SUGGESTION_SUPPRESSED_KEY = "hive_landing_suggestion_suppressed";
 
+/** Same-tab DOM event emitted whenever learned-landing UI state changes. */
+export const LANDING_UI_STATE_EVENT = "hive:landing-ui-state-changed";
+
+export function notifyLandingUiStateChanged(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event(LANDING_UI_STATE_EVENT));
+}
+
 const OWNER_KEY = "hive_ui_state_owner";
 
 // The Simple/Power toggle never gated anything observable and is gone
@@ -70,6 +78,7 @@ export function clearUiState(): void {
   } catch {
     // Storage unavailable (private window, blocked): nothing was kept.
   }
+  notifyLandingUiStateChanged();
 }
 
 /** Stamp the signed-in user as the owner of the stored state, clearing it
@@ -157,6 +166,7 @@ export function writeLandingNavPattern(pattern: LandingNavPattern): void {
       LANDING_NAV_PATTERN_KEY,
       JSON.stringify({ path, streak: pattern.streak, lastAtMs: pattern.lastAtMs }),
     );
+    notifyLandingUiStateChanged();
   } catch {
     // Storage unavailable — no learned proposal.
   }
@@ -186,6 +196,7 @@ export function suppressLandingSuggestion(path: string): void {
   next.add(target);
   try {
     localStorage.setItem(LANDING_SUGGESTION_SUPPRESSED_KEY, JSON.stringify([...next]));
+    notifyLandingUiStateChanged();
   } catch {
     // ignore
   }
