@@ -1,21 +1,15 @@
 ## What I tried
-- Inspected `dispatch-context.json`, `check-0.log` through `check-4.log`, branch status/history, existing repair notes, inventory note, and relevant ADRs.
-- Independently ran `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`.
-- Independently ran `uv run python scripts/check-execution-lifecycles.py`.
-- Confirmed ADR-032 retains one lifecycle detector/classification authority; ADR-081226-6b46 requires provider use through an authorized Binding/Invocation.
-- Inspected `packages/commerce/src/commerce/widgets/order_table.py`; widget action metadata is not an authorization handler. Made no production-code or ledger edits; added no tests (inventory unchanged).
-
+- Scope frozen to issue #2864, assigned branch/head af7a3c461b, the preserved merge of develop 330ca84812, and supplied job evidence; no other issue work.
+- Backed up staged/unstaged incoming work and all three retrospective versions to ../incoming-2864* before resolving the only conflict, ATTEMPT-RETRO.md.
+- Read dispatch-context.json issue acceptance criteria and check-0.log through check-4.log. Read commerce README and relevant ADRs; independent validation follows this merge checkpoint.
+- Preserved all incoming develop files unchanged. Historical lane retrospectives remain in merge parents and external backups; this file records only this attempt.
 ## What worked
-- Vulture gate passed at trusted base `09ad85d61ee5`: 1190 findings, 0 unclassified, `commerce-unused-function: 0`.
-- Supplied validation logs report ruff pass, format pass, 128 commerce tests passed, and suite inventory 128 unique tests with no duplicates.
-- The worktree began clean at assigned head `9ce65da70e64e12acfd2c82fd35764cc8b5fe6e5`.
-
+- git fetch origin succeeded; origin/develop and MERGE_HEAD both resolve to assigned base 330ca84812cf0ec04d6b28044772de45d4030ffd.
+- Supplied logs report ruff/format success, 128 commerce tests passed, and 128 unique inventory tests; these are driver evidence, not independent validation yet.
 ## What didn't
-- Lifecycle gate exited 1: `FAIL: the execution-lifecycle ledger does not match trusted policy` and `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
-- Governed widget action execution is not proven: `order_table.py` supplies status-based action metadata, with no authorized action handler shown in the inspected code.
-- Live BookMaker artifact to Lulu sandbox acceptance remains unverified; supplied tests use generated PDFs and a stub HTTP client.
-
+- Initial git status reported "UU ATTEMPT-RETRO.md": a preserved develop merge, not lost production work.
+- One ADR lookup returned "ENOENT"; resolve the actual filename before reading it.
+- Prior lifecycle and governed-action blockers remain unverified at this checkpoint.
 ## What might work next
-- Have the authorized policy owner land the OrderStatus lifecycle approval on trusted develop; then rerun the lifecycle gate without changing policy or renaming the lifecycle.
-- Implement governed fulfillment actions only through the existing canonical Binding/Invocation authorization seam and add allow/deny tests.
-- With approved credentials and a finalized BookMaker artifact, exercise shell preflight and sandbox submission end to end.
+- Run CI-exact vulture/debt gates and lifecycle gate against trusted origin/develop; do not self-authorize lifecycle debt.
+- Independently run commerce tests, lint/format, and inventory gate; inspect production authorization and preflight seams against every acceptance criterion.
