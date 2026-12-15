@@ -24,3 +24,7 @@
 - Resume when owning lanes land real shell and canvas/catalog/commerce registrations; do not fabricate registration in tests.
 - Implement/verify worksurface materialization against the landed shell authority, then test actual BookMaker import, five approvals, finalized PDF and lossless export/re-import.
 - Add real canonical-state visual regression against #2859 and obtain end-to-end evidence before claiming all acceptance criteria.
+
+## Historical appendices (full text preserved in git history)
+- **#2884 implement round 2** (`330ca84812`, develop side of this merge): stale-baseline capture tooling (`scripts/capture-baseline-provenance.py`), production inventory (`quality/stale-baseline-inventory.json`, 3 artifacts), CI wiring in `Quality / Reachability`, `check-ratchet-provenance.py` exceptions, 37 new tests; full battery green at `2fd7ea7b42` (reachability 75/1628, vulture 1195→1195 CI argv, root tests 7349 passed).
+- **Earlier lanes' retros** (#2889 decomposition rounds, #2888 decomposition, L2886 approval guard): preserved in git history at `683040f48a` / `8bb5b86db7` / `08d1d18c98`.
