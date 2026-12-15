@@ -1,5 +1,19 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Preserved merge repair — job `586936d4e0db45d9a07e489c709ac468`
+
+**BLOCKED, not certified.** Starting tree had an unfinished merge of the exact
+assigned base `2d35c37280`; preserved both diffs and completed it as
+`e91cbd31007a337267359fc8d122905364e613c0`. Full evidence and acceptance limits:
+`docs/testing/issue-2724-validation-e91cbd3100.md`. CI-exact vulture passes
+1195=1195; no ledger repair justified. Provenance/reachability reconciliation
+preserves all identities/rows. Fresh merged-candidate tests: interactions
+111 passed/21 skipped; vectors 188 passed/1 xfailed; internal HITL 169 passed.
+Strict certification exits 1 (ADMISSIBLE 9/9, not CERTIFIED). Current-SHA
+real-PG, hosted CI and deployed email/Entra/Google/scoped-UI/signing UAT remain
+UNVERIFIED; earlier candidate results below are historical, not current proof.
+
+
 ## Verifier/writer round at `573de1ea9f` — job `d94b35f438e74080a25b445975f2fc4b`
 
 **BLOCKED, not certified.** Exact head
