@@ -215,6 +215,11 @@ async function stubProjectHost(
     regions: Record<string, unknown>[];
   },
 ) {
+  await page.addInitScript(() => window.localStorage.setItem("hive_onboarded", "1"));
+  await page.addInitScript(
+    ([ws]) => window.localStorage.setItem("hive_active_workspace_id", ws as string),
+    [WS],
+  );
   await page.route("**/v1/**", (r: Route) => r.fulfill({ json: [] }));
   await page.route("**/health", (r: Route) => r.fulfill({ json: { status: "ok" } }));
   await page.route("**/v1/setup/status", (r: Route) => r.fulfill({ json: { setup_complete: true } }));

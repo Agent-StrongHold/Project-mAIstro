@@ -28,7 +28,7 @@ from typing import Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from maistro.http import shared_client
 from maistro.security.redact import redact
@@ -41,6 +41,11 @@ _REPO_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 _SHA_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _LINK_NEXT_RE = re.compile(r'<([^>]+)>;\s*rel="next"')
+_CLOSING_KEYWORD_RE = re.compile(
+    r"\b(?P<kw>close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(?P<num>[0-9]+)\b",
+    re.IGNORECASE,
+)
+_HEURISTIC_MENTION_RE = re.compile(r"(?<![A-Za-z0-9_])#(?P<num>[0-9]+)\b")
 
 _MAX_TITLE_LEN = 300
 _MAX_BODY_EXCERPT = 1200
@@ -59,7 +64,9 @@ GitHubErrorKind = Literal[
     "stale_head_quarantined",
 ]
 
-CheckStatus = Literal["queued", "in_progress", "completed", "pending", "unknown"]
+# External GitHub REST check-run vocabulary (not a Maistro execution lifecycle);
+# validated against `_KNOWN_CHECK_STATUSES` and `_KNOWN_OVERALL_STATES` on the models.
+CheckStatus = str
 CheckConclusion = Literal[
     "success",
     "failure",
@@ -70,18 +77,13 @@ CheckConclusion = Literal[
     "action_required",
     "stale",
 ]
-ChecksOverallState = Literal[
-    "passing",
-    "failing",
-    "pending",
-    "no_checks",
-    "cancelled",
-    "skipped",
-    "degraded",
-]
+ChecksOverallState = str
 
 _KNOWN_CHECK_STATUSES: frozenset[str] = frozenset(
     {"queued", "in_progress", "completed", "pending", "unknown"}
+)
+_KNOWN_OVERALL_STATES: frozenset[str] = frozenset(
+    {"passing", "failing", "pending", "no_checks", "cancelled", "skipped", "degraded"}
 )
 _KNOWN_CHECK_CONCLUSIONS: frozenset[str] = frozenset(
     {
@@ -201,6 +203,13 @@ class GitHubCheckRun(BaseModel):
     started_at: str | None = None
     completed_at: str | None = None
 
+    @field_validator("status")
+    @classmethod
+    def _validate_status(cls, value: str) -> str:
+        if value not in _KNOWN_CHECK_STATUSES:
+            raise ValueError(f"unsupported check status: {value!r}")
+        return value
+
 
 class GitHubChecksSummary(BaseModel):
     """Truthful check-run summary for one head SHA."""
@@ -217,6 +226,13 @@ class GitHubChecksSummary(BaseModel):
     cancelled_count: int
     observed_at: str
     checks: tuple[GitHubCheckRun, ...] = Field(default_factory=tuple)
+
+    @field_validator("overall_state")
+    @classmethod
+    def _validate_overall_state(cls, value: str) -> str:
+        if value not in _KNOWN_OVERALL_STATES:
+            raise ValueError(f"unsupported checks overall state: {value!r}")
+        return value
 
 
 def parse_repo_full_name(repo: str) -> tuple[str, str]:
@@ -372,19 +388,18 @@ def _extract_next_page_cursor(headers: Mapping[str, str]) -> str | None:
 
 
 def _closing_keyword_evidence(text: str, issue_number: int) -> str | None:
-    pattern = re.compile(
-        rf"\b(?P<kw>close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#{issue_number}\b",
-        re.IGNORECASE,
-    )
-    match = pattern.search(text)
-    if match:
-        return f"closing_keyword:{match.group('kw')} #{issue_number}"
+    target = str(int(issue_number))
+    for match in _CLOSING_KEYWORD_RE.finditer(text):
+        if match.group("num") == target:
+            return f"closing_keyword:{match.group('kw')} #{target}"
     return None
 
 
 def _heuristic_mention_evidence(text: str, issue_number: int) -> str | None:
-    if re.search(rf"(?<![A-Za-z0-9_])#{issue_number}\b", text):
-        return f"mention:#{issue_number}"
+    target = str(int(issue_number))
+    for match in _HEURISTIC_MENTION_RE.finditer(text):
+        if match.group("num") == target:
+            return f"mention:#{target}"
     return None
 
 
@@ -821,7 +836,7 @@ async def fetch_issue_linked_prs(
 def _normalize_check_status(raw_status: Any) -> CheckStatus:
     text = str(raw_status or "unknown").lower()
     if text in _KNOWN_CHECK_STATUSES:
-        return text  # type: ignore[return-value]
+        return text
     return "unknown"
 
 
