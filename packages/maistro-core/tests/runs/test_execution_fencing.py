@@ -26,6 +26,8 @@ from maistro.runs.execution import (
     ExecutionLeaseLapsed,
     _confirmed_lease_deadline,
     _initial_lease_deadline,
+    _LeaseHeartbeat,
+    _LeaseLapse,
 )
 from maistro.runs.lifecycle import (
     InvalidLifecycleTransition,
@@ -701,6 +703,19 @@ def test_monotonic_lease_deadline_helpers_are_conservative() -> None:
         ttl_s=30.0,
         expires_at=now_utc + timedelta(seconds=10.0),
     ) == pytest.approx(132.0)
+    assert _initial_lease_deadline(
+        now_monotonic=100.0,
+        now_utc=now_utc,
+        ttl_s=30.0,
+        expires_at=None,
+    ) == pytest.approx(130.0)
+    assert _confirmed_lease_deadline(
+        renew_started_monotonic=110.0,
+        now_monotonic=122.0,
+        now_utc=now_utc,
+        ttl_s=30.0,
+        expires_at=None,
+    ) == pytest.approx(140.0)
 
 
 @pytest.mark.asyncio
@@ -1092,3 +1107,153 @@ async def test_durable_graph_propagates_lease_lapse_without_terminalizing_run(
         "durable Graph walk must not mark the Run FAILED or CANCELLED on lease lapse; "
         "canonical recovery owns lifecycle terminalization"
     )
+
+
+@pytest.mark.asyncio
+async def test_confirmed_renewal_with_already_expired_timestamp_triggers_lapse() -> None:
+    """A confirmed renewal whose returned expiry is already past must lapse immediately."""
+    projects, graph = await _scope()
+    store = InMemoryRunStore(project_store=projects)
+    node_run = await _running_node_run(store, graph)
+    ttl = timedelta(seconds=0.12)
+    service = AttemptExecutionService(store=store, runtime=PythonExecutionRuntime(), lease_ttl=ttl)
+
+    real_renew = store.renew_lease
+
+    async def _returns_expired(attempt_id: str, **kwargs: Any) -> Any:
+        renewed = await real_renew(attempt_id, **kwargs)
+        assert renewed.execution_lease is not None
+        now = datetime.now(UTC)
+        expired_lease = ExecutionLease(
+            node_run_id=renewed.execution_lease.node_run_id,
+            attempt_id=renewed.execution_lease.attempt_id,
+            lease_epoch=renewed.execution_lease.lease_epoch,
+            holder=renewed.execution_lease.holder,
+            issued_at=now - timedelta(seconds=2),
+            expires_at=now - timedelta(seconds=1),
+        )
+        return renewed.model_copy(update={"execution_lease": expired_lease})
+
+    store.renew_lease = _returns_expired  # type: ignore[method-assign]
+
+    async def _slow_work(*_args: Any, **_kwargs: Any) -> str:
+        await asyncio.sleep(3600)
+        return "never"
+
+    with pytest.raises(ExecutionLeaseLapsed, match="confirmed lease expiry already passed"):
+        await asyncio.wait_for(
+            service.execute(node_run.node_run_id, {}, {}, executor=_slow_work),
+            timeout=2.0,
+        )
+
+
+@pytest.mark.asyncio
+async def test_completing_while_renewal_in_flight_detaches_without_blocking() -> None:
+    """Stopping the heartbeat mid-renewal cancels and detaches the in-flight RPC."""
+    projects, graph = await _scope()
+    store = InMemoryRunStore(project_store=projects)
+    node_run = await _running_node_run(store, graph)
+    ttl = timedelta(seconds=0.12)
+    service = AttemptExecutionService(store=store, runtime=PythonExecutionRuntime(), lease_ttl=ttl)
+
+    renewal_entered = asyncio.Event()
+    release_renewal = asyncio.Event()
+
+    async def _in_flight_renew(*_args: Any, **_kwargs: Any) -> Any:
+        renewal_entered.set()
+        try:
+            await release_renewal.wait()
+        except asyncio.CancelledError:
+            await release_renewal.wait()
+        raise ConnectionError("released after completion")
+
+    store.renew_lease = _in_flight_renew  # type: ignore[method-assign]
+
+    async def _completes_during_renewal(*_args: Any, **_kwargs: Any) -> str:
+        await asyncio.wait_for(renewal_entered.wait(), timeout=2.0)
+        return "done"
+
+    try:
+        attempt = await asyncio.wait_for(
+            service.execute(node_run.node_run_id, {}, {}, executor=_completes_during_renewal),
+            timeout=2.0,
+        )
+        assert attempt.status is AttemptStatus.COMPLETED
+    finally:
+        release_renewal.set()
+
+
+@pytest.mark.asyncio
+async def test_consecutive_transient_failures_reaching_lapse_bound_trigger_lapse() -> None:
+    """Reaching ceil(TTL / interval) consecutive transient failures triggers lapse."""
+    projects, graph = await _scope()
+    store = InMemoryRunStore(project_store=projects)
+    node_run = await _running_node_run(store, graph)
+    attempt = await store.create_attempt(
+        node_run.node_run_id,
+        lease_holder="worker-bound",
+        lease_ttl=timedelta(seconds=30.0),
+    )
+    assert attempt.execution_lease is not None
+
+    async def _always_fails(*_args: Any, **_kwargs: Any) -> Any:
+        raise ConnectionError("transient store outage")
+
+    store.renew_lease = _always_fails  # type: ignore[method-assign]
+
+    runtime_task = asyncio.create_task(asyncio.sleep(3600))
+    lapse = _LeaseLapse()
+    heartbeat = _LeaseHeartbeat(
+        store=store,
+        attempt_id=attempt.attempt_id,
+        token=attempt.execution_lease.fencing_token,
+        ttl=timedelta(seconds=30.0),
+        expires_at=attempt.execution_lease.expires_at,
+        runtime_task=runtime_task,
+        lapse=lapse,
+    )
+    try:
+        assert await heartbeat._run_single_tick() is True
+        assert await heartbeat._run_single_tick() is True
+        assert await heartbeat._run_single_tick() is False
+        assert lapse.triggered is True
+        assert lapse.consecutive_failures == 3
+        assert "failed through lease TTL" in lapse.reason
+        with pytest.raises(asyncio.CancelledError):
+            await runtime_task
+    finally:
+        await AttemptExecutionService._cancel_unfinished_runtime(runtime_task)
+
+
+@pytest.mark.asyncio
+async def test_swallowing_cancellation_after_lapse_still_raises_and_cancel_helper_stops_task() -> (
+    None
+):
+    """Normal return after lapse raises ExecutionLeaseLapsed; unfinished tasks are cancelled."""
+    projects, graph = await _scope()
+    store = InMemoryRunStore(project_store=projects)
+    node_run = await _running_node_run(store, graph)
+    ttl = timedelta(seconds=0.06)
+    service = AttemptExecutionService(store=store, runtime=PythonExecutionRuntime(), lease_ttl=ttl)
+
+    async def _refuses(*_args: Any, **_kwargs: Any) -> Any:
+        raise StaleLeaseRenewal("superseded")
+
+    store.renew_lease = _refuses  # type: ignore[method-assign]
+
+    async def _swallows_cancel(*_args: Any, **_kwargs: Any) -> str:
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            return "swallowed"
+        return "unreachable"
+
+    with pytest.raises(ExecutionLeaseLapsed):
+        await asyncio.wait_for(
+            service.execute(node_run.node_run_id, {}, {}, executor=_swallows_cancel),
+            timeout=2.0,
+        )
+
+    pending = asyncio.create_task(asyncio.sleep(3600))
+    await AttemptExecutionService._cancel_unfinished_runtime(pending)
+    assert pending.cancelled()
