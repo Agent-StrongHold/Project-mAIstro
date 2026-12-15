@@ -174,6 +174,24 @@ rather than trusted, logs saved under that job directory):
 
 Nothing else changed: no test, source, ledger, or baseline edit was made.
 
+## Focused validation round — job 3bf12d8d7e5448f2bdccbb0ae846c260
+
+At the unchanged branch head `f328fe387a` (`git fetch origin`: origin/develop still
+`330ca84812`, zero marketplace grant rows), re-executed rather than trusted:
+
+- `ruff check .` / `ruff format --check .`: exit 0; **36 marketplace + 5 boundary tests
+  pass**; the four AC-named tests pass by name fresh.
+- CI-exact `uv run mypy --strict packages/maistro-core/src` (quality.yml:2967): **clean,
+  929 source files** — a gate prior rounds had not run.
+- Wheel surface: `uv build --package maistro-core --wheel` + `verify-wheel-imports.py
+  --dist dist/ --only maistro-core --mode bare` → **74 checks pass**; the registered
+  `maistro.marketplace` public surface imports from a clean no-extras venv.
+- All remaining gates exit 0: suite inventory (+36 delta, no test change), reachability
+  (75/1628), dispositions, stale-baselines, provenance verify, suite-inventory. CI-exact
+  vulture exit 1, **identical 1195 → 1241 signature**. Driver logs were absent again;
+  fresh command logs saved under this job directory.
+- No test, source, ledger, or baseline edit this round; `inventory-delta` unchanged (+36).
+
 ## Additional library coverage
 
 Plus the holes the first attempt left: the maistro cannot release its own escrow
