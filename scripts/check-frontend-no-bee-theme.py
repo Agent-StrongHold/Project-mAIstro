@@ -102,6 +102,11 @@ WORD_PATTERNS: tuple[re.Pattern[str], ...] = (
 #: spec owns the decision to extend it.
 ALLOWED_IDENTIFIERS: tuple[re.Pattern[str], ...] = (
     re.compile(r"core-host[\w-]*", re.IGNORECASE),  # package/container/workflow slugs
+    # The cutover renamed the package but kept the CI check/job names
+    # (hive-conductor-e2e, -e2e-ui, -compose-durability, ...) stable against
+    # the live GitHub ruleset, so those slug-shaped identifiers still appear
+    # in tree text (comments, spec fixtures) and must stay stripped here.
+    re.compile(r"hive-conductor[\w-]*", re.IGNORECASE),  # legacy CI check/job slugs
     re.compile(r"hive_[A-Za-z0-9_]+"),  # localStorage keys (hive_onboarded, ...)
     re.compile(r"HIVE_[A-Z0-9_]+"),  # environment variables
     re.compile(r"hive\.rum\.v1"),  # RUM wire contract
