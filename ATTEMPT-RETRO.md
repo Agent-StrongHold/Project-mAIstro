@@ -1,17 +1,22 @@
 ## What I tried
-- Verified clean starting HEAD 59fa9e59a4 (assigned head); develop base 09ad85d61ee5 confirmed an ancestor — no sync conflict. Prior implementation preserved; no source/ledger edits.
-- Diagnosed the two immediately prior "attempts": job bbc709318f result.json shows a gemini provider error ~2 s in (thought_signature 400) — no validation work was done; the substantive prior state is attempt 3's BLOCKED retro at this head.
-- Read all 722 captured comments through 2026-12-15T00:31:15Z: only progress markers + provider-error retro, no owner CI/UAT artifact. Job directory again has no check-*.log — driver verification unavailable; everything re-executed locally.
-- Executed full battery at this head: cert --json (ADMISSIBLE 9/9, certified=False), cert --gate (exit 1 as designed), CI-exact vulture (1195=1195), ruff check/format (exit 0), focused pack (305 passed, 1 xfailed), suite inventory (21 ok), doc links (0 broken), hive HITL/interaction (169 passed).
-- NEW this round: real-PG pack re-executed at this head — fresh PG18 database migrated alembic zero→077, MAISTRO_REQUIRE_PG_LEGS=1, 47 passed / 0 skipped (durable invite store, replica races, independent-branch progress, real-OIDC door, HTTP→PG continuation, SIGKILL process restart). Recorded in docs/testing/issue-2724-validation-59fa9e59.md.
+- Frozen scope: issue #2724 only; assigned HEAD 0188fd572089205070045d18d41b296cec0d9920 and base 09ad85d61ee53730151f1b757bcb3cb027c3f643. No GitHub mutations or refreshed issue lists.
+- Inspected git log -20, diff --stat, status, repository instructions, previous retrospective and supplied dispatch snapshot. Starting tree clean; no salvage patch needed.
+- Prior attempts produced durable documentation commits but not certification: missing external owner evidence, not an established source defect. This round checks actual evidence before proposing repairs.
+- Job directory contains no check-*.log; driver validation evidence unavailable.
+- Inspected production canonical_settlement.py and adjacent forwarding tests: production calls settle_interaction with canonical authorization, refusing governed approvals rather than introducing a second approval authority.
+- Ran uv run ruff check .; uv run ruff format --check .; scoped pytest interactions + server composition; hive-conductor HITL/interaction regressions. No source/tests/ledger edits; inventory delta not needed.
 ## What worked
-- Every lane-executable check is green at 59fa9e59a4; the strict certification gate's exit 1 is the designed refusal of an empty claims table (ledger exit_ready=false, candidate_sha=null, claims={}).
-- Real-PG legs confirm the shipped composition end-to-end on real PostgreSQL 18 at alembic 077, closing the "not re-executed at this head" gap from the prior two rounds.
-- Operator-environment error caught and documented: asyncpg rejects the postgresql+asyncpg:// dialect form in MAISTRO_TEST_PG_DSN (31 setup errors); plain postgresql:// passes — first failing run preserved as evidence, not hidden.
+- Prior implementation and evidence preserved at assigned HEAD; no competing execution or authorization path introduced.
+- Exact vulture command passed: 1195 reviewed identities -> 1195 findings, unclassified=0, never_allowlist=0. No ledger repair justified.
+- Ruff check and format passed (8142 files). uv run pytest packages/maistro-core/tests/interactions packages/maistro-server/tests/api/test_interaction_invite_store_composition.py -x -q: 104 passed, 17 skipped.
+- uv run pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -x -q: 169 passed, 5381 deselected; AC3 locally proven at assigned SHA.
+- Read relevant Proposed interaction ADR and Accepted crypto-bound approval ADR; canonical settlement and exact-effect signing remain requirements, not replaceable by local preflight.
 ## What didn't
-- AC4 remains unmet and unmet-by-design from this lane: no owner-supplied hosted CI at a pinned candidate SHA and no deployed email → Entra AND Google → scoped UI → exact-effect signing UAT exists anywhere in the supplied dispatch; the lane may not push and must not hand-edit claims.
-- No check-*.log was supplied for the eleventh consecutive round; driver verification stays unavailable.
+- Strict certification exited 1: "#2724 ADMISSIBLE at 0188fd572089205070045d18d41b296cec0d9920: landed=9/9 missing=none"; certified=False, not a repairable scanner failure.
+- Supplied issue body and newest five of 725 captured comments contain no new owner artifact; latest comment repeats the prior external blocker. No live-provider evidence inferred from progress markers.
+- AC1/AC2 production certification UNVERIFIED: focused tests are local and 17 PG-dependent cases skipped; real-PG restart/race/continuation not re-executed this round. Prior reports are not adopted as new evidence.
+- AC4/DoD UNVERIFIED: ledger lines 6-7 have exit_ready=false, candidate_sha=null, and claims remain empty; no current candidate-pinned hosted CI or deployed email -> Entra AND Google -> scoped UI -> exact-effect signing UAT established. Local tests cannot supply these.
 ## What might work next
-- Owner supplies green hosted CI pinned to a candidate SHA plus deployed positive/negative UAT (both providers, scoped UI, exact-effect signing); then a certification round re-runs real-PG legs and requires strict --gate success against truthful claims.
-- Do not repeat local-only validation without a new failing gate or new owner artifact; everything executable is already green at this head. Previous full retro preserved at cafae4f723:ATTEMPT-RETRO.md.
-- Checked 1 issue; certified 0; skipped 0; BLOCKED on external owner evidence, not on unbanked vulture debt.
+- Owner must supply candidate-pinned hosted CI and deployed positive/negative UAT for both providers, scoped UI and exact-effect signing. Then re-run required real-PG legs and strict certification at that candidate; do not manufacture claims or weaken the gate.
+- Do not repeat the full local battery absent new failing evidence or owner artifacts. Smallest justified deliverable is this committed evidence checkpoint, not speculative code.
+- Checked 1; done/certified 0; skipped issues 0; unexpected errors 0; BLOCKED. Next: external owner evidence.
