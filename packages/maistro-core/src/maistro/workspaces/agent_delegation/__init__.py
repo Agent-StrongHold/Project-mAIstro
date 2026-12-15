@@ -25,6 +25,7 @@ from maistro.workspaces.agent_delegation.store import (
     revoke_event,
     validate_delegate_agent,
 )
+from maistro.workspaces.agent_delegation.wiring import wire_workshop_agent_grant_store
 
 __all__ = [
     "ADMITTED_EVENT_TYPE",
@@ -46,4 +47,5 @@ __all__ = [
     "grant_event",
     "revoke_event",
     "validate_delegate_agent",
+    "wire_workshop_agent_grant_store",
 ]

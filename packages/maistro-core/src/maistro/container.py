@@ -125,6 +125,8 @@ from maistro.tasks.admission import WorkspaceRoutingAdmitter
 from maistro.tasks.idempotency import TaskIdempotencyStore, wire_task_idempotency
 from maistro.types.config import AgentConfig
 from maistro.types.errors import AgentError, ConfigError
+from maistro.workspaces.agent_delegation.store import WorkshopAgentGrantStore
+from maistro.workspaces.agent_delegation.wiring import wire_workshop_agent_grant_store
 from maistro.workspaces.backlog.store import BacklogItemStore
 from maistro.workspaces.backlog.wiring import wire_backlog_store
 from maistro.workspaces.backlog_history.store import BacklogHistoryStore
@@ -319,6 +321,16 @@ class Container:
     #: seam below — or constructed directly by a consumer that publishes its
     #: own tenant policy over this same store.
     referral_attribution_store: ReferralAttributionStore = None  # type: ignore[assignment]  # wired in create_container
+    #: Workspace-scoped Workshop Agent delegation grants (#2882), on the
+    #: deployment's selected backend. Raw store on purpose: grant and revoke
+    #: re-decide Workspace ADMINISTER inside the store, and admission under a
+    #: grant is the canonical Run admission seam
+    #: (`maistro.runs.store_boundary.RunStoreBoundary`) — the boundary is
+    #: handed this store, so a revoked delegation refuses admission and
+    #: resumption immediately. Delegation is authority only: the agent itself
+    #: is M3 (#804), and unattended use still needs signed capability-chain
+    #: verification, which no grant here asserts.
+    workshop_agent_grant_store: WorkshopAgentGrantStore = None  # type: ignore[assignment]  # wired in create_container
     #: Workspace/Project-scoped BacklogItems (#98), on the Project store's backend.
     backlog_store: BacklogItemStore = None  # type: ignore[assignment]
 
@@ -3357,6 +3369,26 @@ async def create_container(
             provider_registry=provider_registry,
         )
 
+        # Workshop Agent delegation grants (#2882) ride the same backend
+        # decision as referral attribution (#2717): a PostgreSQL pool selects
+        # the durable store, creating the grants table at wiring; SQLite
+        # selects its twin; no database selects the in-memory reference with
+        # a loud warning, because an authority that forgets its own
+        # revocations on restart is not the delegated authority #2882 asks
+        # for. Wired after `capability_effects` so the audit envelopes for
+        # grant/revoke/admission append to the canonical EventStore the
+        # process actually publishes through — the same envelope authority
+        # every other canonical event rides — rather than a lookalike store
+        # reconstructed here. `RunStoreBoundary` (main's production
+        # admission fence) is handed this store, so delegated admission and
+        # resumption re-decide against the durable grant on every call.
+        workshop_agent_grant_store = await wire_workshop_agent_grant_store(
+            db_pool,
+            pg_pool=pg_pool,
+            workspace_store=workspace_store,
+            event_store=capability_effects.event_store,
+        )
+
         # --- Governed communication adapters (#2707) -----------------------------
         # An operator-declared ``communication.email`` Binding becomes a real
         # Channel on the process delivery registry, so an external-interaction
@@ -3549,6 +3581,7 @@ async def create_container(
             campaign_store=campaign_store,
             goal_store=goal_store,
             referral_attribution_store=referral_attribution_store,
+            workshop_agent_grant_store=workshop_agent_grant_store,
             working_log=working_log,
             run_store=run_store,
             run_reader=ScopedRunReader(run_store, workspace_store, project_scope_store),
