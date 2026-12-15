@@ -1314,6 +1314,26 @@
       "effect_owner": "stores.home_layouts"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/place",
+      "handler": "place_project_view_adaptive",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "governed bring-it-here adaptive placement routed through compose_adaptive_scope; validates hosted module registry, respects locks/dirty panels, refuses silent eviction, and records surgical undo receipt (#2809)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/undo",
+      "handler": "undo_project_view_adaptive",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "surgically reverts a still-matching adaptive layout placement without overwriting external edits or locked panels; revision-checked and idempotent (#2809)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/discovery.py",
       "method": "PUT",
       "route": "/{workspace_id}/discovery/config",
