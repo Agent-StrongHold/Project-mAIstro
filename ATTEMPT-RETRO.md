@@ -1,22 +1,26 @@
 ## What I tried
-- Read the issue acceptance criteria in `dispatch-context.json`, the driver logs (`check-0.log` through `check-4.log`), `docs/README.md`, and relevant commercial-ownership and execution-lifecycle ADR material.
-- Re-ran `uv run pytest packages/commerce/tests -x -q` and `uv run python scripts/check-suite-inventory.py`.
-- Re-ran the CI-exact vulture gate with the actual shell-expanded path: `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`.
-- Ran `RATCHET_BASE_REV=2d35c37280b8... uv run python scripts/check-execution-lifecycles.py`; retained the existing OrderStatus vocabulary and did not self-authorize it or alter the ledger.
-- A first vulture invocation quoted `packages/*/src`, preventing glob expansion; reran unquoted successfully.
+- Processed only assigned issue #2864 at c1fecc47aa40; starting worktree clean.
+- Read supplied dispatch issue body, check-0..4.log, commerce production/tests, ADR-032 and ADR-081226-6b46, and CI exact-debt workflow.
+- Ran all three exact-debt-ledger steps with RATCHET_BASE_REV=b186f8b8f5846073278919dffdf5c220fbb86a3e, plus execution-lifecycle gate.
+- Ran root Ruff lint/format, commerce pytest, scoped suite inventory and git diff --check.
+- Added REPAIR-2864-JOB-1be1b071.md; updated this retrospective. Preserved inherited implementation and ledgers; no new tests.
 
 ## What worked
-- Commerce package suite: 128 passed. CI driver `check-0.log` through `check-4.log` independently record sync, ruff, formatting, 128 passing tests, and inventory success.
-- Suite inventory command passed all 22 suites and reports `packages/commerce/tests: 128`.
-- Vulture gate reports 1,190 findings, `commerce-unused-function: 0`, `unclassified: 0`, and `never_allowlist: 0`; no ledger edit is needed.
-- The source and tests contain shell preflight/submission coverage, including honest remote-artifact refusal; inventory note explicitly limits this to a stubbed provider boundary and says live sandbox/actual BookMaker export remain unverified.
+- Provenance PASS (60 consumers), shipped-surface truth PASS, Vulture PASS (1190 findings, 0 unclassified, commerce-unused-function 0).
+- Ruff lint and format PASS; commerce suite 128 passed; inventory confirms 128 unique tests and no duplicates.
+- Preflight production code validates both local artifacts and refuses remote URLs; passing shell tests exercise that behavior.
+- Verified actual trusted merge-base is 2d35c37280b8, despite supplied develop tip being b186f8b8f584.
+- Existing inventory delta +128 accurately matches measured collection; no ledger amendment justified.
 
 ## What didn't
-- Execution-lifecycle ratchet exits 1: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`. The branch ledger entry is not sufficient because the checker requires authorization already present at the trusted base. This is a policy-owner/develop prerequisite; changing lifecycle states to conceal discovery or adding a branch-local authorization would violate the ratchet.
-- The initial quoted vulture command exited 1 with `Error: /home/dev/Git/wt/auto-2864-2864-commerce-package-order-fulfillmentprovider/packages/*/src could not be found.` This was only a shell-glob invocation error; the corrected CI-exact command passed.
-- The actual finalized BookMaker artifact through the live Lulu sandbox and widget action execution through server-side reauthorization were not demonstrated by these checks.
+- Lifecycle gate exits 1: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
+- Read typo returned `ENOENT: no such file or directory` for packages/commerce/services/commerce.py; corrected source reads use packages/commerce/src/commerce/services/commerce.py.
+- Widget tests assert metadata, not authorized action execution; live BookMaker-to-Lulu DoD remains UNVERIFIED because generated PDFs/stub HTTP are not live evidence.
+- SecretBackend tests call private `_ensure_client`; service checks `is_configured` before submission, so public secret-only service acceptance is UNVERIFIED.
+- Named exact-debt failure was not reproducible. Prior-authorization policy prevents branch-local lifecycle self-approval; no bypass attempted.
 
 ## What might work next
-- Ask the authorized policy owner to land the `commerce.types::OrderStatus` lifecycle authorization on trusted develop separately, then rerun the unchanged lifecycle gate with the trusted base.
-- After that prerequisite, revalidate hosted checks and perform a credential-approved live sandbox run using an actual finalized BookMaker export.
-- Verify widget actions are invoked through the existing canonical server-side authorization path before treating widget acceptance as complete; do not introduce a parallel authorization authority.
+- Authorized policy owner separately lands lifecycle approval on trusted develop; rerun unchanged gate against the resulting integration base.
+- Add public-service secret-only submission regression coverage and repair lazy credential admission without introducing another authorization path.
+- Connect widget actions to canonical authorized Binding/Invocation and add allow/deny tests with required inventory delta.
+- Run actual finalized BookMaker artifacts through shell to approved live Lulu sandbox, then verify hosted merge-candidate checks.
