@@ -1,5 +1,31 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Verifier/writer round at `ed6e66cd82` — job `c5dccdbc7c2844ff8239a8f324cf3f23`
+
+**BLOCKED, not certified.** Exact head `ed6e66cd82c10009b5f5a5e7eaf8d330647dfbe2`
+(the assigned starting head; source tree byte-identical to the previously
+validated `79818ea54c` — delta is retrospective markdown only). The supplied
+job directory had no driver `check-*.log` files (eleventh consecutive round);
+the battery was re-executed fresh by the worker. The immediately prior job
+(`99c378feabcf`) died ~2 s in to a provider 429 quota error with `checks: []`
+— it performed no validation work. Full command table and disposition:
+`docs/testing/issue-2724-validation-ed6e66cd.md`. Highlights: certification
+`--json` exit 0 (ADMISSIBLE, 9/9 landed, sha `ed6e66cd82c1…`), strict `--gate`
+exit 1 as designed; ledger `exit_ready=false`, `candidate_sha=null`,
+`claims={}`, `waiting_on` covering AC1–AC4 and DOD; CI-exact vulture
+1195=1195; ruff check/format exit 0; focused pack 111 passed / 21 PG-gated
+skips; certification + adversarial vectors 188 passed / 1 xfailed; HITL 169
+passed; suite inventory 21 ok; doc links 0 broken; `git diff --check` clean.
+New this round: **first real-PG legs at this candidate** — fresh PG18 database
+`cert2724_ed6e66cd` migrated zero → `077` (the A10 #2724 migration),
+`MAISTRO_REQUIRE_PG_LEGS=1`: **47 passed, 0 skipped**, including the SIGKILL
+uvicorn restart and one-use replica races. All 736 captured comments checked
+to 06:00Z: newest entries are lane retros only — **no owner CI/UAT artifact**.
+AC4 (hosted CI at pinned candidate SHA; deployed email → Entra AND Google →
+scoped UI → exact-effect signing UAT) remains the sole blocker; the lane may
+not push or manufacture claims. No test, source or quality-ledger change:
+suite inventory unchanged, no `inventory-notes` delta required.
+
 ## Verifier/writer round at `c7d49bfe34` — job `ab539643d9ae461ebda0633d8e0e6362`
 
 **BLOCKED, not certified.** Exact head `c7d49bfe34586b2eba67f1fb79b1a347454e32ee`
