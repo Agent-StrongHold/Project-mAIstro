@@ -1,20 +1,23 @@
 ## What I tried
-- Re-read repository `AGENTS.md`, ADR-032, issue #2864 body from `dispatch-context.json`, and supplied `check-0.log` through `check-4.log`; verified starting HEAD `199e492cac444dd0da4a6498d18e58c1cd615ea6` and clean worktree.
-- Reviewed commerce package source/tests and reran focused pytest, repository Ruff lint/format, Vulture exact-debt scan, and execution-lifecycle gate.
-- Made no production, test, or policy edits: the Vulture failure named by the repair brief does not reproduce, while the lifecycle gate is blocked by trusted-base authorization per ADR-032.
+- Froze scope to issue #2864 at assigned HEAD 7c55903bd4ca; worktree was clean.
+- Read repository instructions, ADR-032, captured issue body, supplied check-0.log through check-4.log, commerce service/widget source and adjacent tests.
+- Ran all three exact-debt-ledger commands with RATCHET_BASE_REV=origin/develop after resolving it to supplied base 330ca84812cf.
+- Ran lifecycle gate, commerce pytest, repository Ruff lint/format, suite inventory, console help and git diff check.
+- Wrote REPAIR-2864-JOB-09933548.md; left production/tests/policy unchanged because the named Vulture failure does not reproduce.
 
 ## What worked
-- `uv run pytest packages/commerce/tests -x -q`: 128 passed (one pytest deprecation warning); supplied check-3 reports the same result.
-- `uv run ruff check .` and `uv run ruff format --check .`: passed; supplied check-1 and check-2 also passed.
-- Exact CI Vulture command reports 1190 findings, 0 unclassified, and `commerce-unused-function: 0`; supplied check-0, check-4 show dependencies and 128-test inventory pass.
-- Existing package tests cover the declared commerce protocols/services/providers/widgets and CLI behavior; no inventory delta is needed because no tests were added.
+- Provenance and shipped-surface truth checks passed; CI-exact Vulture scan passed: 1190 findings, 0 unclassified, commerce-unused-function 0.
+- `uv run pytest packages/commerce/tests -x -q`: 128 passed; suite inventory confirms 128 unique identities, no duplicates.
+- `uv run ruff check .`, `uv run ruff format --check .`, `uv run commerce --help`, and `git diff --check` passed.
+- Existing preflight tests exercise real local PDF validation and refusal paths; CLI tests exercise non-book formats without canvas.
 
 ## What didn't
-- `uv run python scripts/check-execution-lifecycles.py` exits 1 with: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
-- ADR-032 says candidate-only lifecycles require prior trusted-base authorization; changing the ledger on this branch would not resolve that policy gate.
-- Issue DoD's live finalized BookMaker artifact-to-Lulu-sandbox flow is UNVERIFIED by the locally available generated-artifact/stubbed-provider tests. Server-side reauthorization of widget actions is also UNVERIFIED.
+- `uv run python scripts/check-execution-lifecycles.py` exits 1: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
+- ADR-032 section 7 explicitly requires an already-landed grant; candidate ledger changes cannot fix this policy blocker.
+- Actual BookMaker artifact-to-live-sandbox acceptance remains UNVERIFIED: CLI test uses generated PDFs and a stub provider.
+- Canonical server widget-action reauthorization remains UNVERIFIED: widget tests exercise descriptors, not actor allow/deny decisions.
 
 ## What might work next
-- An authorized policy owner should land `OrderStatus` lifecycle authorization on trusted develop; rerun the lifecycle gate unchanged afterward.
-- Exercise the shell DoD with approved sandbox credentials and an actual finalized BookMaker artifact, recording provider acceptance without secrets.
-- Verify widget action binding through the canonical server authorization path, adding meaningful allowed/denied tests and an inventory delta if coverage is needed.
+- Authorized policy owner lands OrderStatus lifecycle authorization on trusted develop separately; rerun unchanged lifecycle gate afterward.
+- Host owner binds commerce widget actions through existing canonical server authorization and adds meaningful actor allow/deny tests plus inventory note.
+- With approved sandbox credentials and a finalized BookMaker export, run shell preflight/submission and retain sanitized provider acceptance evidence.
