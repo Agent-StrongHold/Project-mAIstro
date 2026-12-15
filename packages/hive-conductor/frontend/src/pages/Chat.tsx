@@ -18,6 +18,7 @@ import type {
   ToolStep,
 } from "../lib/chatUi";
 import { useWorkspaces } from "../context/WorkspaceContext";
+import { VoiceLiveControls } from "../components/VoiceLiveControls";
 
 const SOURCE_LABEL: Record<BriefField["source"], string> = {
   user: "you",
@@ -475,7 +476,17 @@ export default function ChatPage() {
   ]);
 
   const sendMessage = useCallback(
-    async (text: string) => {
+    async (
+      text: string,
+      opts?: {
+        /** Voice-mode linkage (#2810): reports the canonical Run id when the
+         * turn commits, or failure when the stream never completes. The
+         * persisted assistant text is reported with it so the live voice
+         * transport can voice the canonical turn (#2810 review). The
+         * callback fires exactly once per send. */
+        onDone?: (runId?: string, failed?: boolean, assistantText?: string) => void;
+      },
+    ) => {
       if (
         !text.trim() ||
         streaming ||
@@ -483,12 +494,20 @@ export default function ChatPage() {
         !activeWorkspaceId ||
         !activeId
       ) {
+        opts?.onDone?.(undefined, true);
         return;
       }
       sendInFlightRef.current = true;
       const sessionId = activeId;
       const turnId = generateId();
       const epoch = streamEpochRef.current;
+      // Voice-mode linkage (#2810): onDone fires exactly once per send, and
+      // only after `sendInFlightRef` has been released in `finally` so a
+      // queued next turn can re-enter `sendMessage` without tripping the
+      // in-flight guard.
+      const settledRef = { current: false };
+      let donePayload: { runId?: string; text?: string } | null = null;
+      let streamedText = ""; // accumulated deltas, for the voice-mode callback
       streamAbortRef.current?.abort();
       const abort = new AbortController();
       streamAbortRef.current = abort;
@@ -547,7 +566,6 @@ export default function ChatPage() {
         let buffer = "";
         let gotContent = false;
         let streamed = false; // any content tokens arrived via `delta`
-
         for (;;) {
           const { value, done } = await reader.read();
           if (done) break;
@@ -578,6 +596,7 @@ export default function ChatPage() {
             } else if (evt.type === "delta") {
               if (evt.content) {
                 streamed = true;
+                streamedText += evt.content;
                 patchAssistant((m) => ({ ...m, status: undefined, content: m.content + evt.content }));
               }
             } else if (evt.type === "thinking") {
@@ -610,6 +629,13 @@ export default function ChatPage() {
                 status: undefined,
                 content: streamed ? m.content : evt.content || m.content || "",
               }));
+              if (!settledRef.current) {
+                settledRef.current = true;
+                donePayload = {
+                  runId: typeof evt.run_id === "string" ? evt.run_id : undefined,
+                  text: streamed ? streamedText : evt.content || "",
+                };
+              }
             }
           }
         }
@@ -653,9 +679,33 @@ export default function ChatPage() {
           setStreaming(false);
           setTimeout(() => textareaRef.current?.focus(), 0);
         }
+        // Voice-mode linkage (#2810): a stream that ended without a `done`
+        // frame (abort, transport error, server failure) is a failed turn.
+        // onDone is deferred to here — after the send guard is released —
+        // so the dispatcher's next queued turn is not rejected (and dropped)
+        // by the guard on synchronous re-entry.
+        if (!settledRef.current) {
+          settledRef.current = true;
+          opts?.onDone?.(undefined, true);
+        } else if (donePayload) {
+          opts?.onDone?.(donePayload.runId, false, donePayload.text);
+        }
       }
     },
     [activeId, streaming, model, sessions, updateSession, activeWorkspaceId],
+  );
+
+  /** The voice mode's only send path (#2810): one finalized audio transcript
+   * joins the same durable session and the same canonical Run admission as
+   * typed text. `onSettled` reports the Run id, the persisted assistant text
+   * (for canonical read-back over the live transport, #2810 review) or
+   * failure, which VoiceLive turns into turn_committed / turn_failed
+   * telemetry. */
+  const sendVoiceTranscript = useCallback(
+    (text: string, onSettled: (runId?: string, failed?: boolean, assistantText?: string) => void) => {
+      void sendMessage(text, { onDone: onSettled });
+    },
+    [sendMessage],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -920,6 +970,12 @@ export default function ChatPage() {
             <div ref={listEndRef} />
           </div>
           <div className="chat-input-bar">
+            <VoiceLiveControls
+              chatSessionId={activeId}
+              workspaceId={activeWorkspaceId}
+              projectId={null}
+              sendTranscript={sendVoiceTranscript}
+            />
             <textarea
               ref={textareaRef}
               className="chat-textarea"

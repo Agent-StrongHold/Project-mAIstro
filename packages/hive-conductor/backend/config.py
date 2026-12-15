@@ -362,6 +362,27 @@ class Settings(BaseSettings):
     voice_service_key: SecretStr | None = None
     voice_service_account: str | None = None
 
+    # Latching hands-free native audio (#2810). No provider commitment: with
+    # `voice_live_provider` unset (the shipped default) the mode does not
+    # exist — /v1/voice/live answers 409 and the UI shows an explicit
+    # "unavailable", never a fallback to chained transcription + TTS. The
+    # only shipped adapter is `openai-realtime`; registering it requires a
+    # base URL and model AND a resolvable key (vault first, SPEC-003). The
+    # key is used server-side only, to mint provider-scoped ephemeral client
+    # credentials; it never reaches the browser.
+    voice_live_provider: str | None = None
+    voice_live_provider_base_url: str | None = None
+    voice_live_provider_endpoint: str | None = None
+    voice_live_provider_api_key: SecretStr | None = None
+    voice_live_provider_model: str | None = None
+    voice_live_session_ttl_seconds: int = 600
+    voice_live_idle_timeout_seconds: int = 120
+    # Consent-sheet copy the UI shows verbatim (#2810). The defaults name the
+    # honest shipped behaviour; a deployment may only make them stricter.
+    voice_live_retention_statement: str | None = None
+    voice_live_transcript_policy: str | None = None
+    voice_live_metering_statement: str | None = None
+
     # Serve the Content-Security-Policy under the report-only header instead of
     # enforcing it (#310). The rollout instrument, not a weaker setting: the
     # browser evaluates the same policy and reports what it would have blocked.

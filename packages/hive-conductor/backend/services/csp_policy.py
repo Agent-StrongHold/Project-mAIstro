@@ -49,7 +49,9 @@ VITE_DEV_ORIGINS: tuple[str, ...] = (
 )
 
 
-def conductor_policy(*, development: bool = False) -> ContentSecurityPolicy:
+def conductor_policy(
+    *, development: bool = False, connect_extra: tuple[str, ...] = ()
+) -> ContentSecurityPolicy:
     """The policy served with every response.
 
     `development` widens exactly two things and is driven by the same
@@ -59,7 +61,15 @@ def conductor_policy(*, development: bool = False) -> ContentSecurityPolicy:
     "dev mode" switch would be a second way to ship the loose policy by
     accident.
     """
-    connect: tuple[str, ...] = (SELF, *VITE_DEV_ORIGINS) if development else (SELF,)
+    # `connect_extra` admits specific origins a deployment has configured on
+    # purpose (the live-voice realtime provider, #2810): the browser opens the
+    # WebSocket straight to that endpoint, so it must appear in `connect-src`.
+    # It is derived from server-side configuration, never a request input, and
+    # defaults to empty — an unconfigured deployment stays exactly as narrow
+    # as the table below.
+    connect: tuple[str, ...] = (
+        (SELF, *VITE_DEV_ORIGINS, *connect_extra) if development else (SELF, *connect_extra)
+    )
 
     directives: dict[str, tuple[str, ...]] = {
         # The floor. Everything not named below falls back to this, including
