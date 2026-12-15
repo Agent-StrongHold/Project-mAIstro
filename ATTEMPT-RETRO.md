@@ -1,47 +1,19 @@
-# ATTEMPT-RETRO — #2866 round 22 (L2866): verification at synced head dc6054da12 — external blockers re-proven, block resolved as "not a sync conflict"
-
 ## What I tried
-- Frozen scope: issue #2866 at dc6054da12 (round-21 head, clean tree), develop base 2d35c37280. No GitHub mutations. Job dir again supplied **no `check-*.log` files** (manifest `checks: []`) → battery executed fresh first-hand, per the verification mandate.
-- Resolved the carried "worker requested attention: BLOCKED" as housekeeping first: `git fetch origin develop` → origin/develop = 2d35c37280 = the assigned base = merge base; **nothing to merge** — round 21 already landed the develop sync (9169521de3). This was never a merge-conflict blocker.
-- Dependency re-proof: `git merge-base --is-ancestor 9fbbb8cf0e8d origin/develop` → NOT contained (#2859 still draft); `grep -rln 'canvas\.studio|catalog\.books|commerce\.fulfillment' packages/*/src packages/hive-conductor/backend --include='*.py'` non-test/non-data → **0 matches**. Dispatch snapshot confirms PRs #2871/#2872/#2873/#2874 all `state=open, merged=False` at capture time 2026-12-15T12:55Z.
-- Bounded battery: focused pytest (test_workspace_patterns + test_module_registry), ruff check + format --check, CI-exact suite-inventory, CI-argv vulture, merge-markers, stale-baselines, capture `--mode verify`, check-reachability, `git diff --numstat origin/develop -- quality/`, `git diff --check`.
-- Re-ran the 9/9 functional probes (`/tmp/probe2866_r11.py` re-read in full before use, out of tree, via `uv run python` from the repo root) and the AC-4 structural proof (0 frontend/shell files in delta; 0 BookMaker refs in frontend trees).
-- No product code changed; no tests added/removed/renamed → no inventory-note delta (suite-inventory gate confirms 21 suites match). Docs only: VALIDATION-2866.md round-22 section + this retro.
-
+- Frozen scope: #2866 only at b5ced7ffc99051cbb44b51319d9aaaa5e425a31b, assigned base 2d35c37280b87e0def8cc9729770f84c404cebfb. Inspected git log/diff/status; initial tree clean, existing implementation preserved.
+- Read supplied dispatch-context.json; no check-*.log files supplied. Read repository instructions, accepted ADR-081226-69ee/9944, importer/routes, adjacent tests and existing inventory notes.
+- Changed only VALIDATION-2866.md and ATTEMPT-RETRO.md. Prior cycles repeatedly hit external dependencies; chose bounded verification, not a guessed product repair or another full battery.
+- Ran five focused backend test files, root ruff check/format, suite-inventory, API-route-contracts, route-permissions, stale-baselines, capture-baseline-provenance --mode verify, git diff --check; separate uv-run production BookMaker import probe.
 ## What worked
-- All green at dc6054da12, counts identical to rounds 19–21: **103 passed** (4.39s); ruff "All checks passed!" / "8039 files already formatted"; suite-inventory "ok: 21 suite(s)"; vulture 1195→1195 exit 0 (no ledger edit); merge-markers ok; stale-baselines "ok: 3 artifact(s)"; capture verify "verified ... reproduce their derivations and provenance"; reachability **1631 production modules, 75 unreachable** (identical debt set); quality/ numstat vs develop = exactly 2 rows.
-- Probes 9/9 first-hand: AC-1 `UnknownPackage('catalog.books')` / `IncompatibleHostVersion` (core.design 99.0.0) / `UnknownWidget` / forward `schema_version=2` refused; AC-2 byte-stable 1336 B sha256 `67ac7dbd5cd2db0b` (identical to rounds 11–21), layout 8 regions, template `ws-probe:probe.studio.graph` v1, raw-string refused; AC-3 5 gates in issue order, agent→gate per step, requires_modules triple, seed == POC YAML verbatim (5466 chars, sha `b885181b5b6c423e`), honest `UnknownPackage('canvas.studio')` refusal. Tree clean after probes.
-- AC-4 structural clause holds: delta = exactly the 11 surfaces, 0 frontend/shell files; `git grep -il bookmaker` over both frontend trees = no matches; HTTP 422 refusal asserted at test_workspace_patterns.py:722–731 (inside the passing 103).
-
+- Pytest: 200 passed, 2 warnings in 6.41s; ruff check passed, 8039 files formatted.
+- Inventory: 21 suites match, no duplicate evidence; API contracts: 364 handlers, 0 canned; route permissions: 43 declared, none new; baseline checks verified three artifacts.
+- Existing tests meaningfully exercise schema refusals, layout/template/seed persistence, byte-stable generic service/HTTP round trips and membership boundaries. No tests changed, so existing +34/+4 inventory notes remain valid.
+- Separate importer probe printed five human gates in Story/Style/Character/Storyboard/Pages order and reproduced the actual dependency refusal without an injected registry.
 ## What didn't
-- The product DoD remains externally blocked, now re-proven at 2d35c37280 (third consecutive round on the same base): live `import_pattern(bookmaker)` honestly refuses `UnknownPackage('canvas.studio')` (probe 9), because canvas.studio/catalog.books/commerce.fulfillment registrations live in open PRs #2873 (catalog/#2863), #2871 (commerce/#2864), #2872 (canvas/#2865), #2874 (core/#2861) — none merged — and the shell contracts come from unmerged draft #2859. Worksurface materialization stays deferred at workspace_patterns.py:59–68. AC-4 visual regression, consent-gated dictation and the finalized-PDF → lossless re-import DoD remain UNVERIFIED — no owning-lane artifact exists to verify against, and fabricating test-only registrations is prohibited.
-
+- Production import: "UnknownPackage: pattern 'workshop.bookmaker' requires package 'canvas.studio', which is not registered". Passing mounted HTTP test at test_workspace_patterns.py:724 independently asserts 422 naming canvas.studio.
+- AC-2 remains partial: worksurface materialization deferred at workspace_patterns.py:59–68. Data/schema validity is not runnable BookMaker acceptance.
+- AC-3 graph execution, AC-4 canonical visual/consent checks, and finalized-PDF export/re-import DoD remain UNVERIFIED. No safe in-scope repair can replace missing owning-lane integrations.
+- Pytest reported dependency deprecations (CallSpec2 and opentelemetry._logs), not test failures.
 ## What might work next
-- Owning lanes land #2859 and #2861/#2863/#2864/#2865 → this lane merges develop (full `capture-baseline-provenance.py --mode capture` if the module count changes, row-count diff of `quality/` vs the new base), implements worksurface materialization through the canonical composition authority, and executes authenticated BookMaker import → five approvals → finalized PDF → export/re-import plus real-canonical-state visual regression.
-- Until those dependencies change, retain BLOCKED rather than scheduling another unchanged full-battery validation round; bounded re-proof of the same head adds no information. This committed handoff is not integration approval.
-Appendix — retro inherited from `origin/develop` (lane L2889, #2889 wallet-balance-model repair round 3), full text preserved verbatim below.
-
-# ATTEMPT-RETRO — #2889 wallet-balance-model repair round 3 (auto-2889-2889-wallet-balance-model-1 @ c41c0564ea → 28fbc3e8bd)
-
-## What I tried
-- Snapshot: one item — the lane's branch at `c41c0564ea` (slice 1 + the replay fix), mid-merge with `origin/develop` `330ca84812` (#2898 stale-baseline gate), one conflicted file. Resolved `ATTEMPT-RETRO.md` (this lane primary, L2884 appendix), committed the merge `21ff9fc51a`; `git diff --numstat origin/develop -- quality/` = 0 rows, vulture baseline byte-identical.
-- Did not trust the earlier "ruff ✓ / gates ✓" retro: it was written at `715ed8eacd`; the fix commit `c41c0564ea` was never validated. Re-ran every gate with the argv grepped from `quality.yml` / `vulture-ratchet.yml` / `ci.yml`, `RATCHET_BASE_REV=origin/develop`.
-- Three real failures, all introduced by `c41c0564ea` or by landing a new production module under the just-merged #2884 gate (fixed in `28fbc3e8bd`): `ruff check .` I001 in `tests/agents/_coin_ledger.py`; `ruff format --check .` on `test_wallet_balance.py:570`; `capture-baseline-provenance.py --mode verify` FAIL `_generated_from is '1628 production modules', walk says '1629'`; `check-suite-inventory.py` DRIFT `expected 21126, collected 21128`.
-- Reachability baseline re-derived with `capture-baseline-provenance.py --mode capture` (never by hand). A `--only quality/reachability-baseline.json` capture DROPS the other two inventory rows — caught by row-count diff against `origin/develop`, not taken; the full capture keeps 3 rows and moves one digest.
-- Inventory note `2889-wallet-balance-model.md` +31 → +33 (+27 → +29): the fix commit added the overflow-refusal and replay-recovery tests without a note.
-- Environment parity mattered: `uv sync --locked --extra dev` leaves `maistro_bootstrap` unimportable (mypy `import-not-found` is environmental) and ships no `pyright`/`xenon`; CI's `--all-extras` + `uv pip install pyright xenon` made the gates real.
-
-## What worked
-- Merge resolution + ledger check: `git merge-base --is-ancestor origin/develop HEAD` true; quality/ numstat vs develop after repair = exactly `1 1 reachability-baseline.json`, `1 1 stale-baseline-inventory.json`.
-- Green with CI argv at `28fbc3e8bd`: ruff check/format (8033 files); vulture 1195→1195 exit 0; ratchet-provenance (60 consumers) + shipped-surface-truth exit 0; reachability 1629/75 (unreachable multiset identical to develop); stale-baselines ok 3; capture `--mode verify` ok 3; promotion-surface ok; suite-inventory 21128 ok; radon 124→124; xenon 124 blocks = baseline, 0 module/average; mypy --strict 927 files clean; pyright 22 ≤ baseline 23, 0 in slice files; interrogate 60.9% ≥ 46; diff-coverage ok (`types/wallet.py` 47/47, `protocols/coins.py` 29/29 lines, 0 partial branches); doc-links, test-duplicates, backlog, branch-independence, workflow-inventory, model-egress/direct-effects, merge-markers all exit 0.
-- Behavioral acceptance through the public `maistro.protocols` path: `PrincipalBalance` fields exactly the 5 named; allocate carves 5000 of 10000 and debits the parent exactly, cap derives; transfer replay returns the original receipt and moves once; view attenuation, foreign cap and unknown principal each refuse with the documented exception. Suites: slice + fitness 46 passed; `packages/maistro-core/tests` 19687 passed / 1432 skipped / 9 xfailed (19 min); root `tests/` 7377 passed (16 min, includes #2884's production-tree verify test, which the re-capture fixed).
-
-## What didn't
-- `capture-baseline-provenance.py --mode capture --only quality/reachability-baseline.json` → `git diff --stat`: `quality/stale-baseline-inventory.json | 22 +--------------------` (the model-egress and golden-manifest rows vanished). Re-ran the full capture; the inventory then differed from develop by one sha256 only.
-- Before the all-extras sync: `uv run mypy --strict packages/maistro-core/src` → `Cannot find implementation or library stub for module named "maistro_bootstrap.cli"`; `uv run pyright` → `Failed to spawn: pyright`; xenon likewise. Not code defects — the local venv lacked what CI installs.
-- Not run: `check-ac-state.py --run-tests --ratchet` and the PostgreSQL/MinIO coverage producers (need services); the diff-coverage figure above rests on the maistro-core producer alone, which exercises every touched src file.
-
-## What might work next
-- Slice 2 (`subagent-wallet-spawn`): hand the spawned agent `PrincipalWallet(ledger, child_id)`; keep `maistro.types` a leaf (promotion closure) and add any AgentSpec field without importing from `protocols/*` inside `types/*`.
-- Any slice that adds a production module must end with `capture-baseline-provenance.py --mode capture` (full, not `--only`) and a row-count diff of `quality/stale-baseline-inventory.json` against the base — the #2884 verify step fails otherwise.
-- Record the inventory-note delta in the same commit as any test change; `c41c0564ea`-style follow-ups are exactly where the +2 slipped.
+- Integrate actual #2859 shell contracts and #2861/#2863/#2864/#2865 package dependencies through their canonical authorities; do not fabricate BookMaker widget registrations.
+- Then materialize worksurfaces and validate authenticated import → five approvals → finalized PDF → export/re-import plus canonical-state visual regression.
+- Avoid another unchanged full-battery cycle. Checked 1, done 0 (full issue), skipped 0, errors 0; retain BLOCKED until reachable dependencies change.
