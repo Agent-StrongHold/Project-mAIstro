@@ -3276,16 +3276,6 @@
       "effect_owner": "routes/interactions.py remind_workspace_interaction (interaction_reminders evidence)"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/lib/dagRuns.ts",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/dag-runs/${runId}/cancel",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "DagRuns Cancel control posts through the #1036 inspection cancel door",
-      "effect_owner": "routes/dag_runs.py cancel_run -> RunExecutionService.cancel_run"
-    },
-    {
       "source": "packages/hive-conductor/frontend/src/lib/profile.ts",
       "signal": "mutating-api-call",
       "method": "POST",
