@@ -62,6 +62,7 @@ from .types import RECOVERY_CLAIM_UNTIL_KEY, DurableRunRecord
 
 if TYPE_CHECKING:
     from maistro.runs.store_boundary import RunStoreBoundary
+    from maistro.workspaces.agent_delegation.capability import CapabilityProof
 
 NodeResolver = Callable[[str, Graph], BaseNode[Any, Any]]
 
@@ -268,6 +269,7 @@ async def run_durable_graph(
     blackboard_metadata: Mapping[str, Any] | None = None,
     run_store: RunStore | None = None,
     run_boundary: RunStoreBoundary | None = None,
+    capability_proof: CapabilityProof | None = None,
     max_steps: int = 256,
 ) -> DurableRunRecord:
     """Compatibility entry point delegating physical work to canonical Attempts.
@@ -275,6 +277,8 @@ async def run_durable_graph(
     Graph-domain helpers remain in this module. Starting a Run must use the same
     admission, checkpoint, Attempt and accepted-outcome contract as the public
     durable executor, including when imported through this historical module.
+    ``capability_proof`` threads the acting Workshop Agent's signed chain to
+    the resumption authority check for delegated Runs (#2882).
     """
     from .attempt_executor import run_durable_graph as execute
 
@@ -291,6 +295,7 @@ async def run_durable_graph(
         blackboard_metadata=blackboard_metadata,
         run_store=run_store,
         run_boundary=run_boundary,
+        capability_proof=capability_proof,
         max_steps=max_steps,
     )
 
@@ -302,10 +307,16 @@ async def resume_durable_graph(
     node_resolver: NodeResolver,
     run_store: RunStore | None = None,
     run_boundary: RunStoreBoundary | None = None,
+    capability_proof: CapabilityProof | None = None,
     max_steps: int = 256,
     now: datetime | None = None,
 ) -> DurableRunRecord:
-    """Resume through canonical Attempt recovery, never a second physical walker."""
+    """Resume through canonical Attempt recovery, never a second physical walker.
+
+    ``capability_proof`` carries the acting Workshop Agent's re-presented
+    signed chain to the resumption authority check for delegated Runs
+    (#2882); without it a delegated Run fails closed.
+    """
     from .attempt_executor import resume_durable_graph as resume
 
     return await resume(
@@ -314,6 +325,7 @@ async def resume_durable_graph(
         node_resolver=node_resolver,
         run_store=run_store,
         run_boundary=run_boundary,
+        capability_proof=capability_proof,
         max_steps=max_steps,
         now=now,
     )

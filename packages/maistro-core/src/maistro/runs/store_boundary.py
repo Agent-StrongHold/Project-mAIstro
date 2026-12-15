@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING, Any
 
 from maistro.workspaces.agent_delegation.model import (
@@ -12,7 +13,7 @@ from maistro.workspaces.agent_delegation.model import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Collection, Sequence
     from datetime import datetime
 
     from maistro.graph.definitions import Graph
@@ -21,6 +22,10 @@ if TYPE_CHECKING:
     from maistro.runs.model import Attempt, NodeRun, Run, RunStatus
     from maistro.runs.scoped_reads import ScopedRunReader
     from maistro.runs.store import RunStore
+    from maistro.workspaces.agent_delegation.capability import (
+        CapabilityProof,
+        TrustedUserRoots,
+    )
     from maistro.workspaces.agent_delegation.store import WorkshopAgentGrantStore
     from maistro.workspaces.store import WorkspaceStore
 
@@ -33,12 +38,14 @@ class RunStoreBoundary:
         project_store: ProjectScopeStore,
         *,
         grant_store: WorkshopAgentGrantStore | None = None,
+        trusted_user_roots: TrustedUserRoots | None = None,
         service_principal_ids: Collection[str] = (TASK_SERVICE_PRINCIPAL_ID,),
     ) -> None:
         self._run_store = run_store
         self._workspace_store = workspace_store
         self._project_store = project_store
         self._grant_store = grant_store
+        self._trusted_user_roots = trusted_user_roots
         self._service_principals = frozenset(service_principal_ids) | {TASK_SERVICE_PRINCIPAL_ID}
 
     def _reader(self) -> ScopedRunReader:
@@ -143,6 +150,7 @@ class RunStoreBoundary:
         actor_principal_id: str | None = None,
         authorization: RunAuthorization | None = None,
         delegated_agent_principal_id: str | None = None,
+        capability_proof: CapabilityProof | None = None,
         cached_grant: WorkshopAgentGrant | None = None,
         parent_run_id: str | None = None,
         parent_node_run_id: str | None = None,
@@ -158,9 +166,16 @@ class RunStoreBoundary:
 
         Manual request actors pass ``actor_principal_id`` / ``authorization``
         and remain completely unchanged with no grant required. Delegated
-        Workshop Agent admission passes ``delegated_agent_principal_id``,
-        resolves the durable grant and granting chain, stamps immutable grant
-        provenance onto the Run, and appends a canonical audit EventEnvelope.
+        Workshop Agent admission passes ``delegated_agent_principal_id`` plus
+        an authenticated signed capability chain
+        (``capability_proof``, ADR-121426-c8e1 s2): the chain's root must walk
+        to a trusted user root resolved by the injected resolver, every link
+        must be signed, unexpired and attenuating, and the terminal link must
+        name the agent principal of a live durable grant covering the
+        Workspace — a live grant alone no longer admits, and no chain
+        verifies without the resolver. The Run records the immutable grant
+        provenance plus the chain's public identity (never a signature or
+        private key) and appends a canonical audit EventEnvelope.
         """
         from maistro.runs.model import RunStatus as _RunStatus
 
@@ -195,11 +210,22 @@ class RunStoreBoundary:
             agent_principal_id=delegated_agent_principal_id,
             cached_grant=cached_grant,
         )
+        from maistro.workspaces.agent_delegation.capability import ACTION_ADMIT_RUN
+
+        chain_record = self._verify_agent_capability(
+            grant,
+            capability_proof=capability_proof,
+            action=ACTION_ADMIT_RUN,
+            workspace_id=graph.workspace_id,
+            project_id=graph.project_id,
+            run_id=None,
+        )
         admitted_provenance = {
             **(provenance or {}),
             GRANT_PROVENANCE_KEY: grant.grant_id,
             "workshop_agent_granted_by": grant.granted_by,
             "workshop_agent_workspace_id": grant.workspace_id,
+            "workshop_agent_chain": chain_record,
         }
         run = await self._run_store.create_run(
             graph,
@@ -228,11 +254,17 @@ class RunStoreBoundary:
         run_id: str,
         *,
         principal_id: str | None = None,
+        capability_proof: CapabilityProof | None = None,
     ) -> Run:
-        """Gate resuming a Run; delegated Runs must still hold their live grant (#2882).
+        """Gate resuming a Run; delegated Runs must re-present live authority (#2882).
 
         A Run already admitted under a revoked grant keeps its recorded actor
         and remains readable, but cannot be resumed under the revoked grant.
+        A live grant alone is no longer enough either: resuming a delegated
+        Run requires the acting agent's fresh authenticated capability chain
+        (``capability_proof``) re-verified against the live grant, workspace,
+        scope, expiry and possession — so an unattended scheduler that holds
+        no agent key fails closed, exactly as a stale or revoked grant does.
         Manual Runs with no grant provenance are unaffected.
         """
         from maistro.runs.scoped_reads import RunNotVisible
@@ -250,11 +282,21 @@ class RunStoreBoundary:
         if not isinstance(grant_id, str) or not grant_id.strip():
             raise AgentAuthorityRefused("no agent authority", "malformed grant provenance on Run")
         actor = require_admitted_actor(run.actor_principal_id)
-        await self.resolve_workshop_agent_authorization(
+        grant, _authorization = await self.resolve_workshop_agent_authorization(
             workspace_id=run.workspace_id,
             project_id=run.project_id,
             agent_principal_id=actor,
             grant_id=grant_id,
+        )
+        from maistro.workspaces.agent_delegation.capability import ACTION_RESUME_RUN
+
+        self._verify_agent_capability(
+            grant,
+            capability_proof=capability_proof,
+            action=ACTION_RESUME_RUN,
+            workspace_id=run.workspace_id,
+            project_id=run.project_id,
+            run_id=run_id,
         )
         return run
 
@@ -320,6 +362,71 @@ class RunStoreBoundary:
             )
         except WorkspaceAuthorizationDenied:
             raise AgentAuthorityRefused("no agent authority") from None
+
+    def _verify_agent_capability(
+        self,
+        grant: WorkshopAgentGrant,
+        *,
+        capability_proof: CapabilityProof | None,
+        action: str,
+        workspace_id: str,
+        project_id: str,
+        run_id: str | None,
+    ) -> Sequence[dict[str, object]]:
+        """Fail closed unless an authenticated signed chain ties the grant to this write.
+
+        Implements ADR-121426-c8e1 sections 1-2 at the Run write: the chain
+        must walk to a trusted user root for the granting principal — roots
+        come only from the resolver injected at wiring, never from the caller
+        — every link must be signed, unexpired, Workspace-bound and
+        attenuating, the terminal link must name the granted agent
+        principal, and the terminal key must have signed this exact action,
+        Workspace, Project, agent and (for resumption) Run right now. With
+        no resolver wired there is no trusted user root at all, so the whole
+        delegated path fails closed (the production key-custody gap, named
+        in ``maistro_server.main``'s boundary composition). Returns the
+        chain's public identity for provenance; never persists a signature
+        or private key.
+        """
+        from maistro.workspaces.agent_delegation.capability import (
+            CapabilityChainRefused,
+            chain_provenance,
+            verify_capability_chain,
+            verify_capability_possession,
+        )
+
+        if self._trusted_user_roots is None:
+            raise AgentAuthorityRefused(
+                "no agent authority",
+                "no trusted user-root resolver is configured for delegated authority",
+            )
+        if capability_proof is None:
+            raise AgentAuthorityRefused(
+                "no agent authority",
+                "delegated Workshop Agent authority requires a signed capability chain",
+            )
+        now = int(time.time())
+        try:
+            terminal_key = verify_capability_chain(
+                capability_proof.chain,
+                trusted_root_keys=self._trusted_user_roots.trusted_root_keys(grant.granted_by),
+                workspace_id=workspace_id,
+                agent_principal_id=grant.agent_principal_id,
+                now=now,
+            )
+            verify_capability_possession(
+                capability_proof,
+                terminal_public_key=terminal_key,
+                action=action,
+                workspace_id=workspace_id,
+                project_id=project_id,
+                agent_principal_id=grant.agent_principal_id,
+                run_id=run_id,
+                now=now,
+            )
+        except CapabilityChainRefused as exc:
+            raise AgentAuthorityRefused("no agent authority", str(exc)) from exc
+        return chain_provenance(capability_proof.chain)
 
 
 def require_admitted_actor(actor_principal_id: str | None) -> str:

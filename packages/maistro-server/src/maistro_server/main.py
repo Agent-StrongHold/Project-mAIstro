@@ -782,12 +782,22 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # an absent grant refuses identically to an unknown principal. A
     # hand-built boundary without a grant store stays fail-closed: delegated
     # admission is refused, never downgraded to a bare agent id.
+    #
+    # ADR-121426-c8e1 s2: delegated authority additionally requires a signed
+    # capability chain walking to a trusted user root on the conductor seed
+    # path (m/44'/9000'/<user-index>'). No production user-root custody is
+    # wired yet — the seed vault seam does not expose per-user Ed25519 keys
+    # to this process — so no trusted-user-root resolver is injected here
+    # and every delegated admission and resumption fails closed with
+    # `no agent authority` until that prerequisite lands. Manual request
+    # actors are unaffected.
     runs.configure_run_boundary(
         RunStoreBoundary(
             run_store,
             container.workspace_store,
             container.project_scope_store,
             grant_store=container.workshop_agent_grant_store,
+            trusted_user_roots=None,
         )
     )
     a2a.configure_a2a_admission(
