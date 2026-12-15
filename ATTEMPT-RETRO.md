@@ -1,28 +1,25 @@
-# ATTEMPT-RETRO — L2885 stacked dependent-Run decisions (auto-2885-2885-stacked-dependent-run-decisions-in @ 9bf24e1bc5)
+# ATTEMPT-RETRO — L2885 stacked dependent-Run decisions (repair round: develop-sync + full re-verification @ 30a3f50c38)
 
 ## What I tried
-- Salvaged the uncommitted per-stack `asyncio.Lock` diff from the prior attempt, reworded its docstring to the provable rationale (snapshot/atomicity, not the unreachable "descendant under denied ancestor" claim), and kept it.
-- Implemented the ADR-081226-7248 outbox/reconciliation repair the prior retros converged on for AC2: canonical stacked-decision events now use deterministic ids `stkdec-<decision_id>` derived from the durable #2828 record (`_decision_event_id`), `_emit_decision_event` builds envelopes from the record (outcome/reason/lane/revision) not the request, and append failures wrap into `CanonicalEventSpineUnavailable` (route 503).
-- Added `_reconcile_stack_decided_events`: every decide action first re-emits each decided stack node's event idempotently through the canonical store's `event_id` dedupe (the decision stream is the outbox; no second store/authority). Causation for cascade events derives from the ancestor's decision record, so it is exact across attempts and restarts.
-- Fixed a real hole found while testing: a target-scoped reconcile misses `approve_all` retries (no pending targets → early return) — the stack-wide pass heals regardless of target selection.
-- Added 4 falsified regressions in `test_stacked_run_decisions.py`: deny-direct outage heal, approve mid-stack outage heal, cascade outage heal after restart, and lock serialization (probe store + phase spy). Updated `docs/testing/inventory-notes/2885-stacked-run-decisions.md` (+15).
-- Validation: ruff check/format clean; full `packages/hive-conductor/backend/tests` 5440 passed/125 skipped; fleet_comms + attention projection green; suite inventory ok (5564 identities, note matches); check-{merge-markers,route-permissions,shipped-surface-truth(--require-clean),ratchet-provenance,vulture-baseline(CI argv)} all ok, vulture 1195=1195 (no new debt).
+- Resolved the named previous block: the worktree was mid-merge of origin/develop (`09ad85d61e`, current tip — not stale) with one conflict in `ATTEMPT-RETRO.md`. Resolved per house pattern (this lane's retro primary, #2889/#2888 retros as appendices) and committed `30a3f50c38`. Branch now 0 behind / 4 ahead of origin/develop; worktree clean; `git diff --numstat origin/develop -- quality/` shows only the feature's +20 `shipped-surface-truth.json` rows (surface registrations, gate-passed).
+- Re-verified the ADR-081226-7248 outbox repair at `9bf24e1bc5` against reachable production behavior, trusting no prior claim: read `_decision_event_id`/`_emit_decision_event`/`_reconcile_stack_decided_events` and the approve/deny flows in `services/stacked_run_decisions.py`; inspected route 503 mapping, `Attention.tsx` disabled controls (`:110, :188`), and `chat_completion.py` correction injection (`:332-348`).
+- Ran the full battery: targeted 15/15, full backend suite 5440 passed/125 skipped, fleet_comms 90 passed, ruff check+format clean, mypy clean for this lane's files, and gates with CI argv — vulture-baseline 1195=1195, shipped-surface-truth `--require-clean`, ratchet-provenance, merge-markers, route-permissions, suite-inventory (21 suites match, +15 note holds), doc-links, backlog-consistency.
+- Falsification re-proven independently: swapped the pre-repair service (`git show bc82a676c1:...`) over the committed file — all 4 regressions (`*_outage_*`, `concurrent_stack_decisions_*`) FAILED (4 failed, 11 deselected) — then restored the repaired file byte-identical (`cmp` verified, `git status` clean). No destructive git ops; file was committed content with a backup.
 
 ## What worked
-- Falsification discipline: each new test was run against `git show HEAD:` service and failed verbatim (raw `OSError` escaped pre-repair; unlocked phases interleave `list, list, emit…`), then the repaired file was restored byte-identical (`cmp` verified). No destructive git ops.
-- Predicate-based fault injection (`fail_when` on the envelope) kept the outage on the exact emission under test despite preceding idempotent reconciliation appends.
-- The dedupe-on-`event_id` behavior of both `InMemoryEventStore` and `SqliteEventStore` made the outbox repair a pure service-level change (no core changes, no new gate debt).
+- The merge conflict was the only unresolved block; everything else validated green on the first pass, so the prior round's repair holds under re-verification.
+- Falsification via controlled file swap (backup → pre-repair → run → restore → `cmp`) proves the outage/concurrency tests genuinely pin the repair, not the fixture.
 
 ## What didn't
-- Driver logs absent in the job dir ("ls: cannot access '.../check-*.log'") — all validation re-run locally; no prior claim trusted.
-- First reconcile design (emit-on-echo inside the target loops) was wrong: probe showed `affected_run_ids` correct but run-2's event missing on `approve_all` retry because target selection returns `[]` once nothing is pending. Replaced with the stack-wide pass.
-- Browser rendering (AC1) and a real full-service process restart (AC5) remain unexecutable in this environment; proven at route/service level only, as prior retros reported.
+- Driver logs absent again: `ls: cannot access '.../check-*.log': No such file or directory` — all deterministic checks re-run locally; no prior verification claim trusted.
+- "CI GATE FAILURES: integration-scope: in_progress" is a run status, not a failure — nothing to fix; consistent with the prior round's treatment of an in-progress gate.
+- One pre-existing mypy error (`cli/_install.py:20 import-not-found maistro_bootstrap`) is environmental (needs `--extra bootstrap`; file unchanged since initial release `48ee34bcb8` on develop) — not this lane's.
 
 ## What might work next
-- If deeper durability proof is wanted: a regression that runs the retry through a genuinely new process (subscript) instead of `reset_decision_comms_cache()`, and a `SqliteEventStore`-based variant of the outage tests (current ones use the in-memory canonical store).
-- Remaining unverified surfaces: real-browser Attention interaction (AC1/AC4 UI side); everything server-side is test-pinned.
-- Merge note: branch is develop-synced at 5fe850ae09 (merge commit bc82a676c1); re-sync before integration if develop moves.
+- Residual unverified surfaces (unchanged from prior round): real-browser Attention interaction (AC1/AC4 UI side) and a genuinely multi-process restart (AC5 verified via `reset_decision_comms_cache()` SQLite-reopen proxy plus the cascade outage restart-heal test; decision durability is file-backed SQLite).
+- If a stronger AC5 proof is wanted: a subscript-based restart regression and a `SqliteEventStore`-variant of the outage tests — evidence-strengthening, not defect-driven; current tests already falsify the pre-repair behavior.
 
 ## Historical appendices (full text preserved in git history)
-- **#2889 decomposition repair round 2** (`09ad85d61e`): develop-sync conflict resolution house pattern established here; validated `docs/planning/epic-2889-slices.json` (7 slices) + quality-ledger drift zero.
-- **#2888 decomposition lane** (`5fe850ae09`): 7 Lightning-node slices with evidence-first file:line citations (`docs/planning/epic-2888-slices.{md,json}`).
+- **L2885 repair round 1** (`9bf24e1bc5`): ADR-081226-7248 outbox reconciliation (`stkdec-<decision_id>` deterministic ids, stack-wide reconcile pass, record-derived envelopes, per-stack `asyncio.Lock`), 4 falsified regressions, inventory note +15.
+- **#2889 decomposition repair round 2** (`09ad85d61e`): develop-sync house pattern established; epic-2889 slices validated.
+- **#2888 decomposition lane** (`5fe850ae09`): 7 Lightning-node slices with evidence-first citations.
