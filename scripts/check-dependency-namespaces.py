@@ -174,6 +174,7 @@ GENERIC_TOP_LEVEL_NAMES = frozenset(
 #: dependency shipping a module of that name would still be an impostor.
 FIRST_PARTY_OWNERS: dict[str, set[str]] = {
     "_vulture_whitelist": {"maistro-core"},
+    "commerce": {"commerce"},
     "hive_conductor": {"hive-conductor"},
     "maistro": {"maistro-core"},
     "maistro_bootstrap": {"maistro-bootstrap"},

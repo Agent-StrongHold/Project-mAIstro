@@ -69,6 +69,7 @@ PUBLIC_SDK_ROOTS: frozenset[str] = frozenset({"maistro_ext_sdk"})
 #: reference extension.
 PRODUCT_PRIVATE_ROOTS: frozenset[str] = frozenset(
     {
+        "commerce",
         "maistro",
         "maistro_bootstrap",
         "maistro_canvas",
