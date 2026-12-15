@@ -345,10 +345,13 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
   }
 
   interrupt(): void {
+    // VAD also fires on the first utterance, when there is nothing to cancel.
+    // A pending create is rejected in response.created after we clear selfInitiated.
+    const cancelReply = this.replyAudioAllowed;
     this.replyAudioAllowed = false;
     this.selfInitiated = false;
     this.stopPlayback();
-    if (this.ws?.readyState === WebSocket.OPEN) {
+    if (cancelReply && this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: "response.cancel" }));
     }
   }

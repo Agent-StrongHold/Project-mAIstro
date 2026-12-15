@@ -27,10 +27,11 @@ function harness(events = {}) {
     constructor() { worklets.push(this); }
     disconnect() {}
   }
+  let socket;
   class WebSocket {
     static OPEN = 1;
     readyState = 1;
-    constructor() { queueMicrotask(() => this.onopen()); }
+    constructor() { socket = this; queueMicrotask(() => this.onopen()); }
     send(frame) { frames.push(JSON.parse(frame)); }
     close() { this.readyState = 3; }
   }
@@ -48,6 +49,7 @@ function harness(events = {}) {
   const transport = new exports.OpenAICompatibleRealtimeTransport("wss://example.invalid", "ephemeral", events);
   return {
     transport, frames, track, worklets, contexts,
+    receive: type => socket.onmessage({ data: JSON.stringify({ type }) }),
     grant: () => grant(stream),
     // The browser fires `ended` only for external loss (device gone), never
     // for stop() — so the fake does the same: only the test fires it.
@@ -77,6 +79,22 @@ test("mute blocks queued microphone frames until deliberate resume; end blocks t
   deliver();
   assert.equal(count(), 2);
   assert.equal(h.track.stopped, true);
+});
+
+test("speech cancels an active reply once, never a nonexistent reply", async () => {
+  const h = harness();
+  await h.transport.connect();
+  const speak = () => h.receive("input_audio_buffer.speech_started");
+  const cancellations = () => h.frames.filter(frame => frame.type === "response.cancel").length;
+  speak();
+  assert.equal(cancellations(), 0, "no response exists on the first utterance");
+  h.transport.speakReply("Workspace reply");
+  h.receive("response.created");
+  speak();
+  assert.equal(cancellations(), 1);
+  speak();
+  assert.equal(cancellations(), 1, "do not cancel the same reply twice");
+  h.transport.close();
 });
 
 test("end while permission is pending releases the late microphone without creating audio contexts", async () => {
