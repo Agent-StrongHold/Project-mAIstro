@@ -1,21 +1,27 @@
-# ATTEMPT-RETRO — #2892 paid-work marketplace (L2892), validation round at head bed95947da
-
 ## What I tried
-- Frozen scope: verifier/writer round at the assigned head `bed95947da` (tree arrived clean; prior job 4b4df8d80 died of a 429 before doing anything, so this round re-establishes the evidence).
-- `git fetch origin`: origin/develop still `330ca84812` — the 46-identity vulture grant has not landed; `quality/vulture-baseline.json` has zero marketplace rows. Not a sync conflict, so no merge was needed.
-- Driver supplied no `check-*.log` files (job dir has only dispatch/state/prompt), so the full gate battery was re-run fresh; logs written to `/home/dev/maistro/jobs/4d3b438b9ea2414a9f1317f031f02809/check-*.log`: ruff, ruff format, targeted pytest, CI-exact vulture, reachability, dispositions, stale-baselines, provenance verify, ratchet provenance, shipped-surface truth, suite inventory, backlog consistency, `mypy --strict packages/maistro-core/src`, wheel build + `verify-wheel-imports.py --dist dist/ --only maistro-core --mode bare`.
-- Re-read the four AC-named tests at this head instead of trusting prior claims: AC1 :254/:381, AC2 :282/:292/:300/:309/:315, AC3 :482/:508, AC4 :596 in `packages/maistro-core/tests/marketplace/test_marketplace.py`; fakes do real state transitions (SHA-256 preimage gate, HTLC lock/refund, adapter-readback balances, Phantom re-checked at release, structural no-capability-injection guard).
-- Appended the round log to `docs/testing/inventory-notes/2892-paid-work-marketplace.md`; `inventory-delta` unchanged (+36, no test edits).
+- Frozen item: #2892 only, assigned worktree/branch, starting HEAD `16c846c9541305a8df487abbae246cc9d0558b23`; supplied develop base `2d35c37280b87e0def8cc9729770f84c404cebfb` resolves. No GitHub mutation, fetch, merge, or ledger edit.
+- First ran `git log --oneline -20`, `git diff --stat`, and `git status --short`: existing implementation committed, tree clean; no uncommitted salvage needed.
+- Read repository instructions, supplied dispatch issue/body/latest comments, ADR-019 (Accepted), ADR-027 (Deferred), commercial ownership ADR-120826-2711 (Proposed), marketplace service and adjacent tests.
+- Prior attempts repeatedly validated contracts without production adapters or trusted-base debt authorization. Changed strategy: bounded prerequisite/acceptance check, not another full battery or cosmetic repair.
+- Driver `check-*.log` files were absent. Fresh logs are in `/home/dev/maistro/jobs/c4173042f81144e8b19410ed9bfa4bcd/`.
+- Ran `uv run ruff check .`, `uv run ruff format --check .`, and `uv run pytest packages/maistro-core/tests/marketplace packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py -x -q` (1200-second timeout).
+- Ran CI-exact `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` and `check-suite-inventory.py`, `check-reachability.py`, `check-reachability-dispositions.py`, `check-ratchet-provenance.py`; exported RATCHET_BASE_REV to the resolved supplied base. Vulture reports its baseline as `330ca84812cf`; no claim that it selected the supplied ref.
+- Searched production Python callers with `rg -n 'maistro.marketplace|create_marketplace_service' packages --glob '*.py'`.
 
 ## What worked
-- 41 tests pass fresh (36 marketplace + 5 boundary); all supporting gates exit 0: mypy --strict (929 files), wheel imports bare tier (74 checks), suite inventory (21 suites), reachability 75/1628, dispositions, stale-baselines, provenance, ratchet provenance, shipped-surface, backlog consistency.
-- Vulture failure reproduced byte-for-byte stable: 1195 → 1241 (+46: 24 pydantic fields, 6 dataclass fields, 14 public-API methods, 2 protocol ports, all in `maistro.marketplace`) — evidence is deterministic, not flaky.
-- ACs 1–4 are proven at the library level by asserting tests; the module is a registered inactive contract leaf (reachability LIBRARY/CONNECT per 37624f70b5), importable from a clean venv.
+- Ruff lint/format exit 0 (8034 files formatted); targeted pytest: 41 passed (36 marketplace, 5 boundary).
+- Inventory: 21 suites match; reachability: 75/1628 unreachable; dispositions: all 75 covered; ratchet provenance: 60 explicit consumers, no candidate-approved expansion. All four commands exit 0.
+- Library tests exercise escrow/refund state and balance readback, cap refusal, strikes and key-based bench lookup; these remain fake-adapter evidence only.
+- Existing source preserved unchanged. No tests added; existing +36 inventory delta remains correct, so inventory notes need no edit.
 
 ## What didn't
-- CI-exact vulture gate exit 1: "New Vulture debt is not authorized by the trusted base. Running --update in this branch cannot authorize it; land a reviewed grant first." No in-branch repair exists: fixing it would require deleting the deliverable's public surface or faking production wiring (both wrong); a branch-side ledger edit is prohibited. Unchanged across four rounds; origin/develop has not moved.
-- Production acceptance stays UNVERIFIED by design: real sats need #2888 (Lightning node), #2890 (BIP-322 delegation), #2891 (settle ledger) plus the commercial composition; until then everything runs on test fakes and `maistro.marketplace` has no production entry point.
+- Vulture exit 1: "New Vulture debt is not authorized by the trusted base. Running --update in this branch cannot authorize it; land a reviewed grant first." Observed 1195 reviewed -> 1241 findings (+46). This lane cannot amend ledgers/grants.
+- Production AC1-AC4 remain UNVERIFIED: caller search finds only marketplace package/self-exports and tests, not process composition. `service.py:666` requires money/Phantom/fee adapters, `:260` returns no default capabilities, and `:268` returns no default bench score.
+- `test_marketplace.py:56/:142/:154` supplies fake money, delegation and bench behavior. Passing unit tests do not prove real sats, authenticated customer actions, BIP-322 delegation, independently checkable attestation or deployed bench lookup.
+- Proposed/deferred ADRs cannot authorize narrowing issue acceptance to library seams. No production adapter evidence was supplied; inventing another ledger or authorization path would violate scope.
 
 ## What might work next
-- Owner/reviewer lands the reviewed 46-identity vulture grant on develop (categories verified in this round's `check-vulture.log`; rows regenerate with the CI-exact command); then this branch re-runs the gate clean with no branch-side ledger edit.
-- Production ACs release only when #2888/#2890/#2891 and the commercial composition land; then prune the inactive-leaf classification per the #41/#1852 precedent and add integration evidence.
+- Obtain reviewed trusted-base authorization for the 46 observed identities through the owner lane; do not update quality ledgers here or delete public contracts merely to pass Vulture.
+- Supply the #2888/#2890/#2891 production adapter composition and ownership decision; exercise authenticated listing, cap-checked acceptance, funded escrow, customer-checkable delivery, release with both balances, rejection/refund/strike, and bench lookup by Lightning key.
+- Preserve Goal -> Graph -> Run -> NodeRun -> Attempt and the existing commercial boundary; add integration tests plus an inventory delta only when real adapters are reachable.
+- Do not retry a full validation-only loop without changed prerequisites. Checked: 1 item; done: 0 production acceptance; skipped: 0; blocked: 1. Required retrospective committed as the durable handoff.
