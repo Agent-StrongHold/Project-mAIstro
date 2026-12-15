@@ -776,8 +776,19 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Route visibility answers through the same Workspace-membership boundary
     # the Container's stores back (#1152): missing and foreign ids fail closed
     # identically at the one seam.
+    # Delegated Workshop Agent admission and resumption (#2882) re-decide
+    # against the durable grant store the Container selected — the exact
+    # store, not a lookalike — so a revocation is effective immediately and
+    # an absent grant refuses identically to an unknown principal. A
+    # hand-built boundary without a grant store stays fail-closed: delegated
+    # admission is refused, never downgraded to a bare agent id.
     runs.configure_run_boundary(
-        RunStoreBoundary(run_store, container.workspace_store, container.project_scope_store)
+        RunStoreBoundary(
+            run_store,
+            container.workspace_store,
+            container.project_scope_store,
+            grant_store=container.workshop_agent_grant_store,
+        )
     )
     a2a.configure_a2a_admission(
         run_store,
