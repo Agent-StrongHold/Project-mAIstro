@@ -71,7 +71,12 @@ export function ProjectComposition({
   const [listing, setListing] = useState<WorksurfaceViewsListing | null>(null);
   const [activeViewId, setActiveViewId] = useState<string | null>(null);
   const [missingViewId, setMissingViewId] = useState<string | null>(null);
-  const [layout, setLayout] = useState<HomeLayout | null>(null);
+  // Pair layout atomically with the viewId it was fetched for so a tab switch
+  // never hands the new viewId together with the previous view's regions to
+  // CompositionRenderer (which would 404 on widget-data/<old-region-id>).
+  const [loadedLayout, setLoadedLayout] = useState<{ viewId: string; layout: HomeLayout } | null>(
+    null,
+  );
   const [loadingViews, setLoadingViews] = useState(true);
   const [loadingLayout, setLoadingLayout] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -130,9 +135,15 @@ export function ProjectComposition({
     [listing, activeViewId],
   );
 
+  const layout =
+    loadedLayout && loadedLayout.viewId === activeViewId ? loadedLayout.layout : null;
+
   const scope = useMemo(
-    () => (activeViewId ? viewScope(workspaceId, projectId, activeViewId) : null),
-    [workspaceId, projectId, activeViewId],
+    () =>
+      loadedLayout && loadedLayout.viewId === activeViewId
+        ? viewScope(workspaceId, projectId, loadedLayout.viewId)
+        : null,
+    [workspaceId, projectId, loadedLayout, activeViewId],
   );
 
   const loadViewLayout = useCallback(
@@ -144,10 +155,13 @@ export function ProjectComposition({
           projectViewPath(workspaceId, projectId, viewId),
         );
         if (seq !== layoutSeqRef.current) return;
-        setLayout({
-          revision: detail.revision,
-          updatedAt: detail.updatedAt,
-          regions: detail.regions,
+        setLoadedLayout({
+          viewId,
+          layout: {
+            revision: detail.revision,
+            updatedAt: detail.updatedAt,
+            regions: detail.regions,
+          },
         });
         setMissingViewId(null);
         setError(null);
@@ -161,7 +175,7 @@ export function ProjectComposition({
         if (seq !== layoutSeqRef.current) return;
         if (e instanceof ApiError && e.status === 404) {
           setMissingViewId(viewId);
-          setLayout(null);
+          setLoadedLayout(null);
         } else {
           setError(e instanceof ApiError ? e.message : "Couldn't load this worksurface view.");
         }
@@ -199,14 +213,14 @@ export function ProjectComposition({
           // recovery panel, never silently jump to another Project (#2806 AC1).
           setMissingViewId(urlView);
           setActiveViewId(null);
-          setLayout(null);
+          setLoadedLayout(null);
         } else if (firstVisible) {
           setMissingViewId(null);
           setActiveViewId(firstVisible.view_id);
           writeProjectActiveView(workspaceId, projectId, firstVisible.view_id);
         } else {
           setActiveViewId(null);
-          setLayout(null);
+          setLoadedLayout(null);
         }
       } catch (e) {
         if (seq !== viewsSeqRef.current) return;
@@ -244,6 +258,8 @@ export function ProjectComposition({
       setMenuOpen(false);
       setRenamingView(false);
       setMissingViewId(null);
+      setError(null);
+      setConflict(null);
       setActiveViewId(nextViewId);
       writeProjectActiveView(workspaceId, projectId, nextViewId);
       setSearchParams(
@@ -289,15 +305,19 @@ export function ProjectComposition({
       send: (expectedRevision: number, idempotencyKey: string) => Promise<HomeLayout & { ok?: boolean }>,
     ) => {
       if (layout == null || !activeViewId) return;
+      const targetViewId = activeViewId;
       const expected = layout.revision;
       const idemKey = mintIdempotencyKey("ws");
       setBusyId(regionId);
       try {
         const result = await send(expected, idemKey);
-        setLayout({
-          revision: result.revision,
-          updatedAt: result.updatedAt,
-          regions: result.regions,
+        setLoadedLayout({
+          viewId: targetViewId,
+          layout: {
+            revision: result.revision,
+            updatedAt: result.updatedAt,
+            regions: result.regions,
+          },
         });
         setConflict(null);
       } catch (e) {
@@ -312,10 +332,13 @@ export function ProjectComposition({
             reapply: async (nextRevision: number) => {
               const retryKey = mintIdempotencyKey("ws-reapply");
               const res = await send(nextRevision, retryKey);
-              setLayout({
-                revision: res.revision,
-                updatedAt: res.updatedAt,
-                regions: res.regions,
+              setLoadedLayout({
+                viewId: targetViewId,
+                layout: {
+                  revision: res.revision,
+                  updatedAt: res.updatedAt,
+                  regions: res.regions,
+                },
               });
               setConflict(null);
               toast(`Reapplied ${label} on revision ${res.revision}`, "ok");
@@ -323,7 +346,7 @@ export function ProjectComposition({
           });
         } else {
           toast(e instanceof ApiError ? e.message : `Couldn't ${label}.`, "error");
-          await loadViewLayout(activeViewId);
+          await loadViewLayout(targetViewId);
         }
       } finally {
         setBusyId(null);
@@ -975,7 +998,7 @@ export function ProjectComposition({
             </div>
           </div>
         </Card>
-      ) : loadingViews || loadingLayout ? (
+      ) : loadingViews || loadingLayout || (activeViewId !== null && !scope && !error) ? (
         <p className="muted" data-testid="project-composition-loading" aria-busy="true">
           Loading this project&#39;s worksurface&#8230;
         </p>
@@ -995,6 +1018,7 @@ export function ProjectComposition({
         </Card>
       ) : scope ? (
         <CompositionRenderer
+          key={scope.viewId}
           scope={scope}
           regions={regions}
           sections={[]}
@@ -1213,9 +1237,16 @@ export function ProjectComposition({
                 onClick={() => {
                   const current = conflict;
                   setConflict(null);
-                  setLayout((prev) =>
+                  setLoadedLayout((prev) =>
                     prev
-                      ? { ...prev, revision: current.serverRevision, regions: current.serverRegions }
+                      ? {
+                          ...prev,
+                          layout: {
+                            ...prev.layout,
+                            revision: current.serverRevision,
+                            regions: current.serverRegions,
+                          },
+                        }
                       : prev,
                   );
                 }}
