@@ -1,8 +1,8 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +15
+  packages/hive-conductor/backend/tests: +16
 ---
-# 2885 stacked dependent-Run decisions in Attention (+15)
+# 2885 stacked dependent-Run decisions in Attention (+16)
 
 Adds `packages/hive-conductor/backend/tests/test_stacked_run_decisions.py`
 (+11 tests) verifying issue #2885's stacked dependent-Run decision contract
@@ -74,6 +74,11 @@ against the real Attention projection, FastAPI routes, #2828 durable
   cannot interleave validation/emission/outcome rebuild, and canonical
   emissions never overlap. Falsified with the lock removed: phases interleave
   (`list, list, emit…`) and emissions overlap.
+- `test_correction_lookup_failure_degrades_to_no_section`: resilience
+  regression — a corrections lookup that raises (broken decision stream)
+  degrades the Workspace Agent's turn to a prompt WITHOUT the corrections
+  section instead of failing the chat; proven through the real
+  `run_chat_completion` flow after a real denial with the lookup faulted.
 
 Repair note (this round): canonical stacked-decision events now carry
 `stkdec-<decision_id>` ids derived from the durable #2828 record, and every

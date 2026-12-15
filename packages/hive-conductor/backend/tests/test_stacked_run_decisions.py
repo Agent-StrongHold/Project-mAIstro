@@ -464,6 +464,52 @@ async def test_rejection_reaches_workspace_agent_as_correction_on_next_turn(stac
     assert reason not in seen_prompts[1]
 
 
+async def test_correction_lookup_failure_degrades_to_no_section(stacked_env, monkeypatch) -> None:
+    """A broken corrections lookup must never break the Agent turn (#2885).
+
+    The corrections section is a resilience boundary: if reading #2828's
+    durable decision stream raises, the Workspace Agent's next turn proceeds
+    WITHOUT the section rather than failing the chat. Proven through the real
+    chat flow after a real denial, with the lookup forced to raise.
+    """
+    ws = await _workspace("admin", "Corrections Degrade")
+    await stacked_env.run_store.create(_stacked_record("run-1", workspace_id=ws))
+    await stacked_env.run_store.create(
+        _stacked_record("run-2", workspace_id=ws, parent_run_id="run-1")
+    )
+
+    client = _make_client()
+    deny_resp = client.post(
+        f"/v1/workspaces/{ws}/attention/stacks/run-1/decide",
+        json={"action": "deny", "targetRunId": "run-2", "reason": "Broken stream probe"},
+    )
+    assert deny_resp.status_code == 200
+
+    # Without the fault the same turn WOULD carry the section (see the sibling
+    # test); force the lookup to raise to exercise the except path.
+    def _raise(workspace_id: str) -> list[dict[str, str]]:
+        raise RuntimeError("decision stream unavailable")
+
+    monkeypatch.setattr(stacked_run_decisions, "workspace_agent_corrections", _raise)
+
+    seen_prompts: list[str] = []
+
+    class _CapturingLLM:
+        async def complete(self, req: ChatCompletionRequest) -> dict[str, Any]:
+            system_msgs = [m["content"] for m in req.messages if m.get("role") == "system"]
+            seen_prompts.append("\n".join(system_msgs))
+            return {"choices": [{"message": {"role": "assistant", "content": "Proceeding."}}]}
+
+    req = ChatCompletionRequest(
+        messages=[{"role": "user", "content": "What next?"}],
+        workspace_id=ws,
+    )
+    await chat_completion.run_chat_completion(req, user_id="admin", _llm=_CapturingLLM())
+    assert len(seen_prompts) == 1
+    assert "Decision-stream corrections" not in seen_prompts[0]
+    assert "Broken stream probe" not in seen_prompts[0]
+
+
 async def test_decision_history_is_durable_and_survives_restart(stacked_env) -> None:
     ws = await _workspace("admin", "Durable History")
     await stacked_env.run_store.create(_stacked_record("run-1", workspace_id=ws))
