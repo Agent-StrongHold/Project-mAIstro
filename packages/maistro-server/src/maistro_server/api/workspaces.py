@@ -20,7 +20,7 @@ from maistro.workspaces import (
     WorkspaceRole,
     WorkspaceStore,
 )
-from maistro_server.api import backlog, backlog_history, campaigns, projects
+from maistro_server.api import backlog, backlog_history, campaigns, projects, workshop_agent_grants
 from maistro_server.api.auth import RequireAuth
 from maistro_server.api.workspace_access import (
     authorized,
@@ -42,6 +42,12 @@ router.include_router(backlog_history.router)
 # the Workspace its operators steer, so its routes share this prefix and its
 # authorization boundary.
 router.include_router(campaigns.router)
+# Workshop Agent delegation grants (#2882): ADMINISTER-only grant/revoke
+# under /{workspace_id}/workshop-agent-grants. Included here because a
+# delegation is scoped to exactly one Workspace — the same Workspace whose
+# ADMINISTER decides it — and admission under a grant is the canonical Run
+# admission seam, which these routes never touch.
+router.include_router(workshop_agent_grants.router)
 
 # Compatibility for callers/tests from the #37 slice. The implementation now
 # lives in workspace_access so Project and Workspace routes share one boundary.

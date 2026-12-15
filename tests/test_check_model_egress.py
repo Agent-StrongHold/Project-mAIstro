@@ -454,6 +454,13 @@ def test_the_report_flag_writes_machine_readable_evidence(
     assert payload["counts"][gate.REACHABLE_ESCAPE] == 1
 
 
+# Also drives the shipped tree: `discover_sites()` re-scans every production
+# module. Measured at ~6s untraced but ~18.5s with the coverage producer's
+# --source=scripts tracing — a 1.6x margin against the 30s default, the exact
+# class that reded on slower runners for test_check_reachability.py::180 and
+# test_capture_baseline_provenance.py::180. The assertions are untouched —
+# this widens only the latency bound.
+@pytest.mark.timeout(180)
 def test_discover_sites_surfaces_reachability_classes_from_the_shipped_tree(
     gate,
 ) -> None:
@@ -549,6 +556,14 @@ def test_the_shipped_migration_map_is_the_one_reviewed_move(gate) -> None:
     }
 
 
+# This one drives the real repository: the gate re-scans every production
+# module for provider egress. Measured at ~13s untraced but >30s with the
+# coverage producer's --source=scripts tracing (the same leg this file runs
+# in), and the 2026-12-15 local full-tree reproduction timed out at exactly
+# that cap — same shape as test_check_reachability.py::180 and
+# test_capture_baseline_provenance.py::180. The assertions are untouched —
+# this widens only the latency bound.
+@pytest.mark.timeout(180)
 def test_the_shipped_inventory_matches_the_shipped_code(
     gate, real_repository_ratchet_base: None
 ) -> None:
