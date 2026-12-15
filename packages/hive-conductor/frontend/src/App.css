@@ -935,3 +935,110 @@
     animation: none !important;
   }
 }
+
+/* Home personal Eisenhower priority projection (#2807) */
+.eisenhower-surface {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.eisenhower-critical-band {
+  border: 1.5px solid var(--danger, #a41f15);
+  border-radius: 14px;
+  padding: 12px 14px;
+  background: var(--danger-soft, rgba(164, 31, 21, 0.06));
+  display: grid;
+  gap: 10px;
+}
+
+.eisenhower-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.eisenhower-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.eisenhower-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.eisenhower-quadrant {
+  border: 1px solid var(--rule, rgba(20, 30, 50, 0.14));
+  border-radius: 14px;
+  padding: 12px;
+  background: var(--paper, #ffffff);
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  min-width: 0;
+}
+
+.eisenhower-quadrant-drop-active {
+  outline: 2px dashed var(--accent, #2f7d4f);
+  outline-offset: 2px;
+}
+
+.eisenhower-card {
+  border: 1px solid var(--rule, rgba(20, 30, 50, 0.14));
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--surface, #f7faf5);
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.eisenhower-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.eisenhower-inline-panel {
+  border-top: 1px solid var(--rule, rgba(20, 30, 50, 0.12));
+  padding-top: 8px;
+  margin-top: 4px;
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.eisenhower-below-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.eisenhower-list-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.eisenhower-list-table th,
+.eisenhower-list-table td {
+  text-align: left;
+  padding: 8px;
+  border-bottom: 1px solid var(--rule, rgba(20, 30, 50, 0.12));
+  vertical-align: top;
+}
+
+/* Mobile gives ordered groups, not four squeezed columns (#2807). */
+@media (max-width: 760px) {
+  .eisenhower-grid,
+  .eisenhower-below-grid {
+    grid-template-columns: 1fr;
+  }
+}
