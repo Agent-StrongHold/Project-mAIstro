@@ -210,9 +210,45 @@ export const HOSTED_MODULE_LABELS: Record<string, string> = {
  * hosts, mirroring `composition_modules.VERSION` / `REPRESENTATIONS`. Kept
  * alongside the labels mirror so rendering fails closed on the full stored
  * identity (module, version, representation), not the id alone. */
+export type WidgetRepresentation = "compact" | "expanded" | "inspector";
 export const HOSTED_MODULE_VERSION = "1.0.0";
-export const HOSTED_MODULE_REPRESENTATIONS: readonly string[] = ["compact"];
-export const DEFAULT_REPRESENTATION = "compact";
+export const HOSTED_MODULE_REPRESENTATIONS: readonly WidgetRepresentation[] = [
+  "compact",
+  "expanded",
+  "inspector",
+];
+export const DEFAULT_REPRESENTATION: WidgetRepresentation = "compact";
+
+export function isHostedRepresentation(
+  value: string | null | undefined,
+): value is WidgetRepresentation {
+  return (
+    value === "compact" ||
+    value === "expanded" ||
+    value === "inspector"
+  );
+}
+
+export function storedRepresentationFor(region: HomeRegion): WidgetRepresentation {
+  return isHostedRepresentation(region.representation)
+    ? region.representation
+    : DEFAULT_REPRESENTATION;
+}
+
+export function representationLabel(mode: WidgetRepresentation): string {
+  switch (mode) {
+    case "compact":
+      return "Compact";
+    case "expanded":
+      return "Expanded";
+    case "inspector":
+      return "Inspector";
+    default: {
+      const exhaustive: never = mode;
+      return exhaustive;
+    }
+  }
+}
 
 export type HostedInstance = { hosted: true } | { hosted: false; reason: string };
 
@@ -233,7 +269,7 @@ export function checkHostedInstance(region: HomeRegion): HostedInstance {
     };
   }
   const representation = region.representation ?? DEFAULT_REPRESENTATION;
-  if (!HOSTED_MODULE_REPRESENTATIONS.includes(representation)) {
+  if (!isHostedRepresentation(representation)) {
     return {
       hosted: false,
       reason: `module ${region.module} does not support representation ${representation} in this build`,

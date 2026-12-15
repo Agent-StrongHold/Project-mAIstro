@@ -1124,12 +1124,15 @@ def configure_region(
     region_id: str,
     *,
     config: dict[str, Any],
+    representation: str | None = None,
     expected_revision: int | None = None,
     idempotency_key: str | None = None,
 ) -> HomeLayoutRecord:
-    """Replace one instance's configuration — the runtime's configure control."""
+    """Replace one instance's configuration (and optionally representation)."""
     key = validate_idempotency_key(idempotency_key)
-    fingerprint = payload_fingerprint("configure", {"region_id": region_id, "config": config})
+    fingerprint = payload_fingerprint(
+        "configure", {"region_id": region_id, "config": config, "representation": representation}
+    )
     scope_key = scope.durable_key()
     with _save_lock:
         stored = _visible_for_write(scope)
@@ -1146,6 +1149,12 @@ def configure_region(
             else:
                 spec = composition_modules.resolve(target.module, version=target.module_version)
             normalized = composition_modules.validate_config(spec, config)
+            requested_representation = (
+                representation if representation is not None else target.representation
+            )
+            resolved_representation = composition_modules.resolve_representation(
+                spec, requested_representation
+            )
         except (
             composition_modules.ModuleUnavailable,
             composition_modules.ConfigInvalid,
@@ -1154,9 +1163,7 @@ def configure_region(
         target.config = normalized
         target.module = spec.module_id
         target.module_version = spec.version
-        target.representation = composition_modules.resolve_representation(
-            spec, target.representation
-        )
+        target.representation = resolved_representation
         return save_layout(
             scope_key,
             HomeLayout(regions=regions),
