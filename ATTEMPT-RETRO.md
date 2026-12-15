@@ -1,24 +1,19 @@
 ## What I tried
-- Read assigned issue #2810 from the frozen dispatch-context.json, supplied check-0..4.log files, ADR-121226-9f2e, and Accepted ADR-083026-5fab.
-- Inspected production semantics in `packages/hive-conductor/frontend/src/lib/voiceLiveTransport.ts` and `VoiceLiveControls.tsx`, plus prior repair evidence.
-- Re-ran vulture baseline, enumeration, frontend typed-client, security inventory, focused backend pytest, frontend transport Node tests, ruff check/format, and `git diff --check`.
-- No production or test edits: did not change code or inventory because gates reproduced green and unresolved acceptance needs owner/provider evidence. Preserved the existing change set.
+- Scoped work to #2810 at 82119fd4. Saved the incoming worktree and index diffs to `../incoming-2810*.patch`. Finished the existing merge of b186f8b8; `git fetch origin develop` confirmed the same SHA.
+- Reconciled the generated module count in `quality/reachability-baseline.json` and its digest in `quality/stale-baseline-inventory.json`; kept the merged shipped surfaces and upstream implementation. No debt identities, permissions, product code or tests changed in the resolution.
+- Checked issue ACs against the proposed ADR, the accepted session-turn ADR, Chat's canonical reply path, the transport tests, job check-0 through check-4 logs and Gate C's workflow/preconditions.
 
 ## What worked
-- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: 1195 reviewed identities, 1195 findings, zero unclassified.
-- Enumeration, typed-client, and security inventory checks passed; no new gaps.
-- `uv run pytest packages/hive-conductor/backend/tests/test_voice_live_sessions.py packages/hive-conductor/backend/tests/test_csp.py -x -q`: 66 passed.
-- `node --test packages/hive-conductor/frontend/tests/voice-live-transport.test.mjs`: 7 passed; ruff check and format check passed; `git diff --check` clean.
-- Production audio turns dispatch through canonical chat/Run admission; no competing execution authority introduced.
+- Requested vulture invocation: 1195 reviewed identities, 1195 findings, zero unclassified. No vulture ledger amendment warranted.
+- `uv run python scripts/check-reachability.py`: 1632 production modules, 75 unreachable. The CI stale-baseline drift gate passed for three artifacts; `capture-baseline-provenance.py --mode verify` reproduced all three.
+- `uv run ruff check .` and `uv run ruff format --check .` passed. Focused backend voice-live/CSP pytest: 66 passed. Node voice-live transport tests: 7 passed, including queued frames after mute/end, interruption timing and headset loss. Driver suite inventory matched 5607 backend tests.
+- Gate C installed-proof CLI prerequisite passed. No stack teardown attempted.
 
 ## What didn't
-- Graduation remains unproven. ADR-121226-9f2e says: **“Real-provider walkthrough still required”** and **“Paired device/browser scenario reports not yet collected.”**
-- The implementation asks the realtime model to be “You are a text-to-speech relay” (`voiceLiveTransport.ts:205-208`), cancels unsolicited provider-native replies (`:232-244`), and reads canonical assistant text aloud (`:356-376`). Native-vs-chained acceptance remains unresolved; passing doubles do not prove AC1.
-- ADR-121226-9f2e metadata remains `status: Proposed`; no owner ratification, real provider/device evidence, or final-candidate Gate C result was available. Supplied Gate C state is `in_progress`, not a reproduced failure.
-- No failed local command; the blockers are absent external evidence and owner decision, not a failed scanner or test.
+- Gate C needs a clean Docker daemon: `docker ps` shows `maistro-engine`, `maistro-postgres` and other live containers with the same fixed names as `docker-compose.yml`. Reusing or destroying those would not be a clean-install test.
+- ADR-121226-9f2e: “Real-provider walkthrough still required” and “Paired device/browser scenario reports not yet collected.” Passing doubles do not prove wire silence on a device, full lifecycle/scope behavior, or graduation. `speakReply` asks the realtime provider to read canonical assistant text; that is not evidence of an owner-approved native duplex decision.
+- A preliminary wrong script name returned “[Errno 2] No such file or directory”; reran the exact `.github/workflows/quality.yml` drift and provenance commands successfully.
 
 ## What might work next
-- Owner/architecture resolves native duplex semantics and ratifies or amends ADR-121226-9f2e without bypassing Goal -> Graph -> Run -> NodeRun -> Attempt.
-- Run the consented registered-provider two-turn/barge-in/text↔voice/End walkthrough and paired #2809 device/browser scenarios; record actual provider usage, artifacts, privacy checks, and failures.
-- Complete real-device mute/end wire-silence and revoked-membership/late-completion/draft-preservation checks.
-- Run canonical Gate C on an isolated runner at the exact final candidate SHA; do not infer its result from older SHAs.
+- Run canonical Gate C on a disposable runner at the merged candidate. Keep Live opt-in. Owner: decide whether canonical-text readback meets the native requirement before ratifying/amending the ADR.
+- Collect a consented real-provider two-turn/barge-in/text/return/end trace and matched #2809 device/browser measurements. Verify wire silence, revoked membership, late completion and draft preservation; attach redacted evidence to the recommendation.
