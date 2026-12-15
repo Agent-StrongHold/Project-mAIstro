@@ -52,3 +52,7 @@
   `lightning_hot m/44'/9002'/1'` to `_PATHS` and `"9002'"` to `_SECP256K1_COIN_TYPES` in
   `packages/maistro-core/src/maistro/identity/_crypto.py` (9002 verified unclaimed, 9001 taken).
 - Container maistro-2888-s2-pg (port 55501, db maistro_test, migrated to 076) left running.
+
+
+## Historical appendix (L2884 lane, full text durable in git history at `330ca84812`)
+- **#2884 implement round 2** (stale-baseline gate): root-caused CI failures to `check-stale-baselines.py` built-but-never-wired → reachability cascade; implemented `scripts/capture-baseline-provenance.py` + `quality/stale-baseline-inventory.json` (frontier-pinned derivation provenance), wired into `Quality / Reachability`, 37 new tests + inventory notes; full battery green at `2fd7ea7b42` per its retro.
