@@ -15,7 +15,8 @@
 // - Responsive arrangement (12-col desktop, drawer tablet, single-pane mobile)
 //   is ephemeral UI/CSS state: viewport resize never fires a durable write.
 
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Lock, MoreHorizontal, Pin, Unlock } from "lucide-react";
 import { ApiError, apiGet } from "../lib/api";
 import type { HomeProjectionSection, HomeRegion } from "../lib/home";
 import type { CompositionScope, WidgetData } from "../lib/composition";
@@ -28,8 +29,10 @@ import {
   widgetDataPath,
 } from "../lib/composition";
 import { isGitHubWorksurfaceModule } from "../lib/githubWorksurface";
+import type { WidgetOverlayMode } from "../lib/widgetModes";
 import { GitHubWorksurfaceWidget } from "./GitHubWorksurfaceWidget";
-import { Card, Hex, Modal } from "./shared";
+import { WidgetModeHost } from "./WidgetModeHost";
+import { Card, Modal } from "./shared";
 
 function sectionFor(sections: HomeProjectionSection[], kind: string): HomeProjectionSection | null {
   return sections.find((s) => s.kind === kind) ?? null;
@@ -460,6 +463,180 @@ function ResizeSeparator({
   );
 }
 
+function PanelOverflowMenu({
+  title,
+  busy,
+  canMoveBefore,
+  canMoveAfter,
+  resizeLabel,
+  showRemove = true,
+  onMoveBefore,
+  onMoveAfter,
+  onResize,
+  onConfigure,
+  onExpand,
+  onInspect,
+  onRemove,
+}: {
+  title: string;
+  busy: boolean;
+  canMoveBefore?: boolean;
+  canMoveAfter?: boolean;
+  resizeLabel?: string;
+  showRemove?: boolean;
+  onMoveBefore?: () => void;
+  onMoveAfter?: () => void;
+  onResize?: () => void;
+  onConfigure: () => void;
+  onExpand: () => void;
+  onInspect: () => void;
+  onRemove: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocClick = (event: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div className="widget-overflow-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className="widget-icon-btn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`More actions for ${title}`}
+        title="Widget actions"
+        disabled={busy}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="widget-overflow-menu" role="menu" aria-label={`${title} actions`}>
+          {onMoveBefore && (
+            <button
+              type="button"
+              role="menuitem"
+              className="chrome-menu-item"
+              disabled={busy || !canMoveBefore}
+              data-action="move-up"
+              onClick={() => {
+                setOpen(false);
+                onMoveBefore();
+              }}
+            >
+              Move before
+            </button>
+          )}
+          {onMoveAfter && (
+            <button
+              type="button"
+              role="menuitem"
+              className="chrome-menu-item"
+              disabled={busy || !canMoveAfter}
+              data-action="move-down"
+              onClick={() => {
+                setOpen(false);
+                onMoveAfter();
+              }}
+            >
+              Move after
+            </button>
+          )}
+          {onResize && resizeLabel && (
+            <button
+              type="button"
+              role="menuitem"
+              className="chrome-menu-item"
+              disabled={busy}
+              data-action="resize"
+              onClick={() => {
+                setOpen(false);
+                onResize();
+              }}
+            >
+              {resizeLabel}
+            </button>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            className="chrome-menu-item"
+            disabled={busy}
+            data-action="configure"
+            onClick={() => {
+              setOpen(false);
+              onConfigure();
+            }}
+          >
+            Configure
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="chrome-menu-item"
+            disabled={busy}
+            data-action="expand"
+            onClick={() => {
+              setOpen(false);
+              onExpand();
+            }}
+          >
+            Expand
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="chrome-menu-item"
+            disabled={busy}
+            data-action="inspect"
+            onClick={() => {
+              setOpen(false);
+              onInspect();
+            }}
+          >
+            Inspect
+          </button>
+          {showRemove && (
+            <>
+              <div className="chrome-menu-sep" role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                className="chrome-menu-item chrome-menu-item-danger"
+                disabled={busy}
+                data-action="remove"
+                onClick={() => {
+                  setOpen(false);
+                  onRemove();
+                }}
+              >
+                Remove
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function CompositionRenderer({
   scope,
   regions,
@@ -483,6 +660,7 @@ export function CompositionRenderer({
   onSelectInstance,
   mobileActivePane = "fixed",
   agentDrawerOpen = false,
+  emptyFixedContent,
 }: {
   scope: CompositionScope;
   regions: HomeRegion[];
@@ -506,12 +684,36 @@ export function CompositionRenderer({
   onSelectInstance?: (instanceId: string) => void;
   mobileActivePane?: "fixed" | "adaptive";
   agentDrawerOpen?: boolean;
+  emptyFixedContent?: ReactNode;
 }) {
   const [previewCols, setPreviewCols] = useState<Record<string, number>>({});
   const [sizeDialogRegion, setSizeDialogRegion] = useState<HomeRegion | null>(null);
   const [sizeDialogValue, setSizeDialogValue] = useState<number>(6);
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const [activeOverlay, setActiveOverlay] = useState<{
+    regionId: string;
+    mode: WidgetOverlayMode;
+  } | null>(null);
+  const [overlaySelectedItem, setOverlaySelectedItem] = useState<string | null>(null);
+  const [overlayDrafts, setOverlayDrafts] = useState<Record<string, Record<string, unknown>>>({});
+
+  const overlayRegion = activeOverlay
+    ? regions.find((r) => r.id === activeOverlay.regionId) ?? null
+    : null;
+  const { snapshot: overlaySnapshot } = useWidgetData(
+    scope,
+    overlayRegion ?? regions[0] ?? {
+      id: "",
+      kind: "note",
+      position: 0,
+      size: "1",
+      pinned: false,
+      resource_type: "none",
+      resource_id: null,
+    },
+    Boolean(overlayRegion && overlayRegion.resource_type !== "none" && overlayRegion.resource_id != null),
+  );
 
   useEffect(() => {
     if (!draggedId) return;
@@ -525,122 +727,115 @@ export function CompositionRenderer({
     return () => window.removeEventListener("keydown", onEscape);
   }, [draggedId]);
 
+  const modeHost =
+    overlayRegion && activeOverlay ? (
+      <WidgetModeHost
+        scope={scope}
+        region={overlayRegion}
+        title={regionTitle(overlayRegion)}
+        mode={activeOverlay.mode}
+        section={sectionFor(sections, overlayRegion.kind)}
+        snapshot={overlaySnapshot}
+        busy={busyId === overlayRegion.id}
+        configuring={configuringId === overlayRegion.id}
+        draft={{
+          selectedItemKey: overlaySelectedItem,
+          configDraft: overlayDrafts[overlayRegion.id],
+        }}
+        onClose={() => {
+          setActiveOverlay(null);
+          setOverlaySelectedItem(null);
+        }}
+        onSwitchMode={(nextMode) =>
+          setActiveOverlay({ regionId: overlayRegion.id, mode: nextMode })
+        }
+        onOpen={onOpen}
+        onSelectItem={setOverlaySelectedItem}
+        onStartConfigure={() => onConfigure(overlayRegion)}
+        onDraftChange={(values) =>
+          setOverlayDrafts((prev) => ({ ...prev, [overlayRegion.id]: values }))
+        }
+        onConfigureSave={(config) => {
+          setOverlayDrafts((prev) => {
+            const copy = { ...prev };
+            delete copy[overlayRegion.id];
+            return copy;
+          });
+          onConfigureSave(overlayRegion, config);
+        }}
+        onConfigureCancel={onConfigureCancel}
+      />
+    ) : null;
+
   if (layoutMode !== "worksurface") {
     return (
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
-          gap: 12,
-        }}
-        data-testid="home-regions"
-      >
-        {regions.map((region, index) => {
-          const title = regionTitle(region);
-          const isWide = region.size === "2";
-          const prev = index > 0 ? regions[index - 1] : null;
-          const next = index < regions.length - 1 ? regions[index + 1] : null;
-          return (
-            <div
-              key={region.id}
-              style={isWide ? { gridColumn: "span 2" } : undefined}
-              data-testid="composition-instance"
-              data-instance-module={region.module ?? undefined}
-              data-instance-id={region.id}
-            >
-              <Card>
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    marginBottom: 8,
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-                    <h2 style={{ margin: 0, fontSize: 16 }}>{title}</h2>
-                    {region.pinned ? (
-                      <Hex variant="accent">Pinned</Hex>
-                    ) : (
-                      <Hex variant="muted">Adaptive</Hex>
-                    )}
+      <>
+        <div className="composition-grid" data-testid="home-regions">
+          {regions.map((region, index) => {
+            const title = regionTitle(region);
+            const isWide = region.size === "2";
+            const prev = index > 0 ? regions[index - 1] : null;
+            const next = index < regions.length - 1 ? regions[index + 1] : null;
+            return (
+              <div
+                key={region.id}
+                style={isWide ? { gridColumn: "span 2" } : undefined}
+                data-testid="composition-instance"
+                data-instance-module={region.module ?? undefined}
+                data-instance-id={region.id}
+              >
+                <Card className="widget-card">
+                  <div className="widget-card-header">
+                    <div className="widget-card-title-group">
+                      <h3 className="widget-card-title">{title}</h3>
+                      {region.pinned && <span className="widget-status-pill">Pinned</span>}
+                    </div>
+                    <div className="widget-card-controls">
+                      <button
+                        type="button"
+                        className={`widget-icon-btn${region.pinned ? " active" : ""}`}
+                        disabled={busyId === region.id}
+                        aria-pressed={region.pinned}
+                        aria-label={region.pinned ? `Unpin ${title}` : `Pin ${title}`}
+                        title={region.pinned ? "Unpin widget" : "Pin widget"}
+                        data-action="pin"
+                        onClick={() => onTogglePin(region)}
+                      >
+                        <Pin size={14} strokeWidth={1.8} aria-hidden="true" />
+                      </button>
+                      <PanelOverflowMenu
+                        title={title}
+                        busy={busyId === region.id}
+                        canMoveBefore={Boolean(prev)}
+                        canMoveAfter={Boolean(next)}
+                        resizeLabel={isWide ? "Shrink width" : "Widen"}
+                        onMoveBefore={() => prev && onMove(region, index - 1)}
+                        onMoveAfter={() => next && onMove(region, index + 1)}
+                        onResize={() => onResize(region, isWide ? "1" : "2")}
+                        onConfigure={() => onConfigure(region)}
+                        onExpand={() => setActiveOverlay({ regionId: region.id, mode: "expanded" })}
+                        onInspect={() => setActiveOverlay({ regionId: region.id, mode: "inspector" })}
+                        onRemove={() => onRemove(region)}
+                      />
+                    </div>
                   </div>
-                  <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      style={controlButton}
-                      disabled={busyId === region.id}
-                      aria-pressed={region.pinned}
-                      aria-label={region.pinned ? `Unpin ${title}` : `Pin ${title}`}
-                      data-action="pin"
-                      onClick={() => onTogglePin(region)}
-                    >
-                      {region.pinned ? "Unpin" : "Pin"}
-                    </button>
-                    <button
-                      type="button"
-                      style={controlButton}
-                      disabled={busyId === region.id || !prev}
-                      data-action="move-up"
-                      onClick={() => prev && onMove(region, index - 1)}
-                    >
-                      ↑
-                    </button>
-                    <button
-                      type="button"
-                      style={controlButton}
-                      disabled={busyId === region.id || !next}
-                      data-action="move-down"
-                      onClick={() => next && onMove(region, index + 1)}
-                    >
-                      ↓
-                    </button>
-                    <button
-                      type="button"
-                      style={controlButton}
-                      disabled={busyId === region.id}
-                      data-action="resize"
-                      onClick={() => onResize(region, isWide ? "1" : "2")}
-                    >
-                      {isWide ? "Shrink" : "Widen"}
-                    </button>
-                    <button
-                      type="button"
-                      style={controlButton}
-                      disabled={busyId === region.id}
-                      data-action="configure"
-                      onClick={() => onConfigure(region)}
-                    >
-                      Configure
-                    </button>
-                    <button
-                      type="button"
-                      style={controlButton}
-                      disabled={busyId === region.id}
-                      data-action="remove"
-                      onClick={() => onRemove(region)}
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </div>
-                <RegionBody
-                  scope={scope}
-                  region={region}
-                  sections={sections}
-                  configuringId={configuringId}
-                  onConfigureSave={onConfigureSave}
-                  onConfigureCancel={onConfigureCancel}
-                  onDraftChange={onDraftChange}
-                  onOpen={onOpen}
-                />
-              </Card>
-            </div>
-          );
-        })}
-      </div>
+                  <RegionBody
+                    scope={scope}
+                    region={region}
+                    sections={sections}
+                    configuringId={configuringId}
+                    onConfigureSave={onConfigureSave}
+                    onConfigureCancel={onConfigureCancel}
+                    onDraftChange={onDraftChange}
+                    onOpen={onOpen}
+                  />
+                </Card>
+              </div>
+            );
+          })}
+        </div>
+        {modeHost}
+      </>
     );
   }
 
@@ -759,74 +954,45 @@ export function CompositionRenderer({
                       &#8942;&#8942;
                     </button>
                     <h2 className="worksurface-panel-title">{title}</h2>
-                    <span className="worksurface-role-badge">
-                      {region.pinned ? "◆ Fixed · Locked" : "◇ Fixed"}
-                    </span>
+                    {region.pinned && (
+                      <span className="widget-status-pill">Locked</span>
+                    )}
                   </div>
-                  <div className="worksurface-panel-controls">
+                  <div className="widget-card-controls">
                     <button
                       type="button"
-                      className="worksurface-ctrl-btn"
+                      className={`widget-icon-btn${region.pinned ? " active" : ""}`}
                       disabled={busyId === region.id}
                       aria-pressed={region.pinned}
                       aria-label={region.pinned ? `Unlock ${title}` : `Lock ${title}`}
+                      title={region.pinned ? "Unlock panel" : "Lock panel"}
                       data-action="pin"
                       onFocus={() => onSelectInstance?.(region.id)}
                       onClick={() => onTogglePin(region)}
                     >
-                      {region.pinned ? "◆ Unlock" : "◇ Lock"}
+                      {region.pinned ? (
+                        <Lock size={14} strokeWidth={1.8} aria-hidden="true" />
+                      ) : (
+                        <Unlock size={14} strokeWidth={1.8} aria-hidden="true" />
+                      )}
                     </button>
-                    <button
-                      type="button"
-                      className="worksurface-ctrl-btn"
-                      disabled={busyId === region.id || !canMoveBefore}
-                      aria-label={`Move ${title} before previous panel`}
-                      data-action="move-up"
-                      onClick={() => canMoveBefore && onMove(region, globalIdx - 1)}
-                    >
-                      Move before
-                    </button>
-                    <button
-                      type="button"
-                      className="worksurface-ctrl-btn"
-                      disabled={busyId === region.id || !canMoveAfter}
-                      aria-label={`Move ${title} after next panel`}
-                      data-action="move-down"
-                      onClick={() => canMoveAfter && onMove(region, globalIdx + 1)}
-                    >
-                      Move after
-                    </button>
-                    <button
-                      type="button"
-                      className="worksurface-ctrl-btn"
-                      disabled={busyId === region.id}
-                      aria-label={`Set column size for ${title}`}
-                      data-action="resize"
-                      onClick={() => {
+                    <PanelOverflowMenu
+                      title={title}
+                      busy={busyId === region.id}
+                      canMoveBefore={canMoveBefore}
+                      canMoveAfter={canMoveAfter}
+                      resizeLabel={`Resize (${cols}/9 cols)`}
+                      onMoveBefore={() => canMoveBefore && onMove(region, globalIdx - 1)}
+                      onMoveAfter={() => canMoveAfter && onMove(region, globalIdx + 1)}
+                      onResize={() => {
                         setSizeDialogRegion(region);
                         setSizeDialogValue(cols);
                       }}
-                    >
-                      Size ({cols}/9)
-                    </button>
-                    <button
-                      type="button"
-                      className="worksurface-ctrl-btn"
-                      disabled={busyId === region.id}
-                      data-action="configure"
-                      onClick={() => onConfigure(region)}
-                    >
-                      Configure
-                    </button>
-                    <button
-                      type="button"
-                      className="worksurface-ctrl-btn"
-                      disabled={busyId === region.id}
-                      data-action="remove"
-                      onClick={() => onRemove(region)}
-                    >
-                      Remove
-                    </button>
+                      onConfigure={() => onConfigure(region)}
+                      onExpand={() => setActiveOverlay({ regionId: region.id, mode: "expanded" })}
+                      onInspect={() => setActiveOverlay({ regionId: region.id, mode: "inspector" })}
+                      onRemove={() => onRemove(region)}
+                    />
                     <ResizeSeparator
                       title={title}
                       currentCols={cols}
@@ -859,11 +1025,13 @@ export function CompositionRenderer({
             );
           })}
           {fixedRegions.length === 0 && (
-            <div className="worksurface-empty-fixed" data-testid="project-composition-empty">
-              <p className="muted" style={{ margin: 0 }}>
-                No fixed panels in this view yet — add a widget above to begin arranging this worksurface.
-              </p>
-            </div>
+            emptyFixedContent ?? (
+              <div className="worksurface-empty-fixed" data-testid="project-composition-empty">
+                <p className="muted" style={{ margin: 0 }}>
+                  No fixed panels in this view yet — add a widget above to begin arranging this worksurface.
+                </p>
+              </div>
+            )
           )}
         </div>
 
@@ -943,40 +1111,33 @@ export function CompositionRenderer({
                       <span className="worksurface-slot-kicker">{slotLabel}</span>
                       <h3 className="worksurface-panel-title">{title}</h3>
                     </div>
-                    <div className="worksurface-panel-controls">
+                    <div className="widget-card-controls">
                       <button
                         type="button"
-                        className={`worksurface-lock-btn${slotRegion.pinned ? " locked" : ""}`}
+                        className={`widget-icon-btn${slotRegion.pinned ? " active" : ""}`}
                         disabled={busyId === slotRegion.id}
                         aria-pressed={slotRegion.pinned}
                         aria-label={slotRegion.pinned ? `Unlock ${title}` : `Lock ${title}`}
+                        title={slotRegion.pinned ? "Unlock adaptive slot" : "Lock adaptive slot"}
                         data-action="pin"
                         onFocus={() => onSelectInstance?.(slotRegion.id)}
                         onClick={() => onTogglePin(slotRegion)}
                       >
-                        {slotRegion.pinned ? "◆ Unlock" : "◇ Lock"}
+                        {slotRegion.pinned ? (
+                          <Lock size={14} strokeWidth={1.8} aria-hidden="true" />
+                        ) : (
+                          <Unlock size={14} strokeWidth={1.8} aria-hidden="true" />
+                        )}
                       </button>
-                      <button
-                        type="button"
-                        className="worksurface-ctrl-btn"
-                        disabled={busyId === slotRegion.id}
-                        data-action="configure"
-                        onClick={() => onConfigure(slotRegion)}
-                      >
-                        Configure
-                      </button>
-                      {!slotRegion.pinned && (
-                        <button
-                          type="button"
-                          className="worksurface-ctrl-btn"
-                          disabled={busyId === slotRegion.id}
-                          aria-label={`Remove ${title}`}
-                          data-action="remove"
-                          onClick={() => onRemove(slotRegion)}
-                        >
-                          &#x2715;
-                        </button>
-                      )}
+                      <PanelOverflowMenu
+                        title={title}
+                        busy={busyId === slotRegion.id}
+                        showRemove={!slotRegion.pinned}
+                        onConfigure={() => onConfigure(slotRegion)}
+                        onExpand={() => setActiveOverlay({ regionId: slotRegion.id, mode: "expanded" })}
+                        onInspect={() => setActiveOverlay({ regionId: slotRegion.id, mode: "inspector" })}
+                        onRemove={() => onRemove(slotRegion)}
+                      />
                     </div>
                   </div>
                   {slotRegion.temporary && !slotRegion.pinned && (
@@ -1061,6 +1222,7 @@ export function CompositionRenderer({
           </form>
         )}
       </Modal>
+      {modeHost}
     </>
   );
 }

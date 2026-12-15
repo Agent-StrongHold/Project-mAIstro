@@ -8,7 +8,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { Blocks, FileText, Plus } from "lucide-react";
 import { ApiError, apiDelete, apiGet, apiPost } from "../lib/api";
+import { openAddonLibrary } from "../lib/addonLibrary";
+import { STARTER_TAB_TEMPLATES } from "../lib/starterTemplates";
+import type { StarterTabTemplate } from "../lib/starterTemplates";
 import type { HomeLayout, HomeRegion } from "../lib/home";
 import type {
   CompositionScope,
@@ -90,8 +94,35 @@ export function ProjectComposition({
   // Nested tab strip controls
   const [creatingView, setCreatingView] = useState(false);
   const [newViewTitle, setNewViewTitle] = useState("");
+  const [addWidgetMenuOpen, setAddWidgetMenuOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [renamingView, setRenamingView] = useState(false);
+  const addViewWrapRef = useRef<HTMLDivElement>(null);
+  const addWidgetWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!creatingView && !addWidgetMenuOpen) return;
+    const onDocClick = (event: MouseEvent) => {
+      if (addViewWrapRef.current && !addViewWrapRef.current.contains(event.target as Node)) {
+        setCreatingView(false);
+      }
+      if (addWidgetWrapRef.current && !addWidgetWrapRef.current.contains(event.target as Node)) {
+        setAddWidgetMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setCreatingView(false);
+        setAddWidgetMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [creatingView, addWidgetMenuOpen]);
   const [renameDraft, setRenameDraft] = useState("");
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [focusedTabIdx, setFocusedTabIdx] = useState(0);
@@ -404,6 +435,50 @@ export function ProjectComposition({
     }
   };
 
+  const handleCreateStarterView = async (template: StarterTabTemplate) => {
+    if (!listing || busyId !== null) return;
+    setCreatingView(false);
+    setBusyId(`template:${template.id}`);
+    try {
+      const res = await apiPost<WorksurfaceViewsListing>(projectViewsPath(workspaceId, projectId), {
+        title: template.title,
+        expectedRevision: listing.revision,
+        idempotencyKey: mintIdempotencyKey(`view-tpl-${template.id}`),
+      });
+      setListing(res);
+      const createdId = res.view_id;
+      if (createdId) {
+        const createdScope = viewScope(workspaceId, projectId, createdId);
+        let detail = await apiGet<WorksurfaceViewDetail>(
+          projectViewPath(workspaceId, projectId, createdId),
+        );
+        let rev = detail.revision;
+        for (const moduleId of template.modules) {
+          const added = await apiPost<HomeLayout & { ok: boolean }>(addRegionPath(createdScope), {
+            module: moduleId,
+            slotRole: "fixed",
+            expectedRevision: rev,
+            idempotencyKey: mintIdempotencyKey(`tpl-add-${moduleId}`),
+          });
+          rev = added.revision;
+          detail = { ...detail, revision: added.revision, regions: added.regions };
+        }
+        commitSwitchView(createdId);
+        setLayout({
+          revision: detail.revision,
+          updatedAt: detail.updatedAt,
+          regions: detail.regions,
+        });
+      }
+      toast(`Created "${template.title}" starter tab`, "ok");
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : `Couldn't create "${template.title}" tab.`, "error");
+      await loadViews(activeViewId);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleRenameView = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = renameDraft.trim();
@@ -710,48 +785,82 @@ export function ProjectComposition({
             );
           })}
 
-          {creatingView ? (
-            <form
-              onSubmit={(e) => void handleCreateView(e)}
-              className="worksurface-inline-form"
-              data-testid="worksurface-new-view-form"
-            >
-              <input
-                ref={newViewInputRef}
-                value={newViewTitle}
-                onChange={(e) => setNewViewTitle(e.target.value)}
-                placeholder="View name"
-                aria-label="New worksurface view name"
-                maxLength={80}
-              />
-              <button type="submit" disabled={!newViewTitle.trim() || busyId !== null}>
-                Create
-              </button>
-              <button
-                type="button"
-                aria-label="Cancel new view"
-                onClick={() => {
-                  setCreatingView(false);
-                  setNewViewTitle("");
-                }}
-              >
-                &#x2715;
-              </button>
-            </form>
-          ) : (
+          <div className="project-popover-wrap" ref={addViewWrapRef}>
             <button
               type="button"
               className="worksurface-view-add"
               data-testid="worksurface-add-view"
               aria-label="Add worksurface view"
+              aria-haspopup="menu"
+              aria-expanded={creatingView}
               onClick={() => {
-                setCreatingView(true);
-                window.setTimeout(() => newViewInputRef.current?.focus(), 0);
+                setCreatingView((open) => {
+                  if (!open) window.setTimeout(() => newViewInputRef.current?.focus(), 0);
+                  return !open;
+                });
               }}
             >
               + View
             </button>
-          )}
+            {creatingView && (
+              <div
+                className="starter-template-menu worksurface-new-view-popover"
+                role="region"
+                aria-label="Create custom or starter tab"
+                data-testid="worksurface-new-view-form"
+              >
+                <form
+                  onSubmit={(e) => void handleCreateView(e)}
+                  className="worksurface-custom-tab-form"
+                >
+                  <label htmlFor="worksurface-new-view-input" className="chrome-popover-label">
+                    <span>Blank custom tab</span>
+                    <input
+                      id="worksurface-new-view-input"
+                      ref={newViewInputRef}
+                      value={newViewTitle}
+                      onChange={(e) => setNewViewTitle(e.target.value)}
+                      placeholder="Tab name…"
+                      aria-label="New worksurface view name"
+                      maxLength={80}
+                    />
+                  </label>
+                  <div className="workspace-tab-new-actions">
+                    <button type="submit" disabled={!newViewTitle.trim() || busyId !== null}>
+                      Create
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Cancel new view"
+                      onClick={() => {
+                        setCreatingView(false);
+                        setNewViewTitle("");
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+                <div className="chrome-menu-sep" role="separator" />
+                <div className="starter-template-menu-note">
+                  Or start from an editable, deletable template
+                </div>
+                {STARTER_TAB_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    className="starter-template-item"
+                    disabled={busyId !== null}
+                    data-testid={`starter-template-${tpl.id}`}
+                    onClick={() => void handleCreateStarterView(tpl)}
+                  >
+                    <span className="starter-template-name">{tpl.title}</span>
+                    <span className="starter-template-desc">{tpl.tagline}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Right-side view actions: Share layout + Overflow menu (⋯) */}
@@ -969,44 +1078,65 @@ export function ProjectComposition({
           </div>
         </div>
 
-        <div className="worksurface-add-controls">
-          <label htmlFor="project-add-module" className="worksurface-add-label">
-            Add widget
-            <select
-              id="project-add-module"
-              aria-label="Add widget module"
-              value={addModule}
-              onChange={(e) => setAddModule(e.target.value)}
-            >
-              {ADDABLE_MODULES.map((m) => (
-                <option key={m.module_id} value={m.module_id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label htmlFor="project-add-zone" className="worksurface-add-label">
-            Into
-            <select
-              id="project-add-zone"
-              aria-label="Widget placement area"
-              value={addSlotRole}
-              onChange={(e) => setAddSlotRole(e.target.value as "fixed" | "adaptive")}
-            >
-              <option value="fixed">Fixed area</option>
-              <option value="adaptive">Agent rail</option>
-            </select>
-          </label>
+        <div className="project-popover-wrap" ref={addWidgetWrapRef}>
           <button
             type="button"
-            className="worksurface-primary-btn"
+            className="project-primary-btn"
+            aria-haspopup="menu"
+            aria-expanded={addWidgetMenuOpen}
             disabled={busyId !== null || !scope || layout == null}
             data-testid="project-add-widget"
             aria-label="Add widget"
-            onClick={() => onAdd()}
+            onClick={() => setAddWidgetMenuOpen((open) => !open)}
           >
-            Add
+            <Plus size={14} strokeWidth={2} aria-hidden="true" />
+            <span>Add widget</span>
           </button>
+          {addWidgetMenuOpen && (
+            <div className="home-add-widget-menu" role="menu" aria-label="Add widget to worksurface">
+              <div className="starter-template-menu-note">
+                Add to {addSlotRole === "fixed" ? "fixed area" : "Agent space"}
+              </div>
+              {ADDABLE_MODULES.map((m) => (
+                <button
+                  key={m.module_id}
+                  type="button"
+                  role="menuitem"
+                  className="chrome-menu-item"
+                  onClick={() => {
+                    setAddModule(m.module_id);
+                    setAddWidgetMenuOpen(false);
+                    if (!scope || layout == null) return;
+                    void runLayoutWrite(
+                      "add the widget",
+                      `Add ${m.label} into ${addSlotRole}`,
+                      "new",
+                      (expectedRevision, idempotencyKey) =>
+                        apiPost<HomeLayout & { ok: boolean }>(addRegionPath(scope), {
+                          module: m.module_id,
+                          slotRole: addSlotRole,
+                          expectedRevision,
+                          idempotencyKey,
+                        }),
+                    );
+                  }}
+                >
+                  {m.label}
+                </button>
+              ))}
+              <div className="chrome-menu-sep" role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                className="chrome-menu-item"
+                onClick={() =>
+                  setAddSlotRole((cur) => (cur === "fixed" ? "adaptive" : "fixed"))
+                }
+              >
+                Target: {addSlotRole === "fixed" ? "Fixed area (switch to Agent)" : "Agent space (switch to Fixed)"}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1146,6 +1276,59 @@ export function ProjectComposition({
             );
           }}
           onOpen={onOpen}
+          emptyFixedContent={
+            <div className="worksurface-empty-canvas" data-testid="project-composition-empty">
+              <h2 className="worksurface-empty-title">A blank worksurface</h2>
+              <p className="worksurface-empty-subtitle">
+                Start with a note, open a starter activity tab, or browse optional addons.
+              </p>
+              <div className="worksurface-empty-chips">
+                <button
+                  type="button"
+                  className="home-chip"
+                  disabled={busyId !== null || !scope || layout == null}
+                  onClick={() => {
+                    if (!scope || layout == null) return;
+                    void runLayoutWrite(
+                      "add Note",
+                      "Add Note into fixed area",
+                      "new",
+                      (expectedRevision, idempotencyKey) =>
+                        apiPost<HomeLayout & { ok: boolean }>(addRegionPath(scope), {
+                          module: "note",
+                          slotRole: "fixed",
+                          expectedRevision,
+                          idempotencyKey,
+                        }),
+                    );
+                  }}
+                >
+                  <FileText size={14} strokeWidth={1.7} aria-hidden="true" />
+                  <span>Add Note</span>
+                </button>
+                {STARTER_TAB_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    className="home-chip"
+                    disabled={busyId !== null}
+                    onClick={() => void handleCreateStarterView(tpl)}
+                    title={tpl.tagline}
+                  >
+                    <span>{tpl.title}</span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="home-chip"
+                  onClick={() => openAddonLibrary()}
+                >
+                  <Blocks size={14} strokeWidth={1.7} aria-hidden="true" />
+                  <span>Browse Addon Library</span>
+                </button>
+              </div>
+            </div>
+          }
         />
       ) : null}
 

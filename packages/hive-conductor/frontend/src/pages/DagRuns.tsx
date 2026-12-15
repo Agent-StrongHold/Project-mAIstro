@@ -297,18 +297,35 @@ export default function DagRuns() {
   const height = Y_OFFSET * 2 + ROW_HEIGHT * 4 - 40;
 
   return (
-    <div style={{ padding: 16 }}>
-      <h2 style={{ marginTop: 0 }}>Runs</h2>
-      <p style={{ color: "#6b7280", marginTop: -6 }}>
-        {/* #2549: default copy carries no PM-demo heritage; the activity
-            sketch is described neutrally. */}
-        Inspect the canonical execution evidence for a run. The execution evidence panel lists the
-        actual Run, NodeRun, Attempt, and recorded artifact truth from the canonical inspection seam;
-        noncanonical projection receipts are labelled read-only.
-      </p>
+    <div className="runs-page" data-testid="runs-page">
+      <header className="runs-header">
+        <div>
+          <h1 className="runs-title">Runs</h1>
+          <p className="runs-subtitle">
+            Inspect canonical execution evidence — Run, NodeRun, Attempt, and recorded artifacts.
+            Noncanonical projection receipts are labelled read-only.
+          </p>
+        </div>
+        <div className="runs-header-actions">
+          <div className="runs-filter-pills" role="tablist" aria-label="Filter runs by status">
+            {STATUS_FILTERS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                role="tab"
+                aria-selected={statusFilter === opt.value}
+                className={`runs-filter-pill${statusFilter === opt.value ? " active" : ""}`}
+                onClick={() => setStatusFilter(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </header>
 
       {(detailError || error) && (
-        <div role="alert" style={{ background: "#fee2e2", border: "1px solid #fca5a5", padding: 10, margin: "8px 0", borderRadius: 6 }}>
+        <div role="alert" className="runs-alert">
           {detailError || error}
           {detailError && lastGoodReadAt !== null && (
             <span style={{ marginLeft: 8, fontSize: 12 }}>
@@ -322,45 +339,27 @@ export default function DagRuns() {
         <div
           role="status"
           data-testid="dag-run-cancel-receipt"
-          style={{
-            background: cancelReceipt.isPending ? "#fffbeb" : "#ecfdf5",
-            border: cancelReceipt.isPending ? "1px solid #fcd34d" : "1px solid #a7f3d0",
-            padding: 10,
-            margin: "8px 0",
-            borderRadius: 6,
-            fontSize: 13,
-          }}
+          className="runs-receipt"
         >
           {cancelReceipt.message}
         </div>
       )}
 
-      <div style={{ display: "flex", gap: 16, marginTop: 12, flexWrap: "wrap" }}>
-        <aside style={{ width: 280, flexShrink: 0 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8 }}>
-            <h3 style={{ margin: 0, fontSize: 14 }}>Recent runs</h3>
-            <label htmlFor="dag-run-status-filter" style={{ fontSize: 12, color: "#4b5563" }}>
-              Status
-              <select
-                id="dag-run-status-filter"
-                aria-label="Filter runs by status"
-                value={statusFilter}
-                onChange={(ev) => setStatusFilter(ev.target.value as StatusFilter)}
-                style={{ marginLeft: 6, fontSize: 12, padding: "2px 6px", borderRadius: 4, border: "1px solid #d1d5db" }}
-              >
-                {STATUS_FILTERS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
-                ))}
-              </select>
-            </label>
+      <div className="runs-layout">
+        <section className="runs-list-card" aria-label="Recent runs">
+          <div className="runs-card-header">
+            <h2 className="runs-card-title">Recent runs</h2>
+            <span className="runs-count-pill">{filteredRuns.length}</span>
           </div>
           {runsLoading && runs.length === 0 && (
-            <div style={{ color: "#6b7280", fontSize: 13 }}>Loading recent runs…</div>
+            <div className="runs-empty-list">Loading recent runs…</div>
           )}
           {!runsLoading && filteredRuns.length === 0 && (
-            <div style={{ color: "#6b7280", fontSize: 13 }}>No recent runs in this view.</div>
+            <div className="runs-empty-list">
+              <p>No recent runs in this view.</p>
+            </div>
           )}
-          <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
+          <ul className="runs-list">
             {filteredRuns.map((r) => {
               const rowStatus = describeRunStatus(r.status);
               const rowBadge = runStatusBadgeStyle(rowStatus);
@@ -375,37 +374,23 @@ export default function DagRuns() {
                 <li key={r.id}>
                   <button
                     type="button"
+                    className={`runs-list-item${selectedRunId === r.id ? " active" : ""}`}
                     onClick={() => { setSelectedRunId(r.id); setSelectedNode(null); }}
-                    style={{
-                      width: "100%",
-                      textAlign: "left",
-                      padding: 10,
-                      border: selectedRunId === r.id ? "2px solid #2563eb" : "1px solid #e5e7eb",
-                      borderRadius: 6,
-                      marginBottom: 6,
-                      background: "white",
-                      cursor: "pointer",
-                    }}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                      <span style={{ fontFamily: "monospace", fontSize: 12 }}>{r.id.slice(0, 8)}…</span>
+                    <div className="runs-item-top">
+                      <span className="runs-item-id">{r.id.slice(0, 10)}…</span>
                       <span
-                        style={{
-                          ...rowBadge,
-                          fontSize: 12,
-                          padding: "1px 6px",
-                          borderRadius: 999,
-                          fontWeight: 500,
-                        }}
+                        className="runs-status-pill"
+                        style={rowBadge}
                       >
                         {rowStatus}
                       </span>
                     </div>
-                    <div style={{ fontSize: 12, color: "#6b7280", marginTop: 4 }}>
+                    <div className="runs-item-meta">
                       {fmtEpochTime(r.started_at)} · {r.event_count} events
                     </div>
                     {rowProvenance && (
-                      <div style={{ fontSize: 12, color: "#4b5563", marginTop: 2 }}>
+                      <div className="runs-item-meta">
                         {rowProvenance.label}
                       </div>
                     )}
@@ -414,12 +399,16 @@ export default function DagRuns() {
               );
             })}
           </ul>
-        </aside>
+        </section>
 
-        <section style={{ flex: 1, minWidth: 280 }}>
+        <section className="runs-evidence-card" aria-label="Canonical execution evidence">
           {!selectedRunId && !detailLoading && (
-            <div style={{ color: "#6b7280", fontSize: 13 }}>
-              Select a run to inspect canonical execution evidence.
+            <div className="runs-empty-evidence">
+              <h2 className="runs-empty-title">Canonical execution evidence</h2>
+              <p className="runs-empty-desc">
+                Select a run from the list to inspect its Run, NodeRun, Attempt, and recorded
+                artifact truth from the canonical inspection seam.
+              </p>
             </div>
           )}
           {detailLoading && !detail && (

@@ -12,6 +12,7 @@
 
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MoreHorizontal } from "lucide-react";
 import { ApiError } from "../lib/api";
 import {
   attentionClassLabel,
@@ -87,10 +88,26 @@ function isConflictFailure(err: unknown): boolean {
   return err instanceof ApiError && err.status === 409;
 }
 
+function humanPriorityBadge(item: EisenhowerItem): string {
+  const cls = attentionClassLabel(item.priority_class);
+  const intr = interruptionLabel(item.interruption);
+  if (cls.toLowerCase() === intr.toLowerCase()) return cls;
+  if (item.priority_class === "follow_up" || item.priority_class === "proactive") {
+    return intr;
+  }
+  return cls;
+}
+
+function humanWhoCanAct(raw: string): string {
+  if (/human-review-required/i.test(raw)) return "Needs your review";
+  if (/auto/i.test(raw)) return "Agent-assisted";
+  return raw;
+}
+
 const smallBtn = {
-  fontFamily: "var(--mono)",
+  fontFamily: "var(--font-body)",
   fontSize: 12,
-  padding: "4px 8px",
+  padding: "4px 10px",
 } as const;
 
 function QuadrantDropSection({
@@ -208,10 +225,39 @@ function EisenhowerCard({
   const [reviewerId, setReviewerId] = useState("");
   const [delegateNote, setDelegateNote] = useState("");
   const [answerText, setAnswerText] = useState("");
+  const [cardMenuOpen, setCardMenuOpen] = useState(false);
+  const cardMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!cardMenuOpen) return;
+    const onDocClick = (event: MouseEvent) => {
+      if (cardMenuRef.current && !cardMenuRef.current.contains(event.target as Node)) {
+        setCardMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setCardMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [cardMenuOpen]);
 
   const permitted = new Set(item.permitted_actions ?? []);
   const safeId = item.item_id.replace(/[^A-Za-z0-9_-]/g, "_");
   const isHitl = item.source_kind === "hitl_node_run";
+  const badgeVariant = priorityBadgeVariant(item.priority_class);
+  const badgeClass =
+    badgeVariant === "danger"
+      ? "runs-pill-danger"
+      : badgeVariant === "warn"
+        ? "runs-pill-warn"
+        : badgeVariant === "accent"
+          ? "runs-pill-accent"
+          : "runs-pill-muted";
 
   return (
     <article
@@ -226,206 +272,243 @@ function EisenhowerCard({
         }
       }}
     >
-      <div style={{ display: "grid", gap: 6 }}>
-      {/* Top badges: source Project ALWAYS visible (not hover-only), priority class, non-color cues */}
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-        <button
-          type="button"
-          style={{ ...smallBtn, cursor: "grab" }}
-          disabled={busy}
-          draggable={!busy}
-          aria-label={`Drag or move ${item.title}`}
-          title="Drag onto another quadrant, or press to open the Move menu"
-          data-testid={`eisenhower-drag-${safeId}`}
-          onDragStart={(e) => {
-            e.dataTransfer.setData("text/plain", item.item_id);
-            e.dataTransfer.effectAllowed = "move";
-            onDragStartItem(item);
-          }}
-          onClick={() => onToggleMove(item.item_id)}
-        >
-          ⋮⋮
-        </button>
-        <Hex variant="muted">Project: {item.project_ref.project_name}</Hex>
-        <Hex variant={priorityBadgeVariant(item.priority_class)}>
-          {attentionClassLabel(item.priority_class)} · {interruptionLabel(item.interruption)}
-        </Hex>
-        {item.escalation_broke_snooze && (
-          <Hex variant="danger">Escalated past snooze</Hex>
-        )}
-        {item.is_suggestion && (
-          <Hex variant="muted">Suggestion · not an approval</Hex>
-        )}
-        {item.override_provenance && (
-          <Hex variant="accent">
-            Override ({item.override_provenance.scope === "preference" ? "Preference" : "Item"})
-          </Hex>
-        )}
-      </div>
+      <div className="eisenhower-card-inner">
+        <div className="eisenhower-card-top">
+          <div className="eisenhower-card-badges">
+            <button
+              type="button"
+              className="eisenhower-drag-btn"
+              disabled={busy}
+              draggable={!busy}
+              aria-label={`Drag or move ${item.title}`}
+              title="Drag onto another quadrant, or press to move"
+              data-testid={`eisenhower-drag-${safeId}`}
+              onDragStart={(e) => {
+                e.dataTransfer.setData("text/plain", item.item_id);
+                e.dataTransfer.effectAllowed = "move";
+                onDragStartItem(item);
+              }}
+              onClick={() => onToggleMove(item.item_id)}
+            >
+              ⋮⋮
+            </button>
+            <span className="eisenhower-project-chip">{item.project_ref.project_name}</span>
+            <span className={`runs-status-pill ${badgeClass}`}>{humanPriorityBadge(item)}</span>
+            {item.escalation_broke_snooze && (
+              <span className="runs-status-pill runs-pill-danger">Escalated</span>
+            )}
+            {item.is_suggestion && (
+              <span className="runs-status-pill runs-pill-muted">Suggestion</span>
+            )}
+            {item.override_provenance && (
+              <span className="runs-status-pill runs-pill-accent">
+                {item.override_provenance.scope === "preference" ? "Preference" : "Moved"}
+              </span>
+            )}
+          </div>
 
-      {/* Headline: short action verb + canonical title */}
-      <div style={{ fontSize: 14, fontWeight: 600 }}>
-        <span>{item.action_verb}:</span> {item.title}
-      </div>
+          <div className="eisenhower-card-controls">
+            {permitted.has("approve") ? (
+              <button
+                type="button"
+                className="eisenhower-primary-action"
+                disabled={busy}
+                data-testid={`eisenhower-approve-${safeId}`}
+                onClick={() => onCanonicalApprove(item)}
+              >
+                {item.source_kind === "optimizer_proposal"
+                  ? "Accept"
+                  : item.source_kind === "stacked_run_decision"
+                    ? "Approve all"
+                    : "Approve"}
+              </button>
+            ) : permitted.has("answer") ? (
+              <button
+                type="button"
+                className="eisenhower-primary-action"
+                disabled={busy}
+                aria-expanded={answerOpen}
+                data-testid={`eisenhower-answer-toggle-${safeId}`}
+                onClick={() => onToggleAnswer(item.item_id)}
+              >
+                Answer
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="eisenhower-primary-action"
+                disabled={busy}
+                data-testid={`eisenhower-open-${safeId}`}
+                onClick={() => onOpenOriginal(item)}
+              >
+                Open
+              </button>
+            )}
 
-      {/* Explicit urgency/importance cues distinguishing unknown from low */}
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: 10,
-          fontSize: 12,
-          fontFamily: "var(--mono)",
-          color: "var(--pencil)",
-        }}
-      >
-        <span>Urgency: {axisLevelLabel(item.urgency.level)}</span>
-        <span>Importance: {axisLevelLabel(item.importance.level)}</span>
-        <span>Due: {formatDeadlineWithTz(item.due_at)}</span>
-        <span>Synced: {formatSyncClock(item.freshness.synced_at)}</span>
-      </div>
-
-      {/* Consequence, affected work, who can act */}
-      <div style={{ fontSize: 12, color: "var(--pencil)", display: "grid", gap: 2 }}>
-        <div>
-          <strong>If waiting:</strong> {item.consequence_of_waiting}
+            <div className="widget-overflow-wrap" ref={cardMenuRef}>
+              <button
+                type="button"
+                className="widget-icon-btn"
+                aria-haspopup="menu"
+                aria-expanded={cardMenuOpen}
+                aria-label={`More actions for ${item.title}`}
+                disabled={busy}
+                onClick={() => setCardMenuOpen((v) => !v)}
+              >
+                <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+              {cardMenuOpen && (
+                <div className="widget-overflow-menu" role="menu" aria-label={`Actions for ${item.title}`}>
+                  {(permitted.has("approve") || permitted.has("answer")) && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="chrome-menu-item"
+                      data-testid={`eisenhower-open-${safeId}`}
+                      onClick={() => {
+                        setCardMenuOpen(false);
+                        onOpenOriginal(item);
+                      }}
+                    >
+                      Open source
+                    </button>
+                  )}
+                  {permitted.has("reject") && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="chrome-menu-item chrome-menu-item-danger"
+                      data-testid={`eisenhower-reject-${safeId}`}
+                      onClick={() => {
+                        setCardMenuOpen(false);
+                        onCanonicalReject(item);
+                      }}
+                    >
+                      Reject
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="chrome-menu-item"
+                    data-testid={`eisenhower-why-${safeId}`}
+                    onClick={() => {
+                      setCardMenuOpen(false);
+                      onToggleWhy(item.item_id);
+                    }}
+                  >
+                    {expanded ? "Hide why" : "Why this order?"}
+                  </button>
+                  {permitted.has("move") && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="chrome-menu-item"
+                      data-testid={`eisenhower-move-${safeId}`}
+                      onClick={() => {
+                        setCardMenuOpen(false);
+                        onToggleMove(item.item_id);
+                      }}
+                    >
+                      Move quadrant
+                    </button>
+                  )}
+                  {permitted.has("reset_override") && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="chrome-menu-item"
+                      data-testid={`eisenhower-reset-${safeId}`}
+                      onClick={() => {
+                        setCardMenuOpen(false);
+                        onResetOverride(item);
+                      }}
+                    >
+                      Reset override
+                    </button>
+                  )}
+                  {permitted.has("delegate") && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="chrome-menu-item"
+                      data-testid={`eisenhower-delegate-${safeId}`}
+                      onClick={() => {
+                        setCardMenuOpen(false);
+                        onToggleDelegate(item.item_id);
+                      }}
+                    >
+                      Delegate
+                    </button>
+                  )}
+                  {permitted.has("snooze") && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="chrome-menu-item"
+                      data-testid={`eisenhower-snooze-${safeId}`}
+                      onClick={() => {
+                        setCardMenuOpen(false);
+                        onSnooze(item);
+                      }}
+                    >
+                      Snooze
+                    </button>
+                  )}
+                  {permitted.has("dismiss_suggestion") && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="chrome-menu-item"
+                      data-testid={`eisenhower-dismiss-${safeId}`}
+                      onClick={() => {
+                        setCardMenuOpen(false);
+                        onDismissSuggestion(item);
+                      }}
+                    >
+                      Dismiss suggestion
+                    </button>
+                  )}
+                  {permitted.has("pin_to_home") && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="chrome-menu-item"
+                      data-testid={`eisenhower-pin-${safeId}`}
+                      onClick={() => {
+                        setCardMenuOpen(false);
+                        onPinToHome(item);
+                      }}
+                    >
+                      Pin to Home
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
-        <div>
-          <strong>Affects:</strong> {item.affected_work} · <strong>Who can act:</strong>{" "}
-          {item.who_can_act}
-        </div>
-      </div>
 
-      {/* Primary canonical action + secondary controls */}
-      <div className="eisenhower-card-actions">
-        {permitted.has("approve") && (
-          <button
-            type="button"
-            style={smallBtn}
-            disabled={busy}
-            data-testid={`eisenhower-approve-${safeId}`}
-            onClick={() => onCanonicalApprove(item)}
-          >
-            {item.source_kind === "optimizer_proposal"
-              ? "Accept"
-              : item.source_kind === "stacked_run_decision"
-                ? "Approve all"
-                : "Approve"}
-          </button>
+        {/* Headline: short action verb + canonical title */}
+        <div className="eisenhower-card-title">
+          <span className="eisenhower-card-verb">{item.action_verb}:</span> {item.title}
+        </div>
+
+        {/* Calm human-readable metadata */}
+        <div className="eisenhower-card-meta">
+          {item.due_at ? <span>Due {formatDeadlineWithTz(item.due_at)}</span> : null}
+          {item.urgency.level !== "unknown" && (
+            <span>Urgency: {axisLevelLabel(item.urgency.level)}</span>
+          )}
+          {item.importance.level !== "unknown" && (
+            <span>Importance: {axisLevelLabel(item.importance.level)}</span>
+          )}
+          <span>{humanWhoCanAct(item.who_can_act)}</span>
+        </div>
+
+        {item.consequence_of_waiting && !/^unknown\b/i.test(item.consequence_of_waiting) && (
+          <div className="eisenhower-card-consequence">{item.consequence_of_waiting}</div>
         )}
-        {permitted.has("reject") && (
-          <button
-            type="button"
-            style={smallBtn}
-            disabled={busy}
-            data-testid={`eisenhower-reject-${safeId}`}
-            onClick={() => onCanonicalReject(item)}
-          >
-            Reject
-          </button>
-        )}
-        {permitted.has("answer") && (
-          <button
-            type="button"
-            style={smallBtn}
-            disabled={busy}
-            aria-expanded={answerOpen}
-            data-testid={`eisenhower-answer-toggle-${safeId}`}
-            onClick={() => onToggleAnswer(item.item_id)}
-          >
-            Answer
-          </button>
-        )}
-        <button
-          type="button"
-          style={smallBtn}
-          disabled={busy}
-          data-testid={`eisenhower-open-${safeId}`}
-          onClick={() => onOpenOriginal(item)}
-        >
-          Open source
-        </button>
-        <button
-          type="button"
-          style={smallBtn}
-          aria-expanded={expanded}
-          data-testid={`eisenhower-why-${safeId}`}
-          onClick={() => onToggleWhy(item.item_id)}
-        >
-          {expanded ? "Hide why" : "Why"}
-        </button>
-        {permitted.has("move") && (
-          <button
-            type="button"
-            style={smallBtn}
-            disabled={busy}
-            aria-expanded={moveOpen}
-            data-testid={`eisenhower-move-${safeId}`}
-            onClick={() => onToggleMove(item.item_id)}
-          >
-            Move
-          </button>
-        )}
-        {permitted.has("reset_override") && (
-          <button
-            type="button"
-            style={smallBtn}
-            disabled={busy}
-            data-testid={`eisenhower-reset-${safeId}`}
-            onClick={() => onResetOverride(item)}
-          >
-            Reset
-          </button>
-        )}
-        {permitted.has("delegate") && (
-          <button
-            type="button"
-            style={smallBtn}
-            disabled={busy}
-            aria-expanded={delegateOpen}
-            data-testid={`eisenhower-delegate-${safeId}`}
-            onClick={() => onToggleDelegate(item.item_id)}
-          >
-            Delegate
-          </button>
-        )}
-        {permitted.has("snooze") && (
-          <button
-            type="button"
-            style={smallBtn}
-            disabled={busy}
-            title="Personal snooze — does not answer or settle the canonical item"
-            data-testid={`eisenhower-snooze-${safeId}`}
-            onClick={() => onSnooze(item)}
-          >
-            Snooze
-          </button>
-        )}
-        {permitted.has("dismiss_suggestion") && (
-          <button
-            type="button"
-            style={smallBtn}
-            disabled={busy}
-            title="Dismiss this suggestion without changing personal priority preferences"
-            data-testid={`eisenhower-dismiss-${safeId}`}
-            onClick={() => onDismissSuggestion(item)}
-          >
-            Dismiss suggestion
-          </button>
-        )}
-        {permitted.has("pin_to_home") && (
-          <button
-            type="button"
-            style={smallBtn}
-            disabled={busy}
-            title="Pin a compact reference to Home without copying this resource"
-            data-testid={`eisenhower-pin-${safeId}`}
-            onClick={() => onPinToHome(item)}
-          >
-            Pin to Home
-          </button>
-        )}
-      </div>
 
       {/* Inline HITL Answer panel */}
       {answerOpen && permitted.has("answer") && (

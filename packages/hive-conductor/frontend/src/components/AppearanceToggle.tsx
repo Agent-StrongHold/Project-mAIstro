@@ -2,10 +2,7 @@ import { useState } from "react";
 import { Moon, Sun } from "lucide-react";
 import { resolveAppearance, setAppearance } from "../lib/appearance";
 
-/** Light/dark appearance switch (lib/appearance.ts). Renders in the nav
- * rails next to the other shell controls. A workspace with its own theme
- * (fantasia, etc.) overrides whatever this is set to for as long as that
- * workspace is active -- the choice still persists underneath. */
+/** Compact light/dark appearance switch for the Chrome top bar. */
 export function AppearanceToggle() {
   const [appearance, setLocal] = useState(resolveAppearance());
   const next = appearance === "dark" ? "light" : "dark";
@@ -13,7 +10,7 @@ export function AppearanceToggle() {
   return (
     <button
       type="button"
-      className="nav-icon appearance-toggle"
+      className="chrome-util-btn appearance-toggle"
       onClick={() => {
         setAppearance(next);
         setLocal(next);
@@ -21,10 +18,10 @@ export function AppearanceToggle() {
       title={`Switch to ${next} mode`}
       aria-label={`Switch to ${next} mode`}
     >
-      <span aria-hidden>
-        {appearance === "dark" ? <Sun size={16} strokeWidth={1.5} /> : <Moon size={16} strokeWidth={1.5} />}
+      <span aria-hidden="true" style={{ display: "inline-flex", alignItems: "center" }}>
+        {appearance === "dark" ? <Sun size={14} strokeWidth={1.7} /> : <Moon size={14} strokeWidth={1.7} />}
       </span>
-      <span className="nav-icon-label">{appearance === "dark" ? "Light mode" : "Dark mode"}</span>
+      <span className="chrome-util-label">{appearance === "dark" ? "Light" : "Dark"}</span>
     </button>
   );
 }
