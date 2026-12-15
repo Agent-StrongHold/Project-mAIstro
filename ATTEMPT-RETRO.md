@@ -1,68 +1,72 @@
-# ATTEMPT-RETRO — L2893, issue #2893 (conductor transaction fee), CI-repair round at `39461e7b47`
+# ATTEMPT-RETRO — L2893, issue #2893 (conductor transaction fee), CI-repair round at `5901fcede2`
 
 ## What I tried
-- Diagnosed the exact-debt-ledger root cause prior rounds mislabeled: the 7
-  conductor-fee identities WERE banked (merge commit `05ed14a940`) but in
-  vulture's render format `path:line: message`, not the ledger's
-  line-number-independent stable key `path::message`
-  (`check-vulture-baseline.py` `Finding.stable_key`) — so the gate counted
-  each identity as simultaneously NEW and "no longer found"; rows were also
-  appended out of the ledger's sorted position.
-- Used the CI-repair exception as instructed: rewrote the candidate ledger
-  with the gate's own `--update` at CI's exact scan argv (`packages/*/src
-  --min-confidence 60 --exclude '*/third_party/*'`). Verified the diff is a
-  pure normalization — same 7 identities, reformat + sort, set-difference
-  checked against a pre-edit backup; committed as `39461e7b47`.
-- Ran the exact-debt-ledger job locally with CI's exact argv:
-  `check-ratchet-provenance.py` exit 0 (all 9 ratchets OK — adr-status,
-  citation, promotion-surface 467 modules, reachability 75/1629,
-  dispositions 75/75, shell-execution 3/3, contract-markers 358/358,
-  enumerations, lifecycle — plus 60 provenanced JSON consumers);
-  `check-shipped-surface-truth.py --require-clean` exit 0.
-- Re-proved the issue contract first-party instead of trusting prior claims:
-  read `packages/maistro-core/src/maistro/protocols/conductor_fee.py` (388
-  lines, 13 named rules, engine-owned `LEG_TIERS` tier table), the seam
-  exported from `maistro.protocols`; ran both suites → 61 passed.
-  Conformance is non-vacuous: reference adapter + 12 broken adapters, each
-  proven to fail the rule it names (`test_conductor_fee_conformance.py:659`);
-  degenerate paths asserted (refusal records nothing and moves nothing,
-  replay returns the original receipt and records nothing new, `fee_key=None`
-  records unconditionally, explicit `fee_basis_sats=0` prices the zero basis,
-  no settle nets a negative receiver).
-- Driver battery re-confirmed: ruff check / format clean; suite inventory ok
-  (core 21156 = recorded baseline, +61 delta already in the lane note
-  `docs/testing/inventory-notes/conductor-transaction-fee-2893-c8580af3.md`).
+- Did not trust prior verify claims: the tiered-review pass only ran ruff /
+  fee suites / suite inventory and never ran the CI gates that failed. Re-ran
+  every failed gate locally with CI's exact argv.
+- Reproduced the `test`/`coverage (root gates tree)`/`Quality / Reachability`
+  root cause first: `capture-baseline-provenance.py --mode verify` →
+  `FAIL: quality/reachability-baseline.json: _generated_from is '1628
+  production modules', walk says '1629 production modules'` (the branch adds
+  `protocols/conductor_fee.py`; develop's #2884 stale-baseline gate forces a
+  re-baseline when a production module is added).
+- Fixed it the only sanctioned way — ran the tool, never hand-edited:
+  `uv run python scripts/capture-baseline-provenance.py --mode capture`.
+  Diff is 2 lines: `_generated_from` 1628→1629 in `quality/reachability-baseline.json`
+  (unreachable set unchanged — the new module is reachable) and the matching
+  sha256 row in `quality/stale-baseline-inventory.json` (frontier unchanged,
+  `scripts/check-reachability.py` untouched).
+- Re-proved the issue contract first-party (not from tests alone): tier table
+  (9 legs → in/up/out), in-tier zero guard refuses nonzero `in_tier`,
+  arithmetic in=0 / up=base+ppm / out=base+ppm, explicit `fee_basis_sats=0`
+  prices zero (no fee-on-fee), composed price nets the provider its exact
+  invoice, receipt names `system-conductor-wallet` with the cut credited in
+  the same settlement, decomposition lines separate cut from pass-through,
+  replay on `fee_key` returns the original receipt and records nothing,
+  refusal (`FeeExceedsAmount`) records nothing, single-user recycle flag,
+  `request_id` audit-only. One probe bug found (wrong attribute name,
+  mis-set refusal case) — corrected, code was right.
+- Ran the whole CI `test` step locally: `REQUIRE_AUTH=false MAISTRO_DRY_RUN=1
+  RATCHET_BASE_REV=origin/develop uv run pytest tests/ --ignore=tests/tools/registry -q`
+  → 7284 passed, 141 skipped (incl. both formerly failing provenance tests
+  and all gate self-checks).
 
 ## What worked
-- `--update` normalization: post-fix gate output has no "Candidate ledger
-  bookkeeping still needs attention" section — candidate_added and
-  candidate_removed both cleared; `unclassified: 0`, `never_allowlist: 0`.
-- All non-vulture ratchets and provenance/shipped-surface steps pass with
-  CI's argv at `39461e7b47`; the develop sync (05ed14a940) introduced no
-  regressions.
-- 61/61 fee tests green first-party; inventory matches recorded baseline.
+- `--mode capture` cleared three CI jobs at once: verify exit 0; drift gate
+  (`check-stale-baselines.py --inventory quality/stale-baseline-inventory.json`)
+  exit 0; `pytest tests/test_capture_baseline_provenance.py` 37 passed.
+- exact-debt-ledger job: `check-ratchet-provenance.py` exit 0 (9 ratchets OK,
+  reachability 75/1629) and `check-shipped-surface-truth.py --require-clean`
+  exit 0; vulture candidate bookkeeping clean (7 rows in stable-key format,
+  sorted, candidate_added/removed empty, unclassified 0, never_allowlist 0).
+- 61/61 fee suites green; ruff check + format clean; suite inventory ok
+  (core 21156 = recorded baseline, +61 delta in the lane note).
 
 ## What didn't
-- The vulture gate still exits 1 on trusted-base authorization: "New Vulture
-  debt is not authorized by the trusted base. Running --update in this branch
-  cannot authorize it; land a reviewed grant first."
-  `quality/ratchet-authorizations.json` at merge base `330ca84812` carries 104
-  vulture grants, none for conductor_fee. `load_authorizations` reads the BASE
-  revision by design (two-merge rule), so no in-branch edit can authorize, the
-  lane exception covers only `vulture-baseline.json`, and GitHub mutations are
-  prohibited — the grant merge is structurally outside this lane.
+- The vulture gate still exits 1 on trusted-base authorization only:
+  "New Vulture debt is not authorized by the trusted base. Running --update
+  in this branch cannot authorize it; land a reviewed grant first."
+  1195→1202 findings, all 7 in `conductor_fee.py` (3 methods in
+  `core-public-api-surface`, 4 variables in `pydantic-declarative-field`).
+  `load_authorizations` reads the merge base `330ca84812` by design
+  (two-merge rule); its `ratchet-authorizations.json` has 104 vulture grants,
+  none for conductor_fee. No in-branch edit can authorize; GitHub mutations
+  are prohibited. Eliminating the identities (fabricating callers, whitelist
+  module, shrinking the reviewed protocol surface) was considered and
+  rejected: it would gut the reviewed contract or introduce a new unreachable
+  module needing its own unauthorized disposition.
 
 ## What might work next
 - Land the reviewed grant on develop FIRST (two-merge round). Exact keys
-  (verified against existing entry format): under `"vulture"`,
+  (copied from the candidate ledger, format verified):
   `packages/maistro-core/src/maistro/protocols/conductor_fee.py::unused
   method 'fee_for_leg'` / `method 'fee_schedule'` / `method 'settle_transfer'`
-  / `variable 'from_principal_id'` / `variable 'to_principal_id'` /
-  `variable 'fee_key'` / `variable 'pass_through_reason'`, each with owner,
-  issue (#2893), and a reason naming the deliberate-unwired-seam posture
-  (ADR-120826-2711, ConductorFeeLedger precedent: strike_recovery, interop).
-  Then merge develop into this branch (or land it after) — the gate goes green
-  with no further code change; candidate banking is already correct here.
-- Everything except that grant round is validated green at `39461e7b47`;
-  when #2891's exchange seam lands, source its quote fee leg from
+  / `variable 'fee_key'` / `variable 'from_principal_id'` /
+  `variable 'pass_through_reason'` / `variable 'to_principal_id'`, each with
+  owner, issue #2893, and a deliberate-unwired-seam reason (ADR-120826-2711;
+  coins-seam precedent strike_recovery/interop). Then merge develop into this
+  branch — the gate goes green with no further change; banking is already
+  correct here.
+- Everything else is validated green with CI's exact argv at this head; when
+  #2891's exchange seam lands, source its quote fee leg from
   `ConductorFeeSchedule` (out tier) so the two seams share one rate source.
