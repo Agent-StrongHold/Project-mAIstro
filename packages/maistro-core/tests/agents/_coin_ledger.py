@@ -27,11 +27,11 @@ from dataclasses import replace
 from typing import Any
 
 from maistro.types.wallet import (
+    MICROCHIP_MAX,
     PrincipalBalance,
     is_derived_cap_ref,
     require_allocation_shape,
     require_transfer_shape,
-    MICROCHIP_MAX,
 )
 
 # The wallet fixture. The wallet conformance rules need a funded chain to

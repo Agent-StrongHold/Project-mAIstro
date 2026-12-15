@@ -568,7 +568,8 @@ class TestPrincipalWalletAttenuation:
                 )
             )
 
-    async def test_the_ledger_refuses_an_over_balance_grant(self,
+    async def test_the_ledger_refuses_an_over_balance_grant(
+        self,
     ) -> None:
         # Solvency is ledger state, so the view delegates it: the ledger
         # still refuses a grant the parent cannot afford, but only after

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +31
+  packages/maistro-core/tests: +33
 ---
 
 # #2889 slice 1 — wallet balance model (`wallet-balance-model`, P0)
@@ -23,7 +23,7 @@ outside the parent's authority chain, and one that re-debits a replayed
 grant. Each fails under `run_coin_ledger_conformance` with exactly the rule
 it violates named in the message.
 
-+27 in the new `tests/agents/test_wallet_balance.py`: the arithmetic and
++29 in the new `tests/agents/test_wallet_balance.py`: the arithmetic and
 concurrency half the rules only gesture at — balance math that conserves the
 ledger total and bumps row versions, 50 concurrent paired transfers and
 affordability-bounded concurrent overdraft/Allocation races asserted by exact
@@ -34,7 +34,12 @@ caps deriving transitively and a grandparent-derived cap refused), transfer
 idempotency under a repeated key with charges and transfers sharing one
 ledger-wide namespace, unknown-principal `KeyError` fail-closed behavior,
 and the scoped `PrincipalWallet` view that can only ever move the money of
-the principal it attenuates.
+the principal it attenuates. Two of the 29 pin the follow-up fix (commit
+`c41c0564ea`): a transfer that would overflow the recipient's 64-bit row is
+refused before either write, and a replayed allocation through the wallet
+view returns the existing child even after the first attempt's debit — the
+ledger resolves a replayed child id before it checks solvency, so a grant
+whose response was lost in transit retries instead of failing pre-ledger.
 
 The reference adapter and the wallet fixture constants moved to the sibling
 `tests/agents/_coin_ledger.py` (the `planning_benchmark/_harness.py`
