@@ -1,24 +1,9 @@
-// Shared composition renderer (#2554) — the one component that hosts widget
-// instances for every composition host (Workspace Home now, Project hosts as
-// they land). It owns the per-instance honest states, not any domain data:
-//
-// - a region names a module (stored, or the kind's default for legacy rows);
-//   a module this build does not host renders an honest "not available"
-//   state, never a stand-in widget;
-// - an instance bound to a canonical resource reads its data through the
-//   backend's named canonical read (`widget-data`), which answers ok /
-//   denied / unavailable / unsupported — the renderer displays exactly that
-//   state and invents nothing;
-// - an unbound instance renders its kind's section projection;
-// - the controls (pin, configure, move, resize, remove) all carry the
-//   layout revision so the backend's revision contract can refuse a stale
-//   editor; the page owns the handlers and the refresh.
-//
-// Responsive arrangement is CSS (auto-fill grid) and is deliberately
-// ephemeral: the viewport reflow is never saved — only explicit control
-// writes reach the durable layout.
+// Shared composition renderer (#2554) — hosts widget instances across
+// Workspace Home and Project hosts with calm, quiet card chrome:
+// title + subtle pin toggle + single `⋯` overflow menu for layout actions.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { MoreHorizontal, Pin } from "lucide-react";
 import { ApiError, apiGet } from "../lib/api";
 import type { HomeProjectionSection, HomeRegion } from "../lib/home";
 import type { CompositionScope, WidgetData } from "../lib/composition";
@@ -29,19 +14,16 @@ import {
   regionTitle,
   widgetDataPath,
 } from "../lib/composition";
-import { Card, Hex } from "./shared";
+import { Card } from "./shared";
 
 function sectionFor(sections: HomeProjectionSection[], kind: string): HomeProjectionSection | null {
   return sections.find((s) => s.kind === kind) ?? null;
 }
 
-/** One bound instance's data, fetched from the named canonical read. The
- * fetch is keyed to the binding: a re-bound instance renders its loading
- * state until the matching answer arrives, and no stale content is shown. */
 function useWidgetData(
   scope: CompositionScope,
   region: HomeRegion,
-  enabled: boolean
+  enabled: boolean,
 ): { snapshot: { binding: string; data?: WidgetData; failed?: string } | null } {
   const [snapshot, setSnapshot] = useState<{
     binding: string;
@@ -58,7 +40,10 @@ function useWidgetData(
       })
       .catch((e) => {
         if (alive)
-          setSnapshot({ binding, failed: e instanceof ApiError ? e.message : "Couldn't load this widget's data." });
+          setSnapshot({
+            binding,
+            failed: e instanceof ApiError ? e.message : "Couldn't load this widget's data.",
+          });
       });
     return () => {
       alive = false;
@@ -67,12 +52,6 @@ function useWidgetData(
   }, [scope.host, scope.workspaceId, scope.projectId, region.id, binding, enabled]);
   return { snapshot };
 }
-
-const controlButton = {
-  fontFamily: "var(--mono)",
-  fontSize: 12,
-  padding: "2px 6px",
-} as const;
 
 function ConfigForm({
   instanceId,
@@ -98,7 +77,7 @@ function ConfigForm({
 
   if (fields.length === 0) {
     return (
-      <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--pencil)" }}>
+      <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--muted)" }}>
         This widget has no configuration.
       </p>
     );
@@ -106,18 +85,18 @@ function ConfigForm({
   return (
     <form
       aria-label={`Configure ${regionTitle(region)}`}
+      className="widget-config-form"
       onSubmit={(e) => {
         e.preventDefault();
         onSave(values);
       }}
-      style={{ margin: "8px 0 0", display: "grid", gap: 6 }}
     >
       {fields.map((field) => {
         const inputId = `cfg-${instanceId}-${field.key}`;
         if (field.kind === "number") {
           return (
-            <label key={field.key} htmlFor={inputId} style={{ fontSize: 12 }}>
-              {field.label}{" "}
+            <label key={field.key} htmlFor={inputId} className="widget-config-field">
+              <span>{field.label}</span>
               <input
                 id={inputId}
                 type="number"
@@ -134,7 +113,7 @@ function ConfigForm({
         }
         if (field.kind === "flag") {
           return (
-            <label key={field.key} htmlFor={inputId} style={{ fontSize: 12, display: "flex", gap: 6 }}>
+            <label key={field.key} htmlFor={inputId} className="widget-config-flag">
               <input
                 id={inputId}
                 type="checkbox"
@@ -144,15 +123,16 @@ function ConfigForm({
                   setValues((prev) => ({ ...prev, [field.key]: e.target.checked }))
                 }
               />
-              {field.label}
+              <span>{field.label}</span>
             </label>
           );
         }
         return (
-          <label key={field.key} htmlFor={inputId} style={{ fontSize: 12, display: "grid", gap: 2 }}>
-            {field.label}
+          <label key={field.key} htmlFor={inputId} className="widget-config-field">
+            <span>{field.label}</span>
             <textarea
               id={inputId}
+              rows={3}
               aria-label={field.label}
               maxLength={field.max_length}
               value={String(values[field.key] ?? "")}
@@ -161,11 +141,11 @@ function ConfigForm({
           </label>
         );
       })}
-      <div style={{ display: "flex", gap: 6 }}>
-        <button type="submit" style={controlButton}>
+      <div className="widget-config-actions">
+        <button type="submit" className="widget-btn-primary">
           Save
         </button>
-        <button type="button" style={controlButton} onClick={onCancel}>
+        <button type="button" className="widget-btn-secondary" onClick={onCancel}>
           Cancel
         </button>
       </div>
@@ -186,15 +166,15 @@ function BoundInstanceBody({
   const binding = `${region.resource_type}:${region.resource_id}`;
   if (snapshot?.failed != null && snapshot.binding === binding) {
     return (
-      <p style={{ margin: 0, color: "var(--pencil)", fontSize: 13 }} data-testid="widget-offline">
-        {snapshot.failed} Retry from the toolbar — nothing was saved.
+      <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }} data-testid="widget-offline">
+        {snapshot.failed}
       </p>
     );
   }
   if (!snapshot || snapshot.binding !== binding || !snapshot.data) {
     return (
-      <p style={{ margin: 0, color: "var(--pencil)", fontSize: 13 }} data-testid="widget-loading">
-        Loading…
+      <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }} data-testid="widget-loading">
+        Loading&#8230;
       </p>
     );
   }
@@ -204,7 +184,7 @@ function BoundInstanceBody({
       <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
         <li style={{ fontSize: 13 }} data-testid="widget-ok">
           {title}
-          <span style={{ display: "block", color: "var(--pencil)", fontSize: 12 }}>
+          <span style={{ display: "block", color: "var(--muted)", fontSize: 12 }}>
             {region.resource_type} · {region.resource_id}
           </span>
         </li>
@@ -219,9 +199,143 @@ function BoundInstanceBody({
         ? data.reason || "This widget does not bind a resource."
         : data.reason || "This widget's data is not available right now.";
   return (
-    <p style={{ margin: 0, color: "var(--pencil)", fontSize: 13 }} data-testid={testid}>
+    <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }} data-testid={testid}>
       {message}
     </p>
+  );
+}
+
+function WidgetOverflowMenu({
+  region,
+  title,
+  index,
+  hasPrev,
+  hasNext,
+  isWide,
+  busy,
+  onMove,
+  onResize,
+  onConfigure,
+  onRemove,
+}: {
+  region: HomeRegion;
+  title: string;
+  index: number;
+  hasPrev: boolean;
+  hasNext: boolean;
+  isWide: boolean;
+  busy: boolean;
+  onMove: (region: HomeRegion, position: number) => void;
+  onResize: (region: HomeRegion, size: string) => void;
+  onConfigure: (region: HomeRegion) => void;
+  onRemove: (region: HomeRegion) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocClick = (event: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div className="widget-overflow-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className="widget-icon-btn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`More actions for ${title}`}
+        title="Widget actions"
+        disabled={busy}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="widget-overflow-menu" role="menu" aria-label={`${title} actions`}>
+          <button
+            type="button"
+            role="menuitem"
+            className="chrome-menu-item"
+            disabled={busy || !hasPrev}
+            data-action="move-up"
+            onClick={() => {
+              setOpen(false);
+              onMove(region, index - 1);
+            }}
+          >
+            Move earlier
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="chrome-menu-item"
+            disabled={busy || !hasNext}
+            data-action="move-down"
+            onClick={() => {
+              setOpen(false);
+              onMove(region, index + 1);
+            }}
+          >
+            Move later
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="chrome-menu-item"
+            disabled={busy}
+            data-action="resize"
+            onClick={() => {
+              setOpen(false);
+              onResize(region, isWide ? "1" : "2");
+            }}
+          >
+            {isWide ? "Shrink width" : "Widen"}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="chrome-menu-item"
+            disabled={busy}
+            data-action="configure"
+            onClick={() => {
+              setOpen(false);
+              onConfigure(region);
+            }}
+          >
+            Configure
+          </button>
+          <div className="chrome-menu-sep" role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            className="chrome-menu-item chrome-menu-item-danger"
+            disabled={busy}
+            data-action="remove"
+            onClick={() => {
+              setOpen(false);
+              onRemove(region);
+            }}
+          >
+            Remove
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -255,21 +369,8 @@ export function CompositionRenderer({
   onOpen: (href: string) => void;
 }) {
   return (
-    <div
-      style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
-        gap: 12,
-      }}
-      data-testid="home-regions"
-    >
+    <div className="composition-grid" data-testid="home-regions">
       {regions.map((region, index) => {
-        // A module this build does not host renders an honest unavailable
-        // state below; the title falls back to the raw module id.
-        // The full stored identity (module, version, representation) must
-        // resolve against this build's hosted table before the normal
-        // rendering branch; a mismatch renders the honest unavailable state
-        // below. Legacy rows without module identity keep the fallback.
         const hosted = checkHostedInstance(region);
         const known = hosted.hosted;
         const title = regionTitle(region);
@@ -277,8 +378,8 @@ export function CompositionRenderer({
         const status = section?.status ?? "empty";
         const items = section?.items ?? [];
         const isWide = region.size === "2";
-        const prev = index > 0 ? regions[index - 1] : null;
-        const next = index < regions.length - 1 ? regions[index + 1] : null;
+        const hasPrev = index > 0;
+        const hasNext = index < regions.length - 1;
         const bound = region.resource_type !== "none" && region.resource_id != null;
         return (
           <div
@@ -288,95 +389,51 @@ export function CompositionRenderer({
             data-instance-module={region.module ?? undefined}
             data-instance-id={region.id}
           >
-            <Card>
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 8,
-                  marginBottom: 8,
-                  flexWrap: "wrap",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-                  <h2 style={{ margin: 0, fontSize: 16 }}>{title}</h2>
-                  {region.pinned ? (
-                    <Hex variant="accent">Pinned</Hex>
-                  ) : (
-                    <Hex variant="muted">Adaptive</Hex>
+            <Card className="widget-card">
+              <div className="widget-card-header">
+                <div className="widget-card-title-group">
+                  <h3 className="widget-card-title">{title}</h3>
+                  {region.pinned && (
+                    <span className="widget-status-pill">Pinned</span>
                   )}
                 </div>
-                <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                <div className="widget-card-controls">
                   <button
                     type="button"
-                    style={controlButton}
+                    className={`widget-icon-btn${region.pinned ? " active" : ""}`}
                     disabled={busyId === region.id}
                     aria-pressed={region.pinned}
                     aria-label={region.pinned ? `Unpin ${title}` : `Pin ${title}`}
+                    title={region.pinned ? "Unpin widget" : "Pin widget"}
                     data-action="pin"
                     onClick={() => onTogglePin(region)}
                   >
-                    {region.pinned ? "Unpin" : "Pin"}
+                    <Pin size={14} strokeWidth={1.8} aria-hidden="true" />
                   </button>
-                  <button
-                    type="button"
-                    style={controlButton}
-                    disabled={busyId === region.id || !prev}
-                    data-action="move-up"
-                    onClick={() => prev && onMove(region, index - 1)}
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    style={controlButton}
-                    disabled={busyId === region.id || !next}
-                    data-action="move-down"
-                    onClick={() => next && onMove(region, index + 1)}
-                  >
-                    ↓
-                  </button>
-                  <button
-                    type="button"
-                    style={controlButton}
-                    disabled={busyId === region.id}
-                    data-action="resize"
-                    onClick={() => onResize(region, isWide ? "1" : "2")}
-                  >
-                    {isWide ? "Shrink" : "Widen"}
-                  </button>
-                  <button
-                    type="button"
-                    style={controlButton}
-                    disabled={busyId === region.id}
-                    data-action="configure"
-                    onClick={() => onConfigure(region)}
-                  >
-                    Configure
-                  </button>
-                  <button
-                    type="button"
-                    style={controlButton}
-                    disabled={busyId === region.id}
-                    data-action="remove"
-                    onClick={() => onRemove(region)}
-                  >
-                    Remove
-                  </button>
+                  <WidgetOverflowMenu
+                    region={region}
+                    title={title}
+                    index={index}
+                    hasPrev={hasPrev}
+                    hasNext={hasNext}
+                    isWide={isWide}
+                    busy={busyId === region.id}
+                    onMove={onMove}
+                    onResize={onResize}
+                    onConfigure={onConfigure}
+                    onRemove={onRemove}
+                  />
                 </div>
               </div>
 
               {region.reason && (
-                <p style={{ margin: "0 0 6px", fontSize: 12, color: "var(--pencil)" }}>
+                <p style={{ margin: "0 0 8px", fontSize: 12, color: "var(--muted)" }}>
                   {region.reason}
                 </p>
               )}
 
-              {/* An instance whose stored identity this build does not host
-                  says so instead of rendering a guess. */}
               {!known && (
-                <p style={{ margin: 0, color: "var(--pencil)", fontSize: 13 }} data-testid="widget-unknown-module">
+                <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }} data-testid="widget-unknown-module">
                   This widget is not available in this build: {hosted.reason}.
                 </p>
               )}
@@ -396,66 +453,57 @@ export function CompositionRenderer({
 
               {known && !bound && configuringId !== region.id && (
                 <>
-                  {/* A note has no section projection — its content is the
-                      saved config text, so render that, not a list state. */}
                   {moduleForRegion(region) === "note" &&
                     (typeof region.config?.text === "string" && region.config.text.trim() ? (
                       <p
-                        style={{ margin: 0, fontSize: 13, whiteSpace: "pre-wrap" }}
+                        style={{ margin: 0, fontSize: 14, lineHeight: 1.5, whiteSpace: "pre-wrap" }}
                         data-testid="widget-note-text"
                       >
                         {region.config.text}
                       </p>
                     ) : (
-                      <p
-                        style={{ margin: 0, color: "var(--pencil)", fontSize: 13 }}
+                      <button
+                        type="button"
+                        className="widget-note-placeholder"
                         data-testid="widget-note-empty"
+                        onClick={() => onConfigure(region)}
                       >
-                        Empty note — add text through Configure.
-                      </p>
+                        Add a note&#8230;
+                      </button>
                     ))}
                   {moduleForRegion(region) !== "note" && (
                     <>
-                  {status === "unavailable" && (
-                    <p
-                      style={{ margin: 0, color: "var(--pencil)", fontSize: 13 }}
-                      data-testid={`home-section-${region.kind}-unavailable`}
-                    >
-                      {section?.reason || "This projection is not available."}
-                    </p>
-                  )}
-                  {status === "empty" && (
-                    <p
-                      style={{ margin: 0, color: "var(--pencil)", fontSize: 13 }}
-                      data-testid={`home-section-${region.kind}-empty`}
-                    >
-                      Nothing here yet.
-                    </p>
-                  )}
-                  {status === "ok" && items.length > 0 && (
-                    <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
-                      {items.map((item) => (
-                        <li key={`${item.resource_type}:${item.resource_id}`}>
-                          <button
-                            type="button"
-                            onClick={() => onOpen(item.href)}
-                            style={{
-                              display: "block",
-                              width: "100%",
-                              textAlign: "left",
-                              padding: "6px 8px",
-                              border: "1px solid var(--line)",
-                              background: "transparent",
-                              cursor: "pointer",
-                              fontSize: 13,
-                            }}
-                          >
-                            {item.title}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                      {status === "unavailable" && (
+                        <p
+                          style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}
+                          data-testid={`home-section-${region.kind}-unavailable`}
+                        >
+                          {section?.reason || "This projection is not available."}
+                        </p>
+                      )}
+                      {status === "empty" && (
+                        <p
+                          style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}
+                          data-testid={`home-section-${region.kind}-empty`}
+                        >
+                          Nothing here yet.
+                        </p>
+                      )}
+                      {status === "ok" && items.length > 0 && (
+                        <ul className="widget-item-list">
+                          {items.map((item) => (
+                            <li key={`${item.resource_type}:${item.resource_id}`}>
+                              <button
+                                type="button"
+                                className="widget-item-row"
+                                onClick={() => onOpen(item.href)}
+                              >
+                                {item.title}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </>
                   )}
                 </>

@@ -20,6 +20,7 @@ export type RunSummary = {
   finished_at: number | null;
   event_count: number;
   node_states: Record<string, string>;
+  status?: string;
 };
 
 export type RunDetail = RunSummary & {

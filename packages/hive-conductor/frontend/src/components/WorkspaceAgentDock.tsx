@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { MessageCircle, X } from "lucide-react";
+import { AGENT_PROMPT_EVENT } from "../lib/addonLibrary";
 import { ApiError, apiGet, apiPost, fallbackMessage } from "../lib/api";
 import { randomId } from "../lib/ids";
 import type { Message } from "../lib/chatUi";
@@ -57,7 +59,15 @@ function generateId() {
 /** The conversation half. Remounted per active Workspace (`key=` below), so a
  * Workspace switch is an unmount — no effect-body reset, and any in-flight
  * stream aborts in cleanup. */
-function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
+function WorkspaceAgentConversation({
+  workspaceId,
+  initialPrompt,
+  onPromptConsumed,
+}: {
+  workspaceId: string;
+  initialPrompt?: string | null;
+  onPromptConsumed?: () => void;
+}) {
   const [model, setModel] = useState("");
   const [session, setSession] = useState<ChatSessionSummary | null>(null);
   const [turns, setTurns] = useState<Message[]>([]);
@@ -318,6 +328,20 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
 
   const canCompose = Boolean(session && model && !loadError);
 
+  useEffect(() => {
+    if (!initialPrompt) return;
+    const timer = window.setTimeout(() => {
+      if (canCompose && !busy) {
+        onPromptConsumed?.();
+        void send(initialPrompt);
+      } else if (session && !model) {
+        setInput(initialPrompt);
+        onPromptConsumed?.();
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [initialPrompt, canCompose, busy, session, model, send, onPromptConsumed]);
+
   return (
     <div
       className="agent-dock-conversation"
@@ -407,8 +431,26 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
 
 export function WorkspaceAgentDock() {
   const { activeWorkspaceId } = useWorkspaces();
+  const location = useLocation();
   const [open, setOpen] = useState(false);
+  const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const onPrompt = (event: Event) => {
+      const detail = (event as CustomEvent<{ prompt?: string }>).detail;
+      const text = typeof detail?.prompt === "string" ? detail.prompt.trim() : "";
+      if (text) setPendingPrompt(text);
+      setOpen(true);
+      setTimeout(() => {
+        document
+          .querySelector<HTMLTextAreaElement>(".agent-dock-composer textarea")
+          ?.focus();
+      }, 0);
+    };
+    window.addEventListener(AGENT_PROMPT_EVENT, onPrompt);
+    return () => window.removeEventListener(AGENT_PROMPT_EVENT, onPrompt);
+  }, []);
 
   // Keyboard journeys: Escape closes the panel and restores focus to the
   // launcher; the launcher toggles with Enter/Space natively (real <button>).
@@ -425,6 +467,12 @@ export function WorkspaceAgentDock() {
     launcherRef.current?.focus();
   }, []);
 
+  const clearPendingPrompt = useCallback(() => setPendingPrompt(null), []);
+
+  // Home mounts the prominent centered Agent command bar; hide the redundant
+  // floating green FAB on Home while closed so it never overlaps cards.
+  const hideFloatingLauncher = !open && location.pathname === "/home";
+
   return (
     <div className="agent-dock" data-testid="workspace-agent-dock-root" onKeyDown={onKeyDown}>
       {open && (
@@ -435,7 +483,12 @@ export function WorkspaceAgentDock() {
         // switch and the in-flight stream aborts in cleanup.
         <WorkspaceAgentDockPanel onClose={close}>
           {activeWorkspaceId ? (
-            <WorkspaceAgentConversation key={activeWorkspaceId} workspaceId={activeWorkspaceId} />
+            <WorkspaceAgentConversation
+              key={activeWorkspaceId}
+              workspaceId={activeWorkspaceId}
+              initialPrompt={pendingPrompt}
+              onPromptConsumed={clearPendingPrompt}
+            />
           ) : (
             <div
               className="agent-dock-conversation"
@@ -451,29 +504,31 @@ export function WorkspaceAgentDock() {
           )}
         </WorkspaceAgentDockPanel>
       )}
-      <button
-        ref={launcherRef}
-        type="button"
-        className="agent-dock-launcher"
-        data-testid="workspace-agent-launcher"
-        aria-expanded={open}
-        aria-controls="workspace-agent-panel"
-        onClick={() => {
-          const next = !open;
-          setOpen(next);
-          if (next) {
-            setTimeout(() => {
-              document
-                .querySelector<HTMLTextAreaElement>(".agent-dock-composer textarea")
-                ?.focus();
-            }, 0);
-          }
-        }}
-        title="Workshop Agent"
-      >
-        <MessageCircle size={16} strokeWidth={1.5} aria-hidden />
-        <span>Agent</span>
-      </button>
+      {!hideFloatingLauncher && (
+        <button
+          ref={launcherRef}
+          type="button"
+          className="agent-dock-launcher"
+          data-testid="workspace-agent-launcher"
+          aria-expanded={open}
+          aria-controls="workspace-agent-panel"
+          onClick={() => {
+            const next = !open;
+            setOpen(next);
+            if (next) {
+              setTimeout(() => {
+                document
+                  .querySelector<HTMLTextAreaElement>(".agent-dock-composer textarea")
+                  ?.focus();
+              }, 0);
+            }
+          }}
+          title="Workshop Agent"
+        >
+          <MessageCircle size={16} strokeWidth={1.5} aria-hidden />
+          <span>Agent</span>
+        </button>
+      )}
     </div>
   );
 }
