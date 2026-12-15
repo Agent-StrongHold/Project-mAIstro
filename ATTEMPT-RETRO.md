@@ -48,7 +48,7 @@
   in this branch cannot authorize it; land a reviewed grant first."
   1195→1202 findings, all 7 in `conductor_fee.py` (3 methods in
   `core-public-api-surface`, 4 variables in `pydantic-declarative-field`).
-  `load_authorizations` reads the merge base `330ca84812` by design
+  `load_authorizations` reads the merge base by design
   (two-merge rule); its `ratchet-authorizations.json` has 104 vulture grants,
   none for conductor_fee. No in-branch edit can authorize; GitHub mutations
   are prohibited. Eliminating the identities (fabricating callers, whitelist
@@ -70,3 +70,9 @@
 - Everything else is validated green with CI's exact argv at this head; when
   #2891's exchange seam lands, source its quote fee leg from
   `ConductorFeeSchedule` (out tier) so the two seams share one rate source.
+
+---
+Appendix — retros from merged branches on this file (full text in git history):
+#2884 stale-baseline capture adapter round (on `origin/develop` `330ca84812`),
+#2889 wallet-balance-model repair round 3 (`28fbc3e8bd`), and this lane's
+earlier rounds (`715ed8eacd`, `2fd7ea7b42`, `5901fcede2`).

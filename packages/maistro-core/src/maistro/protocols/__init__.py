@@ -12,7 +12,7 @@ from maistro.protocols.agents import AgentStore
 from maistro.protocols.auth import AuthError, AuthProvider, CredentialNotApplicable
 from maistro.protocols.classifier import IntentClassifier
 from maistro.protocols.codebase import CodeStructureIndex
-from maistro.protocols.coins import CoinLedger
+from maistro.protocols.coins import CoinLedger, PrincipalWallet
 from maistro.protocols.conductor_fee import (
     ConductorFeeLedger,
     ConductorFeeSchedule,
@@ -77,6 +77,7 @@ __all__ = [
     "Notification",
     "NotificationClient",
     "OutcomeStore",
+    "PrincipalWallet",
     "PromptManager",
     "QuotaTracker",
     "RCAExtractor",
