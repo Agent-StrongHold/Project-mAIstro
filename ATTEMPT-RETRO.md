@@ -60,3 +60,6 @@
   8 structural tests + inventory note; battery 74→0 warnings.
 - **#2886 round** (`0d811a2355`): run-scoped approval refusal guard + ADR-121426-1c9d.
 - **#2889 round** (`09ad85d61e`): epic-#2889 slice plan + salvage repair round 2.
+- **#2889 repair round 3** (`2d35c37280`, on `origin/develop`): wallet-balance
+  replay fix re-validated with CI-argv gates at `28fbc3e8bd` (all green; suite
+  inventory 21128), reachability re-captured via the #2884 adapter.
