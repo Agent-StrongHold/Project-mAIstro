@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +8
+  packages/maistro-core/tests: +10
 ---
 
 # 2876: asyncpg `Connection._cancel` never awaited — loop-aware engine cache
@@ -44,6 +44,22 @@ mid-statement and cancelled *again* while its close is in flight still
 checks its connection back in (the re-cancel hole that a teardown sweep or
 `drain_persistence` can open); a failed write closes too; the happy path
 closes exactly once as `async with` did.
+
+## Round-4 additions (+2, socket-close fallback pins)
+
+Verification against a live PostgreSQL found the retirement fallback's
+socket close silently failing on the pythons this repo runs:
+`transport.get_extra_info("socket")` returns an `asyncio.trsock.TransportSocket`
+wrapper whose disruptive operations — `close()` among them — are banned
+(`AttributeError`, no `__getattr__` fallback), so the committed fallback's
+`sock.close()` swallowed the error and left the descriptor open (probe:
+`fd=6 OPEN` after retirement). Two stub node IDs pin the repaired fallback in
+`test_engine_loop_retirement.py`: retirement closes the *raw*
+`transport._sock` (marked closed, so no `ResourceWarning: unclosed socket`
+can fire when the dead transport is collected), and a re-walk of an already-
+retired record still closes the live socket through the wrapper asyncio
+caches in `transport._extra["socket"]` (its `_sock` unwrap). Both assert via
+`os.fstat`/`socket._closed`/`transport._sock` — no GC or timing dependence.
 
 ## End-to-end evidence
 

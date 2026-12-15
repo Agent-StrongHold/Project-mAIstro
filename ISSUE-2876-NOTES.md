@@ -103,6 +103,45 @@ spawns `Connection._cancel` on the connection's **own** loop via
   previous round), versus the deterministic 74-warning poison this fix
   removed. Recorded here as follow-up evidence for the same upstream issue.
 
+### Round 4 (verification round at the same head, `506d013ecc`): the fallback's socket close silently failed — repaired
+
+Verifying the committed fix against a live PostgreSQL exposed a defect in
+`_retire_stale_engine`'s socket-close fallback (probe `/tmp/probe2876_sockclose_v4.py`,
+`MODE=committed`): on these pythons `transport.get_extra_info("socket")` returns an
+`asyncio.trsock.TransportSocket` wrapper whose disruptive operations — `close()` among
+them — are banned (plain `AttributeError`, no `__getattr__` fallback; the wrapper class
+documents "All potentially disruptive operations (like \"socket.close()\") are banned"). The fallback's `sock.close()` therefore raised, was swallowed as a debug log, and
+the descriptor stayed open (`fd=6 OPEN` after retirement) for the garbage collector —
+the same unclosed-socket family the retirement walk exists to prevent. In addition,
+asyncpg `terminate()` on a closed loop raises `RuntimeError: Event loop is closed`
+(caught) before touching the socket, so the fallback was the only closer.
+
+An intermediate uncommitted repair closed the descriptor via `os.close(fd)`: the fd
+was closed, but the socket object still believed it was open and warned
+`ResourceWarning: unclosed <socket.socket ...>` when finally collected (probe-captured).
+The repaired fallback unwraps to the transport's raw `socket.socket` — first
+`transport._sock`, then the `_sock` mirrored on the wrapper asyncio caches in
+`transport._extra["socket"]` (probe: the cached wrapper still wraps the live fd after
+`transport._sock` is cleared) — and calls `socket.close()`, which marks the object
+closed and closes the fd in one step. `os.close(fd)` is gone from the module.
+
+Two stub tests pin the fallback (`test_retirement_closes_the_stale_transports_raw_socket`,
+`test_retirement_unwraps_the_cached_wrapper_when_the_raw_socket_is_gone`; inventory note
+now `+10`): both assert `socket._closed`, `os.fstat(fd)` raising, and
+`transport._sock is None` — no GC or timing dependence.
+
+Validation at the repaired head: structural tests 10 passed with live PG (`9 passed,
+1 skipped` without); battery neighborhood one process (`PYTHONASYNCIODEBUG=1`, origin
+depth 25): **916 passed, 4 skipped, 45.1s, 0 `Connection._cancel` RuntimeWarnings,
+0 `unclosed socket`, 0 cross-loop `RuntimeError`** (`/tmp/2876-battery-round4.log`) —
+cleaner than round 3, which saw a rare unraisable of the upstream family in 2/5 runs;
+memory+tasks with live PG **1999 passed, 10 skipped, 0 fixed-allocation warnings**
+(`/tmp/2876-mem-tasks-r4.log`). Gates with CI's exact args: ruff check/format, suite
+inventory (21 suites, `+10` note), vulture `packages/*/src --min-confidence 60
+--exclude '*/third_party/*'` 1195→1195, radon 124→124, promotion surface,
+reachability 1626 modules, doc links, backlog consistency — all exit 0; mypy
+`packages/maistro-core/src` only the pre-existing `maistro_bootstrap.cli` import gap.
+
 ### Residual (separate upstream defect, documented for follow-up)
 
 A cancellation landing inside SQLAlchemy's connect-event dispatch (after

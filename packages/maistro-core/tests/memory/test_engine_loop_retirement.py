@@ -20,11 +20,14 @@ from __future__ import annotations
 
 import asyncio
 import os
+import socket
+import types
 
 import pytest
 from sqlalchemy import text
 
 from maistro.memory.store import (
+    _retire_stale_engine,
     get_async_session_factory,
     get_engine,
     reset_engine_cache,
@@ -164,3 +167,109 @@ def test_retirement_terminates_the_stale_engine_s_idle_connections(
 
     # Retirement force-terminated the stale engine's idle connections.
     assert stale_raws[0].is_closed()
+
+
+class _BannedCloseSocket:
+    """Stands in for ``asyncio.trsock.TransportSocket``.
+
+    asyncio's wrapper exposes ``fileno()`` but deliberately bans the
+    disruptive operations — ``close()`` is simply not there, with no
+    ``__getattr__`` fallback, so ``wrapper.close()`` raises ``AttributeError``.
+    """
+
+    def __init__(self, sock: socket.socket) -> None:
+        self._sock = sock
+
+    def fileno(self) -> int:
+        return self._sock.fileno()
+
+
+class _DeadLoopTransport:
+    """The shape a closed loop leaves behind: raw socket + banned wrapper.
+
+    asyncio builds the ``TransportSocket`` wrapper once, at transport
+    construction, and caches it in ``transport._extra["socket"]``; it keeps
+    wrapping the live socket even after ``transport._sock`` is cleared.
+    """
+
+    def __init__(self, sock: socket.socket) -> None:
+        self._sock = sock
+        self._cached_wrapper = _BannedCloseSocket(sock)
+
+    def get_extra_info(self, name: str, default: object = None) -> object:
+        if name == "socket":
+            return self._cached_wrapper
+        return default
+
+
+def _stale_engine_record(
+    transport: _DeadLoopTransport,
+) -> tuple[types.SimpleNamespace, types.SimpleNamespace]:
+    raw = types.SimpleNamespace(_transport=transport, terminated=False)
+
+    def terminate() -> None:
+        raw.terminated = True  # type: ignore[attr-defined]
+        # asyncpg ``terminate()`` on a closed loop: ``abort()`` touches the
+        # selector before closing the socket and the loop is already gone.
+        raise RuntimeError("Event loop is closed")
+
+    raw.terminate = terminate
+    record = types.SimpleNamespace(driver_connection=raw)
+    # _retire_stale_engine walks: engine.sync_engine.pool -> ._pool
+    # (QueuePool-like) -> .__dict__["_queue"] (asyncio.Queue-like) -> ._queue
+    # (the idle record deque).
+    asyncio_queue_like = types.SimpleNamespace(_queue=[record])
+    queue_pool_like = types.SimpleNamespace(_queue=asyncio_queue_like)
+    engine_like = types.SimpleNamespace(
+        sync_engine=types.SimpleNamespace(pool=types.SimpleNamespace(_pool=queue_pool_like))
+    )
+    return engine_like, raw
+
+
+def test_retirement_closes_the_stale_transports_raw_socket() -> None:
+    """The dead-loop fallback closes the *raw* socket, not just the protocol.
+
+    On the pythons this repo runs, ``transport.get_extra_info("socket")``
+    returns the ``TransportSocket`` wrapper that bans ``close()``; an earlier
+    fallback called ``close()`` on that wrapper, swallowed the resulting
+    ``AttributeError``, and left the descriptor open for the garbage collector.
+    Retirement must unwrap to ``transport._sock`` and close that object —
+    ``socket.close()`` marks it closed, so no ``ResourceWarning: unclosed
+    socket`` can surface when the transport is finally collected.
+    """
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    fd = sock.fileno()
+    transport = _DeadLoopTransport(sock)
+    engine_like, raw = _stale_engine_record(transport)
+
+    _retire_stale_engine(engine_like)  # type: ignore[arg-type]
+
+    assert raw.terminated  # terminate was attempted despite the dead loop
+    assert sock._closed  # type: ignore[attr-defined]  # socket object marked closed
+    with pytest.raises(OSError):
+        os.fstat(fd)  # descriptor actually closed at the OS level
+    assert transport._sock is None  # transport's reference cleared
+
+
+def test_retirement_unwraps_the_cached_wrapper_when_the_raw_socket_is_gone() -> None:
+    """Even when only the cached wrapper is reachable, the socket closes.
+
+    asyncio caches the ``TransportSocket`` wrapper in ``transport._extra`` at
+    construction, so after a first pass clears ``transport._sock`` a re-walk
+    of the same record still finds a live socket — reachable only through the
+    wrapper's own ``_sock``. Unwrapping must close that same descriptor;
+    nothing is left for the garbage collector.
+    """
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    fd = sock.fileno()
+    transport = _DeadLoopTransport(sock)
+    engine_like, _raw = _stale_engine_record(transport)
+
+    _retire_stale_engine(engine_like)  # type: ignore[arg-type]
+    del transport._sock  # first pass cleared the direct reference
+
+    _retire_stale_engine(engine_like)  # type: ignore[arg-type]
+
+    assert sock._closed  # type: ignore[attr-defined]
+    with pytest.raises(OSError):
+        os.fstat(fd)

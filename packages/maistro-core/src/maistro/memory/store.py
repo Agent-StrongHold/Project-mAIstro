@@ -158,9 +158,20 @@ def _retire_stale_engine(engine: AsyncEngine) -> None:
             # would have done; the transport object is dead regardless.
             transport = getattr(raw, "_transport", None)
             if transport is not None:
-                sock = transport.get_extra_info("socket")
+                # ``get_extra_info("socket")`` hands out an
+                # ``asyncio.trsock.TransportSocket`` wrapper whose disruptive
+                # operations — ``close()`` among them — are banned (plain
+                # ``AttributeError``, no ``__getattr__`` fallback), so the
+                # wrapper alone cannot close the descriptor. Unwrap to the
+                # transport's raw ``socket.socket`` (mirrored on the wrapper's
+                # ``_sock``) and close *that*: it marks the socket object
+                # closed, so no ``ResourceWarning: unclosed socket`` can fire
+                # when the dead transport is eventually collected. Closing the
+                # descriptor via ``os.close(fd)`` instead would close the fd
+                # but leave the socket object thinking it is open.
+                sock = getattr(transport, "_sock", None)
                 if sock is None:
-                    sock = getattr(transport, "_sock", None)
+                    sock = getattr(transport.get_extra_info("socket"), "_sock", None)
                 if sock is not None:
                     try:
                         sock.close()

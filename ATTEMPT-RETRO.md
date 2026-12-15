@@ -1,61 +1,73 @@
-# ATTEMPT-RETRO — #2876 (L2876) round 3: develop sync resolved, fix re-verified at merged head
+# ATTEMPT-RETRO — #2876 (L2876) round 4: verify + repair the retirement socket-close fallback, committed
 
 ## What I tried
-- Resumed the lane at `ac3aae03e0` (allocation fix already committed). The worktree held a
-  mid-merge develop sync (MERGE_HEAD `0d811a2355`, one conflicted file) — resolved per house
-  pattern (`ATTEMPT-RETRO.md`: #2876 retro primary, #2886 round as verbatim appendix) and
-  committed `5c5cf1359e`; then fetched and merged `origin/develop` `09ad85d61e` (epic-#2889
-  slice-plan docs; its retro as appendix 2) and committed `d9f469c09a`. Branch 5 ahead /
-  0 behind origin/develop; `git diff --numstat origin/develop -- quality/` = 0 rows (no
-  ledger drift); worktree clean between steps.
-- Re-validated the #2876 fix at the merged head: `uv run ruff check .` / `ruff format --check .`
-  (8026 files), `check-suite-inventory.py` (21 suites match the +8 note), `check-doc-links.py`,
-  `check-backlog-consistency.py`, vulture `packages/*/src --min-confidence 60
-  --exclude '*/third_party/*'` 1195→1195, radon 124→124, promotion surface ok, reachability
-  1626 modules — all exit 0 with CI's exact args; `mypy packages/maistro-core/src` 926 files,
-  only the pre-existing `maistro_bootstrap.cli` import gap.
-- Ran the 8 structural regression tests (stub-only: 7 passed + 1 PG-skip; with the scratch
-  PostgreSQL `maistro-2876-pg:5499/issue2876_trace_80d5479b`: **8 passed** — the live
-  force-termination retirement test included).
-- Ran the reproduction battery five times in ONE process (`packages/maistro-core/tests/tasks`
-  + the named hive submission file, `PYTHONASYNCIODEBUG=1`, coroutine-origin depth 25) and the
-  memory+tasks suites with live PG; updated `ISSUE-2876-NOTES.md` with a round-3 section
-  recording the results and a newly observed rare residual.
+- Salvaged the uncommitted `store.py` edit (present at head `506d013ecc`, never committed by
+  round 3's rate-limited run). Probed its premise against a live pooled connection
+  (`/tmp/probe2876_sockclose_v4.py` on `maistro-2876-pg:5499/issue2876_trace_80d5479b`):
+  the committed fallback's `sock.close()` hits `asyncio.trsock.TransportSocket`, which
+  *bans* `close()` (`AttributeError`, swallowed) — the descriptor stayed open; asyncpg
+  `terminate()` on a dead loop raises before touching the socket, so the fallback was the
+  only closer. The salvaged `os.close(fd)` repair closed the fd but left
+  `sock._closed=False` → probe-captured `ResourceWarning: unclosed <socket.socket ...>`.
+- Repaired the fallback evidence-first (`packages/maistro-core/src/maistro/memory/store.py`):
+  unwrap to the raw `socket.socket` (`transport._sock`, else the `_sock` mirrored on the
+  wrapper asyncio caches in `transport._extra["socket"]` — probe-verified the cached
+  wrapper still wraps the live fd after `_sock` is cleared) and `close()` that; dropped
+  `os.close` + the `os` import. Added 2 stub regression tests
+  (`packages/maistro-core/tests/memory/test_engine_loop_retirement.py`: raw-socket close +
+  re-walk-through-cached-wrapper, asserting `os.fstat`/`_closed`/`transport._sock` — no GC
+  or timing); inventory note `+8 → +10` with a round-4 section; `ISSUE-2876-NOTES.md`
+  round-4 section added.
+- Validated: `uv run ruff check .` / `ruff format --check .` (8026 files) exit 0;
+  structural tests `10 passed` with live PG (`9 passed, 1 skipped` without);
+  battery neighborhood one process (`PYTHONASYNCIODEBUG=1`, origin depth 25)
+  **916 passed, 4 skipped, 45.1s, 0 `Connection._cancel` RuntimeWarnings, 0
+  `unclosed socket`, 0 cross-loop errors** (`/tmp/2876-battery-round4.log`);
+  memory+tasks live PG **1999 passed, 10 skipped** (`/tmp/2876-mem-tasks-r4.log`);
+  suite inventory with CI's exact args (no args) — 21 suites match with the `+10` note;
+  vulture `packages/*/src --min-confidence 60 --exclude '*/third_party/*'` 1195→1195;
+  radon 124→124; promotion surface; reachability 1626 modules; doc links; backlog
+  consistency — all exit 0. `mypy packages/maistro-core/src`: only the pre-existing
+  `maistro_bootstrap.cli` import gap.
 
 ## What worked
-- The allocation fix holds at the merged head: battery **916 passed, 4 skipped in all 5 runs**
-  (was 913 in 226s with 74 warnings before the fix; `/tmp/2876-battery-after3.log` shows 0
-  `Connection._cancel` RuntimeWarnings at `ac3aae03e0`), memory+tasks with live PG
-  **1997 passed, 10 skipped** — identical to the pre-sync post-fix numbers, so the develop
-  merge did not disturb the fix. No `filterwarnings`/`simplefilter` in the fix's `.py` diff.
-- Two-merge develop-sync resolution preserved every lane's retro and synced fully with zero
-  quality-ledger drift (numstat 0 rows both times).
+- Probing before believing: both the committed code (silent fd leak via banned-close
+  wrapper) and the salvage (fd closed but ResourceWarning at GC) were wrong in a
+  complementary way; the unwrap-and-`socket.close()` repair fixes both, and the battery
+  run is cleaner than round 3 (0 warnings of any observed allocation vs 2/5 rare
+  unraisables). The scratch DB and container from prior rounds were reusable as-is.
+- Suite-inventory delta flow: note edit → gate passes with CI's exact args.
 
 ## What didn't
-- The driver's promised `check-*.log` files are absent from the job directory (only
-  dispatch-context.json / events.jsonl / manifest.json / state.json); the deterministic
-  checks were re-run locally instead, all green.
-- 2 of 5 battery runs surfaced **one unraisable** `Exception ignored in: <coroutine object
-  Connection._cancel ...>` each — asyncpg's out-of-band cancel connection
-  (`connection.py:1682 _cancel` → `connect_utils._cancel` → `loop.create_connection`)
-  racing event-loop shutdown (`GeneratorExit`/`RuntimeError: Event loop is closed`).
-  GC-timing dependent (0/3 runs at the pre-sync head), same upstream-boundary family,
-  unreachable from `_write_record` or the pool walk; documented with the full traceback in
-  `ISSUE-2876-NOTES.md` as follow-up evidence. Cannot file the upstream issue (no GitHub
-  mutations from this lane).
+- The driver's promised `check-*.log` files are again absent from THIS job directory
+  (only dispatch-context.json / events.jsonl / manifest.json / prompt.txt / state.json);
+  the deterministic checks were re-run locally instead, all green. Prior verify job
+  `45430bc0…` does contain its `check-*.log` files (all returncode 0, MERGE-READY).
+- First test draft had two structure bugs (fake pool one nesting level short;
+  fake `get_extra_info` reading the cleared `_sock`) — fixed after the probes showed
+  asyncio caches the wrapper in `_extra` at construction, which the fake now mirrors.
 
 ## What might work next
-- File the upstream issue for the out-of-band cancel-connect vs loop-shutdown race (round-3
-  section of `ISSUE-2876-NOTES.md` has the traceback), together with the already-documented
-  SQLAlchemy connect-dispatch leak.
-- Reuse container `maistro-2876-pg` (port 5499, db `issue2876_trace_80d5479b`) for any
-  re-validation; fixtures truncate their scratch tables.
+- Develop-sync status (decision recorded): the previous block "develop sync conflict
+  preserved in worktree" was already resolved in branch history (merges `5c5cf1359e`,
+  `d9f469c09a`; no UU files, no conflict markers). Local `origin/develop` has since
+  advanced one commit to `330ca848` (#2898, another lane's WIP stale-baseline gate,
+  1511 insertions incl. its own tests/workflow edits). NOT merged here: foreign WIP
+  scope, new failure surface unrelated to #2876, and the prior verify driver
+  (`45430bc0…`) verified MERGE-READY against `09ad85d61e`. A future lane should
+  merge `330ca848` deliberately and re-run its new gate on this branch's content.
+- File the upstream issues (cannot from this lane): (a) asyncpg out-of-band cancel
+  connection vs loop-shutdown race (`connection.py:1682` traceback in the round-3
+  section of `ISSUE-2876-NOTES.md`; still seen once as an unraisable in the memory+tasks
+  run, exit 0); (b) SQLAlchemy connect-dispatch cancellation leak (residual section).
+- CI "Container scan + SBOM + cosign: in_progress" is a pipeline stage, not a code
+  failure; nothing to fix locally.
 
 ## Historical appendices (full texts preserved in git history at the cited commits)
-- **#2876 round 2** (`ac3aae03e0`): allocation fix — loop-aware engine cache in
-  `memory/store.py` + cancellation-atomic receipt-write unwind in `tasks/queue.py`; 8
-  structural tests + inventory note; battery 74→0 warnings.
-- **#2886 round** (`0d811a2355`): run-scoped approval refusal guard in
-  `capabilities/governed_invocation.py` + ADR-121426-1c9d (Proposed) + 4 refusal tests.
-- **#2889 round** (`09ad85d61e`): epic-#2889 wallet-economy slice plan (7 slices,
-  `docs/planning/epic-2889-slices.{md,json}`) + salvage repair round 2.
+- **Round 3** (`506d013ecc`): develop sync resolved (`5c5cf1359e`, `d9f469c09a`),
+  fix re-validated at merged head, 8 structural tests + battery 5x.
+- **Round 2** (`ac3aae03e0`): allocation fix — loop-aware engine cache in
+  `memory/store.py` + cancellation-atomic receipt-write unwind in `tasks/queue.py`;
+  8 structural tests + inventory note; battery 74→0 warnings.
+- **#2886 round** (`0d811a2355`): run-scoped approval refusal guard + ADR-121426-1c9d.
+- **#2889 round** (`09ad85d61e`): epic-#2889 slice plan + salvage repair round 2.
