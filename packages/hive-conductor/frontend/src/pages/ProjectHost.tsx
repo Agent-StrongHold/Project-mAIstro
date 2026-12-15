@@ -10,6 +10,7 @@ import { useWorkspaces } from "../context/WorkspaceContext";
 import { useAuthorization } from "../context/AuthorizationContext";
 import { useToast } from "../components/shared";
 import { useAuthorizedAction } from "../components/Elevation";
+import { ProjectCompositionSurface } from "../components/ProjectCompositionSurface";
 
 /** Canonical Project host (#2553).
 
@@ -422,6 +423,11 @@ function ProjectBody({
           </span>
         )}
       </section>
+      <ProjectCompositionSurface
+        workspaceId={workspaceId}
+        projectId={project.project_id}
+        canManage={canManage}
+      />
     </div>
   );
 }

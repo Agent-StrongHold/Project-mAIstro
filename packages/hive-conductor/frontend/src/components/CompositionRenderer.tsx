@@ -22,13 +22,9 @@ import { useEffect, useState } from "react";
 import { ApiError, apiGet } from "../lib/api";
 import type { HomeProjectionSection, HomeRegion } from "../lib/home";
 import type { CompositionScope, WidgetData } from "../lib/composition";
-import {
-  checkHostedInstance,
-  configFieldsFor,
-  moduleForRegion,
-  regionTitle,
-  widgetDataPath,
-} from "../lib/composition";
+import { checkHostedInstance, configFieldsFor, moduleForRegion, regionTitle, widgetDataPath } from "../lib/composition";
+import { isGitHubWorksurfaceModule } from "../lib/githubWorksurface";
+import { GitHubWorksurfaceWidget } from "./GitHubWorksurfaceWidget";
 import { Card, Hex } from "./shared";
 
 function sectionFor(sections: HomeProjectionSection[], kind: string): HomeProjectionSection | null {
@@ -272,6 +268,8 @@ export function CompositionRenderer({
         // below. Legacy rows without module identity keep the fallback.
         const hosted = checkHostedInstance(region);
         const known = hosted.hosted;
+        const resolvedModule = moduleForRegion(region);
+        const isGitHubWidget = isGitHubWorksurfaceModule(resolvedModule);
         const title = regionTitle(region);
         const section = sectionFor(sections, region.kind);
         const status = section?.status ?? "empty";
@@ -381,11 +379,19 @@ export function CompositionRenderer({
                 </p>
               )}
 
-              {known && bound && (
+              {known && isGitHubWidget && configuringId !== region.id && (
+                <GitHubWorksurfaceWidget
+                  scope={scope}
+                  region={region}
+                  moduleId={resolvedModule}
+                />
+              )}
+
+              {known && !isGitHubWidget && bound && (
                 <BoundInstanceBody scope={scope} region={region} title={title} />
               )}
 
-              {known && !bound && configuringId === region.id && (
+              {known && (!bound || isGitHubWidget) && configuringId === region.id && (
                 <ConfigForm
                   instanceId={region.id}
                   region={region}
@@ -394,7 +400,7 @@ export function CompositionRenderer({
                 />
               )}
 
-              {known && !bound && configuringId !== region.id && (
+              {known && !isGitHubWidget && !bound && configuringId !== region.id && (
                 <>
                   {/* A note has no section projection — its content is the
                       saved config text, so render that, not a list state. */}
@@ -461,7 +467,7 @@ export function CompositionRenderer({
                 </>
               )}
 
-              {configuringId === region.id && bound && (
+              {configuringId === region.id && bound && !isGitHubWidget && (
                 <ConfigForm
                   instanceId={region.id}
                   region={region}
