@@ -1,10 +1,12 @@
-"""The coin-ledger billing identity contract, conformed (#827, ADR-100826-c0e1).
+"""The coin-ledger billing identity and wallet contract, conformed (#827, #2889).
 
 The contract (module docstring of `maistro.protocols.coins`) separates two
 identity fields — `charge_key` (idempotency, Run-scoped, server-controlled)
 and `request_id` (audit correlation, possibly client-influenced) — and fixes
-the billable unit at the canonical Run. These tests are the executable half:
-a *conforming reference adapter* must pass every rule, and deliberately broken
+the billable unit at the canonical Run. It now also carries the wallet: the
+per-principal balances, parent-carved allocations and atomic transfers of the
+agent wallet economy (#2889). These tests are the executable half: a
+*conforming reference adapter* must pass every rule, and deliberately broken
 adapters must fail the specific rule they violate, so the suite cannot pass
 vacuously.
 
@@ -27,6 +29,22 @@ The rules, named:
   unconditionally, whatever the client's request id says. Work outside any
   canonical Run has no idempotency identity, and absence of one must bill,
   not skip.
+- `balance-nonnegative` — no accepted movement ever leaves a principal in
+  debit: an over-balance transfer is refused whole, a zero or negative amount
+  is refused outright, and a refused movement leaves both sides exactly as
+  it found them.
+- `transfer-atomic` — a transfer moves everything or nothing under its
+  ledger-wide idempotency key: the receipt reports the balances that actually
+  hold, a replayed key moves nothing more, an unkeyed transfer always moves,
+  and a transfer that fails for any reason (unknown endpoint, insufficient
+  funds) must not have half-happened.
+- `allocation-subset-of-parent` — an allocation carves the child out of the
+  parent: the amount debits the parent atomically, the child's cap ref must
+  derive from the parent's stored ref (the structural form of "authority can
+  only be granted, never exceed what the granter holds"), the child id is
+  the grant's idempotency identity (a replay is the same grant, never a
+  second debit), and the chain composes — a grandchild is carved from its
+  parent's remaining balance and authority, not from an ancestor it skips.
 
 The agent-level tests drive the real `Agent.handle` against the reference
 adapter, because what is under test is the values the agent hands the ledger:
@@ -36,6 +54,7 @@ the same driving style as `test_outcome_names_its_session.py` and `test_base.py`
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -44,55 +63,17 @@ from maistro.agents.base import Agent
 from maistro.observability.correlation import bind_execution_context
 from maistro.protocols import CoinLedger
 from maistro.types.agent import AgentIdentity, ReasoningResult
+from maistro.types.wallet import PrincipalBalance
+
+from ._coin_ledger import (
+    WALLET_ROOT_BALANCE,
+    WALLET_ROOT_CAP_REF,
+    WALLET_ROOT_PRINCIPAL,
+    WALLET_SINK_PRINCIPAL,
+    MemoryCoinLedger,
+)
 
 pytestmark = [pytest.mark.contract("behavioral"), pytest.mark.scope("unit")]
-
-
-class MemoryCoinLedger:
-    """A conforming reference adapter: the contract, in-memory.
-
-    Written the way a correct PostgreSQL adapter behaves — one row per
-    charge, a ledger-wide unique key over `charge_key`, an audit column for
-    `request_id` that no uniqueness touches, and unconditional inserts when
-    no key was given (Stronghold's ledger already inserts unconditionally; a
-    conforming one adds the unique key and nothing else).
-    """
-
-    def __init__(self) -> None:
-        self.rows: list[dict[str, Any]] = []
-        self.by_key: dict[str, dict[str, Any]] = {}
-
-    async def charge_usage(
-        self,
-        *,
-        charge_key: str | None,
-        request_id: str = "",
-        org_id: str = "",
-        team_id: str = "",
-        user_id: str = "",
-        model_used: str = "",
-        provider: str = "",
-        input_tokens: int = 0,
-        output_tokens: int = 0,
-    ) -> dict[str, Any]:
-        receipt: dict[str, Any] = {"charged_microchips": 7, "pricing_version": "v1"}
-        if charge_key is not None:
-            prior = self.by_key.get(charge_key)
-            if prior is not None:
-                # A retried report of one charge returns the original receipt
-                # and records nothing new.
-                return dict(prior)
-            self.by_key[charge_key] = receipt
-        self.rows.append(
-            {
-                "charge_key": charge_key,
-                "request_id": request_id,
-                "org_id": org_id,
-                "input_tokens": input_tokens,
-                "output_tokens": output_tokens,
-            }
-        )
-        return dict(receipt)
 
 
 # ---------------------------------------------------------------------------
@@ -151,11 +132,273 @@ async def _probe_unkeyed_charge_never_suppressed(ledger: Any) -> None:
     )
 
 
+async def _require_wallet_fixture(ledger: Any) -> None:
+    """The wallet rules read the canonical root through the protocol, so a
+    factory that seeds nothing fails here, with the fix in the message."""
+    try:
+        root = await ledger.get_balance(WALLET_ROOT_PRINCIPAL)
+    except KeyError as exc:
+        raise AssertionError(
+            "wallet fixture missing: make_ledger() must seed the canonical root "
+            f"{WALLET_ROOT_PRINCIPAL!r} (balance {WALLET_ROOT_BALANCE}, cap ref "
+            f"{WALLET_ROOT_CAP_REF!r}) and sink {WALLET_SINK_PRINCIPAL!r} — see the "
+            "fixture constants in _coin_ledger.py"
+        ) from exc
+    assert root.balance_microchips == WALLET_ROOT_BALANCE, (
+        f"wallet fixture missing: the seeded root must hold {WALLET_ROOT_BALANCE} microchips"
+    )
+
+
+async def _carve(
+    ledger: Any, parent: str, child: str, amount: int, cap_ref: str
+) -> PrincipalBalance:
+    return await ledger.allocate(
+        parent_principal_id=parent,
+        child_principal_id=child,
+        amount_microchips=amount,
+        cap_ref=cap_ref,
+    )
+
+
+async def _probe_balance_nonnegative(ledger: Any) -> None:
+    await _require_wallet_fixture(ledger)
+    root = await ledger.get_balance(WALLET_ROOT_PRINCIPAL)
+    await _carve(
+        ledger, WALLET_ROOT_PRINCIPAL, "wallet-probe-child", 4_000, f"{WALLET_ROOT_CAP_REF}/probe"
+    )
+    root_after_carve = await ledger.get_balance(WALLET_ROOT_PRINCIPAL)
+    assert root_after_carve.balance_microchips == root.balance_microchips - 4_000, (
+        "balance-nonnegative: an allocation did not debit the parent by exactly the carved amount"
+    )
+
+    # An over-balance transfer must be refused whole: no debit, no credit, no
+    # negative row, whatever the adapter's internal ordering is.
+    try:
+        await ledger.transfer(
+            from_principal_id=WALLET_ROOT_PRINCIPAL,
+            to_principal_id="wallet-probe-child",
+            amount_microchips=root_after_carve.balance_microchips + 1,
+            charge_key="wallet-probe-overdraft",
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(
+            "balance-nonnegative: a transfer larger than the sender's balance "
+            "was accepted; balances must never go negative"
+        )
+    after_refusal = await ledger.get_balance(WALLET_ROOT_PRINCIPAL)
+    assert after_refusal == root_after_carve, (
+        "balance-nonnegative: a refused transfer changed the sender's balance"
+    )
+    child_after_refusal = await ledger.get_balance("wallet-probe-child")
+    assert child_after_refusal.balance_microchips == 4_000, (
+        "balance-nonnegative: a refused transfer changed the recipient's balance"
+    )
+
+    # Zero and negative amounts are caller bugs, refused outright.
+    for bad_amount in (0, -1):
+        try:
+            await ledger.transfer(
+                from_principal_id=WALLET_ROOT_PRINCIPAL,
+                to_principal_id="wallet-probe-child",
+                amount_microchips=bad_amount,
+                charge_key=None,
+            )
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(
+                f"balance-nonnegative: a transfer of {bad_amount} microchips was "
+                "accepted; only positive exact movements exist"
+            )
+
+
+async def _probe_transfer_atomic(ledger: Any) -> None:
+    await _require_wallet_fixture(ledger)
+    await _carve(
+        ledger, WALLET_ROOT_PRINCIPAL, "wallet-probe-child", 4_000, f"{WALLET_ROOT_CAP_REF}/probe"
+    )
+    root_before = await ledger.get_balance(WALLET_ROOT_PRINCIPAL)
+    child_before = await ledger.get_balance("wallet-probe-child")
+    total_before = root_before.balance_microchips + child_before.balance_microchips
+
+    receipt = await ledger.transfer(
+        from_principal_id=WALLET_ROOT_PRINCIPAL,
+        to_principal_id="wallet-probe-child",
+        amount_microchips=1_500,
+        charge_key="wire-1",
+    )
+    root_after = await ledger.get_balance(WALLET_ROOT_PRINCIPAL)
+    child_after = await ledger.get_balance("wallet-probe-child")
+    assert root_after.balance_microchips + child_after.balance_microchips == total_before, (
+        "transfer-atomic: a transfer changed the ledger total; movement must conserve microchips"
+    )
+    assert (
+        receipt["from_balance_after_microchips"] == root_after.balance_microchips
+        and receipt["to_balance_after_microchips"] == child_after.balance_microchips
+    ), "transfer-atomic: the receipt reports balances that do not actually hold"
+    assert (
+        root_after.version > root_before.version and child_after.version > child_before.version
+    ), "transfer-atomic: an accepted movement left the row versions unmoved"
+
+    replay = await ledger.transfer(
+        from_principal_id=WALLET_ROOT_PRINCIPAL,
+        to_principal_id="wallet-probe-child",
+        amount_microchips=1_500,
+        charge_key="wire-1",
+    )
+    assert replay == receipt, (
+        "transfer-atomic: a replayed key returned a different receipt than the original movement"
+    )
+    root_after_replay = await ledger.get_balance(WALLET_ROOT_PRINCIPAL)
+    assert root_after_replay == root_after, (
+        "transfer-atomic: a replayed key moved money a second time"
+    )
+
+    # An unkeyed transfer has no identity to replay: it always moves (the
+    # same safe direction as unkeyed charges).
+    moved_rows = len(ledger.transfer_rows)
+    await ledger.transfer(
+        from_principal_id="wallet-probe-child",
+        to_principal_id=WALLET_SINK_PRINCIPAL,
+        amount_microchips=100,
+        charge_key=None,
+    )
+    await ledger.transfer(
+        from_principal_id="wallet-probe-child",
+        to_principal_id=WALLET_SINK_PRINCIPAL,
+        amount_microchips=100,
+        charge_key=None,
+    )
+    assert len(ledger.transfer_rows) == moved_rows + 2, (
+        "transfer-atomic: an unkeyed transfer was suppressed; absence of an "
+        "idempotency key must move money, not skip it"
+    )
+
+    # A transfer that fails must not have half-happened: an unknown recipient
+    # is refused with the sender exactly as it stood.
+    sender_before_failure = await ledger.get_balance(WALLET_ROOT_PRINCIPAL)
+    try:
+        await ledger.transfer(
+            from_principal_id=WALLET_ROOT_PRINCIPAL,
+            to_principal_id="wallet-probe-missing",
+            amount_microchips=100,
+            charge_key="wire-fails",
+        )
+    except KeyError:
+        pass
+    else:
+        raise AssertionError("transfer-atomic: a transfer to an unknown principal was accepted")
+    sender_after_failure = await ledger.get_balance(WALLET_ROOT_PRINCIPAL)
+    assert sender_after_failure == sender_before_failure, (
+        "transfer-atomic: a refused transfer changed the sender's balance; a "
+        "movement that cannot complete must not half-happen"
+    )
+
+
+async def _probe_allocation_subset_of_parent(ledger: Any) -> None:
+    await _require_wallet_fixture(ledger)
+    root = await ledger.get_balance(WALLET_ROOT_PRINCIPAL)
+    maistro_cap = f"{WALLET_ROOT_CAP_REF}/maistro"
+    child = await _carve(ledger, WALLET_ROOT_PRINCIPAL, "wallet-probe-maistro", 5_000, maistro_cap)
+    assert child.balance_microchips == 5_000, (
+        "allocation-subset-of-parent: the carved child did not hold exactly the allocated amount"
+    )
+    assert child.allocation_parent_id == WALLET_ROOT_PRINCIPAL, (
+        "allocation-subset-of-parent: the child row does not name the parent it was carved from"
+    )
+    assert child.cap_ref == maistro_cap, (
+        "allocation-subset-of-parent: the child row does not carry the granted cap ref"
+    )
+    root_after = await ledger.get_balance(WALLET_ROOT_PRINCIPAL)
+    assert root_after.balance_microchips == root.balance_microchips - 5_000, (
+        "allocation-subset-of-parent: the parent's balance did not drop by "
+        "exactly the carved amount"
+    )
+
+    # The chain composes: a grandchild is carved from the maistro's remaining
+    # balance under a cap ref derived from the MAISTRO's ref.
+    subagent_cap = f"{maistro_cap}/sub-agent"
+    grandchild = await _carve(
+        ledger, "wallet-probe-maistro", "wallet-probe-sub", 2_500, subagent_cap
+    )
+    assert grandchild.balance_microchips == 2_500, (
+        "allocation-subset-of-parent: the grandchild was not carved from the "
+        "intermediate principal's balance"
+    )
+    assert grandchild.allocation_parent_id == "wallet-probe-maistro", (
+        "allocation-subset-of-parent: the grandchild row names the wrong parent"
+    )
+
+    # A grant that skips the chain — authority the maistro does not hold — is
+    # refused, however well funded the child is.
+    skipping_cap = f"{WALLET_ROOT_CAP_REF}/direct"
+    try:
+        await _carve(ledger, "wallet-probe-maistro", "wallet-probe-skips", 1, skipping_cap)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(
+            "allocation-subset-of-parent: a cap ref outside the allocating "
+            "principal's chain was granted; authority may only narrow"
+        )
+
+    # A foreign chain is refused on the root itself.
+    try:
+        await _carve(
+            ledger, WALLET_ROOT_PRINCIPAL, "wallet-probe-foreign", 1, "cap:somewhere-else/agent"
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(
+            "allocation-subset-of-parent: a cap ref from another chain was granted from this root"
+        )
+
+    # A grant larger than the granter's balance is refused whole.
+    maistro_now = await ledger.get_balance("wallet-probe-maistro")
+    try:
+        await _carve(
+            ledger,
+            "wallet-probe-maistro",
+            "wallet-probe-over",
+            maistro_now.balance_microchips + 1,
+            f"{maistro_cap}/over",
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(
+            "allocation-subset-of-parent: an allocation larger than the "
+            "granter's balance was accepted"
+        )
+    maistro_after = await ledger.get_balance("wallet-probe-maistro")
+    assert maistro_after == maistro_now, (
+        "allocation-subset-of-parent: a refused allocation changed the granter's balance"
+    )
+
+    # The child id is the grant's identity: a replayed grant is one grant —
+    # the same row comes back and the parent is not debited again.
+    maistro_before_replay = await ledger.get_balance("wallet-probe-maistro")
+    replay = await _carve(ledger, "wallet-probe-maistro", "wallet-probe-sub", 2_500, subagent_cap)
+    assert replay == grandchild or replay.balance_microchips == grandchild.balance_microchips, (
+        "allocation-subset-of-parent: a replayed grant minted different money than the original"
+    )
+    maistro_after_replay = await ledger.get_balance("wallet-probe-maistro")
+    assert maistro_after_replay == maistro_before_replay, (
+        "allocation-subset-of-parent: a replayed grant debited the parent a second time"
+    )
+
+
 #: Every rule a conforming adapter passes, with the probe that gives it teeth.
 CONFORMANCE_RULES: tuple[tuple[str, Callable[[Any], Awaitable[None]]], ...] = (
     ("canonical-retry-charges-once", _probe_canonical_retry_charges_once),
     ("client-request-id-cannot-collide", _probe_client_request_id_cannot_collide),
     ("unkeyed-charge-never-suppressed", _probe_unkeyed_charge_never_suppressed),
+    ("balance-nonnegative", _probe_balance_nonnegative),
+    ("transfer-atomic", _probe_transfer_atomic),
+    ("allocation-subset-of-parent", _probe_allocation_subset_of_parent),
 )
 
 
@@ -238,6 +481,129 @@ class TestAdapterConformance:
 
         assert await run_coin_ledger_conformance(SuppressesUnkeyed) == [
             "unkeyed-charge-never-suppressed"
+        ]
+
+    async def test_a_ledger_that_overdrafts_fails_named(self) -> None:
+        """The wallet's oldest defect: spend beyond the balance."""
+
+        class AllowsOverdraft(MemoryCoinLedger):
+            async def transfer(self, **kwargs: Any) -> dict[str, Any]:
+                # Honors the idempotency key and resolves both endpoints like
+                # the reference adapter, but skips the solvency check: the
+                # debit lands regardless of what the sender holds.
+                if kwargs["charge_key"] is not None:
+                    prior = self.by_key.get(kwargs["charge_key"])
+                    if prior is not None:
+                        return dict(prior)
+                sender = await self.get_balance(kwargs["from_principal_id"])
+                recipient = await self.get_balance(kwargs["to_principal_id"])
+                amount = kwargs["amount_microchips"]
+                self.balances[sender.principal_id] = replace(
+                    sender,
+                    balance_microchips=sender.balance_microchips - amount,
+                    version=sender.version + 1,
+                )
+                self.balances[recipient.principal_id] = replace(
+                    recipient,
+                    balance_microchips=recipient.balance_microchips + amount,
+                    version=recipient.version + 1,
+                )
+                self.transfer_rows.append(
+                    {
+                        "charge_key": kwargs["charge_key"],
+                        "from_principal_id": sender.principal_id,
+                        "to_principal_id": recipient.principal_id,
+                        "amount_microchips": amount,
+                    }
+                )
+                receipt = {
+                    "transferred_microchips": amount,
+                    "from_balance_after_microchips": sender.balance_microchips - amount,
+                    "to_balance_after_microchips": recipient.balance_microchips + amount,
+                }
+                if kwargs["charge_key"] is not None:
+                    self.by_key[kwargs["charge_key"]] = receipt
+                return receipt
+
+        assert await run_coin_ledger_conformance(AllowsOverdraft) == ["balance-nonnegative"]
+
+    async def test_a_ledger_that_half_writes_a_failing_transfer_fails_named(self) -> None:
+        """Debit first, resolve the recipient second: the classic torn write.
+        The refused movement must not leave the sender debited."""
+
+        class WritesThenRefuses(MemoryCoinLedger):
+            async def transfer(self, **kwargs: Any) -> dict[str, Any]:
+                sender = await self.get_balance(kwargs["from_principal_id"])
+                # The debit commits before the recipient is even resolved —
+                # an await boundary (a lock, a round trip) sits between the
+                # write and the check, so a failure tears the movement.
+                self.balances[sender.principal_id] = replace(
+                    sender,
+                    balance_microchips=sender.balance_microchips - kwargs["amount_microchips"],
+                )
+                return await super().transfer(**kwargs)
+
+        assert await run_coin_ledger_conformance(WritesThenRefuses) == [
+            "balance-nonnegative",
+            "transfer-atomic",
+        ]
+
+    async def test_a_ledger_that_grants_caps_outside_the_chain_fails_named(self) -> None:
+        """The authority hole the epic exists to close: a child granted a cap
+        ref its parent does not hold. Rich and unauthorized at once."""
+
+        class GrantsForeignCaps(MemoryCoinLedger):
+            async def allocate(self, **kwargs: Any) -> PrincipalBalance:
+                # Skips the is_derived_cap_ref containment check; anything
+                # well-formed is granted from anyone.
+                parent = await self.get_balance(kwargs["parent_principal_id"])
+                child = PrincipalBalance(
+                    principal_id=kwargs["child_principal_id"],
+                    balance_microchips=kwargs["amount_microchips"],
+                    allocation_parent_id=parent.principal_id,
+                    cap_ref=kwargs["cap_ref"],
+                )
+                self.balances[parent.principal_id] = replace(
+                    parent,
+                    balance_microchips=parent.balance_microchips - kwargs["amount_microchips"],
+                )
+                self.balances[child.principal_id] = child
+                return child
+
+        assert await run_coin_ledger_conformance(GrantsForeignCaps) == [
+            "allocation-subset-of-parent"
+        ]
+
+    async def test_a_ledger_that_redebits_a_replayed_grant_fails_named(self) -> None:
+        """The grant replayed must stay one grant: an adapter that re-carves
+        on every allocate call debits the parent twice for one child."""
+
+        class ReallocatesOnReplay(MemoryCoinLedger):
+            async def allocate(self, **kwargs: Any) -> PrincipalBalance:
+                parent = await self.get_balance(kwargs["parent_principal_id"])
+                child = PrincipalBalance(
+                    principal_id=kwargs["child_principal_id"],
+                    balance_microchips=kwargs["amount_microchips"],
+                    allocation_parent_id=parent.principal_id,
+                    cap_ref=kwargs["cap_ref"],
+                )
+                self.balances[parent.principal_id] = replace(
+                    parent,
+                    balance_microchips=parent.balance_microchips - kwargs["amount_microchips"],
+                )
+                self.balances[child.principal_id] = child
+                self.allocation_rows.append(
+                    {
+                        "parent": parent.principal_id,
+                        "child": child.principal_id,
+                        "amount_microchips": kwargs["amount_microchips"],
+                        "cap_ref": kwargs["cap_ref"],
+                    }
+                )
+                return child
+
+        assert await run_coin_ledger_conformance(ReallocatesOnReplay) == [
+            "allocation-subset-of-parent"
         ]
 
     @pytest.mark.ac("SPEC-100826-c0e1/AC-1")

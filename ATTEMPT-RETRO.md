@@ -1,20 +1,17 @@
 ## What I tried
-- Frozen scope: #2724 only; assigned HEAD `573de1ea9f1f3d742901af940f78fa29c7fda919`, base `330ca84812cf0ec04d6b28044772de45d4030ffd`. Starting tree clean; preserved all prior commits.
-- Read repository instructions and the supplied dispatch; verified HEAD is docs-only vs the previously validated `ed6e66cd82` (`git diff --stat ed6e66cd82..HEAD`).
-- Prior job `84054ad6307f4` died to a provider 429 with `checks: []`; job dir had no driver `check-*.log`. Re-executed the whole battery fresh at this exact HEAD; logs in `/home/dev/maistro/jobs/d94b35f438e74080a25b445975f2fc4b/checks/`.
-- Read the 5 newest captured comments (through 08:49:33Z): lane markers/retros only, no owner CI/UAT artifact.
-- Battery: certification `--json`/`--gate`, CI-exact vulture, ruff check/format, interactions pack, certification+adversarial vectors, hive HITL, suite inventory, doc-links, `git diff --check`, fresh-PG `alembic upgrade head` (zero→077) and the seven-path real-PG pack with `MAISTRO_REQUIRE_PG_LEGS=1`.
-- Updated `docs/testing/issue-2724-current-attempt.md`, wrote `docs/testing/issue-2724-validation-573de1ea9f.md`, rewrote this retro. No tests/source/quality ledgers changed; no inventory delta required.
+- Frozen scope: issue #2724; assigned starting HEAD 3acdcbfa3cdb53afec2eab5d5aecfb64ff42d0bd, develop base 2d35c37280b87e0def8cc9729770f84c404cebfb. No GitHub mutations or new issue enumeration.
+- Found an unfinished merge of that exact base, not a clean starting tree. Preserved worktree/index diffs in ../incoming-2724.patch and ../incoming-2724-index.patch before editing.
+- Resolving the supplied merge without discarding the incoming wallet implementation; previous retros remain in both parent histories and the preserved patch.
+- Prior attempts repeatedly reached an external certification evidence blocker, not a reproduced vulture defect. Validate the bounded repair hypothesis rather than inventing code changes.
 ## What worked
-- Certification preflight exit 0: ADMISSIBLE, 9/9 landed, certified=False at `573de1ea9f1f…`; strict `--gate` exit 1 as designed (honest refusal while ledger claims nothing).
-- **First real-PG legs at this exact SHA**: fresh PG18 db `cert2724_573de1e`, alembic zero→077, seven-path pack with `MAISTRO_REQUIRE_PG_LEGS=1`: 47 passed, 0 skipped (50.5 s), incl. SIGKILL uvicorn restart and one-use replica races.
-- 111 interactions passed / 21 PG-gated skips; 188 vectors passed / 1 xfailed; 169 hive HITL passed. Vulture 1195=1195; ruff check/format exit 0 (8152 files); inventory 21 ok; doc links 0 broken; credentials verified absent from retained logs.
-- Canonical forwarding uses settle_interaction and the Container graph_run_store; `Goal -> Graph -> Run -> NodeRun -> Attempt` unchanged.
+- Both merge refs resolve; incoming wallet tests retain inventory note 2889-wallet-balance-model.md. Full provenance capture resolved only the module count/digest conflicts, preserving all unreachable identities and all three inventory rows.
+- Fresh working-tree checks: vulture 1195=1195, ruff check/format, provenance verify and suite inventory pass. Wallet tests 41 passed; interactions 111 passed/21 skipped; vectors 188 passed/1 xfailed; hive HITL 169 passed.
+- Certification preflight is ADMISSIBLE (9/9); strict --gate exits 1, refusing certification honestly. Logs: job 586936d4e0db45d9a07e489c709ac468/worker-*.log.
 ## What didn't
-- AC4 remains UNVERIFIED: no candidate-pinned hosted CI or deployed email -> Entra AND Google -> scoped UI -> policy-required exact-effect signing UAT was executed or supplied. Lane may not push or manufacture evidence.
-- Full AC1/AC2 deployed-provider certification and DoD remain UNVERIFIED (ADMISSIBLE 9/9 records composition availability, not deployment). The vector xfail documents the in-memory reference reconstruction limitation.
-- No failing local scan exists to repair: vulture and every local gate are green at this head, so a ledger amendment would be speculative and is forbidden outside a CI-repair round.
+- Initial git status reported "UU ATTEMPT-RETRO.md", "UU quality/reachability-baseline.json", and "UU quality/stale-baseline-inventory.json".
+- Job directory supplied no check-*.log files; no driver validation can be claimed.
+- First stale-baseline invocation exited 2: "the following arguments are required: --inventory"; rerun with CI arguments required.
+- Deployed email/Entra/Google and hosted CI evidence remain UNVERIFIED. Initial certification report names pre-merge HEAD, so it is not evidence at a finished merge SHA.
 ## What might work next
-- Owner supplies hosted CI and deployed positive/negative lifecycle UAT for both providers at an exact reachable candidate SHA; do not redispatch a ledger-repair lane without actual failing scan evidence.
-- At that candidate, execute real-PG legs with MAISTRO_REQUIRE_PG_LEGS=1 and rerun strict certification, publishing AC-by-AC evidence without weakening the gate.
-- Checked 1; certified 0; skipped issues 0; unexpected errors 0; BLOCKED on external certification evidence.
+- Commit the preserved merge, validate its exact SHA with the strict certification check and corrected stale-baseline command; do not claim old-SHA or skipped PostgreSQL tests as deployed certification.
+- Hosted CI and deployed provider UAT cannot be inferred from local passing tests.
