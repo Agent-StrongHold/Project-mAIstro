@@ -9,6 +9,7 @@ import pytest
 
 from maistro.router.scarcity import OVER_QUOTA_FLOOR
 from maistro.router.scorer import _RAW_CEIL, _RAW_FLOOR, _normalize_cost, score_candidate
+from maistro.types.model import ModelCandidate
 
 # ─── _normalize_cost boundaries ──────────────────────────────────────────────
 #
@@ -289,3 +290,137 @@ class TestScoreCandidate:
         )
         assert cheap is not None and dear is not None
         assert cheap.score == pytest.approx(dear.score, abs=0.001)
+
+
+class TestShadowMultiplier:
+    """The quota board's shadow price (#2891) reaches the score through
+    `shadow_multiplier`, scaling only the paid-overage rate.
+
+    These are the tests the mutation gate selects for the scorer's changed
+    lines (`tests/router/test_scorer.py` is the mirror scope); the quota-side
+    tests in `tests/quota/test_shadow_price.py` exercise the same seam through
+    `RouterEngine` but cannot select or kill scorer mutants.
+    """
+
+    @staticmethod
+    def _over_quota_paygo(shadow_multiplier: float | None) -> ModelCandidate | None:
+        return score_candidate(
+            "m1",
+            FakeModelCfg(),
+            FakeProviderCfg(free_tokens=10000, paygo=True),
+            FakeIntent(),
+            FakeRoutingCfg(),
+            usage_pct=1.5,
+            shadow_multiplier=shadow_multiplier,
+        )
+
+    def test_underburned_ranks_cheaper_and_overburned_dearer_than_static(self) -> None:
+        """Same provider, same usage: the board's ratio alone moves the price."""
+        static = self._over_quota_paygo(None)
+        under = self._over_quota_paygo(0.5)
+        over = self._over_quota_paygo(2.0)
+        assert static is not None and under is not None and over is not None
+        assert under.effective_cost < static.effective_cost < over.effective_cost
+        assert under.score > static.score > over.score
+        # A cheaper real price never lets paid overage undercut free in-budget
+        # supply: the floor holds.
+        assert under.effective_cost > OVER_QUOTA_FLOOR
+
+    def test_none_keeps_the_static_rate(self) -> None:
+        """No quote → exactly the pre-#2891 behaviour, kwarg or not."""
+        implicit = score_candidate(
+            "m1",
+            FakeModelCfg(),
+            FakeProviderCfg(free_tokens=10000, paygo=True),
+            FakeIntent(),
+            FakeRoutingCfg(),
+            usage_pct=1.5,
+        )
+        explicit = self._over_quota_paygo(None)
+        assert implicit is not None and explicit is not None
+        assert implicit.effective_cost == pytest.approx(explicit.effective_cost)
+        assert implicit.effective_cost == pytest.approx(OVER_QUOTA_FLOOR + 0.015)
+
+    @pytest.mark.parametrize("dead", [0.0, -0.0, -1.0, -1e-9])
+    def test_non_positive_multiplier_is_refused(self, dead: float) -> None:
+        """0.0 would flatten every paid route onto the floor; a negative value
+        would price over-quota supply below free in-budget supply. Neither is
+        a price signal, so the scorer refuses it loudly — the same stance
+        `ShadowPriceQuote` takes for a non-positive `routing_multiplier`."""
+        with pytest.raises(ValueError, match="shadow_multiplier must be positive"):
+            self._over_quota_paygo(dead)
+
+    def test_positive_multiplier_survives_the_guard(self) -> None:
+        """The guard is a boundary, not a filter: the smallest positive value
+        still reaches `compute_effective_cost` (and prices at the floor)."""
+        tiny = self._over_quota_paygo(1e-9)
+        assert tiny is not None
+        assert tiny.effective_cost == pytest.approx(OVER_QUOTA_FLOOR)
+
+    def test_in_budget_cost_ignores_the_multiplier(self) -> None:
+        """The multiplier scales the paygo overage rate only: in-budget
+        scarcity cost is the board's evidence-free 1/ln(remaining) as before."""
+        costs = []
+        for multiplier in (None, 0.5, 2.0):
+            candidate = score_candidate(
+                "m1",
+                FakeModelCfg(),
+                FakeProviderCfg(free_tokens=10000, paygo=True),
+                FakeIntent(),
+                FakeRoutingCfg(),
+                usage_pct=0.5,
+                shadow_multiplier=multiplier,
+            )
+            assert candidate is not None
+            costs.append(candidate.effective_cost)
+        assert len(set(costs)) == 1
+
+    def test_price_never_makes_an_unpaid_over_quota_route_eligible(self) -> None:
+        """The multiplier rescales paid overage only: an over-quota provider
+        without paygo stays filtered (None) whatever the board says."""
+        assert (
+            score_candidate(
+                "m1",
+                FakeModelCfg(),
+                FakeProviderCfg(free_tokens=1000, paygo=False),
+                FakeIntent(),
+                FakeRoutingCfg(),
+                usage_pct=1.5,
+                shadow_multiplier=0.5,
+            )
+            is None
+        )
+
+    def test_rescale_is_linear_in_the_whole_overage_however_large(self) -> None:
+        """The overage term is the entire excess above the floor, not a
+        wrapped remainder: an overage larger than the floor itself (far
+        outside realistic rates, where `%` and `-` coincide) still scales
+        linearly, and a doubled price is exactly twice the excess."""
+        pricey = FakeProviderCfg(free_tokens=10000, paygo=True)
+        pricey.overage_cost_per_1k_input = 3.0
+        pricey.overage_cost_per_1k_output = 3.0
+        static = score_candidate(
+            "m1", FakeModelCfg(), pricey, FakeIntent(), FakeRoutingCfg(), usage_pct=1.5
+        )
+        halved = score_candidate(
+            "m1",
+            FakeModelCfg(),
+            pricey,
+            FakeIntent(),
+            FakeRoutingCfg(),
+            usage_pct=1.5,
+            shadow_multiplier=0.5,
+        )
+        doubled = score_candidate(
+            "m1",
+            FakeModelCfg(),
+            pricey,
+            FakeIntent(),
+            FakeRoutingCfg(),
+            usage_pct=1.5,
+            shadow_multiplier=2.0,
+        )
+        assert static is not None and halved is not None and doubled is not None
+        assert static.effective_cost == pytest.approx(OVER_QUOTA_FLOOR + 3.0)
+        assert halved.effective_cost == pytest.approx(OVER_QUOTA_FLOOR + 1.5)
+        assert doubled.effective_cost == pytest.approx(OVER_QUOTA_FLOOR + 6.0)

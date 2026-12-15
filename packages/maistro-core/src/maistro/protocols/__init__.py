@@ -14,6 +14,7 @@ from maistro.protocols.classifier import IntentClassifier
 from maistro.protocols.codebase import CodeStructureIndex
 from maistro.protocols.coins import CoinLedger, PrincipalWallet
 from maistro.protocols.embeddings import EmbeddingClient
+from maistro.protocols.exchange import CreditExchange, ExchangeBalanceRefused
 from maistro.protocols.feedback import FeedbackExtractor, ViolationStore
 from maistro.protocols.llm import LLMClient
 from maistro.protocols.memory import (
@@ -49,9 +50,11 @@ __all__ = [
     "CodeStructureIndex",
     "CoinLedger",
     "CredentialNotApplicable",
+    "CreditExchange",
     "DecayableEpisodicStore",
     "EmbeddingClient",
     "EpisodicStore",
+    "ExchangeBalanceRefused",
     "FeedbackExtractor",
     "IntentClassifier",
     "LLMClient",
