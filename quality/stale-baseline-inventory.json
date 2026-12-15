@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "artifacts": [
+    {
+      "artifact": "quality/model-egress.json",
+      "derived_from_commit": "981a804a59c3cf071d91ed2cef5ea11b95b88735",
+      "derivation_paths": [
+        "scripts/check-model-egress.py",
+        "scripts/check_direct_effects.py",
+        "quality/direct-effect-call-sites.json"
+      ],
+      "sha256": "d9a989547ba60e19dfc136340889ae2923905e70bd9e0921f835805a8c45f22c"
+    },
+    {
+      "artifact": "quality/reachability-baseline.json",
+      "derived_from_commit": "78980f73d2a63f2bd4b21f215347b9d85516c19e",
+      "derivation_paths": [
+        "scripts/check-reachability.py"
+      ],
+      "sha256": "7e21fb541e1e680077f8b495e9dc42f184193fb562e1b254b66ecd384b0d5a97"
+    },
+    {
+      "artifact": "tests/golden_baselines/manifest.json",
+      "derived_from_commit": "48ec42542176395a2168695179f819eaa4c966b2",
+      "derivation_paths": [
+        "tests/cross_product_parity/capture_builders.py",
+        "tests/cross_product_parity/capture_schedule_inspection.py",
+        "tests/golden_baselines/fixtures/v2"
+      ],
+      "sha256": "8ee1b1a57c85caf7d3e476548b2a4c2c8aadecc6a3ac4901fcb09245766fb665"
+    }
+  ]
+}

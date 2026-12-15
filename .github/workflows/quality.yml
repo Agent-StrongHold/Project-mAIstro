@@ -2037,6 +2037,19 @@ jobs:
       # This ratchet closes that blind spot at module granularity.
       - name: reachability ratchet (built-but-never-wired modules)
         run: uv run python scripts/check-reachability.py
+      # #2884: the drift primitive over the registered baselines. The
+      # inventory is produced by capture-baseline-provenance.py --mode capture
+      # (real derivations), never by hand; this step fails a PR whose PR
+      # changed a derivation path without a re-baseline.
+      - name: stale-baseline drift gate (#2884)
+        run: >-
+          uv run python scripts/check-stale-baselines.py
+          --inventory quality/stale-baseline-inventory.json
+      # The hand-edit half of #2884 AC-3: re-run every registered artifact's
+      # real derivation and refuse provenance a real capture would not have
+      # written (content, digest, frontier, or input-path mismatch).
+      - name: stale-baseline provenance re-derivation (#2884)
+        run: uv run python scripts/capture-baseline-provenance.py --mode verify
 
   quality-proof-envelope:
     name: Quality / Installed proof CLI
