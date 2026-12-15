@@ -3,7 +3,8 @@ id: SPEC-018
 title: "Lightning-native federation — conductor friends, paid messaging, payment-graph reputation"
 repo: maistro-engine
 kind: spec
-status: Proposed
+status: Accepted
+accepted: 2026-12-14
 created: 2026-04-25
 substrate:
   - maistro-engine#ADR-024
@@ -27,11 +28,16 @@ owners:
 history:
   - status: Proposed
     date: 2026-04-25
+  - status: Accepted
+    date: 2026-12-14
+    reason: "Ratified alongside ADR-027's reactivation (owner decision 2026-12-14, recorded on #2882, scoped as epic #2888): mAIstro infra runs a Lightning node and channels, so this implementer spec's design is approved. The acceptance criteria below are unexecuted; AC Defined / In Progress / Tests Passing / Implemented track the slice work in docs/planning/epic-2888-slices.md."
 ---
 
 # SPEC-018: Lightning-Native Federation
 
 See `blakematthews-dev/project_maistro` specs/security/S-156-lightning-federation.md for full spec.
+
+Ratified 2026-12-14 together with ADR-027's reactivation (owner decision recorded on #2882, scoped as epic #2888). The acceptance criteria below are unexecuted; the slice plan in `docs/planning/epic-2888-slices.md` tracks the work that executes them.
 
 ## Acceptance Criteria
 
