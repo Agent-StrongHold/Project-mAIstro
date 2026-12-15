@@ -12,7 +12,7 @@ import hashlib
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from maistro.capabilities.binding_store import BindingNotFound, BindingStore
 from maistro.capabilities.model_chat import MODEL_CHAT_CAPABILITY, ModelChatEgress, ModelChatRequest
@@ -23,18 +23,39 @@ from maistro.types.config import ModelBindingConfig
 
 logger = logging.getLogger(__name__)
 
+if TYPE_CHECKING:  # pragma: no cover - import used only for annotations
+    from services.evolution_generations import GenerationStack
+
 _service: _EvolutionService | None = None
 
-#: The chartered background principal for the unattended Evolution cadence
-#: (#1867 owner decision, ADR-113026-8c41): a task-scoped service actor at the
-#: task-capability level of the scope lattice, configured by the owner through
-#: canonical Personas + a ``canonical_project_memberships`` row carrying the
-#: enumerated grant. Nothing else may admit an unattended cycle.
-EVOLUTION_CADENCE_PRINCIPAL_ID = "svc-evolution-cadence"
 
-#: The exhaustive capability grant the charter may carry (ADR-113026-8c41).
-#: Everything not listed is denied; the cadence validates all three through
-#: ``resolve_project_authorization`` (deny-wins) before forwarding the actor.
+def evolution_cadence_principal_id(workspace_id: str | None) -> str | None:
+    """The delegated principal the unattended Evolution cadence runs as (#2870).
+
+    The owner decision (issue #1867 comment of 2026-12-13) supersedes the
+    2026-12-01 ``svc-evolution-cadence`` service charter (ADR-113026-8c41,
+    amended in place): the background actor is the user's Workshop Agent --
+    the one persistent Workspace Agent of the Workspace that owns the
+    Evolution work (#1037, ADR-092326-7ed7) -- acting under delegated
+    authority. The Conductor task-service principal is not Evolution
+    authority and is not reused; no new principal source is minted.
+
+    The delegation is the same canonical scope data the charter always was:
+    the Workspace owner writes the enumerated capability grant onto their
+    agent's deterministic ``workspace-agent:`` principal as a
+    ``canonical_project_memberships`` row on the Root Project.
+    """
+    if workspace_id is None or not workspace_id.strip():
+        return None
+    from services.agent_materialization import workspace_agent_id
+
+    return workspace_agent_id(workspace_id.strip())
+
+
+#: The exhaustive capability grant the delegated authority must carry
+#: (ADR-113026-8c41 as amended). Everything not listed is denied; the cadence
+#: validates all three through ``resolve_project_authorization`` (deny-wins)
+#: before forwarding the actor.
 EVOLUTION_CADENCE_GRANTS = frozenset(
     {
         "evolution.cycle.admit",
@@ -42,8 +63,17 @@ EVOLUTION_CADENCE_GRANTS = frozenset(
         "binding.invoke(model.chat)",
     }
 )
-#: Honest cadence-authority status before the loop's first resolution.
+#: Honest cadence-authority status before the loop's first resolution. Before
+#: the first resolution no authority is known, so the fail-closed token is
+#: ``no agent authority``; the detail says the resolution has not happened yet.
 _CADENCE_AUTHORITY_UNRESOLVED = "background authority has not been resolved"
+
+#: Stable decision-table tokens for cadence readiness (#2870). Cadence
+#: readiness reports ``agent-authorized`` only while the Workshop Agent's
+#: delegated authority exists for the Workspace; otherwise ``no agent
+#: authority`` -- never an executable claim while every tick would be refused.
+_CADENCE_AUTHORIZED_TOKEN = "agent-authorized"
+_CADENCE_UNAUTHORIZED_TOKEN = "no agent authority"
 
 
 def _public_failure(exc: BaseException) -> str:
@@ -380,7 +410,14 @@ class _EvolutionService:
         # a valid manual actor is never gated by a missing background charter
         # (the two provenance sources must not be conflated).
         self._cadence_authorized = False
+        self._cadence_authority: str = _CADENCE_UNAUTHORIZED_TOKEN
         self._cadence_authority_reason: str | None = _CADENCE_AUTHORITY_UNRESOLVED
+        self._cadence_principal: str | None = None
+        # Stacked dependent generations (#2870): why the cadence is holding
+        # (a pending stack decision) and the rejection correction the Agent
+        # carries into its next cycle after a denial.
+        self._generation_gate: str | None = None
+        self._generation_correction: str | None = None
         self._refresh_execution_availability()
 
     @property
@@ -987,47 +1024,259 @@ class _EvolutionService:
         workspace_id = self.workspace_id
         if store is None or not workspace_id:
             return None, (
-                "Evolution background authority is not chartered: workspace or "
-                "project scope store is unavailable"
+                "no agent authority: workspace or project scope store is "
+                "unavailable, so delegated authority cannot be resolved"
             )
         try:
             root = await store.root_for_workspace(workspace_id)
         except Exception as exc:
             return None, (
-                f"Evolution background authority could not be resolved: "
-                f"{type(exc).__name__}: evolution failed; see server logs"
+                f"no agent authority: delegated authority could not be resolved "
+                f"(scope-store failure: {type(exc).__name__}: evolution failed; "
+                "see server logs)"
             )
         if root is None:
             return None, (
-                "Evolution background authority is not chartered: no Project scope "
-                f"exists for workspace {workspace_id!r}"
+                "no agent authority: no Project scope exists for workspace "
+                f"{workspace_id!r}, so the Workshop Agent's delegated authority "
+                "cannot be granted"
             )
         from maistro.projects.authorization import resolve_project_authorization
 
+        principal_id = evolution_cadence_principal_id(workspace_id)
+        if principal_id is None:
+            return None, (
+                "no agent authority: the cadence Workspace is unset, so no "
+                "Workshop Agent principal can be resolved"
+            )
         try:
             effective = await resolve_project_authorization(
                 store,
                 project_id=root.project_id,
-                principal_id=EVOLUTION_CADENCE_PRINCIPAL_ID,
+                principal_id=principal_id,
             )
         except Exception as exc:
             return None, (
-                f"Evolution background authority could not be resolved: "
-                f"{type(exc).__name__}: evolution failed; see server logs"
+                f"no agent authority: delegated authority could not be resolved "
+                f"(authorization read failure: {type(exc).__name__}: evolution "
+                "failed; see server logs)"
             )
         missing = sorted(grant for grant in EVOLUTION_CADENCE_GRANTS if not effective.allows(grant))
         if missing:
             return None, (
-                f"Evolution background authority is not chartered for principal "
-                f"{EVOLUTION_CADENCE_PRINCIPAL_ID!r} in workspace {workspace_id!r}: "
-                f"missing or denied grant(s): {', '.join(missing)}"
+                f"no agent authority: the Workshop Agent "
+                f"{principal_id!r} does not hold delegated authority for "
+                f"workspace {workspace_id!r}: missing or denied grant(s): "
+                f"{', '.join(missing)}"
             )
-        return EVOLUTION_CADENCE_PRINCIPAL_ID, None
+        return principal_id, None
 
     def _record_cadence_authority(self, actor: str | None, reason: str | None) -> None:
-        """Publish the honest cadence-authority status (#1867 decision table)."""
+        """Publish the honest cadence-authority status (#2870 decision table).
+
+        ``_cadence_authority`` carries the stable decision-table token:
+        ``agent-authorized`` only while the Workshop Agent's delegated
+        authority exists for this Workspace, ``no agent authority`` otherwise.
+        ``_cadence_authority_reason`` keeps the detailed human-readable answer
+        (``None`` when authority resolved), and ``_cadence_principal`` the
+        exact principal the next tick would admit as.
+        """
         self._cadence_authorized = actor is not None
+        self._cadence_authority = (
+            _CADENCE_AUTHORIZED_TOKEN if actor is not None else _CADENCE_UNAUTHORIZED_TOKEN
+        )
         self._cadence_authority_reason = reason
+        self._cadence_principal = actor
+
+    async def _generation_stack(self) -> GenerationStack | None:
+        """The stacked-generation decision service over the canonical Runs.
+
+        ``None`` when there is no admitted generation yet or the canonical
+        execution owner is unavailable -- an availability answer, not an
+        authority or approval answer: the gate consult never fabricates a
+        stack. The stack itself is derived from canonical ``parent_run_id``
+        edges (services.evolution_generations), never from a second ledger.
+        """
+        if not self._last_run_id:
+            # Restarted process: the in-memory head is gone, but a completed
+            # generation awaiting approval is durable canonical state. Recover
+            # the newest completed evolve Run as the generation head before
+            # deciding there is no stack, so the persisted pending decision
+            # still surfaces in Attention and holds the cadence gate (#2870).
+            # Interrupted (non-terminal) Runs are covered by the recovery
+            # cadence, not here.
+            recovered = await self._recover_generation_head()
+            if recovered is None:
+                return None
+            self._last_run_id = recovered
+        from services.evolution_generations import GenerationStack
+        from services.evolution_graph import (
+            CanonicalExecutionUnavailable,
+            canonical_execution_owner,
+        )
+
+        try:
+            owner = canonical_execution_owner()
+        except CanonicalExecutionUnavailable:
+            return None
+        store = getattr(owner, "run_store", None)
+        if store is None:
+            return None
+        return GenerationStack(run_reader=store.get_run)
+
+    async def _recover_generation_head(self) -> str | None:
+        """The newest completed evolve Run, or ``None`` when none is durable.
+
+        ``list_by_status`` is oldest-first (#251), so paging it for "the newest
+        completed evolve Run" would resurrect the first generation ever
+        completed. The recent-runs page is the one canonical listing that is
+        newest-first: scan it bounded, newest first, for the first Run that
+        terminalized COMPLETED under the ``evolve`` admission source (both
+        cycle flavors stamp it, tournament and pack). The scan paginates
+        ``list_recent_runs`` by offset (Codex review: ≥25 newer non-Evolution
+        Runs push the head past the first page) until a match is found or a
+        short page ends the history, so exhaustion is a real empty answer.
+        A store failure answers ``None`` — an availability answer, never a
+        fabricated head.
+        """
+        from services.evolution_graph import _admitted_by_evolve, canonical_execution_owner
+
+        workspace_id = self.workspace_id
+        if not workspace_id:
+            return None
+        try:
+            owner = canonical_execution_owner()
+            recovered = None
+            offset = 0
+            page = 25
+            while True:
+                recent = await owner.run_store.list_recent_runs(
+                    workspace_id, limit=page, offset=offset
+                )
+                recovered = next(
+                    (
+                        run.run_id
+                        for run in recent
+                        if run.status is RunStatus.COMPLETED and _admitted_by_evolve(run)
+                    ),
+                    None,
+                )
+                if recovered is not None or len(recent) < page:
+                    break
+                offset += page
+        except Exception as exc:
+            logger.warning(
+                "evolve_generation_head_recovery_failed: %s",
+                _public_failure(exc),
+                exc_info=True,
+            )
+            return None
+        if recovered is None:
+            return None
+        # A rejected head must not be resurrected as the generation head:
+        # the chain it roots is fully decided (denials cascade), but the next
+        # generation attached under it would be unapprovable forever. Fresh
+        # work resumes on a new approval chain (Codex review, #2870).
+        from services.evolution_generations import DECISION_REJECTED, GenerationStack
+
+        stack = GenerationStack(run_reader=owner.run_store.get_run)
+        nodes = await stack.nodes(newest_run_id=recovered)
+        if nodes and nodes[-1].decision == DECISION_REJECTED:
+            return None
+        return recovered
+
+    async def _generation_stack_state(self) -> tuple[bool, str | None, str | None]:
+        """Whether the Agent may continue the stack, and why not when it may not.
+
+        Returns ``(gate_open, gate_reason, correction)``. The gate is open
+        when no generation stack exists or every node is decided; a stack
+        with undecided nodes holds the Agent -- no admission attempt -- until
+        the human decides, and a denial rides back to the Agent as the
+        correction its next cycle reports (#2870 decision table).
+        """
+        stack = await self._generation_stack()
+        if stack is None:
+            return True, None, None
+        nodes = await stack.nodes(newest_run_id=self._last_run_id)
+        pending = [node for node in nodes if node.pending]
+        correction = await stack.correction_summary(self._last_run_id)
+        if not pending:
+            return True, None, correction
+        reason = (
+            "stacked generation pending approval: the Workshop Agent does not "
+            f"continue until the human decides {[node.run_id for node in pending]}"
+        )
+        if correction:
+            reason += f"; rejection correction: {correction}"
+        return False, reason, correction
+
+    async def decide_generation(
+        self,
+        run_id: str,
+        *,
+        approved: bool,
+        decider: str,
+        reason: str = "",
+    ) -> list[dict[str, Any]]:
+        """Record one cascading generation decision on the shared stream (#2870)."""
+        stack = await self._generation_stack()
+        if stack is None:
+            raise KeyError("no Evolution generation stack to decide")
+        nodes = await stack.decide(
+            self._last_run_id,
+            run_id,
+            approved=approved,
+            decider=decider,
+            reason=reason,
+        )
+        # A recorded denial is the Agent's correction; publish it now so
+        # /status carries it before the next tick consults the gate.
+        _open, _reason, correction = await self._generation_stack_state()
+        self._generation_correction = correction
+        if not approved:
+            # A denial ends this chain: every node is decided, so the gate
+            # reopens, but a fresh generation attached under the denied Run
+            # could never be approved — an ancestor's first decision is
+            # immutable, so approve-all over the extended chain is a no-op.
+            # Clear the head so the next cycle admits a new root generation
+            # on its own approval chain (the denial reason stays as the
+            # Agent's correction) (Codex review, #2870).
+            self._last_run_id = None
+        return [node.as_dict() for node in nodes]
+
+    async def approve_all_generations(
+        self, *, decider: str, reason: str = ""
+    ) -> list[dict[str, Any]]:
+        """Approve the whole decided-open stack; the Agent continues (#2870)."""
+        stack = await self._generation_stack()
+        if stack is None:
+            raise KeyError("no Evolution generation stack to approve")
+        nodes = await stack.approve_all(self._last_run_id, decider=decider, reason=reason)
+        return [node.as_dict() for node in nodes]
+
+    async def generation_stack_snapshot(self) -> list[dict[str, Any]]:
+        """The whole stack, oldest generation first, for inspection routes."""
+        stack = await self._generation_stack()
+        if stack is None:
+            return []
+        nodes = await stack.nodes(newest_run_id=self._last_run_id)
+        return [node.as_dict() for node in nodes]
+
+    async def pending_generation_stack(self) -> list[dict[str, Any]]:
+        """The undecided stacked generations Attention surfaces (#2870).
+
+        One stack is one decision: every undecided node rides the same item
+        until the human decides, so Approve all / Approve 1, 2 / Deny are
+        operations over the stack the item evidences.
+        """
+        gate_open, gate_reason, _correction = await self._generation_stack_state()
+        if gate_open:
+            return []
+        stack = await self._generation_stack()
+        if stack is None:
+            return []
+        nodes = await stack.nodes(newest_run_id=self._last_run_id)
+        return [{**node.as_dict(), "gate_reason": gate_reason} for node in nodes if node.pending]
 
     async def run_loop(self) -> None:
         await self.restore_or_initialize_domain_state()
@@ -1064,8 +1313,26 @@ class _EvolutionService:
                 self._record_cadence_authority(actor, reason)
                 break
             self._record_cadence_authority(actor, reason)
+            # Stacked dependent generations (#2870): the human decides the
+            # pending stack before the Agent continues. No admission attempt
+            # while the decision is outstanding -- the same no-impossible-
+            # retries contract as the authority gate -- with the loop still
+            # alive so a recorded decision resumes the cadence on a later
+            # tick. A denial feeds its reason back as the correction.
+            gate_open, gate_reason, correction = await self._generation_stack_state()
+            self._generation_correction = correction
+            if not gate_open:
+                self._generation_gate = gate_reason
+                logger.info("Evolution cadence holding: %s", gate_reason)
+                continue
+            self._generation_gate = None
             try:
-                await self._run_one_cycle(actor_principal_id=actor)
+                await self._run_one_cycle(
+                    actor_principal_id=actor,
+                    # A rejection's correction is the next generation's input,
+                    # not just a status string (Codex review, #2870).
+                    rejection_correction=correction or "",
+                )
             except Exception as exc:
                 logger.warning("Evolution cycle failed: %s", exc, exc_info=True)
                 self._last_cycle_error = _public_failure(exc)
@@ -1083,11 +1350,24 @@ class _EvolutionService:
                 self._population.add(genome)
             return len(spawned), len(self._population.list_all())
 
-    async def _run_one_cycle(self, *, actor_principal_id: str | None = None) -> str:
+    async def _run_one_cycle(
+        self,
+        *,
+        actor_principal_id: str | None = None,
+        rejection_correction: str = "",
+    ) -> str:
         async with self._cycle_lock:
-            return await self._run_one_cycle_locked(actor_principal_id=actor_principal_id)
+            return await self._run_one_cycle_locked(
+                actor_principal_id=actor_principal_id,
+                rejection_correction=rejection_correction,
+            )
 
-    async def _run_one_cycle_locked(self, *, actor_principal_id: str | None = None) -> str:
+    async def _run_one_cycle_locked(
+        self,
+        *,
+        actor_principal_id: str | None = None,
+        rejection_correction: str = "",
+    ) -> str:
         from services.evolution_graph import (
             CanonicalExecutionUnavailable,
             canonical_execution_owner,
@@ -1132,7 +1412,10 @@ class _EvolutionService:
         from services.evolution_graph import resolve_search_mode
 
         if resolve_search_mode() == "pack":
-            return await self._run_pack_cycle_locked(actor_principal_id=actor_principal_id)
+            return await self._run_pack_cycle_locked(
+                actor_principal_id=actor_principal_id,
+                rejection_correction=rejection_correction,
+            )
 
         from maistro_evolve.cycle import EvolutionConfig
         from maistro_evolve.harness import EvalHarness
@@ -1152,6 +1435,12 @@ class _EvolutionService:
             cycle_number=self._cycle_count + 1,
             archive=self._archive,
             domain_store=self._domain_store,
+            # Stacked dependent generations (#2870): generation N is a
+            # canonical child of generation N-1's Run.
+            parent_run_id=self._last_run_id,
+            # A rejection's correction is a declared cycle input, not just a
+            # status string (Codex review, #2870).
+            rejection_correction=rejection_correction,
         )
         self._last_run_id = record.run_id
         self._last_run_status = record.run.status
@@ -1176,7 +1465,9 @@ class _EvolutionService:
         )
         return record.run_id
 
-    async def _run_pack_cycle_locked(self, *, actor_principal_id: str | None) -> str:
+    async def _run_pack_cycle_locked(
+        self, *, actor_principal_id: str | None, rejection_correction: str = ""
+    ) -> str:
         """One evidence-gated pack-search cycle as a canonical Run (#2829).
 
         Same charter, same governed model call, same durable publication key;
@@ -1193,7 +1484,7 @@ class _EvolutionService:
             raise EvolutionUnavailableError(
                 self._availability_reason, availability=self._availability
             )
-        config = self._build_pack_cycle_config()
+        config = self._build_pack_cycle_config(rejection_correction=rejection_correction)
         record = await run_canonical_pack_search_cycle(
             domain=self._pack_domain,
             config=config,
@@ -1201,6 +1492,10 @@ class _EvolutionService:
             actor_principal_id=actor_principal_id,
             cycle_number=self._cycle_count + 1,
             domain_store=self._domain_store,
+            # Stacked dependent generations (#2870): this cycle is a canonical
+            # child of the previous generation's Run and consumes its results
+            # through the restored evidence-gated domain.
+            parent_run_id=self._last_run_id,
         )
         self._last_run_id = record.run_id
         self._last_run_status = record.run.status
@@ -1223,7 +1518,7 @@ class _EvolutionService:
         )
         return record.run_id
 
-    def _build_pack_cycle_config(self) -> Any:
+    def _build_pack_cycle_config(self, *, rejection_correction: str = "") -> Any:
         """The declared pack-search cycle inputs, env-tunable, derived from the retired domain."""
         import os
 
@@ -1268,6 +1563,7 @@ class _EvolutionService:
             seed_materialization=seed_payload,
             base_ref=base_ref,
             changes_catalog=self._pack_changes_catalog(seed_payload),
+            rejection_correction=rejection_correction,
         )
 
     def _pack_seed_materialization(self) -> tuple[dict[str, Any], str]:
@@ -1513,16 +1809,23 @@ class _EvolutionService:
             "restore_failed": getattr(self, "_restore_failed_reason", None),
             # Cadence authority is its own answer, separate from
             # ``execution_available``: manual readiness must not absorb a
-            # missing background charter and vice versa (#1867 deliverable 3).
+            # missing Workshop Agent delegation and vice versa (#1867
+            # deliverable 3, #2870 decision table).
             "cadence_authorized": getattr(self, "_cadence_authorized", False),
+            # Stable decision-table token (#2870): ``agent-authorized`` only
+            # while the Workshop Agent's delegated authority exists for this
+            # Workspace; otherwise ``no agent authority`` -- never an
+            # executable cadence claim while every tick would be refused.
+            "cadence_authority": getattr(self, "_cadence_authority", _CADENCE_UNAUTHORIZED_TOKEN),
             "cadence_authority_reason": getattr(
                 self, "_cadence_authority_reason", _CADENCE_AUTHORITY_UNRESOLVED
             ),
-            "cadence_principal": (
-                EVOLUTION_CADENCE_PRINCIPAL_ID
-                if getattr(self, "_cadence_authorized", False)
-                else None
-            ),
+            "cadence_principal": getattr(self, "_cadence_principal", None),
+            # Stacked dependent generations (#2870): why the cadence is
+            # holding (a pending stack decision -- ``None`` when it is not),
+            # and the rejection correction the Agent's next cycle carries.
+            "generation_gate": getattr(self, "_generation_gate", None),
+            "generation_correction": getattr(self, "_generation_correction", None),
             # Which search this deployment runs (#2829): the quarantined
             # tournament (default, retirement date in services.pack_search /
             # ADR-088) or the evidence-gated pack search. The pack summary is

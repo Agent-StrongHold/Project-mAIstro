@@ -56,6 +56,10 @@ export function inspectionHref(item: AttentionItem): string {
   if (item.source_kind === "agent_message" || item.source_kind === "optimizer_proposal") {
     return "/attention";
   }
+  if (item.source_kind === "evolve_generation_stack") {
+    const runId = item.source_id.split("/")[1] || item.source_id;
+    return `/dag-runs?run=${encodeURIComponent(runId)}`;
+  }
   return "/dag-runs";
 }
 
@@ -82,6 +86,41 @@ export async function decideOptimizerProposal(
     throw new ApiError(detail || `Couldn't ${decision} proposal`, response.status, path);
   }
   if (response.status === 204) return undefined;
+  return response.json();
+}
+
+/** Decide the pending Evolution generation stack through its canonical doors
+ * (#2870): one Attention item, three operations — approve the whole stack,
+ * approve the first pending generation (its ancestors are already approved),
+ * or deny it (undecided descendants auto-deny with the reason). The routes
+ * are authenticated-actor gated, not dags.write elevation doors (#336), so a
+ * refusal surfaces here as its verbatim ApiError cause. */
+export type GenerationStackDecision = "approve-all" | "approve" | "reject";
+
+export async function decideGenerationStack(
+  runId: string,
+  decision: GenerationStackDecision,
+): Promise<unknown> {
+  const path =
+    decision === "approve-all"
+      ? "/v1/evolution/generations/approve-all"
+      : `/v1/evolution/generations/${encodeURIComponent(runId)}/${decision}`;
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    body: "{}",
+  });
+  if (!response.ok) {
+    let detail = response.statusText;
+    try {
+      const body = (await response.json()) as { detail?: unknown };
+      if (typeof body.detail === "string") detail = body.detail;
+    } catch {
+      // keep statusText
+    }
+    throw new ApiError(detail || `Couldn't ${decision} generation`, response.status, path);
+  }
   return response.json();
 }
 

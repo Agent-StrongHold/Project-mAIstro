@@ -105,6 +105,65 @@ _MessageRows = Callable[..., list[dict[str, Any]]]
 _message_rows_provider: _MessageRows | None = None
 
 
+async def _generation_stack_items(*, workspace_id: str) -> list[_Item]:
+    """One pending stacked-generation decision → Needs-you (#2870, #2828).
+
+    Evolution generations are dependent canonical Runs; while any node of the
+    stack is undecided, Attention surfaces the whole stack as one queued
+    decision carrying the chain evidence and the approve/deny hrefs. The
+    decision itself is recorded through the canonical evolution routes against
+    the shared decision stream -- Attention never terminalizes it, exactly
+    like the pack-promotion items above. An evolution service that has not
+    started (or holds no undecided stack) simply contributes no items.
+    """
+    try:
+        from services.evolution import EvolutionServiceNotStarted, get_evolution_service
+
+        service = get_evolution_service()
+    except (EvolutionServiceNotStarted, ImportError):
+        return []
+    try:
+        pending = await service.pending_generation_stack()
+    except Exception:
+        return []
+    service_workspace = getattr(service, "workspace_id", None)
+    if service_workspace is None or str(service_workspace) != workspace_id:
+        # The pending stack belongs to the Evolution service's own workspace.
+        # Projecting it into any other workspace would leak foreign Run IDs,
+        # chain evidence, and decision hrefs to its members (#2870 review).
+        return []
+    if not pending:
+        return []
+    chain = [
+        {
+            "run_id": str(node.get("run_id") or ""),
+            "parent_run_id": node.get("parent_run_id"),
+            "cycle_number": node.get("cycle_number"),
+            "status": str(node.get("status") or ""),
+        }
+        for node in pending
+    ]
+    first_id = str(pending[0].get("run_id") or "")
+    gate_reason = str(pending[0].get("gate_reason") or "stacked generation pending approval")
+    return [
+        _Item(
+            source_kind="evolve_generation_stack",
+            source_id=f"evolve-generation-stack/{first_id}",
+            workspace_id=workspace_id,
+            attention_class="queued",
+            reason=gate_reason,
+            evidence={
+                "class": "generation_stack",
+                "pending": chain,
+                "approves_href": "/v1/evolution/generations/approve-all",
+                "approve_href": f"/v1/evolution/generations/{first_id}/approve",
+                "reject_href": f"/v1/evolution/generations/{first_id}/reject",
+            },
+            answer_href=None,
+        )
+    ]
+
+
 def set_message_rows_provider(provider: _MessageRows | None) -> None:
     """Install the canonical messages list callable (MessageBoard MERGE)."""
     global _message_rows_provider
@@ -708,6 +767,9 @@ async def list_attention(
     # Pending preferred pack promotions (#2829): proactive Waiting until the
     # recorded human decision arrives through the canonical evolution routes.
     items.extend(_pack_promotion_items(workspace_id=workspace_id))
+    # Stacked dependent generations (#2870): one pending stack is one
+    # Needs-you decision (#2828), decided through the canonical routes.
+    items.extend(await _generation_stack_items(workspace_id=workspace_id))
     # Curated discoveries (#1051): proactive Waiting by default; a discovery
     # may rise to time_sensitive only on source-declared expiry evidence.
     items.extend(
