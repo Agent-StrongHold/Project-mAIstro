@@ -76,3 +76,7 @@ export function projectionsPath(workspaceId: string): string {
 export function pinPath(workspaceId: string, regionId: string): string {
   return `/v1/workspaces/${encodeURIComponent(workspaceId)}/home/regions/${encodeURIComponent(regionId)}/pin`;
 }
+
+export function adaptiveDismissPath(workspaceId: string): string {
+  return `/v1/workspaces/${encodeURIComponent(workspaceId)}/home/adaptive/dismiss`;
+}

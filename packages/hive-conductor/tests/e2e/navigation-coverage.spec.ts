@@ -54,11 +54,15 @@ let adminNarrowPage: Page;
  * in the chrome (#373's contract now enforced by authorization.spec.ts). */
 const NAV_ENTRIES: Array<{ label: string; path: string; probe: (p: Page) => Locator }> = [
   // #1048 / #2274: Home is the default landing; legacy Dashboard deleted.
-  { label: "Home", path: "/home", probe: (p) => p.getByRole("heading", { name: "Home", exact: true }) },
-  // Account utilities (#58/#1050): the scope-correct surface for credential
-  // router scope and account settings sits outside any one Project.
-  { label: "Credentials", path: "/credentials", probe: (p) => p.getByRole("heading", { name: "Integration credentials", exact: true }) },
+  { label: "Home", path: "/home", probe: (p) => p.getByTestId("workspace-home") },
+  // Account utilities (#58/#1050): Settings sits in the Chrome top bar for every
+  // user; Credentials also sits in the top bar for admins and in the user menu.
   { label: "Settings", path: "/settings", probe: (p) => p.getByRole("heading", { name: "Settings", exact: true }) },
+];
+
+const DRAWER_NAV_ENTRIES: Array<{ label: string; path: string; probe: (p: Page) => Locator }> = [
+  ...NAV_ENTRIES,
+  { label: "Credentials", path: "/credentials", probe: (p) => p.getByRole("heading", { name: "Integration credentials", exact: true }) },
 ];
 
 /** Surfaces that keep their deep-link route but hold NO primary nav row
@@ -122,15 +126,15 @@ function chunk<T>(items: T[], size: number): T[][] {
 }
 
 async function expectSingleActiveRailEntry(p: Page, label: string): Promise<void> {
-  const active = p.locator(".icon-sidebar .nav-icon.active");
+  const active = p.locator(".chrome-tab-bar a.active");
   await expect(active).toHaveCount(1);
   await expect(active).toHaveAccessibleName(label);
 }
 
 async function expectNoActiveRailEntry(p: Page): Promise<void> {
-  // A URL-only destination must leave the rail with no active entry: the
+  // A URL-only destination must leave the top bar with no active entry: the
   // chrome may not claim a surface the nav does not carry.
-  await expect(p.locator(".icon-sidebar .nav-icon.active")).toHaveCount(0);
+  await expect(p.locator(".chrome-tab-bar a.active")).toHaveCount(0);
 }
 
 test.beforeAll(async ({ browser }) => {
@@ -198,15 +202,13 @@ const RAIL_CHUNK_SIZE = 7;
 const DRAWER_CHUNK_SIZE = 7;
 
 for (const [index, group] of chunk(DAILY_USER_ENTRIES, RAIL_CHUNK_SIZE).entries()) {
-  test(`desktop icon rail reaches destinations ${index + 1}/${chunk(DAILY_USER_ENTRIES, RAIL_CHUNK_SIZE).length} by keyboard (${group[0].label} → ${group[group.length - 1].label})`, async () => {
+  test(`desktop Chrome top bar reaches destinations ${index + 1}/${chunk(DAILY_USER_ENTRIES, RAIL_CHUNK_SIZE).length} by keyboard (${group[0].label} → ${group[group.length - 1].label})`, async () => {
     await page.goto("/home");
     for (const entry of group) {
-      // Scoped to the rail: the drawer renders the same labels and is
-      // display:none here — a page-level name query would resolve two links
-      // and violate strict mode. The rail is visible from every destination,
-      // so the chunk chains from wherever the previous row landed instead of
-      // paying a full SPA reload per entry inside CI's 20s budget.
-      const link = page.locator(".icon-sidebar").getByRole("link", { name: entry.label, exact: true });
+      // Scoped to the top bar: the drawer renders the same labels and is
+      // hidden here — a page-level name query would resolve two links
+      // and violate strict mode.
+      const link = page.locator(".chrome-tab-bar").getByRole("link", { name: entry.label, exact: true });
       await expect(link).toBeVisible();
       // Keyboard activation, not click: the entry must be operable without a
       // pointer, per the acceptance criteria.
@@ -219,8 +221,8 @@ for (const [index, group] of chunk(DAILY_USER_ENTRIES, RAIL_CHUNK_SIZE).entries(
   });
 }
 
-for (const [index, group] of chunk(DAILY_USER_ENTRIES, DRAWER_CHUNK_SIZE).entries()) {
-  test(`narrow-screen drawer reaches destinations ${index + 1}/${chunk(DAILY_USER_ENTRIES, DRAWER_CHUNK_SIZE).length} by keyboard and dismisses (${group[0].label} → ${group[group.length - 1].label})`, async () => {
+for (const [index, group] of chunk(DRAWER_NAV_ENTRIES, DRAWER_CHUNK_SIZE).entries()) {
+  test(`narrow-screen drawer reaches destinations ${index + 1}/${chunk(DRAWER_NAV_ENTRIES, DRAWER_CHUNK_SIZE).length} by keyboard and dismisses (${group[0].label} → ${group[group.length - 1].label})`, async () => {
     await narrowPage.goto("/home");
     for (const entry of group) {
       const hamburger = narrowPage.getByRole("button", { name: "Open menu" });
@@ -272,7 +274,7 @@ test("retired subsystem destinations stay out of both chrome modes for every pri
   // #1048: Home is the default landing; the union restarts from the new
   // landing after the reload above.
   await page.goto("/home");
-  const rail = page.locator(".icon-sidebar");
+  const rail = page.locator(".chrome-tab-bar");
   for (const label of retired) {
     await expect(rail.getByRole("link", { name: label, exact: true })).toHaveCount(0);
   }
@@ -291,7 +293,7 @@ test("retired subsystem destinations stay out of both chrome modes for every pri
 
 for (const [index, group] of chunk(URL_ONLY_ENTRIES, 7).entries()) {
   test(`URL-only destinations render and stay out of the navigation ${index + 1}/${chunk(URL_ONLY_ENTRIES, 7).length} (${group[0].navLabel} → ${group[group.length - 1].navLabel})`, async () => {
-    const rail = page.locator(".icon-sidebar");
+    const rail = page.locator(".chrome-tab-bar");
     for (const entry of group) {
       // Not deleted: the route still serves its surface while its #2274
       // retirement row is pending (decision 7 — deletion-last).
@@ -311,7 +313,7 @@ for (const entry of URL_ONLY_SCOPED_ENTRIES) {
     await expect(entry.probe(adminPage)).toBeVisible();
     await expectNoActiveRailEntry(adminPage);
     await expect(
-      adminPage.locator(".icon-sidebar").getByRole("link", { name: entry.navLabel, exact: true }),
+      adminPage.locator(".chrome-tab-bar").getByRole("link", { name: entry.navLabel, exact: true }),
     ).toHaveCount(0);
   });
 }
@@ -326,8 +328,8 @@ test("legacy /messages /optimizer /optimization-inbox redirect to Attention with
     await expect(page.getByRole("heading", { name: "Optimization Inbox", exact: true })).toHaveCount(0);
     // #2862: Attention is URL-only, so no rail entry claims it.
     await expectNoActiveRailEntry(page);
-    await expect(page.locator(".icon-sidebar").getByRole("link", { name: "Messages", exact: true })).toHaveCount(0);
-    await expect(page.locator(".icon-sidebar").getByRole("link", { name: "Optimizer", exact: true })).toHaveCount(0);
+    await expect(page.locator(".chrome-tab-bar").getByRole("link", { name: "Messages", exact: true })).toHaveCount(0);
+    await expect(page.locator(".chrome-tab-bar").getByRole("link", { name: "Optimizer", exact: true })).toHaveCount(0);
   }
 });
 
@@ -347,14 +349,14 @@ test("browser back and forward return canonical surfaces after rail navigation",
   // active state, and its rail row must be a permanent destination (#2862
   // retired the subsystem rows from the chrome).
   await page.goto("/home");
-  const link = page.locator(".icon-sidebar").getByRole("link", { name: "Settings", exact: true });
+  const link = page.locator(".chrome-tab-bar").getByRole("link", { name: "Settings", exact: true });
   await link.click();
   await page.waitForURL("**/settings");
   await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
 
   await page.goBack();
   await page.waitForURL("**/home");
-  await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+  await expect(page.getByTestId("workspace-home")).toBeVisible();
   await expectSingleActiveRailEntry(page, "Home");
 
   await page.goForward();
@@ -364,7 +366,7 @@ test("browser back and forward return canonical surfaces after rail navigation",
 });
 
 test("retired capability URLs redirect to Capabilities without reviving legacy modules (#2273)", async () => {
-  const rail = page.locator(".icon-sidebar");
+  const rail = page.locator(".chrome-tab-bar");
   for (const entry of CAPABILITY_RETIREMENT_REDIRECTS) {
     await page.goto(entry.path);
     await page.waitForURL("**/capabilities");
@@ -394,6 +396,6 @@ test("Evolution is hidden for v1.0 — no nav entry and no shipped surface (#227
   await expect(page.locator(".app-shell[aria-busy='true']")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Evolution Engine", exact: true })).toHaveCount(0);
   await expect(
-    page.locator(".icon-sidebar").getByRole("link", { name: "Evolution", exact: true }),
+    page.locator(".chrome-tab-bar").getByRole("link", { name: "Evolution", exact: true }),
   ).toHaveCount(0);
 });

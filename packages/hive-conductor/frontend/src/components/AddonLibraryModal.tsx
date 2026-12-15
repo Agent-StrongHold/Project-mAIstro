@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Blocks, ExternalLink } from "lucide-react";
+import { Blocks, ExternalLink, Layers } from "lucide-react";
 import { ADDON_CATEGORY_FILTERS, ADDON_LIBRARY_ENTRIES } from "../lib/addonLibrary";
 import type { AddonCategory } from "../lib/addonLibrary";
 import { Modal } from "./shared";
@@ -29,12 +29,12 @@ export function AddonLibraryModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="Addons & Connectors Library"
-      description="Optional integrations and domain packs. Nothing here is enabled by default — install or configure only what you need."
+      title="Template Packs & Connectors Library"
+      description="Opt-in Template Packs and à la carte Connectors. Nothing here is enabled by default — enable or configure only what you need."
       wide
     >
       <div className="addon-library" data-testid="addon-library-modal">
-        <div className="addon-library-filters" role="tablist" aria-label="Addon categories">
+        <div className="addon-library-filters" role="tablist" aria-label="Library categories">
           {ADDON_CATEGORY_FILTERS.map((filter) => (
             <button
               key={filter.id}
@@ -59,7 +59,11 @@ export function AddonLibraryModal({
               <div className="addon-card-top">
                 <div className="addon-card-heading">
                   <span className="addon-card-icon" aria-hidden="true">
-                    <Blocks size={15} strokeWidth={1.6} />
+                    {entry.category === "template_pack" ? (
+                      <Layers size={15} strokeWidth={1.6} />
+                    ) : (
+                      <Blocks size={15} strokeWidth={1.6} />
+                    )}
                   </span>
                   <h3 className="addon-card-title">{entry.name}</h3>
                 </div>
@@ -68,6 +72,15 @@ export function AddonLibraryModal({
                 </span>
               </div>
               <p className="addon-card-tagline">{entry.tagline}</p>
+              {entry.includes && entry.includes.length > 0 && (
+                <ul className="addon-includes-list" aria-label={`${entry.name} components`}>
+                  {entry.includes.map((item) => (
+                    <li key={item} className="addon-include-chip">
+                      {item}
+                    </li>
+                  ))}
+                </ul>
+              )}
               <p className="addon-card-desc">{entry.description}</p>
               <div className="addon-card-actions">
                 <button

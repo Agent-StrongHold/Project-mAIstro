@@ -207,7 +207,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
             }}
           >
             <span className="drawer-link-icon"><Blocks size={16} strokeWidth={1.5} /></span>
-            <span>Addons &amp; Connectors Library</span>
+            <span>Template Packs &amp; Connectors</span>
           </button>
         </div>
         <div style={{ flex: 1 }} />
@@ -271,7 +271,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
             className="chrome-util-btn"
             data-testid="open-addon-library"
             onClick={() => setLibraryOpen(true)}
-            title="Browse optional Addons & Connectors"
+            title="Browse opt-in Template Packs & Connectors"
           >
             <Blocks size={14} strokeWidth={1.7} aria-hidden="true" />
             <span className="chrome-util-label">Library</span>

@@ -235,3 +235,7 @@ export function removeRegionPath(scope: CompositionScope, instanceId: string): s
 export function widgetDataPath(scope: CompositionScope, instanceId: string): string {
   return `${compositionPath(scope)}/widget-data/${encodeURIComponent(instanceId)}`;
 }
+
+export function projectPreferencesPath(workspaceId: string, projectId: string): string {
+  return `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/composition/preferences`;
+}
