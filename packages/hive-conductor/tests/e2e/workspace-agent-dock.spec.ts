@@ -150,7 +150,7 @@ test.describe("persistent Workspace Agent shell surface (#2549 AC-3)", () => {
     await expect(page.getByTestId("workspace-agent-dock")).toBeVisible();
     // SPA navigation (no full reload): the shell persists, so the dock must too.
     await page
-      .locator(".icon-sidebar")
+      .locator(".chrome-tab-bar")
       .getByRole("link", { name: "Settings", exact: true })
       .click();
     await page.waitForURL("**/settings");

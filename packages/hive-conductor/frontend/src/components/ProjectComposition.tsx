@@ -13,6 +13,8 @@ import {
   ADDABLE_MODULES,
   addRegionPath,
   compositionPath,
+  moduleForRegion,
+  projectPreferencesPath,
   regionControlPath,
   removeRegionPath,
 } from "../lib/composition";
@@ -353,6 +355,23 @@ export function ProjectComposition({
                 `${removeRegionPath(scope, region.id)}?expectedRevision=${layout?.revision ?? 0}`,
               ),
             );
+          }}
+          onDismiss={(region) => {
+            if (layout == null || region.pinned) return;
+            void control("dismiss the adaptive widget", region.id, async () => {
+              try {
+                await apiPost(projectPreferencesPath(workspaceId, projectId), {
+                  module: moduleForRegion(region),
+                  preference: "dismiss",
+                  reason: "user_not_this",
+                });
+              } catch {
+                // Best-effort preference recording; still remove the unpinned slot below.
+              }
+              return apiDelete<HomeLayout & { ok: boolean }>(
+                `${removeRegionPath(scope, region.id)}?expectedRevision=${layout.revision}`,
+              );
+            });
           }}
           onOpen={onOpen}
         />

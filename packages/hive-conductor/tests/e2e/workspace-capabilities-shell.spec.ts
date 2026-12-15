@@ -54,14 +54,14 @@ test("Capabilities happy path: list slots and re-discover over the public API", 
 
 test("Agents, Integrations, Skills, and Topology stay out of primary nav", async ({ page }) => {
   await page.goto("/capabilities");
-  const rail = page.locator(".icon-sidebar");
-  await expect(rail.getByRole("link", { name: "Agents", exact: true })).toHaveCount(0);
-  await expect(rail.getByRole("link", { name: "Integrations", exact: true })).toHaveCount(0);
-  await expect(rail.getByRole("link", { name: "Skills", exact: true })).toHaveCount(0);
-  await expect(rail.getByRole("link", { name: "Topology", exact: true })).toHaveCount(0);
+  const topBar = page.locator(".chrome-tab-bar");
+  await expect(topBar.getByRole("link", { name: "Agents", exact: true })).toHaveCount(0);
+  await expect(topBar.getByRole("link", { name: "Integrations", exact: true })).toHaveCount(0);
+  await expect(topBar.getByRole("link", { name: "Skills", exact: true })).toHaveCount(0);
+  await expect(topBar.getByRole("link", { name: "Topology", exact: true })).toHaveCount(0);
   // #2862: Capabilities itself is URL-only too — the whole subsystem row
   // family stays out of the chrome.
-  await expect(rail.getByRole("link", { name: "Capabilities", exact: true })).toHaveCount(0);
+  await expect(topBar.getByRole("link", { name: "Capabilities", exact: true })).toHaveCount(0);
 });
 
 test("legacy capability URLs redirect to Capabilities and do not revive deleted modules", async ({

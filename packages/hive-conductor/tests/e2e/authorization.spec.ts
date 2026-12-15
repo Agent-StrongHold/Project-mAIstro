@@ -22,8 +22,8 @@ const RSI_HEADING = "RSI — Recursive Self-Improvement";
 // deep link, where the PermissionBoundary (not the nav) carries the grant
 // state. These selectors now pin the URL-only disposition: the rail must
 // never advertise RSI, and no entry anywhere carries the locked marker.
-const RSI_SIDEBAR_LINK = 'a.nav-icon:has-text("RSI")';
-const LOCKED_LINK = 'a.nav-icon:has-text("locked")';
+const RSI_SIDEBAR_LINK = '.chrome-tab-bar a:has-text("RSI")';
+const LOCKED_LINK = '.chrome-tab-bar a:has-text("locked")';
 
 /**
  * Log the break-glass admin into an APIRequestContext's own cookie jar. The

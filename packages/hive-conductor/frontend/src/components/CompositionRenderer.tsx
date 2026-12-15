@@ -352,6 +352,7 @@ export function CompositionRenderer({
   onMove,
   onResize,
   onRemove,
+  onDismiss,
   onOpen,
 }: {
   scope: CompositionScope;
@@ -366,6 +367,7 @@ export function CompositionRenderer({
   onMove: (region: HomeRegion, position: number) => void;
   onResize: (region: HomeRegion, size: string) => void;
   onRemove: (region: HomeRegion) => void;
+  onDismiss?: (region: HomeRegion) => void;
   onOpen: (href: string) => void;
 }) {
   return (
@@ -426,7 +428,39 @@ export function CompositionRenderer({
                 </div>
               </div>
 
-              {region.reason && (
+              {!region.pinned && (
+                <div className="widget-adaptive-bar" data-testid="widget-agent-picked">
+                  <div className="widget-adaptive-meta">
+                    <span className="widget-agent-picked-badge">Agent picked</span>
+                    <span className="widget-agent-picked-reason">
+                      {region.reason || "Adaptive slot — pin to keep it in place"}
+                    </span>
+                  </div>
+                  <div className="widget-adaptive-actions">
+                    <button
+                      type="button"
+                      className="widget-adaptive-btn widget-adaptive-btn-pin"
+                      data-action="adaptive-pin"
+                      disabled={busyId === region.id}
+                      onClick={() => onTogglePin(region)}
+                    >
+                      Pin
+                    </button>
+                    <button
+                      type="button"
+                      className="widget-adaptive-btn widget-adaptive-btn-dismiss"
+                      data-action="not-this"
+                      data-testid="widget-not-this"
+                      disabled={busyId === region.id}
+                      onClick={() => (onDismiss ? onDismiss(region) : onRemove(region))}
+                    >
+                      Not this
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {region.pinned && region.reason && (
                 <p style={{ margin: "0 0 8px", fontSize: 12, color: "var(--muted)" }}>
                   {region.reason}
                 </p>
