@@ -1,29 +1,31 @@
-# Issue #2864 repair snapshot
+# Issue #2864 repair checkpoint
 
-- Assigned worktree: auto-2864-2864-commerce-package-order-fulfillmentprovider.
-- Frozen head: 40de3ae2cbc7c3877bf236aabddd0b0497ec02b3; base: 09ad85d61ee53730151f1b757bcb3cb027c3f643.
-- Scope: this issue only; inspect existing commerce production/tests, relevant ADRs, supplied check-0..4.log, and run exact-debt-ledger plus focused acceptance validation. No GitHub operations or grant edits.
-- Initial worktree clean. Existing implementation retained.
-- Ambiguity: dispatch includes writer/verifier instructions; assigned repair lane and mandatory local commit mean writer mode. No speculative production changes.
-- Acceptance snapshot: Order domain lifecycle/data; sandbox fulfillment with secret backend; honest artifact preflight; widgets with server reauthorization; shell finalized BookMaker sandbox order; non-book orders without canvas.
+- Frozen scope: issue #2864 only; assigned head `fe07b2a6a4def0dadb72f259869edf599474901f`, base `09ad85d61ee53730151f1b757bcb3cb027c3f643`; supplied dispatch-context.json and check-0..4.log only. No remote enumeration or GitHub mutation.
+- Starting worktree clean. Existing implementation and previous notes preserved.
+- Assignment is writer repair (not read-only verifier); focus is evidence-driven exact-debt-ledger validation. Existing notes describe lifecycle authorization and live-acceptance blockers; these claims require independent checks.
+- Exact requested Vulture gate independently PASSED: 1190 findings, 0 unclassified, commerce-unused-function 0; no ledger amendment justified.
+- Lifecycle gate independently FAILED: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization` (base 09ad85d61ee5). ADR-032 requires already-landed authorization; branch-side self-authorization is prohibited.
+- Ruff lint/format pass; commerce pytest 128 passed; suite inventory 128 unique identities, no duplicates. Supplied check-0..4.log inspected and consistent with these results.
+- Widgets inspected: order_table.py exposes status-dependent action metadata only, not an authorized action handler. services/commerce.py calls a registry provider directly. ADR-081226-6b46 requires authorized Binding/Invocation; compliance is not proven by widget metadata tests.
+- Shell test_cli.py:136 uses generated blank PDFs and StubLuluClient, not finalized BookMaker output/live Lulu sandbox. Live DoD remains UNVERIFIED.
+- Exact-debt-ledger's three steps from `.github/workflows/vulture-ratchet.yml` rerun with explicit `RATCHET_BASE_REV=09ad85d61ee53730151f1b757bcb3cb027c3f643`: provenance PASS (56 consumers), shipped-surface truth PASS, Vulture PASS. `origin/develop` and merge-base both resolve to that assigned base. No fetch/sync needed or performed.
+- No implementation/ledger edits justified for the named exact-debt-ledger repair. External policy blocker prevents completion; commit focused acceptance evidence and retrospective without bypassing it.
 
-## Reproduced gate results
-- Supplied check-0..4.log: sync, Ruff check/format, 128 commerce tests, inventory pass (driver evidence).
-- Independently executed CI-exact Vulture command with RATCHET_BASE_REV=09ad85d61ee53730151f1b757bcb3cb027c3f643: exit 0; 1190 findings, 0 unclassified, commerce-unused-function 0. No evidence warrants a ledger amendment.
-- Independently executed execution-lifecycle gate with same trusted base: exit 1, `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
-- origin/develop resolves to the assigned base and is the merge base. ADR-032 explicitly requires a previously landed authorization; no in-branch grant or state renaming is permitted as repair.
-- Exact-debt-ledger's other two workflow commands independently pass: `uv run python scripts/check-ratchet-provenance.py` and `uv run python scripts/check-shipped-surface-truth.py --require-clean`, same trusted base.
-- `uv run ruff check .` and `uv run ruff format --check .`: pass.
-- `uv run pytest packages/commerce/tests -x -q`: 128 passed; dependency deprecation warnings only.
-- `uv run python scripts/check-suite-inventory.py --suite packages/commerce/tests`: pass, 128 unique identities. No test changes; existing inventory delta remains correct.
+## Acceptance review
 
-## Acceptance and residual risk
-- Order data/lifecycle: existing type/service tests pass; production OrderRecord and transitions retain variables/artifacts/price/cost, with no payment processing. Lifecycle policy approval is still blocked.
-- Fulfillment: existing provider tests exercise estimation/preflight/submission and sandbox default. Provider supports SecretBackend injection, but end-to-end secret-only service submission is UNVERIFIED: provider `is_configured` requires an initialized client, while service checks it before calling async submission; lazy secret resolution occurs inside provider async paths. No speculative repair outside the named gate was made.
-- Preflight: generated local PDF success and remote-URL refusal tests pass; service normal submission requires SUBMITTING, reached after successful preflight (`services/commerce.py:118-121,146-150`).
-- Widgets: table/status tests pass, but action metadata is status-derived (`widgets/order_table.py:97-175`) and permission strings are registry metadata (`widgets/registry.py:54,62`), not executed server authorization. Mutation APIs accept workspace IDs without principal/policy. Server reauthorization remains UNVERIFIED, not satisfied by workspace isolation tests. ADR-081226-6b46 requires an authorized Binding/Invocation boundary.
-- Shell DoD: `tests/test_cli.py:136-216` passes through production command/service composition but injects StubLuluClient (`:61-75,94-99`) and blank generated PDFs (`:36-57`). Finalized BookMaker artifact -> actual sandbox provider order remains UNVERIFIED; no supplied artifacts or approved sandbox credentials were used.
-- Non-book without Canvas: passing `TestNonBookPattern.test_custom_format_order_lifecycle` exercises custom-format orders independently of Canvas.
+All commands below were executed locally, not inferred from prior reports.
+
+| Criterion | Evidence / limit |
+| --- | --- |
+| Order lifecycle, variables, artifact refs, price/cost; no payments | `uv run pytest packages/commerce/tests -x -q`: 128 passed, including test_types.py:150-246 and test_cli.py:624 round-trip tests. Lifecycle gate still rejects unapproved OrderStatus; acceptance blocked by trusted-base policy. |
+| Print-on-demand estimate, preflight, submit; sandbox default; backend secrets | Same run covers test_lulu_provider.py:133,184,378-425 and test_cli.py:136. Production provider supports SecretBackend and sandbox default (provider.py:60-128). Full secret-only service submission/live sandbox acceptance UNVERIFIED; generated PDFs and stub client do not prove it. |
+| Interior/cover preflight against format, honest refusal | Same run covers test_cli.py:218,247 and test_services.py:610-709; preflight.py:183-227 validates local artifacts and refuses remote URLs. |
+| Order table and fulfillment status; governed actions reauthorized server-side | Widget tests pass presentation/metadata only (test_widgets.py:148-206). order_table.py:98 has no executable authorized action handler; services/commerce.py:165 invokes provider directly. Server-side Binding/Invocation allow/deny acceptance UNVERIFIED, not fulfilled by workspace isolation alone. |
+| Finalized BookMaker artifact -> preflight -> sandbox order from shell | UNVERIFIED: test_cli.py:136 uses generated blank PDFs and StubLuluClient. No actual BookMaker export or live sandbox call performed. |
+| Non-book orders without canvas | test_cli.py:352 custom-format lifecycle passed through production composition with stubbed HTTP boundary. |
 
 ## Disposition
-BLOCKED. Checked 1 issue; done 1 bounded repair evaluation; skipped 0; errors 1 lifecycle policy gate. No production/tests/ledger/grant changes justified by the named failure. Next: authorized owner lands lifecycle approval on trusted base; canonical governed widget integration and meaningful allow/deny tests; approved live artifact/sandbox validation. This documentation-only checkpoint preserves evidence rather than repeating an unsupported repair.
+
+BLOCKED: exact-debt-ledger failure is not reproducible; all three local CI-exact checks pass. Do not edit a correct ledger or evade ADR-032 by renaming the lifecycle. Authorized policy owner must separately land the lifecycle approval on trusted develop. Governed widget actions need canonical authorization integration and allow/deny tests (not a new authorization path); live DoD needs approved artifacts/credentials. No tests added; existing +128 inventory note verified, no inventory edit needed.
+
+Checkpoint: checked 1, done 0, skipped 0, errors 1 (lifecycle gate); next: trusted-base authorization, then remaining action/live acceptance work. This round changes documentation only and preserves all inherited code and quality ledgers.

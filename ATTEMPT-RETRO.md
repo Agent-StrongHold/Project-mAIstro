@@ -1,21 +1,24 @@
 ## What I tried
-- Verified the assigned worktree starts at `0eb7890bbfff18bb19ae3e2d928974d0cdac4958`, base `09ad85d61ee53730151f1b757bcb3cb027c3f643`, clean; read AGENTS.md, ADR-032, ADR-081226-6b46, issue criteria, repair notes, and supplied `check-0..4.log`.
-- Audited existing commerce implementation/tests and independently ran the assigned CI-exact Vulture command, execution-lifecycle gate, ratchet provenance, shipped-surface check, Ruff, commerce pytest, and suite inventory.
-- Made no production, test, inventory, or quality-ledger changes: exact-debt-ledger passes and the lifecycle blocker needs trusted-base authorization, not a branch-side workaround.
+- Checked clean assigned head `fe07b2a6a4def0dadb72f259869edf599474901f`; froze scope to #2864 and supplied dispatch/check logs. Read repository instructions, ADR-032, ADR-081226-6b46, issue body, adjacent commerce implementation/tests and inventory note.
+- Reproduced the exact-debt-ledger workflow's three commands against explicit assigned base `09ad85d61ee53730151f1b757bcb3cb027c3f643`; verified origin/develop resolves to that base.
+- Ran lifecycle gate, Ruff lint/format, commerce pytest and suite inventory with long timeouts.
+- Updated `REPAIR-2864-CURRENT.md` with independent validation and criterion-by-criterion acceptance limits. No implementation, test or ledger changes without a reproduced Vulture defect.
 
 ## What worked
-- `RATCHET_BASE_REV=origin/develop uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: pass; 1190 findings, 0 unclassified, `commerce-unused-function: 0`.
-- `uv run ruff check . && uv run ruff format --check .`: pass; 8052 files formatted.
-- `uv run pytest packages/commerce/tests -x -q`: 128 passed; `uv run python scripts/check-suite-inventory.py --suite packages/commerce/tests`: pass, 128 unique tests; existing inventory note is accurate.
-- Provenance and shipped-surface commands pass. `test_cli.py:136-216,218-260,349+` provides stubbed shell-path, preflight/refusal, and non-book coverage.
-- Relevant accepted ADRs reviewed: ADR-032 requires trusted-base lifecycle authorization; ADR-081226-6b46 requires fulfillment through authorized Binding -> Provider -> Invocation.
+- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: PASS, 1190 findings, 0 unclassified, commerce-unused-function 0; rerun with explicit trusted base also passes.
+- `check-ratchet-provenance.py` and `check-shipped-surface-truth.py --require-clean` pass with explicit trusted base; all three exact-debt-ledger steps are green locally.
+- `uv run ruff check .` and `uv run ruff format --check .` pass (8052 files).
+- `uv run pytest packages/commerce/tests -x -q`: 128 passed; `check-suite-inventory.py --suite packages/commerce/tests`: 128 unique identities, no duplicates. Existing inventory note needs no delta.
+- Production local preflight refusal and custom non-book order paths are exercised by executed tests.
 
 ## What didn't
-- `RATCHET_BASE_REV=origin/develop uv run python scripts/check-execution-lifecycles.py` fails: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
-- ADR-032's lifecycle-discovery contract rejects candidate-only authorization; OrderStatus policy approval must land on trusted develop separately.
-- Widget server-side reauthorization is not proven by status/action metadata tests; live finalized BookMaker artifact submission to Lulu sandbox and end-to-end secret-only submission also remain UNVERIFIED. Existing shell tests use generated PDFs and a stub client.
+- `uv run python scripts/check-execution-lifecycles.py` fails: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
+- ADR-032 forbids candidate self-authorization. Branch-side ledger edits cannot resolve the trusted-base approval blocker.
+- Governed server-side widget actions remain UNVERIFIED: order_table.py:98 returns metadata, not authorized dispatch; commerce.py:165 calls provider directly without canonical Binding/Invocation integration.
+- Live shell DoD remains UNVERIFIED: test_cli.py:136 uses generated blank PDFs and StubLuluClient, not finalized BookMaker output/live sandbox. Full secret-only service submission also remains UNVERIFIED.
 
 ## What might work next
-- Ask the authorized policy owner to land the OrderStatus lifecycle approval on trusted develop; sync and rerun `uv run python scripts/check-execution-lifecycles.py`.
-- Keep the Vulture ledger unchanged unless a future CI-exact scan identifies a genuine unbanked commerce identity.
-- Add governed widget actions via canonical authorized Binding/Invocation with server-side allow/deny tests; acquire approved finalized artifacts and sandbox credentials for the live shell-path acceptance check.
+- Authorized policy owner separately lands OrderStatus approval on trusted develop; then sync and rerun lifecycle gate without changing policy.
+- Integrate governed widget actions through existing canonical Binding/Invocation authorization and add server-side allow/deny tests with an inventory note.
+- Supply approved finalized BookMaker artifacts and secret-backend sandbox credentials; execute real shell submission and retain sanitized provider evidence.
+- Keep Vulture ledger unchanged unless an exact CI scan produces a genuine new identity; reported exact-debt-ledger failure was not reproducible at this head/base.
