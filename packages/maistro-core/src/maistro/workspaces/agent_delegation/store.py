@@ -227,6 +227,7 @@ class InMemoryWorkshopAgentGrantStore:
         provenance: Mapping[str, Any] | None = None,
     ) -> WorkshopAgentGrant:
         cleaned_agent = validate_delegate_agent(agent_principal_id)
+        await self._prune_deleted_workspaces()
         await WorkspaceAuthorizer(self._workspace_store).require(
             principal_id, workspace_id, WorkspaceAction.ADMINISTER
         )
@@ -243,9 +244,15 @@ class InMemoryWorkshopAgentGrantStore:
             granted_at=datetime.now(UTC),
             provenance=dict(provenance or {}),
         )
+        envelope = None if self._event_store is None else grant_event(grant)
         self._grants[grant.grant_id] = grant
-        if self._event_store is not None:
-            await self._event_store.append(grant_event(grant))
+        if envelope is not None:
+            assert self._event_store is not None
+            try:
+                await self._event_store.append(envelope)
+            except BaseException:
+                self._grants.pop(grant.grant_id, None)
+                raise
         return grant.model_copy(deep=True)
 
     async def revoke(
@@ -255,6 +262,7 @@ class InMemoryWorkshopAgentGrantStore:
         agent_principal_id: str,
         principal_id: str,
     ) -> WorkshopAgentGrant:
+        await self._prune_deleted_workspaces()
         await WorkspaceAuthorizer(self._workspace_store).require(
             principal_id, workspace_id, WorkspaceAction.ADMINISTER
         )
@@ -263,9 +271,15 @@ class InMemoryWorkshopAgentGrantStore:
             raise AgentAuthorityRefused("no agent authority", "no active grant for agent")
         now = max(datetime.now(UTC), target.granted_at)
         revoked = target.model_copy(update={"revoked_at": now, "revoked_by": principal_id})
+        envelope = None if self._event_store is None else revoke_event(revoked)
         self._grants[revoked.grant_id] = revoked
-        if self._event_store is not None:
-            await self._event_store.append(revoke_event(revoked))
+        if envelope is not None:
+            assert self._event_store is not None
+            try:
+                await self._event_store.append(envelope)
+            except BaseException:
+                self._grants[target.grant_id] = target
+                raise
         return revoked.model_copy(deep=True)
 
     async def get_active(
@@ -275,6 +289,7 @@ class InMemoryWorkshopAgentGrantStore:
     ) -> WorkshopAgentGrant | None:
         if not workspace_id.strip() or not agent_principal_id.strip():
             return None
+        await self._prune_deleted_workspaces()
         found = self._find_active(workspace_id, agent_principal_id)
         return found.model_copy(deep=True) if found is not None else None
 
@@ -284,6 +299,7 @@ class InMemoryWorkshopAgentGrantStore:
     ) -> WorkshopAgentGrant | None:
         if not agent_principal_id.strip():
             return None
+        await self._prune_deleted_workspaces()
         for grant in self._grants.values():
             if grant.active and grant.agent_principal_id == agent_principal_id:
                 return grant.model_copy(deep=True)
@@ -296,6 +312,7 @@ class InMemoryWorkshopAgentGrantStore:
         workspace_id: str,
         principal_id: str,
     ) -> WorkshopAgentGrant | None:
+        await self._prune_deleted_workspaces()
         await WorkspaceAuthorizer(self._workspace_store).require(
             principal_id, workspace_id, WorkspaceAction.VIEW
         )
@@ -311,6 +328,7 @@ class InMemoryWorkshopAgentGrantStore:
         principal_id: str,
         include_revoked: bool = False,
     ) -> list[WorkshopAgentGrant]:
+        await self._prune_deleted_workspaces()
         await WorkspaceAuthorizer(self._workspace_store).require(
             principal_id, workspace_id, WorkspaceAction.VIEW
         )
@@ -321,6 +339,20 @@ class InMemoryWorkshopAgentGrantStore:
         ]
         items.sort(key=lambda item: (item.granted_at, item.grant_id))
         return items
+
+    async def _prune_deleted_workspaces(self) -> None:
+        """Honor ON DELETE CASCADE parity with SQLite/PG when a Workspace is deleted."""
+        workspace_ids = {grant.workspace_id for grant in self._grants.values()}
+        deleted_ids: set[str] = set()
+        for workspace_id in workspace_ids:
+            if await self._workspace_store.get(workspace_id) is None:
+                deleted_ids.add(workspace_id)
+        if deleted_ids:
+            self._grants = {
+                grant_id: grant
+                for grant_id, grant in self._grants.items()
+                if grant.workspace_id not in deleted_ids
+            }
 
     async def record_admission(
         self,

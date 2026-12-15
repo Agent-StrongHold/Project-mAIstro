@@ -23,6 +23,10 @@ from maistro.graph.durable_runs import (
     resume_durable_graph,
     run_durable_graph,
 )
+from maistro.graph.durable_runs.recovery import (
+    recover_queued_graph_runs,
+    resume_due_graph_runs,
+)
 from maistro.graph.nodes.base import (
     PAUSE_AWAITING_HARNESS,
     BaseNode,
@@ -899,3 +903,160 @@ class TestWorkshopAgentDelegationConformance:
         )
         assert revoked.grant_id == grant.grant_id
         assert revoked.active is False
+
+    async def test_workspace_delete_releases_agent_for_redelegation(
+        self, harness: _Harness
+    ) -> None:
+        owner = _uid("owner")
+        agent = _uid("cascade-agent")
+        ws_a, _, _ = await _workspace_with_project(harness, owner, "ws-a")
+        ws_b, _, proj_b = await _workspace_with_project(harness, owner, "ws-b")
+
+        await harness.grants.grant(
+            workspace_id=ws_a.workspace_id,
+            agent_principal_id=agent,
+            principal_id=owner,
+        )
+        await harness.workspaces.delete(ws_a.workspace_id, principal_id=owner)
+        assert await harness.grants.get_active_for_agent(agent) is None
+
+        re_grant = await harness.grants.grant(
+            workspace_id=ws_b.workspace_id,
+            agent_principal_id=agent,
+            principal_id=owner,
+        )
+        assert re_grant.workspace_id == ws_b.workspace_id
+        run = await harness.boundary().create_run(
+            _graph(ws_b.workspace_id, proj_b.project_id),
+            delegated_agent_principal_id=agent,
+        )
+        assert run.workspace_id == ws_b.workspace_id
+        assert run.actor_principal_id == agent
+
+    async def test_background_recovery_threads_run_boundary_for_delegated_runs(
+        self, harness: _Harness
+    ) -> None:
+        owner = _uid("owner")
+        agent = _uid("recovery-agent")
+        ws, _, proj = await _workspace_with_project(harness, owner, "bg-recovery")
+        await harness.grants.grant(
+            workspace_id=ws.workspace_id,
+            agent_principal_id=agent,
+            principal_id=owner,
+        )
+        boundary = harness.boundary()
+
+        # 1. QUEUED delegated Run: fails closed without run_boundary, succeeds with run_boundary
+        queued_graph = _graph(ws.workspace_id, proj.project_id, node_type=_PauseOnceNode.kind)
+        queued_run = await boundary.create_run(
+            queued_graph,
+            delegated_agent_principal_id=agent,
+            provenance=durable_graph_launch_provenance(inputs={}),
+            initial_status=RunStatus.QUEUED,
+        )
+
+        class _DueDurableRunStore(InMemoryDurableRunStore):
+            async def list_due(
+                self,
+                *,
+                now: datetime,
+                limit: int = 100,
+                after: tuple[str, str] | None = None,
+            ) -> list[Any]:
+                rows = sorted(
+                    (
+                        record
+                        for record in self._rows.values()
+                        if record.resume_at is not None and record.resume_at <= now
+                    ),
+                    key=lambda r: (r.resume_at.isoformat() if r.resume_at else "", r.run_id),
+                )
+                if after is not None:
+                    rows = [
+                        r
+                        for r in rows
+                        if (r.resume_at.isoformat() if r.resume_at else "", r.run_id) > after
+                    ]
+                return rows[:limit]
+
+        durable_store = _DueDurableRunStore()
+        node = _PauseOnceNode()
+
+        recovered_without_boundary = await recover_queued_graph_runs(
+            store=durable_store,
+            run_store=harness.runs,
+            node_resolver_factory=lambda _r: lambda _node_id, _g: node,
+            eligible=lambda r: r.run_id == queued_run.run_id,
+        )
+        assert recovered_without_boundary == 0
+        assert node.calls == 0
+
+        recovered_with_boundary = await recover_queued_graph_runs(
+            store=durable_store,
+            run_store=harness.runs,
+            node_resolver_factory=lambda _r: lambda _node_id, _g: node,
+            eligible=lambda r: r.run_id == queued_run.run_id,
+            run_boundary=boundary,
+        )
+        assert recovered_with_boundary == 1
+        assert node.calls == 1
+        parked = await durable_store.get(queued_run.run_id)
+        assert parked is not None and parked.run.status is RunStatus.WAITING
+
+        # 2. WAITING due delegated Run: fails closed without run_boundary, resumes with run_boundary
+        resumed_without_boundary = await resume_due_graph_runs(
+            store=durable_store,
+            run_store=harness.runs,
+            node_resolver=lambda _node_id, _g: node,
+            eligible=lambda r: r.run_id == queued_run.run_id,
+            now=datetime.now(UTC) + timedelta(seconds=5),
+        )
+        assert resumed_without_boundary == 0
+        assert node.calls == 1
+
+        resumed_with_boundary = await resume_due_graph_runs(
+            store=durable_store,
+            run_store=harness.runs,
+            node_resolver=lambda _node_id, _g: node,
+            eligible=lambda r: r.run_id == queued_run.run_id,
+            run_boundary=boundary,
+            now=datetime.now(UTC) + timedelta(seconds=5),
+        )
+        assert resumed_with_boundary == 1
+        assert node.calls == 2
+        completed = await durable_store.get(queued_run.run_id)
+        assert completed is not None and completed.run.status is RunStatus.COMPLETED
+
+        # 3. Once the grant is revoked, recovery with run_boundary refuses resumption
+        revoked_graph = _graph(ws.workspace_id, proj.project_id, node_type=_PauseOnceNode.kind)
+        revoked_run = await boundary.create_run(
+            revoked_graph,
+            delegated_agent_principal_id=agent,
+            provenance=durable_graph_launch_provenance(inputs={}),
+            initial_status=RunStatus.QUEUED,
+        )
+        revoked_node = _PauseOnceNode()
+        await run_durable_graph(
+            revoked_graph,
+            store=durable_store,
+            node_resolver=lambda _node_id, _g: revoked_node,
+            run_id=revoked_run.run_id,
+            run_store=harness.runs,
+            run_boundary=boundary,
+        )
+        assert revoked_node.calls == 1
+        await harness.grants_peer.revoke(
+            workspace_id=ws.workspace_id,
+            agent_principal_id=agent,
+            principal_id=owner,
+        )
+        resumed_after_revoke = await resume_due_graph_runs(
+            store=durable_store,
+            run_store=harness.runs,
+            node_resolver=lambda _node_id, _g: revoked_node,
+            eligible=lambda r: r.run_id == revoked_run.run_id,
+            run_boundary=boundary,
+            now=datetime.now(UTC) + timedelta(seconds=5),
+        )
+        assert resumed_after_revoke == 0
+        assert revoked_node.calls == 1
