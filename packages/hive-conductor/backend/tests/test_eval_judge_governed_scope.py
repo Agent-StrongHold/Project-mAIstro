@@ -190,3 +190,75 @@ async def test_missing_canonical_scope_does_not_persist_verdict() -> None:
     assert result["status"] == "error"
     assert "requires canonical_run_id and workspace_id" in result["detail"]
     assert record.run_id not in stores.eval_verdicts
+
+
+@pytest.mark.asyncio
+async def test_eval_judge_refuses_unavailable_runtime_wrong_workspace_and_malformed_body(
+    authority: tuple[Any, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    container, effects = authority
+    await effects.bindings.put(
+        Binding(
+            binding_id="judge",
+            workspace_id="w",
+            project_id="p",
+            capability="model.chat",
+            provider_name="model",
+            credential_refs=(DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,),
+        )
+    )
+    record = SimpleNamespace(run_id="projection-err", dag_id="dag", node_records=[])
+
+    # Missing canonical Run in run_store.
+    class MissingRuns:
+        async def get_run(self, _run_id: str) -> Any:
+            return None
+
+    orig_runs = container.run_store
+    container.run_store = MissingRuns()
+    missing_res = await eval_judge.score_run(
+        record, persist=False, canonical_run_id="canonical", workspace_id="w", actor_id="actor"
+    )
+    assert "canonical scored Run not found" in missing_res["detail"]
+
+    # Run belongs to another Workspace.
+    class WrongWsRuns:
+        async def get_run(self, run_id: str) -> Any:
+            return SimpleNamespace(run_id=run_id, workspace_id="other-ws", project_id="p")
+
+    container.run_store = WrongWsRuns()
+    wrong_ws_res = await eval_judge.score_run(
+        record, persist=False, canonical_run_id="canonical", workspace_id="w", actor_id="actor"
+    )
+    assert "different Workspace" in wrong_ws_res["detail"]
+    container.run_store = orig_runs
+
+    # Malformed gateway response body (missing choices) and non-text content.
+    async def bad_shape(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"choices": []}
+
+    monkeypatch.setattr("maistro.capabilities.model_chat.execute_model_chat", bad_shape)
+    bad_shape_res = await eval_judge.score_run(
+        record, persist=False, canonical_run_id="c-bad-shape", workspace_id="w", actor_id="actor"
+    )
+    assert bad_shape_res["status"] == "error"
+
+    async def non_text(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"choices": [{"message": {"content": 123}}]}
+
+    monkeypatch.setattr("maistro.capabilities.model_chat.execute_model_chat", non_text)
+    non_text_res = await eval_judge.score_run(
+        record, persist=False, canonical_run_id="c-non-text", workspace_id="w", actor_id="actor"
+    )
+    assert non_text_res["status"] == "error"
+
+    # Unavailable embedded container.
+    monkeypatch.setattr(
+        engine,
+        "get_engine",
+        lambda: SimpleNamespace(agent_port=SimpleNamespace(container=None)),
+    )
+    no_container_res = await eval_judge.score_run(
+        record, persist=False, canonical_run_id="canonical", workspace_id="w", actor_id="actor"
+    )
+    assert "canonical evaluator runtime unavailable" in no_container_res["detail"]

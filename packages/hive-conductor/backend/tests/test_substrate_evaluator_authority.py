@@ -64,3 +64,44 @@ async def test_operator_diagnostic_is_explicit_and_named(
 async def test_list_workflows_reads_json_store_items(rubric: dict[str, Any]) -> None:
     result = await substrate_tools.tool_list_workflows({}, "actor")
     assert any(item["id"] == rubric["dag_id"] for item in result["workflows"])
+
+
+@pytest.mark.asyncio
+async def test_evaluate_tool_refuses_diagnostic_in_run_missing_authority_and_bad_body(
+    rubric: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with bind_execution_context(run_id="r", node_run_id="n", attempt_id="a"):
+        diag_res = await substrate_tools.tool_evaluate_run(rubric, "actor", diagnostic=True)
+        assert "cannot run inside an execution" in diag_res["error"]
+
+        monkeypatch.setattr(
+            engine,
+            "get_engine",
+            lambda: SimpleNamespace(agent_port=SimpleNamespace(admitted_calls=None)),
+        )
+        no_auth = await substrate_tools.tool_evaluate_run(rubric, "actor")
+        assert "no admitted model authority" in no_auth["error"]
+
+        class BadShapeCalls:
+            async def complete(self, **kwargs: Any) -> Any:
+                return SimpleNamespace(body={"choices": []})
+
+        monkeypatch.setattr(
+            engine,
+            "get_engine",
+            lambda: SimpleNamespace(agent_port=SimpleNamespace(admitted_calls=BadShapeCalls())),
+        )
+        bad_shape = await substrate_tools.tool_evaluate_run(rubric, "actor")
+        assert "returned no content" in bad_shape["error"]
+
+        class NonTextCalls:
+            async def complete(self, **kwargs: Any) -> Any:
+                return SimpleNamespace(body={"choices": [{"message": {"content": 42}}]})
+
+        monkeypatch.setattr(
+            engine,
+            "get_engine",
+            lambda: SimpleNamespace(agent_port=SimpleNamespace(admitted_calls=NonTextCalls())),
+        )
+        non_text = await substrate_tools.tool_evaluate_run(rubric, "actor")
+        assert "non-text content" in non_text["error"]

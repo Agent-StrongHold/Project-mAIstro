@@ -12,7 +12,8 @@ from maistro.capabilities.governed_invocation import (
     InvocationApprovalRequired,
 )
 from maistro.capabilities.invocation import InMemoryInvocationStore, InvocationExecutionService
-from maistro.capabilities.model_chat import ModelChatEgress
+from maistro.capabilities.model_binding_bootstrap import bootstrap_model_bindings
+from maistro.capabilities.model_chat import ModelChatEgress, _model_effect_scope
 from maistro.capabilities.providers.llm_gateway import (
     DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,
     MODEL_GATEWAY_CREDENTIAL_PROVIDER,
@@ -29,6 +30,7 @@ from maistro.observability.correlation import (
 from maistro.policy.types import Decision, PolicyVerdict
 from maistro.providers.registry import InMemoryProviderRegistry
 from maistro.providers.router import CostAwareRouter
+from maistro.types.config import AgentConfig
 
 
 def _binding() -> Binding:
@@ -152,3 +154,49 @@ def test_binder_refuses_node_and_restores_outer_context() -> None:
             ):
                 pass
         assert current_execution_context().node_run_id == "node"
+
+
+@pytest.mark.asyncio
+async def test_run_scoped_guards_and_missing_evaluator_bootstrap_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+
+    # bind_run_scoped requires non-empty run_id and workspace_id.
+    with (
+        pytest.raises(ValueError, match="require run_id and workspace_id"),
+        bind_run_scoped(run_id="", workspace_id="ws1", project_id="p1"),
+    ):
+        pass
+
+    # bind_execution_context inside bind_run_scoped cannot replace bound identifiers.
+    with bind_run_scoped(run_id="r1", workspace_id="ws1", project_id="p1", actor_id="a1"):
+        with bind_execution_context(run_id="r1"):
+            assert current_execution_context().run_id == "r1"
+        with (
+            pytest.raises(ValueError, match="cannot replace run_id"),
+            bind_execution_context(run_id="r2"),
+        ):
+            pass
+
+        # _model_effect_scope rejects scope mismatch and actor mismatch.
+        with pytest.raises(ValueError, match="does not match the bound scope"):
+            _model_effect_scope(_binding(), "other-run", None, None, "a1")
+        with pytest.raises(ValueError, match="does not match the bound actor"):
+            _model_effect_scope(_binding(), "r1", None, None, "other-actor")
+
+    # Outside run scope, node-scoped model calls require node_run_id and attempt_id.
+    with pytest.raises(ValueError, match="requires node_run_id and attempt_id"):
+        _model_effect_scope(_binding(), "r1", "", "", "a1")
+
+    # Bootstrapping with a configured but unregistered evaluator_binding logs a warning,
+    # whereas a registered evaluator_binding or blank setting emits no warning.
+    effects = new_in_memory_effect_context(policy_evaluator=binding_scope_policy)
+    cfg = AgentConfig(router_api_key="k", evaluator_binding="unregistered-judge")
+    with caplog.at_level("WARNING"):
+        await bootstrap_model_bindings(cfg, effects)
+    assert "evaluator_binding_not_registered_at_boot" in caplog.text
+    await effects.bindings.put(_binding())
+    await bootstrap_model_bindings(
+        AgentConfig(router_api_key="k", evaluator_binding="binding-1"), effects
+    )
+    await bootstrap_model_bindings(AgentConfig(router_api_key="k"), effects)

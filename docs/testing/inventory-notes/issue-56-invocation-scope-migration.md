@@ -1,8 +1,8 @@
 ---
 inventory-delta:
   tests/: +2
-  packages/maistro-core/tests: +11
-  packages/hive-conductor/backend/tests: +15
+  packages/maistro-core/tests: +14
+  packages/hive-conductor/backend/tests: +17
 ---
 
 # Invocation scope migration
