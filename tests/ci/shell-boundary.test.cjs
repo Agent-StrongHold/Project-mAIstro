@@ -13,7 +13,7 @@ const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 
-const SCRIPT = join(__dirname, "..", "..", "packages", "hive-conductor", "frontend", "scripts", "check-shell-boundary.mjs");
+const SCRIPT = join(__dirname, "..", "..", "packages", "core.shell", "scripts", "check-shell-boundary.mjs");
 
 function makeTree(files) {
   const root = mkdtempSync(join(tmpdir(), "shell-boundary-"));
