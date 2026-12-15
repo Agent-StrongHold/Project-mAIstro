@@ -135,6 +135,7 @@ class ConfigureRegionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     config: dict[str, Any]
+    representation: str | None = None
     expectedRevision: int | None = None
 
 
@@ -207,6 +208,7 @@ async def configure_home_region(
             _home_scope(workspace_id),
             region_id,
             config=body.config,
+            representation=body.representation,
             expected_revision=body.expectedRevision,
         )
     except (
@@ -364,6 +366,7 @@ async def configure_project_region(
             _project_scope(workspace_id, project_id),
             region_id,
             config=body.config,
+            representation=body.representation,
             expected_revision=body.expectedRevision,
         )
     except (

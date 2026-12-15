@@ -20,7 +20,7 @@ import { useNavigate } from "react-router-dom";
 import { ApiError, apiDelete, apiGet, apiPost } from "../lib/api";
 import type { HomeLayout, HomeProjections, HomeRegion } from "../lib/home";
 import { layoutPath, pinPath, projectionsPath } from "../lib/home";
-import type { CompositionScope } from "../lib/composition";
+import type { CompositionScope, WidgetRepresentation } from "../lib/composition";
 import {
   ADDABLE_MODULES,
   addRegionPath,
@@ -148,6 +148,22 @@ export default function Home() {
       apiPost<HomeLayout & { ok: boolean }>(
         regionControlPath(homeScope(activeWorkspaceId ?? ""), region.id, "configure"),
         { config, expectedRevision: layout?.revision },
+      ),
+    );
+  };
+
+  const onPersistRepresentation = (
+    region: HomeRegion,
+    representation: WidgetRepresentation,
+  ) => {
+    void control("save the widget mode", region.id, () =>
+      apiPost<HomeLayout & { ok: boolean }>(
+        regionControlPath(homeScope(activeWorkspaceId ?? ""), region.id, "configure"),
+        {
+          config: region.config ?? {},
+          representation,
+          expectedRevision: layout?.revision,
+        },
       ),
     );
   };
@@ -287,6 +303,7 @@ export default function Home() {
             onResize={onResize}
             onRemove={onRemove}
             onOpen={onOpen}
+            onPersistRepresentation={onPersistRepresentation}
           />
           {regions.length === 0 && (
             <EmptyState
