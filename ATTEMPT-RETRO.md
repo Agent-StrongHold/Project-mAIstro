@@ -1,21 +1,20 @@
 ## What I tried
-- Froze scope to issue #2864, assigned HEAD bf459dbaf604 and base 330ca84812cf; initial worktree clean.
-- Read supplied dispatch issue body/check-0..4.log, repository instructions, accepted ADR-032 and ADR-081226-6b46, commerce production paths and adjacent tests.
-- Independently ran all three exact-debt-ledger steps with RATCHET_BASE_REV=origin/develop, plus execution-lifecycles, scoped pytest, root ruff lint/format, suite inventory, commerce --help and diff checks.
-- Added REPAIR-2864-LATEST.md acceptance evidence; updated this retrospective. No production, test, ledger or grant edits: named failure did not reproduce.
+- Froze scope to issue #2864 at `8bc3a2b8825af92ee994512f08b112280a647892`; verified clean tree and merge base `330ca84812cf0ec04d6b28044772de45d4030ffd`.
+- Read the issue acceptance criteria from `dispatch-context.json`, supplied `check-0.log` through `check-4.log`, the commerce inventory note, ADR-032, and the production widget/type code and tests.
+- Re-ran `uv run pytest packages/commerce/tests -x -q` and the CI-exact vulture and execution-lifecycle gates.
+- Did not change product or policy code: lifecycle gate requires authorization landed on trusted base, and changing its vocabulary/ledger would evade accepted ADR-032 rather than fix the blocker.
+
 ## What worked
-- Provenance: 60 consumers pass; shipped-surface truth passes; Vulture: 1190 findings, 0 unclassified, commerce-unused-function 0.
-- `uv run pytest packages/commerce/tests -x -q`: 128 passed; inventory: 128 unique identities, no duplicates. Existing +128 note remains accurate; no tests added.
-- `uv run ruff check .` and `uv run ruff format --check .` pass; commerce --help and git diff --check pass.
-- Existing tests exercise local PDF refusal, non-book CLI orders, table/status rendering, sandbox default and secret resolution unit behavior.
+- `uv run pytest packages/commerce/tests -x -q`: 128 passed; warning only. Driver logs independently report the same 128 tests and inventory match.
+- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: exit 0, 0 unclassified, `commerce-unused-function: 0`.
+- Shell integration tests are meaningful local stub-boundary evidence per `docs/testing/inventory-notes/auto-2864-commerce-package-order-fulfillmentprovider.md`; they do not prove live sandbox acceptance.
+
 ## What didn't
-- Lifecycle gate exits 1: "commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization". Candidate self-authorization violates ADR-032.
-- widgets/order_table.py:94 returns status metadata; services/commerce.py:173 calls provider directly, not canonical authorized Binding/Invocation. Governed action acceptance remains incomplete.
-- test_cli.py:120 uses generated PDFs; sandbox submission uses a stub. Finalized BookMaker export to actual Lulu sandbox remains UNVERIFIED.
-- Secret-backend unit coverage does not prove service composition: service checks is_configured before provider lazily creates a client from backend refs.
-- Dependency warnings: "_pytest.python.CallSpec2 has been renamed to CallSpec"; no test failure.
+- `uv run python scripts/check-execution-lifecycles.py` exits 1: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
+- Widget methods return action metadata (`packages/commerce/src/commerce/widgets/order_table.py`) but define no action invocation/authorization boundary; the widget tests assert metadata only (`packages/commerce/tests/test_widgets.py`). Server-side governed actions remain unproven.
+- A finalized BookMaker artifact accepted by the live Lulu sandbox was not available or executed; inventory note explicitly limits evidence to stubbed HTTP.
+
 ## What might work next
-- Authorized policy owner lands OrderStatus lifecycle approval on trusted develop separately; rerun gate without renaming states or weakening policy.
-- Implement widget actions through canonical Binding/Invocation with explicit allow/deny server-side tests.
-- Exercise secret-backend-only service composition; resolve readiness before submission without a parallel credentials authority.
-- With approved sandbox credentials and finalized BookMaker PDFs, run the real shell DoD; do not represent stub success as external acceptance.
+- Ask the authorized policy owner to land the `OrderStatus` lifecycle authorization on trusted develop, then rerun the lifecycle gate unchanged.
+- Implement widget action invocation only through the existing canonical server binding/authorization path, with explicit allowed/denied server-side tests and the required inventory delta.
+- Run the documented real shell DOD with approved sandbox credentials and finalized BookMaker PDFs; do not treat the local HTTP stub as live sandbox evidence.
