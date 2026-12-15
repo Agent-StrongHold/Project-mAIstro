@@ -1,24 +1,24 @@
-# ATTEMPT-RETRO — L2885 stacked dependent-Run decisions (repair round: develop-sync @ 330ca84812)
+# ATTEMPT-RETRO — L2885 stacked dependent-Run decisions (verify/repair round @ 1881b9e7b9)
 
 ## What I tried
-- Resolved the named previous block: merged current `origin/develop` `330ca84812` (#2898 stale-baseline gate) into L2885; single conflict in `ATTEMPT-RETRO.md` resolved per house pattern (this lane primary, #2884 retro as appendix).
-- Re-verified the ADR-081226-7248 outbox repair at `9bf24e1bc5` against reachable production behavior, trusting no prior claim: read `_decision_event_id`/`_emit_decision_event`/`_reconcile_stack_decided_events` and the approve/deny flows in `services/stacked_run_decisions.py`; inspected route 503 mapping, `Attention.tsx` disabled controls, and `chat_completion.py` correction injection.
-- Ran the full battery: targeted regressions, full backend suite, fleet_comms suite, ruff check+format, and gates with CI argv — vulture-baseline, shipped-surface-truth `--require-clean`, ratchet-provenance, suite-inventory, doc-links, backlog-consistency.
-- Falsification re-proven independently: swapped the pre-repair service (`git show bc82a676c1:...`) over the committed file — all 4 regressions (`*_outage_*`, `concurrent_stack_decisions_*`) FAILED — then restored the repaired file byte-identical (`cmp` verified).
+- Snapshot: issue #2885 only; head `1881b9e7b9`, base `330ca84812` (develop merge already resolved in `6f05de8bcd`). No tree edits this round — verification + evidence.
+- Read the verifier's `check-*.log` (job `78a84303`): uv sync, ruff check, ruff format, targeted `test_stacked_run_decisions.py` (16 passed), suite-inventory — all green; then independently re-ran everything, trusting no prior claim.
+- Read production paths end-to-end: `services/stacked_run_decisions.py` (select/validate/decide/cascade/outbox reconcile), `routes/attention.py` (403/404/409/400/503 mapping), `services/attention.py` (one-item collapse), `chat_completion.py` correction section, `Attention.tsx` disabled controls, `decision_store.py` thread-safety.
+- Ran CI's exact `test`-job steps locally: server (889), turing (264+146), design (782), ext-harness (273), ext-sdk (147), root suite (7284 passed, 0 event-loop errors), OpenAPI types diff (no diff).
+- Replicated coverage producers for both touched roots and ran the diff gate with CI argv: `check-diff-coverage.py --base 330ca84812` → ok (5 changed files measured, 1 exempt).
+- Ran ledger/provenance gates with CI argv: vulture-baseline (1195=1195, 0 unclassified), ratchet-provenance, shipped-surface-truth --require-clean, stale-baselines (3 artifacts), capture-provenance --mode verify, suite-inventory, doc-links, backlog-consistency.
+- Diagnosed the one local full-suite failure: `test_evolution_cadence_charter.py::test_valid_charter_...` breaches the coverage-producer's `--timeout=30` on this slower machine (passes alone in 50s; untouched by this branch; CI's hive producer and the timeout-less `test`-job hive suite were green at the CI-failing head).
 
 ## What worked
-- The merge conflict was the only unresolved block; everything else validated green on the first pass, so the prior round's repair holds under re-verification.
-- Falsification via controlled file swap (backup → pre-repair → run → restore → `cmp`) proves the outage/concurrency tests genuinely pin the repair, not the fixture.
+- The named CI failure (`test` job at `db8fee90c9`) is fixed at `1881b9e7b9`: the OpenAPI types step (`dump-hive-openapi.py` + `gen:api` + `git diff --exit-code`) now passes, and every pytest step of the job passes locally.
+- The `RuntimeError('Event loop is closed')` log noise did not reproduce: the full root suite exits 0 with zero such errors locally; the old job's exit 1 came from the OpenAPI diff step.
+- All five ACs are pinned by behavior-real tests through real routes/stores (16 passed): one-decision rendering (AC1), approve all/prefix + deny cascade with exact `causation_id`/`correlation_id` events (AC2), correction delivered through a real chat turn + workspace isolation (AC3), server-refused 409 for undecided parent with `can_approve=False` driving the disabled control (AC4), durable history surviving `reset_decision_comms_cache()` with identical `decision_id`s (AC5).
+- Architecture preserved: #2828 decision stream as outbox per Accepted ADR-081226-7248; no second store/stream/authority.
 
 ## What didn't
-- CI at `db8fee90c9` failed the `test` job with repeated `RuntimeError('Event loop is closed')` and starved the coverage gate ("no coverage artifacts found — every producer failed"); investigated below, not hand-waved.
+- Nothing new. The single local suite failure is environmental (wall-clock timeout), reproducible in isolation, unrelated to the branch (test file and cadence service untouched by this branch's diff).
+- Residual (unchanged, accepted by 3 prior retros): no real-browser stacked-panel interaction spec; AC5 proven via SQLite reopen proxy, not a separate OS process.
 
 ## What might work next
-- Residual unverified surfaces (unchanged from prior round): real-browser Attention interaction (AC1/AC4 UI side) and a genuinely multi-process restart (AC5 verified via `reset_decision_comms_cache()` SQLite-reopen proxy plus the cascade outage restart-heal test; decision durability is file-backed SQLite).
-- If a stronger AC5 proof is wanted: a subscript-based restart regression and a `SqliteEventStore`-variant of the outage tests — evidence-strengthening, not defect-driven; current tests already falsify the pre-repair behavior.
-
-## Historical appendices (full text preserved in git history)
-- **L2885 repair round 1** (`9bf24e1bc5`): ADR-081226-7248 outbox reconciliation (`stkdec-<decision_id>` deterministic ids, stack-wide reconcile pass, record-derived envelopes, per-stack `asyncio.Lock`), 4 falsified regressions, inventory note +15.
-- **#2889 decomposition repair round 2** (`09ad85d61e`): develop-sync house pattern established; epic-2889 slices validated.
-- **#2888 decomposition lane** (`5fe850ae09`): 7 Lightning-node slices with evidence-first citations.
-- **L2884 implement round 2** (`330ca84812`): stale-baseline capture tooling (`scripts/capture-baseline-provenance.py`), `quality/stale-baseline-inventory.json`, gate+verify wired into `Quality / Reachability`; 37 tests; CI failures at that head root-caused to the unwired gate, fixed without ledger grants.
+- Optional evidence-strengthening only: a Playwright e2e spec seeding a 3-run stack and clicking the stacked controls; a subscript-based restart regression. Not defect-driven — merge can proceed without them.
+- If CI re-reds on the hive coverage producer locally-relevant timeout: it is machine-speed variance, not content; do not weaken the gate.
