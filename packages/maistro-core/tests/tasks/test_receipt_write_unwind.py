@@ -24,7 +24,7 @@ import contextlib
 
 import pytest
 
-from maistro.tasks.queue import _write_record
+from maistro.tasks.queue import _close_session_across_recancels, _write_record
 
 
 class _StubSession:
@@ -36,6 +36,7 @@ class _StubSession:
         self.close_started = asyncio.Event()
         self.release_close = asyncio.Event()
         self.merge_error: BaseException | None = None
+        self.close_killed = False  # a later sweep cancels the close task itself
         self.closed = False
 
     async def merge(self, record: object) -> None:
@@ -50,6 +51,10 @@ class _StubSession:
     async def close(self) -> None:
         self.close_started.set()
         await self.release_close.wait()
+        if self.close_killed:
+            # The teardown sweep cancels the close task itself: the unwinding
+            # close dies mid-flight and never checks the connection back in.
+            raise asyncio.CancelledError
         self.closed = True
 
 
@@ -130,3 +135,60 @@ async def test_a_successful_write_closes_its_session() -> None:
 
     assert session.closed
     assert not task.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_a_close_task_killed_mid_close_does_not_hang_the_unwind() -> None:
+    """A close task killed under the write propagates instead of hanging.
+
+    The shutdown sweeps can cancel the close task itself, not only the write:
+    when the unwind's re-cancel handler finds the close already done (here,
+    cancelled by a later sweep), the cancellation must re-raise so the write
+    ends cancelled instead of waiting forever on a close that will never
+    finish.
+    """
+    session = _StubSession()
+
+    def factory() -> _StubSessionCM:
+        return _StubSessionCM(session)
+
+    task = asyncio.create_task(_write_record(factory, {"id": "task-4"}))
+    await session.merge_started.wait()
+    session.release_merge.set()
+    await session.close_started.wait()
+    task.cancel()  # the first sweep cancels the write mid-unwind
+    await asyncio.sleep(0)  # the re-cancel lands at the shield await
+    await asyncio.sleep(0)  # the handler re-suspended, waiting the close out
+    session.close_killed = True  # a later sweep cancels the close itself
+    session.release_close.set()  # the killed close unwinds as cancelled
+    with contextlib.suppress(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=5)
+
+    assert task.cancelled(), "a killed close must propagate, not hang the write"
+    assert not session.closed, "the killed close never checked the connection in"
+
+
+@pytest.mark.asyncio
+async def test_an_abnormal_exit_cancels_the_in_flight_close() -> None:
+    """An abnormal exit must not leave the close task pending.
+
+    Whatever kills the unwind coroutine while its close is still in flight --
+    an exception injected by a dying loop, interpreter teardown -- must leave
+    that close task cancelled, not pending: an unawaited coroutine is exactly
+    the abandoned-coroutine shape whose garbage collection spawns asyncpg's
+    ``Connection._cancel`` RuntimeWarning (#2876).
+    """
+    session = _StubSession()
+    unwind = _close_session_across_recancels(session)
+    unwind.send(None)  # the close is scheduled; the unwind suspends at the shield
+    await asyncio.sleep(0)  # the close task starts and blocks on its gate
+    assert session.close_started.is_set()
+    unwind.throw(asyncio.CancelledError())  # a re-cancel waits the close out
+    with pytest.raises(RuntimeError):
+        unwind.throw(RuntimeError("loop teardown injected"))
+    await asyncio.sleep(0)  # the finally's cancel() lands on the in-flight close
+    await asyncio.sleep(0)
+    assert not session.closed, "the abandoned close was cancelled, not left pending"
+    assert all(task.done() for task in asyncio.all_tasks() if task is not asyncio.current_task()), (
+        "no task — least of all the close — was left pending by the abnormal exit"
+    )

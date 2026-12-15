@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +10
+  packages/maistro-core/tests: +17
 ---
 
 # 2876: asyncpg `Connection._cancel` never awaited — loop-aware engine cache
@@ -60,6 +60,27 @@ can fire when the dead transport is collected), and a re-walk of an already-
 retired record still closes the live socket through the wrapper asyncio
 caches in `transport._extra["socket"]` (its `_sock` unwrap). Both assert via
 `os.fstat`/`socket._closed`/`transport._sock` — no GC or timing dependence.
+
+## Round-8 additions (+5 retirement degenerate-record pins, +2 unwind contract pins)
+
+The merge-queue evaluation of this branch failed the diff-coverage half of the
+coverage gate on this change's own lines: the retirement fallback's
+degenerate-record arcs (a record without a callable ``terminate``; a
+connection without a ``_transport``; a transport that hides no socket) and
+``_close_session_across_recancels``'s "close already done" re-raise and
+abnormal-exit finally were the only changed arcs no suite reached —
+real-connection suites cannot reach them, because a live asyncpg connection
+always has a terminate, a transport and a socket. Five stub node IDs in
+``test_engine_loop_retirement.py`` pin the fallback's robustness to those
+half-shaped records (walk continues, socket handling skipped, reference
+cleared, factory stable within one loop, factory None without an engine), and
+two stub node IDs in ``test_receipt_write_unwind.py`` pin the unwind helper's
+full contract: a close task killed mid-close by a later sweep must re-raise
+(not hang the write), and an abnormal exit must cancel the in-flight close
+rather than leave it pending — the abandoned-coroutine shape whose collection
+spawns the ``Connection._cancel`` warning this issue is about. All seven
+assert structure (flags, task state, attribute values); none encode GC or
+wall-clock timing.
 
 ## End-to-end evidence
 

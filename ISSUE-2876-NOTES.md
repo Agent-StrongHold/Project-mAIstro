@@ -243,6 +243,63 @@ Independent re-verification, no production or test change (`git diff 2b7cccd978 
   show 41–49s batteries (their env never had allocation tracing active). Do not
   misread those 3 failures as a #2876 regression.
 
+## Round 8 (2026-12-15): develop sync `b186f8b8` completed, the named coverage gate's diff-coverage half reproduced locally — real content gap found and fixed
+
+- Previous block resolved: the preserved develop-sync conflict (in-progress merge
+  of `origin/develop` `b186f8b8`, #2885 stacked-run decisions) had one conflicted
+  file (`ATTEMPT-RETRO.md`) → resolved per house pattern (#2876 round-7 primary,
+  L2885 retro as appendix), merge committed `0241bcbe0b`.
+  `git merge-base --is-ancestor origin/develop HEAD` true;
+  `git diff --numstat origin/develop HEAD -- quality/` empty (ledgers
+  byte-identical to develop).
+- **The named CI gate failure had a content component, not only the artifact
+  cascade.** Reproducing `coverage (publish-set floor + diff coverage)`'s
+  diff-coverage half locally with the `coverage-unit` producer's exact argv
+  (`coverage run --branch --source=packages/maistro-core/src/maistro -m pytest
+  packages/maistro-core/tests --timeout=30 -q`, REQUIRE_AUTH=false,
+  MAISTRO_DRY_RUN=1, no PG DSN — the unit job's own env) and
+  `scripts/check-diff-coverage.py coverage.xml --base b186f8b8` flagged this
+  change's own lines: `memory/store.py` 77.8% of 18 changed branch arcs (need
+  80%; partial at the retirement fallback's degenerate-record sides: no callable
+  `terminate`, no `_transport`, no socket anywhere) and `tasks/queue.py` 89.5% of
+  19 changed lines (need 90%; the unwind helper's close-already-done re-raise and
+  abnormal-exit finally). The hosted gate never got to evaluate content — its
+  combine step dies first on the producer artifact-upload ENOTFOUND cascade —
+  so the gap was invisible to hosted CI and to every prior round's gate list.
+- Fixed with 7 stub pins, not gate changes: 5 in `test_engine_loop_retirement.py`
+  (retirement skips a record without a usable `terminate`; tolerates a connection
+  without a transport; tolerates a transport without a socket; the session
+  factory is stable within one loop; the factory is None without an engine) and
+  2 in `test_receipt_write_unwind.py` (a close task killed mid-close by a later
+  sweep must re-raise, not hang the write; an abnormal exit must cancel the
+  in-flight close rather than leave it pending — the abandoned-coroutine shape
+  whose collection spawns the `Connection._cancel` warning). Real-connection
+  suites cannot reach these arcs — a live asyncpg connection always has a
+  terminate, a transport and a socket. Inventory note delta +10 → +17.
+- Gate now green under the producer's exact condition: full core leg
+  **19699 passed, 1437 skipped, 9 xfailed** (11:57),
+  `check-diff-coverage.py coverage.xml --base b186f8b8` → **ok: every measured
+  file this change touches is at or above 90% lines / 80% branch arcs** (exit 0).
+- Battery neighborhood, one process, documented shape (`PYTHONASYNCIODEBUG=1` +
+  origin depth 25, scratch PG `maistro-2876-pg`
+  `maistro:maistro-test@127.0.0.1:5499/issue2876_trace_80d5479b`):
+  **2025 passed, 10 skipped, 0 "never awaited", 0 unclosed, 0 unraisables**
+  (`/tmp/2876-battery-round8-final.log`, 36.67s; the pre-fix round-8 runs before
+  the new tests were 2018 passed ×2 with the same 0-0-0 scan —
+  `/tmp/2876-battery-round8-m1.log`, `-m2.log`). Structural tests with live PG
+  (retirement + both cancellation receipt files): **31 passed**
+  (`/tmp/2876-structural-round8-final.log`).
+- Gates with CI argv at the final tree: ruff check + format --check (8040
+  files), suite inventory 21 suites ok (with the +7 delta recorded), vulture
+  `packages/*/src --min-confidence 60 --exclude '*/third_party/*'` 1195→1195,
+  stale-baselines 3 artifacts ok, provenance verify ×3, test-duplicates — all
+  exit 0.
+- Not locally reproduced: the publish-set 87% floor leg (needs the MinIO-source
+  build and all five unit legs + the archive producer); it is an aggregate over
+  ~42k publish-set statements, content-insensitive to this branch's ~150 now-
+  covered lines. The hosted artifact-upload ENOTFOUND failure remains infra —
+  a hosted re-run is required, not a code change.
+
 ## Reproduction command shape (unchanged from prior rounds)
 
 Set `MAISTRO_TEST_PG_DSN` and `DATABASE_URL` to a dedicated migrated scratch

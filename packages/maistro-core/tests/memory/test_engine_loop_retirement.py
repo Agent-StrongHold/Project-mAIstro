@@ -273,3 +273,116 @@ def test_retirement_unwraps_the_cached_wrapper_when_the_raw_socket_is_gone() -> 
     assert sock._closed  # type: ignore[attr-defined]
     with pytest.raises(OSError):
         os.fstat(fd)
+
+
+def _engine_with_records(
+    records: list[types.SimpleNamespace],
+) -> types.SimpleNamespace:
+    """An engine-like walk target whose idle pool holds ``records``."""
+    asyncio_queue_like = types.SimpleNamespace(_queue=list(records))
+    queue_pool_like = types.SimpleNamespace(_queue=asyncio_queue_like)
+    return types.SimpleNamespace(
+        sync_engine=types.SimpleNamespace(pool=types.SimpleNamespace(_pool=queue_pool_like))
+    )
+
+
+def test_retirement_skips_a_connection_without_a_usable_terminate() -> None:
+    """A record without a callable ``terminate`` is skipped, not crashed on.
+
+    The retirement walk covers whatever the pool holds. A schema drift in
+    SQLAlchemy — a record that stops exposing a callable
+    ``driver_connection.terminate`` — must not break retirement of the engine
+    or abort the walk over its remaining idle connections: the record is
+    skipped and nothing touches a socket for a connection it could not
+    terminate.
+    """
+    no_driver_connection = types.SimpleNamespace()
+    terminate_not_callable = types.SimpleNamespace(
+        driver_connection=types.SimpleNamespace(terminate="not-callable")
+    )
+    engine_like = _engine_with_records([no_driver_connection, terminate_not_callable])
+
+    _retire_stale_engine(engine_like)  # type: ignore[arg-type]
+
+
+def test_retirement_tolerates_a_connection_without_a_transport() -> None:
+    """A terminated connection with no transport needs no socket handling.
+
+    ``terminate()`` succeeds and there is no ``_transport`` to unwind: the
+    fallback must close nothing, clear nothing, and leave the record alone
+    rather than raising on the missing attribute.
+    """
+    raw = types.SimpleNamespace(terminated=False)
+
+    def terminate() -> None:
+        raw.terminated = True  # type: ignore[attr-defined]
+
+    raw.terminate = terminate  # type: ignore[attr-defined]
+    engine_like = _engine_with_records([types.SimpleNamespace(driver_connection=raw)])
+
+    _retire_stale_engine(engine_like)  # type: ignore[arg-type]
+
+    assert raw.terminated  # terminate was attempted despite the missing transport
+
+
+def test_retirement_tolerates_a_transport_without_a_socket() -> None:
+    """A transport that hides no socket is unwound as far as it goes.
+
+    Neither ``transport._sock`` nor the cached wrapper's ``_sock`` exist: the
+    fallback must skip the close, still clear the transport's reference, and
+    not raise — a half-shaped transport is a degenerate record, not a
+    retirement failure.
+    """
+
+    class _BareTransport:
+        """No ``_sock`` attribute; ``get_extra_info`` hides no socket either."""
+
+        def get_extra_info(self, name: str, default: object = None) -> object:
+            return default
+
+    transport = _BareTransport()
+    raw = types.SimpleNamespace(_transport=transport, terminated=False)
+
+    def terminate() -> None:
+        raw.terminated = True  # type: ignore[attr-defined]
+        # The dead-loop shape: asyncpg ``terminate()`` touches the selector
+        # before closing the socket and the loop is already gone.
+        raise RuntimeError("Event loop is closed")
+
+    raw.terminate = terminate  # type: ignore[attr-defined]
+    engine_like = _engine_with_records([types.SimpleNamespace(driver_connection=raw)])
+
+    _retire_stale_engine(engine_like)  # type: ignore[arg-type]
+
+    assert raw.terminated  # terminate attempted despite the socket-less transport
+    assert transport._sock is None  # type: ignore[attr-defined]  # reference cleared
+
+
+def test_the_session_factory_is_stable_within_one_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Within one loop the factory is derived once and then reused.
+
+    Retirement is generational: rebuilding the factory on every call would
+    hand out fresh ``async_sessionmaker`` objects mid-flight. Two calls on the
+    same loop with the same engine must return the identical factory.
+    """
+    monkeypatch.setenv("DATABASE_URL", _FAKE_URL)
+
+    async def under_loop() -> tuple[object, object]:
+        first = get_async_session_factory()
+        second = get_async_session_factory()
+        return first, second
+
+    first, second = asyncio.run(under_loop())
+    assert first is not None
+    assert first is second
+
+
+def test_the_factory_is_none_without_an_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No DATABASE_URL: the factory is None, never a stale sessionmaker."""
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    assert get_async_session_factory() is None
