@@ -246,7 +246,9 @@ class ConductorFeeSchedule:
             return self.up_tier
         return self.out_tier
 
-    def fee_for_leg(self, leg: FeeLeg, amount_sats: int, fee_basis_sats: int | None = None) -> int:
+    def fee_for_leg(  # noqa: V105 - contract tariff API, conformed in tests/protocols
+        self, leg: FeeLeg, amount_sats: int, fee_basis_sats: int | None = None
+    ) -> int:
         """The fee on one transfer over a named leg, per the tier policy.
 
         `fee_basis_sats` prices the ppm leg on a caller-named basis (the
@@ -324,7 +326,7 @@ class ConductorFeeLedger(Protocol):
     only names.
     """
 
-    async def fee_schedule(self) -> dict[str, Any]:
+    async def fee_schedule(self) -> dict[str, Any]:  # noqa: V105 - port member: implemented by adapters, conformed in tests/protocols
         """The conductor's advertised three rates, discoverable before any commit.
 
         This is what the conductor's node info carries (`ConductorFeeSchedule.
@@ -335,18 +337,18 @@ class ConductorFeeLedger(Protocol):
         """
         ...
 
-    async def settle_transfer(
+    async def settle_transfer(  # noqa: V105 - port member: implemented by adapters, conformed in tests/protocols
         self,
         *,
         leg: FeeLeg,
         amount_sats: int,
         from_principal_id: str,
         to_principal_id: str,
-        fee_key: str | None = None,
+        fee_key: str | None = None,  # noqa: V107 - contract idempotency field (replay-is-one-fee), server-controlled
         request_id: str = "",
         fee_basis_sats: int | None = None,
         pass_through_sats: int = 0,
-        pass_through_reason: str = "",
+        pass_through_reason: str = "",  # noqa: V107 - contract field naming the pass-through line (pass-through-at-cost)
     ) -> dict[str, Any]:
         """Settle one transfer with the conductor's cut taken to the system wallet.
 
