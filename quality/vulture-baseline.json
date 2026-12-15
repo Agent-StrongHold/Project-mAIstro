@@ -87,7 +87,6 @@
         "packages/maistro-core/src/maistro/agents/spawner/variant_selector.py::unused attribute 'last_updated'",
         "packages/maistro-core/src/maistro/agents/spawner/variant_selector.py::unused attribute 'last_updated'",
         "packages/maistro-core/src/maistro/agents/spawner/variant_selector.py::unused variable 'last_updated'",
-        "packages/maistro-core/src/maistro/agents/spec/agent_spec.py::unused variable 'DEPENDENCY_FAILED'",
         "packages/maistro-core/src/maistro/agents/spec/agent_spec.py::unused variable 'TOOL_VIOLATION'",
         "packages/maistro-core/src/maistro/agents/spec/agent_spec.py::unused variable 'langfuse_parent_span_id'",
         "packages/maistro-core/src/maistro/agents/spec/agent_spec.py::unused variable 'langfuse_span_id'",
