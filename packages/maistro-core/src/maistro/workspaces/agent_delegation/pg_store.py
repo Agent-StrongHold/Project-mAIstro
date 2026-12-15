@@ -107,12 +107,13 @@ class PgWorkshopAgentGrantStore:
             granted_at=datetime.now(UTC),
             provenance=dict(provenance or {}),
         )
-        grant_envelope = None if self._event_store is None else grant_event(grant)
+        event_store = self._event_store
+        grant_envelope = None if event_store is None else grant_event(grant)
         async with self._pool.acquire() as conn, conn.transaction():
             await self._lock_and_require_administer(conn, workspace_id, principal_id)
             await self._insert_grant(conn, grant)
-        if grant_envelope is not None:
-            await self._event_store.append(grant_envelope)
+        if event_store is not None and grant_envelope is not None:
+            await event_store.append(grant_envelope)
         return grant.model_copy(deep=True)
 
     async def revoke(
@@ -122,6 +123,7 @@ class PgWorkshopAgentGrantStore:
         agent_principal_id: str,
         principal_id: str,
     ) -> WorkshopAgentGrant:
+        event_store = self._event_store
         await WorkspaceAuthorizer(self._workspace_store).require(
             principal_id, workspace_id, WorkspaceAction.ADMINISTER
         )
@@ -149,9 +151,9 @@ class PgWorkshopAgentGrantStore:
                 json_of(revoked),
                 revoked.grant_id,
             )
-            revoke_envelope = None if self._event_store is None else revoke_event(revoked)
-        if revoke_envelope is not None:
-            await self._event_store.append(revoke_envelope)
+            revoke_envelope = None if event_store is None else revoke_event(revoked)
+        if event_store is not None and revoke_envelope is not None:
+            await event_store.append(revoke_envelope)
         return revoked.model_copy(deep=True)
 
     async def get_active(
