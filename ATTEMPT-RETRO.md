@@ -1,3 +1,5 @@
+# ATTEMPT-RETRO — L2885 stacked dependent-Run decisions (auto-2885-2885-stacked-dependent-run-decisions-in @ 9bf24e1bc5)
+
 ## What I tried
 - Salvaged the uncommitted per-stack `asyncio.Lock` diff from the prior attempt, reworded its docstring to the provable rationale (snapshot/atomicity, not the unreachable "descendant under denied ancestor" claim), and kept it.
 - Implemented the ADR-081226-7248 outbox/reconciliation repair the prior retros converged on for AC2: canonical stacked-decision events now use deterministic ids `stkdec-<decision_id>` derived from the durable #2828 record (`_decision_event_id`), `_emit_decision_event` builds envelopes from the record (outcome/reason/lane/revision) not the request, and append failures wrap into `CanonicalEventSpineUnavailable` (route 503).
@@ -20,3 +22,7 @@
 - If deeper durability proof is wanted: a regression that runs the retry through a genuinely new process (subscript) instead of `reset_decision_comms_cache()`, and a `SqliteEventStore`-based variant of the outage tests (current ones use the in-memory canonical store).
 - Remaining unverified surfaces: real-browser Attention interaction (AC1/AC4 UI side); everything server-side is test-pinned.
 - Merge note: branch is develop-synced at 5fe850ae09 (merge commit bc82a676c1); re-sync before integration if develop moves.
+
+## Historical appendices (full text preserved in git history)
+- **#2889 decomposition repair round 2** (`09ad85d61e`): develop-sync conflict resolution house pattern established here; validated `docs/planning/epic-2889-slices.json` (7 slices) + quality-ledger drift zero.
+- **#2888 decomposition lane** (`5fe850ae09`): 7 Lightning-node slices with evidence-first file:line citations (`docs/planning/epic-2888-slices.{md,json}`).

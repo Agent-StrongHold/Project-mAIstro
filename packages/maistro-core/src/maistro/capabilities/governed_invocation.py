@@ -448,6 +448,31 @@ class GovernedInvocationExecutionService:
             raise InvocationApprovalRequired(
                 verdict.reason or "capability invocation requires approval"
             )
+        if not node_run_id.strip() or not attempt_id.strip():
+            # #2886 (ADR-121426-1c9d): durable approvals are node-shaped by
+            # decision. Their requester is the requesting NodeRun and their
+            # subject names the NodeRun/Attempt that will consume the
+            # decision, so an effect that arrives without that identity — an
+            # unattended (run-scoped) caller such as a post-run evaluator
+            # acting on a Run with no NodeRun of its own — must be refused,
+            # not parked: minting one would fabricate a requester (the blank
+            # NodeRun) and granting one would leave a request no one can
+            # legitimately answer. DurableApproval's identity validator
+            # already backstops this at the row, but only as a raw
+            # ValidationError thrown across the governed contract, which no
+            # governed consumer catches as an approval outcome; refusing here
+            # keeps the refusal on the contract exception, after the policy
+            # decision event above has recorded the verdict and the requested
+            # binding and before any Invocation is written. Expanding
+            # approvals to run-scoped subjects waits for a real approver
+            # principal (#2882's delegation grant) and is recorded in the
+            # ADR.
+            raise InvocationApprovalRequired(
+                f"capability invocation for Binding {binding.binding_id!r} requires "
+                "approval but carries no NodeRun/Attempt identity: unattended "
+                "effects are not approvable (ADR-121426-1c9d); change the "
+                "binding's policy or dispatch the effect from canonical execution"
+            )
 
         request_digest = approval_request_digest(request)
         required_assurance, expires_at = self._assurance_terms(verdict)
