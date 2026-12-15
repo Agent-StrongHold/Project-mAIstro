@@ -80,6 +80,12 @@ class HomeRegionBody(BaseModel):
     module_version: str | None = None
     representation: str | None = None
     config: dict[str, Any] = Field(default_factory=dict)
+    #: Worksurface region constraints (#2806): optional so legacy payloads keep working.
+    slot_role: str | None = None
+    adaptive_slot: int | None = None
+    col_span: int | None = None
+    min_cols: int | None = None
+    temporary: bool = False
 
 
 class HomeLayoutBody(BaseModel):
@@ -87,6 +93,7 @@ class HomeLayoutBody(BaseModel):
 
     regions: list[HomeRegionBody] = Field(default_factory=list)
     expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class AdaptiveComposeBody(BaseModel):
@@ -97,6 +104,7 @@ class AdaptiveComposeBody(BaseModel):
 
     regions: list[HomeRegionBody] = Field(default_factory=list)
     expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class RegionPinBody(BaseModel):
@@ -104,6 +112,7 @@ class RegionPinBody(BaseModel):
 
     pinned: bool
     expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class AdaptiveDismissBody(BaseModel):
