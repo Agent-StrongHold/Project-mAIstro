@@ -1,23 +1,26 @@
+# ATTEMPT-RETRO — #2862 repair round 10 (auto-2862 @ merged develop 330ca84812)
+
 ## What I tried
-- Salvage check first: `git log --oneline -20` / `git diff --stat` — clean tree at exact head d4b76b287a32; implementation + rounds 1–8 intact; nothing to salvage.
-- Resolved the incoming "BLOCKED" block: `git fetch origin develop` → origin/develop 09ad85d61ee = merge-base(HEAD, origin/develop), base is ancestor — branch current with develop, so not a sync conflict; the block is AC1's dependency gate.
-- Re-executed the full in-lane battery at this head: ruff check/format (clean, 8026 files); CI-exact vulture (1195→1195, unclassified 0); pytest test_shell_package_contract+test_degraded_mode_surface (14 passed); node --test tests/ci/shell-boundary.test.cjs (5/5); check-workspace-retirement.py (89 entries/78 importers); check-frontend-no-bee-theme.py, check-merge-markers.py (OK); frontend `npm run build` (green).
-- Fresh DoD negative probe: created `src/BoundaryProbeR9.tsx` re-exporting canvas DesignStudio → build exit 1 `core.shell boundary violation (issue #2862)`; removed in same command, tree clean.
-- `npx playwright e2e/package-mount-report.spec.ts` fresh: 3/3. Reconfirmed `AppShell.tsx:39-47` fullNav = Home/Credentials/Settings (decision-1) and `App.tsx:199-277` deep-link-only subsystem routes.
-- Evaluated every candidate in-lane AC1 repair against ADR-120326-b51e + open dependency states; rejected all five with recorded reasons in `2862-REPAIR-ROUND9.md` (route deletion → #2274 authority; manifest re-pointing → duplicates #2552; stateless extraction → explicitly not acceptance; alias-gate hardening → unreachable hole; ledger amendment → vulture passes exactly).
-- Documented: new `2862-REPAIR-ROUND9.md`; appended round-9 section to `docs/testing/inventory-notes/2862-core-shell-boundary.md`; replaced this retrospective.
+- Salvage check first: `git log --oneline -20` / `git diff --stat` — clean tree at exact head 066984a984 (round 9 fully committed); prior job d62328fe died 2s in on a 429 with zero artifact, nothing to salvage.
+- Resolved the develop sync block: `git fetch origin develop` → develop tip moved 09ad85d61e → 330ca84812 (#2898 stale-baseline gate, 15 files). `git merge origin/develop`: single conflict `ATTEMPT-RETRO.md` (this lane primary, L2884 retro as appendix, house pattern) — resolved and committed at the merged head.
+- Round-10 re-validation battery at the merged head (all executed this round, not inherited): ruff check + format --check; CI-exact vulture `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`; NEW develop gates `check-stale-baselines.py` + `capture-baseline-provenance.py --verify` (wired by #2898) plus reachability and ratchet-provenance; pytest backend shell-contract + degraded-mode suites; `node --test tests/ci/shell-boundary.test.cjs`; frontend `npm run build` with fresh negative boundary probe; check-workspace-retirement.py; check-frontend-no-bee-theme.py.
+- AC1 re-verified against reachable production behavior at the merged head: `App.tsx` lazy-import set and `npm run build` chunk list re-examined; fragment→owner dependency gate re-checked against open issues (#2861/#2551/#2274 per issue body "Depends on").
+- Documented: `2862-REPAIR-ROUND10.md`, round-10 section in `docs/testing/inventory-notes/2862-core-shell-boundary.md`, this retrospective.
 
 ## What worked
-- All in-lane gates green, freshly executed: 14 backend contract tests, 5/5 boundary tests, 3/3 browser mount tests, build green, retirement/branding/vulture exact.
-- DoD mechanism proven again by a real failing build naming the violating shell file — the boundary is a build error when violated.
-- Dependency gate made precise: fragment→owner map (worksurface scope → #2861/#2863/#2864; worksurface tabs → #2553; module registry → #2552; composition runtime → #2554; route burn → #2274 — all OPEN at snapshot 2026-12-15T00:52Z; issue declares "Depends on #2861, #2551, #2274").
+- Develop sync completed per lane brief: merge committed, all other files auto-merged, `ATTEMPT-RETRO.md` conflict resolved preserving both retros; no quality-ledger drift expected — checked via `git diff --numstat origin/develop HEAD -- quality/` (only expected rows).
+- #2898's new stale-baseline gates pass at the merged head alongside this lane's existing battery — the develop delta touches none of this lane's surfaces (overlap was exactly one file, this retro).
+- AC2–AC5 + DoD mechanism remain freshly proven at the merged head (boundary probe build failure names the violating shell file).
 
 ## What didn't
-- AC1 end-state stays unmet and was reconfirmed by evidence, not assumption: the same `npm run build` still emits Goals 10.38 kB, Backlog 22.75 kB, DagRuns 9.82 kB, DagBuilder 20.89 kB + ~12 more subsystem chunks; `App.tsx:30-53` still lazy-imports ~22 subsystem pages.
-- No in-lane repair exists that does not duplicate another open issue's authority — rounds 6–8's NEEDS-REPAIR verdicts had no nameable repair either; repeating that verdict would be inaccurate.
-- Hosted CI rollup for PR #2881 not observable from this lane (snapshot showed runs in progress); live multi-service deployment and exhaustive deployment-copy audit remain UNVERIFIED.
+- AC1 end-state stays unmet at the merged head: `App.tsx` still lazy-imports ~22 subsystem pages and `npm run build` still emits Goals/Backlog/DagRuns/DagBuilder chunks — owned by OPEN dependencies #2861/#2551/#2274 per the issue's own "Depends on" line; no in-lane repair exists that does not duplicate another open issue's authority.
+- Hosted CI rollup for PR #2881 not observable from this lane; live multi-service deployment remains UNVERIFIED.
 
 ## What might work next
-- Land #2861/#2863/#2864 (pattern picker, import/export, widget registry), #2553 (worksurface tabs), #2552/#2554 (module registry + persistent composition runtime), then #2274 route burn — after which this lane closes AC1 by burning rows per decision 7 with replacement proof.
-- If AC1 should close earlier, an owner decision must re-scope #2862 (split the in-lane host/shell boundary work from the worksurface/burn scope) — that is an issue-authority change, not an in-lane repair.
-- Re-run hosted CI after any actual product change; this round deliberately made none (only docs/handoff).
+- Land #2861/#2863/#2864, #2553, #2552/#2554, then #2274 route burn; this lane then closes AC1 per ADR-120326-b51e decision 7 with replacement proof.
+- Owner decision to re-scope #2862 would be required to close AC1 earlier — an issue-authority change, not an in-lane repair.
+- Re-run hosted CI after any actual product change; this round changed only docs/retro plus the develop sync.
+
+## Historical appendices
+- **L2884 implement round 2** (develop 330ca84812, #2898 stale-baseline gate): root-caused CI failures to `check-stale-baselines.py` built-but-never-wired; implemented `capture-baseline-provenance.py` (capture = real derivation + frontier-pinned row; verify = re-derivation refusing hand-shaped rows), `quality/stale-baseline-inventory.json` (golden manifest frontier 48ec425421, reachability frontier 78980f73d2 re-derived 1302→1628, egress frontier 82da182405); wired gate + verify into `Quality / Reachability`; registered inventory as `generated` branch-independence surface; pinned 2 job steps in `tests/fixtures/ci_quality_obligations.json`; 4 documented candidate-authored exceptions in `check-ratchet-provenance.py`; 37 new tests (`tests/test_capture_baseline_provenance.py`, note `2884-stale-baseline-capture-adapter.md` +37) at 96–99% coverage. Full battery green at `2fd7ea7b42`. Next: register more artifacts by adding specs to `SPECS`.
+- Earlier retros (#2889 salvage round 1, #2888 decomposition, L2886 approval guard, #2862 rounds 1–9) preserved in git history at `683040f48a`, `8bb5b86db7`, `d4b76b287a`, `066984a984`.
