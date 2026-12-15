@@ -206,7 +206,10 @@ async def test_execute_dag_streaming_fails_when_llm_unconfigured(
     statuses = [ev["status"] for ev in events]
     assert "completed" not in statuses
     assert statuses[-1] == "failed"
-    assert events[-1]["error"] == "CanonicalDagExecutionError: LLM gateway unset; set ALLOW_STUB_LLM=true to opt into stubs; see server logs"
+    assert (
+        events[-1]["error"]
+        == "CanonicalDagExecutionError: LLM gateway unset; set ALLOW_STUB_LLM=true to opt into stubs; see server logs"
+    )
 
 
 async def test_build_llm_call_real_httpx_posts_and_extracts(
@@ -447,7 +450,6 @@ async def test_build_llm_call_no_api_key_no_auth_header(
 
 
 # --- execute_dag --------------------------------------------------------
-
 
 
 async def test_execute_dag_builds_config_and_returns_shape(

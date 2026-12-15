@@ -88,8 +88,9 @@ GOAL_REVISION = "063"
 #: per-stream high-water mark its projector reads appends past that as
 #: ``075`` (append allocates and advances it, so Alembic owns its DDL),
 #: and the referral attribution ledger (#2717, M7-B5) appends past that
-#: as ``076``, and the task-scoped elevation grant revision (#1239) appends
-#: past that as ``077``. The Goal revision above stays the installed-base
+#: as ``076``, the task-scoped elevation grant revision (#1239) appends past
+#: that as ``077``, and the discriminated invocation scope revision (#56)
+#: appends past that as ``078``. The Goal revision above stays the installed-base
 #: identity this file protects; the head moves every time a reviewed revision
 #: lands after it.
 CHAIN_HEAD = "077"

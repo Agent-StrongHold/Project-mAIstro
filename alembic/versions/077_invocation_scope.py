@@ -27,11 +27,22 @@ _CHECK = (
 
 
 def upgrade() -> None:
+    inspector = sa.inspect(op.get_bind())
+    columns = {col["name"] for col in inspector.get_columns("capability_invocations")}
+    checks = {
+        chk["name"]
+        for chk in inspector.get_check_constraints("capability_invocations")
+        if chk.get("name")
+    }
     with op.batch_alter_table("capability_invocations") as batch:
-        batch.add_column(sa.Column("scope_kind", sa.Text(), nullable=False, server_default="node"))
+        if "scope_kind" not in columns:
+            batch.add_column(
+                sa.Column("scope_kind", sa.Text(), nullable=False, server_default="node")
+            )
         batch.alter_column("node_run_id", existing_type=sa.Text(), nullable=True)
         batch.alter_column("attempt_id", existing_type=sa.Text(), nullable=True)
-        batch.create_check_constraint("ck_capability_invocation_scope", _CHECK)
+        if "ck_capability_invocation_scope" not in checks:
+            batch.create_check_constraint("ck_capability_invocation_scope", _CHECK)
 
 
 def downgrade() -> None:

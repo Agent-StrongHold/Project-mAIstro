@@ -15,7 +15,7 @@ async def test_legacy_node_refuses_raw_builder_without_governed_authority(
     def unexpected(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("raw transport must never be called")
 
-    monkeypatch.setattr(legacy_dag_node, "_build_llm_call", unexpected)
+    monkeypatch.setattr(legacy_dag_node, "shared_client", unexpected)
     results: dict[str, dict[str, Any]] = {}
     await legacy_dag_node._run_llm_node(
         {"id": "n", "role": "worker"}, "n", {"n": set()}, results, "task"

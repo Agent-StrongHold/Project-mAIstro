@@ -31,7 +31,7 @@ from enum import StrEnum
 from typing import Annotated, Any, Literal, Protocol, runtime_checkable
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from maistro.capabilities.binding import Binding, ResolvedBinding, ResolvedCapabilityProvider
 from maistro.capabilities.expected_effect import ExpectedEffectEvidence
@@ -231,21 +231,28 @@ def _correlate_scope(invocation: Invocation) -> None:
             raise ValueError("Invocation project_id does not match its resolved Binding")
 
 
+def _require_non_empty(value: str) -> str:
+    if not value.strip():
+        raise ValueError("scope identifier must be a non-empty string")
+    return value
+
+
+def _is_node_scope(value: Literal["node", "run"]) -> bool:
+    return value == "node"
+
+
+_ScopeId = Annotated[str, AfterValidator(_require_non_empty)]
+
+
 class NodeInvocationScope(BaseModel):
     """The physical Attempt that dispatched an effect."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["node"] = "node"
-    run_id: str
-    node_run_id: str
-    attempt_id: str
-
-    @model_validator(mode="after")
-    def _validate_ids(self) -> NodeInvocationScope:
-        for field in ("run_id", "node_run_id", "attempt_id"):
-            _require(getattr(self, field), field)
-        return self
+    run_id: _ScopeId
+    node_run_id: _ScopeId
+    attempt_id: _ScopeId
 
 
 class RunInvocationScope(BaseModel):
@@ -254,15 +261,9 @@ class RunInvocationScope(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["run"] = "run"
-    run_id: str
-    workspace_id: str
+    run_id: _ScopeId
+    workspace_id: _ScopeId
     project_id: str
-
-    @model_validator(mode="after")
-    def _validate_ids(self) -> RunInvocationScope:
-        _require(self.run_id, "run_id")
-        _require(self.workspace_id, "workspace_id")
-        return self
 
 
 InvocationScope = Annotated[NodeInvocationScope | RunInvocationScope, Field(discriminator="kind")]
@@ -279,7 +280,7 @@ class Invocation(BaseModel):
     attempt_id: str | None = None
     workspace_id: str = ""
     project_id: str = ""
-    scope_kind: Literal["node", "run"] = "node"
+    scope_kind: Literal["node", "run"] = Field(default="node", exclude_if=_is_node_scope)
     # Principal the quota door attributes this physical effect to. Empty when
     # the caller has no actor; budget matching treats that as "system".
     actor_id: str = ""
@@ -341,13 +342,6 @@ class Invocation(BaseModel):
             )
             if self.effect_scope != f"run:{self.run_id}:{self.effect_key}":
                 raise ValueError("run scope requires its canonical effect_scope")
-
-    @model_serializer(mode="wrap")
-    def _serialize(self, handler: Any) -> dict[str, Any]:
-        data: dict[str, Any] = handler(self)
-        if self.scope_kind == "node":
-            data.pop("scope_kind", None)
-        return data
 
     @property
     def scope(self) -> InvocationScope:
@@ -916,6 +910,27 @@ class InvocationExecutionService:
             usage=usage,
         )
 
+    @staticmethod
+    def _resolve_effect_scope(
+        *,
+        scope_kind: Literal["node", "run"],
+        run_id: str,
+        node_run_id: str | None,
+        attempt_id: str | None,
+        effect_key: str,
+        effect_scope: str | None,
+    ) -> str:
+        if scope_kind == "run":
+            if node_run_id is not None or attempt_id is not None:
+                raise ValueError("run scope cannot carry node_run_id or attempt_id")
+            resolved = f"run:{run_id}:{effect_key}"
+            if effect_scope is not None and effect_scope != resolved:
+                raise ValueError("run scope requires its canonical effect_scope")
+            return resolved
+        if not node_run_id or not attempt_id:
+            raise ValueError("node scope requires node_run_id and attempt_id")
+        return effect_scope or _logical_effect_scope.get() or node_run_id
+
     async def invoke(
         self,
         *,
@@ -949,16 +964,14 @@ class InvocationExecutionService:
         """
 
         _require(effect_key, "effect_key")
-        if scope_kind == "run":
-            if node_run_id is not None or attempt_id is not None:
-                raise ValueError("run scope cannot carry node_run_id or attempt_id")
-            resolved_effect_scope = f"run:{run_id}:{effect_key}"
-            if effect_scope is not None and effect_scope != resolved_effect_scope:
-                raise ValueError("run scope requires its canonical effect_scope")
-        else:
-            if not node_run_id or not attempt_id:
-                raise ValueError("node scope requires node_run_id and attempt_id")
-            resolved_effect_scope = effect_scope or _logical_effect_scope.get() or node_run_id
+        resolved_effect_scope = self._resolve_effect_scope(
+            scope_kind=scope_kind,
+            run_id=run_id,
+            node_run_id=node_run_id,
+            attempt_id=attempt_id,
+            effect_key=effect_key,
+            effect_scope=effect_scope,
+        )
         async with self._effect_lock:
             history = await self._store.list_effect(
                 run_id=run_id,
