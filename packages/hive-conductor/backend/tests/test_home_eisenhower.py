@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -142,6 +143,7 @@ def _paused_record(
         workspace_id=workspace_id,
         project_id=project_id,
         goal_id=goal_id,
+        goal_revision=1 if goal_id is not None else None,
         graph=GraphSnapshot.from_graph(graph),
         actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
     )
@@ -962,3 +964,269 @@ def test_http_snooze_stale_conflict_overdue_deadline_and_multi_source_degradatio
     assert by_src["goals"]["status"] == "unavailable"
     assert by_src["attention"]["status"] == "unavailable"
     assert by_src["suggestions"]["status"] == "unavailable"
+
+
+def test_route_not_visible_404_attention_goal_evidence_and_scoring_branches(
+    admin_client: TestClient,
+    run_store: InMemoryDurableRunStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Covers WorkspaceNotVisible 404 handling across Home priority mutation routes,
+    goal_id propagation on HITL Attention items, and deterministic Eisenhower scoring branches."""
+    ws = _create_workspace(admin_client, "Branch Coverage WS")
+    root_id = admin_client.get(f"/v1/workspaces/{ws}/projects/root").json()["project_id"]
+
+    # HITL run carrying a canonical goal_id surfaces goal_id in Attention evidence (#2807).
+    asyncio.run(
+        run_store.create(
+            _paused_record(
+                "run-with-goal",
+                workspace_id=ws,
+                project_id=root_id,
+                goal_id="goal-hitl-evidence",
+            )
+        )
+    )
+    att = admin_client.get(f"/v1/workspaces/{ws}/attention").json()
+    hitl_entry = next(i for i in att["items"] if i["source_id"] == "run-with-goal/gate")
+    assert hitl_entry["evidence"]["goal_id"] == "goal-hitl-evidence"
+
+    # A legacy/unscoped Run without project_id omits project_id from Attention evidence.
+    unscoped_item = attention_service._human_item(
+        SimpleNamespace(
+            run_id="r-unscoped",
+            run=SimpleNamespace(workspace_id=ws, project_id=None, goal_id=None),
+            graph_state=GraphExecutionState(run_id="r-unscoped"),
+        ),
+        SimpleNamespace(
+            run_id="r-unscoped", node_id="gate", paused_at="2026-12-15T10:00:00Z", payload={}
+        ),
+        now=_T0,
+        horizon=timedelta(hours=24),
+    )
+    assert "project_id" not in unscoped_item.evidence
+    assert "goal_id" not in unscoped_item.evidence
+
+    # Pure deterministic scoring, normalization, href, revision, and action helpers.
+    assert home_eisenhower._compute_quadrant("low", "low", "severity") == "decide_now"
+    assert home_eisenhower._compute_quadrant("high", "high", "queued") == "decide_now"
+    assert home_eisenhower._compute_quadrant("low", "high", "queued") == "schedule"
+    assert home_eisenhower._compute_quadrant("high", "low", "queued") == "delegate"
+    assert home_eisenhower._compute_quadrant("low", "low", "queued") == "defer"
+
+    assert home_eisenhower._normalize_priority_class("severity") == "severity"
+    assert home_eisenhower._normalize_priority_class("unknown-class") == "queued"
+    assert home_eisenhower._normalize_interruption("blocking", "queued") == "blocking"
+    assert home_eisenhower._normalize_interruption("unknown-tier", "queued") == "queued"
+
+    assert home_eisenhower._attention_resource("failed_run", "r1") == ("run", "r1")
+    assert home_eisenhower._attention_resource("stacked_run_decision", "s1") == ("run", "s1")
+    assert home_eisenhower._attention_resource("hitl_node_run", "r1/n1") == (
+        "attention_item",
+        "r1/n1",
+    )
+
+    assert home_eisenhower._attention_href({"source_kind": "failed_run", "source_id": "r1"}) == (
+        "/dag-runs?run=r1"
+    )
+    assert (
+        home_eisenhower._attention_href({"source_kind": "hitl_node_run", "source_id": "r1/gate"})
+        == "/dag-runs?run=r1"
+    )
+    assert home_eisenhower._attention_href({"source_kind": "other", "source_id": "x"}) == (
+        "/attention"
+    )
+
+    assert home_eisenhower._attention_revision(
+        {
+            "source_kind": "stacked_run_decision",
+            "source_id": "s1",
+            "attention_class": "blocking",
+            "evidence": {"overall_status": "waiting", "pending_count": 2},
+        }
+    ).startswith("stack:s1:")
+    assert home_eisenhower._attention_revision(
+        {
+            "source_kind": "failed_run",
+            "source_id": "r1",
+            "attention_class": "severity",
+            "evidence": {"finished_at": "2026-12-15T10:00:00Z"},
+        }
+    ).startswith("run:r1:")
+    assert (
+        home_eisenhower._attention_revision(
+            {"source_kind": "other", "source_id": "o1", "attention_class": "queued"}
+        )
+        == "other:o1:queued"
+    )
+
+    goals_by_id = {"g1": {"desired_state": "Ship v1.0"}}
+    assert home_eisenhower._goal_importance({}, goals_by_id) is None
+    assert home_eisenhower._goal_importance({"goal_id": "g1"}, goals_by_id) is not None
+    assert (
+        home_eisenhower._assess_attention_importance(
+            {
+                "source_kind": "hitl_node_run",
+                "source_id": "r1/n1",
+                "attention_class": "queued",
+                "evidence": {"goal_id": "g1"},
+            },
+            goals_by_id,
+        ).level
+        == "high"
+    )
+    assert (
+        home_eisenhower._assess_attention_importance(
+            {
+                "source_kind": "stacked_run_decision",
+                "source_id": "s1",
+                "attention_class": "blocking",
+                "evidence": {"nodes": ["a", "b"]},
+            },
+            {},
+        ).level
+        == "high"
+    )
+    assert (
+        home_eisenhower._assess_attention_importance(
+            {
+                "source_kind": "optimizer_proposal",
+                "source_id": "p1",
+                "attention_class": "proactive",
+                "evidence": {},
+            },
+            {},
+        ).level
+        == "low"
+    )
+    assert (
+        home_eisenhower._assess_attention_importance(
+            {
+                "source_kind": "custom_kind",
+                "source_id": "c1",
+                "attention_class": "queued",
+                "evidence": {},
+            },
+            {},
+        ).level
+        == "unknown"
+    )
+
+    assert "Assigned reviewer: bob" in home_eisenhower._attention_who_can_act(
+        {"source_kind": "hitl_node_run", "evidence": {"recipient": {"reviewer_id": "bob"}}}
+    )
+    assert "dags.write" in home_eisenhower._attention_who_can_act(
+        {"source_kind": "hitl_node_run", "evidence": {}}
+    )
+    assert home_eisenhower._attention_who_can_act({"source_kind": "other", "evidence": {}}) == (
+        "Authorized Workspace member"
+    )
+
+    assert "expires at" in home_eisenhower._attention_consequence(
+        {"source_kind": "hitl_node_run", "evidence": {"deadline": "2026-12-16T00:00:00Z"}}
+    )
+    assert "remains paused at this node" in home_eisenhower._attention_consequence(
+        {"source_kind": "hitl_node_run", "evidence": {}}
+    )
+    assert "dependent Run decision" in home_eisenhower._attention_consequence(
+        {"source_kind": "stacked_run_decision", "evidence": {"pending_count": 3}}
+    )
+    assert "failed state" in home_eisenhower._attention_consequence(
+        {"source_kind": "failed_run", "evidence": {}}
+    )
+    assert "not an approval" in home_eisenhower._attention_consequence(
+        {"source_kind": "optimizer_proposal", "evidence": {}}
+    )
+    assert "Unknown" in home_eisenhower._attention_consequence(
+        {"source_kind": "other", "evidence": {}}
+    )
+
+    assert "delegate" in home_eisenhower._attention_permitted_actions(
+        {"source_kind": "hitl_node_run", "answer_href": None, "evidence": {}},
+        can_pin=False,
+    )
+    assert "answer" in home_eisenhower._attention_permitted_actions(
+        {
+            "source_kind": "hitl_node_run",
+            "answer_href": "/dag-runs?run=r1",
+            "evidence": {"paused_reason": PAUSE_AWAITING_HUMAN_ANSWER},
+        },
+        can_pin=True,
+    )
+    assert "dismiss_suggestion" in home_eisenhower._attention_permitted_actions(
+        {"source_kind": "optimizer_proposal", "evidence": {}}, can_pin=False
+    )
+    assert "approve" in home_eisenhower._attention_permitted_actions(
+        {"source_kind": "stacked_run_decision", "evidence": {"can_approve_all": True}},
+        can_pin=False,
+    )
+    assert "approve" not in home_eisenhower._attention_permitted_actions(
+        {"source_kind": "stacked_run_decision", "evidence": {"can_approve_all": False}},
+        can_pin=False,
+    )
+    assert "dismiss_suggestion" in home_eisenhower._attention_permitted_actions(
+        {"source_kind": "discovery_item", "evidence": {}}, can_pin=False
+    )
+    assert "delegate" in home_eisenhower._attention_permitted_actions(
+        {"source_kind": "other", "evidence": {}}, can_pin=False
+    )
+
+    # _check_unlisted_project covers authority unavailable, cross-workspace, and missing-root fallbacks.
+    other_ws = _create_workspace(admin_client, "Other WS")
+    other_root = admin_client.get(f"/v1/workspaces/{other_ws}/projects/root").json()["project_id"]
+    assert (
+        asyncio.run(home_eisenhower._check_unlisted_project("admin", ws, other_root, {}, None))
+        is None
+    )
+    assert (
+        asyncio.run(
+            home_eisenhower._check_unlisted_project("admin", ws, "nonexistent-proj", {}, None)
+        )
+        is None
+    )
+
+    # All 5 Home priority mutation routes translate WorkspaceNotVisible into HTTP 404.
+    async def _not_visible(*_a: Any, **_k: Any) -> Any:
+        raise home_projections.WorkspaceNotVisible(ws)
+
+    monkeypatch.setattr(home_eisenhower, "record_priority_override", _not_visible)
+    monkeypatch.setattr(home_eisenhower, "reset_priority_override", _not_visible)
+    monkeypatch.setattr(home_eisenhower, "record_priority_snooze", _not_visible)
+    monkeypatch.setattr(home_eisenhower, "clear_priority_snooze", _not_visible)
+    monkeypatch.setattr(home_eisenhower, "save_ui_preferences", _not_visible)
+
+    assert (
+        admin_client.post(
+            f"/v1/workspaces/{ws}/home/priorities/override",
+            json={"itemId": "x", "quadrant": "schedule", "scope": "item"},
+        ).status_code
+        == 404
+    )
+    assert (
+        admin_client.delete(
+            f"/v1/workspaces/{ws}/home/priorities/override",
+            params={"itemId": "x"},
+        ).status_code
+        == 404
+    )
+    assert (
+        admin_client.post(
+            f"/v1/workspaces/{ws}/home/priorities/snooze",
+            json={"itemId": "x"},
+        ).status_code
+        == 404
+    )
+    assert (
+        admin_client.delete(
+            f"/v1/workspaces/{ws}/home/priorities/snooze",
+            params={"itemId": "x"},
+        ).status_code
+        == 404
+    )
+    assert (
+        admin_client.put(
+            f"/v1/workspaces/{ws}/home/priorities/preferences",
+            json={"widgetHidden": True, "viewMode": "list"},
+        ).status_code
+        == 404
+    )

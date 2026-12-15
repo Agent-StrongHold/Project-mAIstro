@@ -1,10 +1,10 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +12
+  packages/hive-conductor/backend/tests: +13
 ---
-# 2807 personal Eisenhower priority projection on Workspace Home (+12)
+# 2807 personal Eisenhower priority projection on Workspace Home (+13)
 
-Adds `packages/hive-conductor/backend/tests/test_home_eisenhower.py` (+12 tests)
+Adds `packages/hive-conductor/backend/tests/test_home_eisenhower.py` (+13 tests)
 verifying issue #2807's personal Eisenhower priority projection over canonical
 Attention, Goal, Backlog, Project, and Home composition services:
 
@@ -52,3 +52,7 @@ Attention, Goal, Backlog, Project, and Home composition services:
 - `test_http_snooze_stale_conflict_overdue_deadline_and_multi_source_degradation`:
   verifies HTTP snooze route (409 stale + 200 live), overdue HITL urgency, and
   multi-source outage degradation.
+- `test_route_not_visible_404_attention_goal_evidence_and_scoring_branches`:
+  verifies `WorkspaceNotVisible` 404 handling on all Home priority mutation
+  routes, `goal_id` propagation in HITL Attention evidence, and deterministic
+  Eisenhower scoring/action helper branches.
