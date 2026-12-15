@@ -286,6 +286,70 @@ class TestProductTemplate:
                 parent_template_id="not-a-uuid",
             )
 
+    def test_wizard_step_unknown_field_rejected(self):
+        """A wizard step naming a variable that does not exist fails at construction.
+
+        render_wizard_step drops step field IDs that match no variable; without
+        this validator a typo'd YAML field id would silently vanish from the
+        render and a step naming only ghost fields would report is_complete.
+        """
+        from pydantic import ValidationError
+
+        from maistro_catalog.types import (
+            ProductTemplate as ConcreteProductTemplate,
+        )
+        from maistro_catalog.types import (
+            VariableSpec,
+            WizardStep,
+        )
+
+        with pytest.raises(ValidationError) as excinfo:
+            ConcreteProductTemplate(
+                slug="ghost-field",
+                display_title="t",
+                title_pattern="t",
+                required_variables=[
+                    VariableSpec(id="real", label="Real", type="text"),
+                ],
+                wizard_steps=[
+                    WizardStep(
+                        id="typo_step",
+                        title="s",
+                        description="s",
+                        fields=["TYPO_not_a_variable"],
+                    )
+                ],
+            )
+        message = str(excinfo.value)
+        assert "typo_step" in message
+        assert "TYPO_not_a_variable" in message
+
+    def test_wizard_step_unknown_field_fails_closed_via_yaml(self, tmp_path):
+        """A catalog YAML with a ghost wizard field fails to load (no silent skip)."""
+        yaml_text = """
+slug: broken-template
+display_title: Broken
+title_pattern: "{child_name} broken"
+required_variables:
+  - id: child_name
+    label: Child's first name
+    type: text
+wizard_steps:
+  - id: child_info
+    title: About the star
+    description: s
+    fields:
+      - child_name
+      - favourit_colour_typo
+"""
+        path = tmp_path / "broken.yaml"
+        path.write_text(yaml_text, encoding="utf-8")
+
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError, match="favourit_colour_typo"):
+            load_template_from_yaml(path)
+
 
 class TestProductFormat:
     """Tests for ProductFormat model."""

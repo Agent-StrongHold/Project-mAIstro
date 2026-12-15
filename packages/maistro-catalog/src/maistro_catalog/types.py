@@ -140,6 +140,25 @@ class ProductTemplate(BaseModel):
             raise ValueError("age_range[0] must be <= age_range[1]")
         return self
 
+    @model_validator(mode="after")  # noqa: vulture - pydantic model validator, exercised by tests
+    def _validate_wizard_step_fields(self) -> ProductTemplate:
+        """Fail closed when a wizard step references a variable that does not exist.
+
+        ``render_wizard_step`` resolves step field IDs to variable specs and
+        drops the ones that match nothing; without this check a typo'd field ID
+        would silently vanish from the render and a step naming only ghost
+        fields would report ``is_complete=True`` while never collecting the
+        field it claims to present.
+        """
+        known = {var.id for var in self.all_variables()}
+        for step in self.wizard_steps:
+            unknown = [field_id for field_id in step.fields if field_id not in known]
+            if unknown:
+                raise ValueError(
+                    f"wizard step {step.id!r} references unknown variable(s): " + ", ".join(unknown)
+                )
+        return self
+
     def get_variable_spec(self, var_id: str) -> VariableSpec | None:
         """Get the variable spec by ID (searches required + optional)."""
         for var in self.required_variables:

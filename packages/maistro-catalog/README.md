@@ -37,16 +37,24 @@ The package contributes UI widgets via manifest:
 ## Usage
 
 ```python
-from maistro_catalog import ProductTemplate, ProductFormat, load_template_from_yaml
+from maistro_catalog import load_template_from_yaml
+from maistro_catalog.types import ProductFormat  # concrete Pydantic model
+
+# The package root re-exports the runtime_checkable protocols (ProductTemplate,
+# ProductFormat, ...) — use those for isinstance conformance checks only. To
+# construct or load catalog data, use the concrete models in
+# maistro_catalog.types; Protocols cannot be instantiated.
 
 # Load a template from YAML (e.g., BookMaker's dragons-new-friend)
 template = load_template_from_yaml("templates/dragons_new_friend.yaml")
 
-# Define a product format
+# Define a product format (trim is given as separate width/height fields;
+# `trim_size_in` is a computed read-only property on the model)
 format = ProductFormat(
     id="picture-book-7.5",
     name="Picture Book (Small Square)",
-    trim_size_in=(7.5, 7.5),
+    trim_width_in=7.5,
+    trim_height_in=7.5,
     bleed_in=0.125,
     binding="Perfect",
     paper="80# Coated White",
@@ -60,8 +68,12 @@ format = ProductFormat(
     is_active=True,
 )
 
-# Validate user input against template
-result = template.validate_input({"child_name": "Emma", "child_age": 5})
+# Validate user input against template (child_photo is required by this template,
+# so omitting it yields is_valid=False with an error keyed by field id)
+result = template.validate_input(
+    {"child_name": "Emma", "child_age": 5, "child_photo": "base64_photo_data"}
+)
+assert result.is_valid
 ```
 
 ## DoD
