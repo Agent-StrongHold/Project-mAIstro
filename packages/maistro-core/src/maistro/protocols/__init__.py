@@ -12,7 +12,7 @@ from maistro.protocols.agents import AgentStore
 from maistro.protocols.auth import AuthError, AuthProvider, CredentialNotApplicable
 from maistro.protocols.classifier import IntentClassifier
 from maistro.protocols.codebase import CodeStructureIndex
-from maistro.protocols.coins import CoinLedger
+from maistro.protocols.coins import CoinLedger, PrincipalWallet
 from maistro.protocols.embeddings import EmbeddingClient
 from maistro.protocols.feedback import FeedbackExtractor, ViolationStore
 from maistro.protocols.llm import LLMClient
@@ -62,6 +62,7 @@ __all__ = [
     "Notification",
     "NotificationClient",
     "OutcomeStore",
+    "PrincipalWallet",
     "PromptManager",
     "QuotaTracker",
     "RCAExtractor",
