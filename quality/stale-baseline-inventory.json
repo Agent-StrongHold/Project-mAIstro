@@ -13,11 +13,11 @@
     },
     {
       "artifact": "quality/reachability-baseline.json",
-      "derived_from_commit": "78980f73d2a63f2bd4b21f215347b9d85516c19e",
+      "derived_from_commit": "df037c0cecbf64b74ebcbaa9b96da213094e52dc",
       "derivation_paths": [
         "scripts/check-reachability.py"
       ],
-      "sha256": "9809a43370cd2799a0ceada28c012572de9264a16b0bfbb90bc765ea70d1a700"
+      "sha256": "18b6e9335a997204b1187ffbc13b36689b20dcbacce56451fb5001e3a329329c"
     },
     {
       "artifact": "tests/golden_baselines/manifest.json",

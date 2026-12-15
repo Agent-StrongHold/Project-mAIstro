@@ -1,0 +1,25 @@
+id: coloring_standard
+name: Coloring Book (Standard)
+description: 32-page black & white coloring book, 8.5x11 inches
+pod_package_id: "0850X1100.BW.STD.PB.060UW444.MXX"
+retail_price_usd: 9.99
+page_count: 32
+trim_width_in: 8.5
+trim_height_in: 11.0
+bleed_in: 0.125
+safety_margin_in: 0.5
+gutter_margin_in: 0.125
+binding: Perfect
+paper: 60# Uncoated White
+color_mode: Black & White
+print_quality: Standard
+cover_finish: Matte
+min_pages: 32
+max_pages: 800
+base_price_usd: 2.07
+per_page_price_usd: 0.037
+weight_oz: 5.0
+art_styles:
+  - bold_simple
+  - detailed_ornate
+is_active: true

@@ -166,7 +166,7 @@
       "steps": [
         {
           "name": "xenon (per-function \u2264 B; per-module \u2264 B; project avg \u2264 A \u2014 ratchet)",
-          "sha256": "117adc0f920e7239a341b84c7a14f84f9d6d122ca8cd6572ffd5a2d97cf9acc8"
+          "sha256": "d47cdd2c2c73282966578e6fe486cf458760f54492884ff29c5fcf916976f246"
         }
       ]
     },
@@ -478,7 +478,7 @@
       "steps": [
         {
           "name": "interrogate (docstring coverage ratchet)",
-          "sha256": "d3d74e7535bdfc14ead644c4f43ae7d4e9258991b34e3fbff52480402e69fd82"
+          "sha256": "51d79857413522a3654aa3341fede49f3066254d672ff4eec2c5c6c6ef8719ff"
         }
       ]
     }

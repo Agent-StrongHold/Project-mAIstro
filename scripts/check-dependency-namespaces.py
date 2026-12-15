@@ -178,6 +178,7 @@ FIRST_PARTY_OWNERS: dict[str, set[str]] = {
     "maistro": {"maistro-core"},
     "maistro_bootstrap": {"maistro-bootstrap"},
     "maistro_canvas": {"maistro-canvas"},
+    "maistro_catalog": {"maistro-catalog"},
     "maistro_design": {"maistro-design"},
     "maistro_evolve": {"maistro-evolve"},
     "maistro_ext_harness": {"maistro-ext-harness"},

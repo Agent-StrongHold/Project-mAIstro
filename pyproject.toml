@@ -118,6 +118,14 @@ dev = [
     # tooling — product code does not import it, and the namespace policy
     # keeps extension imports pointed at the SDK root only.
     "maistro-ext-harness",
+    # The catalog package (#2863), installed editable so its suite collects and
+    # its console inspector runs from this environment
+    # (`uv run pytest packages/maistro-catalog/tests`, `uv run maistro-catalog`).
+    # Same shape as maistro-ext-harness above: workspace membership wires the
+    # checkout; this line is what puts it in the root dev env. Without it a
+    # canonical `uv sync --locked --extra dev` does not install the member and
+    # its suite cannot even import — measured, not assumed.
+    "maistro-catalog",
     # A real in-process S3 server for the archive conformance suite
     # (ADR-082226-f436). Not a boto3 patch: the tests go over HTTP, because
     # #122 found six PostgreSQL defects that client-level mocking could not see.
@@ -368,6 +376,7 @@ src = [
     "packages/maistro-server/src",
     "packages/maistro-turing/src",
     "packages/maistro-canvas/src",
+    "packages/maistro-catalog/src",
     "packages/maistro-bootstrap/src",
     "packages/maistro-registry/src",
     "packages/maistro-evolve/src",
@@ -461,6 +470,7 @@ pythonpath = [
     "packages/maistro-server/src",
     "packages/maistro-turing/src",
     "packages/maistro-canvas/src",
+    "packages/maistro-catalog/src",
     "packages/maistro-design/src",
     "packages/maistro-bootstrap/src",
     "packages/maistro-rsi/src",
@@ -603,6 +613,7 @@ maistro-core = { workspace = true }
 maistro-registry = { workspace = true }
 maistro-design = { workspace = true }
 maistro-canvas = { workspace = true }
+maistro-catalog = { workspace = true }
 # Not root dependencies, but uv requires every workspace member that any member
 # depends on to have a source entry (maistro-rsi -> maistro-evolve is the live
 # case). Listing all of them keeps the table complete rather than one edit away

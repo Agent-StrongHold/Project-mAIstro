@@ -72,6 +72,7 @@ PRODUCT_PRIVATE_ROOTS: frozenset[str] = frozenset(
         "maistro",
         "maistro_bootstrap",
         "maistro_canvas",
+        "maistro_catalog",
         "maistro_design",
         "maistro_evolve",
         "maistro_ext_harness",

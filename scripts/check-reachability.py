@@ -297,6 +297,11 @@ STATIC_ROOTS = (
     # invocation a third-party CI performs, so the runner is the harness's
     # in-graph root, not unreachable library debt.
     "maistro_ext_harness.cli",
+    # The catalog package's console inspector (#2863): `maistro-catalog` renders
+    # the YAML catalog (templates, formats, widget manifests) in a shell — the
+    # maistro_registry.cli / maistro_ext_sdk.cli precedent for a standalone
+    # library shipping its CLI as the in-graph root.
+    "maistro_catalog.cli",
     # The in-repo cosmic-ray operator provider (PR #1994): loaded only by the
     # stevedore entry point [cosmic_ray.operator_providers] in
     # packages/maistro-core/pyproject.toml, inside the dev-only mutation

@@ -1,0 +1,63 @@
+id: coloring_premium
+name: Coloring Book (Premium)
+description: 150-page black & white coil-bound coloring book, 8.5x11 inches, lays flat
+pod_package_id: "0850X1100.BW.STD.CO.060UW444.MXX"
+retail_price_usd: 25.99
+page_count: 150
+trim_width_in: 8.5
+trim_height_in: 11.0
+bleed_in: 0.125
+safety_margin_in: 0.5
+gutter_margin_in: 0.125
+binding: Coil
+paper: 60# Uncoated White
+color_mode: Black & White
+print_quality: Standard
+cover_finish: Matte
+min_pages: 2
+max_pages: 470
+base_price_usd: 6.68
+per_page_price_usd: 0.037
+weight_oz: 14.0
+art_styles:
+  - bold_simple
+  - detailed_ornate
+interest_themes:
+  - Dinosaurs
+  - Ocean Life
+  - Horses & Unicorns
+  - Safari
+  - Bugs & Butterflies
+  - Pets
+  - Dragons
+  - Fairies & Elves
+  - Mermaids
+  - Magic & Wizards
+  - Castles & Knights
+  - Superheroes
+  - Space & Astronauts
+  - Pirates
+  - Jungle Exploration
+  - Construction Vehicles
+  - Trains
+  - Robots
+  - Flowers & Gardens
+  - Forest Animals
+  - Weather & Seasons
+  - Farm
+  - Mountains
+  - Rainbows
+  - Sports
+  - Dance & Music
+  - Cooking & Baking
+  - Science Lab
+  - Art & Painting
+  - Camping
+  - World Landmarks
+  - Mythology
+  - Holidays & Celebrations
+  - Under the Sea
+  - Dinosaur World
+  - Enchanted Forest
+interest_pages_per_theme: 25
+is_active: true

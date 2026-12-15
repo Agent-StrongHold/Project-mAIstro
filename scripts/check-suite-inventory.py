@@ -146,6 +146,9 @@ RECIPES: dict[str, Recipe] = {
     "packages/maistro-ext-sdk/tests": Recipe(args=[]),
     "packages/maistro-bootstrap/tests": Recipe(args=[]),
     "packages/maistro-canvas/tests": Recipe(args=[]),
+    # The catalog package (#2863): pure Pydantic models + YAML loaders, no
+    # services — the plain uv workspace env collects and runs it.
+    "packages/maistro-catalog/tests": Recipe(args=[]),
     "packages/maistro-turing/backend/tests": Recipe(args=[]),
     # Whole root tree, including tests/tools/registry (which registry.yml owns
     # at run time). The inventory records what the tree *contains*; which
