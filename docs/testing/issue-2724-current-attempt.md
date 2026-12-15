@@ -1,5 +1,34 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Verifier/writer round at `573de1ea9f` — job `d94b35f438e74080a25b445975f2fc4b`
+
+**BLOCKED, not certified.** Exact head
+`573de1ea9f1f3d742901af940f78fa29c7fda919` (the assigned starting head; source
+tree byte-identical to the previously validated `ed6e66cd82` — delta is
+retrospective/validation markdown only, verified with
+`git diff --stat ed6e66cd82..HEAD`). The supplied job directory had no driver
+`check-*.log` files (twelfth consecutive round); the battery was re-executed
+fresh by the worker. The immediately prior job (`84054ad6307f4`) died ~2 s in
+to a provider 429 quota error with `checks: []` — it performed no validation
+work. Full command table and disposition:
+`docs/testing/issue-2724-validation-573de1ea9f.md`. Highlights: certification
+`--json` exit 0 (ADMISSIBLE, 9/9 landed, sha `573de1ea9f1f…`), strict `--gate`
+exit 1 as designed; ledger `exit_ready=false`, `candidate_sha=null`,
+`claims={}`, `waiting_on` covering AC1–AC4 and DOD; CI-exact vulture 1195=1195;
+ruff check/format exit 0 (8152 files); focused pack 111 passed / 21 PG-gated
+skips; certification + adversarial vectors 188 passed / 1 xfailed; HITL 169
+passed; suite inventory 21 ok; doc links 0 broken; `git diff --check` clean.
+**First real-PG legs at this exact SHA**: fresh PG18 database
+`cert2724_573de1e` migrated zero → `077` (the A10 #2724 migration),
+`MAISTRO_REQUIRE_PG_LEGS=1`: **47 passed, 0 skipped** (50.5 s), including the
+SIGKILL uvicorn restart and one-use replica races; credentials verified absent
+from retained logs. The 5 newest captured comments (through 08:49:33Z) are
+lane markers/retros only — **no owner CI/UAT artifact**. AC4 (hosted CI at
+pinned candidate SHA; deployed email → Entra AND Google → scoped UI →
+exact-effect signing UAT) remains the sole blocker; the lane may not push or
+manufacture claims. No test, source or quality-ledger change: suite inventory
+unchanged (21 ok), no `inventory-notes` delta required.
+
 ## Focused repair round at `3038d3726a` — job `82b8869eb98b4a71a5e291ebe43ab054`
 
 **BLOCKED, not certified.** Tested exact assigned HEAD
