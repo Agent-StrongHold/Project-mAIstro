@@ -14,6 +14,8 @@
 
 ## What didn't
 - `scripts/check-model-egress.py` first exited 1 — that was `grep -i "direct-effect"` failing on the underscore name `check_direct_effects.py`; both scripts pass (49 call sites, all dispositioned). No gate actually failed.
+- `check-vulture-baseline.py` with NO arguments exits 1 post-commit: its default scan covers `packages/hive-conductor/backend/tests` and `packages/maistro-design/tests` rows the blocking job never scans (the documented AGENTS.md trap). With CI's exact arguments — `packages/*/src --min-confidence 60 --exclude '*/third_party/*'` — it exits 0 ("1195 reviewed identities -> 1194 findings", the pruned row).
+- Several first-pass results were piped (`cmd | tail; echo $?`), which reports `tail`'s status. Re-ran every gate with true exit capture (`cmd >/dev/null 2>&1; echo $?`): reachability, promotion-surface(+provenance), suite-inventory, stale-baselines, shipped-surface-truth, ruff check/format, all test suites — all genuinely 0.
 - mypy flags `cli/_install.py` import-not-found for `maistro_bootstrap.cli` — pre-existing venv gap (file untouched by this diff; zero diff hits), not a regression.
 - No driver `check-*.log` files exist in the job directory; I ran all deterministic checks myself.
 
@@ -22,3 +24,4 @@
 - Slice 4 (`revocation-cascade`): revoke a principal → cascade cap_ref prefix + Lightning-path descendants (AC-3). `is_derived_cap_ref` and `derive_child_lightning_key_path` are the containment primitives, already tested.
 - Slice 5 (`settlement-reconciliation`): settle ledger vs Lightning node payments (AC-4).
 - Keep `AgentSpec.wallet_allocation` as the wire mirror (`SpawnWalletAllocation`); do NOT import `maistro.types.wallet` into `agent_spec.py` — the promotion-surface gate forbids it and the conversion at `wallet_spawn._grant_of` is the designed boundary.
+- Always run vulture/ratchet gates with CI's exact arguments and true exit capture — never `cmd | tail; echo $?`.
