@@ -548,6 +548,79 @@ async def _discovery_items(
     return items
 
 
+def _stack_urgency(
+    run_ids: frozenset[str],
+    hitl_deadlines: dict[str, tuple[str, datetime | None]],
+) -> tuple[bool, datetime | None]:
+    """Preserve any collapsed member HITL pause's time-sensitivity and earliest deadline."""
+    earliest_deadline: datetime | None = None
+    is_time_sensitive = False
+    for rid in run_ids:
+        pair = hitl_deadlines.get(rid)
+        if pair is None:
+            continue
+        cls_name, dl = pair
+        if cls_name == "time_sensitive":
+            is_time_sensitive = True
+        if dl is not None and (earliest_deadline is None or dl < earliest_deadline):
+            earliest_deadline = dl
+    return is_time_sensitive, earliest_deadline
+
+
+async def _stacked_run_items(
+    *, user_id: str, workspace_id: str, existing_items: list[_Item]
+) -> tuple[list[_Item], set[str]]:
+    """Project canonical dependent-Run stacks as ONE Attention decision each (#2885)."""
+    from services.stacked_run_decisions import (
+        STACKED_RUN_SOURCE_KIND,
+        list_workspace_run_stacks,
+    )
+
+    try:
+        stacks = await list_workspace_run_stacks(user_id, workspace_id)
+    except Exception as exc:
+        logger.warning("stacked run attention source unavailable: %s", exc)
+        return [], set()
+
+    if not stacks:
+        return [], set()
+
+    hitl_deadlines: dict[str, tuple[str, datetime | None]] = {
+        item.source_id.split("/", 1)[0]: (item.attention_class, item.deadline)
+        for item in existing_items
+        if item.source_kind == "hitl_node_run"
+    }
+
+    projected: list[_Item] = []
+    covered_run_ids: set[str] = set()
+    for stack in stacks:
+        covered_run_ids.update(stack.run_ids)
+        chain_label = " -> ".join(node.run_id for node in stack.nodes)
+        is_time_sensitive, earliest_deadline = _stack_urgency(stack.run_ids, hitl_deadlines)
+        if stack.has_pending:
+            attention_class = "time_sensitive" if is_time_sensitive else "queued"
+            reason = (
+                f"Stacked dependent Runs ({len(stack.nodes)} runs, "
+                f"{stack.pending_count} pending): {chain_label}"
+            )
+        else:
+            attention_class = "follow_up"
+            reason = f"Stacked dependent Runs ({stack.overall_status}): {chain_label}"
+        projected.append(
+            _Item(
+                source_kind=STACKED_RUN_SOURCE_KIND,
+                source_id=stack.root_run_id,
+                workspace_id=workspace_id,
+                attention_class=attention_class,
+                reason=reason,
+                evidence=stack.to_evidence(),
+                answer_href=None,
+                deadline=earliest_deadline,
+            )
+        )
+    return projected, covered_run_ids
+
+
 def _dismissal_key(workspace_id: str, source_kind: str, source_id: str) -> str:
     return f"{workspace_id}:{source_kind}:{source_id}"
 
@@ -713,6 +786,22 @@ async def list_attention(
     items.extend(
         await _discovery_items(user_id=user_id, workspace_id=workspace_id, now=now, horizon=horizon)
     )
+    # Stacked dependent-Run decisions (#2885): present each parent_run_id chain
+    # as ONE decision in Attention (collapsing individual member pauses so the
+    # stack never fragments into a second stream or duplicate rows).
+    stacked_items, stacked_run_ids = await _stacked_run_items(
+        user_id=user_id, workspace_id=workspace_id, existing_items=items
+    )
+    if stacked_run_ids:
+        items = [
+            item
+            for item in items
+            if not (
+                item.source_kind == "hitl_node_run"
+                and item.source_id.split("/", 1)[0] in stacked_run_ids
+            )
+        ]
+    items.extend(stacked_items)
     hidden = dismissed_source_ids(workspace_id)
     dismissed_count = 0
     if hidden and not include_dismissed:
