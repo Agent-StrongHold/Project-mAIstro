@@ -51,3 +51,22 @@
 
 (Prior rounds: see git history — round 4 `f8c09e74ab`/develop sync 09ad85d61e; rounds
 1–3 summarized there, incl. wheel proof and harness namespace fix `dec73d27da`.)
+
+## Historical appendices (full text preserved in git history)
+- **#2884 implement round 2 (L2884, develop `330ca84812` / #2898)**: stale-baseline
+  provenance capture adapter (`scripts/capture-baseline-provenance.py`) +
+  `quality/stale-baseline-inventory.json` (golden manifest / reachability baseline /
+  egress list registered with frontier-pinned provenance) wired into
+  `Quality / Reachability` in quality.yml; 37 tests in
+  `tests/test_capture_baseline_provenance.py` (+37,
+  `docs/testing/inventory-notes/2884-stale-baseline-capture-adapter.md`); full battery
+  green at `2fd7ea7b42` incl. reachability exit 0, vulture CI argv exit 0, root
+  `pytest tests/` 7349 passed.
+- **#2889 decomposition repair round 2** (`8bb5b86db7`, text below survived via this
+  merge's base `09ad85d61e`): develop sync via two conflict resolutions
+  (`683040f48a`/`8bb5b86db7`); slice-plan re-validation 13 passed; production-code
+  claim re-verification (CoinLedger single method, `runs/admission.py`, 7 ADRs, AC
+  match).
+- **#2889 salvage round 1** (`f7f4497819`→`192eeb06be`): salvaged Slice 3 zero-balance-gate placement outside the admission spine per ADR-120826-2711 Decisions 2–3; fixed nonexistent `graph/admission.py`→`runs/admission.py`; marked `fleet_ops/quota_pacing.py` new-in-epic; fitness gate 5 passed.
+- **#2888 decomposition lane** (`5fe850ae09`): 7 Lightning-node slices with evidence-first file:line citations (`epic-2888-slices.{md,json}`).
+- **L2886 round** (`0d811a2355`): run-scoped approval refusal guard in `governed_invocation.py` + ADR-121426-1c9d (Proposed) + 4 refusal tests.
