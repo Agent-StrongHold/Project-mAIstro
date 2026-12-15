@@ -36,14 +36,24 @@ added in this verification round.
 
 These are **library-seam tests**, not production integration evidence. Money movement,
 owner-wallet nesting, delegation, Phantom verification and bench lookup are supplied
-by test fakes. A production-source search for `maistro.marketplace`,
-`MarketplaceService` and `create_marketplace_service` finds only the marketplace
-package itself. `check-reachability-provenance.py` reports all three marketplace
-modules unreachable. Consequently AC1–AC4 remain unverified end-to-end; passing
-these tests alone does not prove customers can use a deployed marketplace.
-Production adapter composition and integration evidence are still required. Any
-integration must preserve canonical Goal/Graph/Run/NodeRun/Attempt execution and
-must not introduce a second money ledger or authorization authority.
+by test fakes. No module in the repo imports `maistro.marketplace` from a process
+entry point; by ADR-120826-2711 the concrete money/verification adapters live with
+the one commercial ledger outside this repo (an earlier in-repo `EscrowLedger` was
+removed as a second money ledger), and the runtime consumers are the epic #2889
+slices the issue depends on (#2888 Lightning node, #2890 BIP-322 delegation, #2891
+demand-side settle ledger). The three marketplace modules are therefore classified
+as inactive contract leaves in `scripts/check-reachability.py` per the #1893/#2625/
+#2718 precedent (closest siblings: the referral and entitlement leaves), and
+`check-reachability-provenance.py` passes at the trusted 75-unreachable state
+(75 unreachable of 1626 modules, base 09ad85d61ee5). Consequently AC1–AC4 remain
+verified at the engine's identity/evidence authority only, not end-to-end; passing
+these tests does not prove customers can use a deployed marketplace. The vulture
+ratchet still reports 46 new identities (24 pydantic-declarative-field, 6
+protocol-and-adapter-port parameters, 14 core-public-api-surface, 2 adapter-port
+properties) that only a reviewed, develop-first grant can authorize (two-merge
+rule). Production adapter composition and integration evidence are still required;
+any integration must preserve canonical Goal/Graph/Run/NodeRun/Attempt execution
+and must not introduce a second money ledger or authorization authority.
 
 ## Additional library coverage
 
