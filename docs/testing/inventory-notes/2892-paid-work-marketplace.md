@@ -142,6 +142,38 @@ returns `None`). No external adapter or deployed customer evidence was supplied.
 No quality ledger/grant was edited; this round records the blocker instead of
 repeating an unauthorized rebaseline or inventing production authority.
 
+## Independent re-verification — job ac6f1fa9722b4c5b8589c8189534b9c8
+
+At the same head `b1f4a2b80c` (tree unchanged since the round above; the driver
+supplied no `check-*.log` files, so every claim was re-executed from scratch
+rather than trusted, logs saved under that job directory):
+
+- `uv run pytest packages/maistro-core/tests/marketplace -v` → **36 passed**;
+  `uv run pytest packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py -v`
+  → **5 passed**. The four AC-named tests each pass by name in the verbose log.
+- `uv run ruff check .` / `uv run ruff format --check .` → exit 0 (8034 files).
+- `check-suite-inventory.py` → 21 suites match; **no tests changed this round,
+  so the `+36` delta above is unchanged** and the front-matter is not edited.
+- `check-reachability.py` → 75/1628; `-dispositions` → 28 groups; the
+  provenance variant `RATCHET_BASE_REV=origin/develop check-reachability-provenance.py`
+  → no candidate-approved expansion; `check-ratchet-provenance.py` → 60
+  consumers; `check-shipped-surface-truth.py --require-clean`,
+  `check-stale-baselines.py --inventory quality/stale-baseline-inventory.json`,
+  and `check-backlog-consistency.py` → all exit 0.
+- CI-exact vulture gate → **exit 1, unchanged signature**: 1195 reviewed → 1241
+  findings. `git fetch origin` confirms origin/develop has **not moved off
+  330ca84812** and `origin/develop:quality/ratchet-authorizations.json` contains
+  **zero marketplace rows** — the 46-identity grant still must land develop-side
+  first (two-merge rule); nothing in-tree can authorize it.
+- ADR status re-checked at source: `docs/adr/ADR-027-lightning-federation.md`
+  line 6 declares `status: Deferred` — the correction above stands.
+- Boundary suite re-read for meaningfulness: it is adversarial, not cosmetic —
+  `test_commercial_detector_catches_a_planted_graph_import` and
+  `test_money_ledger_detector_catches_a_planted_implementation` prove the gates
+  catch planted violations, not just that the happy tree is clean.
+
+Nothing else changed: no test, source, ledger, or baseline edit was made.
+
 ## Additional library coverage
 
 Plus the holes the first attempt left: the maistro cannot release its own escrow

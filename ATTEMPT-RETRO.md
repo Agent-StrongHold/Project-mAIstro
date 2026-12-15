@@ -1,25 +1,21 @@
+# ATTEMPT-RETRO — #2892 paid-work marketplace (L2892), verification round at head b1f4a2b80c
+
 ## What I tried
-- Frozen scope: issue #2892 only, existing branch artifacts at 712075fcf1; no GitHub mutation or ref refresh.
-- Ran git log --oneline -20, git diff --stat, git status --short, and base-to-head file inventory. Clean starting tree; existing work preserved.
-- Read dispatch issue body, marketplace service/tests, ADR-019, ADR-027 and ADR-120826-2711; checked production import references.
-- Updated docs/testing/inventory-notes/2892-paid-work-marketplace.md with fresh evidence and ADR-status correction; no tests/code/quality ledgers changed.
-- Saved fresh validation logs in /home/dev/maistro/jobs/1c623b2493c2401fba870d3f1c6506f8/.
+- Frozen scope: verify issue #2892 acceptance at the assigned head `b1f4a2b80c` (tree arrived clean; nothing new to implement — this round is validation, not repair).
+- Re-executed the full gate battery from scratch (driver supplied no `check-*.log` files): targeted pytest (`packages/maistro-core/tests/marketplace`, `tests/fitness/test_commercial_ownership_boundary.py`), `ruff check .`, `ruff format --check .`, `check-suite-inventory.py`, `check-reachability.py`, `-dispositions`, `-provenance` (with `RATCHET_BASE_REV=origin/develop`), `check-ratchet-provenance.py`, `check-shipped-surface-truth.py --require-clean`, `check-stale-baselines.py --inventory quality/stale-baseline-inventory.json`, `check-backlog-consistency.py`, and the CI-exact vulture gate. Logs written to `/home/dev/maistro/jobs/ac6f1fa9722b4c5b8589c8189534b9c8/`.
+- Read service/models/tests line by line and mapped each AC to its asserting test (AC1 :381, AC2 :282/:292/:309, AC3 :482, AC4 :596); confirmed fakes do real state transitions (SHA-256 preimage check, HTLC lock/refund of balances), not echoed values.
+- `git fetch origin` + inspected `origin/develop:quality/ratchet-authorizations.json`; re-checked `docs/adr/ADR-027-lightning-federation.md` status at source.
+- Updated `docs/testing/inventory-notes/2892-paid-work-marketplace.md` with an independent re-verification section; `inventory-delta` unchanged (+36, no test edits).
+
 ## What worked
-- uv run ruff check . and uv run ruff format --check .: exit 0.
-- uv run pytest packages/maistro-core/tests/marketplace packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py -x -q: 41 passed in 5.99s (36 marketplace + 5 boundary).
-- uv run python scripts/check-suite-inventory.py: 21 suites match, existing +36 delta unchanged.
-- check-reachability.py: 75/1628 unreachable; check-reachability-dispositions.py: 28 groups, exit 0.
-- check-ratchet-provenance.py and check-shipped-surface-truth.py: exit 0.
-- check-stale-baselines.py --inventory quality/stale-baseline-inventory.json: exit 0, 3 artifacts unchanged.
-- git diff --check passed.
+- 41 tests pass fresh (36 marketplace + 5 boundary); the four AC tests pass by name; fakes are adversarial (planted-import detector tests prove the boundary gates catch violations).
+- Every supporting gate exit 0: ruff/format, suite inventory (21), reachability (75/1628, 28 dispositions, no candidate expansion), ratchet provenance (60 consumers), shipped-surface truth, stale baselines (3 artifacts), backlog (167 items).
+- origin/develop verified unmoved off 330ca84812 with **zero marketplace rows** in its ratchet-authorizations.json — confirming the vulture blocker is develop-side, not something a branch edit may touch (no ledger edits made, per hard prohibition).
+
 ## What didn't
-- Driver check-*.log files were absent: "No such file or directory"; generated fresh logs instead.
-- First stale-baseline invocation exited 2: "the following arguments are required: --inventory"; corrected using workflow argv, then passed.
-- CI-exact uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*' exited 1 (1195 reviewed -> 1241 findings): "New Vulture debt is not authorized by the trusted base. Running --update in this branch cannot authorize it; land a reviewed grant first."
-- All four acceptance criteria remain UNVERIFIED in production: only package/tests reference the marketplace, and money/delegation/Phantom/bench behavior is supplied by test fakes.
-- ADR-027 is Deferred and ADR-120826-2711 Proposed; neither authorizes calling the library slice complete acceptance. Prior attempts repeatedly hit external grant/integration blockers, not missing cosmetic fixes.
+- CI-exact `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` → exit 1, "New Vulture debt is not authorized by the trusted base" (1195 → 1241, +46 identities, all new marketplace package rows). Not repairable in-tree: the grant must land on develop first (two-merge rule).
+- Production acceptance remains UNVERIFIED: no in-repo import path reaches `maistro.marketplace` (classified inactive-contract-leaf in `scripts/check-reachability.py:148-150`); money/delegation/Phantom/bench run on fakes until adapters and the epic #2889 slices (#2888/#2890/#2891) land. ADR-027 stays Deferred (line 6).
+
 ## What might work next
-- Obtain reviewed base-side authorization for the exact 46 Vulture identities; do not self-authorize with candidate ledger edits.
-- Resolve marketplace scope/ownership with the owner, preserving the canonical execution spine and existing commercial boundary.
-- Supply authoritative payment, delegation, Phantom and bench adapters plus authenticated product composition from dependency slices #2888/#2890/#2891.
-- Exercise all four criteria through that reachable composition, including real balance/refund evidence; library tests alone cannot establish readiness.
+- Owner/reviewer lands the reviewed 46-identity grant on develop (categories per `05c15d56e8` evidence; rows regenerate via the CI-exact vulture command); then this branch re-runs the gate clean with no branch-side ledger edit.
+- Production ACs release only when the dependent slices land (#2888 Lightning node, #2890 BIP-322 delegation, #2891 settle ledger) plus the commercial composition binding real adapters; then the inactive-leaf classification is pruned per the #41/#1852 precedent.
