@@ -3,13 +3,13 @@
   "artifacts": [
     {
       "artifact": "quality/model-egress.json",
-      "derived_from_commit": "981a804a59c3cf071d91ed2cef5ea11b95b88735",
+      "derived_from_commit": "81c47bb1653e7125663f2d30122ee1eacd2f3b95",
       "derivation_paths": [
         "scripts/check-model-egress.py",
         "scripts/check_direct_effects.py",
         "quality/direct-effect-call-sites.json"
       ],
-      "sha256": "d9a989547ba60e19dfc136340889ae2923905e70bd9e0921f835805a8c45f22c"
+      "sha256": "d5d8d2f08bb3685905e99fd27e1cdc1e6880c0f9fc9ec3d87b794b13f3e26a80"
     },
     {
       "artifact": "quality/reachability-baseline.json",
