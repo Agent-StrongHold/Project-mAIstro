@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +12
+  packages/maistro-core/tests: +16
   packages/maistro-server/tests: +3
 ---
 # fix-2677-2678-lease-reclamation
@@ -8,9 +8,9 @@ inventory-delta:
 Residual #2677 and #2678 lease-authority and durable Attempt reclamation
 hardening:
 
-## `packages/maistro-core/tests` (+12)
+## `packages/maistro-core/tests` (+16)
 
-- `packages/maistro-core/tests/runs/test_execution_fencing.py` (+10):
+- `packages/maistro-core/tests/runs/test_execution_fencing.py` (+14):
   - `test_monotonic_lease_deadline_helpers_are_conservative` (+1): verifies
     conservative monotonic lease deadline anchoring to renewal-start time and
     shorter store-expiry clamping.
@@ -35,6 +35,15 @@ hardening:
   - `test_durable_graph_propagates_lease_lapse_without_terminalizing_run` (+1):
     proves durable Graph walk propagates `ExecutionLeaseLapsed` without
     marking the Run `FAILED` or `CANCELLED`.
+  - `test_confirmed_renewal_with_already_expired_timestamp_triggers_lapse` (+1):
+    proves a confirmed renewal returning an already-past expiry triggers lapse.
+  - `test_completing_while_renewal_in_flight_detaches_without_blocking` (+1):
+    proves stopping the heartbeat mid-renewal cancels and detaches cleanly.
+  - `test_consecutive_transient_failures_reaching_lapse_bound_trigger_lapse` (+1):
+    proves hitting `ceil(TTL / interval)` consecutive failures triggers lapse.
+  - `test_swallowing_cancellation_after_lapse_still_raises_and_cancel_helper_stops_task`
+    (+1): proves normal return after lapse still raises `ExecutionLeaseLapsed`
+    and `_cancel_unfinished_runtime` cancels pending tasks.
 - `packages/maistro-core/tests/runs/test_lease_lapse_postgres.py` (+2):
   - Real migrated PostgreSQL 17/18 independent-pool proofs of blocked renewal
     behind a fault barrier + competing reclaim, and definitive PostgreSQL
