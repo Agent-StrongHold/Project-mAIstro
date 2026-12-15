@@ -1,25 +1,22 @@
 ## What I tried
-- Froze issue #2810 at clean HEAD 9ed9130728a9; used supplied dispatch-context.json and check-0..4 logs only; no GitHub operations.
-- Read Proposed ADR-121226-9f2e, Accepted ADR-083026-5fab, live routes, transport and adjacent transport tests.
-- Added REPAIR-2810-FINAL-REVIEW.md with reproducible results and acceptance gaps; changed no production code, tests, ledgers or grants.
-- Ran exact vulture gate, focused voice/CSP pytest, Node transport tests, ruff check/format, enumeration, typed-client, security and suite-inventory gates, and git diff --check.
-- Replaced this per-attempt retrospective; prior committed retrospective is preserved at starting HEAD.
+- Reviewed issue #2810 from `/home/dev/maistro/jobs/30544b3f056e4a5986606b50bc3da6b8/dispatch-context.json`, the supplied check logs, ADR-121226-9f2e, and accepted ADR-083026-5fab.
+- Re-ran focused validation: `uv run pytest packages/hive-conductor/backend/tests/test_csp.py packages/hive-conductor/backend/tests/test_voice_live_sessions.py -q -x`; `node --test packages/hive-conductor/frontend/tests/voice-live-transport.test.mjs`; `uv run ruff check .`; `uv run ruff format --check .`; exact vulture, enumeration, typed-client, security-inventory, ADR-index, and backend suite-inventory gates.
+- Traced production turn flow in `packages/hive-conductor/frontend/src/components/VoiceLiveControls.tsx` and `packages/hive-conductor/frontend/src/lib/voiceLiveTransport.ts`. No production or test changes made: the native-audio/readback design needs owner/architect reconciliation, not an unapproved semantic rewrite.
+- Wrote this attempt retrospective and will commit it as a handoff; no GitHub actions taken.
 
 ## What worked
-- Vulture: 1195 reviewed identities / 1195 findings, zero unclassified; no ledger amendment warranted.
-- Focused pytest: 66 passed; Node transport tests: 5 passed.
-- Ruff check and format passed (8038 files); enumeration had no new gaps; typed-client had none new; security inventory matched 67 paths / 26 rows.
-- Backend suite inventory: 5591 identities, no duplicate evidence; diff whitespace check clean.
-- Traced completed transcript -> canonical text turn -> speakReply; Run authority remains unchanged.
+- Focused backend tests: 66 passed; browser-transport Node tests: 5 passed.
+- Ruff check/format passed (8038 files); vulture reported 1195 reviewed identities and zero unclassified; enumerations reported no new gaps; typed-client reported none new; security inventory matched 67 paths / 26 rows; ADR index matched; suite inventory matched 5591 collected identities.
+- Source inspection confirms transcripts are sent through the canonical chat callback and results have Run IDs; `speakReply` voices the persisted assistant text. This preserves the canonical execution authority, but does not settle whether the interaction is the requested native mode.
 
 ## What didn't
-- Guessed ADR filename read failed: "ENOENT: no such file or directory"; resolved actual ADR filename once with local glob and read it fully.
-- Native-mode claim is unresolved: transport instructs "You are a text-to-speech relay" (voiceLiveTransport.ts:205), cancels native replies (:232–244), and reads canonical text (:356). This does not prove the issue's distinct native conversational mode.
-- AC1 real provider, AC2 paired device reports, AC3 full real-device privacy/failure matrix, and AC4 owner ratification remain UNVERIFIED despite passing doubles.
-- Hosted Gate C has only an "in_progress" dispatch label, not failed-command evidence or a final success result; no destructive clean-install attempted.
+- AC1 is not demonstrated against a real provider/browser: provider tests use `FakeNativeProvider`, and the dispatch has no reproducible owner walkthrough evidence.
+- AC2 paired device/browser distributions and AC3 real-device privacy/failure matrix are UNVERIFIED; passing deterministic tests do not establish the physical-device requirements.
+- AC4 owner ratification is outstanding; ADR-121226-9f2e front matter says `status: Proposed`.
+- Native-mode ambiguity remains: `voiceLiveTransport.ts` describes a “text-to-speech relay” and instructs the provider to read back canonical assistant text, while it cancels provider-native replies. This may be a chained transcription+TTS interaction, which the issue distinguishes from native duplex. Resolving it here would require changing the product/architecture decision rather than repairing a proven local defect.
+- Gate C clean-install/hosted completion is UNVERIFIED at this head; no faithful hosted evidence was available in the supplied logs.
 
 ## What might work next
-- Owner/architect reconciles transcript/text/readback design with native-audio requirement; do not bypass canonical Run admission or redefine the requirement silently.
-- Run consented real-provider two-turn/barge-in/text↔voice/End walkthrough and physical-device privacy/failure matrix at final SHA.
-- Attach paired device/browser measurements, failures, provider usage and authorized artifact comparisons; obtain owner-reviewed comparative recommendation and hosted Gate C result.
-- Avoid redispatching green deterministic scans as a repair without new failure evidence; this commit is handoff only, not graduation approval.
+- Owner/architect explicitly reconcile the issue's native-duplex criterion with canonical transcript admission and provider readback in ADR-121226-9f2e before further implementation.
+- Run the consented real-provider walkthrough (two hands-free turns, barge-in, text-to-voice switching, End) and AC3 physical-device tests at the candidate SHA; attach paired reports and failure details.
+- Obtain owner review/ratification and hosted Gate C result. Do not treat these local green checks as graduation approval.
