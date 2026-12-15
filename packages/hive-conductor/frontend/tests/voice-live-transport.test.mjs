@@ -14,12 +14,26 @@ function harness(events = {}) {
   let loadModule = async () => {};
   const worklets = [];
   const contexts = [];
+  const playbackSources = [];
+  let now = 0;
   class AudioContext {
     sampleRate = 24000;
     closed = false;
     audioWorklet = { addModule: () => loadModule() };
     constructor() { contexts.push(this); }
+    currentTime = 0;
     createMediaStreamSource() { return { connect() {} }; }
+    createBuffer(_channels, length, rate) {
+      return { duration: length / rate, copyToChannel() {} };
+    }
+    createBufferSource() {
+      const source = {
+        stopped: false, connect() {}, start() {},
+        stop() { this.stopped = true; now += 3; },
+      };
+      playbackSources.push(source);
+      return source;
+    }
     close() { this.closed = true; }
   }
   class AudioWorkletNode {
@@ -44,12 +58,13 @@ function harness(events = {}) {
     exports, WebSocket, AudioContext, AudioWorkletNode, queueMicrotask,
     navigator: { mediaDevices: { getUserMedia: () => new Promise(resolve => { grant = resolve; }) } },
     URL: { createObjectURL: () => "blob:test", revokeObjectURL() {} },
-    Blob, btoa,
+    Blob, btoa, atob, performance: { now: () => now },
   });
   const transport = new exports.OpenAICompatibleRealtimeTransport("wss://example.invalid", "ephemeral", events);
   return {
-    transport, frames, track, worklets, contexts,
-    receive: type => socket.onmessage({ data: JSON.stringify({ type }) }),
+    transport, frames, track, worklets, contexts, playbackSources,
+    advance: ms => { now += ms; },
+    receive: (type, payload = {}) => socket.onmessage({ data: JSON.stringify({ type, ...payload }) }),
     grant: () => grant(stream),
     // The browser fires `ended` only for external loss (device gone), never
     // for stop() — so the fake does the same: only the test fires it.
@@ -94,6 +109,32 @@ test("speech cancels an active reply once, never a nonexistent reply", async () 
   assert.equal(cancellations(), 1);
   speak();
   assert.equal(cancellations(), 1, "do not cancel the same reply twice");
+  h.transport.close();
+});
+
+test("interruption latency measures speech-event receipt through playback stop requests, not reply age", async () => {
+  const measurements = [];
+  const h = harness({ onSpeechStarted: latency => {
+    measurements.push(latency);
+    assert.ok(h.playbackSources.every(source => source.stopped), "report only after stopping queued playback");
+  } });
+  await h.transport.connect();
+  const capture = h.transport.startCapture();
+  h.grant();
+  await capture;
+  h.receive("input_audio_buffer.speech_started");
+  assert.equal(measurements[0], undefined, "no latency without queued playback");
+  h.transport.speakReply("Canonical reply");
+  h.receive("response.created");
+  const audio = btoa(String.fromCharCode(0, 0, 0, 0));
+  h.receive("response.audio_delta", { delta: audio });
+  h.receive("response.audio_delta", { delta: audio });
+  assert.equal(h.playbackSources.length, 2, "exercise real playback scheduling");
+  h.advance(5000);
+  h.receive("input_audio_buffer.speech_started");
+  assert.equal(measurements[1], 6, "two stop requests take 6ms, regardless of the 5s-old reply");
+  h.receive("input_audio_buffer.speech_started");
+  assert.equal(measurements[2], undefined, "already stopped playback has no second latency");
   h.transport.close();
 });
 

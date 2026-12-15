@@ -456,7 +456,9 @@ test("one activation latches, a partial transcript is never sent, a finalized on
     .poll(() => sentProviderTypes().includes("response.create"), { timeout: 5000 })
     .toBe(true);
   providerSocket?.send(JSON.stringify({ type: "response.created" }));
-  providerSocket?.send(JSON.stringify({ type: "response.audio_delta", delta: base64Pcm() }));
+  // Keep output queued while Playwright observes the plate, rather than
+  // depending on catching a transient 20ms buffer before it drains.
+  providerSocket?.send(JSON.stringify({ type: "response.audio_delta", delta: base64Pcm(10000) }));
   await expect(toggle).toHaveText(/Speaking · interrupt/);
   providerSocket?.send(JSON.stringify({ type: "input_audio_buffer.speech_started" }));
   await expect(toggle).toHaveText(/Listening · Live ON/);
@@ -466,6 +468,7 @@ test("one activation latches, a partial transcript is never sent, a finalized on
   const interrupted = eventOf("interrupted");
   const interruptedPayload = (interrupted?.body.payload as Record<string, unknown> | undefined) ?? {};
   expect(Number(interruptedPayload.latency_ms ?? -1)).toBeGreaterThanOrEqual(0);
+  expect(interruptedPayload.measurement_boundary).toBe("provider_speech_event_to_playback_stop_requests");
 
   // One activation latches; the second ends.
   await toggle.click();

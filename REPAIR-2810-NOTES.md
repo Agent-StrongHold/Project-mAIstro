@@ -99,3 +99,32 @@ Full deterministic re-validation at merged head c04f33d96b (all exit 0):
 - check-promotion-surface.py, check-radon-baseline.py (124→124), check-reachability.py, check-shipped-surface-truth.py --require-clean: exit 0 each.
 
 Graduation acceptance unchanged: ADR-121226-9f2e:112-119 still requires real-provider walkthrough (AC1), paired device/browser reports (AC2), real-browser audio-privacy verification (AC3), owner ratification (AC4) — owner-evidence-only, UNVERIFIED here. Hosted Gate C remains in_progress/unverified. No production or ledger changes this round.
+
+---
+
+# Issue 2810 repair snapshot
+
+- Assigned issue: #2810 only; branch `auto-2810-2810-graduate-a-latching-hands-free-native`.
+- Starting HEAD verified: `6ca72a8e65ed3a800f955abd5891dc6cd018aa69`; working tree initially clean.
+- Frozen evidence: supplied dispatch-context.json and check-0.log through check-4.log in job 254aa1a237a14e14a58fc2da281bf22f. No GitHub enumeration or mutations.
+- Scope: exact vulture gate and reproducible #2810 acceptance defects; inspect existing voice transport/control tests and applicable ADRs before editing. Retain existing implementation.
+- Ambiguity: Gate C is reported in_progress, not a failed command. Do not invent a repair for a missing failure diagnostic.
+- Hardware/provider acceptance cannot be inferred from deterministic fixtures.
+
+## Recorded validation
+- Supplied check-0..4 logs: dependency sync, ruff check, format, 66 targeted pytest tests and 5591-suite inventory all passed. These are driver results, not fresh acceptance walkthroughs.
+- Fresh exact vulture scan passed: 1195 reviewed identities / 1195 findings, unclassified 0. No dead identities or ledger changes justified.
+- Confirmed actual AC2 defect: VoiceLiveControls posts elapsed reply duration as interruption latency. Focused repair measures received provider speech event through local Web Audio stop requests, explicitly labeling this boundary in telemetry and exported report rows; unlabeled historical samples export as `unspecified`. No physical-device or native-duplex graduation claim.
+- Regression failed before production fix: `undefined !== 6` (`two stop requests take 6ms, regardless of the 5s-old reply`). After fix: Node 7/7; backend voice + CSP 66/66; intercepted-provider Chromium plate 6/6. Browser run uses this worktree's Vite SPA and intercepted voice/chat routes, not a real provider. Test harness emitted expected project fixture 404 console messages but all assertions passed.
+- TypeScript and npm lint/keyboard checks PASS. Security inventory, enumerations and frontend typed-client gates PASS. Ruff check PASS; initial format check failed (`1 file would be reformatted`); corrected wrapping and reran both: PASS (8040 files). Backend suite inventory PASS (5591 unique identities); git diff --check PASS.
+- Existing repair checkpoint history preserved above; initial snapshot write inadvertently replaced it, noticed during diff review and re-appended this round to the complete HEAD version without losing either.
+
+## Acceptance / handoff
+- AC1: UNVERIFIED. Provider-double and intercepted browser tests cannot establish a real registered native provider or same authorized artifacts. Transport still instructs provider `You are a text-to-speech relay.`; native-duplex versus canonical-readback reconciliation requires owner review, not a second execution authority.
+- AC2: Partial deterministic evidence only. Corrected local interruption boundary and report export; no paired device/browser scenarios, acoustic latency or measured cost comparison supplied. UNVERIFIED as a whole.
+- AC3: Backend authority and queued-frame/late-capture cleanup tests pass; Chromium plate scenarios pass with provider interception. Physical outgoing-audio/privacy and complete real-provider failure matrix remain UNVERIFIED.
+- AC4: Proposed ADR-121226-9f2e exists with privacy/cost/rollback prose, but no reproducible owner-reviewed graduation recommendation or measured #2809 comparison. UNVERIFIED.
+- Gate C: UNVERIFIED; in_progress is not a failure diagnostic. No destructive clean-install workflow run in the assigned worktree.
+- Final exact vulture rerun PASS (1195/1195); root prior-finding regressions `tests/test_http_client_sites.py tests/test_shipped_surface_truth.py` PASS (52 tests). Accepted containment ADR-082826-51b9 inspected; an initially guessed filename returned ENOENT, then resolved via find and read. No authority changes.
+- Integration caveat: `git merge-base --is-ancestor 330ca84812cf0ec04d6b28044772de45d4030ffd HEAD` exited 1. Assigned develop base is not an ancestor of starting HEAD. No sync-conflict diagnostic was supplied and no speculative merge performed in this bounded metric repair; final integration requires supervisor review/sync and revalidation.
+- Checked 1 issue; completed 1 focused metric repair; skipped 0 issues; graduation complete 0. Next: owner/architect reconcile native-duplex requirement, collect consented final-SHA provider/browser AC evidence, and obtain Gate C completion on a disposable runner.

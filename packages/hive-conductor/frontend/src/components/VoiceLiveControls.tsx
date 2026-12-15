@@ -58,7 +58,6 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
   // beginListening continuation can detect that it was cancelled or
   // superseded and must not open capture or activate the phase (#2810).
   const startEpochRef = useRef(0);
-  const replyStartedAtRef = useRef<number | null>(null);
   const queueRef = useRef<PendingTurn[]>([]);
   const sendingRef = useRef(false);
   const manifestRef = useRef<VoiceLiveManifest | null>(null);
@@ -99,7 +98,6 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
       transport?.close();
       queueRef.current = [];
       sendingRef.current = false;
-      replyStartedAtRef.current = null;
       setPartial(null);
       setMuted(false);
       setPhaseSafe("off");
@@ -164,7 +162,7 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
   const handlersRef = useRef<VoiceLiveTransportEvents>({});
   const transportEvents = useMemo<VoiceLiveTransportEvents>(
     () => ({
-      onSpeechStarted: () => handlersRef.current.onSpeechStarted?.(),
+      onSpeechStarted: (latencyMs) => handlersRef.current.onSpeechStarted?.(latencyMs),
       onPartialTranscript: (text) => handlersRef.current.onPartialTranscript?.(text),
       onFinalTranscript: (text) => handlersRef.current.onFinalTranscript?.(text),
       onReplyStarted: () => handlersRef.current.onReplyStarted?.(),
@@ -178,11 +176,14 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
 
   useEffect(() => {
     handlersRef.current = {
-      onSpeechStarted: () => {
-        const started = replyStartedAtRef.current;
-        if (phaseRef.current === "replying" && started !== null) {
-          replyStartedAtRef.current = null;
-          postEvent("interrupted", { latency_ms: Math.max(0, Date.now() - started) });
+      onSpeechStarted: (latencyMs) => {
+        // The transport measures through local stop requests, independent of
+        // reply age and React's phase (provider audio may already be queued).
+        if (latencyMs !== undefined) {
+          postEvent("interrupted", {
+            latency_ms: latencyMs,
+            measurement_boundary: "provider_speech_event_to_playback_stop_requests",
+          });
         }
         setPhaseSafe("listening");
         setNotice("Interrupted — listening");
@@ -197,11 +198,9 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
         dispatchNextTurn();
       },
       onReplyStarted: () => {
-        replyStartedAtRef.current = Date.now();
         if (phaseRef.current !== "paused") setPhaseSafe("replying");
       },
       onReplyDone: () => {
-        replyStartedAtRef.current = null;
         if (phaseRef.current === "replying") setPhaseSafe("listening");
       },
       onClosed: () => {

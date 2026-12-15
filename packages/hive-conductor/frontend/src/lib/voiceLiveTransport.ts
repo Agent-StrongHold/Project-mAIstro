@@ -31,8 +31,11 @@
 
 export type VoiceLiveTransportEvents = {
   onOpen?: () => void;
-  /** Provider heard speech while output was playing — barge-in now. */
-  onSpeechStarted?: () => void;
+  /** Provider speech event received; queued playback has been stopped.
+   * Optional latency measures client event receipt through Web Audio stop
+   * requests, NOT acoustic speech detection or physical speaker silence.
+   * Absent when no playback was queued. */
+  onSpeechStarted?: (playbackStopLatencyMs?: number) => void;
   /** Display-only partial transcript. Never executed, never sent anywhere. */
   onPartialTranscript?: (text: string) => void;
   /** Final user transcript for this utterance; the only text that may be sent. */
@@ -243,15 +246,19 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
           }
         }
         break;
-      case "input_audio_buffer.speech_started":
+      case "input_audio_buffer.speech_started": {
+        const receivedAt = performance.now();
+        const hadPlayback = this.playbackSources.size > 0;
         // Barge-in: stop playback locally AND cancel the in-flight provider
         // reply — the documented contract above and in ADR-121226-9f2e
         // ("barge-in only stops playback and cancels the provider reply").
         // Without the cancel the provider keeps generating the stale reply's
         // audio and metering it, even though nothing schedules it.
         this.interrupt();
-        this.events.onSpeechStarted?.();
+        const latency = hadPlayback ? Math.max(0, performance.now() - receivedAt) : undefined;
+        this.events.onSpeechStarted?.(latency);
         break;
+      }
       case "conversation.item.input_audio_transcription.delta":
         if (data.delta) this.events.onPartialTranscript?.(data.delta);
         break;

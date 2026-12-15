@@ -601,16 +601,30 @@ class TestAC2Telemetry:
         authed_client.post(path, json={"kind": "listening"})
         authed_client.post(path, json={"kind": "first_audio", "payload": {"latency_ms": 812}})
         authed_client.post(path, json={"kind": "interrupted", "payload": {"latency_ms": 210}})
+        boundary = "provider_speech_event_to_playback_stop_requests"
+        response = authed_client.post(
+            path,
+            json={
+                "kind": "interrupted",
+                "payload": {"latency_ms": 6, "measurement_boundary": boundary},
+            },
+        )
+        assert response.status_code == 200
         authed_client.post(path, json={"kind": "turn_committed", "payload": {"run_id": "run-1"}})
         authed_client.post(path, json={"kind": "ended"})
 
         report = authed_client.get(REPORT).json()
         assert report["sessions"] == 1
         assert report["completed"] == 1
-        assert report["interruptions"] == 1
+        assert report["interruptions"] == 2
         values = [row["value"] for row in report["first_audio_ms_by_session"]]
         assert values == [812]
-        assert [row["value"] for row in report["interruption_latency_ms_by_session"]] == [210]
+        interruptions = report["interruption_latency_ms_by_session"]
+        assert [row["value"] for row in interruptions] == [210, 6]
+        assert [row["measurement_boundary"] for row in interruptions] == [
+            "unspecified",
+            boundary,
+        ]
         failures = report["failures"]
         # "ended" is a deliberate stop, not a failure; only real stops land here.
         assert failures == []

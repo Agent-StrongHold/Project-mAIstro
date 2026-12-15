@@ -624,13 +624,16 @@ def usage_report(user_id: str) -> dict[str, Any]:
         for s in sessions:
             for evt in s.events:
                 if evt.get("kind") == kind and isinstance(evt.get(field), (int, float)):
-                    rows.append(
-                        {
-                            "live_session_id": s.live_session_id,
-                            "chat_session_id": s.chat_session_id,
-                            "value": evt[field],
-                        }
-                    )
+                    row = {
+                        "live_session_id": s.live_session_id,
+                        "chat_session_id": s.chat_session_id,
+                        "value": evt[field],
+                    }
+                    if kind == "interrupted":
+                        # Never silently mix legacy reply-age samples with
+                        # client playback-stop measurements (#2810 AC2).
+                        row["measurement_boundary"] = evt.get("measurement_boundary", "unspecified")
+                    rows.append(row)
         return rows
 
     first_audio = _metric("first_audio", "latency_ms")
