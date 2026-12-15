@@ -274,10 +274,14 @@ class PrincipalWallet:
     async def allocate(self, allocation: WalletAllocation) -> PrincipalBalance:
         """Carve a child principal out of this wallet's principal.
 
-        Fail-fast on the invariants the ledger will also enforce — a view
-        that cannot afford the grant, that does not own the parent side, or
-        that was handed a cap ref outside its own chain refuses before the
-        ledger call, so a broken grant never leaves a half-carved parent.
+        Fail-fast on the invariants the view alone can decide — a view that
+        does not own the parent side, carries no authority chain to grant
+        from, or was handed a cap ref outside its own chain refuses before
+        the ledger call. Solvency is left to the ledger: it recognizes a
+        replayed allocation's child id before checking funds, so retrying a
+        committed grant (e.g. a response lost in transit) returns the
+        existing child instead of spuriously failing on the debited
+        balance.
         """
         require_allocation_shape(
             allocation.parent_principal_id,
@@ -296,11 +300,6 @@ class PrincipalWallet:
             raise ValueError(
                 "an allocation's cap_ref must derive from the parent's cap_ref: "
                 f"{allocation.cap_ref!r} is not derived from {parent.cap_ref!r}"
-            )
-        if allocation.amount_microchips > parent.balance_microchips:
-            raise ValueError(
-                "an allocation cannot exceed the parent's current balance: "
-                f"{allocation.amount_microchips} > {parent.balance_microchips}"
             )
         return await self._ledger.allocate(
             parent_principal_id=allocation.parent_principal_id,

@@ -31,6 +31,7 @@ from maistro.types.wallet import (
     is_derived_cap_ref,
     require_allocation_shape,
     require_transfer_shape,
+    MICROCHIP_MAX,
 )
 
 # The wallet fixture. The wallet conformance rules need a funded chain to
@@ -143,10 +144,17 @@ class MemoryCoinLedger:
                 f"insufficient balance: {from_principal_id!r} holds "
                 f"{sender.balance_microchips}, transfer needs {amount_microchips}"
             )
+        recipient_after = recipient.balance_microchips + amount_microchips
+        if recipient_after > MICROCHIP_MAX:
+            raise ValueError(
+                f"recipient balance overflow: {to_principal_id!r} holds "
+                f"{recipient.balance_microchips}, receiving {amount_microchips} "
+                f"would exceed {MICROCHIP_MAX}"
+            )
         receipt: dict[str, Any] = {
             "transferred_microchips": amount_microchips,
             "from_balance_after_microchips": sender.balance_microchips - amount_microchips,
-            "to_balance_after_microchips": recipient.balance_microchips + amount_microchips,
+            "to_balance_after_microchips": recipient_after,
         }
         # Atomic write: no await between the first row and the last.
         self.balances[from_principal_id] = replace(

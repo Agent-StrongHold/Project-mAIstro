@@ -25,6 +25,7 @@ import pytest
 
 from maistro.protocols.coins import PrincipalWallet
 from maistro.types.wallet import (
+    MICROCHIP_MAX,
     PrincipalBalance,
     WalletAllocation,
     is_derived_cap_ref,
@@ -84,6 +85,36 @@ class TestBalanceArithmetic:
         assert receipt["to_balance_after_microchips"] == recipient_after.balance_microchips
         assert sender_after.version == sender_before.version + 1
         assert recipient_after.version == recipient_before.version + 1
+
+    async def test_a_transfer_that_overflows_the_recipient_leaves_both_principals_untouched(
+        self,
+    ) -> None:
+        # Money state is one signed 64-bit row; a transfer that would push
+        # the recipient past MICROCHIP_MAX is rejected before either write,
+        # so the sender is not debited for a movement that cannot be stored.
+        maxed = PrincipalBalance(
+            principal_id="maxed-out-1",
+            balance_microchips=MICROCHIP_MAX,
+            allocation_parent_id=None,
+            cap_ref="cap:maxed-out-1",
+            version=0,
+        )
+        ledger = MemoryCoinLedger(extra_wallet_rows={"maxed-out-1": maxed})
+        sender_before = await ledger.get_balance("ledger-root-1")
+
+        with pytest.raises(ValueError, match="recipient balance overflow"):
+            await ledger.transfer(
+                from_principal_id="ledger-root-1",
+                to_principal_id="maxed-out-1",
+                amount_microchips=1,
+                charge_key="overflow-1",
+            )
+
+        assert (await ledger.get_balance("maxed-out-1")).balance_microchips == MICROCHIP_MAX
+        assert (await ledger.get_balance("maxed-out-1")).version == 0
+        sender_after = await ledger.get_balance("ledger-root-1")
+        assert sender_after == sender_before
+        assert ledger.transfer_rows == []
 
     async def test_a_balance_snapshot_is_frozen_so_a_stale_read_cannot_be_mutated(
         self,
@@ -537,13 +568,15 @@ class TestPrincipalWalletAttenuation:
                 )
             )
 
-    async def test_the_view_refuses_an_over_balance_grant_before_the_ledger(
-        self,
+    async def test_the_ledger_refuses_an_over_balance_grant(self,
     ) -> None:
+        # Solvency is ledger state, so the view delegates it: the ledger
+        # still refuses a grant the parent cannot afford, but only after
+        # it has had the chance to recognize a replayed child.
         ledger = MemoryCoinLedger()
         wallet = PrincipalWallet(ledger, "ledger-root-1")
         balance = await wallet.get_balance()
-        with pytest.raises(ValueError, match="exceed the parent's current balance"):
+        with pytest.raises(ValueError, match="insufficient balance"):
             await wallet.allocate(
                 WalletAllocation(
                     parent_principal_id="ledger-root-1",
@@ -552,6 +585,34 @@ class TestPrincipalWalletAttenuation:
                     cap_ref="cap:ledger-root-1/too-big",
                 )
             )
+
+    async def test_a_replayed_allocation_returns_the_existing_child_even_after_the_debit(
+        self,
+    ) -> None:
+        # The documented idempotency contract: retrying a committed grant —
+        # e.g. the response was lost in transit — returns the original child
+        # instead of failing because the parent's balance was already
+        # debited by the first attempt.
+        ledger = MemoryCoinLedger()
+        wallet = PrincipalWallet(ledger, "ledger-root-1")
+        first = await wallet.allocate(
+            WalletAllocation(
+                parent_principal_id="ledger-root-1",
+                child_principal_id="retried-child",
+                amount_microchips=6_000,
+                cap_ref="cap:ledger-root-1/retried-child",
+            )
+        )
+        replay = await wallet.allocate(
+            WalletAllocation(
+                parent_principal_id="ledger-root-1",
+                child_principal_id="retried-child",
+                amount_microchips=6_000,
+                cap_ref="cap:ledger-root-1/retried-child",
+            )
+        )
+        assert replay == first
+        assert (await wallet.get_balance()).balance_microchips < 6_000
 
     async def test_the_view_refuses_a_cap_ref_outside_its_own_chain(self) -> None:
         ledger = MemoryCoinLedger()
