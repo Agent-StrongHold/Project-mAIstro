@@ -13,7 +13,7 @@
     },
     {
       "artifact": "quality/reachability-baseline.json",
-      "derived_from_commit": "78980f73d2a63f2bd4b21f215347b9d85516c19e",
+      "derived_from_commit": "37624f70b5df3d5ee5768dc8ff3dfc8bfccd4ab7",
       "derivation_paths": [
         "scripts/check-reachability.py"
       ],

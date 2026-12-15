@@ -39,9 +39,10 @@ demand-side settle ledger). The three marketplace modules are therefore classifi
 as inactive contract leaves in `scripts/check-reachability.py` per the #1893/#2625/
 #2718 precedent (closest siblings: the referral and entitlement leaves), and
 `check-reachability-provenance.py` passes at the trusted 75-unreachable state
-(75 unreachable of 1626 modules, base 09ad85d61ee5). Re-validated at head
-37624f70b5: marketplace+fitness 137 passed / 2 xfailed (36 marketplace + 5
-commercial-ownership alone: 41 passed), ruff check/format clean, and
+(75 unreachable of 1628 modules, base 330ca84812 — the #2898 stale-baseline
+gate landed on develop between rounds and added two production modules without
+moving the unreachable count). Re-validated at head 05c15d56e8 and again after
+merging origin/develop (330ca84812, #2898) at the sync merge: ruff check/format clean, and
 `check-ratchet-provenance.py`, `check-shipped-surface-truth.py --require-clean`,
 `check-suite-inventory.py` (+36 delta, 21 suites), `check-reachability.py`,
 `check-reachability-dispositions.py`, the provenance variant (RATCHET_BASE_REV=
@@ -57,13 +58,53 @@ settlement/verification locals `from_key`, `to_key`, `wallet_key`,
 bounty/escrow/reputation methods), 2 protocol-and-adapter-port
 (`owner_balance_covers_maistro`, `net_sats`) — 1195 reviewed → 1241 findings —
 that only a reviewed, develop-first grant can authorize (two-merge rule).
-Re-checked this round: `origin/develop` is still `09ad85d61ee5` (grant not
-landed); the full row list regenerates with CI's exact arguments
+Re-checked this round: `origin/develop` has moved to `330ca84812` (#2898
+stale-baseline gate, merged in-tree) and its `quality/vulture-baseline.json` /
+`quality/ratchet-authorizations.json` still carry **no grant for these 46
+identities** (the only ledger row matching "marketplace" is the old
+`skills/marketplace.py::uninstall`), so the grant prerequisite is current, not
+stale; the full row list regenerates with CI's exact arguments
 (`scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude
 '*/third_party/*'`). Production adapter composition and integration evidence are
 still required;
 any integration must preserve canonical Goal/Graph/Run/NodeRun/Attempt execution
 and must not introduce a second money ledger or authorization authority.
+
+## Round log — 2026-12-15 verification+sync round (head 05c15d56e8 + develop sync)
+
+- Job dir held no `check-*.log` files (4th round); this run re-executed every
+gate with CI-exact argv and wrote the logs into the job directory itself.
+- Pre-merge at 05c15d56e8: 134 passed (36 marketplace + 98 adjacent skills/
+design-loop), ruff clean, `check-ratchet-provenance.py` OK (56 consumers),
+`check-vulture-baseline.py` exit 1 with the identical 46-identity signature
+(1195 → 1241; categories as corrected in commit 05c15d56e8).
+- `git fetch origin`: origin/develop moved `09ad85d61e` → `330ca84812` (#2898
+stale-baseline gate from #2884); verified develop's quality ledgers carry no
+grant for the 46 marketplace identities (see above). Merged origin/develop
+into the branch; sole conflict `ATTEMPT-RETRO.md` resolved with the round
+retrospective; no code conflicts.
+- **New gate caught real debt, repaired by its sanctioned path**: on the merged
+tree both #2884 gates failed — `check-stale-baselines.py` and
+`capture-baseline-provenance.py --mode verify` reported
+`quality/reachability-baseline.json: stale since 78980f73d2 —
+scripts/check-reachability.py`, because the #2892 classification commit
+(37624f70b5) changed that derivation path without a re-baseline. Repaired by
+running the real derivation (`capture-baseline-provenance.py --mode capture`):
+`quality/reachability-baseline.json` bytes are **unchanged** (the walk output
+already matched the committed ledger) and the tool rewrote exactly one
+provenance field in `quality/stale-baseline-inventory.json`
+(`derived_from_commit`: `78980f73d2…` → `37624f70b5…`, recomputed from git
+history). No hand edits to any generated surface.
+- Post-merge battery at the sync merge: 190 passed (134 prior + #2884's 56 new
+gate tests), `ruff check .`/`format --check .` clean, `check-reachability.py`
+(75/1628), `-dispositions` (28 groups), provenance variant with
+`RATCHET_BASE_REV=origin/develop` (330ca84812, no candidate-approved
+expansion), `check-ratchet-provenance.py` (60 consumers),
+`check-shipped-surface-truth.py --require-clean`, `check-suite-inventory.py`
+(21 suites match; develop's +37 delta absorbed additively, no regeneration),
+`check-backlog-consistency.py`, and both #2884 gates now exit 0. Vulture still
+exit 1 with the unchanged 46-identity signature — the only red gate, owned by
+the outstanding develop-first grant.
 
 ## Additional library coverage
 
