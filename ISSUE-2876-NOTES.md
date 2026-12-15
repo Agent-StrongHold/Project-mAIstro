@@ -157,6 +157,52 @@ force-termination walk was fixed) — none of them the issue's
 `Connection._cancel` warning. File as a separate issue against the
 SQLAlchemy boundary.
 
+### Round 5 (develop sync `330ca848` + merged-head re-validation): no production change, all evidence re-proven
+
+The lane driver's named previous block — "develop sync conflict preserved in worktree"
+— was real: the worktree carried an in-progress, uncommitted merge of `origin/develop`
+`330ca848` (#2898/#2884 stale-baseline gate WIP, 1511 insertions) with one conflicted
+`ATTEMPT-RETRO.md`. Resolved per house pattern (this lane's round-4 retro primary, the
+#2884 retro appended as appendix 3) and committed `eb5e586bc5`. The merge changed
+**nothing under `packages/`** (`git diff --name-only 2b7cccd978 HEAD -- packages/` is
+empty), so the round-4 production fix is byte-identical; `quality/` is byte-identical
+to `origin/develop` (`git diff --numstat origin/develop HEAD -- quality/` empty — no
+ledger row loss on either side), and `origin/develop` remains an ancestor of the branch
+after a fresh `git fetch`.
+
+Re-validation at the merged head `eb5e586bc5` (all exit 0 unless noted):
+
+- `uv run ruff check .` / `ruff format --check .` — 8033 files, clean.
+- Suite inventory (CI args, none): 21 suites match (41615 identities — includes the
+  develop side's 56 new stale-baseline tests and this lane's +10).
+- Vulture with CI's exact argv `packages/*/src --min-confidence 60
+  --exclude '*/third_party/*'`: 1195→1195 (base `330ca848`, candidate `eb5e586bc5`).
+- Reachability: 1628 production modules, 75 unreachable (develop's count — the merge
+  added no production modules).
+- New develop-side gates on this branch's content: `check-stale-baselines.py
+  --inventory quality/stale-baseline-inventory.json` (3 artifacts, unchanged derivation
+  paths, matching bytes) and `capture-baseline-provenance.py --mode verify` (all three
+  registered artifacts reproduce their derivations) — the #2876 store/queue edits sit
+  outside every declared derivation path, so no re-baseline was needed.
+- Structural tests with live PG (`maistro:maistro-test@127.0.0.1:5499`,
+  `issue2876_trace_80d5479b`): `test_engine_loop_retirement.py` **7 passed** (both
+  round-4 socket-close stub tests included).
+- Battery neighborhood ×3, one process (`PYTHONASYNCIODEBUG=1`, origin depth 25):
+  **916 passed, 4 skipped every run; 0 `Connection._cancel` "never awaited"
+  RuntimeWarnings; 0 unclosed sockets; 0 cross-loop errors
+  (`/tmp/2876-battery-round5.log`, `-r2`, `-r3`).** Runs 1–2 surfaced one unraisable
+  each of the pre-documented upstream family (out-of-band cancel connect vs loop
+  shutdown, `connection.py:1682 → connect_utils._create_ssl_connection → GeneratorExit
+  → RuntimeError: Event loop is closed`), both GC-attributed to
+  `test_workspace_routing.py::test_transitions_reach_a_run_admitted_under_another_workspace[postgres]`
+  — a third attribution test across rounds, confirming attribution-not-allocation;
+  run 3 had none.
+- Memory+tasks with live PG: **1999 passed, 10 skipped, 0 "never awaited", 0 unclosed
+  connections** (`/tmp/2876-mem-tasks-r5.log`) — identical to round 4's counts.
+
+CI status: "Container scan + SBOM + cosign: in_progress" remains a hosted pipeline
+stage, not a code failure; nothing actionable in-repo.
+
 ## Reproduction command shape (unchanged from prior rounds)
 
 Set `MAISTRO_TEST_PG_DSN` and `DATABASE_URL` to a dedicated migrated scratch

@@ -1,67 +1,55 @@
-# ATTEMPT-RETRO — #2876 (L2876) round 4: verify + repair the retirement socket-close fallback, committed
+# ATTEMPT-RETRO — #2876 (L2876) round 5: develop sync `330ca848` completed, merged-head re-validation, all evidence re-proven
 
 ## What I tried
-- Salvaged the uncommitted `store.py` edit (present at head `506d013ecc`, never committed by
-  round 3's rate-limited run). Probed its premise against a live pooled connection
-  (`/tmp/probe2876_sockclose_v4.py` on `maistro-2876-pg:5499/issue2876_trace_80d5479b`):
-  the committed fallback's `sock.close()` hits `asyncio.trsock.TransportSocket`, which
-  *bans* `close()` (`AttributeError`, swallowed) — the descriptor stayed open; asyncpg
-  `terminate()` on a dead loop raises before touching the socket, so the fallback was the
-  only closer. The salvaged `os.close(fd)` repair closed the fd but left
-  `sock._closed=False` → probe-captured `ResourceWarning: unclosed <socket.socket ...>`.
-- Repaired the fallback evidence-first (`packages/maistro-core/src/maistro/memory/store.py`):
-  unwrap to the raw `socket.socket` (`transport._sock`, else the `_sock` mirrored on the
-  wrapper asyncio caches in `transport._extra["socket"]` — probe-verified the cached
-  wrapper still wraps the live fd after `_sock` is cleared) and `close()` that; dropped
-  `os.close` + the `os` import. Added 2 stub regression tests
-  (`packages/maistro-core/tests/memory/test_engine_loop_retirement.py`: raw-socket close +
-  re-walk-through-cached-wrapper, asserting `os.fstat`/`_closed`/`transport._sock` — no GC
-  or timing); inventory note `+8 → +10` with a round-4 section; `ISSUE-2876-NOTES.md`
-  round-4 section added.
-- Validated: `uv run ruff check .` / `ruff format --check .` (8026 files) exit 0;
-  structural tests `10 passed` with live PG (`9 passed, 1 skipped` without);
-  battery neighborhood one process (`PYTHONASYNCIODEBUG=1`, origin depth 25)
-  **916 passed, 4 skipped, 45.1s, 0 `Connection._cancel` RuntimeWarnings, 0
-  `unclosed socket`, 0 cross-loop errors** (`/tmp/2876-battery-round4.log`);
-  memory+tasks live PG **1999 passed, 10 skipped** (`/tmp/2876-mem-tasks-r4.log`);
-  suite inventory with CI's exact args (no args) — 21 suites match with the `+10` note;
-  vulture `packages/*/src --min-confidence 60 --exclude '*/third_party/*'` 1195→1195;
-  radon 124→124; promotion surface; reachability 1626 modules; doc links; backlog
-  consistency — all exit 0. `mypy packages/maistro-core/src`: only the pre-existing
-  `maistro_bootstrap.cli` import gap.
+- Resolved the driver's named previous block for real: the worktree carried an
+  in-progress, uncommitted merge of `origin/develop` `330ca848` (#2898/#2884
+  stale-baseline gate WIP) with exactly one conflict, `ATTEMPT-RETRO.md` (ours =
+  round-4 retro, theirs = #2884 retro). Resolved per house pattern (this lane
+  primary, #2884 as appendix 3) and committed `eb5e586bc5`. Fresh `git fetch`:
+  origin/develop still `330ca848`, `git merge-base --is-ancestor` true;
+  `git diff --numstat origin/develop HEAD -- quality/` empty (no ledger row loss);
+  `git diff --name-only 2b7cccd978 HEAD -- packages/` empty (production fix
+  byte-identical to round 4).
+- Re-ran the full focused battery at the merged head `eb5e586bc5`: ruff check +
+  format (8033 files), suite inventory with CI args (21 suites, 41615 identities),
+  vulture CI argv (`packages/*/src --min-confidence 60 --exclude '*/third_party/*'`,
+  1195→1195), reachability (1628 modules / 75 unreachable), the merged-in develop
+  gates (`check-stale-baselines.py --inventory quality/stale-baseline-inventory.json`
+  — 3 artifacts ok; `capture-baseline-provenance.py --mode verify` — all reproduce),
+  56 develop-side tests, structural `test_engine_loop_retirement.py` 7 passed with
+  live PG, battery neighborhood ×3, memory+tasks with live PG.
+- Battery neighborhood ×3 one process (`PYTHONASYNCIODEBUG=1`, origin depth 25,
+  scratch PG `maistro-2876-pg:5499/issue2876_trace_80d5479b`): **916 passed, 4 skipped
+  every run; 0 `Connection._cancel` "never awaited" RuntimeWarnings; 0 unclosed
+  sockets; 0 cross-loop errors** (`/tmp/2876-battery-round5{,-r2,-r3}.log`).
+  Memory+tasks live PG: **1999 passed, 10 skipped, 0 "never awaited", 0 unclosed**
+  (`/tmp/2876-mem-tasks-r5.log`) — identical to round 4.
 
 ## What worked
-- Probing before believing: both the committed code (silent fd leak via banned-close
-  wrapper) and the salvage (fd closed but ResourceWarning at GC) were wrong in a
-  complementary way; the unwrap-and-`socket.close()` repair fixes both, and the battery
-  run is cleaner than round 3 (0 warnings of any observed allocation vs 2/5 rare
-  unraisables). The scratch DB and container from prior rounds were reusable as-is.
-- Suite-inventory delta flow: note edit → gate passes with CI's exact args.
+- The #2876 store/queue edits sit outside every stale-baseline derivation path, so the
+  newly merged develop gate needed no re-baseline — verified by both gate modes, not assumed.
+- The merge was conflict-free except the retro file; house-pattern resolution preserved
+  both lanes' evidence, and every round-4 result reproduces unchanged at the merged head.
+- Two of three battery runs surfaced one unraisable each of the pre-documented upstream
+  family (out-of-band cancel connect vs loop shutdown, `connection.py:1682`), now
+  GC-attributed to a *third* test across rounds — attribution-not-allocation again.
 
 ## What didn't
-- The driver's promised `check-*.log` files are again absent from THIS job directory
-  (only dispatch-context.json / events.jsonl / manifest.json / prompt.txt / state.json);
-  the deterministic checks were re-run locally instead, all green. Prior verify job
-  `45430bc0…` does contain its `check-*.log` files (all returncode 0, MERGE-READY).
-- First test draft had two structure bugs (fake pool one nesting level short;
-  fake `get_extra_info` reading the cleared `_sock`) — fixed after the probes showed
-  asyncio caches the wrapper in `_extra` at construction, which the fake now mirrors.
+- The driver's promised `check-*.log` files are absent from THIS job directory too
+  (only dispatch-context.json / events.jsonl / manifest.json / prompt.txt / state.json
+  / dispatch-context-receipt.json); deterministic checks were re-run locally, all green.
+- First live-PG attempt used a guessed DSN (`postgres:postgres`) →
+  `asyncpg.exceptions.InvalidPasswordError`; the container env says
+  `POSTGRES_USER=maistro`, `POSTGRES_PASSWORD=maistro-test` — corrected, all green.
+- CI "Container scan + SBOM + cosign: in_progress" is a hosted pipeline stage, not a
+  code failure; nothing actionable in-repo (unchanged from round 4's assessment).
 
 ## What might work next
-- Develop-sync status (decision recorded): the previous block "develop sync conflict
-  preserved in worktree" was already resolved in branch history (merges `5c5cf1359e`,
-  `d9f469c09a`; no UU files, no conflict markers). Local `origin/develop` has since
-  advanced one commit to `330ca848` (#2898, another lane's WIP stale-baseline gate,
-  1511 insertions incl. its own tests/workflow edits). NOT merged here: foreign WIP
-  scope, new failure surface unrelated to #2876, and the prior verify driver
-  (`45430bc0…`) verified MERGE-READY against `09ad85d61e`. A future lane should
-  merge `330ca848` deliberately and re-run its new gate on this branch's content.
 - File the upstream issues (cannot from this lane): (a) asyncpg out-of-band cancel
-  connection vs loop-shutdown race (`connection.py:1682` traceback in the round-3
-  section of `ISSUE-2876-NOTES.md`; still seen once as an unraisable in the memory+tasks
-  run, exit 0); (b) SQLAlchemy connect-dispatch cancellation leak (residual section).
-- CI "Container scan + SBOM + cosign: in_progress" is a pipeline stage, not a code
-  failure; nothing to fix locally.
+  connection vs loop-shutdown race — `connection.py:1682` traceback in the round-3
+  section of `ISSUE-2876-NOTES.md`, seen again 2/3 battery runs as an unraisable
+  (exit 0); (b) SQLAlchemy connect-dispatch cancellation leak (residual section).
+- Nothing else blocks: the fix is committed, develop-synced, and re-validated end to end.
 
 ## Appendix 3 — #2884 implement round 2 (develop sync), merged from develop `330ca848`
 
@@ -90,6 +78,10 @@
 - The reachability row's frontier (78980f73d2) predates the count re-derivation; if the gate feels too coarse, `derivation_paths` could name `scripts/check-reachability.py`'s config sections — deliberately left minimal to avoid double-owning drift the reachability ratchet already polices.
 
 ## Historical appendices (full texts preserved in git history at the cited commits)
+- **Round 4** (`2b7cccd978`): the retirement fallback's socket close silently failed —
+  `TransportSocket.close()` banned; repaired to unwrap the raw `socket.socket`
+  (`transport._sock`, else the cached wrapper's `_sock`); 2 stub regression tests;
+  battery 916/4, 0 warnings of the fixed allocation.
 - **Round 3** (`506d013ecc`): develop sync resolved (`5c5cf1359e`, `d9f469c09a`),
   fix re-validated at merged head, 8 structural tests + battery 5x.
 - **Round 2** (`ac3aae03e0`): allocation fix — loop-aware engine cache in
