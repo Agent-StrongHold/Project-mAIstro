@@ -49,6 +49,8 @@ from typing import Any
 
 import httpx
 
+from maistro.http import shared_client
+
 ROOT = Path(__file__).resolve().parents[1]
 PROMOTE_SCRIPT = ROOT / "scripts" / "promote_release.py"
 DEFAULT_CONFIG_PATH = ROOT / "deploy" / "docker-compose.prod.yml"
@@ -868,7 +870,7 @@ async def _run_live_soak(args: argparse.Namespace) -> int:
     config_paths = [Path(p) for p in args.config]
     config_digest, config_ref = compute_config_digest(config_paths)
     api_token = args.api_token or ""
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with shared_client(timeout=10.0) as client:
         if not await _check_lb_reachable(client, profile.lb_url):
             return EXIT_SKIP if args.skip_if_unavailable else EXIT_FAIL
         failover_hook = _make_failover_hook(args, client, replicas, api_token)
