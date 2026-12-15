@@ -454,3 +454,148 @@ class TestTaskScopedElevation:
             revoke_task_elevation_for_task("no-expiry-1239")
             revoke_task_elevation_for_task("expired-1239")
             stores.users["user"] = stores.users["user"].model_copy(update={"permissions": []})
+
+    def test_task_elevation_edge_cases_and_revocation_guard(self, monkeypatch, caplog):
+        from datetime import UTC, datetime
+        from types import SimpleNamespace
+
+        import middleware.auth as auth_mw
+        import routes.auth as auth_routes
+        import routes.missions as missions_routes
+        import services.authorization as authz_service
+        from starlette.requests import Request
+
+        # middleware.auth._extract_task_selector covers blank query param and path selectors.
+        mw = auth_mw.AuthMiddleware(app=lambda s, r, se: None)  # type: ignore[arg-type]
+
+        def _req(path: str, query: bytes = b"") -> Request:
+            return Request(
+                {
+                    "type": "http",
+                    "method": "GET",
+                    "path": path,
+                    "query_string": query,
+                    "headers": [],
+                }
+            )
+
+        assert mw._extract_task_selector(_req("/v1/hitl/pending", b"task_id=")) == (
+            True,
+            None,
+            "empty_task_id",
+        )
+        assert mw._extract_task_selector(_req("/v1/tasks/task-abc")) == (
+            True,
+            "task-abc",
+            None,
+        )
+        assert mw._extract_task_selector(_req("/v1/tasks/ ")) == (
+            True,
+            None,
+            "empty_task_id",
+        )
+
+        # services.authorization.has_permission handles blank and scoped task_id on dict principals.
+        user_dict = {
+            "id": "u1",
+            "role": "user",
+            "permissions": ["dags.write"],
+            "elevated_permissions": ["dags.write"],
+            "elevated_task_grants": {"t1": ["dags.write"]},
+        }
+        assert authz_service.principal_has_permission(user_dict, "dags.write", task_id="") is False
+        assert authz_service.principal_has_permission(user_dict, "dags.write", task_id="t1") is True
+        assert (
+            authz_service.principal_has_permission(user_dict, "dags.write", task_id="t2") is False
+        )
+
+        # routes.missions._revoke_task_elevation logs warning without raising on store failure.
+        def _boom(_task_id: str) -> None:
+            raise RuntimeError("session store offline")
+
+        monkeypatch.setattr(auth_routes, "revoke_task_elevation_for_task", _boom)
+        with caplog.at_level("WARNING"):
+            missions_routes._revoke_task_elevation(_req("/v1/tasks/t1"), "t1")
+        assert "Failed to revoke task elevation" in caplog.text
+
+        # routes.auth helpers: malformed metadata/grants, naive/malformed expiry, task lookup, verify_task_elevation.
+        now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+        assert auth_routes._grant_meta({"elevated_grant_meta": "bad"}) == {}
+        assert auth_routes._grant_is_unexpired({"t1": "not-a-date"}, "t1", now) is False
+        assert auth_routes._grant_is_unexpired({"t1": "2099-01-01T00:00:00"}, "t1", now) is True
+        assert auth_routes._active_grants({"elevated_grants": "bad"}) == ({}, {})
+
+        # _lookup_canonical_task exercises engine backend hit + lookup exception handling.
+        fake_engine = SimpleNamespace(
+            _backend=object(),
+            get_task=lambda tid: (
+                SimpleNamespace(user_id="owner-1", mission_status="completed")
+                if tid == "eng-done"
+                else SimpleNamespace(user_id="other-owner", mission_status="running")
+                if tid == "eng-foreign"
+                else None
+            ),
+        )
+        monkeypatch.setattr(auth_routes, "get_engine", lambda: fake_engine)
+
+        def _raising_lookup(_tid: str) -> None:
+            raise RuntimeError("lookup failure")
+
+        monkeypatch.setattr(auth_routes, "_TASK_AUTHORITY_LOOKUPS", [_raising_lookup])
+        assert auth_routes._lookup_canonical_task("eng-done") == (True, "owner-1", "completed")
+        assert auth_routes._lookup_canonical_task("missing-task") == (False, None, None)
+
+        # _resolve_active_task_meta fails closed on missing bound task, terminal task, and foreign owner.
+        assert (
+            auth_routes._resolve_active_task_meta(
+                "missing-task", {"task_bound": True}, user_id="owner-1", is_admin=False
+            )
+            is None
+        )
+        assert (
+            auth_routes._resolve_active_task_meta("eng-done", {}, user_id="owner-1", is_admin=False)
+            is None
+        )
+        assert (
+            auth_routes._resolve_active_task_meta(
+                "eng-foreign", {}, user_id="owner-1", is_admin=False
+            )
+            is None
+        )
+
+        # verify_task_elevation covers invalid task_id, admin, unassigned perm, terminal/foreign/missing task.
+        assert auth_routes.verify_task_elevation(user_dict, " ", "dags.write") == (
+            False,
+            "invalid_task_id",
+        )
+        assert auth_routes.verify_task_elevation({"role": "admin"}, "t1", "dags.write") == (
+            True,
+            "admin",
+        )
+        assert auth_routes.verify_task_elevation(user_dict, "t1", "other.perm") == (
+            False,
+            "permission_not_assigned",
+        )
+        rich_user = {
+            "id": "owner-1",
+            "role": "user",
+            "permissions": ["dags.write"],
+            "elevated_task_grants": {
+                "eng-done": ["dags.write"],
+                "eng-foreign": ["dags.write"],
+                "missing-task": ["dags.write"],
+            },
+            "elevated_task_bound": ["missing-task"],
+        }
+        assert auth_routes.verify_task_elevation(rich_user, "eng-done", "dags.write") == (
+            False,
+            "terminal_task",
+        )
+        assert auth_routes.verify_task_elevation(rich_user, "eng-foreign", "dags.write") == (
+            False,
+            "foreign_task",
+        )
+        assert auth_routes.verify_task_elevation(rich_user, "missing-task", "dags.write") == (
+            False,
+            "task_missing",
+        )

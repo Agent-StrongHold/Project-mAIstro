@@ -1,11 +1,11 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +10
-  packages/hive-conductor/backend/tests: +6
+  packages/hive-conductor/backend/tests: +7
 ---
 # Issues #1239, #313, #1248 — task-scoped elevation and registration integrity
 
-Adds 16 regression tests across `maistro-core` (+10) and `hive-conductor` (+6):
+Adds 17 regression tests across `maistro-core` (+10) and `hive-conductor` (+7):
 
 - `packages/maistro-core/tests/security/test_elevation_grants.py` (+6): task-scoped
   `ElevationGrant.is_valid`, unbound-grant fail-closed for task-scoped actions,
