@@ -10,6 +10,7 @@ import { useWorkspaces } from "../context/WorkspaceContext";
 import { useAuthorization } from "../context/AuthorizationContext";
 import { useToast } from "../components/shared";
 import { useAuthorizedAction } from "../components/Elevation";
+import { ProjectComposition } from "../components/ProjectComposition";
 
 /** Canonical Project host (#2553).
 
@@ -195,6 +196,15 @@ export default function ProjectHost() {
           toast(err instanceof Error ? err.message : "Delete failed", "error");
         }
       }} />
+      {/* #2806 / #2862: nested worksurface views & fixed/adaptive composition
+          runtime inside the canonical Project host (ADR-120326-b51e). Keyed by
+          resolved context so switching Projects or reloading a changed tree
+          remounts cleanly with zero cross-Project state leakage. */}
+      <ProjectComposition
+        key={`${workspaceId}:${projectId}:${contextEpoch}`}
+        workspaceId={workspaceId}
+        projectId={projectId}
+      />
       <ProjectBody
         workspaceId={workspaceId}
         project={project}
