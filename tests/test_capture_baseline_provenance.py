@@ -234,6 +234,16 @@ def test_moved_input_requires_recapture_then_capture_resolves_it(repo, adapter):
     assert adapter.verify(repo, inventory, {"oracle.json": ledger_spec(adapter)}) == ["oracle.json"]
 
 
+# Both production-contract tests below walk the whole production tree:
+# `verify()` re-derives the reachability baseline over all 1633 modules, and
+# the CLI test runs the same verification again inside a subprocess on top.
+# Measured at ~19s and ~16s untraced against the suite's 30s default; the
+# 2026-12-15 merge-queue run (49487833990, job 152346819313) reded the
+# in-process one at >30s on a slower runner, so the margin is stated here
+# rather than rediscovered per runner. Same shape as
+# test_check_reachability.py::180 and test_check_execution_lifecycles.py::180.
+# The assertions are untouched — this widens only the latency bound.
+@pytest.mark.timeout(180)
 def test_the_registered_production_inventory_verifies(adapter):
     """The CI contract, in test form: the committed inventory is real.
 
@@ -246,6 +256,7 @@ def test_the_registered_production_inventory_verifies(adapter):
     )
 
 
+@pytest.mark.timeout(180)
 def test_cli_verify_mode_is_green_on_the_production_tree():
     result = subprocess.run(
         [sys.executable, str(SCRIPT), "--mode", "verify"], capture_output=True, text=True
