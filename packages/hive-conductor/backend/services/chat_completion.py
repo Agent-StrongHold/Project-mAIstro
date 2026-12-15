@@ -327,7 +327,29 @@ def _build_system_prompt(user_id: str) -> str:  # noqa: C901  many optional prom
         base += "\n\nRecent PM guidance (use this to shape priorities):"
         for g in ctx["recent_guidance"]:
             base += f"\n- {g}"
+    workspace_id = _chat_workspace_id.get()
+    if workspace_id:
+        base += _stacked_decision_corrections_section(workspace_id)
     return base
+
+
+def _stacked_decision_corrections_section(workspace_id: str) -> str:
+    """Format #2828 rejection corrections for the Workspace Agent's next turn (#2885)."""
+    try:
+        from services.stacked_run_decisions import workspace_agent_corrections
+
+        corrections = workspace_agent_corrections(workspace_id)
+    except Exception:
+        return ""
+    if not corrections:
+        return ""
+    lines = [
+        "\n\nDecision-stream corrections from denied dependent Runs "
+        "(treat each rejection as a correction and adjust your approach):"
+    ]
+    for entry in corrections:
+        lines.append(f"- Run {entry['run_id']}: {entry['corrective_result']}")
+    return "\n".join(lines)
 
 
 PM_TOOLS: list[dict[str, Any]] = [
