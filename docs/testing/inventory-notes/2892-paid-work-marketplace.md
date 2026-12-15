@@ -282,3 +282,53 @@ Fresh battery at merged head `24ea73a400` (CI-exact argv, `RATCHET_BASE_REV=orig
   land develop-side (two-merge rule) before this branch can go green. AC1–AC4
   remain library-seam-verified only, end-to-end UNVERIFIED pending the #2888/
   #2890/#2891 adapter composition.
+
+## Develop-sync round — job 99a0fc678d43479c89d5c5abab6f03ba (merge b186f8b8f5)
+
+The immediately preceding job (7765742b13d34221b6f7b36556d6d6ed) died at model
+dispatch (provider 429) and performed no work; this round re-derived all evidence
+freshly. `git fetch origin` moved `origin/develop` `2d35c37280` → `b186f8b8f5`
+(#2901 stacked dependent-Run decisions: hive-conductor attention routes/services
++ `stacked_run_decisions.py`, `fleet_comms/decision_store.py`, 20 new
+`shipped-surface-truth.json` rows, `reachability-baseline.json`
+`_generated_from` 1629→1630, a `tests/test_capture_baseline_provenance.py`
+extension). The commit was merged into this branch (sole conflict
+`ATTEMPT-RETRO.md` — both lanes keep their own retro; ours retained and rewritten
+for this round; `quality/stale-baseline-inventory.json` auto-merged again into
+this branch's `derived_from_commit: 37624f70b5` plus develop's artifact
+`sha256`, and `git diff --numstat origin/develop HEAD -- quality/` shows exactly
+that one row — no ledger row lost). No test, source or ledger edit was made this
+round; the `inventory-delta` above is unchanged (+36).
+
+Fresh battery at merged head `5f8906af46` (CI-exact argv):
+
+- `ruff check .` / `ruff format --check .` → exit 0 (8041 files — +3 from the
+  merged develop code).
+- pytest marketplace suite → **36 passed**; marketplace + skills marketplace →
+  **66 passed**; #2905 wallet + commercial-boundary/fitness suites → **48
+  passed**; the merged-in `tests/test_capture_baseline_provenance.py` → **37
+  passed**; the 10 AC-mapped/structural tests pass by name (`-k` selection over
+  release-credits, insufficient-cap, price-irrelevant, did-not-delegate,
+  no-capability-injection, invalid-delivery-refunds, dispute-refunds,
+  bench-score, adapters-required, ships-no-money-ledger).
+- Gates exit 0: reachability (75/1630 — develop's +1 module, unreachable
+  multiset unchanged), dispositions (28 groups), ratchet provenance (60
+  consumers), shipped-surface truth (`--require-clean`), stale-baselines (3
+  artifacts), suite inventory (21 suites), backlog consistency,
+  `capture-baseline-provenance.py --mode verify` (the auto-merged provenance row
+  still reproduces its real derivation), `mypy --strict packages/maistro-core/src`
+  (clean, 930 files), and the wheel gate run with CI's exact two steps (per-
+  package `uv build "$p" --out-dir dist/` loop → 12 wheels;
+  `verify-wheel-imports.py --dist dist/ --python 3.12` → all import from a clean
+  venv, with `maistro.marketplace` on `CORE_PUBLIC_SURFACE`).
+- CI-exact vulture (`packages/*/src --min-confidence 60 --exclude
+  '*/third_party/*'`) → exit 1, **identical 1195 → 1241 signature** (+46: 24
+  pydantic-declarative-field, 6 dataclass-declarative-field, 14
+  core-public-api-surface, 2 protocol-and-adapter-port, all `maistro.marketplace`).
+  `origin/develop` at `b186f8b8f5` still carries no grant for these identities —
+  its `quality/vulture-baseline.json` is untouched by the new commit (only the
+  legacy `skills/marketplace.py::uninstall` row matches "marketplace") and
+  `quality/ratchet-authorizations.json` has zero marketplace rows — so the
+  blocker remains exactly the develop-side 46-identity grant (two-merge rule).
+  AC1–AC4 remain library-seam-verified only, end-to-end UNVERIFIED pending the
+  #2888/#2890/#2891 adapter composition.
