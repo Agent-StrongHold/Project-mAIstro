@@ -191,6 +191,14 @@
         {
           "name": "reachability ratchet (built-but-never-wired modules)",
           "sha256": "90d243f4deece68be9cbb1bf52346e78e10920cd82e2f297a8a3ed1a0cb0e046"
+        },
+        {
+          "name": "stale-baseline drift gate (#2884)",
+          "sha256": "32105d2251156913afe0cace623c8fbb02b0b8780f48a81c5d09511c1cdb2a6a"
+        },
+        {
+          "name": "stale-baseline provenance re-derivation (#2884)",
+          "sha256": "652fdc07e36ba2bf7e144fa5233ec97e2582d41fe9829457d6361cbb375cd2ab"
         }
       ]
     },
