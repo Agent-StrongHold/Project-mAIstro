@@ -59,25 +59,25 @@ async def wire_workshop_agent_grant_store(
     if pg_pool is not None:
         from maistro.workspaces.agent_delegation.pg_store import PgWorkshopAgentGrantStore
 
-        store = PgWorkshopAgentGrantStore(
+        pg_store = PgWorkshopAgentGrantStore(
             pg_pool,
             workspace_store=workspace_store,
             event_store=event_store,
         )
-        await store.ensure_schema()
-        return store
+        await pg_store.ensure_schema()
+        return pg_store
     if conn is not None:
         from maistro.workspaces.agent_delegation.sqlite_store import (
             SqliteWorkshopAgentGrantStore,
         )
 
-        store = SqliteWorkshopAgentGrantStore(
+        sqlite_store = SqliteWorkshopAgentGrantStore(
             conn,
             workspace_store=workspace_store,
             event_store=event_store,
         )
-        await store.ensure_schema()
-        return store
+        await sqlite_store.ensure_schema()
+        return sqlite_store
     logger.warning(
         "No database is available, so Workshop Agent delegation grants are "
         "in-process and lost on restart: a granted agent loses its authority "

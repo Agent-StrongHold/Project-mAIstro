@@ -6,6 +6,7 @@ all three canonical stores: in-memory reference, SQLite, and PostgreSQL.
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -14,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 
+from maistro.container import create_container
 from maistro.events.envelope import InMemoryEventStore, SqliteEventStore
 from maistro.events.pg_envelope import PgEventStore
 from maistro.graph import Graph, Node
@@ -37,10 +39,12 @@ from maistro.runs.store import InMemoryRunStore
 from maistro.runs.store_boundary import RunStoreBoundary
 from maistro.security.sentinel.authz_types import Principal
 from maistro.testing.postgres import postgres_dsn
+from maistro.types.config import AgentConfig
 from maistro.workspaces.agent_delegation import (
     ADMITTED_EVENT_TYPE,
     GRANT_EVENT_TYPE,
     GRANT_PROVENANCE_KEY,
+    POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA,
     REVOKE_EVENT_TYPE,
     TASK_SERVICE_PRINCIPAL_ID,
     AgentAuthorityRefused,
@@ -49,6 +53,7 @@ from maistro.workspaces.agent_delegation import (
     SqliteWorkshopAgentGrantStore,
     WorkshopAgentAlreadyDelegated,
     WorkshopAgentGrant,
+    wire_workshop_agent_grant_store,
 )
 from maistro.workspaces.authorization import WorkspaceAuthorizationDenied
 from maistro.workspaces.model import WorkspaceRole
@@ -899,3 +904,132 @@ class TestWorkshopAgentDelegationConformance:
         )
         assert revoked.grant_id == grant.grant_id
         assert revoked.active is False
+
+
+class _RecordingConnection:
+    """Record exactly the statements a wired store executes; store nothing."""
+
+    def __init__(self, statements: list[str]) -> None:
+        self._statements = statements
+
+    async def __aenter__(self) -> _RecordingConnection:
+        return self
+
+    async def __aexit__(self, *exc: object) -> bool:
+        return False
+
+    async def execute(self, statement: str) -> None:
+        self._statements.append(statement)
+
+
+class _RecordingPool:
+    """Answer only the PostgreSQL bootstrap path; never substitute storage.
+
+    ``PgWorkshopAgentGrantStore.ensure_schema`` acquires a connection and
+    executes the DDL — this double records exactly that statement and nothing
+    else, so the test pins what wiring ran without a live server.
+    """
+
+    def __init__(self) -> None:
+        self.statements: list[str] = []
+
+    def acquire(self) -> _RecordingConnection:
+        return _RecordingConnection(self.statements)
+
+
+class TestWorkshopAgentGrantWiring:
+    """``wire_workshop_agent_grant_store`` selects the backend the deployment has.
+
+    The conformance suite above proves the three stores behave identically;
+    these tests prove the composition picks the durable one when the
+    deployment actually has a database, says so loudly when it does not, and
+    never trades a persistence failure for the in-memory reference.
+    """
+
+    async def test_wire_grant_store_selects_sqlite_over_a_sqlite_pool(self, tmp_path: Any) -> None:
+        import aiosqlite
+
+        from maistro.projects.sqlite_scope_store import SqliteProjectScopeStore
+        from maistro.workspaces.sqlite_store import SqliteWorkspaceStore
+
+        conn = await aiosqlite.connect(tmp_path / "grants-wiring.db")
+        try:
+            projects = SqliteProjectScopeStore(conn)
+            workspaces = SqliteWorkspaceStore(conn, project_store=projects)
+            await projects.ensure_schema()
+            await workspaces.ensure_schema()
+            events = InMemoryEventStore()
+            store = await wire_workshop_agent_grant_store(
+                conn, workspace_store=workspaces, event_store=events
+            )
+            assert isinstance(store, SqliteWorkshopAgentGrantStore)
+            # ensure_schema ran at wiring: the store works immediately, and
+            # the event_store handed to wiring is the one it audits through.
+            owner = _uid("owner")
+            agent = _uid("workshop-agent")
+            ws = await workspaces.create(creator_user_id=owner, name=f"WS-wiring-{uuid4().hex[:6]}")
+            grant = await store.grant(
+                workspace_id=ws.workspace_id,
+                agent_principal_id=agent,
+                principal_id=owner,
+            )
+            assert grant.active is True
+            stream = await events.list_stream(f"workspace:{ws.workspace_id}")
+            assert [ev.type for ev in stream] == [GRANT_EVENT_TYPE]
+        finally:
+            await conn.close()
+
+    async def test_wire_grant_store_falls_back_to_memory_loudly(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.WARNING):
+            store = await wire_workshop_agent_grant_store(
+                None, workspace_store=InMemoryWorkspaceStore()
+            )
+        assert isinstance(store, InMemoryWorkshopAgentGrantStore)
+        assert any("#2882" in record.message for record in caplog.records), (
+            "an in-process delegation ledger must name the durability cost"
+        )
+
+    async def test_wire_grant_store_selects_pg_over_a_pool_and_creates_schema(self) -> None:
+        pool = _RecordingPool()
+        store = await wire_workshop_agent_grant_store(
+            None, pg_pool=pool, workspace_store=InMemoryWorkspaceStore()
+        )
+        assert isinstance(store, PgWorkshopAgentGrantStore)
+        # ensure_schema ran at wiring: exactly the grants DDL, nothing else.
+        assert pool.statements == [POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA]
+
+    async def test_a_supplied_pg_pool_wins_over_the_sqlite_conn(self) -> None:
+        pool = _RecordingPool()
+        store = await wire_workshop_agent_grant_store(
+            object(),  # a conn that must never be consulted
+            pg_pool=pool,
+            workspace_store=InMemoryWorkspaceStore(),
+        )
+        assert isinstance(store, PgWorkshopAgentGrantStore)
+        assert pool.statements == [POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA]
+
+    async def test_wire_grant_store_persistence_failure_is_never_downgraded_to_memory(
+        self, tmp_path: Any
+    ) -> None:
+        import sqlite3
+
+        import aiosqlite
+
+        conn = await aiosqlite.connect(tmp_path / "broken-grants.db")
+        await conn.close()
+        # A wiring whose persistence layer refuses propagates the refusal: it
+        # must not hand back an in-process store that only looks the same,
+        # because an authority that forgets its own revocations is worse than
+        # a startup that fails loudly. aiosqlite answers a closed connection
+        # with ValueError; the driver family covers the rest.
+        with pytest.raises((sqlite3.Error, ValueError)):
+            await wire_workshop_agent_grant_store(conn, workspace_store=InMemoryWorkspaceStore())
+
+
+async def test_container_exposes_the_workshop_agent_grant_store() -> None:
+    container = await create_container(AgentConfig(router_api_key="test-key"))
+    assert container.workshop_agent_grant_store is not None, (
+        "container.workshop_agent_grant_store is not wired"
+    )
