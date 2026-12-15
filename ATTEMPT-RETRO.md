@@ -1,20 +1,17 @@
 ## What I tried
-- Preserved clean starting HEAD cafae4f723180ff0e070c858a0d958b74de485c9 after `git log --oneline -20`, `git diff --stat`, and status; prior implementation/retros remain in history.
-- Froze scope to #2724 and supplied dispatch; read prior validation, certification ledger, adjacent forwarding source/tests, Proposed interaction ADR and Accepted crypto-bound approvals ADR.
-- Ran exact vulture repair command, certification --json/--gate, ruff check/format, eight-path focused pytest pack, hive HITL/interaction regressions, suite inventory and doc-link checks.
-- Added docs/testing/issue-2724-validation-cafae4f7.md with current measurements and explicit acceptance limits. No speculative source, claim or ledger changes; no tests added.
+- Verified clean starting HEAD 59fa9e59a4 (assigned head); develop base 09ad85d61ee5 confirmed an ancestor — no sync conflict. Prior implementation preserved; no source/ledger edits.
+- Diagnosed the two immediately prior "attempts": job bbc709318f result.json shows a gemini provider error ~2 s in (thought_signature 400) — no validation work was done; the substantive prior state is attempt 3's BLOCKED retro at this head.
+- Read all 722 captured comments through 2026-12-15T00:31:15Z: only progress markers + provider-error retro, no owner CI/UAT artifact. Job directory again has no check-*.log — driver verification unavailable; everything re-executed locally.
+- Executed full battery at this head: cert --json (ADMISSIBLE 9/9, certified=False), cert --gate (exit 1 as designed), CI-exact vulture (1195=1195), ruff check/format (exit 0), focused pack (305 passed, 1 xfailed), suite inventory (21 ok), doc links (0 broken), hive HITL/interaction (169 passed).
+- NEW this round: real-PG pack re-executed at this head — fresh PG18 database migrated alembic zero→077, MAISTRO_REQUIRE_PG_LEGS=1, 47 passed / 0 skipped (durable invite store, replica races, independent-branch progress, real-OIDC door, HTTP→PG continuation, SIGKILL process restart). Recorded in docs/testing/issue-2724-validation-59fa9e59.md.
 ## What worked
-- Vulture: 1195 reviewed identities = 1195 findings, unclassified=0, never_allowlist=0. No repair justified.
-- Focused pack: 305 passed, 1 xfailed (reference-store reconstruction limitation); hive regressions: 169 passed.
-- Ruff check/format passed (8141 files); inventory matched 21 suites / 41845 unique identities; doc links: zero broken.
-- Preflight: ADMISSIBLE, 9/9 surfaces, missing=[], certified=false at exact starting HEAD.
+- Every lane-executable check is green at 59fa9e59a4; the strict certification gate's exit 1 is the designed refusal of an empty claims table (ledger exit_ready=false, candidate_sha=null, claims={}).
+- Real-PG legs confirm the shipped composition end-to-end on real PostgreSQL 18 at alembic 077, closing the "not re-executed at this head" gap from the prior two rounds.
+- Operator-environment error caught and documented: asyncpg rejects the postgresql+asyncpg:// dialect form in MAISTRO_TEST_PG_DSN (31 setup errors); plain postgresql:// passes — first failing run preserved as evidence, not hidden.
 ## What didn't
-- Strict certification exited 1: "#2724 ADMISSIBLE at cafae4f723180ff0e070c858a0d958b74de485c9: landed=9/9 missing=none". Availability is not certification; ledger remains exit_ready=false and claims empty.
-- Supplied job directory contains no `check-*.log`; driver verification unavailable. Newest supplied comments contain only progress markers and repeated retros, not new owner CI/UAT artifacts.
-- Guessed ADR filename read failed: "ENOENT: no such file or directory". Resolved actual d0dc filename to save-as-template provenance; did not infer execution-spine governance from it.
-- Real-PG tests and deployed Entra/Google UAT were not re-executed this focused round; prior green claims are not new evidence.
+- AC4 remains unmet and unmet-by-design from this lane: no owner-supplied hosted CI at a pinned candidate SHA and no deployed email → Entra AND Google → scoped UI → exact-effect signing UAT exists anywhere in the supplied dispatch; the lane may not push and must not hand-edit claims.
+- No check-*.log was supplied for the eleventh consecutive round; driver verification stays unavailable.
 ## What might work next
-- Owner supplies green hosted CI and deployed email → both Entra and Google → scoped UI → exact-effect signing positive/negative UAT pinned to a candidate SHA.
-- Re-execute real-PG lifecycle legs at that candidate, record truthful certification claims, then require strict --gate success.
-- Do not repeat local-only repair without a new failing gate or new owner artifact. Previous full retro preserved at cafae4f723:ATTEMPT-RETRO.md.
-- Checked 1 issue; certified 0; skipped 0 issues; BLOCKED on external evidence, not unbanked vulture debt.
+- Owner supplies green hosted CI pinned to a candidate SHA plus deployed positive/negative UAT (both providers, scoped UI, exact-effect signing); then a certification round re-runs real-PG legs and requires strict --gate success against truthful claims.
+- Do not repeat local-only validation without a new failing gate or new owner artifact; everything executable is already green at this head. Previous full retro preserved at cafae4f723:ATTEMPT-RETRO.md.
+- Checked 1 issue; certified 0; skipped 0; BLOCKED on external owner evidence, not on unbanked vulture debt.
