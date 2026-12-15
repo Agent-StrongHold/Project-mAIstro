@@ -22,3 +22,9 @@
 - Merge: all named CI-gate failures have local proof of fix; content gates (ruff/format/inventory/diff-coverage-exempt) green.
 - Optional evidence-strengthening only: Playwright e2e spec for the stacked panel; OS-process restart regression.
 - If the hive cadence wall-clock characterization test (`test_evolution_cadence_charter.py`, ~50s alone) ever reds a producer: that one is genuinely machine-speed (wall-clock assertion), needs its own discussion — do not blanket-raise ceilings for it.
+
+---
+## Historical appendices (full text preserved in git history)
+- **L2889 wallet-balance-model repair round 3** (develop `2d35c37280`, #2905): resolved the preserved develop-sync conflict (this lane primary, L2884/L2889 appendices). Re-validated `c41c0564ea`'s fix (`28fbc3e8bd`) with CI argv — three real failures (ruff I001 `_coin_ledger.py`, format `test_wallet_balance.py:570`, stale-baseline verify `1628 vs 1629 modules`) — reachability baseline re-derived via `capture-baseline-provenance.py --mode capture` (full, never `--only`, which drops inventory rows); inventory note `2889-wallet-balance-model.md` +31→+33; all quality gates + suites green at `28fbc3e8bd`. Gotcha: `uv sync --locked --extra dev` alone lacks `maistro_bootstrap`/pyright/xenon for gate parity — CI installs `--all-extras`.
+- **L2884 stale-baseline round 2** (`330ca84812`): capture tooling + gate wiring, 37 tests.
+- **L2885 repair round 1** (`9bf24e1bc5`): ADR-081226-7248 outbox reconciliation, 4 falsified regressions.
