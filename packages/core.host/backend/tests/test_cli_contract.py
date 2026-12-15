@@ -28,9 +28,7 @@ if str(_BACKEND) not in sys.path:
 
 import stores  # noqa: E402
 
-_FRONTEND_CLI_PAGE = (
-    _BACKEND.parent.parent / "core.shell" / "src" / "pages" / "CLI.tsx"
-).resolve()
+_FRONTEND_CLI_PAGE = (_BACKEND.parent.parent / "core.shell" / "src" / "pages" / "CLI.tsx").resolve()
 
 # The shipped command set. If you add a command to the registry, this is the
 # line that makes you update the manifest consumers deliberately.

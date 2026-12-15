@@ -261,9 +261,7 @@ class TestAnExceptionCannotUndoADenial:
 
         failures = gate.audit()
 
-        assert any(
-            "packages/core.shell/dist/.env" in message for message in failures
-        ), failures
+        assert any("packages/core.shell/dist/.env" in message for message in failures), failures
 
     def test_the_same_exception_above_them_is_fine(self, gate, bench) -> None:
         """Which is why the real files put the secret denials last."""

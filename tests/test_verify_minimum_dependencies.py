@@ -228,9 +228,7 @@ class TestDeclaredFloors:
         state the same PyJWT floor, or one install path silently keeps the
         vulnerable range the other fixed."""
         core = gate.declared_requirement(ROOT / "packages/maistro-core", "pyjwt")
-        text = (ROOT / "packages/core.host/backend/requirements.txt").read_text(
-            encoding="utf-8"
-        )
+        text = (ROOT / "packages/core.host/backend/requirements.txt").read_text(encoding="utf-8")
         line = next(
             stripped for raw in text.splitlines() if (stripped := raw.strip()).startswith("pyjwt")
         )
@@ -276,9 +274,7 @@ class TestDeclaredFloors:
         of failing a runner.
         """
         declared = gate.declared_dependencies(ROOT / "packages/maistro-core")
-        text = (ROOT / "packages/core.host/backend/requirements.txt").read_text(
-            encoding="utf-8"
-        )
+        text = (ROOT / "packages/core.host/backend/requirements.txt").read_text(encoding="utf-8")
         restated: set[str] = set()
         for raw in text.splitlines():
             line = raw.strip()

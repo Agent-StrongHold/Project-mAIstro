@@ -20,12 +20,7 @@ DESIGN_SRC = Path(__file__).resolve().parents[1] / "src" / "maistro_design"
 # into the canvas package contribution tree; this gate follows them (same
 # location scripts/check-design-model-egress.py scans).
 FRONTEND_PAGES = (
-    Path(__file__).resolve().parents[2]
-    / "core.host"
-    / "frontend"
-    / "src"
-    / "packages"
-    / "canvas"
+    Path(__file__).resolve().parents[2] / "core.host" / "frontend" / "src" / "packages" / "canvas"
 )
 
 #: Provider SDKs a design module must never import, directly or via alias.

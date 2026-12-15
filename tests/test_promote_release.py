@@ -567,9 +567,7 @@ def test_adopt_wheels_fails_closed_when_the_record_describes_another_tree(
 
 
 def complete_evidence() -> dict:
-    return make_evidence(
-        images={"maistro-engine": ENGINE_DIGEST, "core-host": CONDUCTOR_DIGEST}
-    )
+    return make_evidence(images={"maistro-engine": ENGINE_DIGEST, "core-host": CONDUCTOR_DIGEST})
 
 
 def write_evidence(tmp_path: Path, evidence: dict) -> Path:

@@ -33,7 +33,7 @@ import re
 from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
-FRONTEND_SRC = BACKEND_DIR.parent / "frontend" / "src"
+FRONTEND_SRC = BACKEND_DIR.parent.parent / "core.shell" / "src"
 MANIFEST_PATH = FRONTEND_SRC / "packages" / "manifest.json"
 MAIN_PATH = BACKEND_DIR / "main.py"
 

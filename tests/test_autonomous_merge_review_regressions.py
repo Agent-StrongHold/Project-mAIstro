@@ -29,16 +29,12 @@ def test_hive_requirements_change_is_yellow():
 
 
 def test_filename_auth_boundary_is_yellow():
-    result = mod.assess(
-        [cf("packages/core.host/backend/routes/auth.py")], "", head_ref="chatgpt/x"
-    )
+    result = mod.assess([cf("packages/core.host/backend/routes/auth.py")], "", head_ref="chatgpt/x")
     assert result.risk == "yellow" and not result.eligible
 
 
 def test_test_files_outside_tests_directories_are_protected():
-    findings = mod.integrity_findings(
-        "", [cf("packages/core.shell/e2e/app.spec.ts", "D")]
-    )
+    findings = mod.integrity_findings("", [cf("packages/core.shell/e2e/app.spec.ts", "D")])
     assert findings == ["test file deleted: packages/core.shell/e2e/app.spec.ts"]
 
 

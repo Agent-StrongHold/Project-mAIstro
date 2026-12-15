@@ -118,9 +118,7 @@ def test_a_live_entry_whose_asset_is_missing_fails(gate, tree: Path) -> None:
 def test_new_importers_of_a_retiring_page_router_or_store_fail(gate, tree: Path) -> None:
     _write(tree, "packages/core.shell/src/Home.tsx", 'import D from "./pages/Docs";\n')
     _write(tree, "packages/core.host/backend/main.py", "from routes import memory\n")
-    _write(
-        tree, "packages/core.host/backend/services/x.py", "import stores\nstores.dag_runs\n"
-    )
+    _write(tree, "packages/core.host/backend/services/x.py", "import stores\nstores.dag_runs\n")
     _write(tree, "packages/core.host/backend/tests/test_x.py", "from routes import memory\n")
     entries = [
         _entry(),

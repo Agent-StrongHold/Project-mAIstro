@@ -18,12 +18,7 @@ from maistro.personas.rubric import (
 
 FIXTURES = Path(__file__).parent / "fixtures"
 LEGACY_DEPT_YAML = (
-    Path(__file__).parents[3]
-    / "core.host"
-    / "eval"
-    / "departments"
-    / "yaml"
-    / "marketing.yaml"
+    Path(__file__).parents[3] / "core.host" / "eval" / "departments" / "yaml" / "marketing.yaml"
 )
 
 

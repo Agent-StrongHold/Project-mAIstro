@@ -36,9 +36,7 @@ from maistro.security.permission_policy import PERMISSION_PRESETS, build_permiss
 from maistro_server.main import _security_config
 from tests._compose_render import MissingRequired, _environment
 
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[2] / "packages" / "core.host" / "backend")
-)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "packages" / "core.host" / "backend"))
 
 from config import Settings as HiveSettings
 from services.tool_executor import TOOLS

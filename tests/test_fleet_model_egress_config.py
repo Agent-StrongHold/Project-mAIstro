@@ -37,9 +37,7 @@ from maistro.providers.types import RouterBudget, RoutingTask
 # tests/security/test_sentinel_permission_table_armed.py does for the same
 # reason; a module file also beats any namespace-package portion regardless
 # of position, so the import cannot be order-dependent.
-sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "packages" / "core.host" / "backend")
-)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packages" / "core.host" / "backend"))
 
 ROOT = Path(__file__).resolve().parents[1]
 LITELLM_CONFIG = ROOT / "litellm_config.yaml"
@@ -168,10 +166,7 @@ def test_litellm_service_is_db_less_and_config_driven() -> None:
     # And the rendered raw string is exactly what the consumer parser accepts.
     from config import parse_provider_gateway_keys
 
-    assert (
-        parse_provider_gateway_keys(rendered["core-host"]["MAISTRO_PROVIDER_GATEWAY_KEYS"])
-        == {}
-    )
+    assert parse_provider_gateway_keys(rendered["core-host"]["MAISTRO_PROVIDER_GATEWAY_KEYS"]) == {}
 
 
 def _dev_required() -> dict[str, str]:
