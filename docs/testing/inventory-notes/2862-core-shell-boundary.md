@@ -413,3 +413,32 @@ suites, 41554 identities, 0 duplicates):
   worksurface shell scope (pattern picker, import/export, widget registry) stays with
   open siblings #2861/#2863/#2864 per the issue's dependency line. No in-lane repair
   exists that does not duplicate another issue's authority.
+
+## Repair round 9 (2026-12-15, head d4b76b287a32) — full re-validation, dependency gate characterized
+
+No tests added, removed or changed this round (no inventory delta). Full fresh
+evidence in `2862-REPAIR-ROUND9.md`; summary of executed results:
+
+- All in-lane gates re-run green at d4b76b287a32: ruff check/format (8026 files),
+  CI-exact vulture 1195→1195 (unclassified 0, never_allowlist 0),
+  `test_shell_package_contract` + `test_degraded_mode_surface` 14 passed,
+  `node --test tests/ci/shell-boundary.test.cjs` 5/5, retirement 89 entries / 78
+  tolerated importers, branding + merge-marker gates OK, `npm run build` green.
+- DoD negative probe re-executed fresh: a new shell file re-exporting canvas
+  DesignStudio failed `npm run build` with `core.shell boundary violation (issue
+  #2862)` before compilation; probe removed in the same command, tree clean.
+- `e2e/package-mount-report.spec.ts` 3/3 fresh (honest requires-package state when
+  a required router is unmounted; mounted → contributed page).
+- AC1 end-state reconfirmed unmet by the fresh build (same subsystem chunk set as
+  round 8). The candidate in-lane repairs were each evaluated and rejected with
+  recorded reasons (route deletion = open #2274 authority under decision 7;
+  package-manifest re-pointing = duplicates open #2552 module-registry authority;
+  further stateless extraction = explicitly not acceptance; alias-gate hardening =
+  unreachable hole — no tsconfig paths/Vite aliases exist; ledger amendment =
+  vulture passes exactly). Fragment→owner map recorded in 2862-REPAIR-ROUND9.md:
+  worksurface scope → #2861/#2863/#2864, worksurface tabs → #2553, module registry
+  → #2552, persistent composition runtime → #2554, route burn → #2274 (all open at
+  snapshot 2026-12-15T00:52Z; issue body declares "Depends on #2861, #2551, #2274").
+- Verdict BLOCKED (dependency-gated, handoff-ready): not a develop-sync conflict —
+  origin/develop (09ad85d61ee) is the merge-base ancestor of HEAD. The lane resumes
+  when #2274 lands route burn and/or #2861/#2863/#2864 land the worksurface scope.
