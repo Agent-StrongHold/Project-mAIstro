@@ -24,11 +24,11 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from maistro.http import shared_client
 from maistro.security.redact import redact
@@ -85,6 +85,20 @@ _KNOWN_CHECK_STATUSES: frozenset[str] = frozenset(
 _KNOWN_OVERALL_STATES: frozenset[str] = frozenset(
     {"passing", "failing", "pending", "no_checks", "cancelled", "skipped", "degraded"}
 )
+
+
+def _validate_check_status(value: str) -> str:
+    if value not in _KNOWN_CHECK_STATUSES:
+        raise ValueError(f"unsupported check status: {value!r}")
+    return value
+
+
+def _validate_checks_overall_state(value: str) -> str:
+    if value not in _KNOWN_OVERALL_STATES:
+        raise ValueError(f"unsupported checks overall state: {value!r}")
+    return value
+
+
 _KNOWN_CHECK_CONCLUSIONS: frozenset[str] = frozenset(
     {
         "success",
@@ -195,20 +209,13 @@ class GitHubCheckRun(BaseModel):
 
     check_run_id: int
     name: str
-    status: CheckStatus
+    status: Annotated[CheckStatus, AfterValidator(_validate_check_status)]
     conclusion: CheckConclusion | None = None
     head_sha: str
     check_app: str | None = None
     web_url: str | None = None
     started_at: str | None = None
     completed_at: str | None = None
-
-    @field_validator("status")
-    @classmethod
-    def _validate_status(cls, value: str) -> str:
-        if value not in _KNOWN_CHECK_STATUSES:
-            raise ValueError(f"unsupported check status: {value!r}")
-        return value
 
 
 class GitHubChecksSummary(BaseModel):
@@ -217,7 +224,7 @@ class GitHubChecksSummary(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     head_sha: str
-    overall_state: ChecksOverallState
+    overall_state: Annotated[ChecksOverallState, AfterValidator(_validate_checks_overall_state)]
     total_count: int
     passed_count: int
     failed_count: int
@@ -226,13 +233,6 @@ class GitHubChecksSummary(BaseModel):
     cancelled_count: int
     observed_at: str
     checks: tuple[GitHubCheckRun, ...] = Field(default_factory=tuple)
-
-    @field_validator("overall_state")
-    @classmethod
-    def _validate_overall_state(cls, value: str) -> str:
-        if value not in _KNOWN_OVERALL_STATES:
-            raise ValueError(f"unsupported checks overall state: {value!r}")
-        return value
 
 
 def parse_repo_full_name(repo: str) -> tuple[str, str]:

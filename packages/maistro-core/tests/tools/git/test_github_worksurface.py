@@ -10,7 +10,20 @@ import pytest
 
 from maistro.tools.git.github_worksurface import (
     GitHubCheckRun,
+    GitHubChecksSummary,
     GitHubWorksurfaceReadError,
+    _auth_headers,
+    _closing_keyword_evidence,
+    _collect_pr_links,
+    _extract_author_login,
+    _extract_issue_labels,
+    _extract_next_page_cursor,
+    _heuristic_mention_evidence,
+    _parse_rate_limit,
+    _project_changed_files,
+    _project_issue_item,
+    _timeline_event_pr_link,
+    _timeline_linked_pr_numbers,
     fetch_issue_linked_prs,
     fetch_issues,
     fetch_pr_checks,
@@ -54,6 +67,8 @@ class TestValidationAndSanitization:
         assert trusted_github_web_url("https://github.com/org/repo/issues/42") == (
             "https://github.com/org/repo/issues/42"
         )
+        assert trusted_github_web_url(None) is None
+        assert trusted_github_web_url("   ") is None
         assert trusted_github_web_url("javascript:alert(1)") is None
         assert trusted_github_web_url("http://github.com/org/repo") is None
         assert trusted_github_web_url("https://evil.example/org/repo") is None
@@ -65,6 +80,34 @@ class TestValidationAndSanitization:
         assert "\x00" not in cleaned
         assert "\x07" not in cleaned
         assert "ghp_" not in cleaned
+        assert sanitize_untrusted_text(None, max_len=200) == ""
+        assert sanitize_untrusted_text("  \x00  ", max_len=200) == ""
+        assert "Authorization" not in _auth_headers(None)
+        assert _parse_rate_limit({"Retry-After": "12", "X-RateLimit-Reset": "1893456000"})[0] == 12
+        assert _extract_next_page_cursor({}) is None
+        assert _closing_keyword_evidence("fixes #99", 42) is None
+        assert _heuristic_mention_evidence("see #99", 42) is None
+        assert _extract_issue_labels("not-a-list") == ()
+        assert _extract_issue_labels([{"name": "   "}, "bug"]) == ("bug",)
+        assert _extract_author_login("not-a-dict") == ""
+        assert _project_issue_item({"number": 0}, web_base="https://github.com") is None
+        assert _project_changed_files("not-a-list") == ()
+        assert _project_changed_files(["not-a-dict"]) == ()
+        assert _timeline_event_pr_link("not-a-dict") is None
+        assert _timeline_event_pr_link({"event": "commented"}) is None
+        assert _timeline_event_pr_link({"event": "cross-referenced", "source": {}}) is None
+        assert (
+            _timeline_event_pr_link(
+                {
+                    "event": "cross-referenced",
+                    "source": {"issue": {"pull_request": {}, "number": 0}},
+                }
+            )
+            is None
+        )
+        assert _timeline_linked_pr_numbers("not-a-list") == {}
+        assert _collect_pr_links("not-a-list", 42, {}) == ({}, {})
+        assert _collect_pr_links(["bad", {"number": 5, "title": "no match"}], 42, {})[1] == {}
 
 
 class TestSummarizeChecksTruthfulness:
@@ -90,6 +133,20 @@ class TestSummarizeChecksTruthfulness:
         assert summary.overall_state == "no_checks"
         assert summary.total_count == 0
         assert summary.passed_count == 0
+        with pytest.raises(ValueError, match="unsupported check status"):
+            self._run(99, "bad", status="invalid")
+        with pytest.raises(ValueError, match="unsupported checks overall state"):
+            GitHubChecksSummary(
+                head_sha="aaaaaaa1111111",
+                overall_state="invalid",
+                total_count=0,
+                passed_count=0,
+                failed_count=0,
+                pending_count=0,
+                skipped_count=0,
+                cancelled_count=0,
+                observed_at="2026-01-01T00:00:00Z",
+            )
 
     def test_all_passing_checks_report_passing(self) -> None:
         summary = summarize_checks("aaaaaaa1111111", [self._run(1, "unit"), self._run(2, "lint")])
