@@ -203,6 +203,46 @@ Re-validation at the merged head `eb5e586bc5` (all exit 0 unless noted):
 CI status: "Container scan + SBOM + cosign: in_progress" remains a hosted pipeline
 stage, not a code failure; nothing actionable in-repo.
 
+### Round 6 (verification at `b7493d5be858`): driver checks present and green; debug-instrumentation pitfall pinned
+
+Independent re-verification, no production or test change (`git diff 2b7cccd978 HEAD
+-- packages/` still empty):
+
+- The lane driver's promised `check-*.log` files were present in THIS job directory
+  and all green (uv sync, ruff check, ruff format --check, targeted pytest 9 passed
+  1 skipped, suite inventory ok).
+- The named CI failure `coverage (registry + extension suites)` is infra, not code:
+  its log ends `##[error]Failed to CreateArtifact: Unable to make request: ENOTFOUND`
+  (artifact upload after a successful run), and the failing `Coverage gate` shows
+  `coverage-registry-ext: dependency did not succeed` — pure cascade. The job's three
+  exact coverage commands pass locally: registry 366 passed, ext-harness 273 passed,
+  ext-sdk 147 passed; the branch touches none of the measured sources
+  (`git diff --name-only origin/develop HEAD -- packages/maistro-registry
+  packages/maistro-ext-harness packages/maistro-ext-sdk` is empty).
+- Previous block (develop sync conflict): confirmed resolved — merge `eb5e586bc5`,
+  `git merge-base --is-ancestor origin/develop HEAD` true, `git diff --numstat
+  origin/develop HEAD -- quality/` empty, worktree clean.
+- Battery neighborhood under the **documented** reproduction shape (`PYTHONASYNCIODEBUG=1`
+  + `sys.set_coroutine_origin_tracking_depth(25)`, migrated scratch PG):
+  **916 passed, 4 skipped, 41.31s, 0 `Connection._cancel` "never awaited", 0
+  unraisables, 0 unclosed** (`/tmp/2876-battery-verify-documented.log`); without
+  asyncio debug: 916 passed, 4 skipped, 34.53s (`/tmp/2876-battery-verify-r4.log`).
+  Memory+tasks+named hive file: **2018 passed, 10 skipped, 0 occurrences of the fixed
+  family** (`/tmp/2876-mem-tasks-verify.log`; count grew 1999→2018 from develop-side
+  test additions). Gates: vulture CI argv 1195→1195, stale-baselines 3 artifacts ok,
+  doc links, backlog consistency — all exit 0.
+- **Pitfall for future verifiers**: running the battery with the env var
+  `PYTHONTRACEMALLOC=25` (allocation tracing from interpreter start) instead of the
+  documented `sys.set_coroutine_origin_tracking_depth(25)` slows the suite ~18x
+  (748–954s vs 41s) and deterministically fails 3 settle-window tests in
+  `test_runner_cancellation_receipt.py` (`task_cancellation_did_not_settle count=1`
+  at the runner's ~5s internal window; the receipt still reconciles, in teardown).
+  Three runs confirmed (two on the migrated DB, one on a fresh DB — DB state is not
+  the variable). Attribution, not regression: the file passes in isolation; the same
+  battery is green at this head under the documented conditions; prior rounds' logs
+  show 41–49s batteries (their env never had allocation tracing active). Do not
+  misread those 3 failures as a #2876 regression.
+
 ## Reproduction command shape (unchanged from prior rounds)
 
 Set `MAISTRO_TEST_PG_DSN` and `DATABASE_URL` to a dedicated migrated scratch
