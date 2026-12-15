@@ -5,13 +5,17 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from maistro.agents.recipes import RecipeRegistry
 from maistro.agents.spawner.variant_selector import VariantSelector
 from maistro.agents.spec.agent_spec import AgentOutput, AgentSpec, ErrorType
 from maistro.agents.spec.schemas import resolve_schema
 from maistro.agents.spec.structured_output import StructuredOutputParser
+from maistro.agents.wallet_spawn import allocate_spawn_wallet
+
+if TYPE_CHECKING:
+    from maistro.protocols.coins import CoinLedger
 
 logger = logging.getLogger(__name__)
 
@@ -65,12 +69,14 @@ class Spawner:
         langfuse_tracer: object | None = None,
         variant_selector: VariantSelector | None = None,
         recipe_registry: RecipeRegistry | None = None,
+        coin_ledger: CoinLedger | None = None,
     ) -> None:
         self._llm = llm_caller
         self._pm: _PromptManager | None = prompt_manager
         self._tracer = langfuse_tracer
         self._vs = variant_selector
         self._rr = recipe_registry
+        self._coin_ledger = coin_ledger
         self._parser = StructuredOutputParser(max_retries=2)
 
     async def spawn(self, spec: AgentSpec) -> AgentOutput:
@@ -86,6 +92,30 @@ class Spawner:
             tier_used=spec.tier,
             variant_used=spec.prompt_label,
         )
+        # Wallet economy (#2889 slice 2): a spec that carries its own balance
+        # is allocated on the wired ledger *before* any model call, so the
+        # spawned agent pays from its own principal — never from its parent's
+        # account. Allocation is idempotent by child principal id (a replayed
+        # spawn is the same grant, never a second debit), and every refusal —
+        # no wired ledger, an overdrawn parent, a cap ref outside the
+        # parent's chain — fails the spawn before the model call instead of
+        # running on someone else's money.
+        if spec.wallet_allocation is not None:
+            if self._coin_ledger is None:
+                output.mark_error(
+                    "spec demands its own wallet balance but this spawner wired no "
+                    "CoinLedger; refusing to run on another principal's money",
+                    ErrorType.DEPENDENCY_FAILED,
+                )
+                return output
+            try:
+                await allocate_spawn_wallet(self._coin_ledger, spec)
+            except ValueError as exc:
+                output.mark_error(
+                    f"wallet allocation refused: {exc}",
+                    ErrorType.DEPENDENCY_FAILED,
+                )
+                return output
         span_id = self._open_span(spec, output)
         try:
             await self._execute(spec, result_type, output)

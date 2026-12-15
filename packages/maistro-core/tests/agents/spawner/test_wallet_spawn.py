@@ -1,0 +1,371 @@
+"""Subagent spawn with wallet allocation (#2889 slice 2, `subagent-wallet-spawn`).
+
+Exercises the two seams where a spawned child comes to hold money of its own:
+
+- the spawn funnel (`Spawner.spawn`): a spec carrying `wallet_allocation` is
+  allocated on the wired `CoinLedger` *before* any model call; every refusal
+  (no ledger, overdrawn parent, cap ref outside the parent's chain) fails the
+  spawn without a model call and without minting anything; a replayed spawn
+  is the same grant, never a second debit; and a spec without an allocation
+  never touches the ledger;
+- the roster factory (`scope_agent_coin_ledger`): a subagent identity gets a
+  `PrincipalWallet` scoped to the principal it names, half grants are
+  refused, roster roots keep the raw ledger, and a scoped identity fails its
+  charge loudly rather than billing through the shared ledger (the charge
+  seam names the principal in slice 3);
+- the identity axis stays structural: the child's Lightning key position is
+  the parent's path extended by one clean segment, and its fingerprint is
+  deterministic in the path.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from maistro.agents.base import Agent
+from maistro.agents.spawner.spawner import Spawner
+from maistro.agents.spec.agent_spec import AgentRole, AgentSpec, ErrorType, SpawnWalletAllocation
+from maistro.agents.strategies.direct import DirectStrategy
+from maistro.agents.wallet_spawn import (
+    allocate_spawn_wallet,
+    derive_child_lightning_key_path,
+    lightning_key_fingerprint,
+    scope_agent_coin_ledger,
+)
+from maistro.protocols.coins import PrincipalWallet
+from maistro.types.agent import AgentIdentity
+from maistro.types.errors import ConfigError
+from maistro.types.wallet import WalletAllocation
+
+from .._coin_ledger import (
+    WALLET_ROOT_BALANCE,
+    WALLET_ROOT_CAP_REF,
+    WALLET_ROOT_PRINCIPAL,
+    MemoryCoinLedger,
+)
+
+#: The epic's AC-1 shape: a maistro holding half of the root, and the
+#: subagent holding half of *that* — two strict carves down one chain.
+MAISTRO_PRINCIPAL = "maistro-1"
+MAISTRO_CAP_REF = f"{WALLET_ROOT_CAP_REF}/maistro-1"
+MAISTRO_BALANCE = WALLET_ROOT_BALANCE // 2
+SUBAGENT_PRINCIPAL = "subagent-1"
+SUBAGENT_CAP_REF = f"{MAISTRO_CAP_REF}/subagent-1"
+
+
+class FakeLLM:
+    """Records model calls so refusals are provable by absence of a call."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    async def call(self, system, user, *, model, temperature, max_tokens, tier, lane):
+        self.calls.append({"model": model})
+        return {"content": "ok", "model": model, "usage": {"total": 5}}
+
+
+class _ChargeResult:
+    """Just what `Agent._record_outcome` reads off a turn result."""
+
+    input_tokens = 10
+    output_tokens = 20
+
+    def __init__(self) -> None:
+        self.tool_history: list[dict[str, Any]] = []
+
+
+def _child_identity(**overrides: Any) -> AgentIdentity:
+    defaults: dict[str, Any] = {
+        "name": "subagent-1",
+        "wallet_principal_id": SUBAGENT_PRINCIPAL,
+        "lightning_key_fingerprint": lightning_key_fingerprint(SUBAGENT_CAP_REF),
+    }
+    defaults.update(overrides)
+    return AgentIdentity(**defaults)
+
+
+class _RecordingOutcomeStore:
+    """Accepts the Outcome `Agent._record_outcome` persists after charging."""
+
+    def __init__(self) -> None:
+        self.recorded: list[Any] = []
+
+    async def record(self, outcome: Any) -> None:
+        self.recorded.append(outcome)
+
+
+async def _carve_maistro(ledger: MemoryCoinLedger) -> None:
+    """Give the maistro its own half of the root (the slice-1 operation)."""
+    root = PrincipalWallet(ledger, WALLET_ROOT_PRINCIPAL)
+    await root.allocate(
+        WalletAllocation(
+            parent_principal_id=WALLET_ROOT_PRINCIPAL,
+            child_principal_id=MAISTRO_PRINCIPAL,
+            amount_microchips=MAISTRO_BALANCE,
+            cap_ref=MAISTRO_CAP_REF,
+        )
+    )
+
+
+def _wallet_spec(**overrides: Any) -> AgentSpec:
+    """A spawn request that demands the subagent grant: half the maistro."""
+    defaults: dict[str, Any] = {
+        "role": AgentRole.CODER,
+        "task_id": "t1",
+        "subtask_id": "s1",
+        "description": "do the thing on my own money",
+        "wallet_allocation": SpawnWalletAllocation(
+            parent_principal_id=MAISTRO_PRINCIPAL,
+            child_principal_id=SUBAGENT_PRINCIPAL,
+            amount_microchips=MAISTRO_BALANCE // 2,
+            cap_ref=SUBAGENT_CAP_REF,
+        ),
+    }
+    defaults.update(overrides)
+    return AgentSpec(**defaults)
+
+
+async def _funded_maistro_ledger() -> MemoryCoinLedger:
+    ledger = MemoryCoinLedger()
+    await _carve_maistro(ledger)
+    return ledger
+
+
+async def _spawned(ledger: MemoryCoinLedger, spec: AgentSpec) -> tuple[Any, list[dict[str, Any]]]:
+    llm = FakeLLM()
+    spawner = Spawner(llm, coin_ledger=ledger)
+    return await spawner.spawn(spec), llm.calls
+
+
+class TestSpawnAllocatesTheWalletGrant:
+    """Spawning with `wallet_allocation` mints the child on the ledger first."""
+
+    async def test_mints_child_at_half_of_maistro_with_strict_cap_subset(self) -> None:
+        # AC-1 (slice-2 half): 50% of the maistro's balance and a cap ref
+        # strictly below the maistro's — both hold after one spawn.
+        ledger = await _funded_maistro_ledger()
+        output, calls = await _spawned(ledger, _wallet_spec())
+
+        assert output.success is True, output.error
+        assert calls, "a funded spawn must reach the model"
+        child = await ledger.get_balance(SUBAGENT_PRINCIPAL)
+        assert child.balance_microchips == MAISTRO_BALANCE // 2
+        assert child.allocation_parent_id == MAISTRO_PRINCIPAL
+        assert child.cap_ref == SUBAGENT_CAP_REF
+        maistro = await ledger.get_balance(MAISTRO_PRINCIPAL)
+        assert maistro.balance_microchips == MAISTRO_BALANCE - MAISTRO_BALANCE // 2
+        # The cap is a strict subset: the child's ref extends the maistro's.
+        assert child.cap_ref != maistro.cap_ref
+        assert child.cap_ref.startswith(maistro.cap_ref + "/")
+
+    async def test_replayed_spawn_is_one_grant_never_two_debits(self) -> None:
+        ledger = await _funded_maistro_ledger()
+        spec = _wallet_spec()
+
+        first, _ = await _spawned(ledger, spec)
+        second, _ = await _spawned(ledger, spec)
+
+        assert first.success and second.success
+        child = await ledger.get_balance(SUBAGENT_PRINCIPAL)
+        assert child.balance_microchips == MAISTRO_BALANCE // 2
+        maistro = await ledger.get_balance(MAISTRO_PRINCIPAL)
+        assert maistro.balance_microchips == MAISTRO_BALANCE - MAISTRO_BALANCE // 2
+
+    async def test_direct_seam_returns_view_scoped_to_the_child(self) -> None:
+        ledger = await _funded_maistro_ledger()
+        view = await allocate_spawn_wallet(ledger, _wallet_spec())
+
+        assert isinstance(view, PrincipalWallet)
+        assert await view.get_balance() == await ledger.get_balance(SUBAGENT_PRINCIPAL)
+
+
+class TestSpawnRefusalsFailClosed:
+    """Every refused grant fails before the model call and mints nothing."""
+
+    async def test_no_wired_ledger_refuses_a_spec_that_demands_a_wallet(self) -> None:
+        ledger = await _funded_maistro_ledger()
+        llm = FakeLLM()
+        spawner = Spawner(llm)  # no coin_ledger wired
+        output = await spawner.spawn(_wallet_spec())
+
+        assert output.success is False
+        assert output.error_type is ErrorType.DEPENDENCY_FAILED
+        assert "no CoinLedger" in (output.error or "")
+        assert llm.calls == [], "a refused spawn must not reach the model"
+        with pytest.raises(KeyError):
+            await ledger.get_balance(SUBAGENT_PRINCIPAL)
+
+    async def test_overdrawn_parent_is_refused_and_untouched(self) -> None:
+        ledger = await _funded_maistro_ledger()
+        spec = _wallet_spec(
+            wallet_allocation=SpawnWalletAllocation(
+                parent_principal_id=MAISTRO_PRINCIPAL,
+                child_principal_id=SUBAGENT_PRINCIPAL,
+                amount_microchips=MAISTRO_BALANCE + 1,
+                cap_ref=SUBAGENT_CAP_REF,
+            )
+        )
+
+        output, calls = await _spawned(ledger, spec)
+
+        assert output.success is False
+        assert "wallet allocation refused" in (output.error or "")
+        assert calls == []
+        with pytest.raises(KeyError):
+            await ledger.get_balance(SUBAGENT_PRINCIPAL)
+        assert (await ledger.get_balance(MAISTRO_PRINCIPAL)).balance_microchips == MAISTRO_BALANCE
+
+    async def test_cap_ref_outside_the_parents_chain_is_refused(self) -> None:
+        ledger = await _funded_maistro_ledger()
+        spec = _wallet_spec(
+            wallet_allocation=SpawnWalletAllocation(
+                parent_principal_id=MAISTRO_PRINCIPAL,
+                child_principal_id=SUBAGENT_PRINCIPAL,
+                amount_microchips=MAISTRO_BALANCE // 2,
+                cap_ref=f"{WALLET_ROOT_CAP_REF}/sibling-chain",
+            )
+        )
+
+        output, calls = await _spawned(ledger, spec)
+
+        assert output.success is False
+        assert calls == []
+        with pytest.raises(KeyError):
+            await ledger.get_balance(SUBAGENT_PRINCIPAL)
+
+    async def test_walletless_spec_never_touches_the_ledger(self) -> None:
+        ledger = await _funded_maistro_ledger()
+        allocations_before = len(ledger.allocation_rows)
+        spec = AgentSpec(role=AgentRole.CODER, task_id="t1", subtask_id="s1", description="d")
+
+        output, calls = await _spawned(ledger, spec)
+
+        assert output.success is True
+        assert calls, "the plain funnel still runs"
+        assert len(ledger.allocation_rows) == allocations_before, (
+            "no spawn allocation without a grant"
+        )
+
+
+class TestFactoryScopesTheChildLedger:
+    """A subagent identity sees only its own principal's wallet."""
+
+    async def test_child_identity_gets_a_view_scoped_to_its_principal(self) -> None:
+        ledger = await _funded_maistro_ledger()
+        # Mint the child first: the identity's principal must exist for the
+        # scoped view to see its row (the spawn seam's job, exercised above).
+        await allocate_spawn_wallet(ledger, _wallet_spec())
+        view = scope_agent_coin_ledger(ledger, _child_identity())
+
+        assert isinstance(view, PrincipalWallet)
+        assert (await view.get_balance()).principal_id == SUBAGENT_PRINCIPAL
+        # The view moves the child's money and nothing beyond it.
+        receipt = await view.transfer(WALLET_ROOT_PRINCIPAL, 1, charge_key="child-spend")
+        assert receipt["transferred_microchips"] == 1
+
+    def test_roots_keep_the_raw_ledger_unchanged(self) -> None:
+        ledger = MemoryCoinLedger()
+        assert scope_agent_coin_ledger(ledger, AgentIdentity(name="root-agent")) is ledger
+
+    async def test_money_axis_without_the_identity_axis_is_refused(self) -> None:
+        ledger = await _funded_maistro_ledger()
+        with pytest.raises(ConfigError, match="half grant"):
+            scope_agent_coin_ledger(
+                ledger, AgentIdentity(name="s1", wallet_principal_id=SUBAGENT_PRINCIPAL)
+            )
+
+    async def test_identity_axis_without_money_is_refused(self) -> None:
+        ledger = MemoryCoinLedger()
+        with pytest.raises(ConfigError, match="half grant"):
+            scope_agent_coin_ledger(
+                ledger,
+                AgentIdentity(name="s1", lightning_key_fingerprint="a" * 32),
+            )
+
+
+class TestScopedAgentCannotBillThroughTheSharedLedger:
+    """The wallet half moves money; the billing half names the principal (slice 3)."""
+
+    def _agent(self, coin_ledger: Any) -> Agent:
+        return Agent(
+            identity=AgentIdentity(name="scoped-child"),
+            strategy=DirectStrategy(),
+            llm=object(),
+            context_builder=object(),
+            prompt_manager=object(),
+            warden=object(),
+            outcome_store=_RecordingOutcomeStore(),
+            coin_ledger=coin_ledger,
+        )
+
+    async def test_scoped_view_refuses_to_bill(self) -> None:
+        ledger = await _funded_maistro_ledger()
+        agent = self._agent(scope_agent_coin_ledger(ledger, _child_identity()))
+
+        with pytest.raises(RuntimeError, match="principal-scoped wallet view"):
+            await agent._record_outcome(
+                _ChargeResult(),
+                auth=None,
+                model="m",
+                session_id=None,
+                org_id="",
+                team_id="",
+                tool_had_failures=False,
+            )
+
+    async def test_the_raw_ledger_still_bills(self) -> None:
+        ledger = await _funded_maistro_ledger()
+        agent = self._agent(ledger)
+
+        await agent._record_outcome(
+            _ChargeResult(),
+            auth=None,
+            model="m",
+            session_id=None,
+            org_id="",
+            team_id="",
+            tool_had_failures=False,
+        )
+        assert ledger.rows, "the unscoped charge path is unchanged"
+        assert agent._outcome_store.recorded, "the Outcome still persists"
+
+
+class TestLightningKeyDerivation:
+    """The identity axis is structural containment below the parent's position."""
+
+    def test_child_path_extends_the_parents_path_by_one_segment(self) -> None:
+        parent = "m/44'/9000'/0'"
+        child = derive_child_lightning_key_path(parent, SUBAGENT_PRINCIPAL)
+        assert child == f"{parent}/{SUBAGENT_PRINCIPAL}"
+        grandchild = derive_child_lightning_key_path(child, "subagent-2")
+        assert grandchild.startswith(child + "/")
+
+    def test_fingerprint_is_deterministic_and_position_bound(self) -> None:
+        parent = "m/44'/9000'/0'"
+        first = lightning_key_fingerprint(derive_child_lightning_key_path(parent, "a"))
+        second = lightning_key_fingerprint(derive_child_lightning_key_path(parent, "a"))
+        other = lightning_key_fingerprint(derive_child_lightning_key_path(parent, "b"))
+        assert first == second
+        assert first != other
+        assert len(first) == 32
+        int(first, 16)  # hex
+
+    def test_refuses_positions_that_hang_from_nothing(self) -> None:
+        with pytest.raises(ValueError):
+            derive_child_lightning_key_path("", SUBAGENT_PRINCIPAL)
+        with pytest.raises(ValueError):
+            derive_child_lightning_key_path("m/44'/9000'/0'", "")
+        with pytest.raises(ValueError):
+            derive_child_lightning_key_path("m/44'/9000'/0'", "bad/segment")
+        with pytest.raises(ValueError):
+            lightning_key_fingerprint("")
+
+    async def test_allocate_refuses_a_spec_without_a_grant(self) -> None:
+        ledger = await _funded_maistro_ledger()
+        with pytest.raises(ValueError, match="no wallet_allocation"):
+            await allocate_spawn_wallet(
+                ledger,
+                AgentSpec(role=AgentRole.CODER, task_id="t", subtask_id="s", description="d"),
+            )
