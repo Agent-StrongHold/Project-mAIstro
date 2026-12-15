@@ -1,5 +1,35 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Independent verifier/writer round at `a2c34bdae0` — job `05e507bba2ca45c187fe6977d43a916d`
+
+**BLOCKED, not certified.** Exact head
+`a2c34bdae0abb4a8cf072fd188ff7c40d4641b65` (assigned starting head, unchanged;
+assigned develop base `b186f8b8f5` verified as an ancestor via merge
+`1fd78e3cd4`). Tree clean; nothing to salvage; no driver `check-*.log` files in
+the job directory (fourteenth consecutive round), so the full battery was
+re-executed fresh and independently — no prior claim trusted. Full command
+table and disposition: `docs/testing/issue-2724-validation-a2c34bdae0.md`.
+Highlights: certification gate **ADMISSIBLE landed=9/9** exit 0 at this SHA,
+strict `--gate` exit 1 as designed; ledger `exit_ready=false`,
+`candidate_sha=null`, `claims={}`; ruff check/format pass (8165 files);
+CI-exact vulture **1195=1195**; mypy clean (1051 files); suite inventory 21 ok;
+radon/promotion/reachability/execution-lifecycles/durable-tables/stale-
+baselines/provenance-verify/doc-links all exit 0. Tests: vectors +
+certification **188 passed / 1 xfailed** (documented reference-store boundary);
+real-PG legs under `MAISTRO_REQUIRE_PG_LEGS=1` on a container freshly migrated
+0→`077`: **42 passed** (shipped HTTP → real-PG continuation answer/cancel,
+shipped OIDC verifier over real loopback JWKS, SIGKILL'd real uvicorn restart,
+durable invite store, settlement replicas, human-branch both parameters) plus
+**167 passed** shipped-door composition/gateway/adversarial suites and **18
+passed** migration chain on the real server; AC3 **3671 core/server + 169
+hive** passed. External status: no owner CI/UAT artifact in the 2026-12-15T17:42Z
+capture (all 765 issue comments are lane retros); PR #2751 still draft,
+`mergeable_state: dirty`, head `00bb5399dd54` ≠ candidate, Coverage gate RED.
+AC4 (hosted CI at the pinned candidate SHA; deployed email → Entra AND Google →
+scoped UI → policy-required signing UAT) remains the sole blocker and is
+owner-supplied; the lane may not push. No test, source or quality-ledger change:
+suite inventory unchanged (21 ok), no inventory-delta note required.
+
 ## Verifier/writer round at `c7df40ef43` — job `94dee2d790f04a94bcece186962a69e9`
 
 **BLOCKED, not certified.** Exact head
