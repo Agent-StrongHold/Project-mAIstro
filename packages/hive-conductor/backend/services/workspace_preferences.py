@@ -26,7 +26,6 @@ ALLOWED_LANDING_PATHS: frozenset[str] = frozenset(
         "/chat",
         "/goals",
         "/backlog",
-        "/work-items",
     }
 )
 

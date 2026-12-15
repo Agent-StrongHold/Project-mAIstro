@@ -200,7 +200,6 @@ export default function Home() {
       <PageHeader
         title="Home"
         subtitle="Mission Control for this Workspace — compact projections over the same services the Agent and API use."
-        helpHref="/docs#workspaces"
       />
 
       {/* Setup checklist moved here from the retired Dashboard page (#2274):

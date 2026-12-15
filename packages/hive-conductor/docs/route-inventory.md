@@ -66,11 +66,9 @@ never appear in the rail (asserted by `navigation-coverage.spec.ts`):
 | `/dags` | DAG Builder | Graph editor as contextual editor host | #2554 (#65/#1036) |
 | `/dag-runs` | DAG Runs | run-list / run-card widgets + run inspector | #2554 (#65/#1036) |
 | `/schedules` | Schedules (scoped `schedules.write`) | Schedule widget + editor host | #2555 (#92) |
-| `/missions` | Missions | Backlog widget family (MERGE row) | #82 (M3-C) |
 | `/backlog` | Backlog | backlog-list / backlog-card widgets | #2555 (#82) |
 | `/capabilities` | Capabilities | Capability inspector/dialog from a Project | #2555 (#2273) |
 | `/quotas` | Quotas & Stats | Usage read-only widget where authorized | #718 (M3) |
-| `/knowledge` | KnowledgeBase | Memory widgets + inspector entries | #776, #1047 (M3-E) |
 | `/rsi` | RSI (scoped `rsi.execute`) | Run-inspection widgets over canonical RSI Runs | #51/#50 (M4/M5) |
 | `/containers` | Containers (scoped `containers.control`) | Operator utility widgets/inspector where scope allows | #382 |
 | `/cli` | CLI | Operator utility widgets/inspector where scope allows | #292 |
@@ -86,7 +84,6 @@ their absence from both chrome modes for the daily user.
 | Route | Surface | Entry point | Disposition | Owner |
 |---|---|---|---|---|
 | `/profile` | Profile | Drawer user chip (`NavLink` on the signed-in username) | PROJECT → settings service | #1050 |
-| `/docs` | Documentation | `helpHref="/docs#…"` contextual link rendered by `PageHeader` on most pages (Schedules, Attention, Quotas, Audit, Containers, Missions, Settings, CLI) | RETIRE (M3) | cutover plan §5 |
 | `/decks` | Deck Builder | Embedded editor inside Design Studio (deck mode → "Open Deck editor"); the standalone route is the deep link to the same editor | KEEP (own lane) | #286, #773, #95 |
 | `/w/:workspaceId/p/:projectId` | Project host (canonical Project tabs) | The Workspace toolbar's Project tab strip, shared deep links, and #1050 recent-return restore — deliberately no global capability rail; the host resolves the pair against the canonical Project store or refuses | KEEP | #2553 (M3-E) |
 
@@ -97,22 +94,26 @@ or hides them and this issue may not promote or retire them:
 
 | Route | Surface | Rationale for staying unlinked | Owner |
 |---|---|---|---|
-| `/work-items` | Jira drafts (WorkItems) | Legacy surface MERGEd into the Workspace backlog; permanent promotion would fight the M3-C cutover | #82 (M3-C) |
-| `/memory` | Memory | Legacy surface replaced by user model / Workspace memory | #776, #1047 (M3-E) |
+| `/memory` | Memory | Legacy surface replaced by user model / Workspace memory CRUD widgets once #2555 lands | #776, #1047, #2555 |
 | `/evolution` | Evolution Engine | Hidden for v1.0 per §9 ("DELETE/HIDE v1.0, restore v1.2"); route retirement itself is out of #1417's scope | #2275 (v1.2 restore; #51 Evolve impl) |
 
 `tests/e2e/navigation-coverage.spec.ts` asserts both halves of this contract:
 these routes still render (they are not deleted) and the shell renders no nav
 link for them.
 
-## Deleted capability surfaces (#2273) — redirect only
+## Deleted legacy surfaces (#2273, #2274) — redirect only or removed
 
 | Former route | Former surface | Disposition |
 |---|---|---|
-| `/agents` | Agents ("The Hive") | **DELETE** — page module removed; `Navigate` to `/capabilities` (replace); must not revive `Agents.tsx` |
-| `/mcp` | MCP / Integrations | **DELETE** — same; must not revive `MCP.tsx` |
-| `/skills` | Skills | **DELETE** — same; must not revive `Skills.tsx` |
-| `/topology` | Topology | **DELETE** — same; must not revive `Topology.tsx` |
+| `/dashboard` | Dashboard ("Live Operations") | **DELETE** (#2274 / PR #2460) — page module removed; `Navigate` to `/home` (replace) |
+| `/agents` | Agents ("The Hive") | **DELETE** (#2273) — page module removed; `Navigate` to `/capabilities` (replace); must not revive `Agents.tsx` |
+| `/mcp` | MCP / Integrations | **DELETE** (#2273) — same; must not revive `MCP.tsx` |
+| `/skills` | Skills | **DELETE** (#2273) — same; must not revive `Skills.tsx` |
+| `/topology` | Topology | **DELETE** (#2273) — same; must not revive `Topology.tsx` |
+| `/missions` | Missions | **DELETE** (#2274 / #82 MERGE) — page module removed; `Navigate` to `/backlog` (replace); must not revive `Missions.tsx` |
+| `/work-items` | Jira drafts (WorkItems) | **DELETE** (#2274 / #82 MERGE) — page module + `WorkItemDraftModal` removed; `Navigate` to `/backlog` (replace); must not revive `WorkItems.tsx` |
+| `/knowledge` | KnowledgeBase ("Inner Temple") | **DELETE** (#2274 / #776 / #1047) — page module removed; `Navigate` to `/profile` (replace); must not revive `KnowledgeBase.tsx` |
+| `/docs` (SPA) | Legacy static Docs page | **RETIRE** (#2274) — SPA route + `Docs.tsx` removed; backend FastAPI `/docs` Swagger UI remains |
 
 `navigation-coverage.spec.ts` and `workspace-capabilities-shell.spec.ts` assert
 these URLs land on Capabilities with the Capabilities heading rendered, and
@@ -144,6 +145,9 @@ One canonical entry per destination; no duplicate menu items.
 | `/mcp` | `/capabilities` (#2273 retirement redirect) | retirement redirect |
 | `/skills` | `/capabilities` (#2273 retirement redirect) | retirement redirect |
 | `/topology` | `/capabilities` (#2273 retirement redirect) | retirement redirect |
+| `/missions` | `/backlog` (#2274 / #82 MERGE retirement redirect) | retirement redirect |
+| `/work-items` | `/backlog` (#2274 / #82 MERGE retirement redirect) | retirement redirect |
+| `/knowledge` | `/profile` (#2274 retirement redirect) | retirement redirect |
 
 ## Auth / setup routes (outside the shell)
 
