@@ -233,3 +233,52 @@ agreement id, per-job consolidation applies only the mild tier once
 (`test_settle_to_user_applies_mild_consolidation_fee_once_per_job`), and
 `test_marketplace_ships_no_money_ledger` keeps the module free of `charge_usage` and stored
 balance state. Fakes for the money and verification seams live in the test module, not in `src`.
+
+## Develop-sync round — job 2156f4bbf5784d05b22e48ccb0b18f09 (merge 24ea73a400)
+
+`git fetch origin` moved `origin/develop` `330ca84812` → `2d35c37280` (#2905
+Per-Principal Balance & CoinLedger Integration — the #2889 balance-model slice:
+`protocols/coins.py` +`211`, new `types/wallet.py`, wallet/coin-ledger suites, and a
+re-captured `quality/reachability-baseline.json` 1628→1629 modules). The new commit
+was merged into this branch (sole conflict `ATTEMPT-RETRO.md`, own-primary +
+appendix; `quality/stale-baseline-inventory.json` auto-merged — this branch's
+`derived_from_commit: 37624f70b5` plus develop's new artifact `sha256`, and
+`git diff --numstat origin/develop HEAD -- quality/` shows exactly that one row, so
+no ledger row was lost). No test, source or ledger edit was made this round; the
+`inventory-delta` above is unchanged (+36).
+
+Fresh battery at merged head `24ea73a400` (CI-exact argv, `RATCHET_BASE_REV=origin/develop`):
+
+- `ruff check .` / `ruff format --check .` → exit 0 (8038 files formatted).
+- pytest marketplace + commercial-boundary + #2905's wallet/coin-ledger suites →
+  **82 passed** — the merged tree keeps the marketplace package and the expanded
+  CoinLedger protocol simultaneously green; `test_marketplace_ships_no_money_ledger`
+  and the boundary detector tests still pass alongside #2905's real
+  `PrincipalBalance` protocol work.
+- The nine AC-mapped tests pass by name (verbose log): AC1
+  `test_accept_bounty_with_sufficient_cap_succeeds` +
+  `test_release_credits_maistro_and_owner_balances`; AC2 `..._insufficient_cap_fails`,
+  `..._price_irrelevant_if_cap_missing`, `..._did_not_delegate_is_refused`,
+  `..._has_no_capability_injection_parameter`; AC3
+  `test_verify_invalid_delivery_refunds_escrow_and_records_strike`,
+  `test_dispute_delivery_refunds_and_records_strike`; AC4
+  `test_bench_score_resolvable_from_lightning_key`.
+- Gates exit 0: suite inventory (21 suites), reachability (75/1629 — the count
+  moved with develop's +1 module, unreachable multiset unchanged), dispositions
+  (28 groups), reachability provenance (no candidate-approved expansion),
+  ratchet provenance (60 consumers), shipped-surface truth (`--require-clean`),
+  stale-baselines (3 artifacts) and `capture-baseline-provenance.py --mode verify`
+  (the merged provenance row reproduces its derivation — the auto-merged field
+  combination is real, not hand-shaped), backlog consistency, and
+  `mypy --strict packages/maistro-core/src` (clean, 930 files — +1 for
+  `types/wallet.py`), wheel surface (`verify-wheel-imports.py --mode bare`).
+- CI-exact vulture → exit 1, **identical 1195 → 1241 signature** (24
+  pydantic-declarative-field, 6 dataclass-declarative-field, 14
+  core-public-api-surface, 2 protocol-and-adapter-port — all `maistro.marketplace`):
+  "New Vulture debt is not authorized by the trusted base. Running --update in this
+  branch cannot authorize it; land a reviewed grant first." The merge base moved to
+  `2d35c37280` and its `quality/ratchet-authorizations.json` still carries **zero
+  marketplace rows** (grep count 0), so the grant prerequisite is current: it must
+  land develop-side (two-merge rule) before this branch can go green. AC1–AC4
+  remain library-seam-verified only, end-to-end UNVERIFIED pending the #2888/
+  #2890/#2891 adapter composition.

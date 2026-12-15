@@ -1,14 +1,22 @@
-# ATTEMPT-RETRO — #2892 paid-work marketplace lane (L2892)
+# ATTEMPT-RETRO — #2892 paid-work marketplace lane (L2892), develop-sync round
 
-This round: develop-sync merge of `origin/develop` `2d35c37280` (#2905 wallet-balance
-model) into the branch; battery re-run on the merged tree; the 46-identity vulture
-grant still absent develop-side. Full retro rewritten at the round's final commit.
+## What I tried
+- Snapshot: one item — issue #2892 at branch `auto-2892-2892-paid-work-marketplace-customers-pay`, starting head `3179497f95` (clean tree, no uncommitted salvage). Supplied develop base `2d35c37280` resolved as current `origin/develop`.
+- Prior rounds ended BLOCKED on the 46-identity vulture grant (1195→1241) that must land develop-side; `git fetch origin` showed origin/develop had moved `330ca84812` → `2d35c37280` (#2905 Per-Principal Balance & CoinLedger Integration) but still carries **zero marketplace rows** in `quality/ratchet-authorizations.json` (grep = 0). Changed strategy vs prior rounds: instead of re-validating an unchanged tree, bring the branch current and re-prove the whole battery on the merged tree.
+- Merged `origin/develop` (`2d35c37280`) into the branch: sole conflict `ATTEMPT-RETRO.md` (own-primary + L2889 appendix), `quality/stale-baseline-inventory.json` auto-merged; verified `git diff --numstat origin/develop HEAD -- quality/` = exactly 1 row (`stale-baseline-inventory.json`, the intended `derived_from_commit` field) — no ledger row loss. Merge commit `24ea73a400`.
+- Fresh battery at `24ea73a400`, CI-exact argv, `RATCHET_BASE_REV=origin/develop`, logs written to job dir `/home/dev/maistro/jobs/2156f4bbf5784d05b22e48ccb0b18f09/`: ruff check/format (8038 files, exit 0), backlog consistency, pytest marketplace+boundary+wallet/coin-ledger (82 passed), suite inventory (21 suites), reachability (75/1629), dispositions (28 groups), reachability-provenance (no expansion), ratchet-provenance (60 consumers), shipped-surface-truth `--require-clean`, stale-baselines (3 artifacts), `capture-baseline-provenance.py --mode verify` (verified), `mypy --strict packages/maistro-core/src` (930 files clean), wheel `--mode bare` imports, and the nine AC-mapped marketplace tests by name (9 passed).
+- Updated `docs/testing/inventory-notes/2892-paid-work-marketplace.md` with this round's section (delta unchanged, +36; no test change) and rewrote this retro.
 
----
-Appendix — the L2889 wallet-balance-model repair round 3 retro (merged from
-`origin/develop` `2d35c37280`) is preserved in full in git history at that commit.
-Its durable guidance carried forward here: any slice adding a production module must
-end with `capture-baseline-provenance.py --mode capture` (full, not `--only`) and a
-row-count diff of `quality/stale-baseline-inventory.json` against the base; record
-the inventory-note delta in the same commit as any test change; CI parity needs
-`--all-extras` plus `pyright`/`xenon` for the type/complexity gates.
+## What worked
+- The sync: #2905's expanded CoinLedger protocol and this branch's no-second-money-ledger marketplace coexist green — 82 passed including `test_marketplace_ships_no_money_ledger` and #2905's wallet suites; mypy 930 files clean; reachability 75/1629 (count moved with develop's +1 module, multiset unchanged).
+- The auto-merged provenance row is genuine: `capture-baseline-provenance.py --mode verify` reproduced the derivation from the merged `derived_from_commit: 37624f70b5` + develop's new `sha256` — evidence the merge resolution was correct, not hand-shaped.
+- All acceptance mapping tests pass by name at the merged head (log `check-ac-tests.log`).
+
+## What didn't
+- CI-exact vulture remains exit 1 with the identical signature — 1195 reviewed → 1241 findings (+46: 24 pydantic-declarative-field, 6 dataclass-declarative-field, 14 core-public-api-surface, 2 protocol-and-adapter-port, all `maistro.marketplace`): "New Vulture debt is not authorized by the trusted base. Running --update in this branch cannot authorize it; land a reviewed grant first." The merge base is now `2d35c37280` and its ledgers still have zero marketplace grant rows, so the blocker is develop-side and out of this lane's authority (no-ledger-edit prohibition).
+- AC1–AC4 remain library-seam-verified only, end-to-end UNVERIFIED: money (`FakeLightningClient`), delegation (`DelegatingCapabilityResolver`), bench (`FixedBenchResolver`) are test fakes; no production composition imports `maistro.marketplace` (caller search unchanged). That needs the #2888/#2890/#2891 adapter slices, not this branch.
+
+## What might work next
+- Owner/reviewer lands the reviewed 46-identity vulture grant on `develop` (rows regenerate with `scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`; categories verified in `check-vulture.log`); then this branch re-runs the gate green with no branch-side edit (two-merge rule: grant must exist at the merge base).
+- When #2888/#2890/#2891 land their adapters, wire `create_marketplace_service` at a real process entry point (preserving Goal→Graph→Run→NodeRun→Attempt and the one-commercial-ledger boundary) and add integration tests + inventory delta to convert AC1–AC4 from library-seam to production evidence.
+- No in-branch repair exists that does not delete the deliverable's public surface or fabricate wiring — do not re-attempt those.
