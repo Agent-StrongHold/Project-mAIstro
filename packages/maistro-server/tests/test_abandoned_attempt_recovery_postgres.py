@@ -39,11 +39,24 @@ from typing import Any
 
 import pytest
 
+from maistro.capabilities.effect_context import default_effect_context
+from maistro.container import create_container
+from maistro.persistence import _register_json_codecs, close_pool
+from maistro.runs.evidence_json import model_of
+from maistro.runs.lifecycle import reclaimed_attempt_error
+from maistro.runs.model import Attempt, AttemptStatus, CancellationCause, NodeRun, Run, RunStatus
 from maistro.testing.postgres import POSTGRES_DSN_ENV, postgres_dsn
+from maistro.types.config import AgentConfig
+from maistro_server import abandoned_attempt_recovery as cadence
 from maistro_server.abandoned_attempt_recovery import (
     start_abandoned_attempt_recovery,
     stop_abandoned_attempt_recovery,
 )
+
+try:
+    import asyncpg
+except ImportError:  # pragma: no cover - guarded by _require_postgres
+    asyncpg = None
 
 #: The dead engine's lease shape: long enough that the heartbeat (TTL/3) has
 #: renewed at least twice before the kill — the Attempt is genuinely leased,
@@ -148,19 +161,32 @@ def _child_env() -> dict[str, str]:
     return env
 
 
-async def _independent_pool() -> Any:
+def _require_postgres() -> tuple[str, Any]:
+    """Require a live PostgreSQL DSN + asyncpg when ``MAISTRO_REQUIRE_PG_LEGS`` is set (#2677)."""
+    dsn = postgres_dsn()
+    require = bool(os.environ.get("MAISTRO_REQUIRE_PG_LEGS"))
+    if not dsn:
+        if require:
+            pytest.fail(
+                f"MAISTRO_REQUIRE_PG_LEGS is set but {POSTGRES_DSN_ENV} is empty: "
+                "a skipped PostgreSQL recovery leg is untested, not passing (#2677)"
+            )
+        pytest.skip(f"set {POSTGRES_DSN_ENV} to a migrated PostgreSQL database to run this")
+    if asyncpg is None:
+        if require:
+            pytest.fail("MAISTRO_REQUIRE_PG_LEGS is set but asyncpg is unavailable (#2677)")
+        pytest.skip("asyncpg is required for PostgreSQL tests")
+    return dsn, asyncpg
+
+
+async def _independent_pool(dsn: str, driver: Any) -> Any:
     """A pool the survivor's own wiring does not share — the witness pool.
 
     Every pre- and post-recovery read runs on connections the dead process
     and the survivor's Container share nothing with, the way maistro-core's
     crash-window suites read a restarted process's durable truth.
     """
-    asyncpg = pytest.importorskip("asyncpg")
-    from maistro.persistence import _register_json_codecs
-
-    return await asyncpg.create_pool(
-        postgres_dsn(), min_size=1, max_size=2, init=_register_json_codecs
-    )
+    return await driver.create_pool(dsn, min_size=1, max_size=2, init=_register_json_codecs)
 
 
 async def _spawn_crashed_engine() -> list[dict[str, str]]:
@@ -210,32 +236,28 @@ class _Witness:
             return row["payload"]
 
     async def attempt(self, attempt_id: str) -> Any:
-        from maistro.runs.evidence_json import model_of
-        from maistro.runs.model import Attempt
 
         return model_of(Attempt, await self._row("canonical_attempts", "attempt_id", attempt_id))
 
     async def node_run(self, node_run_id: str) -> Any:
-        from maistro.runs.evidence_json import model_of
-        from maistro.runs.model import NodeRun
 
         return model_of(NodeRun, await self._row("canonical_node_runs", "node_run_id", node_run_id))
 
     async def run(self, run_id: str) -> Any:
-        from maistro.runs.evidence_json import model_of
-        from maistro.runs.model import Run
 
         return model_of(Run, await self._row("canonical_runs", "run_id", run_id))
 
 
-async def _wait_for_expired_lease(witness: _Witness, attempt_ids: list[str]) -> datetime:
-    """Wait out the dead engine's leases; return the moment they were past due.
+async def _wait_for_expired_lease(
+    witness: _Witness, attempt_ids: list[str]
+) -> tuple[datetime, dict[str, str]]:
+    """Wait out the dead engine's leases; return expiry timestamp and observed holders.
 
     Before-state evidence: each Attempt must still be RUNNING while its lease
-    goes stale — the outage's exact residue, read from PostgreSQL.
+    goes stale — the outage's exact residue, read from PostgreSQL. Captures the
+    exact ``execution_lease.holder`` on each pre-sweep row so post-sweep
+    assertions verify the actual holder rather than only a message prefix.
     """
-    from maistro.runs.model import AttemptStatus
-
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _LAPSE_TIMEOUT_S
     while True:
@@ -250,7 +272,12 @@ async def _wait_for_expired_lease(witness: _Witness, attempt_ids: list[str]) -> 
             assert statuses == {AttemptStatus.RUNNING}, (
                 f"before-state must be the outage's RUNNING residue, got {statuses}"
             )
-            return datetime.now(UTC)
+            holders = {
+                a.attempt_id: a.execution_lease.holder
+                for a in attempts
+                if a.execution_lease is not None
+            }
+            return datetime.now(UTC), holders
         assert loop.time() < deadline, "the killed engine's leases never lapsed"
         await asyncio.sleep(0.05)
 
@@ -266,8 +293,6 @@ async def _wait_until_converged(
     convergence — Attempts off RUNNING, NodeRuns and Runs parked WAITING —
     not just the first half of it.
     """
-    from maistro.runs.model import AttemptStatus, RunStatus
-
     while True:
         attempts = [await witness.attempt(t["attempt_id"]) for t in triples]
         node_runs = [await witness.node_run(t["node_run_id"]) for t in triples]
@@ -292,13 +317,6 @@ async def _wait_until_converged(
         await asyncio.sleep(0.02)
 
 
-requires_postgres = pytest.mark.skipif(
-    not postgres_dsn(),
-    reason=f"set {POSTGRES_DSN_ENV} to a migrated PostgreSQL database to run this",
-)
-
-
-@requires_postgres
 async def test_without_a_cadence_the_killed_attempts_stay_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -311,24 +329,15 @@ async def test_without_a_cadence_the_killed_attempts_stay_running(
     schedules no cadence must leave the lapsed Attempts RUNNING well past
     the point a self-scheduling composition would have converged them.
     """
-    from maistro.capabilities.effect_context import default_effect_context
-    from maistro.container import create_container
-    from maistro.persistence import close_pool
-    from maistro.runs.model import AttemptStatus, RunStatus
-    from maistro.types.config import AgentConfig
-
-    witness_pool = await _independent_pool()
+    dsn, driver = _require_postgres()
+    witness_pool = await _independent_pool(dsn, driver)
     try:
         witness = _Witness(witness_pool)
         triples = await _spawn_crashed_engine()
         await _wait_for_expired_lease(witness, [t["attempt_id"] for t in triples])
 
-        container = await create_container(
-            AgentConfig(router_api_key="test-key", database_url=postgres_dsn())
-        )
+        container = await create_container(AgentConfig(router_api_key="test-key", database_url=dsn))
         try:
-            import maistro_server.abandoned_attempt_recovery as cadence
-
             # A cadence at full speed would have swept ~a dozen times by then.
             monkeypatch.setattr(cadence, "_INTERVAL_S", 0.05)
             await asyncio.sleep(_NO_CADENCE_WINDOW_S)
@@ -351,7 +360,6 @@ async def test_without_a_cadence_the_killed_attempts_stay_running(
         await close_pool()
 
 
-@requires_postgres
 async def test_a_killed_engine_is_reclaimed_from_real_postgres_within_two_intervals(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -362,33 +370,23 @@ async def test_a_killed_engine_is_reclaimed_from_real_postgres_within_two_interv
     RUNNING whose leases have lapsed, their NodeRuns and Runs still RUNNING —
     the outage's exact residue. Durable after-state, within two cadence
     intervals of expiry: every Attempt CANCELLED with cause RECOVERED naming
-    the holder that stopped renewing, every NodeRun and Run parked WAITING,
-    and the survivor's own sweep log recording the settlement.
+    the exact pre-sweep holder that stopped renewing, every NodeRun and Run
+    parked WAITING, and the survivor's own sweep log recording the settlement.
     """
-    from maistro.capabilities.effect_context import default_effect_context
-    from maistro.container import create_container
-    from maistro.persistence import close_pool
-    from maistro.runs.lifecycle import RECLAIMED_ATTEMPT_ERROR_PREFIX
-    from maistro.runs.model import CancellationCause, RunStatus
-    from maistro.types.config import AgentConfig
-
-    witness_pool = await _independent_pool()
+    dsn, driver = _require_postgres()
+    witness_pool = await _independent_pool(dsn, driver)
     try:
         witness = _Witness(witness_pool)
         triples = await _spawn_crashed_engine()
         attempt_ids = [t["attempt_id"] for t in triples]
 
-        expired_at = await _wait_for_expired_lease(witness, attempt_ids)
+        expired_at, before_holders = await _wait_for_expired_lease(witness, attempt_ids)
 
         # The survivor: a fresh Container on the database it just regained —
         # nothing shared with the dead process but the durable rows.
-        container = await create_container(
-            AgentConfig(router_api_key="test-key", database_url=postgres_dsn())
-        )
+        container = await create_container(AgentConfig(router_api_key="test-key", database_url=dsn))
         try:
             # --- the survivor schedules the cadence and converges ------------
-            import maistro_server.abandoned_attempt_recovery as cadence
-
             monkeypatch.setattr(cadence, "_INTERVAL_S", _CADENCE_INTERVAL_S)
             with caplog.at_level("INFO", logger="maistro_server.abandoned_attempt_recovery"):
                 assert start_abandoned_attempt_recovery(container) is True
@@ -400,8 +398,10 @@ async def test_a_killed_engine_is_reclaimed_from_real_postgres_within_two_interv
                 assert a.cancellation_cause is CancellationCause.RECOVERED, (
                     "a reclaim is a RECOVERED cancellation, not a user stop"
                 )
-                assert a.error is not None and a.error.startswith(RECLAIMED_ATTEMPT_ERROR_PREFIX), (
-                    "the recovery reason must name the holder that stopped renewing"
+                expected_reason = reclaimed_attempt_error(before_holders[t["attempt_id"]])
+                assert a.error == expected_reason, (
+                    "the recovery reason must match the exact pre-sweep expired lease holder "
+                    f"{before_holders[t['attempt_id']]!r}, got {a.error!r}"
                 )
                 node = await witness.node_run(t["node_run_id"])
                 assert node.status is RunStatus.WAITING, (
