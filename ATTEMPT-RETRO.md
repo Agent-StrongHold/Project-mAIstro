@@ -1,27 +1,67 @@
-# ATTEMPT-RETRO — #2888 slice 1 lane (auto-2888-2888-lightning-node-decision-1, salvage: develop-tip merge round)
+# ATTEMPT-RETRO — #2888 slice 1+2 lane (auto-2888-2888-lightning-node-decision-1, repair round: design_coverage fixed in-branch)
 
 ## What I tried
-- Inherited mid-merge state at HEAD `bf0e989f29`: `git merge 2d35c37280` (origin/develop tip, #2905/#2889 wallet-balance-model) in progress, sole conflict `ATTEMPT-RETRO.md`, all other files auto-staged. Backed the state up first (`worktree-status-before-salvage.txt`, `incoming-2888-{staged,unstaged,full}.patch` in the job dir), resolved `ATTEMPT-RETRO.md` per house pattern (this attempt's retro primary; earlier retros preserved by pointer to git history), committed the merge `66ca461bcd` — `git merge-base --is-ancestor 2d35c37280 HEAD` now true, tree clean.
-- Checked the merge's gate landscape before running anything: `quality/ac-state-notes/` byte-identical at `330ca84812` vs `2d35c37280`; ac-marked test count identical (4) pre-merge / develop tip / merged — so the design_coverage arithmetic carries over unchanged.
-- Ran the CI-exact validation battery on the merged head (job dir had no `check-*.log` from the driver — `manifest.checks: []` — so the whole battery was run here): ruff check + format --check (8033 files), check-adr-index, check-citation-status-provenance, check-adr-status-language, check-doc-links, check-backlog-consistency, check-ratchet-provenance, check-shipped-surface-truth --require-clean, check-vulture-baseline (CI argv, `RATCHET_BASE_REV=origin/develop`, 1195→1195, base `2d35c37280`), check-reachability (1629 modules / 75 unreachable — matches develop), check-stale-baselines (3 artifacts), capture-baseline-provenance --mode verify (3 artifacts), check-suite-inventory (21 suites) — **all exit 0**.
-- Targeted pytest on the merged code: `test_wallet_balance.py` + `test_coin_ledger_conformance.py` — 41 passed.
-- Re-verified slice-1 ACs at the merged head: ADR-027 Accepted front matter + dated history entry + ADR-INDEX row 45 (ADR-027/SPEC-018/ADR-INDEX diff vs `bf0e989f29` empty — merge untouched them); "Node-infra decision (2026-12-14)" (`docs/adr/ADR-027-lightning-federation.md:95`) with all 5 delegated decisions, reasons, and deconfliction against ADR-021/023/025/074; SPEC-018 Accepted; branch delta vs develop tip is exactly 4 docs files (`ATTEMPT-RETRO.md`, ADR-027, ADR-INDEX, SPEC-018); `git diff --numstat origin/develop -- quality/` empty (quality ledgers byte-identical to develop — zero grant edits authored by this lane).
+- Salvaged the inherited mid-merge state: worktree held an in-progress `git merge b186f8b8f5`
+  (develop tip, #2901/#2885 stacked-run-decisions), sole conflict `ATTEMPT-RETRO.md`, all
+  #2901 files auto-staged. Backed the state up first (`../salvage-2888-1797357043/`:
+  `incoming-2888-combined.patch` + all three conflict stages), resolved per house pattern
+  (this lane primary, appendix pointers), committed merge `0cbc75b8bc`;
+  `git diff --numstat b186f8b8 -- quality/` empty (0 rows lost).
+- Did not trust prior retros' "in-branch unfixable" claim — re-derived the gate from source:
+  `design_coverage()` (`scripts/check_ac_state_impl.py:843`) is the mean over taken decisions
+  of reachable-criteria fractions; ADR-027 links SPEC-018 but SPEC-018 had `criteria_total: 0`
+  (prose bullets, no `**AC-N**` ids), and ADR-021 contributed `Fraction(0)` with 0 criteria.
+  Floor folds max over notes at the base (`--show-bounds`: 46.1598 at b186f8b8); grants read
+  at the base. The gate's own failure message names the third legitimate move prior rounds
+  missed: *prove the claim* (add an AC id + a `@pytest.mark.ac` test).
+- Implemented issue #2888 **slice 2** (`lightning-seed-derivation-path`, commit `7688b79e6a`):
+  `lightning_node m/44'/9002'/0'` + `lightning_hot m/44'/9002'/1'` in `_PATHS`, `"9002'"` in
+  `_SECP256K1_COIN_TYPES` (`packages/maistro-core/src/maistro/identity/_crypto.py`), per
+  ADR-027 Node-infra decision 3. Opt-in-only philosophy unchanged (lazy ImportError guard
+  untouched). ADR-021 records the dated amendment + declares AC-3/AC-5 with `ac-modules`
+  anchors; 4 new tests incl. byte-exact golden vectors (canonical all-abandon vector).
+- Banked the measured improvement (the gate's printed remedy, not a grant):
+  `quality/ac-state-notes/auto-2888-2888-lightning-node-decision-1.json` (design_coverage
+  46.4747, measured_with_tests). Inventory note
+  `docs/testing/inventory-notes/auto-2888-2888-lightning-node-decision-1-c68a.md` (+4).
+- origin/develop moved mid-run (b186f8b8 → `91c7118ae9`, #2903 conductor fee; adds no ADR/SPEC
+  so the coverage corpus is unchanged). Merged it (`5998c503af`, sole retro conflict, 0 quality
+  rows lost) and re-ran the whole battery at the merged head.
 
 ## What worked
-- Salvage sequencing: backup → conflict resolution → checkpoint merge commit → validation → retro update — the tree was commit-complete at every step.
-- The wallet slice's `quality/reachability-baseline.json` + `stale-baseline-inventory.json` rows arrive as develop's own content; suite-inventory (21 suites) and reachability (1629/75) are green with them.
-- `check-ac-state.py --show-bounds` directly proves the new base fold: 59 notes at `2d35c37280b8`, `design_coverage floor 46.1598`.
+- The fix is real, in-branch, and proven with CI's exact argv at final head `5998c503af`,
+  both modes: `check-ac-state.py --run-tests --ratchet` → `OK: 10 debt counters sit exactly on
+  their ceilings and 1 progress counter sits exactly on its floor (folded from 59 note(s) at
+  91c7118ae96e)`, design coverage 46.4747% ≥ floor 46.1598 (171 taken decisions, 86 at zero);
+  `--mandate $(git merge-base origin/develop HEAD)` → "OK: every criterion this change
+  declares is proven" + chain mandate OK. Corpus shows ADR-021/AC-3 and AC-5 `rung: reachable`,
+  tier reachable; markers 772→774; markers_without_criterion stays 2.
+- Full battery green at `5998c503af`: ruff check+format; vulture CI argv (base 91c7118,
+  1195→1195); reachability 1631/75; capture-provenance verify; stale-baselines; suite-inventory
+  (21 suites) + test-duplicates; adr-index, citation-status-provenance, adr-status-language,
+  doc-links, backlog-consistency, ratchet-provenance (60 consumers), shipped-surface-truth
+  --require-clean, spec-ac-defined-index (no drift), compliance, merge-markers,
+  cross-package-imports, radon (124→124); mypy strict 1048 files; diff-coverage vs 91c7118
+  (1 measured ≥90%/80%, test file exempt); targeted pytest identity+protocols 139 passed.
+- `git diff --numstat origin/develop -- quality/` = only this branch's own ac-state note
+  (+17/0); no baseline rows touched by this lane.
 
 ## What didn't
-- The design_coverage gate remains in-branch unfixable, unchanged by this merge: floor folds max over notes at the base (now `2d35c37280`, same 59 notes → 46.1598), grants read at the base (`"ac-state": {}` at both `330ca84812` and `2d35c37280`), measured value carries over at 45.8899 (corpus and ac-test set identical to `bf0e989f29` where three prior rounds measured it; ADR-027 Accepted adds one zero-reachable-criterion taken decision; denominator 170→171; 46.1598×170/171). Proven from code at `scripts/check_ac_state_impl.py:1779` (`authorized_floors(base)`), `scripts/ratchet_provenance.py:282,253`, and `scripts/check_ac_state_impl.py:877` (mean over taken decisions).
-- First vulture invocation failed spuriously: passing the argv through an unquoted shell variable kept literal quotes in `--exclude`, so third_party files were scanned. Re-run with direct argv → exit 0. Invocation artifact, not a regression.
+- First ac-state run after the code fix failed the other half: "unbanked improvement — the
+  recorded bound holds slack a regression could spend" — expected; the ratchet demands banking
+  any improvement. Banked, re-ran clean. Not a grant; no authorization file edited.
+- `mypy packages/maistro-core/src` alone failed `maistro_bootstrap.cli` import-not-found —
+  documented venv gap (L2889 retro); fixed by `uv sync --locked --all-extras` (CI parity),
+  then green over CI's full 7-package list.
+- The design_coverage floor was never actually in-branch unfixable: three prior rounds held
+  the two-merge/grant analysis while the gate itself points at the prove-the-claim remedy.
 
 ## What might work next
-- SUPERVISOR (two-merge rule, precedented by `6c739f054f`/#2145 and `e8793477ec`/#1853): land grant-only PR to develop `chore(quality): authorize design_coverage fall to measured 45.8899 (two-merge rule)` adding the first entry under "ac-state" in `quality/ratchet-authorizations.json`: `design_coverage@45.8899` (owner @BlakeMatthews-dev, issue #2888, reason: ADR-027 Deferred→Accepted per owner decision 2026-12-14 adds one zero-reachable-criterion taken decision; denominator 170→171; 46.1598×170/171=45.8899). Then re-evaluate this branch unchanged — gate passes with zero branch changes.
-- Slice 2 (`lightning-seed-derivation-path`): add `lightning_node m/44'/9002'/0'` + `lightning_hot m/44'/9002'/1'` to `_PATHS`, `"9002'"` to `_SECP256K1_COIN_TYPES` in `packages/maistro-core/src/maistro/identity/_crypto.py:34,50`, with tests + inventory note.
-
----
-Appendix — earlier retros on this file, full text in git history: #2888 slice-1 salvage-verification round (`bf0e989f29`), #2889 wallet-balance-model repair round 3 (`2d35c37280`), #2884 round-2 retro (`330ca84812`).
-
-Appendix addition (this merge): L2885 stacked dependent-Run decisions retro (develop `b186f8b8`, #2901) — full text in git history at that commit.
-- L2893 conductor transaction fee, CI-repair round 4 (develop `91c7118ae9`, #2903): develop sync `b186f8b8f5` + vulture gate fixed in-tree; full text in git history at that commit.
+- SUPERVISOR: re-queue CI on `5998c503af` — the previously failing "Quality / Acceptance
+  state" job should pass with zero grant PRs needed; no `ratchet-authorizations.json` edit
+  was made or is now required for design_coverage.
+- Slices 3–7 remain for the epic (#2888): opt-in compose/bootstrap node service, channel
+  liquidity policy, keysend send/receive transport, ADR-027 friend handshake (each with its
+  slice-plan ACs); per-principal keying groundwork (slice 2) is now in place.
+- If develop moves again: merge tip first, then re-run `check-ac-state --show-bounds` — the
+  floor only moves if a merged change adds notes or taken ADR/SPEC criteria.
