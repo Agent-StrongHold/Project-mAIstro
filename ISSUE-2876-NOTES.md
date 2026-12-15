@@ -253,3 +253,36 @@ database (container `maistro-2876-pg`, port 5499,
 DATABASE_URL=... MAISTRO_TEST_PG_DSN=... PYTHONASYNCIODEBUG=1 \
 uv run python -c "import sys, pytest; sys.set_coroutine_origin_tracking_depth(25); raise SystemExit(pytest.main(['packages/maistro-core/tests/tasks', 'packages/hive-conductor/backend/tests/test_workspace_scoped_submission.py', '-q']))"
 ```
+
+## Round 7 (2026-12-15): develop sync `2d35c37280` completed, fix re-validated at the merged head `491e523b7c`
+
+- Previous block resolved: the preserved develop-sync conflict (in-progress merge
+  of `origin/develop` `2d35c37280`, #2905 wallet work) had one conflicted file
+  (`ATTEMPT-RETRO.md`) → resolved per house pattern (#2876 round-6 primary,
+  #2889 repair-round-3 retro as appendix), merge committed `491e523b7c`.
+  `git merge-base --is-ancestor origin/develop HEAD` true;
+  `git diff --numstat origin/develop HEAD -- quality/` empty (ledgers
+  byte-identical to develop).
+- Named CI gate `coverage (registry + extension suites)` re-proven locally with
+  CI's exact three legs: registry 366 passed, ext-harness 273 passed, ext-sdk 147
+  passed (identical to round 6) — the hosted failure remains the
+  `Failed to CreateArtifact: ENOTFOUND` upload step, not the tests.
+- Battery neighborhood, one process, documented shape (`PYTHONASYNCIODEBUG=1` +
+  origin depth 25, scratch PG): **2018 passed, 10 skipped, 0 "never awaited",
+  0 unraisables, 0 unclosed** (run 2, `/tmp/2876-battery-round7-r2.log`, 66.18s);
+  run 1 of the same head/env (`/tmp/2876-battery-round7.log`, 57.44s) matched on
+  all fixed-family counts (0 "never awaited", 0 unclosed) but surfaced **4
+  unraisables of the documented upstream family** (`connection.py:1682 _cancel`
+  → `_create_ssl_connection` → `GeneratorExit` at loop shutdown, GC-attributed
+  to `test_workspace_routing.py::test_two_workspaces_produce_runs_in_different_projects[postgres]`).
+  Same head, same env, same tests — only GC timing differs (4 → 0), which is the
+  exact intermittency the notes already record for this pre-existing upstream
+  race (round 3: 2/5 runs; round 5 log: 2–4; round 6: 0). The deterministic
+  74-warning poison the fix removed stays at 0 in every run.
+- Structural tests with live PG: `test_engine_loop_retirement.py` +
+  `test_runner_cancellation_receipt.py` + `test_cancel_receipt_1242.py` —
+  **26 passed** (`/tmp/2876-structural-round7.log`). Gates with CI argv: ruff
+  check/format (8037 files), suite inventory 21 suites ok, vulture
+  `packages/*/src --min-confidence 60 --exclude '*/third_party/*'` 1195→1195,
+  stale-baselines 3 artifacts ok, provenance re-derivation verified ×3,
+  ratchet-provenance 60 consumers, doc links, backlog — all exit 0.
