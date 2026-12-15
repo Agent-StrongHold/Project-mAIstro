@@ -964,6 +964,16 @@
       "effect_owner": "services.attention.dismissal_store (JsonStore preference)"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/attention.py",
+      "method": "POST",
+      "route": "/{workspace_id}/attention/stacks/{root_run_id}/decide",
+      "handler": "decide_stacked_run_attention",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "records stacked dependent-Run approve/prefix/deny decisions on #2828's durable decision stream and emits Run-correlated canonical EventEnvelopes (#2885)",
+      "effect_owner": "services.stacked_run_decisions (SqliteDecisionStreamStore + CanonicalEventPublisher)"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/home.py",
       "method": "POST",
       "route": "/{workspace_id}/home/adaptive/compose",
@@ -3224,6 +3234,16 @@
       "production_enabled": true,
       "reason": "Attention Defer/Dismiss CTA writes preference evidence (#1049)",
       "effect_owner": "routes/attention.py dismiss_workspace_attention"
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/lib/attention.ts",
+      "signal": "mutating-api-call",
+      "method": "POST",
+      "route": "/v1/workspaces/${workspaceId}/attention/stacks/${rootRunId}/decide",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "Attention stacked dependent-Run Approve/Prefix/Deny CTA settles through #2828 decision stream and canonical EventStore (#2885)",
+      "effect_owner": "routes/attention.py decide_stacked_run_attention"
     },
     {
       "source": "packages/hive-conductor/frontend/src/lib/attention.ts",

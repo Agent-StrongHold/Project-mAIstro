@@ -81,3 +81,9 @@ Appendix — earlier retros on this file, full text in git history:
 - **#2886 round** (`0d811a2355`): run-scoped approval refusal guard.
 - **#2889 rounds** (`09ad85d61e`, `2d35c37280`): slice plan; wallet-balance
   repair round 3 re-validated with CI-argv gates at `28fbc3e8bd`.
+- **L2885 stacked-run decisions round** (develop `b186f8b8`): resolved the
+  preserved develop-sync merge conflict (`d47c626ac6`), reachability baseline
+  re-derived via full `capture-baseline-provenance.py --mode capture`
+  (modules 1629→1630, `4a3a72bf2b`), all gates + suites green on the merged
+  tree; diff-coverage producers = backend + fleet_comms suites (test files
+  exempt by declaration).
