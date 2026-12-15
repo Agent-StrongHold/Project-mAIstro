@@ -111,6 +111,80 @@ export type WidgetData = {
 
 export type CompositionWriteResult = HomeLayout & { ok?: boolean };
 
+export type AdaptiveReplaceableSlot = {
+  id: string;
+  module: string | null;
+  adaptiveSlot: number | null;
+  title: string;
+};
+
+export type AdaptivePlacementProvenance = {
+  actorId?: string;
+  requestId?: string | null;
+  runId?: string | null;
+  source?: string;
+  module?: string;
+};
+
+export type AdaptiveUndoReceipt = {
+  token: string;
+  placedRegionId: string;
+  adaptiveSlot: number;
+  afterRevision: number;
+};
+
+export type AdaptivePlaceBody = {
+  module: string;
+  representation?: string;
+  config?: Record<string, unknown>;
+  resourceType?: string;
+  resourceId?: string | null;
+  reason?: string;
+  replaceRegionId?: string;
+  dirtyRegionIds?: string[];
+  forceNewSlot?: boolean;
+  requestId?: string;
+  runId?: string;
+  expectedRevision?: number;
+  idempotencyKey?: string;
+};
+
+export type AdaptivePlaceResult = HomeLayout & {
+  ok: boolean;
+  outcome: "placed" | "replaced" | "focused_existing";
+  placedRegion: HomeRegion | null;
+  replacedRegion: HomeRegion | null;
+  matchedRegionId: string | null;
+  reason: string;
+  provenance: AdaptivePlacementProvenance;
+  undo: AdaptiveUndoReceipt | null;
+};
+
+export type AdaptiveUndoBody = {
+  undoToken: string;
+  dirtyRegionIds?: string[];
+  expectedRevision?: number;
+  idempotencyKey?: string;
+};
+
+export type AdaptiveUndoResult = HomeLayout & {
+  ok: boolean;
+  undoToken: string;
+  removedRegionId: string;
+  restoredRegion: HomeRegion | null;
+};
+
+export type AdaptiveSlotsFullDetail = {
+  code: "adaptive_slots_full";
+  message: string;
+  choices: string[];
+  replaceable: AdaptiveReplaceableSlot[];
+  dirtyBlocked: string[];
+  lockedCount: number;
+  revision: number;
+  regions: HomeRegion[];
+};
+
 /** The first-party modules this build's renderer hosts. The backend catalog
  * (`GET /v1/workspaces/{id}/composition/modules`) is the authority; this
  * mirror only decides how to *render* an instance. An instance naming a
@@ -293,7 +367,7 @@ export function projectViewAdaptivePath(
   workspaceId: string,
   projectId: string,
   viewId: string,
-  action: "compose" | "clear",
+  action: "compose" | "clear" | "place" | "undo",
 ): string {
   return `${projectViewPath(workspaceId, projectId, viewId)}/adaptive/${action}`;
 }

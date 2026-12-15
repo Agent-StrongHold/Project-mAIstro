@@ -204,6 +204,7 @@ export default function ProjectHost() {
         key={`${workspaceId}:${projectId}:${contextEpoch}`}
         workspaceId={workspaceId}
         projectId={projectId}
+        projectName={project.name}
       />
       <ProjectBody
         workspaceId={workspaceId}

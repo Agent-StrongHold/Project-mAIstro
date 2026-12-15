@@ -7,6 +7,7 @@ import { ElevationProvider } from "./components/Elevation";
 import { PermissionBoundary } from "./components/Authorization";
 import { AuthorizationProvider } from "./context/AuthorizationContext";
 import { ProjectProvider } from "./context/ProjectContext";
+import { WorksurfaceProvider } from "./context/WorksurfaceContext";
 import { Onboarding } from "./components/Onboarding";
 import { ToastProvider } from "./components/shared";
 import { claimUiState } from "./lib/uiState";
@@ -163,8 +164,10 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
               Workspace, so it mounts inside the Workspace context and is
               never a second Workspace selector. */}
           <ProjectProvider>
-            <OnboardingGate />
-            {children}
+            <WorksurfaceProvider>
+              <OnboardingGate />
+              {children}
+            </WorksurfaceProvider>
           </ProjectProvider>
         </WorkspaceProvider>
       </AuthorizationProvider>

@@ -4,12 +4,11 @@ import { ApiError, apiGet, apiPost, fallbackMessage } from "../lib/api";
 import { randomId } from "../lib/ids";
 import type { Message } from "../lib/chatUi";
 import type { ChatSessionDetail, ChatSessionSummary, ChatStreamFrame } from "../lib/chatSessions";
-import {
-  fetchModelsCatalog,
-  openChatStream,
-  sessionsListPath,
-} from "../lib/chatSessions";
+import { fetchModelsCatalog, openChatStream, sessionsListPath } from "../lib/chatSessions";
+import { regionTitle } from "../lib/composition";
+import { isFrameForActiveContext, shouldSubmitComposerKey } from "../lib/dictation";
 import { useWorkspaces } from "../context/WorkspaceContext";
+import { useWorksurfaceContext } from "../lib/worksurfaceState";
 
 /**
  * Persistent Workspace Agent shell surface (#2549, Slice B).
@@ -58,6 +57,7 @@ function generateId() {
  * Workspace switch is an unmount — no effect-body reset, and any in-flight
  * stream aborts in cleanup. */
 function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
+  const { active: worksurface } = useWorksurfaceContext();
   const [model, setModel] = useState("");
   const [session, setSession] = useState<ChatSessionSummary | null>(null);
   const [turns, setTurns] = useState<Message[]>([]);
@@ -70,6 +70,11 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
   const abortRef = useRef<AbortController | null>(null);
   const epochRef = useRef(0);
   const sendInFlightRef = useRef(false);
+  const composingRef = useRef(false);
+  const worksurfaceRef = useRef(worksurface);
+  useEffect(() => {
+    worksurfaceRef.current = worksurface;
+  }, [worksurface]);
 
   // Model catalog: first entry, same resolution as the Chat page.
   useEffect(() => {
@@ -212,6 +217,15 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
         );
       };
 
+      const activeWs = worksurfaceRef.current;
+      const scopedWs = activeWs && activeWs.workspaceId === workspaceId ? activeWs : null;
+      const originProject = scopedWs?.projectId ?? null;
+      const originView = scopedWs?.viewId ?? null;
+      const requestId = `dock-${generateId().slice(0, 12)}`;
+      const selectedRegion = scopedWs
+        ? scopedWs.regions.find((r) => scopedWs.selectedInstanceIds.includes(r.id))
+        : undefined;
+
       try {
         const res = await openChatStream(
           {
@@ -219,7 +233,22 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
             messages: outbound,
             workspace_id: workspaceId,
             session_id: sessionId,
+            project_id: originProject ?? undefined,
+            view_id: originView ?? undefined,
+            request_id: requestId,
             turn_id: generateId(),
+            worksurface_context: scopedWs
+              ? {
+                  workspace_id: workspaceId,
+                  project_id: scopedWs.projectId,
+                  view_id: scopedWs.viewId,
+                  layout_revision: scopedWs.layoutRevision,
+                  selection_ref: selectedRegion?.id,
+                  selection_label: selectedRegion ? regionTitle(selectedRegion) : undefined,
+                  request_id: requestId,
+                  input_mode: "text",
+                }
+              : undefined,
           },
           abort.signal,
         );
@@ -245,6 +274,26 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
             try {
               evt = JSON.parse(payload) as ChatStreamFrame;
             } catch {
+              continue;
+            }
+            const cur = worksurfaceRef.current;
+            if (
+              originProject &&
+              !isFrameForActiveContext(
+                evt.context,
+                {
+                  workspaceId,
+                  projectId: cur?.projectId ?? null,
+                  viewId: cur?.viewId ?? null,
+                },
+                {
+                  workspaceId,
+                  projectId: originProject,
+                  viewId: originView,
+                },
+              )
+            ) {
+              // Late frame from an earlier Project/view — do not bind to new view (#2809 AC3).
               continue;
             }
             if (evt.type === "status") {
@@ -337,6 +386,23 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
       )}
       {session && (
         <>
+          {worksurface && worksurface.workspaceId === workspaceId && (
+            <div className="agent-dock-context-bar" data-testid="agent-dock-worksurface-context">
+              <span>
+                Context: {worksurface.projectName} &#8250; {worksurface.viewTitle} &#183; rev{" "}
+                {worksurface.layoutRevision}
+              </span>
+              {worksurface.selectedInstanceIds.length > 0 && (
+                <button
+                  type="button"
+                  className="worksurface-chip-clear"
+                  onClick={worksurface.onClearSelection}
+                >
+                  Clear focus
+                </button>
+              )}
+            </div>
+          )}
           <div className="agent-dock-messages" role="log" aria-live="polite" aria-label="Workspace Agent messages">
             {turns.length === 0 && (
               <div className="agent-dock-empty" role="status">
@@ -383,8 +449,14 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
               placeholder={canCompose ? "Message your Workspace Agent…" : "Workspace Agent unavailable"}
               aria-label="Message the Workspace Agent"
               onChange={(e) => setInput(e.target.value)}
+              onCompositionStart={() => {
+                composingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                composingRef.current = false;
+              }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (shouldSubmitComposerKey(e, composingRef.current)) {
                   e.preventDefault();
                   void send(input);
                 }
