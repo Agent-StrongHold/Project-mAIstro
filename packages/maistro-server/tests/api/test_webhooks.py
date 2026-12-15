@@ -104,6 +104,22 @@ class TestGitHubWebhookSignature:
         )
         assert response.status_code == 200
 
+    def test_duplicate_delivery_id_is_ignored(self, app_with_webhook_secret: str) -> None:
+        client = _client()
+        payload = json.dumps({"action": "opened"}).encode()
+        sig = _make_signature(payload, app_with_webhook_secret)
+        headers = {
+            "Content-Type": "application/json",
+            "X-GitHub-Event": "push",
+            "X-GitHub-Delivery": "delivery-dedup-2808-1",
+            "X-Hub-Signature-256": sig,
+        }
+        first = client.post("/webhooks/github", content=payload, headers=headers)
+        second = client.post("/webhooks/github", content=payload, headers=headers)
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert second.json()["status"] == "duplicate_delivery"
+
 
 class TestCIWebhookAuth:
     """CRIT-03: CI webhook must require token when secret is configured."""

@@ -118,6 +118,9 @@ _PROJECT_HOSTED_MODULES: tuple[str, ...] = (
     "chat-sessions",
     "attention-inbox",
     "note",
+    "github-issues",
+    "github-change-inspector",
+    "github-checks",
 )
 
 _PROJECT_MODULE_DESCRIPTIONS: dict[str, str] = {
@@ -151,6 +154,17 @@ _PROJECT_MODULE_DESCRIPTIONS: dict[str, str] = {
     "note": (
         "A text region the user or the Agent wrote. References no canonical "
         "resource, because it has no other owner."
+    ),
+    "github-issues": (
+        "Read-only GitHub issue browser bound to this Project's authorized repository."
+    ),
+    "github-change-inspector": (
+        "Read-only linked PR and change inspector (Files/Diff/Why) separating "
+        "explicit links from heuristic mentions."
+    ),
+    "github-checks": (
+        "Head-SHA-pinned GitHub check-run strip that never fabricates passing "
+        "status and quarantines stale heads."
     ),
 }
 

@@ -27,6 +27,8 @@ import {
   regionTitle,
   widgetDataPath,
 } from "../lib/composition";
+import { isGitHubWorksurfaceModule } from "../lib/githubWorksurface";
+import { GitHubWorksurfaceWidget } from "./GitHubWorksurfaceWidget";
 import { Card, Hex, Modal } from "./shared";
 
 function sectionFor(sections: HomeProjectionSection[], kind: string): HomeProjectionSection | null {
@@ -262,6 +264,8 @@ function RegionBody({
 }) {
   const hosted = checkHostedInstance(region);
   const known = hosted.hosted;
+  const resolvedModule = moduleForRegion(region);
+  const isGitHubWidget = isGitHubWorksurfaceModule(resolvedModule);
   const title = regionTitle(region);
   const section = sectionFor(sections, region.kind);
   const status = section?.status ?? "empty";
@@ -281,8 +285,15 @@ function RegionBody({
           This widget is not available in this build: {hosted.reason}.
         </p>
       )}
-      {known && bound && <BoundInstanceBody scope={scope} region={region} title={title} />}
-      {known && !bound && configuringId === region.id && (
+      {known && isGitHubWidget && configuringId !== region.id && (
+        <GitHubWorksurfaceWidget
+          scope={scope}
+          region={region}
+          moduleId={resolvedModule}
+        />
+      )}
+      {known && !isGitHubWidget && bound && <BoundInstanceBody scope={scope} region={region} title={title} />}
+      {known && (!bound || isGitHubWidget) && configuringId === region.id && (
         <ConfigForm
           instanceId={region.id}
           region={region}
@@ -291,7 +302,7 @@ function RegionBody({
           onDraftChange={onDraftChange}
         />
       )}
-      {known && !bound && configuringId !== region.id && (
+      {known && !isGitHubWidget && !bound && configuringId !== region.id && (
         <>
           {moduleForRegion(region) === "note" &&
             (typeof region.config?.text === "string" && region.config.text.trim() ? (
@@ -355,7 +366,7 @@ function RegionBody({
           )}
         </>
       )}
-      {configuringId === region.id && bound && (
+      {configuringId === region.id && bound && !isGitHubWidget && (
         <ConfigForm
           instanceId={region.id}
           region={region}

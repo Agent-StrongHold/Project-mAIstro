@@ -167,6 +167,15 @@ from maistro.security.sentinel.delegation import InMemoryDelegationAuthority
 from maistro.security.strikes import InMemoryStrikeTracker
 from maistro.skills.parser import SKILL_SECURITY_SCAN_VERSION
 from maistro.state import PersistedStore
+from maistro.tools.git.github_worksurface import (
+    GitHubChangedFile,
+    GitHubCheckRun,
+    GitHubChecksSummary,
+    GitHubIssueSummary,
+    GitHubLinkedPR,
+    GitHubRepoIdentity,
+)
+from maistro.tools.git.server import github_get_pr_checks, github_list_linked_prs
 from maistro.workshop.exporter import WorkspaceTemplateExporter
 from maistro.workshop.importer import WorkspaceTemplateImporter
 from maistro.workshop.model import (
@@ -1100,4 +1109,17 @@ _VULTURE_WHITELIST = (
     WorkspaceTemplate._shape_name,
     WorkspaceTemplate._shape_version,
     WorkspaceTemplate._unique_surfaces,
+    GitHubRepoIdentity.full_name,
+    GitHubRepoIdentity.default_branch,
+    GitHubIssueSummary.body_excerpt,
+    GitHubChangedFile.patch_excerpt,
+    GitHubLinkedPR.head_ref,
+    GitHubLinkedPR.head_repo_full_name,
+    GitHubLinkedPR.changed_files_count,
+    GitHubCheckRun.check_run_id,
+    GitHubCheckRun.check_app,
+    GitHubChecksSummary.skipped_count,
+    GitHubChecksSummary.cancelled_count,
+    github_list_linked_prs,
+    github_get_pr_checks,
 )
