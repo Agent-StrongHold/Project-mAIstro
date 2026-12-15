@@ -21,3 +21,10 @@
 - Supervisor CI-repair round (unchanged consensus, now fully verified): append the 5 keys to `quality/ratchet-authorizations.json` under `vulture` on develop (owner @BlakeMatthews-dev / issue #2891, reason: issue-required protocol seam + tested quote provenance), then re-sync this branch — gate greens with zero further edits here.
 - Separately on develop: prune its stale `sqlite_invocation_quota.py::balance` ledger row (its #2905 removed the finding; `container.py:1066` now uses the name).
 - Downstream per the issue: #2888 `settle_report` wiring, #2893 fee tiers, Stronghold conformance port; optional governance: `router/selector.py` mutation-critical listing.
+
+---
+## Historical appendices (full text preserved in git history)
+- **L2885 stacked dependent-Run decisions, develop-sync + verify round @ 4a3a72bf2b** (develop `b186f8b8f5`, #2901/#2885): resolved its own develop-sync conflict; re-captured reachability (1629→1630); full battery green with CI argv (ruff 8036 files, stacked-run 16 passed, tests/ 7376 passed, hive backend 5444 passed, capture verify ok traced + untraced, diff-coverage ≥90/80). AC→test map: AC1 L177, AC2 L207/245/281, AC3 L412(+467), AC4 L372 + route 409 + TSX, AC5 L513. Residual: no real-browser e2e spec; one env-flaky live-Postgres probe (passes isolated).
+- **L2889 wallet-balance-model repair round 3** (develop `2d35c37280`, #2905): re-validated `c41c0564ea`'s fix (`28fbc3e8bd`) with CI argv — ruff I001/format/stale-baseline verify fixed; reachability baseline re-derived via full capture; all gates + suites green. Gotcha: `uv sync --locked --extra dev` alone lacks `maistro_bootstrap`/pyright/xenon for gate parity — CI installs `--all-extras`.
+- **L2885 verify/CI-repair round @ 1d8996fd96**: reproduced CI's 40.7s traced > 30s ceiling deterministically; fixed with `@pytest.mark.timeout(120)` (documented pattern, `tests/test_credential_authority.py:63`).
+- **L2885 repair round 1** (`9bf24e1bc5`): ADR-081226-7248 outbox reconciliation, 4 falsified regressions. **L2884 round 2** (`330ca84812`): stale-baseline capture tooling + gate wiring.
