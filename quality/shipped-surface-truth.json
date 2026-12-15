@@ -1094,6 +1094,176 @@
       "effect_owner": "stores.home_layouts"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views",
+      "handler": "create_project_worksurface_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "creates a nested worksurface view tab for the calling member under the Project composition; revision-checked and idempotent (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/rename",
+      "handler": "rename_project_worksurface_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "renames a nested worksurface view tab without altering its key or stored layout row; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/duplicate",
+      "handler": "duplicate_project_worksurface_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "duplicates a nested worksurface view tab and clones its composition layout with freshly minted instance ids; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/reorder",
+      "handler": "reorder_project_worksurface_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "reorders a nested worksurface view tab within the member's view index; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/close",
+      "handler": "close_project_worksurface_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "hides a nested worksurface view tab from the active tab strip while retaining its durable layout; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}",
+      "handler": "delete_project_worksurface_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "permanently deletes a custom nested worksurface view tab and removes its stored layout row; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/baseline/publish",
+      "handler": "publish_project_worksurface_baseline",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "publishes the writer's worksurface views and layouts as the Project's shared baseline; writer members only (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/baseline/adopt",
+      "handler": "adopt_project_worksurface_baseline",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "adopts the Project's shared worksurface baseline into the calling member's personal views and layouts (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/layout",
+      "handler": "save_project_worksurface_view_layout",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "persists a full validated fixed/adaptive layout update for one nested worksurface view; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions",
+      "handler": "add_project_view_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "adds one widget instance to a nested worksurface view's composition; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/configure",
+      "handler": "configure_project_view_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "replaces one nested worksurface view widget's module-validated configuration; pinned instances are refused (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/move",
+      "handler": "move_project_view_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "reorders one nested worksurface view widget to a new ordinal position; pinned positions are refused (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/resize",
+      "handler": "resize_project_view_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "resizes one nested worksurface view widget within the closed size set; pinned instances are refused (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/pin",
+      "handler": "pin_project_view_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "pins or unpins one widget instance in a nested worksurface view between fixed and adaptive zones; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}",
+      "handler": "remove_project_view_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "removes one widget instance from a nested worksurface view; pinned instances are refused and canonical resources remain untouched (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/compose",
+      "handler": "compose_project_view_adaptive",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "fills the adaptive space of a nested worksurface view through the shared composition runtime; pinned writes are refused (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/clear",
+      "handler": "clear_project_view_adaptive",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "clears adaptive widget instances from a nested worksurface view while preserving pinned fixed regions; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/discovery.py",
       "method": "PUT",
       "route": "/{workspace_id}/discovery/config",
