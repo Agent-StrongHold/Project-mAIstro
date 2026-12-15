@@ -106,6 +106,42 @@ expansion), `check-ratchet-provenance.py` (60 consumers),
 exit 1 with the unchanged 46-identity signature — the only red gate, owned by
 the outstanding develop-first grant.
 
+## Fresh focused validation — job 1c623b2493c2401fba870d3f1c6506f8
+
+At starting head `712075fcf1`, re-executed rather than trusting prior claims:
+
+- `uv run ruff check .` and `uv run ruff format --check .`: exit 0.
+- `uv run pytest packages/maistro-core/tests/marketplace packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py -x -q`:
+  **41 passed** (36 marketplace, 5 commercial-boundary), one dependency deprecation warning.
+- `check-suite-inventory.py`: exit 0, 21 suites; no tests added this round,
+  so the existing +36 delta is unchanged.
+- `check-reachability.py`: exit 0, **75/1628 unreachable**. Searching all
+  `packages/**/*.py` for `maistro.marketplace` / `create_marketplace_service`
+  finds only this package and its tests, not production composition.
+- CI-exact `check-vulture-baseline.py packages/*/src --min-confidence 60
+  --exclude '*/third_party/*'`: exit 1, **1195 reviewed → 1241 findings**,
+  "New Vulture debt is not authorized by the trusted base. Running --update
+  in this branch cannot authorize it; land a reviewed grant first."
+- `check-ratchet-provenance.py`, `check-shipped-surface-truth.py`, and
+  `check-reachability-dispositions.py`: exit 0.
+- `check-stale-baselines.py --inventory quality/stale-baseline-inventory.json`:
+  exit 0, all 3 artifacts unchanged. Initial invocation without the required
+  `--inventory` failed with argparse exit 2; corrected to the workflow arguments.
+- Driver logs were absent; fresh command logs are saved under the job directory.
+
+**ADR status correction:** ADR-027 is **Deferred**, and ADR-120826-2711 is
+**Proposed**, not an accepted authorization to implement or to narrow #2892's
+acceptance. Its commercial split remains useful boundary context; the accepted
+ADR-019 product-agnostic split and the executed commercial-boundary fitness tests
+must still be preserved. The prior library-only implementation does not release
+any of the issue's four production acceptance criteria. All four remain
+**UNVERIFIED end-to-end**: AC1 money/balances use `FakeLightningClient`, AC2
+uses `DelegatingCapabilityResolver`, AC3 refund/strike uses fake money and
+in-memory evidence, and AC4 uses `FixedBenchResolver` (production default
+returns `None`). No external adapter or deployed customer evidence was supplied.
+No quality ledger/grant was edited; this round records the blocker instead of
+repeating an unauthorized rebaseline or inventing production authority.
+
 ## Additional library coverage
 
 Plus the holes the first attempt left: the maistro cannot release its own escrow
