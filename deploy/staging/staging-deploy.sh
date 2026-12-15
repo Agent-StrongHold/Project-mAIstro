@@ -24,8 +24,8 @@
 #     MAISTRO_BUILD_SHA with the pinned HEAD and the smoke test refuses to
 #     call the deploy successful unless GET /health/version echoes that SHA.
 #   * Ratified vocabulary (AC-4): compose project `maistro-staging`, engine
-#     service/image/container `maistro-server` (via
-#     deploy/staging/docker-compose.staging.yml).
+#     service/image/container `maistro-server`, Workshop app service
+#     `core-host` (via deploy/staging/docker-compose.staging.yml).
 #
 # Usage:
 #   staging-deploy.sh                 # converge staging to origin/develop's tip
@@ -219,7 +219,7 @@ for ln in env_lines:
         k, v = ln.split('=', 1)
         live[k] = v
 running = {}
-for c in ('maistro-server', 'maistro-hive-conductor', 'maistro-litellm', 'maistro-postgres'):
+for c in ('maistro-server', 'maistro-core-host', 'maistro-litellm', 'maistro-postgres'):
     r = subprocess.run(['docker', 'inspect', '--format',
                         '{{range .Config.Env}}{{println .}}{{end}}', c],
                        capture_output=True, text=True)
@@ -268,7 +268,7 @@ PYEOF
 restamp "$PIN"
 
 if [ "$MODE" = "check" ]; then
-  step "CHECK: would build+roll maistro-server & hive-conductor from $PIN in project $PROJECT"
+  step "CHECK: would build+roll maistro-server & core-host from $PIN in project $PROJECT"
   exit 0
 fi
 
@@ -281,8 +281,8 @@ rollback() {
     # rollback that cites the failed revision is the wrong-tree defect this
     # script exists to kill.
     restamp "$OLD" || true
-    compose build maistro-server hive-conductor >/dev/null 2>&1 || true
-    compose up -d --no-deps maistro-server hive-conductor >/dev/null 2>&1 || true
+    compose build maistro-server core-host >/dev/null 2>&1 || true
+    compose up -d --no-deps maistro-server core-host >/dev/null 2>&1 || true
     if docker exec maistro-server python -c "import json,urllib.request; assert json.load(urllib.request.urlopen('http://localhost:8000/health/version', timeout=5))['build_sha'] == '$OLD'" >/dev/null 2>&1; then
       step "rollback verified: /health/version reports $OLD"
     else
@@ -294,10 +294,10 @@ rollback() {
 trap rollback ERR
 
 # --- 5. build + roll ------------------------------------------------------------
-compose build maistro-server hive-conductor
+compose build maistro-server core-host
 compose up -d
 
-# --- 6. smoke: engine healthy -> provenance matches the pin -> conductor ready --
+# --- 6. smoke: engine healthy -> provenance matches the pin -> app ready -------
 smoke() { # $1=description $2=max-seconds $3=test-command
   local i=0
   while [ $i -lt "$2" ]; do
@@ -313,8 +313,8 @@ smoke "engine healthy" "$SMOKE_TIMEOUT" \
 # wearing the right name.
 smoke "engine /health/version reports the pinned SHA" "$SMOKE_TIMEOUT" \
   "docker exec maistro-server python -c \"import json,urllib.request; assert json.load(urllib.request.urlopen('http://localhost:8000/health/version', timeout=5))['build_sha'] == '$PIN'\""
-smoke "conductor ready=200" "$SMOKE_TIMEOUT" \
-  "docker exec maistro-hive-conductor python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8101/health/ready', timeout=5)\""
+smoke "app /health/ready 200" "$SMOKE_TIMEOUT" \
+  "docker exec maistro-core-host python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8101/health/ready', timeout=5)\""
 
 trap - ERR
 echo "$PIN" > "$STATE"

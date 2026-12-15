@@ -12,7 +12,7 @@ time. The three files in this directory are the committed fix.
 
 | File | Role |
 |---|---|
-| `docker-compose.staging.yml` | The staging stack under the ratified vocabulary: compose project **`maistro-staging`**, engine service/image/container **`maistro-server`** (#2673 AC-4). Every service `extends` the trunk compose's definition, so staging never forks what it must not own. |
+| `docker-compose.staging.yml` | The staging stack under the ratified vocabulary: compose project **`maistro-staging`**, engine service/image/container **`maistro-server`**, Workshop app service **`core-host`** (#2673 AC-4). Every service `extends` the trunk compose's definition, so staging never forks what it must not own. The retired `hive-conductor` app must never reappear here — the stack carries exactly one app. |
 | `staging-deploy.sh` | Brings the stack up **only** from a tree pinned to `origin/develop`'s tip (AC-1), stamps the pinned HEAD into `MAISTRO_BUILD_SHA`, and refuses to call the deploy successful unless `GET /health/version` echoes it (AC-3). |
 | `staging-drift-check.sh` | Compares the staging build context's HEAD to `origin/develop` and alerts past configurable commit-count / age thresholds (AC-2); also alerts when the recorded deploy is not the context HEAD, or the live stack cites a different SHA than its context. |
 
@@ -97,7 +97,9 @@ not a product bug.
 ## Naming vocabulary (AC-4)
 
 Compose project `maistro-staging`; engine service/image/container
-`maistro-server` (`MAISTRO_SERVER_IMAGE` overrides the image tag). The
+`maistro-server` (`MAISTRO_SERVER_IMAGE` overrides the image tag); Workshop
+app service `core-host` (container `maistro-core-host`, UI/API on :8101 —
+UI-only bind via `CORE_HOST_UI_BIND_HOST`, loopback by default). The
 repo-wide `maistro-engine` → `maistro-server` rename is owned by the
 dedicated rename issue; this stack already carries the ratified names, and
 when the trunk compose renames, the extends stubs here shrink to a

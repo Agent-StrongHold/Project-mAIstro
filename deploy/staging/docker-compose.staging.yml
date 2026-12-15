@@ -21,6 +21,13 @@
 # rename issue for the repo-wide package rename this staging vocabulary
 # already follows). The container_name here stays `maistro-server`, matching
 # the live stack ops flipped on 2026-12-04.
+#
+# The app rides its trunk service unchanged: `core-host` — the Workshop app
+# built from packages/core.host + packages/core.shell. The retired
+# `hive-conductor` app service must never reappear here: this stack carries
+# exactly one app (no dual-app rollout), and its durable state remains the
+# canonical `conductor-data` volume with the legacy layout guarded by
+# `conductor-layout-check`.
 name: maistro-staging
 
 services:
@@ -59,12 +66,16 @@ services:
       service: langfuse
       file: ../../docker-compose.yml
 
-  hive-conductor:
+  # Workshop app under its trunk service name: what staging builds is the
+  # real app (core.host + core.shell), extended — never forked — from the
+  # pinned tree's own definition. Container name stays the inherited
+  # `maistro-core-host`.
+  core-host:
     extends:
-      service: hive-conductor
+      service: core-host
       file: ../../docker-compose.yml
     environment:
-      # The engine service was renamed above; the Workspace bridge must
+      # The engine service was renamed above; the app's Workspace bridge must
       # resolve the same API under its ratified staging name.
       - MAISTRO_BASE_URL=http://maistro-server:8000
     depends_on: !override
@@ -76,7 +87,7 @@ services:
         condition: service_started
       # The engine's entrypoint migrates under an advisory lock before it
       # serves, so healthy means migrated — the same gate the trunk compose
-      # expresses toward `maistro-engine`.
+      # expresses toward `maistro-engine`, renamed here to `maistro-server`.
       maistro-server:
         condition: service_healthy
 

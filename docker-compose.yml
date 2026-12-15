@@ -316,7 +316,16 @@ services:
       dockerfile: packages/core.host/Dockerfile
     container_name: maistro-core-host
     ports:
-      - "${MAISTRO_BIND_HOST:-127.0.0.1}:${HIVE_PORT:-8101}:8101"  # DevSkim: ignore DS162092 until 2027-12-31
+      # UI-only bind, independent of the internal services: CORE_HOST_UI_BIND_HOST
+      # governs ONLY this app's published UI/API port. Exposing the Workshop UI
+      # to a private LAN therefore never also exposes the engine, gateway, or
+      # database — each keeps its own loopback default and bind variable.
+      # Default loopback. A non-loopback value is for authenticated access on a
+      # private LAN only: the app always requires login (HUMAN_AUTH_MODE), no
+      # auth-off override exists, and this stack ships no tunnel service.
+      # Unset falls back to the legacy MAISTRO_BIND_HOST, so existing .env
+      # files keep their prior behavior (same continuity contract as HIVE_PORT).
+      - "${CORE_HOST_UI_BIND_HOST:-${MAISTRO_BIND_HOST:-127.0.0.1}}:${HIVE_PORT:-8101}:8101"  # DevSkim: ignore DS162092 until 2027-12-31
     environment:
       - PYTHONUNBUFFERED=1
       # The engine's database, not a second one: the embedded runtime's

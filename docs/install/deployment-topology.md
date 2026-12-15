@@ -114,7 +114,7 @@ second command with `required variable POSTGRES_PASSWORD is missing a value`.
 | PostgreSQL | `pg_dump -Fc` full dump + continuous WAL archival (`archive_command`) | daily full, WAL continuous |
 | Redis | `SAVE` → copy `dump.rdb` off-volume; AOF enabled on each instance | daily |
 | Files | copy/rsync of the file-store volume | nightly |
-| Conductor durable state | consistent SQLite snapshot of `state.db` (via the running `hive-conductor`) + `secrets.age` + `user_credentials.enc` from the `conductor-data` volume | daily (same script) |
+| Conductor durable state | consistent SQLite snapshot of `state.db` (via the running `core-host`) + `secrets.age` + `user_credentials.enc` from the `conductor-data` volume | daily (same script) |
 | Credential escrow | `admin.key` + `credential_master.key` copied to `ESCROW_ROOT` (default `/var/lib/maistro-escrow`), **never into the backup artifact itself** | daily; replicate off-host via your secret manager |
 | Config | version-controlled in git; backup records the deployed ref | on change |
 
@@ -287,7 +287,7 @@ brings it back. To replace manually: `docker compose -f deploy/docker-compose.pr
 
 ### 4.3 Data corruption — point-in-time restore (PITR)
 
-1. Stop writes: `docker compose -f deploy/docker-compose.prod.yml stop maistro-server-1 maistro-server-2 hive-conductor`.
+1. Stop writes: `docker compose -f deploy/docker-compose.prod.yml stop maistro-server-1 maistro-server-2 core-host`.
 2. Preserve the corrupted data directory (copy the `pgdata-primary` volume aside for forensics).
 3. Restore the last daily base into a fresh data directory. Simple path (logical, loses
    sub-day changes unless you replay WAL):
@@ -323,7 +323,7 @@ brings it back. To replace manually: `docker compose -f deploy/docker-compose.pr
 7. Restore the Conductor durable state: copy the backup's `conductor-data/`
    (including the `state.db` snapshot) into the `conductor-data` volume, then copy
    `admin.key` and `credential_master.key` **from the escrow** (`ESCROW_ROOT`, not
-   from the backup) into the same volume. Start `hive-conductor` and confirm the
+   from the backup) into the same volume. Start `core-host` and confirm the
    vault opens — the readiness probe reflects vault availability.
 8. Start the standby, replicas, and LB:
    ```bash
