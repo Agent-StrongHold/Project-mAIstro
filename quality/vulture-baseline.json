@@ -264,6 +264,10 @@
         "packages/maistro-core/src/maistro/projects/types.py::unused variable 'repo_bindings'",
         "packages/maistro-core/src/maistro/projects/types.py::unused variable 'site_url'",
         "packages/maistro-core/src/maistro/projects/types.py::unused variable 'table_descriptions'",
+        "packages/maistro-core/src/maistro/protocols/conductor_fee.py::unused variable 'fee_key'",
+        "packages/maistro-core/src/maistro/protocols/conductor_fee.py::unused variable 'from_principal_id'",
+        "packages/maistro-core/src/maistro/protocols/conductor_fee.py::unused variable 'pass_through_reason'",
+        "packages/maistro-core/src/maistro/protocols/conductor_fee.py::unused variable 'to_principal_id'",
         "packages/maistro-core/src/maistro/resilience/classifier.py::unused variable 'request_messages'",
         "packages/maistro-core/src/maistro/resilience/classifier.py::unused variable 'should_fallback'",
         "packages/maistro-core/src/maistro/resilience/classifier.py::unused variable 'should_rotate_credential'",
@@ -433,11 +437,7 @@
         "packages/maistro-turing/src/maistro_turing/types.py::unused variable 'I_IMAGINED'",
         "packages/maistro-turing/src/maistro_turing/types.py::unused variable 'I_WAS_TOLD'",
         "packages/maistro-turing/src/maistro_turing/types.py::unused variable 'immutable'",
-        "packages/maistro-turing/src/maistro_turing/types.py::unused variable 'origin_episode_id'",
-        "packages/maistro-core/src/maistro/protocols/conductor_fee.py:343: unused variable 'from_principal_id'",
-        "packages/maistro-core/src/maistro/protocols/conductor_fee.py:344: unused variable 'to_principal_id'",
-        "packages/maistro-core/src/maistro/protocols/conductor_fee.py:345: unused variable 'fee_key'",
-        "packages/maistro-core/src/maistro/protocols/conductor_fee.py:349: unused variable 'pass_through_reason'"
+        "packages/maistro-turing/src/maistro_turing/types.py::unused variable 'origin_episode_id'"
       ]
     },
     {
@@ -948,6 +948,9 @@
         "packages/maistro-core/src/maistro/projects/types.py::unused method 'can_mutate'",
         "packages/maistro-core/src/maistro/protocols/agents.py::unused method 'export_gitagent'",
         "packages/maistro-core/src/maistro/protocols/agents.py::unused method 'import_gitagent'",
+        "packages/maistro-core/src/maistro/protocols/conductor_fee.py::unused method 'fee_for_leg'",
+        "packages/maistro-core/src/maistro/protocols/conductor_fee.py::unused method 'fee_schedule'",
+        "packages/maistro-core/src/maistro/protocols/conductor_fee.py::unused method 'settle_transfer'",
         "packages/maistro-core/src/maistro/protocols/embeddings.py::unused method 'embed_batch'",
         "packages/maistro-core/src/maistro/protocols/feedback.py::unused method 'get_top_violations'",
         "packages/maistro-core/src/maistro/protocols/memory.py::unused method 'delete_session'",
@@ -1132,10 +1135,7 @@
         "packages/maistro-core/src/maistro/vault.py::unused method 'credential_prefixes'",
         "packages/maistro-core/src/maistro/vault.py::unused method 'has'",
         "packages/maistro-core/src/maistro/vault.py::unused method 'use'",
-        "packages/maistro-core/src/maistro/workspaces/model.py::unused method '_normalize_added_at'",
-        "packages/maistro-core/src/maistro/protocols/conductor_fee.py:249: unused method 'fee_for_leg'",
-        "packages/maistro-core/src/maistro/protocols/conductor_fee.py:327: unused method 'fee_schedule'",
-        "packages/maistro-core/src/maistro/protocols/conductor_fee.py:338: unused method 'settle_transfer'"
+        "packages/maistro-core/src/maistro/workspaces/model.py::unused method '_normalize_added_at'"
       ]
     },
     {
