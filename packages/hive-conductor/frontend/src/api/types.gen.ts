@@ -6350,6 +6350,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/github/adaptive-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Project Github Adaptive Request
+         * @description Typed read-only worksurface request: composes/reuses adaptive regions without GitHub writes.
+         */
+        post: operations["post_project_github_adaptive_request_v1_workspaces__workspace_id__projects__project_id__github_adaptive_request_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/github/binding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Github Binding
+         * @description Return this Project's authorized GitHub repository binding (or unbound state).
+         */
+        get: operations["get_project_github_binding_v1_workspaces__workspace_id__projects__project_id__github_binding_get"];
+        /**
+         * Put Project Github Binding
+         * @description Bind an authorized `owner/name` GitHub repository to this Project.
+         */
+        put: operations["put_project_github_binding_v1_workspaces__workspace_id__projects__project_id__github_binding_put"];
+        post?: never;
+        /**
+         * Delete Project Github Binding
+         * @description Revoke this Project's GitHub binding and purge its cached projections.
+         */
+        delete: operations["delete_project_github_binding_v1_workspaces__workspace_id__projects__project_id__github_binding_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/github/webhook-invalidate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Project Github Webhook Invalidate
+         * @description Deduplicate delivery ID and invalidate only this Project's authorized GitHub cache.
+         */
+        post: operations["post_project_github_webhook_invalidate_v1_workspaces__workspace_id__projects__project_id__github_webhook_invalidate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/github/worksurface": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Github Worksurface
+         * @description Read-only live GitHub `issue -> PR -> checks` projection for this Project.
+         */
+        get: operations["get_project_github_worksurface_v1_workspaces__workspace_id__projects__project_id__github_worksurface_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/projects/{project_id}/lineage": {
         parameters: {
             query?: never;
@@ -6418,6 +6506,17 @@ export interface components {
             itemId: string;
             /** Itemtype */
             itemType: string;
+        };
+        /** AdaptiveGitHubRequestBody */
+        AdaptiveGitHubRequestBody: {
+            /** Head Sha */
+            head_sha?: string | null;
+            /** Issue Number */
+            issue_number?: number | null;
+            /** Pr Number */
+            pr_number?: number | null;
+            /** Prompt */
+            prompt: string;
         };
         /** AddEdgeBody */
         AddEdgeBody: {
@@ -6842,6 +6941,16 @@ export interface components {
             period_start?: string | null;
             /** Reverses Payment Id */
             reverses_payment_id?: string | null;
+        };
+        /** BindGitHubRepoBody */
+        BindGitHubRepoBody: {
+            /** Repo Full Name */
+            repo_full_name: string;
+            /**
+             * Verify Remote
+             * @default true
+             */
+            verify_remote: boolean;
         };
         /** BriefAnswerBody */
         BriefAnswerBody: {
@@ -9398,6 +9507,17 @@ export interface components {
             type: "web_vital";
             /** Value Ms */
             value_ms: number;
+        };
+        /** WebhookInvalidateBody */
+        WebhookInvalidateBody: {
+            /** Delivery Id */
+            delivery_id?: string | null;
+            /** Event */
+            event: string;
+            /** Payload */
+            payload?: {
+                [key: string]: unknown;
+            };
         };
         /** WidgetConfig */
         WidgetConfig: {
@@ -21095,6 +21215,231 @@ export interface operations {
                 workspace_id: string;
                 project_id: string;
                 instance_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_project_github_adaptive_request_v1_workspaces__workspace_id__projects__project_id__github_adaptive_request_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdaptiveGitHubRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_github_binding_v1_workspaces__workspace_id__projects__project_id__github_binding_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_project_github_binding_v1_workspaces__workspace_id__projects__project_id__github_binding_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BindGitHubRepoBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_project_github_binding_v1_workspaces__workspace_id__projects__project_id__github_binding_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_project_github_webhook_invalidate_v1_workspaces__workspace_id__projects__project_id__github_webhook_invalidate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookInvalidateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_github_worksurface_v1_workspaces__workspace_id__projects__project_id__github_worksurface_get: {
+        parameters: {
+            query?: {
+                state?: "open" | "closed" | "all";
+                page?: number;
+                per_page?: number;
+                issue_number?: number | null;
+                pr_number?: number | null;
+                head_sha?: string | null;
+                only_failing?: boolean;
+                force_refresh?: boolean;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
             };
             cookie?: never;
         };

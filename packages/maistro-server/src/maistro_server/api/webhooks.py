@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import re
+from collections import deque
 from typing import Annotated
 
 import structlog
@@ -30,6 +31,28 @@ _HTTP_423_LOCKED = 423
 logger = structlog.get_logger()
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 _SYSTEM_PRINCIPAL = "system"
+_MAX_SEEN_DELIVERIES = 2048
+_seen_github_deliveries: set[str] = set()
+_seen_github_delivery_order: deque[str] = deque()
+
+
+def _resolve_github_event(event_header: str | None) -> str:
+    return event_header or "unknown"
+
+
+def _record_github_delivery(delivery_id: str | None) -> bool:
+    """Return True if this delivery ID is new (or absent); False on replay."""
+    if not delivery_id or not delivery_id.strip():
+        return True
+    cleaned = delivery_id.strip()[:128]
+    if cleaned in _seen_github_deliveries:
+        return False
+    _seen_github_deliveries.add(cleaned)
+    _seen_github_delivery_order.append(cleaned)
+    while len(_seen_github_delivery_order) > _MAX_SEEN_DELIVERIES:
+        evicted = _seen_github_delivery_order.popleft()
+        _seen_github_deliveries.discard(evicted)
+    return True
 
 
 async def _submit_or_403(
@@ -128,6 +151,7 @@ async def github_webhook(
     queue: Annotated[TaskQueue, Depends(get_task_queue)],
     settings: Annotated[Settings, Depends(get_settings)],
     x_github_event: str | None = Header(None),
+    x_github_delivery: str | None = Header(None),
     x_hub_signature_256: str | None = Header(None),
 ) -> WebhookAccepted | WebhookIgnored:
     _check_body_size(request, settings)
@@ -157,8 +181,16 @@ async def github_webhook(
         )
 
     payload = json.loads(body)
-    event = x_github_event or "unknown"
+    event = _resolve_github_event(x_github_event)
     action = payload.get("action", "")
+
+    if not _record_github_delivery(x_github_delivery):
+        await logger.ainfo(
+            "github_webhook_duplicate_delivery",
+            github_event=event,
+            delivery_id=x_github_delivery,
+        )
+        return WebhookIgnored(status="duplicate_delivery", event=event, action=action)
 
     await logger.ainfo("github_webhook", github_event=event, action=action)
 

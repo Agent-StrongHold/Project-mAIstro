@@ -38,6 +38,7 @@ from routes import (
     discovery,
     eval_judge,
     feedback,
+    github_worksurface,
     goals,
     harness,
     health,
@@ -458,6 +459,7 @@ def create_app() -> FastAPI:
     # registers a path the other does.
     app.include_router(project_widgets.router, prefix="/v1/workspaces")
     app.include_router(composition.router, prefix="/v1/workspaces")
+    app.include_router(github_worksurface.router, prefix="/v1/workspaces")
     app.include_router(mcp.router, prefix="/v1/mcp")
     app.include_router(cli.router, prefix="/v1/cli")
     app.include_router(containers.router, prefix="/v1/containers")

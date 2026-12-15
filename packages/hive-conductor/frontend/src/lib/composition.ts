@@ -59,6 +59,9 @@ export const HOSTED_MODULE_LABELS: Record<string, string> = {
   "design-surface": "Design",
   "attention-inbox": "Attention",
   note: "Note",
+  "github-issues": "GitHub Issues",
+  "github-change-inspector": "Change Inspector",
+  "github-checks": "GitHub Checks",
 };
 
 /** This build's module generation and the representations the renderer
@@ -106,6 +109,9 @@ export const ADDABLE_MODULES: { module_id: string; label: string }[] = [
   { module_id: "design-surface", label: "Design" },
   { module_id: "attention-inbox", label: "Attention" },
   { module_id: "note", label: "Note" },
+  { module_id: "github-issues", label: "GitHub Issues" },
+  { module_id: "github-change-inspector", label: "Change Inspector" },
+  { module_id: "github-checks", label: "GitHub Checks" },
 ];
 
 /** Config fields per module, derived from the module's closed schema. This is
@@ -141,6 +147,15 @@ const CONFIG_FIELDS: Record<string, ConfigField[]> = {
     { key: "limit", kind: "number", label: "Items shown", min: 1, max: 20, default: 6 },
   ],
   note: [{ key: "text", kind: "text", label: "Note text", max_length: 2000, default: "" }],
+  "github-issues": [
+    { key: "limit", kind: "number", label: "Issues per page", min: 1, max: 50, default: 10 },
+  ],
+  "github-change-inspector": [
+    { key: "show_heuristic_links", kind: "flag", label: "Show heuristic mentions", default: true },
+  ],
+  "github-checks": [
+    { key: "only_failing", kind: "flag", label: "Only failing checks", default: false },
+  ],
 };
 
 export function configFieldsFor(moduleId: string): ConfigField[] {
@@ -159,6 +174,7 @@ export function moduleForRegion(region: HomeRegion): string {
     design: "design-surface",
     attention: "attention-inbox",
     note: "note",
+    github: "github-issues",
   };
   return byKind[region.kind] ?? region.kind;
 }
