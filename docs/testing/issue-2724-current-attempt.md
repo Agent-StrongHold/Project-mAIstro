@@ -1,5 +1,39 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Verifier/writer round at `c7df40ef43` — job `94dee2d790f04a94bcece186962a69e9`
+
+**BLOCKED, not certified.** Exact head
+`c7df40ef43f41c18791299ed28c347235009e5d3` (the assigned starting head; source
+tree byte-identical to the previously validated `e91cbd3100` — delta is
+retrospective/validation markdown only, verified with `git diff --stat`). The
+job directory had no driver `check-*.log` files (thirteenth consecutive
+round); the battery was re-executed fresh by the worker. Full command table
+and disposition: `docs/testing/issue-2724-validation-c7df40ef43.md`.
+Highlights: certification `--json` exit 0 (ADMISSIBLE, 9/9 landed, sha
+`c7df40ef43…`), strict `--gate` exit 1 as designed; ledger `exit_ready=false`,
+`candidate_sha=null`, `claims={}`; CI-exact vulture 1195=1195; ruff
+check/format exit 0 (8158 files); certification + adversarial vectors 188
+passed / 1 xfailed (the documented reference-store boundary — its fixture
+builds the in-memory reference store by construction); HITL 169 + core pins
+39 passed; suite inventory 21 ok; durable tables 138 declared; doc links 0
+broken. **Real-PG legs re-executed at this exact SHA**: fresh PG18 database
+`cert2724_c7df40e` migrated zero → `077` (the A10 #2724 migration),
+`MAISTRO_REQUIRE_PG_LEGS=1`: **81 passed, 0 skipped** (31 core
+invite-store/settlement-replicas/human-branch + 50 shipped-door
+OIDC/continuation/SIGKILL-restart/gateway), including the one-use replica
+races and digest-at-rest anti-vacuity pins. An initial DSN-scheme error
+(`postgresql+asyncpg` in `MAISTRO_TEST_PG_DSN`) errored 31 setups loudly and
+was corrected to the plain asyncpg form — no silent skip occurred. The
+newest captured comments (through 2026-12-15T12:06Z) are other lanes'
+retros (#2888/#2889) — **no owner CI/UAT artifact**. The c7d49bfe round's
+retention-note stale-prose finding is already reconciled at this head (note
+now states the SHA-256 digest posture, matching alembic 077 and
+`TestTokenDigestAtRest`); no ledger edit made or needed. AC4 (hosted CI at
+pinned candidate SHA; deployed email → Entra AND Google → scoped UI →
+exact-effect signing UAT) remains the sole blocker; the lane may not push or
+manufacture claims. No test, source or quality-ledger change: suite inventory
+unchanged (21 ok), no `inventory-notes` delta required.
+
 ## Preserved merge repair — job `586936d4e0db45d9a07e489c709ac468`
 
 **BLOCKED, not certified.** Starting tree had an unfinished merge of the exact
