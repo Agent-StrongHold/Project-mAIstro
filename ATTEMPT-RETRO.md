@@ -24,3 +24,4 @@
 Appendix — earlier retros on this file, full text in git history: #2888 slice-1 salvage-verification round (`bf0e989f29`), #2889 wallet-balance-model repair round 3 (`2d35c37280`), #2884 round-2 retro (`330ca84812`).
 
 Appendix addition (this merge): L2885 stacked dependent-Run decisions retro (develop `b186f8b8`, #2901) — full text in git history at that commit.
+- L2893 conductor transaction fee, CI-repair round 4 (develop `91c7118ae9`, #2903): develop sync `b186f8b8f5` + vulture gate fixed in-tree; full text in git history at that commit.
