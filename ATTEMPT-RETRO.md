@@ -1,19 +1,25 @@
 ## What I tried
-- Verified tree clean at exact head `ed7f8dbb1a4a`; proved develop sync: `origin/develop` = `2d35c37280b8` is an ancestor — no conflict to merge.
-- Inspected dispatch check-0..4 logs (all RC=0); re-proved every named gate first-hand at this head: exact vulture CI argv (1195/1195, 0 unclassified), enumerations, typed-client, security-inventory, reachability, stale-baselines, provenance verify, ratchet-provenance — all exit 0.
-- Ran root `tests/test_http_client_sites.py` + `test_shipped_surface_truth.py` (52 passed), merge-brought wallet suites (41 passed), node transport tests (7 passed).
-- Ran the six-scenario Playwright e2e via the repo's own `voice-live.config.ts` (branch SPA vite 8109 → real Conductor 8101, health verified first): 6/6 passed in Chromium (2.5m) at ed7f8dbb1a.
-- Analyzed dispatch check-run snapshots: 12 captured PR-head commits all show hosted `Gate C — canonical clean install` = completed|success (latest `0f0693e92779` 2026-12-14, `6ca72a8e65ed` 2026-12-15 with newest voice commits).
-- Re-verified all 7 prior scanner findings fixed in source (`shared_client` :189, per-user active count :661, `onended`→`onCaptureEnded` :305, `speech_started`→`interrupt()` :257, trusted-base/typed tolerances).
+- Froze issue #2810 at assigned clean HEAD 0c8223bd433f; read supplied dispatch issue body and check-0..4.log. No GitHub refresh/mutation.
+- Read Proposed ADR-121226-9f2e and Accepted ADR-083026-5fab; inspected shipped voice transport, controls, routes, session service and adjacent tests.
+- Ran exact vulture repair command, ruff check/format, voice pytest, transport Node tests, enumeration/security/typed-client gates, scoped suite inventory, HTTP-client/shipped-surface pytest, git diff --check.
+- Wrote REPAIR-2810-CURRENT.md and this retrospective only; no speculative code/ledger amendment or test inventory change.
 
 ## What worked
-- Full deterministic battery green at the final head; e2e evidence extended from `30a9ea704d` to the exact final SHA (`git diff --stat 30a9ea704d ed7f8dbb1a -- packages/hive-conductor` is empty, so voice code is byte-identical — e2e re-run confirms it).
-- Gate C `in_progress` shown to be a merge-queue label, not a failure: 12/12 hosted Gate C runs on captured SHAs succeeded; local faithful run remains blocked only by the shared `maistro-staging` stack on 8000/8101 (re-confirmed live, not torn down per prohibition).
+- Exact vulture CI argv: 1195 findings / 1195 reviewed identities, zero unclassified; no repair warranted.
+- Ruff check/format passed (8052 files); enumeration, security inventory and typed-client gates passed.
+- Voice sessions: 37 passed; transport tests: 7 passed; HTTP-client/shipped-surface tests: 52 passed.
+- Scoped inventory: 5591 identities, zero duplicate evidence, matches baseline.
+- Canonical execution preserved: controls dispatch finalized transcript through chat and speak canonical completed reply; no new execution authority introduced.
 
 ## What didn't
-- AC1/AC2/AC4 remain owner-evidence: real-provider consented walkthrough, paired device/browser reports, ratification of `status: Proposed` ADR-121226-9f2e (incl. the native-vs-chained semantics question in REPAIR-2810-FINAL-REVIEW.md). Not worker-provable; no fabrication attempted.
-- Local canonical Gate C not run: would require `docker compose down -v --remove-orphans` against another lane's shared stack (ports 8000/8101 bound by it).
+- Initial guessed ADR path read returned "ENOENT: no such file or directory"; resolved exact filename once via find, then read it successfully.
+- AC1/AC2/AC3 real-provider/browser walkthrough evidence remains absent; ADR evidence table explicitly says "Real-provider walkthrough still required" and "Paired device/browser scenario reports not yet collected."
+- AC4 owner ratification remains outstanding: ADR metadata is "status: Proposed".
+- Native-vs-chained semantics remain unresolved: voiceLiveTransport.ts instructs "You are a text-to-speech relay", cancels uninitiated replies, and reads back canonical text. Passing doubles cannot settle acceptance.
+- Gate C supplied label is "in_progress", not an install failure. Did not run destructive compose teardown against existing shared maistro-* services; final-SHA Gate C UNVERIFIED.
 
 ## What might work next
-- Owner: ratify or amend ADR-121226-9f2e (resolve native-vs-chained semantics), run the consented real-provider walkthrough (two turns, barge-in, text↔voice, End) with paired #2809 device/browser reports, then confirm graduation.
-- CI/host: let the hosted Gate C evaluation for this candidate complete; for local reruns, an isolated runner with free 8000/8101 (do not tear down `maistro-staging`).
+- Owner/architecture: decide whether transcript -> canonical text -> provider readback satisfies native audio requirement; ratify/amend ADR without bypassing Goal -> Graph -> Run -> NodeRun -> Attempt.
+- Run consented real-provider two-turn/barge-in/text-voice-End walkthrough and paired #2809 scenarios with device/browser reports and authorized artifact equivalence.
+- Verify real wire silence after mute/end and complete revoked-membership/late-completion/draft-preservation matrix.
+- Complete canonical clean-install Gate C on isolated runner at exact candidate SHA; do not infer it from older successful commits.
