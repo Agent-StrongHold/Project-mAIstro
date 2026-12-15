@@ -442,3 +442,49 @@ evidence in `2862-REPAIR-ROUND9.md`; summary of executed results:
 - Verdict BLOCKED (dependency-gated, handoff-ready): not a develop-sync conflict —
   origin/develop (09ad85d61ee) is the merge-base ancestor of HEAD. The lane resumes
   when #2274 lands route burn and/or #2861/#2863/#2864 land the worksurface scope.
+
+## Repair round 10 (2026-12-15) — develop sync to 330ca84812 (#2898) + full re-validation at merged head aa4f86c816
+
+The incoming block was a develop sync: origin/develop advanced 09ad85d61ee →
+330ca84812 (#2898 stale-baseline gate, 15 files). The merge auto-resolved
+everything except this retrospective file (resolved this-lane-primary with the
+L2884 retro preserved as an appendix, house pattern); `git diff
+066984a984..HEAD -- quality/` shows exactly develop's three #2898 rows — zero
+ledger drift from the merge. All results below were executed fresh at the
+merged head aa4f86c816; no product code changed this round (docs + sync only):
+
+- ruff check (all passed) + ruff format --check (8034 files); CI-exact vulture
+  `packages/*/src --min-confidence 60 --exclude '*/third_party/*'` 1195→1195,
+  exit 0 — no unbanked identities, so the CI-repair ledger amendment is
+  not applicable this round.
+- New #2898 gates green at the merged head:
+  `check-stale-baselines.py --inventory quality/stale-baseline-inventory.json`
+  (`ok: 3 artifact(s)`), `capture-baseline-provenance.py --mode verify`
+  (`verified`), `check-reachability.py` (1628 modules / 75 unreachable).
+- `test_shell_package_contract` + `test_degraded_mode_surface` 14 passed;
+  develop-merged `tests/test_check_stale_baselines.py` +
+  `tests/test_capture_baseline_provenance.py` plus design-loop / time-travel /
+  setup-first-run contract suites: 79 passed.
+- `node --test tests/ci/shell-boundary.test.cjs` 5/5 (static + dynamic negative
+  fixtures, seam exemption, non-package relative specifier non-violation).
+- `npm run build` green. DoD negative probe re-executed fresh at this head: a
+  new shell file re-exporting `./packages/canvas/DesignStudio` made the
+  boundary step exit 1 (`core.shell boundary violation (issue #2862)`) and the
+  build fail; probe removed in the same command, tree clean.
+- `e2e/package-mount-report.spec.ts` 3/3 fresh; AC3 chain re-read in source:
+  `backend/main.py:115,157` records `app.state.optional_routers`, served on
+  `/health`; `src/lib/packageMounts.ts` projects it into
+  `PackageMountGateProps`; `components/RequiresPackage.tsx` renders the honest
+  requires-package state.
+- Retirement 89 entries / 78→78 tolerated importers, branding + merge-marker +
+  shipped-surface-truth + suite-inventory (21 suites) + typed-client (none new)
+  all green.
+- AC1 end-state reconfirmed unmet by evidence at the merged head:
+  `src/App.tsx:27-47` still lazy-imports ~21 subsystem pages and the same
+  subsystem chunk set (Goals 10.38 kB, Backlog 22.75 kB, DagRuns 9.82 kB,
+  DagBuilder 20.89 kB + ~15 more) is emitted. All eight gate dependencies are
+  OPEN at the dispatch snapshot (2026-12-15T01:52Z): #2274, #2551, #2861,
+  #2552, #2553, #2554, #2863, #2864. No in-lane AC1 repair exists that does not
+  duplicate an open issue's authority; resolution is the owner decision
+  recorded in the retros (land the dependencies, then burn routes per
+  ADR-120326-b51e decision 7, or re-scope the issue).
