@@ -1,17 +1,24 @@
 ## What I tried
-- Frozen scope: #2810 only, exact head `30a9ea704d`, develop base `330ca84812cf` (verified ancestor); tree clean at start.
-- Inspected driver logs check-0..4 (uv sync, ruff check/format, focused pytest 66, suite inventory 5591 — all RC=0), then re-proved the battery first-hand at the candidate SHA: exact-CI-argv vulture, enumerations, typed-client, security-inventory, ac-state bounds, voice/CSP pytest (66), root surface tests (52), node transport (7), `tsc --noEmit`, frontend lint + keyboard check.
-- Reproduced then root-caused the Playwright e2e failure: served staging bundle has zero `voice-live-toggle`; re-ran the suite against this branch's own vite dev server (proxies /v1,/health → real Conductor on 8101) via an out-of-tree Playwright config with a managed webServer — no repo file edited.
+- Scoped to #2810 at a80d4599c7; preserved incoming mid-merge patches in ../incoming-2810*.patch and status in ../incoming-2810-status.txt.
+- Inspected supplied check-0..4 logs, repository instructions, Proposed voice ADR and existing repair evidence.
+- Resolved supplied-base merge conflicts in generated reachability metadata and provenance using the real full capture, not guessed debt identities. Preserved all staged wallet changes from develop.
+- Replaced conflicted retrospective with this attempt's four-section report; prior versions remain in both merge parents and saved patches.
 
 ## What worked
-- Every deterministic gate RC=0 at `30a9ea704d`, including vulture 1195/1195, zero unclassified (no ledger amendment needed), enumerations/typed-client/security-inventory with no new findings.
-- Playwright voice-live suite: **6/6 passed in Chromium** against the branch UI, covering consent sheet, latch + partial-never-sent + canonical Run, re-latch stale-reply exclusion, mute zero-frames + rapid toggles, headset-removal default stop, unregistered-provider unavailability — first e2e proof covering the newest voice code (`371e2bf1b3`, `6ca72a8e65`).
-- Prior findings remain fixed in source: `shared_client` (services/voice_live.py:43,188), per-user active count (:661), `track.onended → onCaptureEnded` (voiceLiveTransport.ts:312–315), first-utterance cancel gating.
+- Driver logs report dependency sync, lint, format, 66 focused tests and backend inventory 5591 passed; not treated as owner graduation evidence.
+- `uv run python scripts/capture-baseline-provenance.py --mode capture` and `--mode verify` succeed: 1631 modules, unchanged unreachable identities, all three provenance rows retained.
+- Quality diff vs supplied develop base has only generated module count/digest changes plus the existing 60 shipped-surface rows.
+- First-hand validation passed: ruff check/format (8052 files), exact vulture 1195/1195 with zero unclassified, enumerations, typed-client, security inventory, reachability, stale baseline (3 rows), backend inventory (5591).
+- Focused voice/CSP pytest 66 passed; Node transport 7 passed; root HTTP client/surface tests 52 passed; incoming wallet/conformance tests 41 passed. No new tests authored or vulture debt amendment warranted.
+- Gate C proof-file/CLI preflight passed; `ss` and Docker inspect proved canonical ports occupied and named engine owned by staging-maistro, so shared-stack teardown was skipped.
 
 ## What didn't
-- e2e pointed directly at `localhost:8101`: `voice-live-toggle` never renders — the shared staging stack (`maistro-staging`, image built 2026-12-04 from old develop `47fe63e702`) predates the voice feature (0 occurrences in served `/assets/index-DuGC2WZ8.js`). Environmental; documented with the reproducible branch-dev-server path in REPAIR-2810-CURRENT.md.
-- Gate C full local run: requires `docker compose down -v --remove-orphans` on the shared staging stack (ports 8000/8101 owned by another lane) — destructive, not attempted; the hosted run for this candidate is `in_progress`, not a failed command.
+- Incoming worktree was not clean: `UU ATTEMPT-RETRO.md`, `UU quality/reachability-baseline.json`, `UU quality/stale-baseline-inventory.json`.
+- AC1 real-provider walkthrough, AC2 paired measurements, AC3 real-browser wire privacy/failure matrix and AC4 owner review remain unverified; ADR explicitly says `status: Proposed`.
+- Gate C `in_progress` is not a demonstrated failed command or proof of completion.
+- Initial stale-baseline invocation exited 2: `error: the following arguments are required: --inventory`; corrected to CI argv `--inventory quality/stale-baseline-inventory.json`, then passed.
+- Initial guessed accepted-ADR filename returned `ENOENT`; located actual ADR-083026-5fab filename and read it. No execution-authority change made.
 
 ## What might work next
-- Owner: ratify ADR-121226-9f2e (still `status: Proposed`), then run the consented real-provider walkthrough (two turns, barge-in, text↔voice, End), the paired #2809 comparison with device/browser reports, and the real-provider privacy/failure matrix; attach redacted SHA-bound artifacts for AC1–AC4.
-- CI: let hosted Gate C complete for this SHA and retain the candidate image digest; for local e2e reruns, use the branch dev-server path recorded in REPAIR-2810-CURRENT.md rather than the stale staging bundle.
+- Run canonical Gate C on an isolated runner and retain candidate SHA/image digest; do not destroy another lane's shared stack.
+- Owner supplies consented real-provider two-turn/barge-in/text↔voice/End evidence and paired #2809 device/browser measurements, verifies privacy/failures and reviews graduation recommendation.
