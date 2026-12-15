@@ -196,7 +196,7 @@ export default function Home() {
   const scope = activeWorkspaceId ? homeScope(activeWorkspaceId) : null;
 
   return (
-    <div style={{ padding: 16 }} data-testid="workspace-home">
+    <div className="home-page" data-testid="workspace-home">
       <PageHeader
         title="Home"
         subtitle="Mission Control for this Workspace — compact projections over the same services the Agent and API use."
@@ -218,41 +218,28 @@ export default function Home() {
         />
       ) : error ? (
         <Card>
-          <p style={{ margin: 0, color: "#c4452a" }} data-testid="home-error">
+          <p className="composition-error-text" data-testid="home-error">
             {error}
           </p>
-          <button type="button" onClick={() => void load()} style={{ marginTop: 8 }}>
+          <button type="button" onClick={() => void load()} className="composition-error-retry">
             Retry
           </button>
         </Card>
       ) : (
         <>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 12,
-              margin: "0 0 12px",
-              flexWrap: "wrap",
-            }}
-          >
-            <p style={{ margin: 0, fontSize: 13, color: "var(--pencil)" }}>
+          <div className="composition-toolbar">
+            <p className="composition-toolbar-note">
               Pinning changes presentation only — live domain state still comes
               from the surfaces each region links to.
             </p>
-            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-              <label
-                htmlFor="home-add-module"
-                style={{ fontSize: 12, fontFamily: "var(--mono)", display: "flex", gap: 6, alignItems: "center" }}
-              >
+            <div className="composition-toolbar-add">
+              <label htmlFor="home-add-module">
                 Add widget
                 <select
                   id="home-add-module"
                   aria-label="Add widget module"
                   value={addModule}
                   onChange={(e) => setAddModule(e.target.value)}
-                  style={{ fontFamily: "var(--mono)", fontSize: 12 }}
                 >
                   {ADDABLE_MODULES.map((m) => (
                     <option key={m.module_id} value={m.module_id}>
@@ -263,7 +250,6 @@ export default function Home() {
               </label>
               <button
                 type="button"
-                style={{ fontFamily: "var(--mono)", fontSize: 12 }}
                 disabled={busyId !== null}
                 data-testid="home-add-widget"
                 aria-label="Add widget"
