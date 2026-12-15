@@ -1,55 +1,53 @@
-# ATTEMPT-RETRO — L2863 verification round 4 (catalog package #2863, develop sync to 09ad85d61e)
+# ATTEMPT-RETRO — L2863 verification round 5 (catalog package #2863, head 7e5f22e8fe20)
 
 ## What I tried
-- Salvaged the in-progress develop sync: worktree was mid-merge (MERGE_HEAD `09ad85d61e` =
-  the develop base named in the lane brief = PR #2895 squash of the #2889 slice plan), sole
-  conflict the per-lane `ATTEMPT-RETRO.md`. Resolved preserving all three retros (ours
-  L2863 + L2886 appendix + theirs #2889 round-2) and committed `f8c09e74ab`. The sync
-  brings only `docs/planning/epic-2889-slices.{json,md}` (docs-only, no catalog impact);
-  `git diff --numstat origin/develop -- quality/` = 0 rows (no ledger drift).
-- Re-ran the validation battery on the merged tree (`f8c09e74ab`) with CI's exact argv,
-  and verified issue #2863's DoD from production code + tests + an installed-wheel run.
-- This job's directory shipped NO `check-*.log` files; the prior verify job's logs
-  (`/home/dev/maistro/jobs/abe12063007f4d749d974444202fe537/check-[0-4].log`, all rc=0)
-  were used as the deterministic-check input, then everything re-run locally.
+- Read this job's `check-[0-4].log` driver logs: uv sync, ruff check, ruff format (8031
+  files), pytest `packages/maistro-catalog/tests` 43 passed, suite inventory 43/43 ok.
+- Pulled the real CI failure via GitHub API: at 7e5f22e8fe20 the ONLY failing check is
+  `formal-conformance` (pull_request run 49418960170, job 152113985144; no merge_group
+  run exists at this sha) and its ONLY failing step is step 4 "Enforce M1 convergence
+  freeze". Every other check (86) is success.
+- Reproduced the freeze locally with CI's base sha: `check-m1-convergence-freeze.py
+  --base 09ad85d61e` → rc=1 "new architecture subsystem(s) require the
+  m1-convergence-exception label: Product catalog". With `--exception` plus
+  `M1_CONVERGENCE_EXCEPTION_PLAN` carrying all four required markers → rc=0.
+- Closed the round-4 "CI-side only" gap: ran `alembic upgrade head` (rc=0, 76 revisions)
+  and the full `formal/models/` suite (installed `maistro-evolve` into the venv first)
+  against a dedicated pgvector/pg18 container → **672 passed**.
+- Re-verified issue DoD from production behavior: dragons-new-friend loads from YAML
+  (typed required vars, 4 wizard steps, compatible products, version+parent lineage),
+  `validate_input`/`render_wizard_step` enforce field rules; jungle-coloring (non-book)
+  loads through the same loader; `maistro-catalog` CLI renders templates/formats/widgets;
+  widget manifests expose canonical capability refs only (no endpoint fields, no
+  HTTP/LLM code in the package).
 
 ## What worked
-- `uv run ruff check .` clean; `ruff format --check .` 8031 files; `pytest
-  packages/maistro-catalog/tests` 43 passed; `packages/maistro-ext-harness/tests` 273
-  passed (incl. the CI-failing `TestPolicySync::test_embedded_roots_equal_the_repository_namespace_policy`,
-  fixed by `dec73d27da`); `tests/test_verify_wheel_imports.py` 23 passed.
-- Gates (CI argv): vulture 1195=1195 vs base `09ad85d61ee5`; radon 124=124;
-  promotion-surface ok; dependency-namespaces ok; reachability rc=0; suite-inventory
-  22/22; shipped-surface-truth `--require-clean` complete; formal-oracle-independence OK.
-- Freeze gate on the new base: `check-m1-convergence-freeze.py --base 09ad85d61e` rc=1
-  "new architecture subsystem(s) require the m1-convergence-exception label: Product
-  catalog"; with `--exception` + `M1_CONVERGENCE_EXCEPTION_PLAN` carrying all four
+- Driver battery re-run green: ruff check clean, format 8031 files, 43 catalog tests,
+  suite inventory `ok: 1 suite(s) match the recorded inventory`.
+- Formal-conformance payload proven green locally: oracle-independence rc=0, lifecycle
+  proof "PROVED: 13/13 stages, 62/62 checks", alembic rc=0, formal models 672 passed.
+- Freeze exception path proven: with label semantics (`--exception`) + the four
   `required_plan_fields` markers → rc=0 "no unapproved new architecture island".
-- Wheel proof: `uv build --wheel packages/maistro-catalog` ships all 6 YAML assets (2
-  templates + 4 formats); `verify-wheel-imports.py --only maistro-catalog` bare 7 + all 11
-  checks pass; clean-venv (`uv venv`) install loads dragons-new-friend (typed required
-  vars + 4 wizard steps) and jungle-coloring-adventure via the same loader, formats with
-  trim/bleed/binding/paper/page-bounds/pricing/is_active, 3 widgets whose only action
-  surface is canonical capability refs (`extra="forbid"` manifest, no endpoint fields).
 
 ## What didn't
-- The freeze without the label fails by design and the exception is PR-side (label +
-  plan text in the PR body; `scripts/check-m1-convergence-freeze.py:420-439`) — not
-  fixable in-tree by a no-GitHub-mutation worker. Proven passable; only PR artifacts left.
-- No `unzip`/python3-venv on this host; used `zipfile` + `uv venv` for the wheel proof.
-- pip-audit and hive-conductor-e2e-ui remain locally unproven (CI-only; merged diff
-  touches none of their surfaces beyond what develop already ships).
+- The freeze cannot be cleared in-tree: the exception is PR-side policy (label
+  `m1-convergence-exception` on PR #2873 + four plan-field markers in the PR body,
+  read via `GITHUB_EVENT_PATH`; `scripts/check-m1-convergence-freeze.py:420-439`).
+  Removing the honest "Product catalog" matrix row would game the detector and hide a
+  real subsystem — rejected as policy-violating. Worker cannot mutate GitHub.
+- `formal/models/` initially errored in this venv (`ModuleNotFoundError: No module named
+  'maistro_evolve'`) — CI installs it explicitly; fixed locally with
+  `uv pip install -e packages/maistro-evolve` (venv-only, no tree change).
 
 ## What might work next
-- Supervisor: add `m1-convergence-exception` to PR #2873 and put the four plan-field
-  markers (Architecture rationale: / Canonical owner: / Disposition owner: /
-  Retirement/convergence path:) in the PR body — that alone clears formal-conformance's
-  policy step, proven passable above.
-- Hosted CI re-run on the merged head (formal models + pip-audit + e2e-ui are CI-side).
+- Supervisor: add `m1-convergence-exception` to PR #2873 and put the four markers
+  (Architecture rationale: / Canonical owner: / Disposition owner: /
+  Retirement/convergence path:) in the PR body — proven rc=0 above; that alone clears
+  the only red gate.
+- Merge-queue re-evaluation after the label lands; hosted CI covers pip-audit/e2e-ui
+  (unchanged surfaces).
 - Follow-ups unchanged: SQLModel persistence + maistro-server catalog endpoints;
-  "renders in the shell" UI-scope owner decision (#2860/#2862); JSON exports when
-  #2866's importer lands.
+  #2866 importer; JSON exports after it lands.
 
-## Historical appendices (full text in git history at `f8c09e74ab`)
-- **L2863 develop-sync round 3** (`0290ef3961`): merged 0d811a2355 into L2863; L2863 retro + L2886 appendix preserved.
-- **#2889 decomposition round 2** (`09ad85d61e`): epic-2889 slices docs + its own sync history.
+(Prior rounds: see git history — round 4 `f8c09e74ab`/develop sync 09ad85d61e; rounds
+1–3 summarized there, incl. wheel proof and harness namespace fix `dec73d27da`.)
