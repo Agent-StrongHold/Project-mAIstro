@@ -1,24 +1,24 @@
-# ATTEMPT-RETRO — L2885 stacked dependent-Run decisions (verify/repair round @ 1881b9e7b9)
+# ATTEMPT-RETRO — L2885 stacked dependent-Run decisions (verify/CI-repair round @ 1d8996fd96)
 
 ## What I tried
-- Snapshot: issue #2885 only; head `1881b9e7b9`, base `330ca84812` (develop merge already resolved in `6f05de8bcd`). No tree edits this round — verification + evidence.
-- Read the verifier's `check-*.log` (job `78a84303`): uv sync, ruff check, ruff format, targeted `test_stacked_run_decisions.py` (16 passed), suite-inventory — all green; then independently re-ran everything, trusting no prior claim.
-- Read production paths end-to-end: `services/stacked_run_decisions.py` (select/validate/decide/cascade/outbox reconcile), `routes/attention.py` (403/404/409/400/503 mapping), `services/attention.py` (one-item collapse), `chat_completion.py` correction section, `Attention.tsx` disabled controls, `decision_store.py` thread-safety.
-- Ran CI's exact `test`-job steps locally: server (889), turing (264+146), design (782), ext-harness (273), ext-sdk (147), root suite (7284 passed, 0 event-loop errors), OpenAPI types diff (no diff).
-- Replicated coverage producers for both touched roots and ran the diff gate with CI argv: `check-diff-coverage.py --base 330ca84812` → ok (5 changed files measured, 1 exempt).
-- Ran ledger/provenance gates with CI argv: vulture-baseline (1195=1195, 0 unclassified), ratchet-provenance, shipped-surface-truth --require-clean, stale-baselines (3 artifacts), capture-provenance --mode verify, suite-inventory, doc-links, backlog-consistency.
-- Diagnosed the one local full-suite failure: `test_evolution_cadence_charter.py::test_valid_charter_...` breaches the coverage-producer's `--timeout=30` on this slower machine (passes alone in 50s; untouched by this branch; CI's hive producer and the timeout-less `test`-job hive suite were green at the CI-failing head).
+- Snapshot: issue #2885 only; head `1d8996fd96` (develop merge `6f05de8bcd` already in history; re-fetched origin/develop — still `330ca84812`, so no sync needed). Read driver checks (`check-0..4.log`): uv sync, ruff check, ruff format, targeted suite (16 passed), suite inventory — all green.
+- Verified all 5 ACs against production code, not prior claims: `stacked_run_decisions.py` (prefix/ancestor validation, cascade, outbox reconcile, corrections reader), `routes/attention.py` (403/404/409/400/503), `services/attention.py` (`_stacked_run_items` one-item collapse removing member `hitl_node_run` rows), `chat_completion.py` (corrections section on next turn), `Attention.tsx` (`disabled={!canMutate || !node.can_approve}`, blocked-by text), `decision_store.py` (`check_same_thread=False` + `_lock`).
+- Re-ran acceptance suites: `test_stacked_run_decisions.py` 16 passed; mapped each AC to its named test (AC1 L177, AC2 L207/245/281, AC3 L412, AC4 L372, AC5 L513) and read the bodies (exact `run_id`/`correlation_id`/`causation_id`, restart via `reset_decision_comms_cache()`, 409 details).
+- Reproduced the named CI gate failure locally under the producer's exact condition (`coverage run --source=scripts -m pytest tests/test_capture_baseline_provenance.py --timeout=30`): 40.7s > 30s ceiling on `test_the_registered_production_inventory_verifies` — deterministic, not runner flake.
+- Fix: `@pytest.mark.timeout(120)` on the two full-derivation tests in `tests/test_capture_baseline_provenance.py` with a measurement-stating comment — the repo's documented pattern (`tests/test_credential_authority.py:63`, pyproject marker registry). Proved: 37 passed under the exact producer condition (traced, `--timeout=30`); untraced 37 passed in 38s.
+- Documented in `docs/testing/inventory-notes/2885-stacked-run-decisions.md` (CI-repair note); suite inventory unchanged (21 suites match — no test added/removed).
 
 ## What worked
-- The named CI failure (`test` job at `db8fee90c9`) is fixed at `1881b9e7b9`: the OpenAPI types step (`dump-hive-openapi.py` + `gen:api` + `git diff --exit-code`) now passes, and every pytest step of the job passes locally.
-- The `RuntimeError('Event loop is closed')` log noise did not reproduce: the full root suite exits 0 with zero such errors locally; the old job's exit 1 came from the OpenAPI diff step.
-- All five ACs are pinned by behavior-real tests through real routes/stores (16 passed): one-decision rendering (AC1), approve all/prefix + deny cascade with exact `causation_id`/`correlation_id` events (AC2), correction delivered through a real chat turn + workspace isolation (AC3), server-refused 409 for undecided parent with `can_approve=False` driving the disabled control (AC4), durable history surviving `reset_decision_comms_cache()` with identical `decision_id`s (AC5).
-- Architecture preserved: #2828 decision stream as outbox per Accepted ADR-081226-7248; no second store/stream/authority.
+- The tracer reproduces the CI red locally (40.7s vs 30s), so the repair is evidence-driven, not guessed: the derivation-heavy test legitimately exceeds the producer ceiling under tracing.
+- The per-test marker is the sanctioned mechanism: `timeout` is a registered pyproject marker; precedent exists for exactly this failure mode (same producer ceiling, same "stated margin" comment style).
+- All 5 ACs re-proven through real routes/stores/events with falsification tests in the suite (lock removal, outage injection).
+- `/tests/` paths are exempt from the diff-coverage gate (`scripts/check-diff-coverage.py` EXEMPT), so this round's test-file edit cannot red that gate.
 
 ## What didn't
-- Nothing new. The single local suite failure is environmental (wall-clock timeout), reproducible in isolation, unrelated to the branch (test file and cadence service untouched by this branch's diff).
-- Residual (unchanged, accepted by 3 prior retros): no real-browser stacked-panel interaction spec; AC5 proven via SQLite reopen proxy, not a separate OS process.
+- Prior rounds' "machine-speed variance, do not chase" diagnosis was half-right: untraced the test is 14-17s (passes), but under the producer's `--source=scripts` tracer it is 40.7s — over the ceiling deterministically. Waiting for CI luck would keep reding the merge queue.
+- Residual (accepted by 3 prior retros): no real-browser stacked-panel interaction spec; AC5 proven via `reset_decision_comms_cache()` + SQLite reopen proxy, not a separate OS process.
 
 ## What might work next
-- Optional evidence-strengthening only: a Playwright e2e spec seeding a 3-run stack and clicking the stacked controls; a subscript-based restart regression. Not defect-driven — merge can proceed without them.
-- If CI re-reds on the hive coverage producer locally-relevant timeout: it is machine-speed variance, not content; do not weaken the gate.
+- Merge: all named CI-gate failures have local proof of fix; content gates (ruff/format/inventory/diff-coverage-exempt) green.
+- Optional evidence-strengthening only: Playwright e2e spec for the stacked panel; OS-process restart regression.
+- If the hive cadence wall-clock characterization test (`test_evolution_cadence_charter.py`, ~50s alone) ever reds a producer: that one is genuinely machine-speed (wall-clock assertion), needs its own discussion — do not blanket-raise ceilings for it.

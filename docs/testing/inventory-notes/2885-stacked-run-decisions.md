@@ -87,3 +87,17 @@ canonical store's event-id dedupe — the ADR-081226-7248 outbox/reconciliation
 strategy. A committed decision under a transient event-store outage can no
 longer permanently lack its event, and cascade causation is exact across
 attempts and restarts.
+
+CI-repair note (2026-12-15, round @ 1d8996fd96): the merge-queue red on
+`coverage (root gates tree)` was reproduced locally under the producer's
+exact command shape (`coverage run --source=scripts -m pytest tests/
+--timeout=30`): `test_the_registered_production_inventory_verifies` measured
+40.7s under the tracer — over the 30s per-test ceiling (CI job 152326370148:
+"Timeout (>30.0s) from pytest-timeout"), which starved the coverage-gate job.
+Both full-derivation tests in `tests/test_capture_baseline_provenance.py`
+now carry `@pytest.mark.timeout(120)`, the repo's documented per-test ceiling
+pattern (see the identical comment and precedent in
+`tests/test_credential_authority.py`); the tests still fully execute and must
+still pass, and the producer file re-passes under the exact producer
+condition (37 passed, traced, `--timeout=30`). No test added or removed —
+suite inventory unchanged (21 suites match).
