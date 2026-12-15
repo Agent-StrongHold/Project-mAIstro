@@ -19,17 +19,13 @@ from maistro.security.warden.patterns import (
     VISUAL_ARTIFACT_PATTERNS,
 )
 
-_TS_RENDERER = Path(
-    "packages/core.shell/src/packages/canvas/lib/visualArtifactRenderer.tsx"
-)
+_TS_RENDERER = Path("packages/core.shell/src/packages/canvas/lib/visualArtifactRenderer.tsx")
 
 
 def _monorepo_root() -> Path:
     """Locate the checkout root that holds both vocabulary sides."""
     for parent in Path(__file__).resolve().parents:
-        if (parent / "packages/maistro-core").is_dir() and (
-            parent / "packages/core.host"
-        ).is_dir():
+        if (parent / "packages/maistro-core").is_dir() and (parent / "packages/core.host").is_dir():
             return parent
     raise AssertionError("monorepo root with packages/maistro-core + core-host not found")
 
