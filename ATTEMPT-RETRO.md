@@ -1,22 +1,31 @@
+# ATTEMPT-RETRO — #2724 certification lane (auto-2724-2724-certify-external-interaction-production @ 82f323b04f)
+
 ## What I tried
-- Frozen scope: issue #2724 only; assigned HEAD 0188fd572089205070045d18d41b296cec0d9920 and base 09ad85d61ee53730151f1b757bcb3cb027c3f643. No GitHub mutations or refreshed issue lists.
-- Inspected git log -20, diff --stat, status, repository instructions, previous retrospective and supplied dispatch snapshot. Starting tree clean; no salvage patch needed.
-- Prior attempts produced durable documentation commits but not certification: missing external owner evidence, not an established source defect. This round checks actual evidence before proposing repairs.
-- Job directory contains no check-*.log; driver validation evidence unavailable.
-- Inspected production canonical_settlement.py and adjacent forwarding tests: production calls settle_interaction with canonical authorization, refusing governed approvals rather than introducing a second approval authority.
-- Ran uv run ruff check .; uv run ruff format --check .; scoped pytest interactions + server composition; hive-conductor HITL/interaction regressions. No source/tests/ledger edits; inventory delta not needed.
+- Frozen scope: issue #2724 only; assigned HEAD 82f323b04fc5f23ff2ebaef6d185dfa8f891bb15 and develop base 330ca84812cf. No GitHub mutations or refreshed issue lists.
+- Inspected git log, diff --stat, status, repository instructions, previous retrospective and supplied dispatch snapshot. Starting tree clean; no salvage patch needed.
+- Job directory contains no check-*.log (only dispatch-context.json / events.jsonl / manifest.json / state.json); driver validation evidence unavailable, so checks were re-run locally.
+- Read all 728 captured comments through 2026-12-15T01:40:35Z: newest entries are lane progress markers/retros only; no owner CI/UAT artifact arrived.
+- Ran focused validation: certification gate --json (ADMISSIBLE landed=9/9, exit 0), --gate (exit 1 as designed), CI-exact vulture (1195=1195, exit 0), ruff check/format, interactions+composition pack (104 passed, 17 skipped), hive HITL/interaction (169 passed).
+- Developed-synced: origin/develop moved to 330ca84812 (#2898 stale-baseline gate); merged into the lane branch, single ATTEMPT-RETRO.md conflict resolved per house pattern (this lane primary, other lanes' retros as appendices).
+
 ## What worked
-- Prior implementation and evidence preserved at assigned HEAD; no competing execution or authorization path introduced.
-- Exact vulture command passed: 1195 reviewed identities -> 1195 findings, unclassified=0, never_allowlist=0. No ledger repair justified.
-- Ruff check and format passed (8142 files). uv run pytest packages/maistro-core/tests/interactions packages/maistro-server/tests/api/test_interaction_invite_store_composition.py -x -q: 104 passed, 17 skipped.
-- uv run pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -x -q: 169 passed, 5381 deselected; AC3 locally proven at assigned SHA.
-- Read relevant Proposed interaction ADR and Accepted crypto-bound approval ADR; canonical settlement and exact-effect signing remain requirements, not replaceable by local preflight.
+- Certification gate default mode exit 0 at this SHA; strict mode exit 1 exactly as designed (claims nothing while exit_ready=false). No repairable scanner failure exists.
+- CI-exact vulture 1195 reviewed identities = 1195 findings (unclassified=0); ruff check and format --check pass (8142 files).
+- Focused packs green: interactions + composition 104 passed / 17 skipped (PG-gated); hive-conductor hitl-or-interaction 169 passed — AC3 locally proven.
+- PR #2751 head 00bb5399dd54 confirmed an ancestor of the lane branch; merge with origin/develop 330ca84812 completed cleanly apart from ATTEMPT-RETRO.md.
+
 ## What didn't
-- Strict certification exited 1: "#2724 ADMISSIBLE at 0188fd572089205070045d18d41b296cec0d9920: landed=9/9 missing=none"; certified=False, not a repairable scanner failure.
-- Supplied issue body and newest five of 725 captured comments contain no new owner artifact; latest comment repeats the prior external blocker. No live-provider evidence inferred from progress markers.
-- AC1/AC2 production certification UNVERIFIED: focused tests are local and 17 PG-dependent cases skipped; real-PG restart/race/continuation not re-executed this round. Prior reports are not adopted as new evidence.
-- AC4/DoD UNVERIFIED: ledger lines 6-7 have exit_ready=false, candidate_sha=null, and claims remain empty; no current candidate-pinned hosted CI or deployed email -> Entra AND Google -> scoped UI -> exact-effect signing UAT established. Local tests cannot supply these.
+- AC4 remains unmet and unmet-by-design from this lane: no owner-supplied hosted CI at a pinned candidate SHA and no deployed email → Entra AND Google → scoped UI → exact-effect signing UAT exists anywhere in the supplied evidence (PR #2751 still draft, mergeable_state dirty).
+- AC1/AC2 production certification UNVERIFIED here: the local composition evidence (17 PG-dependent skips) and prior real-PG legs at 59fa9e59a4 are recorded, but no deployed provider test bed is reachable from a no-push lane; prior reports are not adopted as new evidence.
+- Strict certification cannot pass without AC4; ledger exit_ready stays false, claims stay empty.
+
 ## What might work next
-- Owner must supply candidate-pinned hosted CI and deployed positive/negative UAT for both providers, scoped UI and exact-effect signing. Then re-run required real-PG legs and strict certification at that candidate; do not manufacture claims or weaken the gate.
-- Do not repeat the full local battery absent new failing evidence or owner artifacts. Smallest justified deliverable is this committed evidence checkpoint, not speculative code.
+- Owner supplies candidate-pinned hosted CI and deployed positive/negative UAT for both providers (scoped UI, exact-effect signing); then re-run the real-PG legs and strict certification at that candidate.
+- Do not repeat the full local battery absent new failing evidence or owner artifacts; the committed evidence checkpoint remains the smallest justified deliverable.
 - Checked 1; done/certified 0; skipped issues 0; unexpected errors 0; BLOCKED. Next: external owner evidence.
+
+## Historical appendices (full text preserved in git history)
+- **L2724 verifier round** (`82f323b04f`, job `6b56f740`): focused battery green at 0188fd5720; strict gate exit 1 as designed; AC4 owner evidence absent; BLOCKED.
+- **L2724 verifier round** (`0188fd5720`, job `ab70971b`): full battery incl. first real-PG legs at 59fa9e59a4 (MAISTRO_REQUIRE_PG_LEGS=1); no owner artifacts; BLOCKED.
+- **L2724 battery round** (`59fa9e59a4`, job `836f35fb`): exact-debt gate verified; certification evidence limits recorded.
+- **L2884 implement round 2** (develop `330ca84812`, #2898): stale-baseline gate wiring fixed (capture = real derivation + frontier pinning; 37 tests; no ledger grant needed).
