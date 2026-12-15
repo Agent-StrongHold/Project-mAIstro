@@ -9,7 +9,7 @@ import { ArrowRight, Blocks, Play, Plus, Sparkles } from "lucide-react";
 import { ApiError, apiDelete, apiGet, apiPost } from "../lib/api";
 import { dispatchAgentPrompt, openAddonLibrary } from "../lib/addonLibrary";
 import type { HomeLayout, HomeProjectionSection, HomeProjections, HomeRegion } from "../lib/home";
-import { layoutPath, pinPath, projectionsPath } from "../lib/home";
+import { adaptiveDismissPath, layoutPath, pinPath, projectionsPath } from "../lib/home";
 import type { CompositionScope } from "../lib/composition";
 import {
   ADDABLE_MODULES,
@@ -215,6 +215,23 @@ export default function Home() {
     );
   };
 
+  const onDismiss = (region: HomeRegion) => {
+    if (!activeWorkspaceId || layout == null || region.pinned) return;
+    void control("dismiss the adaptive widget", region.id, async () => {
+      try {
+        await apiPost(adaptiveDismissPath(activeWorkspaceId), {
+          itemType: region.resource_type !== "none" ? region.resource_type : region.kind,
+          itemId: region.resource_id ?? region.id,
+        });
+      } catch {
+        // Best-effort preference recording; still remove the unpinned slot below.
+      }
+      return apiDelete<HomeLayout & { ok: boolean }>(
+        `${removeRegionPath(homeScope(activeWorkspaceId), region.id)}?expectedRevision=${layout.revision}`,
+      );
+    });
+  };
+
   const onAddModule = (moduleId: string) => {
     if (!activeWorkspaceId || layout == null) return;
     setAddMenuOpen(false);
@@ -417,6 +434,7 @@ export default function Home() {
                 onMove={onMove}
                 onResize={onResize}
                 onRemove={onRemove}
+                onDismiss={onDismiss}
                 onOpen={onOpen}
               />
             </section>

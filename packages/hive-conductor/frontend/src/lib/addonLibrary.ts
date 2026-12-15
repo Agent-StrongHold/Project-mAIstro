@@ -1,12 +1,12 @@
-/** Opt-in Addons & Connectors Library view-model.
+/** Opt-in Template Packs & Connectors Library view-model.
  *
- * Connectors (GitHub, Jira, Confluence, Airtable) and domain demos (PM Fleet,
- * Rooted Craft / Creative Studio) are NEVER default-on in mAIstro's Workshop.
- * Users browse and opt into them explicitly from the Library.
+ * Template Packs (Socials, Artist, Engineering, PM, Shop) and à la carte
+ * Connectors (GitHub, Jira, Confluence, Airtable) are NEVER default-on in
+ * mAIstro's Workshop. Users browse and opt into them explicitly from Library.
  *
  * Types live under `src/lib/` per the frontend-typed-client ratchet. */
 
-export type AddonCategory = "all" | "connector" | "domain_pack" | "creative";
+export type AddonCategory = "all" | "template_pack" | "connector";
 
 export type AddonLibraryEntry = {
   id: string;
@@ -15,6 +15,7 @@ export type AddonLibraryEntry = {
   categoryLabel: string;
   tagline: string;
   description: string;
+  includes?: string[];
   configureHref: string;
   configureLabel: string;
   secondaryHref?: string;
@@ -39,12 +40,86 @@ export function dispatchAgentPrompt(prompt: string): void {
 
 export const ADDON_CATEGORY_FILTERS: { id: AddonCategory; label: string }[] = [
   { id: "all", label: "All" },
+  { id: "template_pack", label: "Template Packs" },
   { id: "connector", label: "Connectors" },
-  { id: "domain_pack", label: "Domain Packs" },
-  { id: "creative", label: "Creative & Studio" },
 ];
 
 export const ADDON_LIBRARY_ENTRIES: AddonLibraryEntry[] = [
+  {
+    id: "socials-pack",
+    name: "Socials Pack",
+    category: "template_pack",
+    categoryLabel: "Template Pack",
+    tagline: "Instagram, TikTok, YouTube, Facebook, X",
+    description:
+      "Opt-in social publishing templates, content calendars, and channel queue views across Instagram, TikTok, YouTube, Facebook, and X.",
+    includes: ["Instagram", "TikTok", "YouTube", "Facebook", "X"],
+    configureHref: "/capabilities",
+    configureLabel: "Explore in Capabilities",
+    secondaryHref: "/credentials",
+    secondaryLabel: "Credentials",
+    installedByDefault: false,
+  },
+  {
+    id: "artist-pack",
+    name: "Artist Pack",
+    category: "template_pack",
+    categoryLabel: "Template Pack",
+    tagline: "Canvas, Generate, Video Edit, Brand/Deck",
+    description:
+      "Opt-in creative studio templates bringing together visual Canvas composition, media generation, video editing, and brand/deck layouts.",
+    includes: ["Canvas", "Generate", "Video Edit", "Brand/Deck"],
+    configureHref: "/design-studio",
+    configureLabel: "Open Design Studio",
+    secondaryHref: "/capabilities",
+    secondaryLabel: "Capabilities",
+    installedByDefault: false,
+  },
+  {
+    id: "engineering-pack",
+    name: "Engineering Pack",
+    category: "template_pack",
+    categoryLabel: "Template Pack",
+    tagline: "GitHub (issue → PR → checks), Runs/CI, Builders",
+    description:
+      "Opt-in software engineering worksurface connecting GitHub issue → PR → checks flows with Runs/CI monitoring and Builders pipelines.",
+    includes: ["GitHub (issue → PR → checks)", "Runs/CI", "Builders"],
+    configureHref: "/capabilities",
+    configureLabel: "Explore in Capabilities",
+    secondaryHref: "/credentials",
+    secondaryLabel: "Credentials",
+    installedByDefault: false,
+  },
+  {
+    id: "pm-pack",
+    name: "PM Pack",
+    category: "template_pack",
+    categoryLabel: "Template Pack",
+    tagline: "Jira, Confluence, Atlassian Rovo, Airtable",
+    description:
+      "Opt-in product and program delivery templates wired for Jira issues, Confluence spaces, Atlassian Rovo, and Airtable trackers.",
+    includes: ["Jira", "Confluence", "Atlassian Rovo", "Airtable"],
+    configureHref: "/capabilities",
+    configureLabel: "Explore in Capabilities",
+    secondaryHref: "/credentials",
+    secondaryLabel: "Credentials",
+    installedByDefault: false,
+  },
+  {
+    id: "shop-pack",
+    name: "Shop Pack",
+    category: "template_pack",
+    categoryLabel: "Template Pack",
+    tagline: "Storefront, Orders, Pricing & Catalog",
+    description:
+      "Opt-in commerce operations templates for storefront management, order tracking, pricing updates, and product catalog workflows.",
+    includes: ["Storefront", "Orders", "Pricing & Catalog"],
+    configureHref: "/capabilities",
+    configureLabel: "Explore in Capabilities",
+    secondaryHref: "/credentials",
+    secondaryLabel: "Credentials",
+    installedByDefault: false,
+  },
   {
     id: "github",
     name: "GitHub",
@@ -97,32 +172,6 @@ export const ADDON_LIBRARY_ENTRIES: AddonLibraryEntry[] = [
       "Connect scoped Airtable personal access tokens (`data.records:read`) for status trackers and custom registries.",
     configureHref: "/credentials",
     configureLabel: "Configure in Credentials",
-    secondaryHref: "/capabilities",
-    secondaryLabel: "Capabilities",
-    installedByDefault: false,
-  },
-  {
-    id: "pm-fleet-demo",
-    name: "PM Fleet Demo",
-    category: "domain_pack",
-    categoryLabel: "Domain Pack",
-    tagline: "Example program-management multi-agent pack (not default-on).",
-    description:
-      "A reference persona pack built for one specific program-management workflow (intake, research, risk, delivery, reporting). Adopt it only if you want that demo.",
-    configureHref: "/capabilities",
-    configureLabel: "View in Capabilities",
-    installedByDefault: false,
-  },
-  {
-    id: "rooted-craft",
-    name: "Rooted Craft / Creative Studio",
-    category: "creative",
-    categoryLabel: "Creative & Studio",
-    tagline: "Visual studio for illustration, slide decks, and fixed-page books.",
-    description:
-      "Optional creative canvas suite for storyboards, visual artifacts, and deck composition powered by the canvas package.",
-    configureHref: "/design-studio",
-    configureLabel: "Open Design Studio",
     secondaryHref: "/capabilities",
     secondaryLabel: "Capabilities",
     installedByDefault: false,

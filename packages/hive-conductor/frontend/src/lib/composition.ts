@@ -397,7 +397,6 @@ export function removeRegionPath(scope: CompositionScope, instanceId: string): s
 export function widgetDataPath(scope: CompositionScope, instanceId: string): string {
   return `${compositionPath(scope)}/widget-data/${encodeURIComponent(instanceId)}`;
 }
-
 export function projectViewsPath(workspaceId: string, projectId: string): string {
   return `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/composition/views`;
 }
@@ -453,4 +452,8 @@ export function fixedPanelColSpan(region: HomeRegion, fixedIndex: number): numbe
   if (fixedIndex === 1) return Math.max(minCols, 6);
   if (fixedIndex === 2) return 9;
   return Math.max(minCols, 4);
+}
+
+export function projectPreferencesPath(workspaceId: string, projectId: string): string {
+  return `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/composition/preferences`;
 }

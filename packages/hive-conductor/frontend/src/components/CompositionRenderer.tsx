@@ -382,87 +382,6 @@ function RegionBody({
   );
 }
 
-/** Accessible keyboard + pointer resize separator (#2806).
- * Previews width locally during drag/ArrowKey navigation and commits ONCE on
- * release or Enter — never writing on pointermove. Escape restores. */
-function ResizeSeparator({
-  title,
-  currentCols,
-  minCols,
-  maxCols,
-  disabled,
-  onPreview,
-  onCommit,
-  onCancel,
-}: {
-  title: string;
-  currentCols: number;
-  minCols: number;
-  maxCols: number;
-  disabled: boolean;
-  onPreview: (cols: number) => void;
-  onCommit: (cols: number) => void;
-  onCancel: () => void;
-}) {
-  const dragStartRef = useRef<{ x: number; baseCols: number; latestCols: number } | null>(null);
-
-  return (
-    <button
-      type="button"
-      data-role="separator"
-      aria-label={`Resize ${title} width (${currentCols} of ${maxCols} columns; use Left/Right arrows or drag)`}
-      disabled={disabled}
-      className="worksurface-resize-separator"
-      data-testid="worksurface-resize-separator"
-      onKeyDown={(e) => {
-        if (disabled) return;
-        if (e.key === "ArrowRight") {
-          e.preventDefault();
-          const next = Math.min(maxCols, currentCols + 1);
-          onPreview(next);
-          onCommit(next);
-        } else if (e.key === "ArrowLeft") {
-          e.preventDefault();
-          const next = Math.max(minCols, currentCols - 1);
-          onPreview(next);
-          onCommit(next);
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          onCancel();
-        }
-      }}
-      onPointerDown={(e) => {
-        if (disabled) return;
-        e.currentTarget.setPointerCapture(e.pointerId);
-        dragStartRef.current = { x: e.clientX, baseCols: currentCols, latestCols: currentCols };
-      }}
-      onPointerMove={(e) => {
-        const drag = dragStartRef.current;
-        if (!drag) return;
-        const deltaCols = Math.round((e.clientX - drag.x) / 72);
-        const clamped = Math.max(minCols, Math.min(maxCols, drag.baseCols + deltaCols));
-        drag.latestCols = clamped;
-        onPreview(clamped);
-      }}
-      onPointerUp={() => {
-        const drag = dragStartRef.current;
-        dragStartRef.current = null;
-        if (drag && drag.latestCols !== drag.baseCols) {
-          onCommit(drag.latestCols);
-        } else {
-          onCancel();
-        }
-      }}
-      onPointerCancel={() => {
-        dragStartRef.current = null;
-        onCancel();
-      }}
-    >
-      <span aria-hidden="true">&#8942;</span>
-    </button>
-  );
-}
-
 function PanelOverflowMenu({
   title,
   busy,
@@ -650,6 +569,7 @@ export function CompositionRenderer({
   onMove,
   onResize,
   onRemove,
+  onDismiss,
   onOpen,
   layoutMode = "grid",
   onResizeColumns,
@@ -674,6 +594,7 @@ export function CompositionRenderer({
   onMove: (region: HomeRegion, position: number) => void;
   onResize: (region: HomeRegion, size: string) => void;
   onRemove: (region: HomeRegion) => void;
+  onDismiss?: (region: HomeRegion) => void;
   onOpen: (href: string) => void;
   layoutMode?: "grid" | "worksurface";
   onResizeColumns?: (region: HomeRegion, colSpan: number) => void;
@@ -819,6 +740,37 @@ export function CompositionRenderer({
                       />
                     </div>
                   </div>
+                  {!region.pinned && (
+                    <div className="widget-adaptive-bar" data-testid="widget-agent-picked">
+                      <div className="widget-adaptive-meta">
+                        <span className="widget-agent-picked-badge">Agent picked</span>
+                        <span className="widget-agent-picked-reason">
+                          {region.reason || "Adaptive slot — pin to keep it in place"}
+                        </span>
+                      </div>
+                      <div className="widget-adaptive-actions">
+                        <button
+                          type="button"
+                          className="widget-adaptive-btn widget-adaptive-btn-pin"
+                          data-action="adaptive-pin"
+                          disabled={busyId === region.id}
+                          onClick={() => onTogglePin(region)}
+                        >
+                          Pin
+                        </button>
+                        <button
+                          type="button"
+                          className="widget-adaptive-btn widget-adaptive-btn-dismiss"
+                          data-action="not-this"
+                          data-testid="widget-not-this"
+                          disabled={busyId === region.id}
+                          onClick={() => (onDismiss ? onDismiss(region) : onRemove(region))}
+                        >
+                          Not this
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   <RegionBody
                     scope={scope}
                     region={region}
@@ -993,22 +945,6 @@ export function CompositionRenderer({
                       onInspect={() => setActiveOverlay({ regionId: region.id, mode: "inspector" })}
                       onRemove={() => onRemove(region)}
                     />
-                    <ResizeSeparator
-                      title={title}
-                      currentCols={cols}
-                      minCols={minCols}
-                      maxCols={9}
-                      disabled={busyId === region.id}
-                      onPreview={(c) => setPreviewCols((prev) => ({ ...prev, [region.id]: c }))}
-                      onCommit={(c) => commitCols(region, c)}
-                      onCancel={() =>
-                        setPreviewCols((prev) => {
-                          const copy = { ...prev };
-                          delete copy[region.id];
-                          return copy;
-                        })
-                      }
-                    />
                   </div>
                 </div>
                 <RegionBody
@@ -1140,10 +1076,39 @@ export function CompositionRenderer({
                       />
                     </div>
                   </div>
-                  {slotRegion.temporary && !slotRegion.pinned && (
-                    <p className="worksurface-temp-tag">
-                      Temporary suggestion — Lock to keep on this view.
-                    </p>
+                  {!slotRegion.pinned && (
+                    <div className="widget-adaptive-bar" data-testid="widget-agent-picked">
+                      <div className="widget-adaptive-meta">
+                        <span className="widget-agent-picked-badge">Agent picked</span>
+                        <span className="widget-agent-picked-reason">
+                          {slotRegion.reason ||
+                            (slotRegion.temporary
+                              ? "Temporary suggestion — pin to keep on this view."
+                              : "Adaptive slot — pin to keep it in place.")}
+                        </span>
+                      </div>
+                      <div className="widget-adaptive-actions">
+                        <button
+                          type="button"
+                          className="widget-adaptive-btn widget-adaptive-btn-pin"
+                          data-action="adaptive-pin"
+                          disabled={busyId === slotRegion.id}
+                          onClick={() => onTogglePin(slotRegion)}
+                        >
+                          Pin
+                        </button>
+                        <button
+                          type="button"
+                          className="widget-adaptive-btn widget-adaptive-btn-dismiss"
+                          data-action="not-this"
+                          data-testid="widget-not-this"
+                          disabled={busyId === slotRegion.id}
+                          onClick={() => (onDismiss ? onDismiss(slotRegion) : onRemove(slotRegion))}
+                        >
+                          Not this
+                        </button>
+                      </div>
+                    </div>
                   )}
                   <RegionBody
                     scope={scope}

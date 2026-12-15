@@ -363,3 +363,7 @@ export function loadHomeReturnState(workspaceId: string): HomeReturnState | null
     return null;
   }
 }
+
+export function adaptiveDismissPath(workspaceId: string): string {
+  return `/v1/workspaces/${encodeURIComponent(workspaceId)}/home/adaptive/dismiss`;
+}

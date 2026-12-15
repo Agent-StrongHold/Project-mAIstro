@@ -27,7 +27,9 @@ import {
   ADDABLE_MODULES,
   addRegionPath,
   mintIdempotencyKey,
+  moduleForRegion,
   projectBaselinePath,
+  projectPreferencesPath,
   projectViewActionPath,
   projectViewAdaptivePath,
   projectViewPath,
@@ -1273,6 +1275,36 @@ export function ProjectComposition({
                     `${removeRegionPath(scope, region.id)}?expectedRevision=${expectedRevision}&idempotencyKey=${encodeURIComponent(idempotencyKey)}`,
                   ),
                 ),
+            );
+          }}
+          onDismiss={(region) => {
+            if (layout == null || region.pinned) return;
+            void runLayoutWrite(
+              `dismiss ${regionTitle(region)}`,
+              `Dismiss adaptive ${regionTitle(region)} from this view`,
+              region.id,
+              async (expectedRevision, idempotencyKey) => {
+                try {
+                  await apiPost(projectPreferencesPath(workspaceId, projectId), {
+                    module: moduleForRegion(region),
+                    preference: "dismiss",
+                    reason: "user_not_this",
+                  });
+                } catch {
+                  // Best-effort preference recording; still remove the unpinned slot below.
+                }
+                if (region.slot_role === "adaptive" && activeViewId) {
+                  return apiPost<HomeLayout & { ok: boolean }>(
+                    projectViewAdaptivePath(workspaceId, projectId, activeViewId, "clear"),
+                    { expectedRevision, idempotencyKey },
+                  );
+                }
+                return authorizedAction("workspaces.write", () =>
+                  apiDelete<HomeLayout & { ok: boolean }>(
+                    `${removeRegionPath(scope, region.id)}?expectedRevision=${expectedRevision}&idempotencyKey=${encodeURIComponent(idempotencyKey)}`,
+                  ),
+                );
+              },
             );
           }}
           onOpen={onOpen}
