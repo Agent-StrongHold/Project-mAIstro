@@ -1,27 +1,29 @@
-# ATTEMPT-RETRO — #2724 certification lane (auto-2724-2724-certify-external-interaction-production @ 82f323b04f)
+# ATTEMPT-RETRO — #2724 certification lane (auto-2724-2724-certify-external-interaction-production @ 997010d748)
 
 ## What I tried
-- Frozen scope: issue #2724 only; assigned HEAD 82f323b04fc5f23ff2ebaef6d185dfa8f891bb15 and develop base 330ca84812cf. No GitHub mutations or refreshed issue lists.
-- Inspected git log, diff --stat, status, repository instructions, previous retrospective and supplied dispatch snapshot. Starting tree clean; no salvage patch needed.
-- Job directory contains no check-*.log (only dispatch-context.json / events.jsonl / manifest.json / state.json); driver validation evidence unavailable, so checks were re-run locally.
-- Read all 728 captured comments through 2026-12-15T01:40:35Z: newest entries are lane progress markers/retros only; no owner CI/UAT artifact arrived.
-- Ran focused validation: certification gate --json (ADMISSIBLE landed=9/9, exit 0), --gate (exit 1 as designed), CI-exact vulture (1195=1195, exit 0), ruff check/format, interactions+composition pack (104 passed, 17 skipped), hive HITL/interaction (169 passed).
-- Developed-synced: origin/develop moved to 330ca84812 (#2898 stale-baseline gate); merged into the lane branch, single ATTEMPT-RETRO.md conflict resolved per house pattern (this lane primary, other lanes' retros as appendices).
+- Frozen scope: issue #2724 only; assigned HEAD 82f323b04f (start), develop base 330ca84812cf. No GitHub mutations or refreshed issue lists.
+- Starting tree clean at 82f323b04f; no salvage patch needed. Job directory has no check-*.log (only dispatch-context.json/events.jsonl/manifest.json/state.json), so all checks were executed locally.
+- Read all 728 captured comments through 2026-12-15T01:40:35Z: newest entries are lane progress markers/retros only — no owner CI/UAT artifact arrived. PR #2751 still draft, mergeable_state dirty, head 00bb5399dd54 (ancestor of this branch).
+- Focused validation at 82f323b04f: cert gate --json ADMISSIBLE landed=9/9 exit 0; --gate exit 1 as designed; CI-exact vulture 1195=1195; ruff pass; interactions+composition 104 passed/17 skipped; hive HITL/interaction 169 passed.
+- Developed-synced: merged origin/develop 330ca84812 (#2898 stale-baseline gate); single ATTEMPT-RETRO.md conflict resolved per house pattern (lane primary, other retros as appendices); merge commit 997010d748.
+- Re-baselined provenance tool-driven after the merge: capture-baseline-provenance.py --mode verify failed with `walk says '1634 production modules'` vs the develop-frontier 1628; full --mode capture re-derived all three registered artifacts (only reachability-baseline _generated_from 1628→1634 and its inventory sha256 changed; model-egress and golden manifest byte-identical).
+- Repaired a stale lane-owned evidence note in quality/durable-table-retention.json (interaction_invites row claimed raw-token-at-rest; alembic 077 stores only the SHA-256 digest, pinned by TestTokenDigestAtRest) — at-rest divergence CLOSED, URL-carriage divergence kept (still true).
+- Worktree hygiene: check-branch-independence.py failed on gitignored local quality/ac-state.json (prior round's real-PG AC artifact, .gitignore:94; fresh develop checkout passes the same gate — verified in a temp detached worktree, then removed). Preserved the file to the job dir (salvage-ac-state.json), not deleted.
 
 ## What worked
-- Certification gate default mode exit 0 at this SHA; strict mode exit 1 exactly as designed (claims nothing while exit_ready=false). No repairable scanner failure exists.
-- CI-exact vulture 1195 reviewed identities = 1195 findings (unclassified=0); ruff check and format --check pass (8142 files).
-- Focused packs green: interactions + composition 104 passed / 17 skipped (PG-gated); hive-conductor hitl-or-interaction 169 passed — AC3 locally proven.
-- PR #2751 head 00bb5399dd54 confirmed an ancestor of the lane branch; merge with origin/develop 330ca84812 completed cleanly apart from ATTEMPT-RETRO.md.
+- Full gate set green at merge head 997010d748: cert --json ADMISSIBLE exit 0; provenance verify, stale-baseline drift, reachability (1634/75), ratchet-provenance (60 consumers), branch-independence, durable-table (138), suite inventory (21 suites), doc links, merge markers, vulture 1195=1195, ruff check+format all exit 0.
+- Focused packs green at the merge head: interactions+composition 104 passed/17 skipped; hive HITL/interaction 169 passed — AC3 locally proven.
+- The provenance re-baseline is the documented tool flow for a branch that grows the module universe; the reachability ratchet's shrink-only semantics were already satisfied pre-re-baseline.
+- Ledger truth restored: durable-table note now matches alembic 077's digest-at-rest behavior; structural fields unchanged, gate still 138 tables exit 0.
 
 ## What didn't
-- AC4 remains unmet and unmet-by-design from this lane: no owner-supplied hosted CI at a pinned candidate SHA and no deployed email → Entra AND Google → scoped UI → exact-effect signing UAT exists anywhere in the supplied evidence (PR #2751 still draft, mergeable_state dirty).
-- AC1/AC2 production certification UNVERIFIED here: the local composition evidence (17 PG-dependent skips) and prior real-PG legs at 59fa9e59a4 are recorded, but no deployed provider test bed is reachable from a no-push lane; prior reports are not adopted as new evidence.
-- Strict certification cannot pass without AC4; ledger exit_ready stays false, claims stay empty.
+- AC4 remains unmet and unmet-by-design from this lane: no owner-supplied hosted CI at a pinned candidate SHA and no deployed email → Entra AND Google → scoped UI → exact-effect signing UAT exists anywhere in the supplied evidence; strict certification stays exit 1.
+- AC1/AC2 production certification UNVERIFIED here: the composition evidence is local (17 PG-gated skips); real-PG legs were last re-executed at 59fa9e59a4, not re-run this round (no new failing evidence; no source change since).
+- First re-baseline attempt used capture-baseline-provenance.py --only, which rewrites the whole inventory with one row (script line 313) — caught by inspection and corrected by running the full capture; documented in the evidence note.
 
 ## What might work next
-- Owner supplies candidate-pinned hosted CI and deployed positive/negative UAT for both providers (scoped UI, exact-effect signing); then re-run the real-PG legs and strict certification at that candidate.
-- Do not repeat the full local battery absent new failing evidence or owner artifacts; the committed evidence checkpoint remains the smallest justified deliverable.
+- Owner supplies candidate-pinned hosted CI and deployed positive/negative UAT for both providers (scoped UI, exact-effect signing); then re-run the real-PG legs and strict certification at that candidate; do not manufacture claims or weaken the gate.
+- Do not repeat the full local battery absent new failing evidence or owner artifacts; this committed checkpoint is the smallest justified deliverable.
 - Checked 1; done/certified 0; skipped issues 0; unexpected errors 0; BLOCKED. Next: external owner evidence.
 
 ## Historical appendices (full text preserved in git history)
