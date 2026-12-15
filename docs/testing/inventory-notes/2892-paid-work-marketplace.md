@@ -28,12 +28,6 @@ customer buys labor, not authority:
 
 ## Verification boundary (fresh writer check)
 
-The 36 marketplace tests and five commercial-ownership fitness tests pass together
-(`uv run pytest packages/maistro-core/tests/marketplace
-packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py -x -q`:
-41 passed). Suite inventory also passes with the existing +36 delta; no tests were
-added in this verification round.
-
 These are **library-seam tests**, not production integration evidence. Money movement,
 owner-wallet nesting, delegation, Phantom verification and bench lookup are supplied
 by test fakes. No module in the repo imports `maistro.marketplace` from a process
@@ -45,13 +39,29 @@ demand-side settle ledger). The three marketplace modules are therefore classifi
 as inactive contract leaves in `scripts/check-reachability.py` per the #1893/#2625/
 #2718 precedent (closest siblings: the referral and entitlement leaves), and
 `check-reachability-provenance.py` passes at the trusted 75-unreachable state
-(75 unreachable of 1626 modules, base 09ad85d61ee5). Consequently AC1–AC4 remain
+(75 unreachable of 1626 modules, base 09ad85d61ee5). Re-validated at head
+37624f70b5: marketplace+fitness 137 passed / 2 xfailed (36 marketplace + 5
+commercial-ownership alone: 41 passed), ruff check/format clean, and
+`check-ratchet-provenance.py`, `check-shipped-surface-truth.py --require-clean`,
+`check-suite-inventory.py` (+36 delta, 21 suites), `check-reachability.py`,
+`check-reachability-dispositions.py`, the provenance variant (RATCHET_BASE_REV=
+origin/develop) and `check-backlog-consistency.py` all exit 0. Consequently
+AC1–AC4 remain
 verified at the engine's identity/evidence authority only, not end-to-end; passing
 these tests does not prove customers can use a deployed marketplace. The vulture
-ratchet still reports 46 new identities (24 pydantic-declarative-field, 6
-protocol-and-adapter-port parameters, 14 core-public-api-surface, 2 adapter-port
-properties) that only a reviewed, develop-first grant can authorize (two-merge
-rule). Production adapter composition and integration evidence are still required;
+ratchet still reports 46 new identities — gate-verbatim categories at this head:
+24 pydantic-declarative-field (`models.py` enum members and accepted/
+attestation/reputation fields), 6 dataclass-declarative-field (`service.py`
+settlement/verification locals `from_key`, `to_key`, `wallet_key`,
+`expected_hash`), 14 core-public-api-surface (the service's public
+bounty/escrow/reputation methods), 2 protocol-and-adapter-port
+(`owner_balance_covers_maistro`, `net_sats`) — 1195 reviewed → 1241 findings —
+that only a reviewed, develop-first grant can authorize (two-merge rule).
+Re-checked this round: `origin/develop` is still `09ad85d61ee5` (grant not
+landed); the full row list regenerates with CI's exact arguments
+(`scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude
+'*/third_party/*'`). Production adapter composition and integration evidence are
+still required;
 any integration must preserve canonical Goal/Graph/Run/NodeRun/Attempt execution
 and must not introduce a second money ledger or authorization authority.
 
