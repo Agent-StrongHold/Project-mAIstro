@@ -1,12 +1,14 @@
 """Dockerfile.playwright's frontend COPY allowlist must be import-closed.
 
-The ``hive-conductor-e2e-ui`` job builds ``tests/Dockerfile.playwright`` with
-the package root as the build context (``docker-compose.test.yml``'s
-``e2e-tests`` service), and the image carries an *explicit allowlist* of
-``frontend/src`` files. The bundling specs esbuild-import the shipped pages
-from inside the image (``SRC_ROOT`` defaults to ``/tests``), so esbuild
-resolves the page's relative imports against the image's tree — not the repo
-tree. One allowlisted file whose repo-relative import closure is not itself
+The ``hive-conductor-e2e-ui`` job builds ``tests/Dockerfile.playwright``
+with the packages root as the build context (``docker-compose.test.yml``'s
+``e2e-tests`` service — the #2862 core.host/core.shell split moved the
+harness fragments into ``core.shell/src`` while the in-image layout stays
+``/tests/frontend/src``), and the image carries an *explicit allowlist* of
+frontend files. The bundling specs esbuild-import the shipped pages from
+inside the image (``SRC_ROOT`` defaults to ``/tests``), so esbuild resolves
+the page's relative imports against the image's tree — not the repo tree.
+One allowlisted file whose repo-relative import closure is not itself
 allowlisted therefore fails the whole job at bundle time, deterministically,
 with ``Could not resolve ...``.
 
@@ -29,8 +31,9 @@ Static gate semantics (conservative, matching esbuild's observable behavior):
 
 The second test closes the other half of the failure mode: a spec may bundle
 (or node-import) a frontend file nobody allowlisted, which fails identically.
-All paths here are package-root-relative (the build-context namespace the
-COPY lines themselves use).
+All paths here are context-relative (the build-context namespace the COPY
+lines themselves use: ``core.shell/src/...`` sources; specs' image-namespace
+references map through ``_image_to_context``).
 """
 
 from __future__ import annotations
@@ -40,10 +43,24 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+CONTEXT_ROOT = REPO_ROOT / "packages"
 PKG_ROOT = REPO_ROOT / "packages/core.host"
 DOCKERFILE = PKG_ROOT / "tests/Dockerfile.playwright"
 E2E_DIR = PKG_ROOT / "tests/e2e"
-FRONTEND_PREFIX = "frontend/src/"
+FRONTEND_PREFIX = "core.shell/src/"
+IMAGE_FRONTEND_PREFIX = "frontend/src/"
+
+
+def _image_to_context(path: str) -> str:
+    """Image-namespace ``frontend/src/...`` -> context-relative repo path.
+
+    The Dockerfile copies ``core.shell/src/X`` to ``/tests/frontend/src/X``;
+    specs reference the image namespace, the COPY lines the context one.
+    """
+    if not path.startswith(IMAGE_FRONTEND_PREFIX):
+        return path
+    return FRONTEND_PREFIX + path[len(IMAGE_FRONTEND_PREFIX) :]
+
 
 # `COPY <src> <dest>` lines; only explicit frontend/src files are relevant.
 COPY_RE = re.compile(r"^COPY (\S+) (\S+)\s*$", re.MULTILINE)
@@ -113,17 +130,17 @@ def _value_import_specs(text: str) -> set[str]:
 
 
 def _resolve(spec: str, base_dir: Path) -> str | None:
-    """Resolve ``spec`` against ``base_dir``; return a package-relative path."""
+    """Resolve ``spec`` against ``base_dir``; return a context-relative path."""
     base = os.path.normpath(str(base_dir / spec))
     for ext in EXT_CHAIN:
         candidate = Path(base + ext)
         if candidate.is_file():
-            return candidate.relative_to(PKG_ROOT).as_posix()
+            return candidate.relative_to(CONTEXT_ROOT).as_posix()
     return None
 
 
 def _allowlisted_frontend_files() -> set[str]:
-    """Package-relative paths of the allowlisted frontend files."""
+    """Context-relative paths of the allowlisted frontend files."""
     return {
         source
         for source, _dest in COPY_RE.findall(DOCKERFILE.read_text(encoding="utf-8"))
@@ -146,8 +163,8 @@ def _import_closure(roots: set[str]) -> tuple[set[str], dict[str, str], set[str]
         if current in visited:
             continue
         visited.add(current)
-        text = (PKG_ROOT / current).read_text(encoding="utf-8", errors="replace")
-        base_dir = (PKG_ROOT / current).parent
+        text = (CONTEXT_ROOT / current).read_text(encoding="utf-8", errors="replace")
+        base_dir = (CONTEXT_ROOT / current).parent
         for spec in _value_import_specs(text):
             resolved = _resolve(spec, base_dir)
             if resolved is None:
@@ -184,7 +201,7 @@ def test_allowlisted_frontend_files_form_an_import_closed_image() -> None:
         "not copied into the harness image, so esbuild fails the "
         "hive-conductor-e2e-ui job at bundle time with 'Could not resolve' "
         f"(missing file -> direct importer): {missing}. Add each file as a "
-        "COPY frontend/src/... line next to its importer."
+        "COPY core.shell/src/... line next to its importer."
     )
 
 
@@ -202,7 +219,7 @@ def test_every_spec_referenced_frontend_file_is_allowlisted() -> None:
         text = spec_path.read_text(encoding="utf-8")
         for pattern in (SPEC_SRC_ROOT_REF, SPEC_RELATIVE_REF):
             for raw in pattern.findall(text):
-                resolved = _resolve(raw, PKG_ROOT)
+                resolved = _resolve(_image_to_context(raw), CONTEXT_ROOT)
                 assert resolved is not None, (
                     f"{spec_path.name} references {raw}, which resolves to no "
                     "repo file — the harness bundle would fail in the image "

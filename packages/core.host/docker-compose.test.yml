@@ -122,8 +122,12 @@ services:
 
   e2e-tests:
     build:
-      context: .
-      dockerfile: tests/Dockerfile.playwright
+      # #2862 cutover completion: the harness sources live in core.host
+      # (tests) and core.shell (frontend fragments), so the context is the
+      # packages directory; the Dockerfile keeps the /tests in-container
+      # layout byte-identical, so no spec's SRC_ROOT path moves.
+      context: ..
+      dockerfile: core.host/tests/Dockerfile.playwright
     environment:
       - HIVE_BASE_URL=http://hive:8101
       # Forwarded from the host, not inherited: compose does not pass the
