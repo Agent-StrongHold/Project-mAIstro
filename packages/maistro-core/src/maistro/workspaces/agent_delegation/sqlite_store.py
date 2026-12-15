@@ -116,6 +116,7 @@ class SqliteWorkshopAgentGrantStore:
             granted_at=datetime.now(UTC),
             provenance=dict(provenance or {}),
         )
+        grant_envelope = None if self._event_store is None else grant_event(grant)
         async with self._lock:
             await self._conn.execute("BEGIN IMMEDIATE")
             try:
@@ -125,8 +126,8 @@ class SqliteWorkshopAgentGrantStore:
                 await self._conn.rollback()
                 raise
             await self._conn.commit()
-        if self._event_store is not None:
-            await self._event_store.append(grant_event(grant))
+        if grant_envelope is not None:
+            await self._event_store.append(grant_envelope)
         return grant.model_copy(deep=True)
 
     async def revoke(
@@ -154,12 +155,13 @@ class SqliteWorkshopAgentGrantStore:
                        WHERE grant_id = ? AND revoked_at IS NULL""",
                     (_iso(now), principal_id, revoked.model_dump_json(), revoked.grant_id),
                 )
+                revoke_envelope = None if self._event_store is None else revoke_event(revoked)
             except BaseException:
                 await self._conn.rollback()
                 raise
             await self._conn.commit()
-        if self._event_store is not None:
-            await self._event_store.append(revoke_event(revoked))
+        if revoke_envelope is not None:
+            await self._event_store.append(revoke_envelope)
         return revoked.model_copy(deep=True)
 
     async def get_active(
