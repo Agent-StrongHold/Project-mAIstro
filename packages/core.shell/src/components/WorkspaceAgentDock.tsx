@@ -396,7 +396,7 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
               disabled={!canCompose || busy || !input.trim()}
               aria-label="Send to Workshop Agent"
             >
-              →
+              Send ↑
             </button>
           </form>
         </>
@@ -469,10 +469,17 @@ export function WorkspaceAgentDock() {
             }, 0);
           }
         }}
-        title="Workshop Agent"
+        title="Workshop Agent — persistent composer"
       >
-        <MessageCircle size={16} strokeWidth={1.5} aria-hidden />
-        <span>Agent</span>
+        {/* Astra composer affordance (reference `footer.composer`): the
+            collapsed bar reads as the composer it opens — agent mark, name,
+            and where the input will land. Decorative spans are aria-hidden
+            so the button's accessible name stays "Workshop Agent". */}
+        <span className="agent-dock-launcher-mark" aria-hidden="true">&#x2726;</span>
+        <span>Workshop Agent</span>
+        <span className="agent-dock-launcher-hint" aria-hidden="true">
+          Ask anything — the composer follows you across the Workshop
+        </span>
       </button>
     </div>
   );

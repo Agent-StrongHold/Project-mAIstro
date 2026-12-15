@@ -19,4 +19,4 @@ The installer’s `langfuse_v2` / `langfuse_v3` values are **intent labels** for
 
 ## Installer behavior today
 
-Choosing `arize` in answers emits **preview** notes until an Arize-compatible compose fragment is merged. See [resolver-matrix](../resolver-matrix.md) and Hive compose fragments under `packages/hive-conductor/compose/fragments/`.
+Choosing `arize` in answers emits **preview** notes until an Arize-compatible compose fragment is merged. See [resolver-matrix](../resolver-matrix.md) and the app's compose fragments under `packages/core.host/compose/fragments/`.

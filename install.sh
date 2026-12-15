@@ -172,6 +172,9 @@ Environment:
   8000, Conductor 8101, the loopback bind default). The installer reads
   the published mapping back from compose before health polling, so the
   probes and the printed URLs always follow the effective ports.
+  The Workshop UI additionally honors CORE_HOST_UI_BIND_HOST (resolved by
+  compose, loopback default, UI-only: it moves the app port without moving
+  the engine), so its bind can differ from the engine's MAISTRO_BIND_HOST.
 
 macOS:
   When no container runtime is found, the installer asks whether to install

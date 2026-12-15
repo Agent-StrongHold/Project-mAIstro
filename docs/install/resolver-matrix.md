@@ -38,7 +38,7 @@ The **first** path entry wins for the top-level `maistro` package. Agent spec, r
 | `data` | Postgres only | N/A | Use profile naming from [compose-slices.example.yml](./compose-slices.example.yml) in a local override. | N/A |
 | `llm_proxy` | LiteLLM sidecar | N/A | Same. | N/A |
 | `observability` | Langfuse | N/A | Same. | N/A |
-| `hive_conductor` | Hive Conductor package (API + UI; base compose under `packages/hive-conductor/`) | `uv pip install -r packages/hive-conductor/backend/requirements.txt` (see package README). | Base file: `packages/hive-conductor/docker-compose.yml`. Optional fragments under `packages/hive-conductor/compose/fragments/`. | N/A |
+| `hive_conductor` | Workshop app package: core.host + core.shell (API + UI; base compose under `packages/core.host/`; the id keeps the legacy `hive_conductor` answers key) | `uv pip install -r packages/core.host/backend/requirements.txt` (see package README). | Base file: `packages/core.host/docker-compose.yml`. Optional fragments under `packages/core.host/compose/fragments/`. | N/A |
 | `product_conductor` | Single-tenant multi-user (Conductor-shaped) | Align with downstream repo; engine stays library-only. | Usually product repo’s compose. | Copier: [`templates/single-tenant-multi-user/`](../../templates/single-tenant-multi-user/). |
 | `product_stronghold` | Multi-tenant enterprise | **Not vendored** in this repo — the external Stronghold target is a prerequisite. | Stronghold’s own charts/compose. | Incomplete README seed only: [`templates/multi-tenant/`](../../templates/multi-tenant/); no round-trip claim. |
 | `product_turing` | Autonoetic product | Downstream product repo. | Product compose. | Copier: [`templates/autonoetic/`](../../templates/autonoetic/). |
@@ -56,7 +56,7 @@ Second multiselect in interactive `maistro-install`, or `compose_addons` in the 
 
 | Add-on id | Label / intent |
 |-----------|----------------|
-| `hive_phoenix` | Merge [`packages/hive-conductor/compose/fragments/phoenix.yml`](../../packages/hive-conductor/compose/fragments/phoenix.yml) with the Hive base compose (`--profile observe`). |
+| `hive_phoenix` | Merge [`packages/core.host/compose/fragments/phoenix.yml`](../../packages/core.host/compose/fragments/phoenix.yml) with the Hive base compose (`--profile observe`). |
 
 ---
 

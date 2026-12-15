@@ -13,8 +13,9 @@ defect class:
 
 * ``deploy/staging/docker-compose.staging.yml`` — the staging stack carries
   the ratified vocabulary (project ``maistro-staging``, engine
-  service/image/container ``maistro-server``) and never forks a trunk
-  service definition it must not own (``extends``, not a copy).
+  service/image/container ``maistro-server``, Workshop app service
+  ``core-host``) and never forks a trunk service definition it must not own
+  (``extends``, not a copy).
 * ``deploy/staging/staging-drift-check.sh`` — a build context trailing the
   tip past a configurable commit count / age alerts, as does a recorded
   deploy that does not match its build context.
@@ -282,13 +283,13 @@ def test_staging_compose_renders_the_ratified_vocabulary() -> None:
     assert doc["name"] == "maistro-staging", "compose project must be maistro-staging"
     assert sorted(doc["services"]) == [
         "conductor-layout-check",
-        "hive-conductor",
+        "core-host",
         "langfuse",
         "litellm",
         "maistro-server",
         "postgres",
         "postgres-layout-check",
-    ]
+    ], "exactly one app: the Workshop core-host, never the retired hive-conductor"
     engine = doc["services"]["maistro-server"]
     assert engine["container_name"] == "maistro-server"
     assert engine["image"] == "maistro-server:local"
@@ -299,10 +300,11 @@ def test_staging_compose_renders_the_ratified_vocabulary() -> None:
         "the engine must carry the provenance stamp for GET /health/version"
     )
 
-    conductor = doc["services"]["hive-conductor"]
-    env = conductor.get("environment") or {}
+    app = doc["services"]["core-host"]
+    assert app["container_name"] == "maistro-core-host"
+    env = app.get("environment") or {}
     assert env.get("MAISTRO_BASE_URL") == "http://maistro-server:8000"
-    depends = conductor.get("depends_on") or {}
+    depends = app.get("depends_on") or {}
     assert depends.get("maistro-server", {}).get("condition") == "service_healthy"
     assert "maistro-engine" not in depends, "no reference to the pre-rename service may remain"
 
@@ -339,6 +341,65 @@ def test_trunk_compose_stamp_defaults_to_honest_absence() -> None:
     env_list = doc["services"]["maistro-engine"]["environment"]
     stamp = [line for line in env_list if line.startswith("MAISTRO_BUILD_SHA=")]
     assert stamp == ["MAISTRO_BUILD_SHA=${MAISTRO_BUILD_SHA:-}"], stamp
+
+
+# --- the Workshop UI-only bind (production packaging continuity) -------------
+
+
+def _published_host_ips(extra_env: dict[str, str]) -> dict[str, str]:
+    """Render the trunk compose through the real Compose renderer and return
+    each service's published host_ip — no daemon, no deployment."""
+    proc = subprocess.run(
+        ["docker", "compose", "-f", str(DEV_COMPOSE), "config", "--format", "json"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, **DEV_REQUIRED, **extra_env},
+        check=False,
+    )
+    if proc.returncode != 0 and "Cannot connect" in proc.stderr:
+        pytest.skip("docker compose unavailable in this environment")
+    assert proc.returncode == 0, proc.stderr
+    services = json.loads(proc.stdout)["services"]
+    return {name: svc["ports"][0]["host_ip"] for name, svc in services.items() if svc.get("ports")}
+
+
+def test_ui_bind_defaults_to_loopback_without_any_override() -> None:
+    """With no bind variables set, the Workshop UI and the engine both stay on
+    loopback — the shipped default never exposes anything to the LAN."""
+    hosts = _published_host_ips({"MAISTRO_BIND_HOST": "", "CORE_HOST_UI_BIND_HOST": ""})
+    assert hosts["core-host"] == "127.0.0.1"
+    assert hosts["maistro-engine"] == "127.0.0.1"
+
+
+def test_ui_bind_is_independent_of_the_engine_bind() -> None:
+    """CORE_HOST_UI_BIND_HOST governs ONLY the app port: opening the UI to a
+    private LAN must not move the engine, and pinning the UI loopback must
+    not restrain an operator who deliberately exposed the engine."""
+    hosts = _published_host_ips(
+        {
+            "MAISTRO_BIND_HOST": "0.0.0.0",
+            "CORE_HOST_UI_BIND_HOST": "127.0.0.1",
+        }  # DevSkim: ignore DS162092 until 2027-12-31
+    )
+    assert hosts["maistro-engine"] == "0.0.0.0", "engine keeps its own bind"
+    assert hosts["core-host"] == "127.0.0.1", "UI pinned loopback independently"
+
+    hosts = _published_host_ips(
+        {"MAISTRO_BIND_HOST": "127.0.0.1", "CORE_HOST_UI_BIND_HOST": "192.168.1.50"}
+    )
+    assert hosts["maistro-engine"] == "127.0.0.1", "engine stays off the LAN"
+    assert hosts["core-host"] == "192.168.1.50", "UI-only LAN exposure"
+
+
+def test_ui_bind_falls_back_to_the_legacy_bind_host_for_continuity() -> None:
+    """Unset CORE_HOST_UI_BIND_HOST falls back to MAISTRO_BIND_HOST so every
+    existing .env that set MAISTRO_BIND_HOST keeps its prior behavior — the
+    same continuity contract as HIVE_PORT. Explicit values always win."""
+    hosts = _published_host_ips(
+        {"MAISTRO_BIND_HOST": "0.0.0.0"}
+    )  # DevSkim: ignore DS162092 until 2027-12-31
+    assert hosts["core-host"] == "0.0.0.0"
+    assert hosts["maistro-engine"] == "0.0.0.0"
 
 
 # --- the drift check: commit-count, age, and stack-lag predicates ------------
@@ -740,6 +801,8 @@ def test_merged_env_is_removed_on_every_exit_path(
         case "failed-smoke":
             # smoke_timeout 0: the liveness probe times out at once -> rollback
             proc = _deploy_to_stack(scratch, smoke_timeout="0")
+        case _:
+            pytest.fail(f"unknown merged-env scenario: {scenario}")
     assert proc.returncode == expected_rc, (scenario, proc.stdout + proc.stderr)
     _assert_no_merged_env_left(scratch)
 

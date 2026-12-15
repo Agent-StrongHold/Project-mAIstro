@@ -9,6 +9,11 @@ import { AuthorizationProvider } from "./context/AuthorizationContext";
 import { ProjectProvider } from "./context/ProjectContext";
 import { Onboarding } from "./components/Onboarding";
 import { ToastProvider } from "./components/shared";
+// Astra worksurface layer (PR #2859 reference): the canonical Project host
+// geometry (#2553), the composition region grids (#2554) and the Home
+// project matrix. main.tsx imports index.css first, so these rules land
+// after the shell chrome in the cascade.
+import "./App.css";
 import { claimUiState } from "./lib/uiState";
 // #1420: the startup probes' explicit instrumentation (see lib/rum.ts).
 import { instrumentedGet } from "./lib/rum";

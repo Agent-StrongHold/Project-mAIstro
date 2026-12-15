@@ -18,6 +18,36 @@
   color: var(--ink);
 }
 
+/* Astra worksurface chrome (PR #2859 acceptance reference —
+   docs/design/reference/worksurface on origin/design/worksurface-reference).
+   The reference's tokens, adapted onto the live token system so persona and
+   scheme still respond:
+   - --astra-bloom is the reference's `radial-gradient(ellipse at left top,
+     #dcecd9, transparent 60%), #f2f3eb` field — its green bloom expressed as
+     an accent mix, so greenhouse reads as the reference while slate/studio
+     keep their own personality.
+   - --astra-focus is the reference's one non-green accent: the ochre
+     #ab692f keyboard ring (3px, offset 2px). Dark rebinds lightness only.
+   - --astra-display is the reference's serif display face (Georgia), for
+     page titles only — body and labels stay on the system face. Georgia is
+     system-installed everywhere, so no font fetch is added (offline CSP).
+   - --astra-idle/--astra-hover are the reference's button tints (#edf1e9 idle,
+     #d9e7d7 hover) as accent mixes over the surface.
+   Deliberately NOT introduced: a fourth persona template — the reference is
+     the shell's own look, not a user option (no feature proliferation). */
+:root {
+  --astra-focus: #ab692f;
+  --astra-display: Georgia, "Times New Roman", serif;
+  --astra-card: color-mix(in srgb, var(--surface) 80%, transparent);
+  --astra-bloom: color-mix(in srgb, var(--accent) 16%, transparent);
+  --astra-idle: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  --astra-hover: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  --astra-shadow: 0 6px 22px color-mix(in srgb, var(--ink) 7%, transparent);
+}
+:root[data-scheme="dark"] {
+  --astra-focus: #d9a06b;
+}
+
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; font-size: var(--a11y-body-size); }
 #root { min-height: 100vh; }
@@ -53,17 +83,18 @@ button, [role="button"], input, select, textarea {
   white-space: nowrap;
   border: 0;
 }
-*:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+*:focus-visible { outline: 3px solid var(--astra-focus); outline-offset: 2px; }
 a { color: var(--accent); }
 
 .app-shell {
   display: grid;
   grid-template-columns: 48px 1fr;
   min-height: 100vh;
-  /* A whisper of color at the top-left keeps the shell from reading as flat
-     white without ever competing with content -- it's a wash, not a card. */
+  /* Astra field (worksurface reference): one green bloom — an ellipse
+     anchored at the top-left corner — over the field colour. A wash, not a
+     card; expressed as an accent mix so every persona keeps its own hue. */
   background:
-    radial-gradient(ellipse 1100px 700px at 12% -8%, rgba(37, 99, 235, 0.05), transparent 60%),
+    radial-gradient(ellipse 1100px 700px at 0% 0%, var(--astra-bloom), transparent 60%),
     var(--paper);
 }
 
@@ -154,7 +185,17 @@ a { color: var(--accent); }
 }
 
 .main-content {
-  padding: 14px 18px;
+  /* Astra worksurface container (reference: `main { max-width: 1440px;
+     margin: auto; padding: 16px 3vw }`): the content column centres at
+     1440px inside the shell grid's 1fr track, with the reference's fluid
+     gutter (3vw, floored at 18px so narrow viewports keep real padding).
+     Bottom padding is 0 — the persistent composer (agent dock) closes the
+     column and carries the bottom edge itself, like the reference's
+     sticky footer. */
+  max-width: 1440px;
+  width: 100%;
+  margin-inline: auto;
+  padding: 16px max(18px, 3vw) 0;
   overflow: auto;
   min-height: 100vh;
   position: relative;
@@ -306,9 +347,11 @@ a { color: var(--accent); }
 
 .page-header h1 {
   margin: 0;
-  font-family: var(--sans);
-  font-size: 22px;
-  font-weight: 700;
+  /* Astra display register (reference h1): the serif display face at the
+     reference's clamped scale (clamp(30px, 3vw, 46px)), tightened. */
+  font-family: var(--astra-display);
+  font-size: clamp(30px, 3vw, 46px);
+  font-weight: 400;
   letter-spacing: -0.02em;
 }
 
@@ -348,19 +391,23 @@ a { color: var(--accent); }
    removed, never-imported glyph component, so they went with it. */
 
 .card {
-  background: var(--paper);
-  border: 1px solid var(--rule);
-  border-radius: 14px;
-  padding: 14px 18px;
-  margin-bottom: 8px;
-  box-shadow: var(--shadow-xs);
-  transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease), transform 0.2s var(--ease);
+  /* Astra panel (reference `section`): translucent white over the bloom
+     (#ffffffc9), a white hairline edge, radius 20, one long soft shadow
+     (0 6px 22px #293d3010). Cards are static chrome in the reference — no
+     hover lift — so the transition keeps only the border for editable
+     surfaces. No backdrop-filter here (only the composer blurs), matching
+     the reference's plain translucency. */
+  background: var(--astra-card);
+  border: 1px solid var(--wax);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  margin-bottom: 14px;
+  box-shadow: var(--astra-shadow);
+  transition: border-color 0.2s var(--ease);
 }
 
 .card:hover {
-  border-color: rgba(37, 99, 235, 0.3);
-  box-shadow: var(--shadow-md);
-  transform: translateY(-1px);
+  border-color: var(--wax);
 }
 
 .table {
@@ -632,28 +679,29 @@ a { color: var(--accent); }
    component's own class or inline style, exactly as the cascade should
    work. */
 button {
+  /* Astra control baseline (reference `button`): idle tint #edf1e9, hover
+     #d9e7d7, radius 12, weight 550 — expressed as accent mixes over the
+     surface so personas keep responding. The #376 floors still apply: the
+     global min-height rule above keeps every control at the 44px target,\     which the reference's 9px/13px padding alone would not reach. No hover
+     translate: the reference's hover is a background change only. */
   font-family: var(--sans);
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 550;
   color: var(--ink);
-  background: var(--paper);
+  background: var(--astra-idle);
   border: 1px solid var(--rule);
-  border-radius: 8px;
-  padding: 8px 16px;
-  box-shadow: var(--shadow-xs);
+  border-radius: var(--radius-sm);
+  padding: 9px 13px;
   cursor: pointer;
-  transition: border-color 0.15s var(--ease), background 0.15s var(--ease), box-shadow 0.15s var(--ease), transform 0.15s var(--ease);
+  transition: border-color 0.15s var(--ease), background 0.15s var(--ease);
 }
 button:hover:not(:disabled) {
-  border-color: rgba(37, 99, 235, 0.35);
-  background: var(--accent-light);
-  box-shadow: var(--shadow-sm);
-  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: var(--astra-hover);
 }
-button:active:not(:disabled) { transform: translateY(0); box-shadow: var(--shadow-xs); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 button:focus-visible, [role="button"]:focus-visible, a:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 3px solid var(--astra-focus);
   outline-offset: 2px;
 }
 
@@ -781,13 +829,19 @@ input, select, textarea {
    descendants, so the narrower selector silently missed them and let all
    four buttons in the toolbar look inconsistent with each other. */
 .workspace-toolbar .workspace-tab {
-  padding: 5px 12px !important;
-  border-radius: 7px !important;
+  /* Astra worksurface tab (reference `nav button`): idle tint, radius 12,
+     weight 550, and the active tab is the primary colour with its on-colour
+     text — the reference's `button.active { background: #194d39; color:
+     white }`. The `!important` armour is the documented specificity hack
+     against this file's historical `button:not([class*=…])` rules: keep it. */
+  padding: 9px 13px !important;
+  border-radius: var(--radius-sm) !important;
   border: 1px solid var(--rule) !important;
-  background: var(--paper-2) !important;
-  color: var(--pencil) !important;
+  background: var(--astra-idle) !important;
+  color: var(--ink) !important;
   font-family: var(--sans);
-  font-size: 12px !important;
+  font-size: 13px !important;
+  font-weight: 550;
   cursor: pointer;
   box-shadow: none !important;
   transform: none !important;
@@ -800,18 +854,18 @@ input, select, textarea {
   flex-shrink: 0;
 }
 .workspace-toolbar .workspace-tab:hover {
-  border-color: var(--accent) !important;
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent) !important;
   color: var(--ink) !important;
-  background: var(--paper) !important;
-  box-shadow: var(--shadow-xs) !important;
+  background: var(--astra-hover) !important;
+  box-shadow: none !important;
   transform: none !important;
 }
 .workspace-toolbar .workspace-tab.active {
-  background: var(--paper) !important;
+  background: var(--accent) !important;
   border-color: var(--accent) !important;
-  color: var(--accent) !important;
-  font-weight: 600;
-  box-shadow: 0 0 0 3px var(--accent-light), var(--shadow-xs) !important;
+  color: var(--accent-on) !important;
+  font-weight: 650;
+  box-shadow: none !important;
 }
 .workspace-tab-add {
   font-weight: 700;
@@ -1516,49 +1570,84 @@ input, select, textarea {
 }
 .modal-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 
-/* --- Persistent Workspace Agent dock (#2549) --------------------------- */
+/* --- Persistent Workspace Agent dock (#2549, Astra composer) -------- */
 /* Shell-level surface mounted once in AppShell, so it renders on every
-   page. Sits above page content but below modals/drawers. */
+   page. Astra worksurface adaptation (PR #2859 reference `footer.composer`):
+   the dock is the persistent composer at the bottom of the worksurface
+   column — `position: sticky; bottom: 0` pins it to the scrollport floor
+   while page content scrolls under it, and because main-content is at
+   least viewport-tall, a short page still lands the bar at the bottom edge.
+   The collapsed launcher bar is the composer affordance (rounded top
+   corners, blurred glass, the reference's upward shadow); opening mounts
+   the transcript panel directly above it. Sits below modals/drawers. */
 .agent-dock {
-  position: fixed;
-  right: 18px;
-  bottom: 18px;
+  position: sticky;
+  bottom: 0;
   z-index: 60;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 10px;
+  align-items: stretch;
+  width: 100%;
+  margin-top: 16px;
 }
 
 .agent-dock-launcher {
+  /* The reference's composer bar: #f8faf4f5 glass, backdrop blur(20px),
+   * radius 22 22 0 0, shadow 0 -10px 40px. Accent-mixed so personas and
+   * scheme keep responding. Remains a real <button> (keyboard contract:
+   * Enter/Space toggles, Escape restores focus here — e2e-pinned). */
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--rule);
-  background: var(--accent);
-  color: var(--paper);
-  font-family: var(--hand);
-  font-size: 13px;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 16px;
+  border-radius: 22px 22px 0 0;
+  border: 1px solid var(--wax);
+  border-bottom: 0;
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 14px;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 -10px 40px color-mix(in srgb, var(--ink) 10%, transparent);
+  text-align: left;
 }
 
 .agent-dock-launcher:hover {
-  filter: brightness(1.08);
+  background: color-mix(in srgb, var(--surface) 99%, transparent);
+}
+
+.agent-dock-launcher .agent-dock-launcher-mark {
+  color: var(--actor-agent);
+  font-weight: 650;
+}
+
+.agent-dock-launcher .agent-dock-launcher-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  font-size: 14px;
+  color: var(--pencil);
 }
 
 .agent-dock-panel-wrap {
-  width: min(360px, calc(100vw - 36px));
-  max-height: min(480px, calc(100vh - 120px));
+  /* The transcript half of the composer unit: a glass panel spanning the
+   * worksurface column, capped so it never crowds the page content. */
+  width: 100%;
+  max-height: min(380px, 45vh);
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--rule);
-  border-radius: 10px;
-  background: var(--paper);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--wax);
+  border-bottom: 0;
+  border-radius: 20px 20px 0 0;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  box-shadow: var(--astra-shadow);
   overflow: hidden;
 }
 
@@ -1576,14 +1665,14 @@ input, select, textarea {
   gap: 8px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--rule);
-  background: var(--paper);
+  background: transparent;
 }
 
 .agent-dock-title {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-family: var(--hand);
+  font-family: var(--sans);
   font-size: 14px;
   font-weight: 700;
   color: var(--ink);
@@ -1631,16 +1720,16 @@ input, select, textarea {
 .agent-dock-turn--user .agent-dock-bubble {
   align-self: flex-end;
   background: var(--accent);
-  color: var(--paper);
-  border-radius: 10px 10px 2px 10px;
+  color: var(--accent-on);
+  border-radius: 14px 14px 4px 14px;
 }
 
 .agent-dock-turn--assistant .agent-dock-bubble {
   align-self: flex-start;
-  background: var(--paper);
+  background: var(--surface-warm);
   color: var(--ink);
   border: 1px solid var(--rule);
-  border-radius: 10px 10px 10px 2px;
+  border-radius: 14px 14px 14px 4px;
 }
 
 .agent-dock-bubble {
@@ -1691,29 +1780,32 @@ input, select, textarea {
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 10px 12px;
   border-top: 1px solid var(--rule);
+  background: color-mix(in srgb, var(--surface) 99%, transparent);
 }
 
 .agent-dock-composer textarea {
+  /* Reference form input: white, radius 14, #bbcabb-edge — on-token. */
   flex: 1;
   resize: none;
-  border: 1px solid var(--rule);
-  border-radius: 8px;
-  padding: 7px 9px;
-  font-family: var(--hand);
-  font-size: 13px;
-  background: var(--paper);
+  border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
+  border-radius: var(--radius-md);
+  padding: 9px 12px;
+  font-family: var(--sans);
+  font-size: 14px;
+  background: var(--surface-warm);
   color: var(--ink);
 }
 
 .agent-dock-send {
-  border: none;
-  border-radius: 8px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
   background: var(--accent);
-  color: var(--paper);
-  font-size: 15px;
-  padding: 6px 12px;
+  color: var(--accent-on);
+  font-size: 14px;
+  font-weight: 650;
+  padding: 9px 13px;
   cursor: pointer;
 }
 
@@ -1723,8 +1815,10 @@ input, select, textarea {
 }
 
 @media (max-width: 900px) {
-  .agent-dock {
-    right: 12px;
-    bottom: 12px;
-  }
+  /* Composer compaction (reference ≤620px tier, applied at the app's own
+     narrow breakpoint): tighter padding, the hint truncates earlier. */
+  .agent-dock { margin-top: 10px; }
+  .agent-dock-launcher { padding: 10px 12px; border-radius: 18px 18px 0 0; }
+  .agent-dock-launcher .agent-dock-launcher-hint { font-size: 13px; }
+  .agent-dock-panel-wrap { max-height: min(320px, 40vh); }
 }

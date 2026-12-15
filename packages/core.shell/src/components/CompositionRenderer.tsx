@@ -256,11 +256,7 @@ export function CompositionRenderer({
 }) {
   return (
     <div
-      style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
-        gap: 12,
-      }}
+      className={`composition-grid${scope.host === "home" ? " composition-grid--matrix" : ""}`}
       data-testid="home-regions"
     >
       {regions.map((region, index) => {

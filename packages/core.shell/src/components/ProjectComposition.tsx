@@ -152,35 +152,21 @@ export function ProjectComposition({
       aria-label="Project composition"
       className="project-composition"
       data-testid="project-composition"
-      style={{ padding: 16 }}
     >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          margin: "0 0 12px",
-          flexWrap: "wrap",
-        }}
-      >
-        <p style={{ margin: 0, fontSize: 13, color: "var(--pencil)" }}>
+      <div className="composition-toolbar">
+        <p className="composition-toolbar-note">
           Widgets are this project's contextual surfaces — references into the
           same canonical services the Agent and API use. Pinning changes
           presentation only.
         </p>
-        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          <label
-            htmlFor="project-add-module"
-            style={{ fontSize: 12, fontFamily: "var(--mono)", display: "flex", gap: 6, alignItems: "center" }}
-          >
+        <div className="composition-toolbar-add">
+          <label htmlFor="project-add-module">
             Add widget
             <select
               id="project-add-module"
               aria-label="Add widget module"
               value={addModule}
               onChange={(e) => setAddModule(e.target.value)}
-              style={{ fontFamily: "var(--mono)", fontSize: 12 }}
             >
               {ADDABLE_MODULES.map((m) => (
                 <option key={m.module_id} value={m.module_id}>
@@ -191,7 +177,6 @@ export function ProjectComposition({
           </label>
           <button
             type="button"
-            style={{ fontFamily: "var(--mono)", fontSize: 12 }}
             disabled={busyId !== null}
             data-testid="project-add-widget"
             aria-label="Add widget"
@@ -207,10 +192,10 @@ export function ProjectComposition({
         </p>
       ) : error ? (
         <Card>
-          <p style={{ margin: 0, color: "#c4452a" }} data-testid="project-composition-error">
+          <p className="composition-error-text" data-testid="project-composition-error">
             {error}
           </p>
-          <button type="button" onClick={() => void load()} style={{ marginTop: 8 }}>
+          <button type="button" onClick={() => void load()} className="composition-error-retry">
             Retry
           </button>
         </Card>
