@@ -984,6 +984,56 @@
       "effect_owner": "stores.home_layouts"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/priorities/override",
+      "handler": "set_home_priority_override",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records a per-principal Eisenhower quadrant override (item-only or preference rule, revision-checked); never mutates canonical Attention/HITL/Backlog/Goal authority (#2807)",
+      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/home/priorities/override",
+      "handler": "reset_home_priority_override",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "resets a per-principal Eisenhower quadrant override back to canonical computed ordering (#2807)",
+      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/priorities/snooze",
+      "handler": "snooze_home_priority",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records a per-principal snooze preference on Home priorities without answering or settling HITL; severity escalation breaks through snooze (#2807)",
+      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/home/priorities/snooze",
+      "handler": "unsnooze_home_priority",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "clears a per-principal snooze preference on Home priorities (#2807)",
+      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/home/priorities/preferences",
+      "handler": "update_home_priority_preferences",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "persists per-principal Home Eisenhower widget visibility and matrix/list view mode without disabling critical Attention escalation (#2807)",
+      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/composition.py",
       "method": "POST",
       "route": "/{workspace_id}/home/regions",
