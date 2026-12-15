@@ -317,7 +317,7 @@ def test_heredoc_body_is_command_data_not_dockerfile_grammar(gate, tmp_path, mon
     grammar: Docker never interprets instructions inside it, so its Python
     `from datetime import ...` / `from maistro.scheduling.cron import ...`
     lines must not be read as `FROM datetime` / `FROM maistro.scheduling.cron`
-    (both implicit `:latest`). This is the exact shape of the hive-conductor
+    (both implicit `:latest`). This is the exact shape of the core-host
     image's cron-dialect smoke test (#290), which the gate flagged as two
     mutable image references before heredocs were understood."""
     tree = _tree(

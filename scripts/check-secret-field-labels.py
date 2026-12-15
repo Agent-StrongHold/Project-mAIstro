@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FRONTEND = ROOT / "packages" / "hive-conductor" / "frontend" / "src"
+FRONTEND = ROOT / "packages" / "core.shell" / "src"
 
 #: Where `SecretField` and `TextField` themselves live. The one file allowed to
 #: render a password input, because it is what makes the others unnecessary.

@@ -54,8 +54,8 @@ Usage (security.yml ``js-supply-chain``):
     (cd <surface> && npm audit --package-lock-only --json > audit.json) || true
     guarddog npm scan <direct-dep> --no-sandbox --output-format json  # merged per surface
     python scripts/js_dependency_gate.py \\
-        --audit-report packages/hive-conductor/frontend=audit.json \\
-        --guarddog-report packages/hive-conductor/frontend=guarddog.json
+        --audit-report packages/core.shell=audit.json \\
+        --guarddog-report packages/core.shell=guarddog.json
 """
 
 from __future__ import annotations
@@ -105,18 +105,18 @@ class Surface:
 #: The inventory. Adding a workspace or lockfile without an entry here fails
 #: the gate — that is the acceptance criterion, not an inconvenience.
 SURFACES: dict[str, Surface] = {
-    "packages/hive-conductor/frontend": Surface(
-        directory="packages/hive-conductor/frontend",
+    "packages/core.shell": Surface(
+        directory="packages/core.shell",
         shipped=True,
-        description="Conductor SPA, built into the hive-conductor image",
+        description="Conductor SPA, built into the core-host image",
     ),
     "packages/maistro-canvas/frontend": Surface(
         directory="packages/maistro-canvas/frontend",
         shipped=True,
         description="Canvas deck-builder frontend, built in CI and shipped with the canvas package",
     ),
-    "packages/hive-conductor/tests/e2e": Surface(
-        directory="packages/hive-conductor/tests/e2e",
+    "packages/core.host/tests/e2e": Surface(
+        directory="packages/core.host/tests/e2e",
         shipped=False,
         description="Playwright end-to-end tooling; never shipped, still inventoried and audited",
     ),

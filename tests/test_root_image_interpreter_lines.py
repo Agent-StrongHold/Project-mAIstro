@@ -36,7 +36,7 @@ pushing uv to fetch an un-pinned managed interpreter into the build).
 
 Deliberately scoped to the three root images: the sbx seed keeps its own
 module (tests/test_sbx_seed_interpreter_line.py), the pure-wheel
-hive-conductor api-tests harness has no ceiling (#2377), and the installer
+core-host api-tests harness has no ceiling (#2377), and the installer
 templates resolve their own sets (#2375 accepted 3.15.0 there). Entries with
 no linux wheels at all (sdist-only publishes such as crcmod) are outside this
 contract — they either are not selected by these installs or already require

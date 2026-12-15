@@ -44,10 +44,10 @@
       "required": true
     },
     {
-      "id": "hive-conductor",
+      "id": "core-host",
       "kind": "final-image",
       "classification": "runtime-distribution",
-      "source": "packages/hive-conductor/Dockerfile",
+      "source": "packages/core.host/Dockerfile",
       "required": true
     },
     {
@@ -68,8 +68,8 @@
       "id": "hive-conductor-frontend-bundle",
       "kind": "frontend-bundle",
       "classification": "runtime-distribution",
-      "source": "packages/hive-conductor/frontend",
-      "artifact_path": "packages/hive-conductor/frontend/dist",
+      "source": "packages/core.shell",
+      "artifact_path": "packages/core.shell/dist",
       "asset_evidence": "final bundle files plus the npm tree that supplies fonts and static assets",
       "required": true
     },
@@ -86,7 +86,7 @@
       "id": "hive-conductor-npm-tree",
       "kind": "npm-tree",
       "classification": "source-only-development",
-      "source": "packages/hive-conductor/frontend/package-lock.json",
+      "source": "packages/core.shell/package-lock.json",
       "required": true
     },
     {
@@ -114,7 +114,7 @@
   "evidence_classes": {
     "build-only-tooling": [
       "Dockerfile builder stages",
-      "packages/hive-conductor/frontend/package.json devDependencies",
+      "packages/core.shell/package.json devDependencies",
       "packages/maistro-canvas/frontend/package.json devDependencies"
     ],
     "external-cli-invocation": [
@@ -126,13 +126,13 @@
     "source-only-development": [
       "pyproject.toml [project.optional-dependencies].dev",
       "requirements-dev-tools.txt",
-      "packages/hive-conductor/frontend/package.json devDependencies",
+      "packages/core.shell/package.json devDependencies",
       "packages/maistro-canvas/frontend/package.json devDependencies"
     ]
   },
   "reviewed_resolutions": [
     {
-      "identity": "pkg:npm/hive-conductor-ui@0.1.0",
+      "identity": "pkg:npm/core-shell@0.1.0",
       "license": "Apache-2.0",
       "reason": "This private frontend is first-party source in this Apache-2.0 repository; its package metadata omits the inherited license.",
       "owner": "Engineering and Legal",
@@ -295,7 +295,7 @@
     {
       "identity": "pkg:pypi/wcwidth@0.9.3",
       "license": "MIT",
-      "reason": "Reviewed for the 0.9.3 wheel that the maistro-engine-research and hive-conductor images ship: METADATA carries the classifier OSI Approved :: MIT License and the wheel's licenses/LICENSE file is the MIT text. Bound to this version so a later, unreviewed release of wcwidth needs its own review instead of inheriting this one.",
+      "reason": "Reviewed for the 0.9.3 wheel that the maistro-engine-research and core-host images ship: METADATA carries the classifier OSI Approved :: MIT License and the wheel's licenses/LICENSE file is the MIT text. Bound to this version so a later, unreviewed release of wcwidth needs its own review instead of inheriting this one.",
       "owner": "Engineering and Legal",
       "reviewed_on": "2026-10-20"
     },

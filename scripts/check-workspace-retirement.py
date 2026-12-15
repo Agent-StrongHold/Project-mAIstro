@@ -44,10 +44,12 @@ METRIC_DEFINITION_VERSION = "1"
 #: this file's own AST/import scan, so its implementation identity is the
 #: actual bytes of exactly this file.
 ANALYZER_MANIFEST = ("scripts/check-workspace-retirement.py",)
-CONDUCTOR = Path("packages") / "hive-conductor"
+CONDUCTOR = Path("packages") / "core.host"
 BACKEND = CONDUCTOR / "backend"
-FRONTEND_SRC = CONDUCTOR / "frontend" / "src"
-STORES_PATH = "packages/hive-conductor/backend/stores.py"
+# After the core.host/core.shell split the frontend tree lives in the
+# sibling shell package; the host keeps the backend scanned via CONDUCTOR.
+FRONTEND_SRC = Path("packages") / "core.shell" / "src"
+STORES_PATH = "packages/core.host/backend/stores.py"
 
 KINDS = frozenset({"page", "router", "store"})
 DISPOSITIONS = frozenset({"PROJECT", "RETIRE", "MERGE", "KEEP"})

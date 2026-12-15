@@ -1,6 +1,6 @@
 """#331: the Compose durability harness must resolve the Conductor image by service.
 
-Regression this names: ``packages/hive-conductor/scripts/verify-compose-durability.sh``
+Regression this names: ``packages/core.host/scripts/verify-compose-durability.sh``
 derived its helper image with ``$COMPOSE config --images | head -1``. Once #331
 added the ``conductor-layout-check`` one-shot (``image: alpine:3.20``) the
 standalone file had two images, and ``docker compose config --images`` lists them
@@ -25,9 +25,9 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "packages" / "hive-conductor" / "scripts" / "verify-compose-durability.sh"
+SCRIPT = ROOT / "packages" / "core.host" / "scripts" / "verify-compose-durability.sh"
 
-CONDUCTOR_IMAGE = "hive-durability-331-hive-conductor"
+CONDUCTOR_IMAGE = "hive-durability-331-core-host"
 
 #: Emits the same two images `config --images` emits for the standalone file,
 #: with the one-shot's alpine FIRST -- the map-order case that broke the
@@ -36,7 +36,7 @@ _STUB = f"""#!/usr/bin/env bash
 set -euo pipefail
 case "$*" in
   *"config --images"*) printf 'alpine:3.20\\n{CONDUCTOR_IMAGE}\\n' ;;
-  *"ps -q hive-conductor"*) printf 'deadbeefcafe\\n' ;;
+  *"ps -q core-host"*) printf 'deadbeefcafe\\n' ;;
   *"inspect --format"*) printf '{CONDUCTOR_IMAGE}\\n' ;;
   *) echo "stub docker: unexpected argv: $*" >&2; exit 1 ;;
 esac

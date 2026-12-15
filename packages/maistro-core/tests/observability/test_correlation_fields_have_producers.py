@@ -37,7 +37,7 @@ def _repo_root() -> Path:
 
 #: Production trees outside the `packages/*/src` layout.
 _EXTRA_ROOTS = (
-    "hive-conductor/backend",
+    "core-host/backend",
     "maistro-turing/backend",
     "maistro-canvas/frontend/server",
 )
@@ -141,7 +141,7 @@ class TestTheScan:
         assert {
             "packages/maistro-core/src/maistro/observability/middleware.py",
             "packages/maistro-core/src/maistro/runs/execution.py",
-            "packages/hive-conductor/backend/services/scheduler.py",
+            "packages/core.host/backend/services/scheduler.py",
             "packages/maistro-turing/backend/main.py",
         } <= scanned
         assert not any("/tests/" in path or "/testing/" in path for path in scanned)

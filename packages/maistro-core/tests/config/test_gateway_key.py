@@ -3,7 +3,7 @@
 `maistro.config.gateway_key.effective_gateway_key` is the contract both
 shipped compositions resolve their model-gateway credential through: the
 engine's `_gateway_credential` (maistro-server) and Hive's
-`effective_llm_gateway_key` (hive-conductor). Before #2247 the engine read
+`effective_llm_gateway_key` (core-host). Before #2247 the engine read
 `LITELLM_API_KEY` then the bundled master key while Hive read
 `MAISTRO_LLM_API_KEY` first — a deployment stating both aliases differently
 got split-brain credential state. These tests pin the ordering *here*, so the

@@ -3,7 +3,7 @@
 
 What it catches
 ---------------
-`packages/hive-conductor/backend/services/design_service.py` imported
+`packages/core.host/backend/services/design_service.py` imported
 `maistro_design.systems.builtins` — a module that has never existed in any
 version of that package. Nothing noticed, because the import sat inside a bare
 `except Exception` that substituted a hand-built design system carrying the same
@@ -28,7 +28,7 @@ Static on purpose
 -----------------
 No importing, so a module with a side effect at import time cannot run here, and
 a package that is not installed in this environment is still checked. That last
-part matters: hive-conductor is a flat-layout app whose wheel is deliberately
+part matters: core-host is a flat-layout app whose wheel is deliberately
 absent from `verify-wheel-imports.py`, so a runtime check would skip precisely
 the package this was written for.
 
@@ -63,7 +63,7 @@ Mandatory reason, so the waiver is reviewable in the diff.
 Flat backend modules (P0.6, #1046)
 ----------------------------------
 The same resolver is only as good as the names it can tell apart, and the app
-backends make that harder: `packages/hive-conductor/backend/` runs with the
+backends make that harder: `packages/core.host/backend/` runs with the
 backend directory itself on `sys.path`, so `config`, `main`, `stores` are
 top-level module names that collide with any other tree doing the same, and the
 Turing backend's suite can never share a process with the Conductor's. Which
@@ -116,7 +116,7 @@ def source_roots() -> dict[str, Path]:
     """Top-level package name -> the directory its modules live under.
 
     Both layouts this monorepo uses: `packages/<dist>/src/<pkg>/` for the
-    published libraries, and `packages/hive-conductor/backend/` for the flat app.
+    published libraries, and `packages/core.host/backend/` for the flat app.
     Only the former can be *imported* by name, so only the former is a target.
     """
     roots: dict[str, Path] = {}
@@ -437,12 +437,12 @@ def source_files() -> list[Path]:
 #: entry here that is no longer flat. Directories end in `/`.
 TOLERATED_FLAT_BACKEND = frozenset(
     {
-        "hive-conductor/backend/config.py",
-        "hive-conductor/backend/logging_setup.py",
-        "hive-conductor/backend/main.py",
-        "hive-conductor/backend/settings_defaults.py",
-        "hive-conductor/backend/stores.py",
-        "hive-conductor/backend/tests/",
+        "core-host/backend/config.py",
+        "core-host/backend/logging_setup.py",
+        "core-host/backend/main.py",
+        "core-host/backend/settings_defaults.py",
+        "core-host/backend/stores.py",
+        "core-host/backend/tests/",
     }
 )
 

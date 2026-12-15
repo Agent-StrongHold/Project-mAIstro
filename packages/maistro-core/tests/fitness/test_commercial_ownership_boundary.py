@@ -77,7 +77,7 @@ _COMMERCIAL_PRODUCT_PACKAGES = (
 #: contract, implementing a money store there is the regression.
 _PRODUCTION_ROOTS = [
     *sorted(_PACKAGES.glob("*/src")),
-    _PACKAGES / "hive-conductor" / "backend",
+    _PACKAGES / "core.host" / "backend",
 ]
 
 

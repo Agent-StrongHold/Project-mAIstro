@@ -54,7 +54,7 @@ class AdversarialReview(Protocol):
     """A reviewer that judges whether a sensitive-surface diff is safe to promote.
 
     Implementations might be an LLM judge prompted adversarially, a dedicated
-    RedTeam agent persona (see `hive-conductor` "RedTeam" guard role), or a
+    RedTeam agent persona (see `core-host` "RedTeam" guard role), or a
     human-in-the-loop approval queue — the gate doesn't care which, only that
     one ran and rendered a verdict.
     """

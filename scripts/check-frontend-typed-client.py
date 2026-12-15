@@ -32,7 +32,7 @@ from pathlib import Path
 from types import ModuleType
 
 ROOT = Path(__file__).resolve().parent.parent
-FRONTEND = ROOT / "packages" / "hive-conductor" / "frontend" / "src"
+FRONTEND = ROOT / "packages" / "core.shell" / "src"
 LIB = FRONTEND / "lib"
 TYPES_GEN = FRONTEND / "api" / "types.gen.ts"
 BASELINE = ROOT / "quality" / "frontend-typed-client-baseline.json"

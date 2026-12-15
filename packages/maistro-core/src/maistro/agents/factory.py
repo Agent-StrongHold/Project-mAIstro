@@ -381,7 +381,7 @@ def instantiate_agent(identity: AgentIdentity, *, agent_resolver: Any = None, **
     construction path, without the filesystem walk.
 
     ``create_agents`` seeds a roster from manifests; materialization paths that
-    already HOLD a definition (hive-conductor's agent materialization service
+    already HOLD a definition (core-host's agent materialization service
     turning a stored definition into a dispatchable runtime agent, #840) need
     the same construction -- strategy resolution through the registry and the
     tool-executor wiring rule -- rather than a second one that drifts. Strategy

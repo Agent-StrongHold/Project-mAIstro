@@ -62,7 +62,7 @@ services:
       # Langfuse coordinates for the Langfuse service's own UI/API. Trace
       # export from this stack is not driven by these: spans leave only over
       # OTLP, and nothing here sets OTEL_EXPORTER_OTLP_ENDPOINT (see the
-      # note on the hive-conductor service below).
+      # note on the core-host service below).
       - LANGFUSE_HOST=http://langfuse:3000  # DevSkim: ignore DS137138 until 2027-12-31
       - LANGFUSE_PUBLIC_KEY=${LANGFUSE_PUBLIC_KEY:-}
       - LANGFUSE_SECRET_KEY=${LANGFUSE_SECRET_KEY:-}
@@ -135,7 +135,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
-      # The entrypoint migrates before uvicorn listens. hive-conductor waits on
+      # The entrypoint migrates before uvicorn listens. core-host waits on
       # service_healthy, so a first-boot migration longer than three probes
       # must not mark the engine unhealthy and abort `compose up`.
       start_period: 300s
@@ -179,9 +179,9 @@ services:
         if [ -e /data/state.db ] || [ -e /data/secrets.age ] || [ -e /data/admin.key ]; then
           if [ ! -e /data/conductor/state.db ]; then
             echo >&2 "ERROR: legacy Conductor data layout detected: state.db/secrets.age/admin.key sit at the volume root, but CONDUCTOR_DATA_DIR is /data/conductor (#331). Starting now would open an EMPTY database and re-arm first-run setup. Stop the Conductor, move the coupled files down as one unit, then start:"
-            echo >&2 "  docker compose stop hive-conductor"
-            echo >&2 "  docker compose run --rm --no-deps --user root --entrypoint sh hive-conductor -c 'cd /data && mv state.db state.db-wal state.db-shm secrets.age admin.key credential_master.key user_credentials.enc conductor/ 2>/dev/null; test -e conductor/state.db'"
-            echo >&2 "  docker compose start hive-conductor"
+            echo >&2 "  docker compose stop core-host"
+            echo >&2 "  docker compose run --rm --no-deps --user root --entrypoint sh core-host -c 'cd /data && mv state.db state.db-wal state.db-shm secrets.age admin.key credential_master.key user_credentials.enc conductor/ 2>/dev/null; test -e conductor/state.db'"
+            echo >&2 "  docker compose start core-host"
             exit 78
           fi
         fi
@@ -310,11 +310,11 @@ services:
   # Agent Conductor app: chat UI, DAG views, and deck builder (React SPA + FastAPI).
   # Wired to the same LiteLLM gateway and engine so the curl install brings up the
   # full UI, not just the headless API. Frontend is built inside its Dockerfile.
-  hive-conductor:
+  core-host:
     build:
       context: .
-      dockerfile: packages/hive-conductor/Dockerfile
-    container_name: maistro-hive-conductor
+      dockerfile: packages/core.host/Dockerfile
+    container_name: maistro-core-host
     ports:
       - "${MAISTRO_BIND_HOST:-127.0.0.1}:${HIVE_PORT:-8101}:8101"  # DevSkim: ignore DS162092 until 2027-12-31
     environment:
@@ -380,7 +380,7 @@ services:
       # do NOT enable trace export from this app: the conductor's spans go
       # out only over OTLP — a build with INSTALL_OBSERVABILITY=1 plus
       # OTEL_EXPORTER_OTLP_ENDPOINT/HEADERS (see
-      # packages/hive-conductor/backend/adapters/telemetry_langfuse.py).
+      # packages/core.host/backend/adapters/telemetry_langfuse.py).
       - LANGFUSE_BASE_URL=http://langfuse:3000  # DevSkim: ignore DS137138 until 2027-12-31
       - LANGFUSE_PUBLIC_KEY=${LANGFUSE_PUBLIC_KEY:-}
       - LANGFUSE_SECRET_KEY=${LANGFUSE_SECRET_KEY:-}

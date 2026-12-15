@@ -258,7 +258,7 @@ jobs:
   #
   # The publish set is SIX packages. maistro-server, maistro-turing,
   # maistro-registry and maistro-design build in CI but are not published, and
-  # hive-conductor is an application (no pyproject.toml) and is shipped as a
+  # core-host is an application (no pyproject.toml) and is shipped as a
   # container image, never as a wheel. maistro-ext-sdk joined with #949 —
   # it is the surface external extension authors install.
   # ---------------------------------------------------------------------------
@@ -543,7 +543,7 @@ jobs:
           MOVES_LATEST: ${{ needs.guard.outputs.moves_latest }}
         run: |
           set -euo pipefail
-          for image in maistro-engine hive-conductor; do
+          for image in maistro-engine core-host; do
             repo="${IMAGE_NAMESPACE}/${image}"
             tags="${repo}:${VERSION_TAG}"
             [ "${MOVES_MINOR}" = "true" ] && tags="${tags},${repo}:${MINOR}"
@@ -558,7 +558,7 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: |
-            packages/hive-conductor/frontend/package-lock.json
+            packages/core.shell/package-lock.json
             packages/maistro-canvas/frontend/package-lock.json
       - uses: docker/login-action@v4.8.0
         with:
@@ -639,13 +639,13 @@ jobs:
           docker pull "${IMAGE_NAMESPACE}/maistro-engine-rc@${ENGINE_DIGEST}"
           scripts/smoke-engine-canvas.sh "${IMAGE_NAMESPACE}/maistro-engine-rc@${ENGINE_DIGEST}"
 
-      - name: Build + push hive-conductor (release candidate)
+      - name: Build + push core-host (release candidate)
         id: conductor
         if: needs.guard.outputs.prerelease == 'true'
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
-          file: packages/hive-conductor/Dockerfile
+          file: packages/core.host/Dockerfile
           push: true
           tags: ${{ env.IMAGE_NAMESPACE }}/hive-conductor-rc:rc-${{ github.run_id }}
           # Same as maistro-engine above: mode=max so base digests land in the
@@ -668,7 +668,7 @@ jobs:
           ignore-unfixed: true
           trivyignores: .trivyignore.yaml
 
-      - name: Trivy scan hive-conductor (HIGH/CRITICAL, blocking)
+      - name: Trivy scan core-host (HIGH/CRITICAL, blocking)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.73.0
@@ -726,14 +726,14 @@ jobs:
           CONDUCTOR_DIGEST: ${{ steps.conductor.outputs.digest || steps.rc_evidence.outputs.conductor_digest }}
         run: |
           set -euo pipefail
-          for frontend in packages/hive-conductor/frontend packages/maistro-canvas/frontend; do
+          for frontend in packages/core.shell packages/maistro-canvas/frontend; do
             (cd "$frontend" && npm ci && npm run build)
           done
           mkdir -p license-sboms
           syft "${IMAGE_NAMESPACE}/maistro-engine-rc@${ENGINE_DIGEST}" \
             -o cyclonedx-json > license-sboms/maistro-engine.json
           syft "${IMAGE_NAMESPACE}/hive-conductor-rc@${CONDUCTOR_DIGEST}" \
-            -o cyclonedx-json > license-sboms/hive-conductor.json
+            -o cyclonedx-json > license-sboms/core-host.json
           container="license-release-${GITHUB_RUN_ID}"
           docker create --name "$container" "${IMAGE_NAMESPACE}/hive-conductor-rc@${CONDUCTOR_DIGEST}" >/dev/null
           trap 'docker rm "$container" >/dev/null' EXIT
@@ -741,7 +741,7 @@ jobs:
           docker cp "$container:/app/frontend/dist/." "$bundle_dir/"
           syft "dir:${bundle_dir}" \
             -o cyclonedx-json > license-sboms/hive-conductor-frontend-bundle.json
-          syft dir:packages/hive-conductor/frontend \
+          syft dir:packages/core.shell \
             -o cyclonedx-json > license-sboms/hive-conductor-npm-tree.json
           syft dir:packages/maistro-canvas/frontend/dist \
             -o cyclonedx-json > license-sboms/canvas-frontend-bundle.json
@@ -751,19 +751,19 @@ jobs:
           python scripts/check-license-inventory.py \
             --policy quality/license-policy.json \
             --sbom maistro-engine=license-sboms/maistro-engine.json \
-            --sbom hive-conductor=license-sboms/hive-conductor.json \
+            --sbom core-host=license-sboms/core-host.json \
             --sbom hive-conductor-frontend-bundle=license-sboms/hive-conductor-frontend-bundle.json \
             --sbom canvas-frontend-bundle=license-sboms/canvas-frontend-bundle.json \
             --sbom hive-conductor-npm-tree=license-sboms/hive-conductor-npm-tree.json \
             --sbom canvas-npm-tree=license-sboms/canvas-npm-tree.json \
             --only maistro-engine \
-            --only hive-conductor \
+            --only core-host \
             --only hive-conductor-frontend-bundle \
             --only canvas-frontend-bundle \
             --only hive-conductor-npm-tree \
             --only canvas-npm-tree \
             --artifact "maistro-engine=${IMAGE_NAMESPACE}/maistro-engine@${ENGINE_DIGEST}" \
-            --artifact "hive-conductor=${IMAGE_NAMESPACE}/hive-conductor@${CONDUCTOR_DIGEST}" \
+            --artifact "core-host=${IMAGE_NAMESPACE}/core-host@${CONDUCTOR_DIGEST}" \
             --output license-inventory-release.json
 
           # Keep the raw evidence and the governing policy beside the report.
@@ -794,7 +794,7 @@ jobs:
           ENGINE_DIGEST: ${{ steps.engine.outputs.digest || steps.rc_evidence.outputs.engine_digest }}
           CONDUCTOR_DIGEST: ${{ steps.conductor.outputs.digest || steps.rc_evidence.outputs.conductor_digest }}
           ENGINE_TAGS: ${{ steps.tags.outputs.maistro_engine }}
-          CONDUCTOR_TAGS: ${{ steps.tags.outputs.hive_conductor }}
+          CONDUCTOR_TAGS: ${{ steps.tags.outputs.core_host }}
         run: |
           set -euo pipefail
           promote() {
@@ -807,7 +807,7 @@ jobs:
             done
           }
           promote maistro-engine "${ENGINE_DIGEST}" "${ENGINE_TAGS}"
-          promote hive-conductor "${CONDUCTOR_DIGEST}" "${CONDUCTOR_TAGS}"
+          promote core-host "${CONDUCTOR_DIGEST}" "${CONDUCTOR_TAGS}"
 
       # Sign the DIGEST, not a tag. A tag is mutable — signing `:latest` binds
       # the signature to a name that can later point somewhere else, which is
@@ -822,7 +822,7 @@ jobs:
         run: |
           set -euo pipefail
           cosign sign "${IMAGE_NAMESPACE}/maistro-engine@${ENGINE_DIGEST}"
-          cosign sign "${IMAGE_NAMESPACE}/hive-conductor@${CONDUCTOR_DIGEST}"
+          cosign sign "${IMAGE_NAMESPACE}/core-host@${CONDUCTOR_DIGEST}"
 
       # Verifying in the same run is the difference between "we ran a signing
       # command" and "a signature exists that a consumer can check". The
@@ -837,7 +837,7 @@ jobs:
           set -euo pipefail
           for ref in \
             "${IMAGE_NAMESPACE}/maistro-engine@${ENGINE_DIGEST}" \
-            "${IMAGE_NAMESPACE}/hive-conductor@${CONDUCTOR_DIGEST}"
+            "${IMAGE_NAMESPACE}/core-host@${CONDUCTOR_DIGEST}"
           do
             echo "::group::verify ${ref}"
             cosign verify \
@@ -863,11 +863,11 @@ jobs:
           cosign download attestation \
             "${IMAGE_NAMESPACE}/maistro-engine@${ENGINE_DIGEST}" > engine.attestations.json
           cosign download attestation \
-            "${IMAGE_NAMESPACE}/hive-conductor@${CONDUCTOR_DIGEST}" > conductor.attestations.json
+            "${IMAGE_NAMESPACE}/core-host@${CONDUCTOR_DIGEST}" > conductor.attestations.json
           python3 scripts/check-image-pins.py \
             --verify-attestation engine.attestations.json --dockerfile Dockerfile
           python3 scripts/check-image-pins.py \
-            --verify-attestation conductor.attestations.json --dockerfile packages/hive-conductor/Dockerfile
+            --verify-attestation conductor.attestations.json --dockerfile packages/core.host/Dockerfile
 
       - name: SBOMs for both images (syft, CycloneDX-JSON)
         env:
@@ -878,7 +878,7 @@ jobs:
           mkdir -p sboms
           syft "${IMAGE_NAMESPACE}/maistro-engine@${ENGINE_DIGEST}" \
             -o cyclonedx-json > "sboms/sbom-maistro-engine-${GITHUB_REF_NAME}.cyclonedx.json"
-          syft "${IMAGE_NAMESPACE}/hive-conductor@${CONDUCTOR_DIGEST}" \
+          syft "${IMAGE_NAMESPACE}/core-host@${CONDUCTOR_DIGEST}" \
             -o cyclonedx-json > "sboms/sbom-hive-conductor-${GITHUB_REF_NAME}.cyclonedx.json"
           syft dir:. \
             -o cyclonedx-json > "sboms/sbom-source-${GITHUB_REF_NAME}.cyclonedx.json"
@@ -926,13 +926,13 @@ jobs:
             echo
             echo '```'
             echo "maistro-engine:  ${IMAGE_NAMESPACE}/maistro-engine@${ENGINE_DIGEST}"
-            echo "hive-conductor:  ${IMAGE_NAMESPACE}/hive-conductor@${CONDUCTOR_DIGEST}"
+            echo "core-host:  ${IMAGE_NAMESPACE}/core-host@${CONDUCTOR_DIGEST}"
             echo '```'
             echo
             echo "### Pinned base/tool images (digest-pinned, #349)"
             echo
             echo '```'
-            python3 scripts/check-image-pins.py --base-digests Dockerfile packages/hive-conductor/Dockerfile
+            python3 scripts/check-image-pins.py --base-digests Dockerfile packages/core.host/Dockerfile
             echo '```'
           } >> "${GITHUB_STEP_SUMMARY}"
 
@@ -1069,7 +1069,7 @@ jobs:
 #  2. A GitHub environment named `release` with a required reviewer
 #     (ADR §4). Without it the `pypi` and `images` jobs run UNGATED — they
 #     still work, but the publish gate the ADR requires is absent.
-#  3. ghcr.io packages for `maistro-engine` and `hive-conductor` must accept
+#  3. ghcr.io packages for `maistro-engine` and `core-host` must accept
 #     writes from GITHUB_TOKEN (the default for packages created by this repo;
 #     pre-existing packages may need the repo added under Package settings).
 #  4. `develop` and `main` branch protection, which §2 turns into a

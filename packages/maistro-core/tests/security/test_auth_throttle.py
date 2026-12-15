@@ -4,7 +4,7 @@ Argon2id costs ~64 MiB and ~90 ms per verification, deliberately — that is wha
 makes a stolen hash expensive to crack. Nothing bounded how many times an
 anonymous caller could ask for one.
 
-These drive the policy directly. `hive-conductor`'s
+These drive the policy directly. `core-host`'s
 `tests/test_auth_throttle_routes.py` drives it through the real endpoints,
 because a correct policy nothing calls is the shape #257 was filed about.
 """

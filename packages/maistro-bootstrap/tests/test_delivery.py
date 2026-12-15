@@ -19,8 +19,8 @@ from maistro_bootstrap.schema import parse_answers_dict
 BASE_COMPOSE = {
     "services": {
         "maistro-engine": {"build": ".", "ports": ["8000:8000"]},
-        "hive-conductor": {
-            "build": {"context": ".", "dockerfile": "packages/hive-conductor/Dockerfile"},
+        "core-host": {
+            "build": {"context": ".", "dockerfile": "packages/core.host/Dockerfile"},
             "ports": ["8101:8101"],
         },
         "postgres": {"image": "pgvector/pgvector:pg17"},
@@ -44,7 +44,7 @@ def test_image_pull_compose_has_no_build_keys() -> None:
     services = doc["services"]
     assert all("build" not in svc for svc in services.values())
     assert services["maistro-engine"]["image"] == pinned_images()["maistro-engine"]
-    assert services["hive-conductor"]["image"] == pinned_images()["hive-conductor"]
+    assert services["core-host"]["image"] == pinned_images()["core-host"]
     # image-only services pass through untouched
     assert services["postgres"]["image"] == "pgvector/pgvector:pg17"
     # non-build keys survive
@@ -63,7 +63,7 @@ def test_image_tag_follows_the_installed_release(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setenv("MAISTRO_IMAGE_TAG", "v1.0.0")
     services = render_image_pull_compose(BASE_COMPOSE)["services"]
     assert services["maistro-engine"]["image"] == "ghcr.io/agent-stronghold/maistro-engine:v1.0.0"
-    assert services["hive-conductor"]["image"] == "ghcr.io/agent-stronghold/hive-conductor:v1.0.0"
+    assert services["core-host"]["image"] == "ghcr.io/agent-stronghold/core-host:v1.0.0"
 
 
 def test_blank_image_tag_falls_back_to_latest(monkeypatch: pytest.MonkeyPatch) -> None:

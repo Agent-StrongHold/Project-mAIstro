@@ -58,7 +58,7 @@ def _under(path: str, *prefixes: str) -> bool:
 def _classify_path(path: str, out: dict[str, bool]) -> None:
     core = _under(path, "packages/maistro-core")
     server = _under(path, "packages/maistro-server")
-    hive = _under(path, "packages/hive-conductor")
+    hive = _under(path, "packages/core.host")
     alembic = _under(path, "alembic") or path == "alembic.ini"
     core_test_conftest = path == "packages/maistro-core/tests/conftest.py"
     if (

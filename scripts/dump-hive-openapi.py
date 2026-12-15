@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Write the hive-conductor backend's OpenAPI document, byte-for-byte reproducible (#1048).
+"""Write the core-host backend's OpenAPI document, byte-for-byte reproducible (#1048).
 
 The frontend's entity types are generated from this document by
-`openapi-typescript` (`npm run gen:api` in `packages/hive-conductor/frontend`)
+`openapi-typescript` (`npm run gen:api` in `packages/core.shell`)
 into `src/api/types.gen.ts`, which is committed. CI regenerates both and fails
 on any diff, so a backend schema change that the frontend has not picked up is
 a red build rather than an `undefined` at runtime.
@@ -23,7 +23,7 @@ Usage
 -----
     uv run python scripts/dump-hive-openapi.py [OUTPUT]
 
-OUTPUT defaults to `packages/hive-conductor/frontend/openapi.json` (gitignored).
+OUTPUT defaults to `packages/core.shell/openapi.json` (gitignored).
 """
 
 from __future__ import annotations
@@ -35,8 +35,8 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-BACKEND = REPO_ROOT / "packages" / "hive-conductor" / "backend"
-DEFAULT_OUTPUT = REPO_ROOT / "packages" / "hive-conductor" / "frontend" / "openapi.json"
+BACKEND = REPO_ROOT / "packages" / "core.host" / "backend"
+DEFAULT_OUTPUT = REPO_ROOT / "packages" / "core.shell" / "openapi.json"
 
 
 def render(document: dict[str, Any]) -> str:

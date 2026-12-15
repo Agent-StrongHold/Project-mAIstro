@@ -216,7 +216,7 @@ class TestGeneratedApiTypes:
     """OpenAPI output carries route paths in JSDoc; it is not a call surface."""
 
     def test_types_gen_is_excluded_from_the_scan(self, check):
-        gen = ROOT / "packages" / "hive-conductor" / "frontend" / "src" / "api" / "types.gen.ts"
+        gen = ROOT / "packages" / "core.shell" / "src" / "api" / "types.gen.ts"
         assert gen.is_file(), "S1.3 commits the generated types file"
         assert gen not in check.frontend_files()
 

@@ -378,7 +378,7 @@ class TestCollectParsing:
         assert seen["PYTHONPATH"] == "a/src:b/src:/pre-existing"
 
     def test_bare_python_suites_do_not_shell_out_to_uv(self, gate, monkeypatch):
-        """Trap 1: hive-conductor's conftest needs bare python, never `uv run`."""
+        """Trap 1: core-host's conftest needs bare python, never `uv run`."""
         seen = {}
 
         def _run(argv, **kwargs):
@@ -747,9 +747,9 @@ class TestDriver:
 class TestSuitePathResolution:
     """`--suite` must reach a gated suite nested below a named directory (#358).
 
-    The hive-conductor layout nests a gated suite inside another suite's
-    parent: `packages/hive-conductor/tests/e2e` lives under
-    `packages/hive-conductor/tests`, which names no recipe of its own (the
+    The core-host layout nests a gated suite inside another suite's
+    parent: `packages/core.host/tests/e2e` lives under
+    `packages/core.host/tests`, which names no recipe of its own (the
     backend suite is a sibling at `backend/tests`). A caller that resolves a
     changed test path to its nearest `tests/` directory — the way scope
     evidence does — must get the nested suite checked, not a `no collection
@@ -778,8 +778,8 @@ class TestSuitePathResolution:
 
     def test_the_hive_conductor_parent_resolves_to_the_nested_e2e_suite(self, gate):
         """The exact argument the integration-scope evidence passes."""
-        resolved, missing = gate.resolve_suites(["packages/hive-conductor/tests"])
-        assert resolved == {"packages/hive-conductor/tests/e2e"}
+        resolved, missing = gate.resolve_suites(["packages/core.host/tests"])
+        assert resolved == {"packages/core.host/tests/e2e"}
         assert missing == []
 
     def test_a_parent_argument_selects_every_recipe_beneath_it(self, gate):

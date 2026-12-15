@@ -23,14 +23,14 @@ services:
     profiles:
       - pm-poc
 
-  hive-conductor:
+  core-host:
     mem_limit: 1g
     memswap_limit: 1g
     pids_limit: 256
     cpus: 1.0
     build:
       context: .
-      dockerfile: packages/hive-conductor/Dockerfile
+      dockerfile: packages/core.host/Dockerfile
       args:
         VITE_POC_MODE: pm
     ports:
@@ -51,7 +51,7 @@ services:
       # - ATLASSIAN_SITE_URL=https://your-org.atlassian.net
       # - ATLASSIAN_API_TOKEN=${ATLASSIAN_API_TOKEN:-}
       # Same Sentinel preset as the dev stack (#66); the PM overlay inherits
-      # the base hive-conductor service but replaces its environment block.
+      # the base core-host service but replaces its environment block.
       - MAISTRO_PERMISSION_PRESET=hive_conductor_tools
       # Graph-node execution is a host capability, not a dispatchable tool:
       # the node adapter's Sentinel gate authorizes "graph.node.execute"

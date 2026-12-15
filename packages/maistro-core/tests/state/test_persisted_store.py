@@ -492,7 +492,7 @@ class TestPutModelIfUnique:
 
 
 class UserLikeModel(BaseModel):
-    """Stands in for hive-conductor's ``HiveUser`` — the field name (not just
+    """Stands in for core-host's ``HiveUser`` — the field name (not just
     the store name) matters here, since the reconciliation warning and the
     DB-level index below both key off `$.username` specifically."""
 

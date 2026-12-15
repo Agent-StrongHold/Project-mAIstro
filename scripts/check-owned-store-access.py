@@ -47,7 +47,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BACKEND = ROOT / "packages" / "hive-conductor" / "backend"
+BACKEND = ROOT / "packages" / "core.host" / "backend"
 
 #: Store attributes on `stores` whose rows belong to an individual user.
 OWNED_STORES: frozenset[str] = frozenset({"chat_sessions", "memory_entries"})

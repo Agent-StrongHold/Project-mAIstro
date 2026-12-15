@@ -79,7 +79,7 @@ class TestTheOmissionsThatMotivatedTheSplit:
             "packages/maistro-core/src/maistro/tools/git/github.py",
             "packages/maistro-core/src/maistro/agents/self_edit.py",
             "packages/maistro-core/src/maistro/graph/editing.py",
-            "packages/hive-conductor/backend/services/rsi_activation.py",
+            "packages/core.host/backend/services/rsi_activation.py",
         ],
     )
     def test_the_promotion_and_execution_modules_escalate(self, path: str) -> None:
@@ -131,7 +131,7 @@ class TestItStaysASurfaceAndNotAWildcard:
         "path",
         [
             "packages/maistro-core/src/maistro/memory/learnings/store.py",
-            "packages/hive-conductor/backend/routes/chat.py",
+            "packages/core.host/backend/routes/chat.py",
             "packages/maistro-canvas/src/maistro_canvas/types.py",
             "docs/adr/ADR-036-ontology.md",
             "README.md",

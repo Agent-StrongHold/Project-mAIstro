@@ -85,8 +85,8 @@ PRODUCER_OBLIGATIONS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         ),
     ),
     "coverage-hive": (
-        ("packages/hive-conductor/backend",),
-        ("packages/hive-conductor/backend/tests --timeout=30 -q",),
+        ("packages/core.host/backend",),
+        ("packages/core.host/backend/tests --timeout=30 -q",),
     ),
     "coverage-scripts": (
         ("scripts",),
@@ -191,7 +191,7 @@ def test_moved_producers_keep_the_locked_dependency_profile(workflow):
 
 
 def test_hive_requirements_install_stays_quarantined_in_hive(workflow):
-    """hive-conductor's requirements.txt resolves outside the lock. The tail
+    """core-host's requirements.txt resolves outside the lock. The tail
     installed it last so it could not perturb the pure-extras legs; separate
     jobs make that isolation structural."""
     for producer in NEW_PRODUCERS:

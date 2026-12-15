@@ -154,7 +154,7 @@ def test_non_src_package_python_is_scanned_but_explicit_dev_utility_is_not(gate,
     test_file = tmp_path / "packages/demo/tests/test_effect.py"
     test_file.parent.mkdir(parents=True)
     test_file.write_text("pass\n")
-    excluded = tmp_path / "packages/hive-conductor/run_hill_climb.py"
+    excluded = tmp_path / "packages/core.host/run_hill_climb.py"
     excluded.parent.mkdir(parents=True)
     excluded.write_text("pass\n")
     found = {
@@ -507,7 +507,7 @@ from services.tool_executor import web_search
 async def shortcut(query):
     return await web_search(query, max_results=3)
 """
-    sites = gate.analyze_source(source, "packages/hive-conductor/backend/routes/shortcut.py")
+    sites = gate.analyze_source(source, "packages/core.host/backend/routes/shortcut.py")
     assert [(site.category, site.entry_point) for site in sites] == [
         ("TOOL_EFFECT", "hive.web_search"),
     ]
@@ -530,7 +530,7 @@ async def scrape(url):
     finally:
         await client.aclose()
 """
-    sites = gate.analyze_source(source, "packages/hive-conductor/backend/routes/scrape.py")
+    sites = gate.analyze_source(source, "packages/core.host/backend/routes/scrape.py")
     assert [(site.category, site.entry_point) for site in sites] == [
         ("TOOL_EFFECT", "browser.browse"),
     ]

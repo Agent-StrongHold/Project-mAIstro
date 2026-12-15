@@ -1,6 +1,6 @@
 """Session defaults for the Hive install wizard API (SPEC-180).
 
-`routes/install.py` in hive-conductor imports `get_session_defaults` and serves
+`routes/install.py` in core-host imports `get_session_defaults` and serves
 it as `GET`/`POST /v1/install/session`. `POST /v1/install/plan` is retired —
 the session shape is the single wizard contract (see test_api.py's
 `test_install_plan_endpoint_retired`).

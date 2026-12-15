@@ -19,8 +19,8 @@
       "published_digest_verified": true
     },
     {
-      "id": "hive-conductor",
-      "dockerfile": "packages/hive-conductor/Dockerfile",
+      "id": "core-host",
+      "dockerfile": "packages/core.host/Dockerfile",
       "disposition": "PUBLISHED",
       "rationale": "The Agent Conductor image: frontend build plus a Chainguard/Wolfi runtime over a self-contained venv.",
       "built_by": [
@@ -93,9 +93,9 @@
     },
     {
       "id": "hive-conductor-e2e-api",
-      "dockerfile": "packages/hive-conductor/tests/Dockerfile",
+      "dockerfile": "packages/core.host/tests/Dockerfile",
       "disposition": "INTERNAL",
-      "rationale": "Five lines: pytest and httpx over the e2e directory. Built only by packages/hive-conductor/docker-compose.test.yml's api-tests service, runs only this repository's own tests, never leaves CI or a developer's machine.",
+      "rationale": "Five lines: pytest and httpx over the e2e directory. Built only by packages/core.host/docker-compose.test.yml's api-tests service, runs only this repository's own tests, never leaves CI or a developer's machine.",
       "built_by": [],
       "scanned_by": [],
       "published_by": null
@@ -111,7 +111,7 @@
     },
     {
       "id": "hive-conductor-e2e-playwright",
-      "dockerfile": "packages/hive-conductor/tests/Dockerfile.playwright",
+      "dockerfile": "packages/core.host/tests/Dockerfile.playwright",
       "disposition": "INTERNAL",
       "rationale": "The browser half of the same e2e harness, built only by docker-compose.test.yml's playwright service. Same reasoning as hive-conductor-e2e-api.",
       "built_by": [],

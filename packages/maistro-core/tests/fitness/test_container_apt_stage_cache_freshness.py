@@ -50,7 +50,7 @@ _APT_STAGE_BY_DOCKERFILE: tuple[tuple[str, str], ...] = (
     ("Dockerfile", "runtime-apt"),
     ("Dockerfile.research", "production-apt"),
     ("Dockerfile.rsi-runner", "runtime-apt"),
-    ("packages/hive-conductor/Dockerfile", "runtime-apt"),
+    ("packages/core.host/Dockerfile", "runtime-apt"),
 )
 
 _FROM_RE = re.compile(r"^\s*FROM\s+(\S+)(?:\s+AS\s+(\S+))?\s*$", re.IGNORECASE)

@@ -54,7 +54,7 @@ SOURCE_ROOTS = (
     "packages/maistro-design/src",
     "packages/maistro-rsi/src",
     "packages/maistro-bootstrap/src",
-    "packages/hive-conductor/backend",
+    "packages/core.host/backend",
 )
 
 # Every construction site that is deliberately not pooled, with the reason it
@@ -64,7 +64,7 @@ ALLOWED: dict[str, str] = {
     "packages/maistro-core/src/maistro/http.py": (
         "the pool itself — this is the one place a client is constructed"
     ),
-    "packages/hive-conductor/backend/routes/containers.py": (
+    "packages/core.host/backend/routes/containers.py": (
         "unix-domain-socket transport to the Docker socket — no TLS handshake to "
         "amortize, and the transport cannot be shared with TCP call sites"
     ),
@@ -80,7 +80,7 @@ def _iter_source_files() -> list[Path]:
         files.extend(
             p
             for p in base.rglob("*.py")
-            # hive-conductor keeps its tests under backend/tests
+            # core-host keeps its tests under backend/tests
             if "tests" not in p.relative_to(base).parts
         )
     return files

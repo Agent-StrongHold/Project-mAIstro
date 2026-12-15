@@ -222,7 +222,7 @@ async def _schedule_conductor_scenario() -> ScenarioExecution:
     # pristine ledger — the backend suite's ledger isolation preserves
     # pre-existing state by design, so a leaked `migrated` marker flips its
     # legacy-import tests into repair mode (ci.yml's leakage step runs
-    # tests/ and packages/hive-conductor/backend/tests in one process).
+    # tests/ and packages/core.host/backend/tests in one process).
     from services.schedule_projection import (
         record_tombstone,
         reset_projection_health,
@@ -876,7 +876,7 @@ async def _golden_scenario() -> ScenarioExecution:
 
 _PARITY_USER = "builders-parity-owner"
 _PARITY_FOREIGN_USER = "builders-parity-outsider"
-_HIVE_BACKEND = str(Path(__file__).resolve().parents[2] / "packages" / "hive-conductor" / "backend")
+_HIVE_BACKEND = str(Path(__file__).resolve().parents[2] / "packages" / "core.host" / "backend")
 
 
 class _CompletedRunner:
@@ -1425,7 +1425,7 @@ def test_schedule_fire_has_canonical_admission_and_shared_inspection_seams() -> 
     scheduler_source = (
         Path(__file__).resolve().parents[2]
         / "packages"
-        / "hive-conductor"
+        / "core.host"
         / "backend"
         / "services"
         / "scheduler.py"
@@ -1462,7 +1462,7 @@ def test_evolve_has_canonical_run_identity_and_shared_inspection_seams() -> None
     evolution_source = (
         Path(__file__).resolve().parents[2]
         / "packages"
-        / "hive-conductor"
+        / "core.host"
         / "backend"
         / "services"
         / "evolution.py"

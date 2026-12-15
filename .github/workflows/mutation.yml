@@ -146,9 +146,9 @@ on:
       # has no check-run on the candidate head and gates-ran stays pending
       # forever. Measured twice, at any packages/ depth: #2442's head
       # 251b4e2e71eb (react 19.2.0 -> 19.3.1 in
-      # packages/hive-conductor/tests/e2e) and #2485's head d329b1a07c
+      # packages/core.host/tests/e2e) and #2485's head d329b1a07c
       # (@eslint/js 9.39.5 -> 10.0.1 in
-      # packages/hive-conductor/frontend), each with the CI-exact evaluator
+      # packages/core.shell), each with the CI-exact evaluator
       # (check-gates-ran.py --require-complete --base-branch develop
       # --event-name pull_request --changed-files <measured envelope>):
       # 73/74 required checks present, "Mutation gate (changed critical
@@ -201,7 +201,7 @@ on:
       # from it has no check-run on the candidate head and gates-ran stays
       # pending forever. Measured on #2694's head cd2ac6188b (the eslint
       # 9.39.5 -> 10.16.0 Dependabot bump in
-      # packages/hive-conductor/frontend, reverted as unlandable; its
+      # packages/core.shell, reverted as unlandable; its
       # surviving diff is exactly the note
       # .cursor/context/cr-2694-eslint10-blocked.md) with the CI-exact
       # evaluator (check-gates-ran.py --require-complete --base-branch

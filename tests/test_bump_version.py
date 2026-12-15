@@ -5,7 +5,7 @@ a failure, so a declaration that drifts out of the shape its row expects is
 *loud* rather than silently dropped from the checked set. Everything here
 exists to protect that property while widening what a row accepts.
 
-`packages/hive-conductor/pyproject.toml` is the case that motivated it. The
+`packages/core.host/pyproject.toml` is the case that motivated it. The
 file was registered nowhere — not its `[project] version`, not either of its
 two `maistro-core` bounds — and its bounds are capped (`>=0.9.0,<2`) where
 every registered sibling's is not, so the old pattern could not have matched
@@ -143,9 +143,9 @@ class TestTheRegisteredCorpus:
     @pytest.mark.parametrize(
         "label_fragment",
         [
-            "pyproject:packages/hive-conductor/pyproject.toml",
-            "inter-package dep:packages/hive-conductor/pyproject.toml:maistro-core[bcrypt,identity,sqlite]",
-            "inter-package dep:packages/hive-conductor/pyproject.toml:maistro-core[observability]",
+            "pyproject:packages/core.host/pyproject.toml",
+            "inter-package dep:packages/core.host/pyproject.toml:maistro-core[bcrypt,identity,sqlite]",
+            "inter-package dep:packages/core.host/pyproject.toml:maistro-core[observability]",
         ],
     )
     def test_the_conductor_site_is_registered(self, bump, label_fragment) -> None:

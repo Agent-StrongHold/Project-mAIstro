@@ -61,7 +61,7 @@ sandbox = []
 # bcrypt lazily, inside the `$2`-prefix branch, so a deployment with no legacy
 # hashes never loads it — which is why this is an extra rather than a hard
 # dependency every consumer pays for. Declared here because this is the package
-# whose code imports it: it was only ever installed because `hive-conductor`
+# whose code imports it: it was only ever installed because `core-host`
 # happened to pin it, so any *other* consumer of `maistro-core` with a legacy
 # column was verifying against a module nothing had promised to install (#514).
 #

@@ -50,9 +50,9 @@ def test_turing_provision_cli_is_a_rooted_entry_point_not_baseline_debt() -> Non
 def test_hive_and_turing_flat_namespaces_do_not_collide() -> None:
     mods, seen = reachability._reachability()
 
-    hive_main = _flat("hive-conductor", "main")
+    hive_main = _flat("core-host", "main")
     turing_main = _flat("maistro-turing-backend", "main")
-    hive_health = _flat("hive-conductor", "routes.health")
+    hive_health = _flat("core-host", "routes.health")
     turing_health = _flat("maistro-turing-backend", "routes.health")
 
     assert {hive_main, turing_main, hive_health, turing_health} <= set(mods)

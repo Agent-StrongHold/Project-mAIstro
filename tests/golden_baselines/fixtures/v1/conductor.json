@@ -29,9 +29,9 @@
   "captured_from": {
     "commit": "8f9fc22984b9598f5d7d6453a24d1f9239ddd3da",
     "evidence_tests": [
-      "packages/hive-conductor/backend/tests/test_api.py::test_mission_create_dispatches_task",
-      "packages/hive-conductor/backend/tests/test_api.py::test_mission_status_maps_correctly",
-      "packages/hive-conductor/backend/tests/test_api.py::test_websocket_streams_task_events"
+      "packages/core.host/backend/tests/test_api.py::test_mission_create_dispatches_task",
+      "packages/core.host/backend/tests/test_api.py::test_mission_status_maps_correctly",
+      "packages/core.host/backend/tests/test_api.py::test_websocket_streams_task_events"
     ]
   },
   "change_reason": "Initial immutable capture before Conductor task lifecycle projection is retired.",

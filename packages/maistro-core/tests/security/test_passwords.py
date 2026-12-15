@@ -168,7 +168,7 @@ class TestAnUnknownAccountCostsWhatAKnownOneCosts:
 class TestBcryptIsOptionalAndItsAbsenceIsADenial:
     """bcrypt is `maistro-core[bcrypt]`, so its absence is a supported state.
 
-    It was previously installed only because `hive-conductor` happened to pin
+    It was previously installed only because `core-host` happened to pin
     it; `maistro-core` imports it and declared nothing, so any other consumer
     with a pre-Argon2id column was verifying against a module nothing had
     promised to install (#514). Making the ownership explicit also makes the

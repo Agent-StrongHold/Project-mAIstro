@@ -58,7 +58,7 @@ ARCHIVE_MARKER = ".maistro-archive-install"
 
 #: Services that carry ``build:`` keys in the root compose and are published
 #: as images — the artifacts ``maistro upgrade`` rebuilds or pulls.
-IMAGE_SERVICES: tuple[str, ...] = ("maistro-engine", "hive-conductor")
+IMAGE_SERVICES: tuple[str, ...] = ("maistro-engine", "core-host")
 
 #: Default registry the image_pull compose pins to.
 DEFAULT_IMAGE_REPOSITORY = "ghcr.io/agent-stronghold"

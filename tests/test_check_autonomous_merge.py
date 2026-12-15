@@ -67,7 +67,7 @@ def test_trusted_script_change_is_red():
 
 def test_cage_change_is_red():
     result = mod.assess(
-        [cf("packages/hive-conductor/cage/foo.py")],
+        [cf("packages/core.host/cage/foo.py")],
         "",
         head_ref="agent/x",
     )
@@ -108,7 +108,7 @@ def test_canonical_container_change_is_yellow_for_agent():
 
 def test_low_risk_app_change_is_green_and_eligible():
     result = mod.assess(
-        [cf("packages/hive-conductor/frontend/src/App.tsx")],
+        [cf("packages/core.shell/src/App.tsx")],
         "",
         head_ref="claude/x",
     )

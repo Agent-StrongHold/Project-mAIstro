@@ -243,10 +243,10 @@ def test_ci_test_job_still_owns_what_the_producer_cannot_execute() -> None:
         # Root integration tree (registry split out to registry.yml).
         "uv run pytest tests/ --ignore=tests/tools/registry",
         # Hive backend, both frontends, the cross-suite leakage proof.
-        "python -m pytest packages/hive-conductor/backend/tests",
-        "packages/hive-conductor/frontend",
+        "python -m pytest packages/core.host/backend/tests",
+        "packages/core.shell",
         "packages/maistro-canvas/frontend",
-        "pytest tests/ packages/hive-conductor/backend/tests packages/maistro-design/tests",
+        "pytest tests/ packages/core.host/backend/tests packages/maistro-design/tests",
         # The inventory + duplicate-test gates run in this job by name.
         "scripts/check-suite-inventory.py",
         "scripts/check-test-duplicates.py",

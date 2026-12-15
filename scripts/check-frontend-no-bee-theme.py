@@ -3,7 +3,7 @@
 
 During staging UAT the owner retired the bee theme: "we went full orchestra
 theme"; all bee theming and naming are gone. The direction was made but never
-dispatched, so `packages/hive-conductor/frontend` kept shipping it on every
+dispatched, so `packages/core.shell` kept shipping it on every
 branch and worktree. This gate is the enforcement half of the cutover (AC-1).
 
 Why the gate must be escape-aware
@@ -28,7 +28,7 @@ What is allowed, explicitly
 The issue separates user-facing branding (AC-1: gone) from non-UI
 identifiers (AC-4: renamed or explicitly recorded out of scope). Renaming
 `hive_*` localStorage keys would silently reset every returning user's UI
-state; `hive-conductor` is the package/container slug; `hive.rum.v1` is a
+state; `core-host` is the package/container slug; `hive.rum.v1` is a
 committed wire contract; `hive:8101` is the e2e compose hostname. Those
 identifier forms are allowlisted here by shape (not by file), and their
 out-of-scope record lives in `docs/specs/SPEC-287-orchestra-theming-cutover.md`.
@@ -50,7 +50,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_ROOT = REPO_ROOT / "packages" / "hive-conductor" / "frontend"
+DEFAULT_ROOT = REPO_ROOT / "packages" / "core.shell"
 
 #: Directories never scanned (build output, dependencies, reports).
 SKIP_DIRS = frozenset(
@@ -101,7 +101,7 @@ WORD_PATTERNS: tuple[re.Pattern[str], ...] = (
 #: forms is allowed anywhere, which is exactly why the list is short and the
 #: spec owns the decision to extend it.
 ALLOWED_IDENTIFIERS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"hive-conductor[\w-]*", re.IGNORECASE),  # package/container/workflow slugs
+    re.compile(r"core-host[\w-]*", re.IGNORECASE),  # package/container/workflow slugs
     re.compile(r"hive_[A-Za-z0-9_]+"),  # localStorage keys (hive_onboarded, ...)
     re.compile(r"HIVE_[A-Z0-9_]+"),  # environment variables
     re.compile(r"hive\.rum\.v1"),  # RUM wire contract

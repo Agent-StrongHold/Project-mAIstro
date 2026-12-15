@@ -241,7 +241,7 @@ _VULTURE_WHITELIST = (
     # above).
     ExpectedEffectEvidence._validate_evidence,
     # PersistedStore's atomic username-claim transactions (#1061). The durable
-    # backend is reached from packages/hive-conductor's username_registry via
+    # backend is reached from packages/core.host's username_registry via
     # getattr(backend, ...) duck-typing, so no scanned call site names these
     # methods; they are the production allocation/rollback boundary, not dead
     # code.
@@ -821,7 +821,7 @@ _VULTURE_WHITELIST = (
     # in maistro.security.sentinel.delegation_durable, whose async
     # ``add_host_grant`` provisions the same store); it is reviewed public
     # surface, not dead code. The execution-mode resolver this row used to
-    # name moved to the hive-conductor adapter (services/execution_mode.py),
+    # name moved to the core-host adapter (services/execution_mode.py),
     # which the scan does not walk.
     InMemoryDelegationAuthority.add_host_grant,
     # Installable domain-pack contracts (M9-F1, #966). The pack contract
@@ -841,7 +841,7 @@ _VULTURE_WHITELIST = (
     InstallablePackRegistry.instantiate_rubric,
     # #288 scan-surface provenance: `security_scan` (maistro.skills.parser) is a
     # public content scanner, but its policy-version identity is surfaced only
-    # by the HTTP scan route (packages/hive-conductor/backend/routes/skills.py),
+    # by the HTTP scan route (packages/core.host/backend/routes/skills.py),
     # which this packages/*/src scan does not walk. Whitelist the identity, not
     # a stub -- the route names the rule set a `clean` verdict was judged by.
     SKILL_SECURITY_SCAN_VERSION,
@@ -968,7 +968,7 @@ _VULTURE_WHITELIST = (
     Container.referral_attribution,
     # Canonical HITL reassignment (#2722 A9): one reviewer-binding rebind per
     # store port. The production caller is the Hive backend's HITL management
-    # door (packages/hive-conductor/backend/routes/hitl.py), which this
+    # door (packages/core.host/backend/routes/hitl.py), which this
     # packages/*/src scan does not walk — the same scan-surface provenance as
     # SKILL_SECURITY_SCAN_VERSION above — and the durable acceptance suite
     # (packages/maistro-core/tests/graph/durable_runs/test_hitl_reassign.py)

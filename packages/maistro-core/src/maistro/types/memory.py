@@ -356,7 +356,7 @@ class Outcome:
     thumb_comment: str = ""
     eval_judge_score: float | None = None  # 0..100 if eval-judge ran
     # Canonical producer provenance (#709). `dag_id`/`dag_run_id`/`node_id`
-    # above stay: they name a real hive-conductor object the Conductor UI reads,
+    # above stay: they name a real core-host object the Conductor UI reads,
     # and ADR-019 puts that identity on the product side. These name the
     # canonical Run/NodeRun/Attempt the DAG run executes as (#143, #223, #697),
     # which is what the router's scoring and the optimizer's fitness are

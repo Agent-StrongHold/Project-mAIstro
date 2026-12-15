@@ -93,7 +93,7 @@ if [[ "${{1:-}}" == "compose" ]]; then
         if [[ "${{1:-}}" == "port" ]]; then
             case "${{2:-}}" in
                 maistro-engine) {engine_line}exit {engine} ;;
-                hive-conductor) {conductor_line}exit {conductor} ;;
+                core-host) {conductor_line}exit {conductor} ;;
             esac
             exit 1
         fi

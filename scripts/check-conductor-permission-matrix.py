@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BACKEND = ROOT / "packages" / "hive-conductor" / "backend"
-FRONTEND = ROOT / "packages" / "hive-conductor" / "frontend" / "src"
+BACKEND = ROOT / "packages" / "core.host" / "backend"
+FRONTEND = ROOT / "packages" / "core.shell" / "src"
 sys.path.insert(0, str(BACKEND))
 
 from middleware.auth import _PROTECTED_OPS  # noqa: E402

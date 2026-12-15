@@ -573,7 +573,7 @@ jobs:
           uv run coverage run --append --branch \
             --source=packages/maistro-canvas/src/maistro_canvas \
             -m pytest packages/maistro-canvas/tests --timeout=30 -q
-      # hive-conductor's backend joins by that same rule (#1064): its durable
+      # core-host's backend joins by that same rule (#1064): its durable
       # Evolve domain store (services/evolve_domain_store.py) is the
       # PostgreSQL production fence for exactly-once battle publication, its
       # PG legs gate on MAISTRO_TEST_PG_DSN, and the coverage-gate job runs
@@ -586,15 +586,15 @@ jobs:
       # coverage-gate installs it after the recorded producers above: a
       # version it resolves outside the lock cannot perturb the maistro-core
       # and canvas coverage data already recorded by this job.
-      - name: hive-conductor Evolve PostgreSQL legs (under coverage)
+      - name: core-host Evolve PostgreSQL legs (under coverage)
         run: |
-          uv pip install -r packages/hive-conductor/backend/requirements.txt
+          uv pip install -r packages/core.host/backend/requirements.txt
           uv run coverage run --append --branch \
-            --source=packages/hive-conductor/backend/services \
-            -m pytest packages/hive-conductor/backend/tests/test_evolution_restart_replay.py \
-              packages/hive-conductor/backend/tests/test_evolution_restart_replay_pg.py \
-              packages/hive-conductor/backend/tests/test_evolve_domain_retention.py \
-              packages/hive-conductor/backend/tests/test_evolve_domain_store.py \
+            --source=packages/core.host/backend/services \
+            -m pytest packages/core.host/backend/tests/test_evolution_restart_replay.py \
+              packages/core.host/backend/tests/test_evolution_restart_replay_pg.py \
+              packages/core.host/backend/tests/test_evolve_domain_retention.py \
+              packages/core.host/backend/tests/test_evolve_domain_store.py \
               --timeout=120 -q
           # The brief-commit boundary (#1823) joins by the same rule: its
           # durable legs gate on MAISTRO_TEST_DATABASE_URL, so in the
@@ -607,8 +607,8 @@ jobs:
           # one process per store keeps an evolve failure from reading as a
           # boundary one.
           uv run coverage run --append --branch \
-            --source=packages/hive-conductor/backend/services \
-            -m pytest packages/hive-conductor/backend/tests/test_brief_commit.py \
+            --source=packages/core.host/backend/services \
+            -m pytest packages/core.host/backend/tests/test_brief_commit.py \
               --timeout=120 -q
       - name: stamp evidence manifest
         uses: ./.github/actions/stamp-coverage
@@ -617,14 +617,14 @@ jobs:
           sources: |
             packages/maistro-core/src/maistro
             packages/maistro-canvas/src/maistro_canvas
-            packages/hive-conductor/backend/services
+            packages/core.host/backend/services
           suites: |
             tests/migrations -v --tb=short
             packages/maistro-core/tests/persistence packages/maistro-core/tests/test_container_postgres.py packages/maistro-core/tests/events packages/maistro-core/tests/capabilities/test_backend_effect_context.py packages/maistro-core/tests/runs packages/maistro-core/tests/graph packages/maistro-core/tests/projects packages/maistro-core/tests/workspaces packages/maistro-core/tests/personas packages/maistro-core/tests/goals packages/maistro-core/tests/scheduling packages/maistro-core/tests/tasks/test_idempotency_purge_driven.py packages/maistro-core/tests/tasks/test_pg_admission_atomicity_live.py packages/maistro-core/tests/security/test_elevation_durable.py packages/maistro-core/tests/security/test_delegation_durable.py packages/maistro-core/tests/memory/user_model packages/maistro-core/tests/memory/test_working_log_pg_schema_agreement.py packages/maistro-core/tests/memory/test_working_log_store_conformance.py packages/maistro-core/tests/memory/test_working_memory.py packages/maistro-core/tests/quota -v --tb=short
             packages/maistro-core/tests/backlog -v --tb=short
             packages/maistro-canvas/tests --timeout=30 -q
-            packages/hive-conductor/backend/tests/test_evolution_restart_replay.py packages/hive-conductor/backend/tests/test_evolution_restart_replay_pg.py packages/hive-conductor/backend/tests/test_evolve_domain_retention.py packages/hive-conductor/backend/tests/test_evolve_domain_store.py --timeout=120 -q
-            packages/hive-conductor/backend/tests/test_brief_commit.py --timeout=120 -q
+            packages/core.host/backend/tests/test_evolution_restart_replay.py packages/core.host/backend/tests/test_evolution_restart_replay_pg.py packages/core.host/backend/tests/test_evolve_domain_retention.py packages/core.host/backend/tests/test_evolve_domain_store.py --timeout=120 -q
+            packages/core.host/backend/tests/test_brief_commit.py --timeout=120 -q
       - name: upload coverage data
         uses: actions/upload-artifact@v7
         with:
@@ -806,15 +806,15 @@ jobs:
         run: uv sync --locked --all-extras
       - name: pytest with coverage (Hive backend)
         run: |
-          # hive-conductor's pytest-bdd is declared in that workspace member's
+          # core-host's pytest-bdd is declared in that workspace member's
           # OWN `dev` extra, and `--all-extras` includes every optional
           # dependency of the ROOT project only — not of each member. So the
           # sync above actively REMOVES pytest-bdd (`- pytest-bdd==8.1.0` in a
           # dry run) and the two BDD step-def modules abort collection.
           #
           # `uv sync --all-packages` is the obvious fix and does not work here:
-          # hive-conductor's wheel config rewrites a path prefix
-          # (`sources = { "backend" = "hive_conductor" }`), and hatchling
+          # core-host's wheel config rewrites a path prefix
+          # (`sources = { "backend" = "core_host" }`), and hatchling
           # refuses an editable install for a prefix rewrite rather than a
           # removal (editables#20), so the sync fails to build the member. The
           # dry run passes because it never builds. Do not re-try that flag
@@ -825,17 +825,17 @@ jobs:
           # version it resolves outside the lock cannot perturb any other
           # producer's measurement — the property the serial tail could only
           # approximate by installing this file last.
-          uv pip install -r packages/hive-conductor/backend/requirements.txt
-          uv run coverage run --append --branch --source=packages/hive-conductor/backend \
-            -m pytest packages/hive-conductor/backend/tests --timeout=30 -q
+          uv pip install -r packages/core.host/backend/requirements.txt
+          uv run coverage run --append --branch --source=packages/core.host/backend \
+            -m pytest packages/core.host/backend/tests --timeout=30 -q
       - name: stamp evidence manifest
         uses: ./.github/actions/stamp-coverage
         with:
           producer: coverage-hive
           sources: |
-            packages/hive-conductor/backend
+            packages/core.host/backend
           suites: |
-            packages/hive-conductor/backend/tests --timeout=30 -q
+            packages/core.host/backend/tests --timeout=30 -q
       - name: upload coverage data
         uses: actions/upload-artifact@v7
         with:

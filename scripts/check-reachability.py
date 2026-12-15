@@ -128,7 +128,7 @@ _EXCLUDED_PACKAGE_PYTHON = frozenset(
         "packages/maistro-core/src/maistro/quota/entitlements.py",
         "packages/maistro-core/src/maistro/quota/sqlite_entitlements.py",
         # Developer utilities.
-        "packages/hive-conductor/run_hill_climb.py",
+        "packages/core.host/run_hill_climb.py",
         "packages/maistro-evolve/examples/builders_swebench_live.py",
         "packages/maistro-canvas/frontend/server/mcp/generate_golden.py",
         # The ext-SDK's out-of-tree example extension (#949): a copy-paste
@@ -137,19 +137,19 @@ _EXCLUDED_PACKAGE_PYTHON = frozenset(
         # here (that is the acceptance criterion it demonstrates).
         "packages/maistro-ext-sdk/examples/minimal-extension/acme_weather/__init__.py",
         "packages/maistro-ext-sdk/examples/minimal-extension/acme_weather/plugin.py",
-        # Department DAG corpus (packages/hive-conductor/dags/).
-        "packages/hive-conductor/dags/__init__.py",
-        "packages/hive-conductor/dags/author_examples.py",
-        "packages/hive-conductor/dags/author_selector.py",
-        "packages/hive-conductor/dags/creative_writing.py",
-        "packages/hive-conductor/dags/deep_research.py",
-        "packages/hive-conductor/dags/engineering.py",
-        "packages/hive-conductor/dags/finance.py",
-        "packages/hive-conductor/dags/hr_people_ops.py",
-        "packages/hive-conductor/dags/legal.py",
-        "packages/hive-conductor/dags/marketing.py",
-        "packages/hive-conductor/dags/press_releases.py",
-        "packages/hive-conductor/dags/product_management.py",
+        # Department DAG corpus (packages/core.host/dags/).
+        "packages/core.host/dags/__init__.py",
+        "packages/core.host/dags/author_examples.py",
+        "packages/core.host/dags/author_selector.py",
+        "packages/core.host/dags/creative_writing.py",
+        "packages/core.host/dags/deep_research.py",
+        "packages/core.host/dags/engineering.py",
+        "packages/core.host/dags/finance.py",
+        "packages/core.host/dags/hr_people_ops.py",
+        "packages/core.host/dags/legal.py",
+        "packages/core.host/dags/marketing.py",
+        "packages/core.host/dags/press_releases.py",
+        "packages/core.host/dags/product_management.py",
         # Book-maker POC backend surfaces with no runtime path
         # (packages/maistro-canvas/frontend/server/).
         "packages/maistro-canvas/frontend/server/config.py",
@@ -186,8 +186,8 @@ _EXCLUDED_PACKAGE_PYTHON = frozenset(
 # (scripts/ratchet_provenance.py enforces the two-merge rule).
 _IMMUTABLE_VENDORED_TREES = frozenset(
     {
-        "packages/hive-conductor/cage",
-        "packages/hive-conductor/eval",
+        "packages/core.host/cage",
+        "packages/core.host/eval",
     }
 )
 
@@ -229,8 +229,8 @@ class FlatApp:
 # fail closed until it is deliberately classified here.
 FLAT_APPS = (
     FlatApp(
-        name="hive-conductor",
-        path="packages/hive-conductor/backend",
+        name="core-host",
+        path="packages/core.host/backend",
         roots=("main",),
         dynamic_roots=(
             "routes.design",
@@ -943,7 +943,7 @@ def _report_unknown_entries(unknown: list[tuple[str, str]]) -> None:
         "gate that asks this baseline about a module reads 'not listed' for one that is\n"
         "genuinely unreachable. Spell entries as the identity `_collect_modules` produces:\n"
         "dotted for packages (`maistro.builders.runtime`), scoped for flat apps and repo\n"
-        "tooling (`@flat/hive-conductor/routes.projects`, `@tool/ac_state_notes`)."
+        "tooling (`@flat/core-host/routes.projects`, `@tool/ac_state_notes`)."
     )
 
 

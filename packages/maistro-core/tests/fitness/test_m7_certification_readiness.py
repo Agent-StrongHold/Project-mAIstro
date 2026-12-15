@@ -56,7 +56,7 @@ attribution) and matched an unrelated comment.
 Scope
 -----
 - ``packages/*/src`` Python production code (the engine-side surface).
-- ``packages/hive-conductor/backend`` (the deployment-side surface).
+- ``packages/core.host/backend`` (the deployment-side surface).
 - ``alembic/versions`` (database migrations).
 - ``docs/adr`` (ratified decision records).
 - Does not check TypeScript/frontend, sibling repos, or deployed services.
@@ -75,7 +75,7 @@ import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _PACKAGES_SRC = list(_REPO_ROOT.glob("packages/*/src"))
-_HIVE_BACKEND = _REPO_ROOT / "packages" / "hive-conductor" / "backend"
+_HIVE_BACKEND = _REPO_ROOT / "packages" / "core.host" / "backend"
 _ALEMBIC_VERSIONS = _REPO_ROOT / "alembic" / "versions"
 _ADR_DIR = _REPO_ROOT / "docs" / "adr"
 
@@ -147,7 +147,7 @@ def _adrs_linking_issue(issue: int, *, accepted_only: bool = False) -> list[str]
 
 
 def _all_production_files() -> list[Path]:
-    """Every ``.py`` under ``packages/*/src`` plus ``hive-conductor/backend``."""
+    """Every ``.py`` under ``packages/*/src`` plus ``core-host/backend``."""
     found = _iter_python_files(_PACKAGES_SRC)
     if _HIVE_BACKEND.is_dir():
         found.extend(_iter_python_files(_HIVE_BACKEND))
@@ -336,7 +336,7 @@ def test_certification_readiness_detector_is_not_vacuous() -> None:
         "the scanner is broken, not the tree"
     )
 
-    # The registration policy is known-merged (#313) under hive-conductor.
+    # The registration policy is known-merged (#313) under core-host.
     reg_hits = _files_containing(prod_files, ["registration_policy"])
     assert any(v > 0 for v in reg_hits.values()), (
         "scanner found 0 files mentioning 'registration_policy' -- scanner broken"

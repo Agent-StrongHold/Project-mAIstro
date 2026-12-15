@@ -2,7 +2,7 @@
 
 These are the *contract* half of the acceptance criteria. The enforcement half
 lives in ``test_restricted_surface_projection.py`` next door, and the served
-half in ``packages/hive-conductor/backend/tests/test_tenant_branding_policy.py``.
+half in ``packages/core.host/backend/tests/test_tenant_branding_policy.py``.
 
 The tests are written against the shapes a hostile or mistaken caller would
 actually produce -- a stored document, a payload field, an operator's typo --

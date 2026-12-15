@@ -30,8 +30,8 @@ WORKFLOW = REPO_ROOT / ".github" / "workflows" / "devskim.yml"
 #: Trees whose files are installed, served, or rendered into a product.
 SHIPPED_TREES = (
     "packages/*/src",
-    "packages/hive-conductor/backend",
-    "packages/hive-conductor/frontend/src",
+    "packages/core.host/backend",
+    "packages/core.shell/src",
     "packages/maistro-canvas/frontend/server",
     "packages/maistro-canvas/frontend/src",
     "templates",
@@ -272,17 +272,17 @@ def test_shipped_template_deploy_stays_in_scope() -> None:
     "path",
     [
         "packages/maistro-core/tests/security/test_warden.py",
-        "packages/hive-conductor/backend/tests/test_scheduler.py",
+        "packages/core.host/backend/tests/test_scheduler.py",
         "packages/maistro-canvas/frontend/server/security.test.js",
         "packages/maistro-evolve/src/maistro_evolve/benchmarks/third_party/ifeval/instructions.py",
-        "packages/hive-conductor/backend/static/swagger-ui/swagger-ui-bundle.js",
+        "packages/core.host/backend/static/swagger-ui/swagger-ui-bundle.js",
         "packages/maistro-design/src/maistro_design/systems/catalog/catalog.json",
         "packages/maistro-evolve/src/maistro_evolve/benchmarks/corpora/repo_history_tasks.json",
         "formal/models/test_pipeline_integration.py",
         ".github/workflows/ci.yml",
         "deploy/scripts/backup.sh",
         "alembic/env.py",
-        "packages/hive-conductor/eval/departments/engineering.py",
+        "packages/core.host/eval/departments/engineering.py",
         "quality/vulture-baseline.json",
     ],
 )

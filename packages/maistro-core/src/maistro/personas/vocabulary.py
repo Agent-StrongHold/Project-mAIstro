@@ -25,7 +25,7 @@ The ``registered`` registry is the *only* place new eval primitives are added.
 A criterion using it requires a comment justifying why the vocabulary is
 insufficient (ADR-060).
 
-This module is the core-canonical port of ``hive-conductor/eval/vocabulary.py``;
+This module is the core-canonical port of ``core-host/eval/vocabulary.py``;
 op semantics are identical so department YAML files load unchanged.
 """
 

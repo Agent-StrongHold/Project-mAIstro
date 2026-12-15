@@ -21,8 +21,14 @@ need packages/maistro-registry/pyproject.toml
 need packages/maistro-evolve/pyproject.toml
 need packages/maistro-ext-harness/pyproject.toml
 need packages/maistro-ext-sdk/pyproject.toml
-need packages/hive-conductor/frontend/package.json
-need packages/hive-conductor/backend/requirements.txt
+need packages/core.shell/package.json
+need packages/core.host/backend/requirements.txt
+# The core.host + core.shell cutover removed the hive-conductor application
+# package: neither the old name nor a leftover copy may reappear.
+if [[ -e packages/hive-conductor ]]; then
+  echo "forbidden: packages/hive-conductor still exists (cutover regression)" >&2
+  exit 1
+fi
 need docs/specs/README.md
 need pyproject.toml
 

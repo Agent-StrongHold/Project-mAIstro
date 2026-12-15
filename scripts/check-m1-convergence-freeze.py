@@ -337,7 +337,7 @@ def _is_production_python(path: str) -> bool:
     if not path.endswith(".py") or "/tests/" in path or Path(path).name.startswith("test_"):
         return False
     return "/src/" in path or path.startswith(
-        ("packages/hive-conductor/backend/", "packages/maistro-turing/backend/")
+        ("packages/core.host/backend/", "packages/maistro-turing/backend/")
     )
 
 

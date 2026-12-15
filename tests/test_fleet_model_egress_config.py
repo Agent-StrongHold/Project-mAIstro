@@ -38,7 +38,7 @@ from maistro.providers.types import RouterBudget, RoutingTask
 # reason; a module file also beats any namespace-package portion regardless
 # of position, so the import cannot be order-dependent.
 sys.path.insert(
-    0, str(Path(__file__).resolve().parents[1] / "packages" / "hive-conductor" / "backend")
+    0, str(Path(__file__).resolve().parents[1] / "packages" / "core.host" / "backend")
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -150,7 +150,7 @@ def test_litellm_service_is_db_less_and_config_driven() -> None:
     # Settings field once failed Settings construction at boot via
     # json.loads(""), and a non-empty default failed
     # scripts/check-compose-secrets.py -- the two halves of that sandwich).
-    assert rendered["hive-conductor"].get("MAISTRO_PROVIDER_GATEWAY_KEYS") == ""
+    assert rendered["core-host"].get("MAISTRO_PROVIDER_GATEWAY_KEYS") == ""
     # The engine loads config/maistro.yaml and registers per-pool credentials
     # from the same variable through its config loader.
     assert rendered["maistro-engine"].get("MAISTRO_PROVIDER_GATEWAY_KEYS") == ""
@@ -160,7 +160,7 @@ def test_litellm_service_is_db_less_and_config_driven() -> None:
         "MAISTRO_PROVIDER_GATEWAY_KEYS": '{"litellm-gateway:zai": "sk-zai-pool"}',
     }
     armed = _render(DEV_COMPOSE, operator_env)
-    for service in ("maistro-engine", "hive-conductor"):
+    for service in ("maistro-engine", "core-host"):
         assert (
             armed[service]["MAISTRO_PROVIDER_GATEWAY_KEYS"]
             == '{"litellm-gateway:zai": "sk-zai-pool"}'
@@ -169,7 +169,7 @@ def test_litellm_service_is_db_less_and_config_driven() -> None:
     from config import parse_provider_gateway_keys
 
     assert (
-        parse_provider_gateway_keys(rendered["hive-conductor"]["MAISTRO_PROVIDER_GATEWAY_KEYS"])
+        parse_provider_gateway_keys(rendered["core-host"]["MAISTRO_PROVIDER_GATEWAY_KEYS"])
         == {}
     )
 

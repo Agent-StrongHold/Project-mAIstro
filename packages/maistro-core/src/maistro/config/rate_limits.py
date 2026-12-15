@@ -2,7 +2,7 @@
 `"cerebras-qwen-3-235b-a22b-2507"`) to a `quota.rate_profile.ModelRateProfile`,
 reading the configured shapes from `MaistroYamlConfig.rate_profiles`.
 
-`models.toml` itself has no Python loader (it's hive-conductor's model-comparison
+`models.toml` itself has no Python loader (it's core-host's model-comparison
 reference table, not a config source) -- this module doesn't read it. It only
 borrows its `alias` naming convention as the lookup key, since that's the string
 a caller already has in hand when it needs a rate profile for a model.

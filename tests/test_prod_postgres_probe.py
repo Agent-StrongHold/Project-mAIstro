@@ -121,7 +121,7 @@ def test_every_primary_consumer_waits_for_its_health() -> None:
         "postgres-replica",
         "maistro-server-1",
         "maistro-server-2",
-        "hive-conductor",
+        "core-host",
     }, f"postgres-primary consumers drifted: {sorted(consumers)}"
 
 

@@ -2,7 +2,7 @@
 
 A small, standalone service that imports the maistro_turing library and exposes
 the live/admin/chat surface for the Turing self-model frontend. Distinct from
-hive-conductor; runs on its own port (default 8120).
+core-host; runs on its own port (default 8120).
 
 Two auth lanes (see middleware/auth.py): human session cookies for the dashboard
 / feed / chat / admin, and a narrowly-scoped Turing-internal service key for

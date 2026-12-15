@@ -1,6 +1,6 @@
 """Whether a request really arrived over TLS, and who is allowed to say so (#369).
 
-Two middlewares — `hive-conductor`'s and `maistro-server`'s — each carried
+Two middlewares — `core-host`'s and `maistro-server`'s — each carried
 their own copy of this:
 
     if request.url.scheme == "https":

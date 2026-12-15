@@ -1,6 +1,6 @@
 """ADR-076 negotiation semantics at the mechanism level.
 
-The middleware is shared by maistro-server and hive-conductor, so the
+The middleware is shared by maistro-server and core-host, so the
 contract lives here: selector forms and their precedence, the advertised
 default, 406/400 on bad selectors, the Accept-conditional media-type
 rewrite (and the canvas vendor-type carve-out), deprecation signalling,

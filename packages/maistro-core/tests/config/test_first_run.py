@@ -13,7 +13,7 @@ coverage producer runs, so without them the declaration measures as
 unexecuted code in the diff-coverage gate even while both consumer suites
 pass. The end-to-end parity of the two wire payloads is asserted over the
 real HTTP boundary in
-``packages/hive-conductor/backend/tests/test_setup_first_run_questions.py``.
+``packages/core.host/backend/tests/test_setup_first_run_questions.py``.
 """
 
 from __future__ import annotations

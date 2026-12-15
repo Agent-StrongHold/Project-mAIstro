@@ -30,7 +30,7 @@ ae2c7d23f3e36409dc876e0a741e524a315e5dd1:packages/maistro-core/tests/skills/test
 # All 16 are placeholder fixtures — FAKEKEYDATA PEM bodies, textbook demo JWTs,
 # sk-/sk_live_ test strings — none was ever a live credential.
 48ee34bcb89f9aadc68f08d576bc313c54b83961:formal/models/test_pii_filter.py:jwt:60
-48ee34bcb89f9aadc68f08d576bc313c54b83961:packages/hive-conductor/backend/tests/test_credential_security_audit.py:generic-api-key:91
+48ee34bcb89f9aadc68f08d576bc313c54b83961:packages/core.host/backend/tests/test_credential_security_audit.py:generic-api-key:91
 48ee34bcb89f9aadc68f08d576bc313c54b83961:packages/maistro-canvas/frontend/server/mcp/tests/test_e2e.py:generic-api-key:173
 48ee34bcb89f9aadc68f08d576bc313c54b83961:packages/maistro-core/tests/code_registry/test_registry.py:generic-api-key:16
 48ee34bcb89f9aadc68f08d576bc313c54b83961:packages/maistro-core/tests/security/test_sandbox_security.py:generic-api-key:58

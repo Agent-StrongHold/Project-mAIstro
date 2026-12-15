@@ -64,15 +64,15 @@ _ALLOWED_KINDS = frozenset(
 # #1186, not a waiver for future stores/adapters. Once present, the base ledger
 # is the policy. Changing that policy requires independent governance review.
 _INITIAL_SURFACES = {
-    "packages/hive-conductor/backend/routes/credentials.py": "product_crud",
-    "packages/hive-conductor/backend/services/user_credentials.py": "product_crud",
+    "packages/core.host/backend/routes/credentials.py": "product_crud",
+    "packages/core.host/backend/services/user_credentials.py": "product_crud",
     "packages/maistro-core/src/maistro/credentials/pool.py": "runtime_selection",
     "packages/maistro-core/src/maistro/credentials/router.py": "runtime_selection",
     "packages/maistro-core/src/maistro/credentials/store.py": "encrypted_store",
     "packages/maistro-core/src/maistro/vault.py": "deployment_secret_vault",
 }
 _INITIAL_CANONICAL = {
-    "product_crud": "packages/hive-conductor/backend/services/user_credentials.py",
+    "product_crud": "packages/core.host/backend/services/user_credentials.py",
     "encrypted_store": (
         "packages/maistro-core/src/maistro/credentials/store.py::UserCredentialStore"
     ),
@@ -84,7 +84,7 @@ _INITIAL_CANONICAL = {
     ),
     "guard": "tests/test_credential_authority.py",
 }
-_RETIRED_STORE = "packages/hive-conductor/backend/services/credential_store_v2.py"
+_RETIRED_STORE = "packages/core.host/backend/services/credential_store_v2.py"
 _OWNER_SCOPE_TERMS = frozenset({"user", "principal", "owner", "uid"})
 _CODE_SCOPED_KINDS = frozenset({"product_crud", "encrypted_store"})
 # Parameters that can address or carry a user credential record: id/record
@@ -100,8 +100,8 @@ _SECRET_VALUE_TERMS = frozenset(
 )
 # Exact non-record catalog helpers, not a blanket exemption for list operations.
 _CATALOG_LISTS = {
-    ("packages/hive-conductor/backend/routes/credentials.py", "list_providers"),
-    ("packages/hive-conductor/backend/services/user_credentials.py", "list_provider_catalog"),
+    ("packages/core.host/backend/routes/credentials.py", "list_providers"),
+    ("packages/core.host/backend/services/user_credentials.py", "list_provider_catalog"),
 }
 _STORE_OPERATIONS = frozenset(
     {"list_providers_for_user", "set_secret", "delete_secret", "has_secret", "use_secret"}

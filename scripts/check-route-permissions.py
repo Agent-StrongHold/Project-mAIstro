@@ -91,7 +91,7 @@ def _v1_prefix(path: str) -> str | None:
 
 def mounted_prefixes() -> set[str]:
     """Every /v1/{segment} the real hive app mounts (raises if it cannot import)."""
-    backend = ROOT / "packages" / "hive-conductor" / "backend"
+    backend = ROOT / "packages" / "core.host" / "backend"
     for src_root in sorted((ROOT / "packages").glob("*/src")):
         sys.path.insert(0, str(src_root))
     sys.path.insert(0, str(backend))

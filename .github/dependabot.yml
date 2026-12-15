@@ -46,7 +46,7 @@ updates:
   # scripts/js_dependency_gate.py tracks; a new surface fails that gate
   # until it is classified there AND here.
   - package-ecosystem: npm
-    directory: /packages/hive-conductor/frontend
+    directory: /packages/core.shell
     schedule:
       interval: weekly
       day: sunday
@@ -70,7 +70,7 @@ updates:
         update-types:
           - "patch"
   - package-ecosystem: npm
-    directory: /packages/hive-conductor/tests/e2e
+    directory: /packages/core.host/tests/e2e
     schedule:
       interval: weekly
       day: sunday
@@ -82,13 +82,13 @@ updates:
         update-types:
           - "patch"
   - package-ecosystem: docker
-    directory: /packages/hive-conductor
+    directory: /packages/core.host
     schedule:
       interval: weekly
       day: saturday
     open-pull-requests-limit: 5
   - package-ecosystem: docker
-    directory: /packages/hive-conductor/tests
+    directory: /packages/core.host/tests
     schedule:
       interval: weekly
       day: saturday

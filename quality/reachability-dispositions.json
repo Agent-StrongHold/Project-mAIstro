@@ -7,10 +7,10 @@
       "disposition": "RETIRE",
       "rationale": "#2309: Workspaces v1.0 has no owner for these never-registered BFF services (chatbot platform bridge, eval/corpus bootstrap, preference calibration without pairwise UI). Do not invent main.py mounts for the tag. Physical deletion waits on #35 parity. services.entra_entitlements left this group when the #492 JIT lane wired it as the SSO entitlement policy with a real identity caller (Settings validation + EntraJitProvisioner).",
       "modules": [
-        "@flat/hive-conductor/services.canonical_corpus",
-        "@flat/hive-conductor/services.chatbot_integration",
-        "@flat/hive-conductor/services.eval_bootstrap",
-        "@flat/hive-conductor/services.preference_calibration"
+        "@flat/core-host/services.canonical_corpus",
+        "@flat/core-host/services.chatbot_integration",
+        "@flat/core-host/services.eval_bootstrap",
+        "@flat/core-host/services.preference_calibration"
       ],
       "replaced_by": "Capabilities MCP / live hive routes for external tools; #491/#492 Entra identity path for SSO entitlements; Attention + live /v1/optimizer projection for product optimisation signals; ADR-060 persona_feedback for preference signals; maistro-rsi / #2275 for engine self-improvement (Evolution stays hidden)"
     },
@@ -20,7 +20,7 @@
       "disposition": "RETIRE",
       "rationale": "#2309: Sync PostgREST helper predates ADR-082226-5104. Workspaces durable state goes through services.pg_store / maistro.persistence async paths, not this unreachable sync wrapper. Do not invent a startup mount for the tag. Physical deletion waits on #35.",
       "modules": [
-        "@flat/hive-conductor/services.pg_persisted"
+        "@flat/core-host/services.pg_persisted"
       ],
       "replaced_by": "services.pg_store + maistro.persistence / maistro.container (ADR-082226-5104); cutover plan F for Conductor persistence convergence"
     },
@@ -200,13 +200,13 @@
       "disposition": "RETIRE",
       "rationale": "#2309: Live DAG optimisation already ships via services.optimizer / routes.optimizer (Attention projects proposals; OptimizerInbox UI retired #1049). hill_climber, skill_optimizer, and the ui_* microVM climb loop are unfinished extensions with no Workspaces caller — not a second RSI system, but also not in the v1.0 ship set. Do not invent optimizer imports for the tag. Evolution remains hidden (#2275). Physical deletion waits on #35.",
       "modules": [
-        "@flat/hive-conductor/services.hill_climber",
-        "@flat/hive-conductor/services.skill_optimizer",
-        "@flat/hive-conductor/services.ui_auto_climb",
-        "@flat/hive-conductor/services.ui_climb_vm",
-        "@flat/hive-conductor/services.ui_hill_climber"
+        "@flat/core-host/services.hill_climber",
+        "@flat/core-host/services.skill_optimizer",
+        "@flat/core-host/services.ui_auto_climb",
+        "@flat/core-host/services.ui_climb_vm",
+        "@flat/core-host/services.ui_hill_climber"
       ],
-      "replaced_by": "services.optimizer + routes.optimizer (+ Attention projection) for DAG proposals; packages/hive-conductor/run_hill_climb.py / hill-climb-ui.sh for operator UI climb; maistro-rsi / #2275 for engine self-improvement"
+      "replaced_by": "services.optimizer + routes.optimizer (+ Attention projection) for DAG proposals; packages/core.host/run_hill_climb.py / hill-climb-ui.sh for operator UI climb; maistro-rsi / #2275 for engine self-improvement"
     },
     {
       "id": "tools-net-guard-compat",

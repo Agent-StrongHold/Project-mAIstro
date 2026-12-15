@@ -146,7 +146,7 @@ RUN python /tmp/prune-dependency-namespaces.py \
 # CVE-2026-111943 HIGH in go1.27.2, fixed in go1.26.10/1.27.3) and no released
 # docker:xx-cli tag ships a newer toolchain (29.1/29.2 ship older ones). Build
 # the exact same immutable release tag ourselves on the patched toolchain --
-# the same policy as the age stage in packages/hive-conductor/Dockerfile. The
+# the same policy as the age stage in packages/core.host/Dockerfile. The
 # tag resolves to 5457199; fail if upstream ever disagrees. docker/cli has no
 # root go.mod (vendor.mod + vendor/ instead); renaming them is the module-mode
 # build the vendored tree is designed for. Builder moved to 1.27.3-alpine

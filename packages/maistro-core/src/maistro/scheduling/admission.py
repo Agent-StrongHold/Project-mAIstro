@@ -423,7 +423,7 @@ class ScheduleAdmission:
     already linked through `last_run_id`.
 
     The field is read by Hive's scheduler
-    (hive-conductor/backend/services/scheduler.py), which lies outside the
+    (core-host/backend/services/scheduler.py), which lies outside the
     vulture CI scan scope (packages/*/src), and a brand-new per-identity
     ledger bank cannot be self-authorized against the trusted base — so the
     declaration carries vulture's own per-finding suppression instead.

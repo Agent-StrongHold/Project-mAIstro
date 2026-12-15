@@ -17,7 +17,7 @@ from maistro.config.settings import Settings, validate_cors_origins
 
 
 class TestLivePath:
-    """`Settings.cors_origins` is what maistro-server and hive-conductor hand
+    """`Settings.cors_origins` is what maistro-server and core-host hand
     to CORSMiddleware, paired with allow_credentials=True."""
 
     def test_wildcard_is_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:

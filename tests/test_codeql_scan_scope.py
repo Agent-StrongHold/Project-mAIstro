@@ -25,7 +25,7 @@ CONFIG = REPO_ROOT / ".github" / "codeql" / "codeql-config.yml"
 #: Trees whose files are installed or served. `tests/` beneath them is not.
 SHIPPED_TREES = (
     "packages/*/src",
-    "packages/hive-conductor/backend",
+    "packages/core.host/backend",
     "packages/maistro-canvas/frontend/server",
 )
 
@@ -149,7 +149,7 @@ def test_the_rsi_test_inventory_module_stays_in_scope() -> None:
     "pattern",
     [
         "packages/maistro-core/tests/security/test_warden.py",
-        "packages/hive-conductor/backend/tests/test_scheduler.py",
+        "packages/core.host/backend/tests/test_scheduler.py",
         "formal/models/test_warden_detector.py",
         "packages/maistro-canvas/frontend/server/security.test.js",
     ],

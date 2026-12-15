@@ -5,7 +5,7 @@ cookie, which browsers attach to *any* request aimed at the server —
 including ones a foreign page scripted. Before this gate, such a request
 authenticated and executed (an executed probe returned 200 as an admin
 principal with only ``Cookie`` + a hostile ``Origin``). The gate ports the
-defense-in-depth variant ADR-070426-e9da chose for hive-conductor to the
+defense-in-depth variant ADR-070426-e9da chose for core-host to the
 new maistro-server cookie surface, per ADR-077's CSRF mandate and the
 reconciliation ADR-113026-c5ef: a mutating request whose only credential is
 the session cookie must carry ``X-Maistro-Request``, which a cross-site page

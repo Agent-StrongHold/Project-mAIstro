@@ -474,7 +474,7 @@ async def test_test_harness_wires_the_same_live_capability_source() -> None:
 
 # ---------------------------------------------------------------------------
 # Codex review of #270 (two P1s): both armed controls key on caller identity,
-# and the only production caller -- hive-conductor's bridge at
+# and the only production caller -- core-host's bridge at
 # adapters/maistro_core.py:180-184 -- calls route_request() with no auth. So
 # arming either one would have enforced nothing, silently. route_request now
 # refuses that combination.
@@ -504,7 +504,7 @@ async def test_route_request_refuses_armed_tracker_without_auth() -> None:
 async def test_route_request_allows_no_auth_at_shipped_defaults() -> None:
     """The guard must not fire for anyone who has not opted in.
 
-    Every existing caller -- including hive-conductor's bridge -- runs at these
+    Every existing caller -- including core-host's bridge -- runs at these
     defaults, so a guard that fired here would break the shipped deployment.
     """
     container = await _container()

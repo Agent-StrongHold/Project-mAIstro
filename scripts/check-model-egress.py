@@ -88,7 +88,7 @@ CANDIDATE_MIGRATIONS: dict[str, str] = {
     # Reviewed move #1 (#835): graph_runner's compatibility helpers moved into
     # the legacy_dag_node adapter. Runtime proof that the moved call still
     # executes through shipped composition (real Container, production
-    # execute_dag resolver): packages/hive-conductor/backend/tests/
+    # execute_dag resolver): packages/core.host/backend/tests/
     # test_legacy_dag_node_container_composition.py (#1083).
     "services.legacy_dag_node": "services.graph_runner",
     # Reviewed move #2 (m1/56): llm_summarize retired onto the governed

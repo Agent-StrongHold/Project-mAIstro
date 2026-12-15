@@ -432,9 +432,9 @@ class TestPathsFilters:
     #: requirements and repair notes, #2450 lock/manifest metadata and the
     #: Trivy suppression registry, #2442 npm dependency metadata at any
     #: packages/ depth (its react bump lives in
-    #: packages/hive-conductor/tests/e2e), #2485 the same npm metadata for
+    #: packages/core.host/tests/e2e), #2485 the same npm metadata for
     #: package frontends (its @eslint/js bump lives in
-    #: packages/hive-conductor/frontend), #2568 the docs/ tree (its fleet
+    #: packages/core.shell), #2568 the docs/ tree (its fleet
     #: surface-cap policy page lives in docs/fleet/), #2694 the
     #: .cursor/context/ agent-context notes tree (its eslint-10 repair note
     #: lives in .cursor/context/) -- each a PR surface
@@ -497,7 +497,7 @@ class TestPathsFilters:
 
     def test_npm_dependency_metadata_is_inside_the_mutation_producer_trigger(self, gate) -> None:
         """Replay of the #2442 incident (head 251b4e2e71eb, react 19.2.0 ->
-        19.3.1 in packages/hive-conductor/tests/e2e). The bump touched only
+        19.3.1 in packages/core.host/tests/e2e). The bump touched only
         packages/**/package.json + package-lock.json, so mutation.yml's
         paths filter never fired: 73/74 required checks landed green and
         `Mutation gate (changed critical lines)` stayed absent, leaving the
@@ -511,10 +511,10 @@ class TestPathsFilters:
         # The exact incident envelope, plus the other npm surfaces in the
         # repo (three manifests and three lockfiles across packages/).
         for covered in (
-            "packages/hive-conductor/tests/e2e/package.json",
-            "packages/hive-conductor/tests/e2e/package-lock.json",
-            "packages/hive-conductor/frontend/package.json",
-            "packages/hive-conductor/frontend/package-lock.json",
+            "packages/core.host/tests/e2e/package.json",
+            "packages/core.host/tests/e2e/package-lock.json",
+            "packages/core.shell/package.json",
+            "packages/core.shell/package-lock.json",
             "packages/maistro-canvas/frontend/package.json",
             "packages/maistro-canvas/frontend/package-lock.json",
             # An existing single-segment glob, so the matcher itself is
@@ -533,7 +533,7 @@ class TestPathsFilters:
         assert matches(globs, "packages/maistro-core/src/maistro/privilege.py")
         assert not matches(
             globs,
-            "packages/hive-conductor/tests/e2e/agents-rsi-keyboard.spec.ts",
+            "packages/core.host/tests/e2e/agents-rsi-keyboard.spec.ts",
         )
         # Every shipped glob stays expressible in the modeled subset, so a
         # future entry outside it fails here instead of dodging the pin.
@@ -570,12 +570,12 @@ class TestPathsFilters:
         assert not matches(["docs/**"], "README.md")
         assert matches(globs, "packages/maistro-core/src/maistro/privilege.py")
         assert not matches(["docs/**"], "packages/maistro-core/src/maistro/privilege.py")
-        assert not matches(["docs/**"], "packages/hive-conductor/frontend/package.json")
+        assert not matches(["docs/**"], "packages/core.shell/package.json")
 
     def test_agent_context_notes_are_inside_the_mutation_producer_trigger(self, gate) -> None:
         """Replay of the #2694 incident (head cd2ac6188b, the eslint
         9.39.5 -> 10.16.0 Dependabot bump in
-        packages/hive-conductor/frontend, reverted as unlandable; the
+        packages/core.shell, reverted as unlandable; the
         surviving diff is exactly the agent context note
         .cursor/context/cr-2694-eslint10-blocked.md). The note matched no
         mutation.yml paths pattern, so the required row `Mutation gate

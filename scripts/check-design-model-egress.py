@@ -39,7 +39,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DESIGN_SRC = ROOT / "packages" / "maistro-design" / "src" / "maistro_design"
 # #2862 (M3-E): the Design Studio surfaces moved out of the shell's src/pages
 # into the canvas package contribution tree; this gate follows them.
-FRONTEND_PAGES = ROOT / "packages" / "hive-conductor" / "frontend" / "src" / "packages" / "canvas"
+FRONTEND_PAGES = ROOT / "packages" / "core.shell" / "src" / "packages" / "canvas"
 
 FORBIDDEN_PROVIDER_ROOTS = frozenset(
     {

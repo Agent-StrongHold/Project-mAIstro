@@ -5,7 +5,7 @@ run it asynchronously, and report back a result: Claude Code sessions,
 remote Conductor instances, LangChain agents, generic HTTP endpoints, etc.
 
 `HarnessAdapter` is the DI boundary. Concrete adapters (ClaudeCodeAdapter,
-ConductorHttpAdapter, ...) live in hive-conductor or downstream products
+ConductorHttpAdapter, ...) live in core-host or downstream products
 and are wired into `AgentSpawnHarnessNode` at startup. For a provider that
 speaks the SPEC-208 ``HarnessRunner`` session protocol (OpenClaw, Pi,
 opencode, ...), :class:`HarnessRunnerDispatchAdapter` below is the one

@@ -22,8 +22,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "check-m3e-conformance-exit.py"
 
-APPSHELL = "packages/hive-conductor/frontend/src/components/AppShell.tsx"
-E2E = "packages/hive-conductor/frontend/e2e"
+APPSHELL = "packages/core.shell/src/components/AppShell.tsx"
+E2E = "packages/core.shell/e2e"
 
 
 def _load_gate():

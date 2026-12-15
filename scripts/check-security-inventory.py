@@ -437,7 +437,7 @@ def _request_target(call: ast.Call) -> ast.expr | None:
 # A Docker Engine client speaks over a Unix-domain socket, not an outbound HTTP
 # network destination. It remains explicit here so the repo-wide constructor
 # census does not silently classify trusted admin socket management as SSRF.
-_CONSTRUCTOR_CENSUS_EXEMPTIONS = frozenset({"packages/hive-conductor/backend/routes/containers.py"})
+_CONSTRUCTOR_CENSUS_EXEMPTIONS = frozenset({"packages/core.host/backend/routes/containers.py"})
 _REPO_PRODUCTION_ROOTS = (ROOT / "packages", ROOT / "scripts")
 
 
@@ -597,7 +597,7 @@ class Findings:
 #: Every character class here was widened after a citation slipped through it.
 #: The line-only pattern skipped ``skills/parser.py::security_scan`` entirely;
 #: excluding ``-`` from the path skipped every
-#: ``packages/hive-conductor/...`` citation and the gate's own filename;
+#: ``packages/core.host/...`` citation and the gate's own filename;
 #: requiring two colons skipped ``security/patterns.py:BLOCKED_HOST_PATHS``.
 #: Four cited paths were unchecked in the first version — silently, which is
 #: the failure mode of a gate that decides its own scope by pattern.

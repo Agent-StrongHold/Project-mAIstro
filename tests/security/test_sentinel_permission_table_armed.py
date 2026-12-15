@@ -37,7 +37,7 @@ from maistro_server.main import _security_config
 from tests._compose_render import MissingRequired, _environment
 
 sys.path.insert(
-    0, str(Path(__file__).resolve().parents[2] / "packages" / "hive-conductor" / "backend")
+    0, str(Path(__file__).resolve().parents[2] / "packages" / "core.host" / "backend")
 )
 
 from config import Settings as HiveSettings
@@ -48,7 +48,7 @@ DEV = ROOT / "docker-compose.yml"
 PM_POC = ROOT / "docker-compose.pm-poc.yml"
 PROD = ROOT / "deploy" / "docker-compose.prod.yml"
 PROD_ENV_EXAMPLE = ROOT / "deploy" / ".env.example"
-HIVE_STANDALONE = ROOT / "packages" / "hive-conductor" / "docker-compose.yml"
+HIVE_STANDALONE = ROOT / "packages" / "core.host" / "docker-compose.yml"
 
 #: Profiles that still build an empty table. Refs #66 (Sentinel armed on every
 #: real path); the Workspace deploy (#804) inherits whichever profile it ships on.
@@ -61,10 +61,10 @@ KNOWN_GAPS: frozenset[str] = frozenset()
 #: truthiness-only assertion here while granting Hive no usable authority.
 HIVE_PROFILES: frozenset[str] = frozenset(
     {
-        "dev:hive-conductor",
-        "pm-poc:hive-conductor",
-        "hive-standalone:hive-conductor",
-        "cloud-prod:hive-conductor",
+        "dev:core-host",
+        "pm-poc:core-host",
+        "hive-standalone:core-host",
+        "cloud-prod:core-host",
     }
 )
 
@@ -146,9 +146,9 @@ _TableBuilder = Callable[[dict[str, str], pytest.MonkeyPatch], PermissionTable]
 #: profile id -> (compose files, host env, service, composition root).
 PROFILES: dict[str, tuple[tuple[Path, ...], Callable[[], dict[str, str]], str, _TableBuilder]] = {
     "dev:maistro-engine": ((DEV,), dict, "maistro-engine", _server_table),
-    "dev:hive-conductor": ((DEV,), dict, "hive-conductor", _hive_table),
+    "dev:core-host": ((DEV,), dict, "core-host", _hive_table),
     "pm-poc:maistro-engine": ((DEV, PM_POC), dict, "maistro-engine", _server_table),
-    "pm-poc:hive-conductor": ((DEV, PM_POC), dict, "hive-conductor", _hive_table),
+    "pm-poc:core-host": ((DEV, PM_POC), dict, "core-host", _hive_table),
     "cloud-prod:maistro-server-1": (
         (PROD,),
         lambda: _example_env(PROD_ENV_EXAMPLE),
@@ -161,13 +161,13 @@ PROFILES: dict[str, tuple[tuple[Path, ...], Callable[[], dict[str, str]], str, _
         "maistro-server-2",
         _server_table,
     ),
-    "cloud-prod:hive-conductor": (
+    "cloud-prod:core-host": (
         (PROD,),
         lambda: _example_env(PROD_ENV_EXAMPLE),
-        "hive-conductor",
+        "core-host",
         _hive_table,
     ),
-    "hive-standalone:hive-conductor": ((HIVE_STANDALONE,), dict, "hive-conductor", _hive_table),
+    "hive-standalone:core-host": ((HIVE_STANDALONE,), dict, "core-host", _hive_table),
 }
 
 
@@ -177,7 +177,7 @@ def test_known_gaps_name_real_profiles() -> None:
 
 def test_every_engine_service_in_the_shipped_stacks_is_a_profile() -> None:
     """A new engine service in a shipped stack must be added above, not missed."""
-    engine_images = re.compile(r"maistro-(engine|server)|hive-conductor")
+    engine_images = re.compile(r"maistro-(engine|server)|core-host")
     shipped: set[str] = set()
     for prefix, path in (("dev", DEV), ("cloud-prod", PROD), ("hive-standalone", HIVE_STANDALONE)):
         services = _render_services((path,), {})

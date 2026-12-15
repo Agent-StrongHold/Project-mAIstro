@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(
-    0, str(Path(__file__).resolve().parents[2] / "packages" / "hive-conductor" / "backend")
+    0, str(Path(__file__).resolve().parents[2] / "packages" / "core.host" / "backend")
 )
 
 from services import airtable_cache

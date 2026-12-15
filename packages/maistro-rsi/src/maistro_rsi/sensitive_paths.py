@@ -80,19 +80,19 @@ SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     # approves a candidate patch and applies it with `git am`. Applying a
     # self-modification patch is a promotion, wherever the code that does it
     # happens to live (Codex, #513).
-    "hive-conductor/backend/services/rsi.py",
-    "hive-conductor/backend/routes/rsi.py",
+    "core-host/backend/services/rsi.py",
+    "core-host/backend/routes/rsi.py",
     # The #509 dispatch backend: it builds the ``docker run`` argv that decides
     # WHERE a run's candidate code executes — caps, mounts, network, user,
     # interpreter resolution. A candidate that could edit it could move its own
     # execution back onto the host without touching either file above — the
     # same one-diff authorization hole the test-suite patterns below close for
     # the classifier itself, so its pinning suite travels with it.
-    "hive-conductor/backend/services/rsi_container_dispatch.py",
-    "hive-conductor/backend/tests/test_rsi_container_dispatch.py",
+    "core-host/backend/services/rsi_container_dispatch.py",
+    "core-host/backend/tests/test_rsi_container_dispatch.py",
     # The services package initializer, on the same reasoning as the others
     # below: a docstring today, on the runtime import path regardless.
-    "hive-conductor/backend/services/__init__.py",
+    "core-host/backend/services/__init__.py",
     # The acceptance-criteria trees (#109): docs/specs/SPEC-*.md enumerate the
     # ACs the loop's spec-completion signal is scored against. A candidate that
     # can rewrite the contract can manufacture its own success evidence, so the
@@ -332,7 +332,7 @@ SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     # the policy while leaving its inputs editable is the same mistake #513
     # found with `maistro/http.py`: the rule is written in one file and takes
     # effect from another.
-    "hive-conductor/backend/config.py",
+    "core-host/backend/config.py",
     # Entra group entitlement policy (#492): now reachable from the promotion
     # path through config (jit_policy_from_config validation at load time), and
     # it decides group->role/permission grants, so it sits on the containment

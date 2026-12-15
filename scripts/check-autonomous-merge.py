@@ -50,8 +50,8 @@ TRUSTED_PATTERNS = (
     ".gitattributes",
     "CODEOWNERS",
     "scripts/check-*.py",
-    "packages/hive-conductor/cage/**",
-    "packages/hive-conductor/eval/**",
+    "packages/core.host/cage/**",
+    "packages/core.host/eval/**",
 )
 
 # These surfaces are legitimate to change, but they enlarge blast radius enough

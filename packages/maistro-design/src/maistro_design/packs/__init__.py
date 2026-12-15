@@ -96,7 +96,7 @@ from maistro_design.packs.types import (
 # YAML value and the registry iterates the enum dynamically, so no scanned call
 # site names a member literally — and the registry methods, pydantic validators,
 # the A2 Goal-instantiation seam, and the canonical binding_ids field are
-# framework- or route-consumed surfaces (packages/hive-conductor's Design
+# framework- or route-consumed surfaces (packages/core.host's Design
 # Studio route sits outside the ``packages/*/src`` scan).
 _VULTURE_PACK_IDS = (
     PackId.PRODUCT,

@@ -1,6 +1,6 @@
 """Importing the server app must not require the optional tool-server stack.
 
-The CI hive-conductor step runs the #1057 two-user E2E
+The CI core-host step runs the #1057 two-user E2E
 (``test_production_workspace_scope.py::test_shared_bridge_keeps_two_
 authenticated_user_tasks_isolated``) in an interpreter built from hive's lean
 ``requirements.txt``, which deliberately does not carry maistro-core's

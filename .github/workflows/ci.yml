@@ -127,7 +127,7 @@ jobs:
           packages/maistro-design/src
           packages/maistro-ext-harness/src
       # Neither of the two above resolves an import into a package that is not
-      # installed in the checking environment, and hive-conductor never is: it
+      # installed in the checking environment, and core-host never is: it
       # is a flat-layout app with no wheel. So `from
       # maistro_design.systems.builtins import ...` -- a module that has never
       # existed -- passed ruff, passed mypy, and passed the tests, because a
@@ -419,7 +419,7 @@ jobs:
       - name: Hive Workspace import preserves canonical authority across restart
         env:
           MAISTRO_REQUIRE_PG_LEGS: "1"
-        run: uv run pytest packages/hive-conductor/backend/tests/test_workspace_authority_durable.py -v --tb=short
+        run: uv run pytest packages/core.host/backend/tests/test_workspace_authority_durable.py -v --tb=short
       # The durable Persona beside that Workspace (#12). Same contract: its
       # live-PostgreSQL leg (`test_durable_store_pg.py`) gates on
       # MAISTRO_TEST_PG_DSN, so without a step in the one job matrixed over
@@ -476,21 +476,21 @@ jobs:
       - name: Design supported path end to end over the migrated chain
         env:
           MAISTRO_REQUIRE_PG_LEGS: "1"
-        run: uv run pytest packages/hive-conductor/backend/tests/test_design_supported_path.py -v --tb=short
+        run: uv run pytest packages/core.host/backend/tests/test_design_supported_path.py -v --tb=short
 
       - name: Hive scheduler tick uses canonical due state on both SQL backends
         env:
           MAISTRO_REQUIRE_PG_LEGS: "1"
         run: |
           uv run pytest packages/maistro-core/tests/scheduling -v --tb=short
-          uv run pytest packages/hive-conductor/backend/tests/test_scheduler_canonical_due.py -v --tb=short
+          uv run pytest packages/core.host/backend/tests/test_scheduler_canonical_due.py -v --tb=short
           # #2467's startup reconciliation is a policy over the canonical
           # ScheduleStore, and its crash windows are only real against the
           # production PgScheduleStore: the projection-authority suite's pg
           # leg runs the same scenarios over the migrated server that the
           # steps above migrated. Same contract: under MAISTRO_REQUIRE_PG_LEGS
           # a missing DSN is a red job, not a silent skip.
-          uv run pytest packages/hive-conductor/backend/tests/test_schedule_projection_authority.py -v --tb=short
+          uv run pytest packages/core.host/backend/tests/test_schedule_projection_authority.py -v --tb=short
 
   object-storage:
     needs: workflow-lint
@@ -586,7 +586,7 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    # #2315: this job once ran 12 hours. Its hive-conductor step has no
+    # #2315: this job once ran 12 hours. Its core-host step has no
     # per-test ceiling (the system-python install of backend/requirements.txt
     # carries no pytest-timeout), so a test awaiting an event nothing sets
     # holds the job until something outside it stops it. Run 47403546121:
@@ -718,14 +718,14 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: |
-            packages/hive-conductor/frontend/package-lock.json
+            packages/core.shell/package-lock.json
             packages/maistro-canvas/frontend/package-lock.json
       # #376: deterministic source floors (12px text minimum, declared a11y
       # tokens) and the raw-HTML sink allowlist before the ESLint ratchets run.
       - name: Frontend accessibility floors and reviewed HTML sinks
         run: python3 scripts/check-frontend-accessibility.py
       - run: npm config set audit-level=high && npm ci && npm run lint && npm run build
-        working-directory: packages/hive-conductor/frontend
+        working-directory: packages/core.shell
       # Frontend entity types are generated from the backend's OpenAPI document
       # and committed (#1048). Regenerating both and diffing makes a backend
       # schema change the frontend has not picked up a red build here, rather
@@ -734,8 +734,8 @@ jobs:
       - name: Generated API types match the backend's OpenAPI document (#1048)
         run: |
           uv run python scripts/dump-hive-openapi.py
-          npm --prefix packages/hive-conductor/frontend run gen:api
-          git diff --exit-code -- packages/hive-conductor/frontend/src/api/types.gen.ts
+          npm --prefix packages/core.shell run gen:api
+          git diff --exit-code -- packages/core.shell/src/api/types.gen.ts
       - run: npm config set audit-level=high && npm ci && npm run test:ci
         working-directory: packages/maistro-canvas/frontend
       - run: npm run lint
@@ -765,8 +765,8 @@ jobs:
       - run: npm audit --json > /tmp/npm-audit.json || true
         working-directory: packages/maistro-canvas/frontend
       - run: python scripts/npm_audit_gate.py /tmp/npm-audit.json
-      - run: uv pip install --system -r packages/hive-conductor/backend/requirements.txt
-      - run: python -m pytest packages/hive-conductor/backend/tests -v --tb=short
+      - run: uv pip install --system -r packages/core.host/backend/requirements.txt
+      - run: python -m pytest packages/core.host/backend/tests -v --tb=short
       # Every step above runs one tree in its own process, which is what let a
       # leaked HTTP transport couple two of them for as long as it did: the
       # root suite left a MockTransport answering 200 to every request, two
@@ -779,7 +779,7 @@ jobs:
       # at all. A suite that passes because of how the jobs happen to be
       # partitioned is one refactor from a red that reads as a flake.
       - name: The trees pass in one process too (no cross-suite leakage)
-        run: uv run pytest tests/ packages/hive-conductor/backend/tests packages/maistro-design/tests -q --timeout=60
+        run: uv run pytest tests/ packages/core.host/backend/tests packages/maistro-design/tests -q --timeout=60
         env:
           REQUIRE_AUTH: "false"
           MAISTRO_DRY_RUN: "1"
@@ -1136,17 +1136,17 @@ jobs:
       - name: Pre-pull base images (retry transient registry faults)
         run: >-
           scripts/prepull-base-images.sh
-          packages/hive-conductor/Dockerfile
-          packages/hive-conductor/tests/Dockerfile.playwright
-      - name: Run PM workflow Playwright UI e2e against a live hive-conductor
+          packages/core.host/Dockerfile
+          packages/core.host/tests/Dockerfile.playwright
+      - name: Run PM workflow Playwright UI e2e against a live core-host
         timeout-minutes: 14
-        working-directory: packages/hive-conductor
+        working-directory: packages/core.host
         run: |
           docker compose -f docker-compose.test.yml --profile test up --build \
             --abort-on-container-exit --exit-code-from e2e-tests e2e-tests
       - name: Diagnose — container state and per-service logs
         if: always()
-        working-directory: packages/hive-conductor
+        working-directory: packages/core.host
         run: |
           # Diagnostics only: the verdict came from the e2e step above, so
           # each dump tolerates its own failure rather than shadowing the
@@ -1172,7 +1172,7 @@ jobs:
           echo "::endgroup::"
       - name: Tear down
         if: always()
-        working-directory: packages/hive-conductor
+        working-directory: packages/core.host
         run: docker compose -f docker-compose.test.yml down -v
 
   hive-conductor-e2e:
@@ -1206,10 +1206,10 @@ jobs:
       - name: Pre-pull base images (retry transient registry faults)
         run: >-
           scripts/prepull-base-images.sh
-          packages/hive-conductor/Dockerfile
-          packages/hive-conductor/tests/Dockerfile
-      - name: Run PM workflow e2e against a live hive-conductor
-        working-directory: packages/hive-conductor
+          packages/core.host/Dockerfile
+          packages/core.host/tests/Dockerfile
+      - name: Run PM workflow e2e against a live core-host
+        working-directory: packages/core.host
         run: |
           docker compose -f docker-compose.test.yml --profile test up --build \
             --abort-on-container-exit --exit-code-from api-tests api-tests
@@ -1220,7 +1220,7 @@ jobs:
       # the recovery selection must observe a natural fire in the new process.
       - name: Restart hive and verify scheduler timezone recovery (#290)
         if: success()
-        working-directory: packages/hive-conductor
+        working-directory: packages/core.host
         # Recovery observes a natural fire, not just a persisted cursor:
         # 300s harness recurrence + 150s tick/jitter budget + 120s boot poll.
         timeout-minutes: 10
@@ -1249,14 +1249,14 @@ jobs:
             -k restart_recovery -v --tb=short
       - name: Dump hive logs
         if: always()
-        working-directory: packages/hive-conductor
+        working-directory: packages/core.host
         run: |
           # Diagnostics only: the verdict came from the api-tests step above.
           docker compose -f docker-compose.test.yml ps -a || true # a stack that never started has no state to print
           docker compose -f docker-compose.test.yml logs --no-color --tail=200 || true # logs vanish when the stack was torn down mid-failure
       - name: Tear down
         if: always()
-        working-directory: packages/hive-conductor
+        working-directory: packages/core.host
         run: docker compose -f docker-compose.test.yml down -v
 
   # #331: the standalone Compose file's persistence contract, exercised
@@ -1279,19 +1279,19 @@ jobs:
       - name: Pre-pull base images (retry transient registry faults)
         run: >-
           scripts/prepull-base-images.sh
-          packages/hive-conductor/Dockerfile
+          packages/core.host/Dockerfile
       - name: Create, write, recreate, read, backup, restore; guard refuses bad data dirs
-        working-directory: packages/hive-conductor
+        working-directory: packages/core.host
         run: scripts/verify-compose-durability.sh
       - name: Diagnose — container state and service logs
         if: always()
-        working-directory: packages/hive-conductor
+        working-directory: packages/core.host
         run: |
           docker compose -f docker-compose.yml ps -a || true # a stack that never started has no state to print
           docker compose -f docker-compose.yml logs --no-color --tail=200 || true # logs vanish when the stack was torn down mid-failure
       - name: Tear down
         if: always()
-        working-directory: packages/hive-conductor
+        working-directory: packages/core.host
         run: docker compose -f docker-compose.yml down -v
 
   wheel-imports:
@@ -1383,11 +1383,11 @@ jobs:
     # Sized for the COLD path, not the warm one. Every image below COPYs
     # maistro-core (or all of packages/) BEFORE its dependency-install layer,
     # so a candidate that touches maistro-core src invalidates the install
-    # layers of ALL FOUR builds (engine, hive-conductor, engine-research,
+    # layers of ALL FOUR builds (engine, core-host, engine-research,
     # rsi-runner) and legitimately rebuilds them from scratch. Warm-cache runs
     # finish in 8-12 min, but run 36831116132 (auto-133, 2026-10-01) measured
     # the cold path on a slow runner: 25m42s consumed and still mid-way
-    # through engine-research, with rsi-runner not started (hive-conductor's
+    # through engine-research, with rsi-runner not started (core-host's
     # uncached install chain alone ran ~15m there; apt took 294s). Extrapolated
     # cold total on that runner: ~38-46m. 45 covers that with margin while
     # staying a real bound; warm runs are untouched (the job ends long before
@@ -1401,7 +1401,7 @@ jobs:
       # nothing every time. `docker-build` is the longest job in the suite --
       # the wall-clock floor under how fast any candidate can go green -- and
       # every build below ran with zero cache before this. Scopes are per
-      # image (`engine`, `hive-conductor`, `engine-research-r2`,
+      # image (`engine`, `core-host`, `engine-research-r2`,
       # `rsi-runner-r2` -- the `-r2` suffixes mark scopes rotated off stale
       # cached vertices, #2283 and the krb5 replay above) so
       # one Dockerfile's cache cannot evict another's, and security.yml's
@@ -1436,7 +1436,7 @@ jobs:
       # daemon's retried pull never reaches -- so they carry their own retry
       # via buildx-build-retry.sh instead (Codex, #683).
       - name: Pre-pull base images (retry transient registry faults)
-        run: scripts/prepull-base-images.sh Dockerfile packages/hive-conductor/Dockerfile Dockerfile.rsi-runner
+        run: scripts/prepull-base-images.sh Dockerfile packages/core.host/Dockerfile Dockerfile.rsi-runner
 
       - name: Build maistro-engine (cached)
         run: >-
@@ -1466,15 +1466,15 @@ jobs:
       - name: Boot the shipped engine image and prove its Canvas surface (#1825)
         shell: bash
         run: scripts/smoke-engine-canvas.sh maistro-engine:test
-      - name: Build hive-conductor (cached)
+      - name: Build core-host (cached)
         run: >-
           scripts/buildx-build-retry.sh --
-          -f packages/hive-conductor/Dockerfile -t hive-conductor:ci
-          --load --cache-from type=gha,scope=hive-conductor
-          --cache-to type=gha,scope=hive-conductor,mode=max .
+          -f packages/core.host/Dockerfile -t core-host:ci
+          --load --cache-from type=gha,scope=core-host
+          --cache-to type=gha,scope=core-host,mode=max .
       - name: Shipped conductor image carries no examples namespace (#406)
         run: >-
-          docker run --rm --entrypoint python hive-conductor:ci
+          docker run --rm --entrypoint python core-host:ci
           -c "import importlib.util; assert importlib.util.find_spec('examples') is None, 'unpruned pytoniq examples namespace'"
       # The static gate above reads the ignore files. This one builds the
       # actual RSI runner from a context carrying canary secrets and proves
@@ -1524,7 +1524,7 @@ jobs:
           # re-include for the backend image. That exception is the only rule
           # here that UNDOES a denial; a secret beneath it is what makes rule
           # ORDER load-bearing rather than a detail.
-          bundle=packages/hive-conductor/frontend/dist
+          bundle=packages/core.shell/dist
           mkdir -p "$bundle" && printf 'API_KEY=%s\n' "$CANARY" > "$bundle/.env"
 
           # A function rather than a long single-quoted trap: the paths are

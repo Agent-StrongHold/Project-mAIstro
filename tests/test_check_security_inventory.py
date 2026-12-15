@@ -734,7 +734,7 @@ class TestTheGateCannotPassWhileTheDocumentIsWrong:
     @pytest.mark.parametrize(
         "citation",
         [
-            "`packages/hive-conductor/backend/tests/test_auth_password_storage.py`",
+            "`packages/core.host/backend/tests/test_auth_password_storage.py`",
             "`check-security-inventory.py`",
             "`security/patterns.py:BLOCKED_HOST_PATHS`",
         ],

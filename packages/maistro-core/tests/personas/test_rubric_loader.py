@@ -19,7 +19,7 @@ from maistro.personas.rubric import (
 FIXTURES = Path(__file__).parent / "fixtures"
 LEGACY_DEPT_YAML = (
     Path(__file__).parents[3]
-    / "hive-conductor"
+    / "core.host"
     / "eval"
     / "departments"
     / "yaml"
@@ -106,7 +106,7 @@ def test_loader_refuses_when_model_drops_attested_source(
         rubric_module.load_template(path)
 
 
-@pytest.mark.skipif(not LEGACY_DEPT_YAML.exists(), reason="hive-conductor not checked out")
+@pytest.mark.skipif(not LEGACY_DEPT_YAML.exists(), reason="core-host not checked out")
 def test_legacy_shape_survives_normalization_as_source_provenance() -> None:
     template = load_template(LEGACY_DEPT_YAML)
 
@@ -141,9 +141,9 @@ def test_load_templates_missing_dir_is_empty() -> None:
     assert load_templates(FIXTURES / "does-not-exist") == {}
 
 
-@pytest.mark.skipif(not LEGACY_DEPT_YAML.exists(), reason="hive-conductor not checked out")
+@pytest.mark.skipif(not LEGACY_DEPT_YAML.exists(), reason="core-host not checked out")
 async def test_legacy_department_yaml_shape_loads() -> None:
-    """Behavior-preserving: the migrated hive-conductor department YAML loads as-is."""
+    """Behavior-preserving: the migrated core-host department YAML loads as-is."""
     template = load_template(LEGACY_DEPT_YAML)
     assert template.kind == "department"
     assert template.id == "marketing"

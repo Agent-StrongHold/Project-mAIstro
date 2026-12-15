@@ -466,7 +466,7 @@ def _agent_config(settings: Settings) -> AgentConfig:
     the same one `_run_store_pool` reads, so the container cannot decide it is
     talking to a different database than the pool it is handed.
 
-    `workspace_id` is stated for the reason `hive-conductor` states it: core
+    `workspace_id` is stated for the reason `core-host` states it: core
     defaults it to `"default"` too, so the value is identical today — but a
     server that changed its default Workspace and a core that did not would
     then disagree about where unscoped Runs live, with nothing saying so.
@@ -607,7 +607,7 @@ async def _build_container(settings: Settings, pg_pool: Any) -> tuple[Any, Model
 
     **`agents_dir` is deliberately not read here.** It is on `AgentConfig` and
     `create_agents` would consume it, but that factory needs an LLM client and
-    a `Container` does not carry one — `hive-conductor` builds its own before
+    a `Container` does not carry one — `core-host` builds its own before
     calling it. Choosing this server's client is a deployment decision nobody
     has asked for yet: `agents_dir` defaults to empty and this app has never
     read it, so wiring a roster now would be inventing the requirement rather

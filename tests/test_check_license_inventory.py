@@ -1031,7 +1031,7 @@ def _release_workspace(tmp_path, monkeypatch):
     monkeypatch.setenv("IMAGE_NAMESPACE", "registry.example/maistro")
     monkeypatch.setenv("GITHUB_RUN_ID", "363")
     monkeypatch.setenv("GITHUB_REF_NAME", "v1.0.0")
-    for frontend in ("packages/hive-conductor/frontend", "packages/maistro-canvas/frontend"):
+    for frontend in ("packages/core.shell", "packages/maistro-canvas/frontend"):
         (tmp_path / frontend / "dist").mkdir(parents=True)
     (tmp_path / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
     (tmp_path / "quality").mkdir()
@@ -1049,7 +1049,7 @@ def _run_release_step(step, tmp_path):
         "${{ steps.rc_evidence.outputs.engine_digest }}": "sha256:engine",
         "${{ steps.rc_evidence.outputs.conductor_digest }}": "sha256:conductor",
         "${{ steps.tags.outputs.maistro_engine }}": "registry.example/maistro/maistro-engine:v1.0.0",
-        "${{ steps.tags.outputs.hive_conductor }}": "registry.example/maistro/hive-conductor:v1.0.0",
+        "${{ steps.tags.outputs.core_host }}": "registry.example/maistro/core-host:v1.0.0",
         "${{ secrets.GITHUB_TOKEN }}": "test-token",
         "${{ needs.guard.outputs.prerelease }}": "false",
     }
@@ -1118,7 +1118,7 @@ def test_release_scans_quarantine_and_installed_bundle_before_promotion(tmp_path
     assert "syft registry.example/maistro/maistro-engine-rc@sha256:engine" in calls
     assert "syft registry.example/maistro/hive-conductor-rc@sha256:conductor" in calls
     assert "docker cp license-release-363:/app/frontend/dist/." in calls
-    assert "syft dir:packages/hive-conductor/frontend/dist" not in calls
+    assert "syft dir:packages/core.shell/dist" not in calls
     assert calls.rindex("syft ") < calls.index("imagetools create")
     inventory = json.loads((tmp_path / "license-inventory-release.json").read_text())
     assert len(inventory["surfaces"]) == 6

@@ -3,7 +3,7 @@
 
 What it catches
 ---------------
-`packages/hive-conductor/frontend/src/pages/ToolsLab.tsx` called
+`packages/core.shell/src/pages/ToolsLab.tsx` called
 `/v1/tools-lab/status`, `/v1/tools-lab/{id}/start` and `/v1/tools-lab/{id}/stop`.
 No `tools-lab` router was ever registered. The page shipped with four tool
 cards, a Launch button on each, and a status badge -- all of it driven by a
@@ -45,7 +45,7 @@ sidecar, a proxy rule, a dev-only mock.
 
 Usage
 -----
-    PYTHONPATH=packages/hive-conductor/backend:... \\
+    PYTHONPATH=packages/core.host/backend:... \\
       python3 scripts/check-frontend-api-routes.py
 """
 
@@ -58,8 +58,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-FRONTEND = REPO_ROOT / "packages" / "hive-conductor" / "frontend" / "src"
-BACKEND = REPO_ROOT / "packages" / "hive-conductor" / "backend"
+FRONTEND = REPO_ROOT / "packages" / "core.shell" / "src"
+BACKEND = REPO_ROOT / "packages" / "core.host" / "backend"
 
 #: Paths the frontend asks for, as they appear in a string or template literal.
 #: Anchored to a quote so a path inside a comment or a markdown string is not

@@ -18,7 +18,7 @@ dependencies = [
     "fastapi>=0.115,<1",
     "uvicorn[standard]>=0.34,<1",
     # langfuse was declared here and imported nowhere in `src/maistro_server`;
-    # unlike hive-conductor this package has no telemetry adapter aimed at a
+    # unlike core-host this package has no telemetry adapter aimed at a
     # Langfuse OTLP endpoint either, so there is nothing to re-home (#514).
     "alembic>=1.14",
     "psycopg[binary]>=3.2",
@@ -28,7 +28,7 @@ dependencies = [
 # Deployment extras (#348): which maistro-core optional surfaces a deployment
 # of the API server carries. Nothing under `src/maistro_server` imports these
 # directly — core reaches them lazily — so they are opt-in here exactly as
-# they are opt-in on core, mirroring hive-conductor's `observability` extra.
+# they are opt-in on core, mirroring core-host's `observability` extra.
 # The published images select them by name (`uv export --extra ...`), which is
 # what makes "the shipped dependency set is exactly the locked one" expressible
 # in the lock instead of a pip command line.

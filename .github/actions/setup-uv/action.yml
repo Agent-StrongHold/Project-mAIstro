@@ -70,7 +70,7 @@ runs:
           uv.lock
           pyproject.toml
           requirements-dev-tools.txt
-          packages/hive-conductor/backend/requirements.txt
+          packages/core.host/backend/requirements.txt
           packages/maistro-turing/backend/requirements.txt
     - name: Record content-addressed setup evidence
       shell: bash

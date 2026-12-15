@@ -32,7 +32,7 @@ So this gate asserts five things:
    (2) cannot answer: an exception added below the secret rules re-includes
    what they denied without changing whether the denial is written (#510).
 5. No rule denies a **tracked** path. `**/data/` is the natural rule to reach
-   for and it would silently strip `packages/hive-conductor/backend/data/` and
+   for and it would silently strip `packages/core.host/backend/data/` and
    the BFCL benchmark corpus out of every image. A build context missing source
    files fails late, confusingly, and in the image rather than here.
 
@@ -99,11 +99,11 @@ EXPECTED_NEGATIONS: dict[str, str] = {
         "be demanding the docs be removed"
     ),
     "!**/.env.example": "the same file wherever a package keeps its own",
-    "!packages/hive-conductor/frontend/dist": (
+    "!packages/core.shell/dist": (
         "the backend image's Dockerfile copies this generated bundle, and this "
         "root file governs that build too"
     ),
-    "!packages/hive-conductor/frontend/dist/**": "the bundle's contents, not just the directory",
+    "!packages/core.shell/dist/**": "the bundle's contents, not just the directory",
 }
 
 #: Paths that must end up EXCLUDED after the whole ordered rule set is applied,
@@ -118,7 +118,7 @@ EXPECTED_NEGATIONS: dict[str, str] = {
 SECRET_PROBES: tuple[tuple[str, str], ...] = (
     (".env", "the operator's own environment file"),
     ("packages/provider/.env", "a package-local environment file"),
-    ("packages/hive-conductor/frontend/dist/.env", "one under a re-included build output"),
+    ("packages/core.shell/dist/.env", "one under a re-included build output"),
     (".env.local", "an environment file by its other name"),
     ("packages/provider/.env.local", "the same, under a package"),
     ("gateway.env", "the LiteLLM gateway key"),
@@ -153,7 +153,7 @@ KEPT_PROBES: tuple[tuple[str, str], ...] = (
     (".env.example", "documentation the image is supposed to carry"),
     ("packages/maistro-core/.env.example", "the same, under a package"),
     (
-        "packages/hive-conductor/frontend/dist/index.js",
+        "packages/core.shell/dist/index.js",
         "the generated bundle the backend image copies",
     ),
 )
@@ -369,7 +369,7 @@ def _denied_copy_sources(root_rules: list[str]) -> list[str]:
 
     This file governs every `docker build` rooted at the repository, not only
     the RSI runner's. `**/dist` was written for build output and silently took
-    `packages/hive-conductor/frontend/dist/` out of the backend image's
+    `packages/core.shell/dist/` out of the backend image's
     context, where its Dockerfile copies it — a failure that surfaces inside a
     build log, after the base image and the dependency layers are already
     built, rather than here in a second.

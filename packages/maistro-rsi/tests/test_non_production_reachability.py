@@ -42,7 +42,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 
 #: Engine product packages that ship. RSI must not be reachable from any of
-#: them; the Conductor app (hive-conductor) is the single deliberate, gated
+#: them; the Conductor app (core-host) is the single deliberate, gated
 #: exception tracked by its own execution policy (#305/#509/#552).
 ENGINE_PACKAGE_ROOTS = tuple(
     ROOT / "packages" / package / "src"
@@ -58,13 +58,13 @@ ENGINE_PACKAGE_ROOTS = tuple(
 )
 
 CONDUCTOR_PRODUCT_ROOTS = (
-    ROOT / "packages" / "hive-conductor" / "backend" / "services",
-    ROOT / "packages" / "hive-conductor" / "backend" / "routes",
+    ROOT / "packages" / "core.host" / "backend" / "services",
+    ROOT / "packages" / "core.host" / "backend" / "routes",
 )
 EXECUTION_POLICY = (
-    ROOT / "packages" / "hive-conductor" / "backend" / "services" / "rsi_execution_policy.py"
+    ROOT / "packages" / "core.host" / "backend" / "services" / "rsi_execution_policy.py"
 )
-RUN_ROUTE = ROOT / "packages" / "hive-conductor" / "backend" / "routes" / "rsi.py"
+RUN_ROUTE = ROOT / "packages" / "core.host" / "backend" / "routes" / "rsi.py"
 
 #: The complete, deliberate set of product (non-test) files allowed to reach
 #: the RSI package. Anything else appearing here is new wiring this test was
@@ -73,8 +73,8 @@ RUN_ROUTE = ROOT / "packages" / "hive-conductor" / "backend" / "routes" / "rsi.p
 #: #552-gated decision, not a test fix.
 CONFINED_RSI_PRODUCT_SURFACES = frozenset(
     {
-        "packages/hive-conductor/backend/services/rsi.py",
-        "packages/hive-conductor/backend/routes/rsi.py",
+        "packages/core.host/backend/services/rsi.py",
+        "packages/core.host/backend/routes/rsi.py",
         # The execution policy is the gate the two seams above sit behind;
         # since the #309 dispatch-path repair it also binds the model-
         # identifier grammar. That reach is deliberately narrower than an
@@ -83,7 +83,7 @@ CONFINED_RSI_PRODUCT_SURFACES = frozenset(
         # deployments that ship it), so no candidate-facing surface of the
         # package initializes in the Conductor process — and a missing
         # grammar refuses rather than forwarding an unvalidated model name.
-        "packages/hive-conductor/backend/services/rsi_execution_policy.py",
+        "packages/core.host/backend/services/rsi_execution_policy.py",
     }
 )
 

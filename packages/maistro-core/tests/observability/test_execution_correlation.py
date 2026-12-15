@@ -393,13 +393,13 @@ class TestAppendCorrelatesWhatItPersists:
 _BANNED = frozenset({"bind_contextvars", "clear_contextvars", "unbind_variables"})
 
 #: The trees that carry production code and could acquire a second vocabulary.
-#: `hive-conductor/backend` is not a `src` layout but is production code all the
+#: `core-host/backend` is not a `src` layout but is production code all the
 #: same; its `tests` subtree is excluded because a test may legitimately
 #: demonstrate the thing being banned.
 _SRC_ROOTS = (
     "packages/maistro-core/src",
     "packages/maistro-server/src",
-    "packages/hive-conductor/backend",
+    "packages/core.host/backend",
 )
 
 

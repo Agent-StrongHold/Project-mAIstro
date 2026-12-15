@@ -128,8 +128,8 @@ SCENARIOS = (
 #: Screenshot/visual-diff matrix named by the issue.
 SCREENSHOT_MATRIX = ("desktop", "mobile", "light", "dark", "accessibility")
 
-APPSHELL = "packages/hive-conductor/frontend/src/components/AppShell.tsx"
-E2E_DIR = "packages/hive-conductor/frontend/e2e"
+APPSHELL = "packages/core.shell/src/components/AppShell.tsx"
+E2E_DIR = "packages/core.shell/e2e"
 OWNER_HTML = "docs/product/reference/rooted-craft-co.html"
 CANONICAL_NAV = frozenset({"/home", "/projects"})
 # TSX allows "/dags", '/dags' and `/dags`; a quoting style must never let a

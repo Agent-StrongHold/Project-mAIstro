@@ -19,7 +19,7 @@ not flagged: the constant is their acknowledgement, not their payload.
 
 How it decides
 --------------
-AST over `packages/hive-conductor/backend/routes/*.py`. A handler is canned
+AST over `packages/core.host/backend/routes/*.py`. A handler is canned
 when:
 
 - it is decorated with `@router.<method>(...)`, and
@@ -98,7 +98,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ROUTES_DIR = ROOT / "packages" / "hive-conductor" / "backend" / "routes"
+ROUTES_DIR = ROOT / "packages" / "core.host" / "backend" / "routes"
 REGISTRY = ROOT / "quality" / "api-route-contracts.json"
 INVENTORY_DOC = ROOT / "docs" / "api" / "route-contract-inventory.md"
 

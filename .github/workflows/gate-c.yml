@@ -140,7 +140,7 @@ jobs:
             echo "--- compose ps ---"
             docker compose ps -a
             echo "--- service image/state/health ---"
-            for service in postgres litellm maistro-engine hive-conductor; do
+            for service in postgres litellm maistro-engine core-host; do
               cid="$(docker compose ps -q "$service" 2>/dev/null | head -1)"
               if [[ -n "$cid" ]]; then
                 docker inspect --format \

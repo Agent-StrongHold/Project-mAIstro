@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FRONTENDS = (
-    ROOT / "packages/hive-conductor/frontend",
+    ROOT / "packages/core.shell",
     ROOT / "packages/maistro-canvas/frontend",
 )
 SOURCE_SUFFIXES = {".css", ".js", ".jsx", ".ts", ".tsx"}

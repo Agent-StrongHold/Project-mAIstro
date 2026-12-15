@@ -59,7 +59,7 @@ CORE_PUBLIC_SURFACE = [
     "maistro.agents",
     "maistro.agents.intents",
     # ADR-076 API-wide HTTP version negotiation (shared by maistro-server and
-    # hive-conductor); shipped public surface since #96.
+    # core-host); shipped public surface since #96.
     "maistro.api_versioning",
     # The S3-compatible archive tier (ADR-082226-f436). Importable from a bare
     # install: the module resolves and raises a clear error when the `s3` extra
@@ -314,15 +314,15 @@ PACKAGES = [
 # stops being true the entry must go.
 SKIPPED_DISTS = {
     "maistro-workspace": "dependency-only meta package, builds an empty wheel by design",
-    "hive-conductor": (
-        "flat module layout: packages/hive-conductor/backend/ has no package root "
+    "core-host": (
+        "flat module layout: packages/core.host/backend/ has no package root "
         "(no backend/__init__.py) and the app imports its own modules "
         "top-level-relative — `from config import get_settings`, `from routes "
         "import ...`, `from middleware.auth import AuthMiddleware` — which only "
         "resolve with backend/ itself on sys.path (the Dockerfile sets "
         "PYTHONPATH=/app/backend; backend/tests/conftest.py inserts it at "
         "sys.path[0]). The wheel therefore ships those sources remapped under a "
-        "hive_conductor/ prefix, and `import hive_conductor.main` raises "
+        "core_host/ prefix, and `import core_host.main` raises "
         "ModuleNotFoundError: config. Lifting this skip means giving backend/ a "
         "real package root and rewriting every intra-app import to be "
         "package-relative, then updating the Dockerfile PYTHONPATH and the "

@@ -66,14 +66,14 @@ dev = [
     "mypy>=1.14",
     # scripts/check-ac-state.py parses the acceptance-criteria Gherkin with the
     # real grammar, not a regex. It arrives transitively today via
-    # hive-conductor's pytest-bdd, which is a different package's dependency
+    # core-host's pytest-bdd, which is a different package's dependency
     # and free to drop it — and the failure would be an ImportError in a gate,
     # i.e. the same shape as the two notes above.
     "gherkin-official>=29.0",
     # Same argument as the note above, now load-bearing rather than prudent.
-    # `testpaths` includes `packages/hive-conductor/backend/tests`, whose
+    # `testpaths` includes `packages/core.host/backend/tests`, whose
     # `step_defs/` modules import pytest_bdd at collection time. That package
-    # is declared in hive-conductor's own `dev` extra, and `uv sync
+    # is declared in core-host's own `dev` extra, and `uv sync
     # --all-extras` covers the *root* project's extras only -- measured: a
     # clean sync uninstalls pytest-bdd. Without it here the quality gate's
     # `check-ac-state.py --run-tests` aborts on a collection error, which is
@@ -197,14 +197,14 @@ dev = [
     "bandit>=1.7",
     # scripts/check-ac-state.py parses the acceptance-criteria Gherkin with the
     # real grammar, not a regex. It arrives transitively today via
-    # hive-conductor's pytest-bdd, which is a different package's dependency
+    # core-host's pytest-bdd, which is a different package's dependency
     # and free to drop it — and the failure would be an ImportError in a gate,
     # i.e. the same shape as the two notes above.
     "gherkin-official>=29.0",
     # Same argument as the note above, now load-bearing rather than prudent.
-    # `testpaths` includes `packages/hive-conductor/backend/tests`, whose
+    # `testpaths` includes `packages/core.host/backend/tests`, whose
     # `step_defs/` modules import pytest_bdd at collection time. That package
-    # is declared in hive-conductor's own `dev` extra, and `uv sync
+    # is declared in core-host's own `dev` extra, and `uv sync
     # --all-extras` covers the *root* project's extras only -- measured: a
     # clean sync uninstalls pytest-bdd. Without it here the quality gate's
     # `check-ac-state.py --run-tests` aborts on a collection error, which is
@@ -435,13 +435,13 @@ testpaths = [
     # this monorepo actually ships could not move past the `declared` rung. Six
     # such markers already existed and were invisible.
     #
-    # `packages/hive-conductor/tests/e2e` stays out deliberately: those tests
+    # `packages/core.host/tests/e2e` stays out deliberately: those tests
     # drive a live stack brought up by `docker compose -f
     # docker-compose.test.yml`, so a bare session collects tests that cannot
     # pass without it. `ac_outcome_plugin.py` counts a failure the same way it
     # counts a skip -- as no evidence -- so scanning them would manufacture
     # criteria that can never be proven in the job that measures them.
-    "packages/hive-conductor/backend/tests",
+    "packages/core.host/backend/tests",
     "tests",
 ]
 asyncio_mode = "auto"
@@ -497,7 +497,7 @@ python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 
-# `maistro.models.*` lives in the hive-conductor app (not on the mypy src path
+# `maistro.models.*` lives in the core-host app (not on the mypy src path
 # for the package type-check); treat its imports as missing rather than erroring.
 [[tool.mypy.overrides]]
 module = ["maistro.models.*"]
@@ -575,7 +575,7 @@ module = ["nltk", "nltk.*", "langdetect", "langdetect.*", "immutabledict", "absl
 ignore_missing_imports = true
 
 # Every directory under packages/ is a real distribution with its own
-# pyproject.toml — including hive-conductor, which joined the workspace with F1.
+# pyproject.toml — including core-host, which joined the workspace with F1.
 # Declaring the members table is what makes `uv lock` resolve all of them
 # together against ONE dependency set instead of leaving each package (and,
 # before F1, the conductor's requirements.txt) to resolve independently.
@@ -590,6 +590,13 @@ members = [
     "packages/*",
     "extensions/reference-greeter",
     "extensions/reference-gallery/packages/*",
+]
+# packages/core.shell is the Workshop SPA — an npm package (package.json),
+# not a Python distribution. The `packages/*` member glob would otherwise
+# demand a pyproject.toml from it; exclude it so the glob stays the product
+# rule while the shell stays pure frontend.
+exclude = [
+    "packages/core.shell",
 ]
 
 # Workspace-root sources are inherited by every member, so a member depending on
@@ -612,8 +619,8 @@ maistro-rsi = { workspace = true }
 maistro-server = { workspace = true }
 maistro-turing = { workspace = true }
 # Listed so any member (or a developer) that depends on it resolves to this
-# checkout. It is not published to PyPI — see packages/hive-conductor/pyproject.toml.
-hive-conductor = { workspace = true }
+# checkout. It is not published to PyPI — see packages/core.host/pyproject.toml.
+core-host = { workspace = true }
 # The reference extension (#951): a workspace member outside packages/, named
 # here because uv requires a source entry for every member a root dependency
 # names. Not a product package — the extension namespace policy

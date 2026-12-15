@@ -1,7 +1,7 @@
 """Failure-mode regression tests for security fixes #11, #13, #15.
 
-Fixes #1 and #5 live in packages/hive-conductor/backend/tests/test_security_regression.py
-(they exercise hive-conductor services and need the backend on sys.path).
+Fixes #1 and #5 live in packages/core.host/backend/tests/test_security_regression.py
+(they exercise core-host services and need the backend on sys.path).
 
 These test the FAILURE paths — the configurations that were untested before
 and where all 15 holes lived. Each test asserts that the dangerous path

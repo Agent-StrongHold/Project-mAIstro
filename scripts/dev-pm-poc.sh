@@ -2,7 +2,7 @@
 # Start Hive backend for PM Fleet POC (loads repo-root .env).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT/packages/hive-conductor/backend"
+cd "$ROOT/packages/core.host/backend"
 
 if [[ -f "$ROOT/.env" ]]; then
   set -a

@@ -119,7 +119,7 @@ SOURCE_ROOTS = (
     # `routes/rsi.py` approves candidate patches and applies them with `git am`.
     # Both exercise capabilities this gate promises to cover, and neither could
     # enter the module index at all (Codex, #513).
-    "packages/hive-conductor/backend",
+    "packages/core.host/backend",
 )
 
 

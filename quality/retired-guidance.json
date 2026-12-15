@@ -39,7 +39,7 @@
       "pattern": "(?i)(nothing is ever executed|only stamps? a timestamp)",
       "retired_by": "#231",
       "also_recorded_in": [
-        "packages/hive-conductor/backend/tests/test_scheduler.py::test_a_manual_run_creates_a_run_and_records_it",
+        "packages/core.host/backend/tests/test_scheduler.py::test_a_manual_run_creates_a_run_and_records_it",
         "docs/adr/ADR-082126-f69c-recurrence-produces-runs.md"
       ],
       "replacement": "Due schedules admit canonical Runs through the Container-wired ScheduleRunAdmitter, and POST /v1/schedules/{id}/run fires a real Run (409 when it cannot); the durable ScheduleStore cursor advances only after a Run exists. Remaining convergence is #251: run_registered_dag DurableRunStore is disjoint from the canonical RunStore.",

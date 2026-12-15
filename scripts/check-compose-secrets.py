@@ -332,7 +332,7 @@ def _consumer_roots(repo_root: Path) -> tuple[Path, ...]:
             src = package / "src"
             if src.is_dir():
                 roots.append(src)
-    backend = packages / "hive-conductor" / "backend"
+    backend = packages / "core.host" / "backend"
     if backend.is_dir():
         roots.append(backend)
     return tuple(roots)

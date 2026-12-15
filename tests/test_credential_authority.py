@@ -41,7 +41,7 @@ def test_credential_authority_ledger_records_live_and_retired_surfaces() -> None
     )
     assert retired == [
         {
-            "path": "packages/hive-conductor/backend/services/credential_store_v2.py",
+            "path": "packages/core.host/backend/services/credential_store_v2.py",
             "disposition": "RETIRE",
             "replacement": "services.user_credentials -> maistro.credentials.store.UserCredentialStore",
             "reason": "The v2 PostgREST service exposed id-only reads, secret reads, updates, and deletes without a principal predicate. It had no production callers and is deleted rather than made into a second credential authority.",

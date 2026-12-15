@@ -100,7 +100,7 @@ def test_local_client_http_verb_is_also_transport(gate, tmp_path) -> None:
 
 
 def test_pi_subprocess_turn_outside_boundary_is_a_violation(gate, tmp_path) -> None:
-    _make_tree(tmp_path, "packages/hive-conductor/backend/services/side_door.py", VIA_SUBPROCESS)
+    _make_tree(tmp_path, "packages/core.host/backend/services/side_door.py", VIA_SUBPROCESS)
     violations = gate.scan(tmp_path)
     assert len(violations) == 1
     assert violations[0].call == "subprocess.run"

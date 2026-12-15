@@ -96,10 +96,10 @@ services:
   maistro-server-2:
     <<: *maistro-server
 
-  hive-conductor:
+  core-host:
     build:
       context: ..
-      dockerfile: packages/hive-conductor/Dockerfile
+      dockerfile: packages/core.host/Dockerfile
     # Resource floors (#75): a runaway Conductor must not starve the engine
     # services it shares the host with. Same app-server class as maistro-server.
     mem_limit: 2g
@@ -155,7 +155,7 @@ services:
       # do NOT enable trace export from this app: the conductor's spans go
       # out only over OTLP — a build with INSTALL_OBSERVABILITY=1 plus
       # OTEL_EXPORTER_OTLP_ENDPOINT/HEADERS (see
-      # packages/hive-conductor/backend/adapters/telemetry_langfuse.py).
+      # packages/core.host/backend/adapters/telemetry_langfuse.py).
       - LANGFUSE_BASE_URL=http://langfuse:3000  # DevSkim: ignore DS137138 until 2027-12-31 -- internal compose network name; TLS terminates at the ingress
       - LANGFUSE_PUBLIC_KEY=${LANGFUSE_PUBLIC_KEY:-}
       - LANGFUSE_SECRET_KEY=${LANGFUSE_SECRET_KEY:-}

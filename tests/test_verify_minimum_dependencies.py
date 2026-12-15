@@ -224,11 +224,11 @@ class TestDeclaredFloors:
 
     def test_both_consumers_of_the_published_range_agree_on_the_floor(self, gate):
         """#1100's "metadata and documentation agree" criterion: the published
-        wheel metadata and hive-conductor's no-lockfile requirements file must
+        wheel metadata and core-host's no-lockfile requirements file must
         state the same PyJWT floor, or one install path silently keeps the
         vulnerable range the other fixed."""
         core = gate.declared_requirement(ROOT / "packages/maistro-core", "pyjwt")
-        text = (ROOT / "packages/hive-conductor/backend/requirements.txt").read_text(
+        text = (ROOT / "packages/core.host/backend/requirements.txt").read_text(
             encoding="utf-8"
         )
         line = next(
@@ -257,8 +257,8 @@ class TestDeclaredFloors:
 
     def test_every_core_hard_dep_is_restated_in_the_conductor_ci_requirements(self, gate):
         """#1051 repair round: the CI backend step installs ONLY
-        packages/hive-conductor/backend/requirements.txt into the system
-        interpreter and then collects ``packages/hive-conductor/backend/tests``,
+        packages/core.host/backend/requirements.txt into the system
+        interpreter and then collects ``packages/core.host/backend/tests``,
         which import maistro-core from SOURCE through the root pytest
         pythonpath. Every third-party module core imports unconditionally is
         therefore a hard install requirement of that file — restating them is
@@ -276,7 +276,7 @@ class TestDeclaredFloors:
         of failing a runner.
         """
         declared = gate.declared_dependencies(ROOT / "packages/maistro-core")
-        text = (ROOT / "packages/hive-conductor/backend/requirements.txt").read_text(
+        text = (ROOT / "packages/core.host/backend/requirements.txt").read_text(
             encoding="utf-8"
         )
         restated: set[str] = set()
@@ -293,7 +293,7 @@ class TestDeclaredFloors:
             and declared_name.lower().replace("_", "-") not in self.SOFT_IMPORT_ALLOWLIST
         )
         assert not missing, (
-            "core hard dependencies not restated in hive-conductor's no-lockfile "
+            "core hard dependencies not restated in core-host's no-lockfile "
             "requirements.txt (the CI backend step installs only that file while "
             "importing core from source — soft imports must join the "
             f"SOFT_IMPORT_ALLOWLIST with a guard pointer): {missing}"

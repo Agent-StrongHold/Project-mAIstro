@@ -44,7 +44,7 @@ IMAGE_DOCKERFILES = [
     ROOT / "Dockerfile",
     ROOT / "Dockerfile.research",
     ROOT / "Dockerfile.rsi-runner",
-    ROOT / "packages/hive-conductor/Dockerfile",
+    ROOT / "packages/core.host/Dockerfile",
     ROOT / "deploy/sbx/template/Dockerfile",
     ROOT / "deploy/sbx/template/Dockerfile.tests",
 ]
@@ -203,7 +203,7 @@ class TestWorkspaceMetadataIsPresent:
             ROOT / "Dockerfile",
             ROOT / "Dockerfile.research",
             ROOT / "Dockerfile.rsi-runner",
-            ROOT / "packages/hive-conductor/Dockerfile",
+            ROOT / "packages/core.host/Dockerfile",
             ROOT / "deploy/sbx/template/Dockerfile",
         ],
         ids=lambda p: p.name,

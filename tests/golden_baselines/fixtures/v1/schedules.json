@@ -29,11 +29,11 @@
   "captured_from": {
     "commit": "8f9fc22984b9598f5d7d6453a24d1f9239ddd3da",
     "evidence_tests": [
-      "packages/hive-conductor/backend/tests/test_scheduler.py::test_evaluate_fires_a_due_schedule",
-      "packages/hive-conductor/backend/tests/test_scheduler.py::test_an_on_time_fire_is_not_marked_as_a_catch_up",
-      "packages/hive-conductor/backend/tests/test_scheduler.py::test_an_in_flight_schedule_does_not_stack_a_second_run",
-      "packages/hive-conductor/backend/tests/test_scheduler.py::test_fire_schedule_with_registered_dag_produces_canonical_run",
-      "packages/hive-conductor/backend/tests/test_scheduler.py::test_a_scheduled_run_records_its_schedule_on_the_run"
+      "packages/core.host/backend/tests/test_scheduler.py::test_evaluate_fires_a_due_schedule",
+      "packages/core.host/backend/tests/test_scheduler.py::test_an_on_time_fire_is_not_marked_as_a_catch_up",
+      "packages/core.host/backend/tests/test_scheduler.py::test_an_in_flight_schedule_does_not_stack_a_second_run",
+      "packages/core.host/backend/tests/test_scheduler.py::test_fire_schedule_with_registered_dag_produces_canonical_run",
+      "packages/core.host/backend/tests/test_scheduler.py::test_a_scheduled_run_records_its_schedule_on_the_run"
     ]
   },
   "change_reason": "Initial immutable capture before scheduler execution ownership is retired.",

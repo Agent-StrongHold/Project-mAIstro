@@ -1,7 +1,7 @@
 """The one effective model-gateway credential precedence (#1824, #2247).
 
 Both shipped compositions — the engine (`maistro-server`) and Hive
-(`hive-conductor`) — must answer "which credential does this deployment's
+(`core-host`) — must answer "which credential does this deployment's
 model egress authenticate with?" identically. Before #2247 the engine read
 `LITELLM_API_KEY` and fell back to the bundled master key while Hive read
 `MAISTRO_LLM_API_KEY` first: a deployment that set both aliases to *different*

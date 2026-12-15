@@ -22,7 +22,7 @@ from maistro.security._types import PermissionTable
 from maistro.security.patterns import DANGEROUS_TOOL_NAMES
 
 # The Conductor's executable registry -- the tools its `dispatch_tool`
-# (packages/hive-conductor/backend/services/tool_executor.py, `TOOLS`) can
+# (packages/core.host/backend/services/tool_executor.py, `TOOLS`) can
 # actually route. Grants for any other name return "Tool ... not available"
 # while the fail-closed table denies everything real, so a Hive deployment
 # must arm a preset aligned with THIS set, not `dangerous_tools_admin` (whose

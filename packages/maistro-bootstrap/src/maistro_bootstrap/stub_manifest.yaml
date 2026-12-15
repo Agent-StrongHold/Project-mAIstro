@@ -8,7 +8,7 @@ feature_preview:
     [preview] Root compose includes `langfuse`; choosing Arize or Langfuse v2/v3 in answers
     is a manifest hint until matching services are added to compose.
   hive_conductor: >-
-    [preview] Hive Conductor package has its own compose under packages/hive-conductor/;
+    [preview] Hive Conductor package has its own compose under packages/core.host/;
     root stack is separate (SPEC-176).
 compose_addons:
   hive_phoenix: >-

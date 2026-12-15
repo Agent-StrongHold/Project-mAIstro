@@ -6,7 +6,7 @@ all three `None` and every delegation refused for want of a delegator. These
 cover the seam — the Container owning them, and the resolver handing them on.
 
 The product half (Hive's registered-DAG path reading them off the Container)
-is covered in `packages/hive-conductor/backend/tests/test_dag_agents.py`, which
+is covered in `packages/core.host/backend/tests/test_dag_agents.py`, which
 this collector cannot see: that tree is not in `testpaths`, for the reason
 `_suite_paths` documents.
 """

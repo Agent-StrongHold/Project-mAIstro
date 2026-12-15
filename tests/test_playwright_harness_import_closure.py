@@ -40,7 +40,7 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-PKG_ROOT = REPO_ROOT / "packages/hive-conductor"
+PKG_ROOT = REPO_ROOT / "packages/core.host"
 DOCKERFILE = PKG_ROOT / "tests/Dockerfile.playwright"
 E2E_DIR = PKG_ROOT / "tests/e2e"
 FRONTEND_PREFIX = "frontend/src/"

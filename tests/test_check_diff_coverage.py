@@ -172,7 +172,7 @@ class TestMeasuredScope:
             "packages/maistro-turing/src/maistro_turing",
             "packages/maistro-turing/backend",
             "packages/maistro-design/src/maistro_design",
-            "packages/hive-conductor/backend",
+            "packages/core.host/backend",
         ):
             assert package in gate.MEASURED_ROOTS
 
@@ -217,9 +217,9 @@ class TestMeasuredScope:
         assert gate.classify("docs/adr/ADR-1.md")[0] == "ignored"
 
     def test_test_code_is_exempt_with_a_reason(self, gate):
-        """`--source=packages/hive-conductor/backend` sweeps in 91 test files.
+        """`--source=packages/core.host/backend` sweeps in 91 test files.
         Scoring a test file's own coverage measures nothing."""
-        verdict, reason = gate.classify("packages/hive-conductor/backend/tests/test_x.py")
+        verdict, reason = gate.classify("packages/core.host/backend/tests/test_x.py")
         assert verdict == "exempt" and reason
 
     @pytest.mark.ac("ADR-082526-cb51/AC-4")

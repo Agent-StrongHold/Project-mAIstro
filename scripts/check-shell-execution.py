@@ -42,7 +42,7 @@ LEDGER = ROOT / "quality" / "shell-execution.json"
 #: script; the Conductor backend is here because it is the HTTP boundary.
 GOVERNED: tuple[str, ...] = (
     "packages/maistro-rsi/src",
-    "packages/hive-conductor/backend",
+    "packages/core.host/backend",
 )
 
 #: Required on every entry. `reachable_from` is the one that goes stale, and the

@@ -127,7 +127,7 @@ def test_summary_cannot_drop_a_scanner_dependency(workflow, job_id):
     "job_id,index,before,after",
     [
         ("sast-bandit", 5, "-ll --confidence-level=medium", "-lll --confidence-level=high"),
-        ("sast-bandit", 5, "packages/hive-conductor/backend", "packages/maistro-core/src"),
+        ("sast-bandit", 5, "packages/core.host/backend", "packages/maistro-core/src"),
         ("sast-semgrep", 4, "--config p/secrets", "--config p/python"),
         ("sast-semgrep", 4, "--error packages/ tests/", "--error packages/"),
         ("sast-gitleaks", 1, "v8.30.1", "v8.29.0"),
@@ -226,7 +226,7 @@ def test_checker_rejects_absent_evidence():
 # These are the pre-split scan bodies, retained verbatim so job isolation
 # cannot quietly narrow a security profile, range, threshold, or pinned tool.
 
-BANDIT_COMMAND = r"""uv run bandit -r packages/maistro-core/src packages/hive-conductor/backend \
+BANDIT_COMMAND = r"""uv run bandit -r packages/maistro-core/src packages/core.host/backend \
                 packages/maistro-server/src \
                 -ll --confidence-level=medium -f json -o bandit.json || true # bandit's verdict is re-derived from its JSON below
 uv run python -c "
@@ -248,8 +248,8 @@ uvx semgrep --metrics off \
   --config p/security-audit \
   --config p/owasp-top-ten \
   --config p/secrets \
-  --exclude 'packages/hive-conductor/eval' \
-  --exclude 'packages/hive-conductor/cage' \
+  --exclude 'packages/core.host/eval' \
+  --exclude 'packages/core.host/cage' \
   --error packages/ tests/ 2>&1 | tee semgrep-report.txt
 """
 

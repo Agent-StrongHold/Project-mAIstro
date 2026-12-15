@@ -49,7 +49,7 @@ SCAN_ROOTS = (
     ROOT / "packages" / "maistro-server" / "src",
     ROOT / "packages" / "maistro-canvas" / "src",
     ROOT / "packages" / "maistro-turing" / "src",
-    ROOT / "packages" / "hive-conductor" / "backend",
+    ROOT / "packages" / "core.host" / "backend",
     ROOT / "packages" / "maistro-turing" / "backend",
 )
 
@@ -64,7 +64,7 @@ ALLOWED_PARALLEL_CLASS_FILES = frozenset(
         "packages/maistro-core/src/maistro/types/agent.py",
         "packages/maistro-core/src/maistro/security/_types.py",
         "packages/maistro-core/src/maistro/memory/episodic/sharing.py",
-        "packages/hive-conductor/backend/services/governed_model.py",
+        "packages/core.host/backend/services/governed_model.py",
     }
 )
 
@@ -157,7 +157,7 @@ def _is_state_attr_call(node: ast.Call) -> bool:
     """``getattr(x.state, "user", ...)`` / ``setattr(x.state, "user", ...)``,
 
     including the defensive spelling ``getattr(getattr(x, "state", None),
-    "user", ...)`` — e.g. hive-conductor's capabilities routes, where a direct
+    "user", ...)`` — e.g. core-host's capabilities routes, where a direct
     provider test may pass an object without ``state``.
     """
     return (

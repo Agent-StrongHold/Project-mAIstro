@@ -38,7 +38,7 @@
       "issue": "#458",
       "reason": "INTEROP_ONTOLOGY_V1 and the public projection/reference/version validators for the #458 ontology. Unreachable by construction for the same reason as maistro.interop: it is the contract products import, with no runtime of its own to wire, and no process entry point in this repository imports it yet. Its serialization is pinned to quality/shared-interop-ontology-v1.json by a contract test, so drift fails CI independently of reachability. Dispositioned LIBRARY in quality/reachability-dispositions.json (group interop-contract) in #997; the #459 parity suite and the Builders/Conductor migration issues are where shipped processes adopt the ontology, and this entry is expected to leave the baseline then."
     },
-    "@flat/hive-conductor/services.entra_entitlements": {
+    "@flat/core-host/services.entra_entitlements": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#492",
       "reason": "Deterministic Entra group entitlement policy module shipped deliberately unwired per PR #918's documented scope (product adoption deferred to a later #62 slice); PR #918 lands the module and this entry leaves the baseline when adoption ships."
@@ -98,12 +98,12 @@
     "packages/maistro-core/src/maistro/agents/factory.py::unused function 'instantiate_agent'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#840",
-      "reason": "instantiate_agent is the #840 Slice 4 single construction path for a ready AgentIdentity, added so materialization paths that already hold a definition (hive-conductor's agent materialization service turning a stored definition into a dispatchable runtime agent) share strategy resolution and tool-executor wiring with create_agents' manifest-seeding flow rather than drifting from it. Its live consumer, packages/hive-conductor/backend/services/agent_materialization.py, is outside the packages/*/src Vulture scan set; packages/maistro-core/tests/agents/test_factory_tool_executor.py exercises it directly. Deleting it would remove the shared construction path #840 introduced to stop the two flows from diverging."
+      "reason": "instantiate_agent is the #840 Slice 4 single construction path for a ready AgentIdentity, added so materialization paths that already hold a definition (core-host's agent materialization service turning a stored definition into a dispatchable runtime agent) share strategy resolution and tool-executor wiring with create_agents' manifest-seeding flow rather than drifting from it. Its live consumer, packages/core.host/backend/services/agent_materialization.py, is outside the packages/*/src Vulture scan set; packages/maistro-core/tests/agents/test_factory_tool_executor.py exercises it directly. Deleting it would remove the shared construction path #840 introduced to stop the two flows from diverging."
     },
     "packages/maistro-core/src/maistro/security/passwords.py::unused function 'validate_password'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#1185",
-      "reason": "validate_password is the canonical password-policy check #1185/#1215 enforce on first-run admin setup: hive-conductor imports it (aliased validate_canonical_password) in packages/hive-conductor/backend/routes/auth.py and routes/setup.py, both outside the packages/*/src Vulture scan set. packages/maistro-core/tests/security/test_passwords.py exercises it directly. Deleting it would remove the shared policy account creation and first-run setup both call to agree on the same minimum-length rule."
+      "reason": "validate_password is the canonical password-policy check #1185/#1215 enforce on first-run admin setup: core-host imports it (aliased validate_canonical_password) in packages/core.host/backend/routes/auth.py and routes/setup.py, both outside the packages/*/src Vulture scan set. packages/maistro-core/tests/security/test_passwords.py exercises it directly. Deleting it would remove the shared policy account creation and first-run setup both call to agree on the same minimum-length rule."
     },
     "packages/maistro-core/src/maistro/workspaces/model.py::unused method '_normalize_timestamps'": {
       "owner": "@BlakeMatthews-dev",
@@ -118,7 +118,7 @@
     "packages/maistro-core/src/maistro/agents/pm_capabilities.py::unused function 'is_gated'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#129",
-      "reason": "The PM capability policy predicate #129 retains as gated-work-item metadata. Its live consumer is Hive EngineService.submit_task's fail-closed guard (packages/hive-conductor/backend/services/engine.py), outside the packages/*/src Vulture scan set; the retired maistro.agents.pm_runner was previously its only in-scan caller. Deleting it would remove the policy predicate the shipped fail-closed path calls."
+      "reason": "The PM capability policy predicate #129 retains as gated-work-item metadata. Its live consumer is Hive EngineService.submit_task's fail-closed guard (packages/core.host/backend/services/engine.py), outside the packages/*/src Vulture scan set; the retired maistro.agents.pm_runner was previously its only in-scan caller. Deleting it would remove the policy predicate the shipped fail-closed path calls."
     },
     "packages/maistro-core/src/maistro/capabilities/effect_context.py::unused method 'credential_routing'": {
       "owner": "@BlakeMatthews-dev",
@@ -148,7 +148,7 @@
     "packages/maistro-core/src/maistro/personas/schema.py::unused variable 'tagline'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#129",
-      "reason": "BrandSpec declarative field carrying a kind: workspace persona's product identity. #129's retirement of the pm_fleet adapter removed its only in-scan reader; hive-conductor's workspace routes still read template.brand.tagline for shipped brand copy (packages/hive-conductor/backend/routes/workspaces.py, outside the packages/*/src scan set), so the published-library field stays."
+      "reason": "BrandSpec declarative field carrying a kind: workspace persona's product identity. #129's retirement of the pm_fleet adapter removed its only in-scan reader; core-host's workspace routes still read template.brand.tagline for shipped brand copy (packages/core.host/backend/routes/workspaces.py, outside the packages/*/src scan set), so the published-library field stays."
     },
     "packages/maistro-core/src/maistro/agents/catalog.py::unused class 'AgentCatalog'": {
       "owner": "@BlakeMatthews-dev",
@@ -183,12 +183,12 @@
     "packages/maistro-core/src/maistro/graph/durable_runs/canonical_store.py::unused method 'cancel_hitl'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#737",
-      "reason": "CanonicalDurableRunStore.cancel_hitl is the explicit-cancellation settlement #737 adds beside the already-banked submit_hitl_answer. Its live consumer is hive-conductor's cancel_human_work route (packages/hive-conductor/backend/routes/hitl.py), outside the packages/*/src Vulture scan set. Deleting it would remove the cancellation half of the durable HITL settlement API."
+      "reason": "CanonicalDurableRunStore.cancel_hitl is the explicit-cancellation settlement #737 adds beside the already-banked submit_hitl_answer. Its live consumer is core-host's cancel_human_work route (packages/core.host/backend/routes/hitl.py), outside the packages/*/src Vulture scan set. Deleting it would remove the cancellation half of the durable HITL settlement API."
     },
     "packages/maistro-core/src/maistro/graph/durable_runs/protocol.py::unused method 'cancel_hitl'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#737",
-      "reason": "DurableRunStore protocol contract for explicit HITL cancellation (#737), mirroring the banked submit_hitl_answer protocol entry; consumed through the canonical store by hive-conductor's cancel route outside the scan set."
+      "reason": "DurableRunStore protocol contract for explicit HITL cancellation (#737), mirroring the banked submit_hitl_answer protocol entry; consumed through the canonical store by core-host's cancel route outside the scan set."
     },
     "packages/maistro-core/src/maistro/graph/durable_runs/stores.py::unused method 'cancel_hitl'": {
       "owner": "@BlakeMatthews-dev",
@@ -263,22 +263,22 @@
     "packages/maistro-core/src/maistro/state.py::unused method 'put_model_unique'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#1248",
-      "reason": "PersistedStore.put_model_unique is the #1248 concurrency-safe write primitive behind the username-registration race fix: it claims a row in the new unique_fields table inside the same write transaction as the model row, so two concurrent registrations for the same username can no longer both succeed. Its only caller, ModelStore.__setitem__ (packages/hive-conductor/backend/services/model_store.py), reaches it through getattr(self._persisted, \"put_model_unique\", None) duck-typed indirection so the same ModelStore works against non-PersistedStore backends in tests; Vulture's static analysis cannot trace a getattr-dispatched call, hence the 60% confidence. Exercised directly by packages/maistro-core/tests/state/test_persisted_store.py::TestPutModelUnique and indirectly by packages/hive-conductor/backend/tests/test_registration_policy.py's concurrent-registration tests."
+      "reason": "PersistedStore.put_model_unique is the #1248 concurrency-safe write primitive behind the username-registration race fix: it claims a row in the new unique_fields table inside the same write transaction as the model row, so two concurrent registrations for the same username can no longer both succeed. Its only caller, ModelStore.__setitem__ (packages/core.host/backend/services/model_store.py), reaches it through getattr(self._persisted, \"put_model_unique\", None) duck-typed indirection so the same ModelStore works against non-PersistedStore backends in tests; Vulture's static analysis cannot trace a getattr-dispatched call, hence the 60% confidence. Exercised directly by packages/maistro-core/tests/state/test_persisted_store.py::TestPutModelUnique and indirectly by packages/core.host/backend/tests/test_registration_policy.py's concurrent-registration tests."
     },
     "packages/maistro-core/src/maistro/state.py::unused method 'put_model_if_unique'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#1248",
-      "reason": "PersistedStore.put_model_if_unique is put_model_unique's non-raising twin, returning False instead of raising when the unique claim is already held -- the primitive ModelStore.put_if_unique needs to report a conflict as a normal return rather than an exception. Reached the same way, through ModelStore.__setitem__/put_if_unique's getattr(self._persisted, \"put_model_if_unique\", None) duck-typed indirection, invisible to Vulture's static call graph. Exercised directly by packages/maistro-core/tests/state/test_persisted_store.py::TestPutModelIfUnique and indirectly by packages/hive-conductor/backend/tests/test_registration_policy.py's concurrent-registration tests."
+      "reason": "PersistedStore.put_model_if_unique is put_model_unique's non-raising twin, returning False instead of raising when the unique claim is already held -- the primitive ModelStore.put_if_unique needs to report a conflict as a normal return rather than an exception. Reached the same way, through ModelStore.__setitem__/put_if_unique's getattr(self._persisted, \"put_model_if_unique\", None) duck-typed indirection, invisible to Vulture's static call graph. Exercised directly by packages/maistro-core/tests/state/test_persisted_store.py::TestPutModelIfUnique and indirectly by packages/core.host/backend/tests/test_registration_policy.py's concurrent-registration tests."
     },
     "packages/maistro-evolve/src/maistro_evolve/population.py::unused method 'record_cycle_marker'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#1064",
-      "reason": "PopulationStore.record_cycle_marker is the #1064 finalize-idempotency ledger write: it durably marks a cycle's finalize step \"committed\" (with its cached output) or \"faulted\" so a replay after a crash or partial-mutation fault can detect prior progress instead of silently re-mutating population/tournament state or falsely reporting success. Its only caller, packages/hive-conductor/backend/services/evolution_graph.py's _finalize_cycle, is a flat-layout app backend outside the packages/*/src Vulture scan set, so the call is invisible to static analysis. Exercised directly by packages/maistro-evolve/tests and packages/hive-conductor/backend/tests/test_evolution_canonical_graph.py's finalize-replay tests."
+      "reason": "PopulationStore.record_cycle_marker is the #1064 finalize-idempotency ledger write: it durably marks a cycle's finalize step \"committed\" (with its cached output) or \"faulted\" so a replay after a crash or partial-mutation fault can detect prior progress instead of silently re-mutating population/tournament state or falsely reporting success. Its only caller, packages/core.host/backend/services/evolution_graph.py's _finalize_cycle, is a flat-layout app backend outside the packages/*/src Vulture scan set, so the call is invisible to static analysis. Exercised directly by packages/maistro-evolve/tests and packages/core.host/backend/tests/test_evolution_canonical_graph.py's finalize-replay tests."
     },
     "packages/maistro-evolve/src/maistro_evolve/population.py::unused method 'get_cycle_marker'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#1064",
-      "reason": "PopulationStore.get_cycle_marker is record_cycle_marker's read half: _finalize_cycle checks it first on every call, replaying the cached committed output untouched rather than re-running finalize's many in-place mutations (cull/breed/self-improve/migrate/lineage) a second time. Reached the same way, through hive-conductor's evolution_graph.py, outside the packages/*/src Vulture scan set. Exercised directly by packages/maistro-evolve/tests and packages/hive-conductor/backend/tests/test_evolution_canonical_graph.py's finalize-replay tests."
+      "reason": "PopulationStore.get_cycle_marker is record_cycle_marker's read half: _finalize_cycle checks it first on every call, replaying the cached committed output untouched rather than re-running finalize's many in-place mutations (cull/breed/self-improve/migrate/lineage) a second time. Reached the same way, through core-host's evolution_graph.py, outside the packages/*/src Vulture scan set. Exercised directly by packages/maistro-evolve/tests and packages/core.host/backend/tests/test_evolution_canonical_graph.py's finalize-replay tests."
     },
     "packages/maistro-server/src/maistro_server/api/a2a.py::unused function 'create_a2a_task'": {
       "owner": "repair lane auto-1194 (maistro-implementer)",
@@ -563,12 +563,12 @@
     "packages/maistro-core/src/maistro/identity/principal.py::unused method 'audit_label'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#1816",
-      "reason": "Principal.audit_label is the canonical human-readable audit actor label added in Wave 2 Lane A (#1816 / P0.1). Hive routes (e.g. hitl.py) and the audit bridge call it across package boundaries; vulture scans packages/*/src in isolation and cannot see hive-conductor consumers. This grant authorizes only this exact identity until cross-package reachability tooling catches up."
+      "reason": "Principal.audit_label is the canonical human-readable audit actor label added in Wave 2 Lane A (#1816 / P0.1). Hive routes (e.g. hitl.py) and the audit bridge call it across package boundaries; vulture scans packages/*/src in isolation and cannot see core-host consumers. This grant authorizes only this exact identity until cross-package reachability tooling catches up."
     },
     "packages/maistro-core/src/maistro/identity/principal.py::unused method 'has_permission'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#1816",
-      "reason": "Principal.has_permission is the task-scoped elevation check added in Wave 2 Lane A (#1816 / P0.1). Hive middleware and routes delegate to it via principal_has_permission; vulture scans packages/*/src in isolation and cannot see hive-conductor consumers. This grant authorizes only this exact identity until cross-package reachability tooling catches up."
+      "reason": "Principal.has_permission is the task-scoped elevation check added in Wave 2 Lane A (#1816 / P0.1). Hive middleware and routes delegate to it via principal_has_permission; vulture scans packages/*/src in isolation and cannot see core-host consumers. This grant authorizes only this exact identity until cross-package reachability tooling catches up."
     },
     "packages/maistro-core/src/maistro/projects/pg_scope_store.py::unused method 'bind_workspace_store'": {
       "owner": "@BlakeMatthews-dev",
@@ -1026,7 +1026,7 @@
     "services.rsi::RunStatus": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#1136",
-      "reason": "Pre-existing code, not new: `services.rsi.RunStatus = Literal[\"pending\", \"running\", \"completed\", \"errored\", \"stopped\"]` has driven hive-conductor's RSI run-tracking dataclass since RSI was wired into the product. #1136 widens check-execution-lifecycles.py to discover Literal-backed status vocabularies (previously Enum-only), which makes this pre-existing lifecycle visible to the ratchet for the first time rather than introducing it. This grant authorizes exactly that one newly-visible, pre-existing entry; the follow-up PR that lands the widened scanner also classifies it in quality/execution-lifecycles.json (expected CONVERGE, tracked under the RSI canonical-convergence epics, M4-A/M5-B) rather than banking it as CANONICAL. It does not authorize any other new execution-lifecycle debt."
+      "reason": "Pre-existing code, not new: `services.rsi.RunStatus = Literal[\"pending\", \"running\", \"completed\", \"errored\", \"stopped\"]` has driven core-host's RSI run-tracking dataclass since RSI was wired into the product. #1136 widens check-execution-lifecycles.py to discover Literal-backed status vocabularies (previously Enum-only), which makes this pre-existing lifecycle visible to the ratchet for the first time rather than introducing it. This grant authorizes exactly that one newly-visible, pre-existing entry; the follow-up PR that lands the widened scanner also classifies it in quality/execution-lifecycles.json (expected CONVERGE, tracked under the RSI canonical-convergence epics, M4-A/M5-B) rather than banking it as CANONICAL. It does not authorize any other new execution-lifecycle debt."
     },
     "maistro.graph.nodes.agent_delegate_remote::DelegationStatus": {
       "owner": "@BlakeMatthews-dev",
@@ -1342,7 +1342,7 @@
     }
   },
   "principal-identity": {
-    "parallel_principal_class::packages/hive-conductor/backend/models/schemas.py::HiveUser": {
+    "parallel_principal_class::packages/core.host/backend/models/schemas.py::HiveUser": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing parallel principal type carrying role/roles, measured when Workspace cutover P0.1 landed its ratchet. Granted as starting debt only; it converges onto maistro.identity.Principal under cutover lane P0.1."
@@ -1362,132 +1362,132 @@
       "issue": "#53",
       "reason": "Pre-existing parallel principal type carrying role/roles, measured when Workspace cutover P0.1 landed its ratchet. Granted as starting debt only; it converges onto maistro.identity.Principal under cutover lane P0.1."
     },
-    "state_user_access::packages/hive-conductor/backend/middleware/auth.py": {
+    "state_user_access::packages/core.host/backend/middleware/auth.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/agents.py": {
+    "state_user_access::packages/core.host/backend/routes/agents.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/attention.py": {
+    "state_user_access::packages/core.host/backend/routes/attention.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/backlog.py": {
+    "state_user_access::packages/core.host/backend/routes/backlog.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/canvas.py": {
+    "state_user_access::packages/core.host/backend/routes/canvas.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/chat.py": {
+    "state_user_access::packages/core.host/backend/routes/chat.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/credentials.py": {
+    "state_user_access::packages/core.host/backend/routes/credentials.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/dag_runs.py": {
+    "state_user_access::packages/core.host/backend/routes/dag_runs.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/dags.py": {
+    "state_user_access::packages/core.host/backend/routes/dags.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/dashboard_layout.py": {
+    "state_user_access::packages/core.host/backend/routes/dashboard_layout.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/eval_judge.py": {
+    "state_user_access::packages/core.host/backend/routes/eval_judge.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/evolution.py": {
+    "state_user_access::packages/core.host/backend/routes/evolution.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/feedback.py": {
+    "state_user_access::packages/core.host/backend/routes/feedback.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/hitl.py": {
+    "state_user_access::packages/core.host/backend/routes/hitl.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/mcp.py": {
+    "state_user_access::packages/core.host/backend/routes/mcp.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/missions.py": {
+    "state_user_access::packages/core.host/backend/routes/missions.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/optimizer.py": {
+    "state_user_access::packages/core.host/backend/routes/optimizer.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/profile.py": {
+    "state_user_access::packages/core.host/backend/routes/profile.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/schedules.py": {
+    "state_user_access::packages/core.host/backend/routes/schedules.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/setup_checklist.py": {
+    "state_user_access::packages/core.host/backend/routes/setup_checklist.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/voice.py": {
+    "state_user_access::packages/core.host/backend/routes/voice.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/widgets.py": {
+    "state_user_access::packages/core.host/backend/routes/widgets.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/work_items.py": {
+    "state_user_access::packages/core.host/backend/routes/work_items.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/routes/workspaces.py": {
+    "state_user_access::packages/core.host/backend/routes/workspaces.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/services/owned_records.py": {
+    "state_user_access::packages/core.host/backend/services/owned_records.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."
     },
-    "state_user_access::packages/hive-conductor/backend/services/program_hyperagent.py": {
+    "state_user_access::packages/core.host/backend/services/program_hyperagent.py": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Pre-existing dict-shaped principal access, measured when Workspace cutover P0.1 landed its ratchet (docs/architecture/WORKSPACE-CUTOVER-PLAN.md). Granted so the ratchet can start at today's debt instead of failing its own introduction; the file migrates to request.state.principal under cutover lane P0.1 and its baseline row is deleted then."

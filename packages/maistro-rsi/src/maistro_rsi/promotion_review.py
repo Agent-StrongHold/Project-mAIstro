@@ -55,7 +55,7 @@ def _authorized_export_roots() -> tuple[str, ...]:
     """Trusted prefixes for promotion patch export (CodeQL ``py/path-injection``).
 
     Defaults to the platform temp directory (pytest ``tmp_path`` and the
-    hive-conductor RSI work root when unset). Operators with a custom work
+    core-host RSI work root when unset). Operators with a custom work
     root set ``RSI_WORK_ROOT`` and/or ``RSI_EXPORT_ROOTS`` (``os.pathsep``-
     separated) to the realpath'd directories exports may land under.
     """

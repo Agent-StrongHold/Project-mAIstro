@@ -28,7 +28,7 @@ CI on cost; this module holds the contract closed statically the same way
 
 Covered stages (the ones that COPY from the host context and then drop to a
 non-root user): the engine image (`Dockerfile`), the Conductor image
-(`packages/hive-conductor/Dockerfile`) and the sbx seed template
+(`packages/core.host/Dockerfile`) and the sbx seed template
 (`deploy/sbx/template/Dockerfile`). `Dockerfile.research` needs no
 normalization: its final stage chowns the copied tree to the runtime user
 itself (`chown -R app:app /app`), so the user can always read it.
@@ -55,7 +55,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 #: host-context COPY destination of the final stage must live inside it).
 NORMALIZED_STAGES: list[tuple[str, str]] = [
     ("Dockerfile", "/app"),
-    ("packages/hive-conductor/Dockerfile", "/app"),
+    ("packages/core.host/Dockerfile", "/app"),
     ("deploy/sbx/template/Dockerfile", "/opt"),
 ]
 

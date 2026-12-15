@@ -6,7 +6,7 @@
 # drops them.
 vulnerabilities:
   - id: CVE-2026-77214
-    path: packages/hive-conductor/Dockerfile
+    path: packages/core.host/Dockerfile
     expired_at: 2026-12-31
     statement: >-
       expat information disclosure via heap buffer overread (libexpat1 in the

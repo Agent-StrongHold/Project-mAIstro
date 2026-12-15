@@ -324,7 +324,7 @@ async def test_open_pack_fixture_is_a_read_only_inspection_path() -> None:
 
 def _frontend_files() -> Iterator[Path]:
     repo_root = Path(__file__).resolve().parents[5]
-    for frontend in ("packages/hive-conductor/frontend", "packages/maistro-canvas/frontend"):
+    for frontend in ("packages/core.shell", "packages/maistro-canvas/frontend"):
         base = repo_root / frontend
         if not base.is_dir():
             continue

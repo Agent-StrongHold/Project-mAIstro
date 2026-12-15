@@ -24,7 +24,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DOCKERFILE = ROOT / "packages" / "hive-conductor" / "Dockerfile"
+DOCKERFILE = ROOT / "packages" / "core.host" / "Dockerfile"
 PINS_PATH = ROOT / "quality" / "image-pins.json"
 
 #: `FROM <ref> AS <stage>` — the same shape every stage declaration takes.
@@ -52,7 +52,7 @@ def test_pybuild_stays_on_the_registered_contract_pin() -> None:
     """The builder stage IS the identity contract and must stay on its row."""
     row = _registry_row("python:3.13.18-slim-bookworm")
     assert _stage_refs()["pybuild"] == f"python:3.13.18-slim-bookworm@{row['digest']}"
-    assert "packages/hive-conductor/Dockerfile" in row["used_by"]
+    assert "packages/core.host/Dockerfile" in row["used_by"]
     # The contract venv is created from the builder's system interpreter, so
     # `uv venv --python 3.13` must keep resolving it (not a managed download):
     assert "uv venv --python 3.13 /app/venv" in _dockerfile()
@@ -63,7 +63,7 @@ def test_runtime_os_layer_is_registered_and_not_the_builder_base() -> None:
     refs = _stage_refs()
     row = _registry_row("python:3.15.2-slim-bookworm")
     assert refs["runtime-apt"] == f"python:3.15.2-slim-bookworm@{row['digest']}"
-    assert "packages/hive-conductor/Dockerfile" in row["used_by"]
+    assert "packages/core.host/Dockerfile" in row["used_by"]
     # The split is the point: OS layer and contract interpreter are two
     # different registered builds, on purpose (see the stage comments).
     assert refs["runtime-apt"] != refs["pybuild"]

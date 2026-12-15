@@ -171,7 +171,7 @@ def get_default_usage_log() -> InMemoryUsageLog:
     Mirrors `config/settings.py`'s `get_yaml_config`/`set_yaml_config` module-
     level-singleton pattern. Exists because not every caller that needs a
     quota-aware node (`RsiQuotaPaceTriggerNode`) or a full DI `Container` --
-    hive-conductor imports maistro-core pieces directly rather than
+    core-host imports maistro-core pieces directly rather than
     constructing one (confirmed: `daily_status_runner.py` has no `Container`
     in scope at all), so a `Container`-independent shared instance is the only
     thing every real caller can actually reach.

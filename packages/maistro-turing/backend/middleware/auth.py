@@ -1,6 +1,6 @@
 """Auth for the Turing backend — two distinct lanes.
 
-1. Human / admin lane: a session cookie, adapted from hive-conductor's
+1. Human / admin lane: a session cookie, adapted from core-host's
    middleware/auth.py. Humans view the dashboard, read the feed, chat with
    Turing, and (admins only) mutate self-model variables.
 

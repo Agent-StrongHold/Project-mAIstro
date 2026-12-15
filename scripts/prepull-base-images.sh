@@ -34,7 +34,7 @@
 # Dockerfiles means the list cannot drift from what is actually built.
 #
 # Usage:
-#   scripts/prepull-base-images.sh Dockerfile packages/hive-conductor/Dockerfile
+#   scripts/prepull-base-images.sh Dockerfile packages/core.host/Dockerfile
 #   scripts/prepull-base-images.sh --list Dockerfile     # print images, pull nothing
 #
 # Env:

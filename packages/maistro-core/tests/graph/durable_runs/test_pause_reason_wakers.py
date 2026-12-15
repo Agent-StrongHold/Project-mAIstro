@@ -97,9 +97,9 @@ pytestmark = [pytest.mark.contract("behavioral")]
 
 REPO_ROOT = pathlib.Path(base.__file__).resolve().parents[6]
 
-_HITL_ROUTES = "packages/hive-conductor/backend/routes/hitl.py"
-_DAG_RUNNER = "packages/hive-conductor/backend/services/canonical_dag_runner.py"
-_EVOLUTION = "packages/hive-conductor/backend/services/evolution_graph.py"
+_HITL_ROUTES = "packages/core.host/backend/routes/hitl.py"
+_DAG_RUNNER = "packages/core.host/backend/services/canonical_dag_runner.py"
+_EVOLUTION = "packages/core.host/backend/services/evolution_graph.py"
 # Every `node_type=` the evolution tick's module builds Graphs from. #2829
 # added the evidence-gated pack search (propose -> evaluate -> promote) to
 # the same module that quarantines the retired Elo tournament; the tick owns
@@ -150,7 +150,7 @@ VIA_ACCEPTS: dict[str, frozenset[RunStatus]] = {
     "recover_queued_graph_runs": frozenset({RunStatus.QUEUED}),
 }
 
-_REGISTERED = "packages/hive-conductor/backend/services/registered_dag_recovery.py"
+_REGISTERED = "packages/core.host/backend/services/registered_dag_recovery.py"
 
 #: Drain QUEUED Runs of their own admissions only, whose nodes never pause.
 _LEGACY_QUEUED_RECOVERY = (
@@ -266,7 +266,7 @@ def coverage_problems(
 
 def _production_files(root: pathlib.Path) -> list[pathlib.Path]:
     trees = [*sorted((root / "packages").glob("*/src"))]
-    trees.append(root / "packages" / "hive-conductor" / "backend")
+    trees.append(root / "packages" / "core.host" / "backend")
     files: list[pathlib.Path] = []
     for tree in trees:
         for path in sorted(tree.rglob("*.py")):
@@ -381,7 +381,7 @@ def _is_registered_route(root: pathlib.Path, path: str, fn: ast.AST) -> bool:
     )
     if not routed:
         return False
-    main = root / "packages" / "hive-conductor" / "backend" / "main.py"
+    main = root / "packages" / "core.host" / "backend" / "main.py"
     if not main.exists():
         return False
     module = pathlib.Path(path).stem
@@ -655,7 +655,7 @@ def test_a_waker_only_tests_call_is_unreachable(tmp_path: pathlib.Path) -> None:
         {
             "packages/pkg/src/pkg/waker.py": "def wake():\n    resume_due_graph_runs()\n",
             "packages/pkg/tests/test_waker.py": "from pkg.waker import wake\nwake()\n",
-            "packages/hive-conductor/backend/tests/test_x.py": "wake()\n",
+            "packages/core.host/backend/tests/test_x.py": "wake()\n",
         },
     )
     entry = Entry("packages/pkg/src/pkg/waker.py", "wake", "resume_due_graph_runs")
@@ -690,7 +690,7 @@ def test_an_unregistered_route_is_unreachable(tmp_path: pathlib.Path) -> None:
     source = (REPO_ROOT / _HITL_ROUTES).read_text(encoding="utf-8")
     root = _tree(
         tmp_path,
-        {_HITL_ROUTES: source, "packages/hive-conductor/backend/main.py": "app = None\n"},
+        {_HITL_ROUTES: source, "packages/core.host/backend/main.py": "app = None\n"},
     )
 
     assert entry_problems(root, _HITL_ANSWER.entry) == [

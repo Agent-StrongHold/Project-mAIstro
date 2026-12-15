@@ -39,8 +39,8 @@ jobs:
           # group changed rather than everything that has landed on the base
           # branch since it forked.
           touched=$(git diff --name-only "$BASE_SHA...$HEAD_SHA" -- \
-            'packages/hive-conductor/cage' \
-            'packages/hive-conductor/eval')
+            'packages/core.host/cage' \
+            'packages/core.host/eval')
           if [ -z "$touched" ]; then
             echo "OK: this candidate does not modify cage/ or eval/."
             exit 0

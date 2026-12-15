@@ -2,7 +2,7 @@
 
 `scripts/check-frontend-no-bee-theme.py` enforces AC-1 of the orchestra-theme
 cutover: no user-facing bee/hive string and no bee emoji — literal or
-`\\uD83D\\uDC1D` escape — in `packages/hive-conductor/frontend`. The issue's
+`\\uD83D\\uDC1D` escape — in `packages/core.shell`. The issue's
 method note is the reason this suite exists: a plain emoji grep reported 2
 matches and passed a tree that still carried the emoji on 6 more lines, all
 stored as the JS surrogate escape. These tests pin, one form at a time, that
@@ -177,7 +177,7 @@ def test_retired_vocabulary_words_are_caught(gate, tmp_path: Path, word: str) ->
         "const mode = process.env.HIVE_POC_MODE;",
         "export const RUM_SCHEMA = 'hive.rum.v1';",
         "const base = 'http://hive:8101';",
-        "npm --prefix packages/hive-conductor/frontend run gen:api",
+        "npm --prefix packages/core.shell run gen:api",
         "playwright specs in hive-conductor-e2e-ui time out at exactly 60s.",
     ],
 )

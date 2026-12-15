@@ -54,7 +54,7 @@ if TYPE_CHECKING:
         """Keep the infra_action slot protocol visible to production-only scans.
 
         The shipped consumer of ``InfraAction`` is the governed self-repair
-        effect boundary (``packages/hive-conductor/backend/services/
+        effect boundary (``packages/core.host/backend/services/
         capabilities_wiring.py``), whose Invocation resolver admits a provider
         only after ``isinstance(provider, InfraAction)`` at effect time. That
         module lives outside the ``packages/*/src`` scope the Vulture ratchet

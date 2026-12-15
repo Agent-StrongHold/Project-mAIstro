@@ -1,6 +1,6 @@
 """Who is allowed to say a request arrived over TLS (#369).
 
-`hive-conductor` and `maistro-server` each carried their own copy of this:
+`core-host` and `maistro-server` each carried their own copy of this:
 
     if request.url.scheme == "https":
         return True
@@ -212,7 +212,7 @@ class TestStartupRefusesPlaintextSessions:
         """Two services call this; the log has to say which one refused."""
         with pytest.raises(InsecureTransportError) as caught:
             assert_session_transport_is_safe(
-                cookie_secure=False, allow_insecure_transport=False, profile="hive-conductor"
+                cookie_secure=False, allow_insecure_transport=False, profile="core-host"
             )
 
-        assert "hive-conductor" in str(caught.value)
+        assert "core-host" in str(caught.value)

@@ -113,8 +113,8 @@ class TestTheMatcherIsDockersAndNotFnmatchs:
             ("**/*.py[cod]", "packages/x/module.pyc", True),
             ("**/*.py[cod]", "packages/x/module.py", False),
             (
-                "packages/hive-conductor/frontend/dist/**",
-                "packages/hive-conductor/frontend/dist/a.js",
+                "packages/core.shell/dist/**",
+                "packages/core.shell/dist/a.js",
                 True,
             ),
             ("id_rsa*", "id_rsa.pub", True),
@@ -183,7 +183,7 @@ class TestARuleMayNotStripSource:
         bench(
             _complete(gate) + "**/data/\n",
             _complete(gate) + "**/data/\n",
-            tracked=["packages/hive-conductor/backend/data/deck_templates.json"],
+            tracked=["packages/core.host/backend/data/deck_templates.json"],
         )
 
         failures = gate.audit()
@@ -256,13 +256,13 @@ class TestAnExceptionCannotUndoADenial:
     """
 
     def test_an_exception_below_the_secret_rules_re_includes_a_secret(self, gate, bench) -> None:
-        weakened = _complete(gate) + "!packages/hive-conductor/frontend/dist/**\n"
+        weakened = _complete(gate) + "!packages/core.shell/dist/**\n"
         bench(weakened, weakened)
 
         failures = gate.audit()
 
         assert any(
-            "packages/hive-conductor/frontend/dist/.env" in message for message in failures
+            "packages/core.shell/dist/.env" in message for message in failures
         ), failures
 
     def test_the_same_exception_above_them_is_fine(self, gate, bench) -> None:
@@ -333,7 +333,7 @@ class TestTheBuildStillGetsWhatItNeeds:
         without_exception = "\n".join(
             line
             for line in (_complete(gate) + "**/dist\n").splitlines()
-            if not line.startswith("!packages/hive-conductor/frontend/dist")
+            if not line.startswith("!packages/core.shell/dist")
         )
         bench(without_exception + "\n", without_exception + "\n")
 
@@ -354,7 +354,7 @@ class TestARuleHereCanBreakABuildOverThere:
     """This file governs every `docker build` rooted at the repository (#510).
 
     `**/dist` was written for build output and took
-    `packages/hive-conductor/frontend/dist/` out of the backend image's
+    `packages/core.shell/dist/` out of the backend image's
     context, where its Dockerfile copies it. The gate read only the RSI
     runner's Dockerfile, so nothing noticed until a build log did.
     """
@@ -404,7 +404,7 @@ class TestARuleHereCanBreakABuildOverThere:
     def test_it_looks_at_more_than_the_runner(self, gate) -> None:
         seen = gate._dockerfiles()
 
-        assert "packages/hive-conductor/Dockerfile" in seen
+        assert "packages/core.host/Dockerfile" in seen
         assert "Dockerfile.rsi-runner" in seen
         assert not any(name.endswith(".dockerignore") for name in seen)
 

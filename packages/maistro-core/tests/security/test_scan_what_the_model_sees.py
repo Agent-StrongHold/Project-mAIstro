@@ -10,7 +10,7 @@ test until its entry is deleted.
 The split payload is detected only when the caller hands Warden the earlier
 turn as ``context``: each half scans clean alone. Whether the chat path does
 that is a caller question, pinned at the Conductor boundary in
-``packages/hive-conductor/backend/tests/test_chat_gate_scans_model_context.py``.
+``packages/core.host/backend/tests/test_chat_gate_scans_model_context.py``.
 
 Credential values are assembled at runtime so no literal in this file matches
 a real token format (gitleaks scans the tree).

@@ -148,7 +148,7 @@ class PgOutcomeStore:
                 # unaffected (#696).
                 outcome.created_at,
                 # The canonical producer, beside the DAG identity rather than
-                # instead of it: `dag_run_id` names a real hive-conductor object
+                # instead of it: `dag_run_id` names a real core-host object
                 # the Conductor UI reads, and these name the Run/NodeRun/Attempt
                 # it executes as. `as_columns` owns the "blank means absent"
                 # rule, so an outcome recorded outside any execution names none

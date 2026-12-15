@@ -802,8 +802,8 @@ class TestWiring:
 
     @pytest.mark.parametrize(
         "dockerfile",
-        [ROOT / "Dockerfile", ROOT / "packages" / "hive-conductor" / "Dockerfile"],
-        ids=["engine", "hive-conductor"],
+        [ROOT / "Dockerfile", ROOT / "packages" / "core.host" / "Dockerfile"],
+        ids=["engine", "core-host"],
     )
     def test_shipped_images_prune_and_assert_in_one_layer(self, dockerfile):
         text = dockerfile.read_text(encoding="utf-8")
@@ -844,7 +844,7 @@ class TestWiring:
 
     @pytest.mark.parametrize(
         ("tag", "label"),
-        [("maistro-engine:test", "engine"), ("hive-conductor:ci", "hive-conductor")],
+        [("maistro-engine:test", "engine"), ("core-host:ci", "core-host")],
     )
     def test_ci_asserts_the_built_images(self, tag, label):
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
@@ -912,11 +912,11 @@ class TestFirstPartyMap:
         assert seen["_vulture_whitelist"] == "maistro-core"
 
     def test_hive_conductor_entry_names_its_remapped_wheel_root(self, scripts):
-        """hive-conductor's flat backend has no src package root; the wheel
-        remaps it under hive_conductor/ (the verify-wheel-imports skip
+        """core-host's flat backend has no src package root; the wheel
+        remaps it under core_host/ (the verify-wheel-imports skip
         documents the same fact). The map must still claim that name."""
-        assert scripts.check.FIRST_PARTY_OWNERS["hive_conductor"] == {"hive-conductor"}
-        assert (ROOT / "packages" / "hive-conductor" / "backend").is_dir()
+        assert scripts.check.FIRST_PARTY_OWNERS["core_host"] == {"core-host"}
+        assert (ROOT / "packages" / "core.host" / "backend").is_dir()
 
     def test_prune_targets_are_gate_targets(self, scripts):
         """The prune loads PRUNED_IN_PRODUCTION from the gate module: one

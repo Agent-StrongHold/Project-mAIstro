@@ -13,7 +13,7 @@
     "tables": [
       "hive_memory_entries"
     ],
-    "note": "Read and written in production but no migration or DDL in this repository creates it, so this gate cannot see it: hive_memory_entries through PostgREST in hive-conductor/backend/services/chat_completion.py. It stays uninventoried until its DDL lands here; tracked on #325. (The five Canvas store tables left this list when alembic/versions/044 took them into the root chain, #286.)"
+    "note": "Read and written in production but no migration or DDL in this repository creates it, so this gate cannot see it: hive_memory_entries through PostgREST in core-host/backend/services/chat_completion.py. It stays uninventoried until its DDL lands here; tracked on #325. (The five Canvas store tables left this list when alembic/versions/044 took them into the root chain, #286.)"
   },
   "tables": [
     {
@@ -803,7 +803,7 @@
         "postgres",
         "sqlite"
       ],
-      "owner_module": "packages/hive-conductor/backend/services/evolve_domain_store.py",
+      "owner_module": "packages/core.host/backend/services/evolve_domain_store.py",
       "data_class": "execution_state",
       "retention": "undecided",
       "deletion_path": null,
@@ -816,7 +816,7 @@
         "postgres",
         "sqlite"
       ],
-      "owner_module": "packages/hive-conductor/backend/services/evolve_domain_store.py",
+      "owner_module": "packages/core.host/backend/services/evolve_domain_store.py",
       "data_class": "execution_state",
       "retention": "undecided",
       "deletion_path": null,

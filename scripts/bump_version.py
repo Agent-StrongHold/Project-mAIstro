@@ -7,7 +7,7 @@ source of truth, and every other version site — each package's
 `importlib.metadata` can't find installed dist-info, e.g. an editable/unbuilt
 checkout), the inter-package dependency lower bounds (capped or not), and a
 handful of app-level `FastAPI(version=...)` literals in the apps that report a
-version without being installed as a dist (hive-conductor, the turing backend,
+version without being installed as a dist (core-host, the turing backend,
 the canvas frontend's lulu service) — must agree with it.
 
 Usage:
@@ -24,7 +24,7 @@ Deliberately NOT covered here (out of E1 scope):
   (`uv.lock`'s `editable = "packages/..."` entries) and goes stale after a
   bump; re-run `uv lock` by hand (or via CI) after bumping.
 - Per-generated-skill/agent-spec version fields (e.g.
-  `packages/hive-conductor/backend/routes/skills.py`'s `forge_skill()`
+  `packages/core.host/backend/routes/skills.py`'s `forge_skill()`
   default, `packages/maistro-canvas/agents/davinci/agent.yaml`'s
   `spec_version`) — those are object/schema versions, not the package or
   app version.
@@ -50,7 +50,7 @@ _VERSION_FALLBACK_RE = re.compile(r'(?:__version__|APP_VERSION) = "([^"]+)-dev"'
 _DICT_VERSION_RE = re.compile(r'"version": "([^"]+)"')
 _KWARG_VERSION_RE = re.compile(r'version="([^"]+)"')
 # An optional `,<N` cap after an inter-package lower bound. Most declarations
-# in the tree are uncapped; hive-conductor's two are not, which is why the
+# in the tree are uncapped; core-host's two are not, which is why the
 # pattern has to admit the clause -- see `_interpkg_pattern` for why it admits
 # only this one shape.
 _UPPER_BOUND = r"(?:\s*,\s*<=?\s*[\d.]+)?"
@@ -139,7 +139,7 @@ def _app_literal(rel_path: str, pattern: re.Pattern[str]) -> Site:
 
 
 # Every [project] `version = "..."` line — root workspace meta-package, all 10
-# library packages, and hive-conductor. The app is not in the publish set, but
+# library packages, and core-host. The app is not in the publish set, but
 # it has carried a pyproject.toml since it was enrolled in the workspace lock
 # and the wheel-imports loop, and the wheel it builds declares a version like
 # any other. A comment here used to say the file did not exist; that is how the
@@ -157,7 +157,7 @@ _PYPROJECT_SITES = [
     _pyproject("packages/maistro-bootstrap/pyproject.toml"),
     _pyproject("packages/maistro-ext-harness/pyproject.toml"),
     _pyproject("packages/maistro-ext-sdk/pyproject.toml"),
-    _pyproject("packages/hive-conductor/pyproject.toml"),
+    _pyproject("packages/core.host/pyproject.toml"),
 ]
 
 # Every package's `__version__`/`APP_VERSION` PackageNotFoundError fallback
@@ -205,7 +205,7 @@ _INTERPKG_SITES = [
     _interpkg_dep("packages/maistro-bootstrap/pyproject.toml", "maistro-core"),
     _interpkg_dep("packages/maistro-evolve/pyproject.toml", "maistro-core"),
     _interpkg_dep("packages/maistro-registry/pyproject.toml", "maistro-core"),
-    # Two rows, not one: hive-conductor names `maistro-core` twice under two
+    # Two rows, not one: core-host names `maistro-core` twice under two
     # different extras, in two different tables (#514), and each expression
     # carries its own bound. A single row would check one and leave the other
     # to drift -- and the drift would be invisible, since a row that matches
@@ -219,18 +219,18 @@ _INTERPKG_SITES = [
     # the expression the file actually holds or the bound stops being checked
     # -- silently, since "found 0" is only a failure because this list said
     # one was expected (#348 repair).
-    _interpkg_dep("packages/hive-conductor/pyproject.toml", "maistro-core[bcrypt,identity,sqlite]"),
-    _interpkg_dep("packages/hive-conductor/pyproject.toml", "maistro-core[observability]"),
+    _interpkg_dep("packages/core.host/pyproject.toml", "maistro-core[bcrypt,identity,sqlite]"),
+    _interpkg_dep("packages/core.host/pyproject.toml", "maistro-core[observability]"),
 ]
 
 # App-level FastAPI(version=...) / dict "version" literals in the apps that
-# report a version at runtime without being installed as a dist. hive-conductor
+# report a version at runtime without being installed as a dist. core-host
 # has a pyproject.toml, but its image runs the sources off `PYTHONPATH` rather
 # than installing the wheel, so there is no dist-info for importlib.metadata to
 # read and the literal is the only value `/health` can return.
 _APP_LITERAL_SITES = [
-    _app_literal("packages/hive-conductor/backend/routes/health.py", _DICT_VERSION_RE),
-    _app_literal("packages/hive-conductor/backend/main.py", _KWARG_VERSION_RE),
+    _app_literal("packages/core.host/backend/routes/health.py", _DICT_VERSION_RE),
+    _app_literal("packages/core.host/backend/main.py", _KWARG_VERSION_RE),
     _app_literal("packages/maistro-turing/backend/main.py", _KWARG_VERSION_RE),
     _app_literal("packages/maistro-canvas/frontend/server/lulu/service.py", _KWARG_VERSION_RE),
 ]

@@ -285,7 +285,7 @@ def test_the_shipped_governed_tool_seam_performs_no_census_model_egress(gate) ->
     the module must stay out of this census. Calling ``tool_executor.clarify``
     here directly would make it a NEW direct model caller needing a separately
     landed authorization (the failure this delegation repaired)."""
-    source = (ROOT / "packages/hive-conductor/backend/services/governed_tools.py").read_text()
+    source = (ROOT / "packages/core.host/backend/services/governed_tools.py").read_text()
     assert gate.find_egress_sites(source, path="governed_tools.py") == ()
     assert not gate.performs_egress(source)
 
@@ -334,13 +334,13 @@ def test_the_provider_boundary_is_classified_as_the_terminal_boundary(gate) -> N
 def test_a_baseline_unreachable_caller_is_classified_separately(gate) -> None:
     finding = gate.EgressFinding(
         module="services.canonical_corpus",
-        identity="@flat/hive-conductor/services.canonical_corpus",
+        identity="@flat/core-host/services.canonical_corpus",
         sites=(),
     )
     assert (
         gate.classify(
             finding,
-            unreachable=frozenset({"@flat/hive-conductor/services.canonical_corpus"}),
+            unreachable=frozenset({"@flat/core-host/services.canonical_corpus"}),
         )
         == gate.UNREACHABLE_LIBRARY
     )
@@ -349,7 +349,7 @@ def test_a_baseline_unreachable_caller_is_classified_separately(gate) -> None:
 def test_a_reachable_caller_is_the_escape_class(gate) -> None:
     finding = gate.EgressFinding(
         module="services.chat_completion",
-        identity="@flat/hive-conductor/services.chat_completion",
+        identity="@flat/core-host/services.chat_completion",
         sites=(),
     )
     assert gate.classify(finding, unreachable=frozenset()) == gate.REACHABLE_ESCAPE
@@ -358,11 +358,11 @@ def test_a_reachable_caller_is_the_escape_class(gate) -> None:
 def test_report_rows_attach_the_reviewed_reachability_disposition(gate) -> None:
     finding = gate.EgressFinding(
         module="services.canonical_corpus",
-        identity="@flat/hive-conductor/services.canonical_corpus",
+        identity="@flat/core-host/services.canonical_corpus",
         sites=(),
     )
     reviewed = {
-        "@flat/hive-conductor/services.canonical_corpus": {
+        "@flat/core-host/services.canonical_corpus": {
             "disposition": "CONNECT",
             "subsystem": "Agent Conductor services",
             "root": "main.py route registration",
@@ -370,7 +370,7 @@ def test_report_rows_attach_the_reviewed_reachability_disposition(gate) -> None:
     }
     (row,) = gate._report_rows(
         {"services.canonical_corpus": finding},
-        unreachable=frozenset({"@flat/hive-conductor/services.canonical_corpus"}),
+        unreachable=frozenset({"@flat/core-host/services.canonical_corpus"}),
         reviewed=reviewed,
     )
     assert row["disposition"] == gate.UNREACHABLE_LIBRARY

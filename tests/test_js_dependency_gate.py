@@ -40,7 +40,7 @@ GUARDDOG_FIXTURES = ROOT / "tests" / "fixtures" / "guarddog"
 DEPENDABOT = ROOT / ".github" / "dependabot.yml"
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 SECURITY_WORKFLOW = ROOT / ".github" / "workflows" / "security.yml"
-HIVE_DOCKERFILE = ROOT / "packages" / "hive-conductor" / "Dockerfile"
+HIVE_DOCKERFILE = ROOT / "packages" / "core.host" / "Dockerfile"
 
 
 def _load(name: str, path: Path) -> Any:
@@ -447,13 +447,13 @@ class TestGuardDogExceptionsBindToScanEvidence:
     #: Versions with a committed GuardDog report: what the tree resolved before
     #: the bump and what it resolves now (oldest first).
     RECORDED: ClassVar[dict[str, tuple[str, ...]]] = {
-        "vite": ("8.3.8", "8.4.0"),  # #2696, packages/hive-conductor/frontend
+        "vite": ("8.3.8", "8.4.0"),  # #2696, packages/core.shell
         "vitest": ("5.1.1", "5.1.2"),  # #2692, packages/maistro-canvas/frontend
     }
 
     #: Surface whose lockfile resolves the recorded package's newest version.
     RECORDED_SURFACE: ClassVar[dict[str, str]] = {
-        "vite": "packages/hive-conductor/frontend",
+        "vite": "packages/core.shell",
         "vitest": "packages/maistro-canvas/frontend",
     }
 
@@ -780,7 +780,7 @@ class TestTheRealRepo:
         )
         dockerfile = HIVE_DOCKERFILE.read_text(encoding="utf-8")
         assert (
-            "COPY packages/hive-conductor/frontend/package.json packages/hive-conductor/frontend/package-lock.json"
+            "COPY packages/core.shell/package.json packages/core.shell/package-lock.json"
             in dockerfile
         )
         assert "RUN npm ci" in dockerfile

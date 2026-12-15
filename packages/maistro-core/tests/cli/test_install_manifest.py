@@ -365,7 +365,7 @@ class TestVersionAndImages:
     def test_image_references_pin_tag(self) -> None:
         refs = manifest_mod.image_references("v1.2.3")
         assert refs["maistro-engine"] == "ghcr.io/agent-stronghold/maistro-engine:v1.2.3"
-        assert refs["hive-conductor"] == "ghcr.io/agent-stronghold/hive-conductor:v1.2.3"
+        assert refs["core-host"] == "ghcr.io/agent-stronghold/core-host:v1.2.3"
 
     def test_image_references_default_to_latest(self) -> None:
         refs = manifest_mod.image_references(None)

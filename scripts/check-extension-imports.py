@@ -196,7 +196,7 @@ def first_party_import_roots(repo_root: Path) -> set[str]:
 
     Used to keep the policy closed: a first-party root that is on neither list
     is a policy gap, and a gap reads to an extension author exactly like a
-    permission. Flat-layout trees (hive-conductor's backend) ship no single
+    permission. Flat-layout trees (core-host's backend) ship no single
     import root under ``src/`` and are outside this inventory by construction.
     """
     roots: set[str] = set()

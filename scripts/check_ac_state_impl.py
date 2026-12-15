@@ -186,7 +186,7 @@ def configured_test_roots() -> list[Path]:
     than a test that does not run.
 
     That invariant is why #267 was fixed by adding
-    `packages/hive-conductor/backend/tests` to `testpaths` rather than by giving
+    `packages/core.host/backend/tests` to `testpaths` rather than by giving
     this function a hand-written list of its own. The Conductor suite really is
     executed -- ci.yml has a step for it -- so the honest repair was to make the
     configuration say so. See the comment beside `testpaths` in `pyproject.toml`
@@ -308,7 +308,7 @@ def _report_unresolvable_anchors(specs: list[dict[str, Any]], adrs: list[dict[st
         "graph\nhas never heard of cannot support that claim, and used to clear the top "
         "rung anyway.\nUse the identity `scripts/check-reachability.py` reports -- dotted "
         "for packages\n(`maistro_rsi.local_loop`), scoped for apps and tooling "
-        "(`@flat/hive-conductor/routes.settings`,\n`@tool/ac_state_notes`)."
+        "(`@flat/core-host/routes.settings`,\n`@tool/ac_state_notes`)."
     )
     return True
 
@@ -535,7 +535,7 @@ def passing_ac_ids(test_roots: list[Path]) -> set[str] | None:
     the roots it happened to hold did not collide. They do now: `tests/` under
     `maistro-core` has no `__init__.py` while `tests/config/` does, so importlib
     mode puts `packages/maistro-core/tests` on `sys.path` and the top-level name
-    `config` binds to that test package -- after which hive-conductor's
+    `config` binds to that test package -- after which core-host's
     `settings_defaults.py` does `from config import get_settings` and gets
     somebody else's module. 29 collection errors, the session interrupted, and
     every criterion in the repository reported unmeasured (#267).

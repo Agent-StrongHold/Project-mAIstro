@@ -12,7 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "check-principal-identity.py"
-ROUTE = "packages/hive-conductor/backend/routes/x.py"
+ROUTE = "packages/core.host/backend/routes/x.py"
 
 
 @pytest.fixture(scope="module")
@@ -126,7 +126,7 @@ def test_main_reaches_verdicts_through_the_bundled_identity(
     assert "ok: 0 tolerated principal-identity violation(s), none new" in out
 
     violation = gate.Violation(
-        "state_user_access", "packages/hive-conductor/backend/routes/new.py", "", "1 access"
+        "state_user_access", "packages/core.host/backend/routes/new.py", "", "1 access"
     )
     monkeypatch.setattr(gate, "collect_violations", lambda: ([violation], 3))
     assert gate.main() == 1

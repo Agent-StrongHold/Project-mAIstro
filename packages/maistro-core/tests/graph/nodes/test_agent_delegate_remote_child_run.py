@@ -611,7 +611,7 @@ class TestTheResolverWiresTheNode:
 
     def test_the_unwired_resolver_still_produces_the_node(self) -> None:
         """`build_node_resolver()` with no arguments is what
-        `hive-conductor/services/dag_agents.py` calls, exactly as it does for
+        `core-host/services/dag_agents.py` calls, exactly as it does for
         `agent.spawn_harness`'s adapters. The node is still constructed; it
         simply has no delegator, and now says so loudly instead of returning a
         result shaped like a refusal."""

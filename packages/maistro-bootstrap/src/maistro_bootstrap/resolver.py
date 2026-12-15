@@ -71,9 +71,9 @@ FEATURES: dict[str, Feature] = {
         id="hive_conductor",
         label="Hive Conductor package (API + UI dev; base compose in package)",
         commands=(
-            "uv pip install -r packages/hive-conductor/backend/requirements.txt",
-            "# Optional UI build: (cd packages/hive-conductor/frontend && npm ci && npm run build)",
-            "# Base compose file: packages/hive-conductor/docker-compose.yml",
+            "uv pip install -r packages/core.host/backend/requirements.txt",
+            "# Optional UI build: (cd packages/core.shell && npm ci && npm run build)",
+            "# Base compose file: packages/core.host/docker-compose.yml",
         ),
     ),
 }
@@ -95,13 +95,13 @@ COMPOSE_ADDONS: dict[str, ComposeAddon] = {
         label="Hive: merge Arize Phoenix fragment (see compose/fragments/phoenix.yml)",
         validate=(
             "# Validate merged compose (Hive + Phoenix, observe profile):",
-            "docker compose -f packages/hive-conductor/docker-compose.yml \\",
-            "  -f packages/hive-conductor/compose/fragments/phoenix.yml --profile observe config",
+            "docker compose -f packages/core.host/docker-compose.yml \\",
+            "  -f packages/core.host/compose/fragments/phoenix.yml --profile observe config",
         ),
         run_with_podman=(
             "# Bring the stack up (requires Podman):",
-            "podman compose -f packages/hive-conductor/docker-compose.yml \\",
-            "  -f packages/hive-conductor/compose/fragments/phoenix.yml --profile observe up -d",
+            "podman compose -f packages/core.host/docker-compose.yml \\",
+            "  -f packages/core.host/compose/fragments/phoenix.yml --profile observe up -d",
         ),
     ),
 }

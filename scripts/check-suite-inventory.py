@@ -65,7 +65,7 @@ ever wanted, add a second opt-in mode rather than making the default brittle.
 
 Two invocation traps (both documented in SUITE-INVENTORY.md; honored here)
 -------------------------------------------------------------------------
-1. ``packages/hive-conductor/backend/tests`` runs under **bare python, never
+1. ``packages/core.host/backend/tests`` runs under **bare python, never
    ``uv run``** — its conftest re-inserts the backend dir at ``sys.path[0]``
    because the monorepo root has a ``services/`` package that shadows its own.
 2. ``formal/`` needs **evolve + rsi** on ``PYTHONPATH``, not just core. Omitting
@@ -75,14 +75,14 @@ Usage
 -----
     python3 scripts/check-suite-inventory.py              # check every suite
     python3 scripts/check-suite-inventory.py --suite formal/
-    python3 scripts/check-suite-inventory.py --suite packages/hive-conductor/tests
+    python3 scripts/check-suite-inventory.py --suite packages/core.host/tests
     python3 scripts/check-suite-inventory.py --show       # render expected counts
     python3 scripts/check-suite-inventory.py --update     # record this change's delta
     python3 scripts/check-suite-inventory.py --update --note 208-delta-ledger
     python3 scripts/check-suite-inventory.py --compact    # fold deltas into baseline
 
 ``--suite`` names a recipe exactly, or a parent directory — every recipe
-beneath it is checked (``packages/hive-conductor/tests`` reaches the nested
+beneath it is checked (``packages/core.host/tests`` reaches the nested
 ``tests/e2e`` suite; its backend suite is a sibling, not a child). An
 argument matching no recipe at all is an error, never a silent no-op.
 """
@@ -188,8 +188,8 @@ RECIPES: dict[str, Recipe] = {
         args=["-o", "addopts="], pythonpath=["packages/maistro-core/src", *_EVOLVE_RSI]
     ),
     # Trap 1 — bare python, never uv.
-    "packages/hive-conductor/backend/tests": Recipe(args=[], bare_python=True),
-    "packages/hive-conductor/tests/e2e": Recipe(args=[], bare_python=True),
+    "packages/core.host/backend/tests": Recipe(args=[], bare_python=True),
+    "packages/core.host/tests/e2e": Recipe(args=[], bare_python=True),
 }
 
 #: A suite row in SUITE-INVENTORY.md's table: `| `path` (note) | where it runs |`.
@@ -765,9 +765,9 @@ def resolve_suites(requested: list[str]) -> tuple[set[str], list[str]]:
     """Map ``--suite`` arguments onto collection recipes.
 
     An argument naming a recipe selects exactly that suite. A parent directory
-    selects every recipe beneath it: ``packages/hive-conductor/tests`` names
+    selects every recipe beneath it: ``packages/core.host/tests`` names
     the nested ``tests/e2e`` suite without repeating the leaf, which is how
-    the directory layout actually nests the hive-conductor suites (the backend
+    the directory layout actually nests the core-host suites (the backend
     suite is a sibling at ``backend/tests``, not a child). Prefix matching is
     component-wise, so ``tests`` reaches ``tests/`` but ``form`` never
     reaches ``formal/``. An argument matching nothing — neither a recipe nor

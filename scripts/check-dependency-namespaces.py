@@ -168,13 +168,13 @@ GENERIC_TOP_LEVEL_NAMES = frozenset(
 #: cannot be shadowed" half of #406, and it has no review escape.
 #:
 #: ``tests/`` holds this map against the actual ``packages/*/src`` trees (and
-#: hive-conductor's remapped flat-layout wheel), so it cannot silently drift
+#: core-host's remapped flat-layout wheel), so it cannot silently drift
 #: from what the workspace really builds. ``_vulture_whitelist`` is excluded
 #: from the maistro-core wheel by hatch config but is first-party source; a
 #: dependency shipping a module of that name would still be an impostor.
 FIRST_PARTY_OWNERS: dict[str, set[str]] = {
     "_vulture_whitelist": {"maistro-core"},
-    "hive_conductor": {"hive-conductor"},
+    "core_host": {"core-host"},
     "maistro": {"maistro-core"},
     "maistro_bootstrap": {"maistro-bootstrap"},
     "maistro_canvas": {"maistro-canvas"},
@@ -240,7 +240,7 @@ REVIEWED_NAMESPACES: dict[str, Reviewed] = {
             "both PyPI releases of the fork (0.1.47, 0.1.48) ship the namespace and bip-utils "
             "pins <0.2.0, so it cannot be upgraded away; shipped images prune it at build time "
             "via scripts/prune-dependency-namespaces.py (Dockerfile, "
-            "packages/hive-conductor/Dockerfile, Dockerfile.rsi-runner) and then run this gate "
+            "packages/core.host/Dockerfile, Dockerfile.rsi-runner) and then run this gate "
             "with --production, which fails if the namespace is importable"
         ),
     ),
@@ -256,7 +256,7 @@ REVIEWED_NAMESPACES: dict[str, Reviewed] = {
             "config no production or test code imports or references); shipped images prune it "
             "at build time via scripts/prune-dependency-namespaces.py (PRUNED_IN_PRODUCTION "
             "below) and then run this gate with --production, which fails if doc is importable; "
-            "the engine, hive-conductor, and engine-research images pip-install from requirements "
+            "the engine, core-host, and engine-research images pip-install from requirements "
             "exports and never install the dev group, so they never see it"
         ),
     ),

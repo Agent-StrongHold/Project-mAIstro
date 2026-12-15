@@ -1,11 +1,11 @@
 """Human session auth for the Turing backend.
 
-Minimal session-cookie login mirroring hive-conductor's posture: POST credentials
+Minimal session-cookie login mirroring core-host's posture: POST credentials
 → opaque session id in the `turing_session` cookie; the middleware resolves the
 cookie back to a user via get_current_user().
 
 GAP: users and password checks are an in-memory dev stub. A production deployment
-reuses hive-conductor's user store + Argon2id verification (the same accounts the
+reuses core-host's user store + Argon2id verification (the same accounts the
 rest of the system uses) rather than this local table. The session/cookie shape
 is kept identical so that swap touches only the user lookup.
 
@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict
 
 router = APIRouter(tags=["auth"])
 
-#: One week, matching hive-conductor's `_COOKIE_MAX_AGE`. A session cookie with
+#: One week, matching core-host's `_COOKIE_MAX_AGE`. A session cookie with
 #: no `max_age` is a *session cookie* in the browser's sense — it lives as long
 #: as the browser process, which on a machine that is never rebooted and a
 #: browser that restores tabs is indefinitely. The AC asks for a bounded
@@ -37,7 +37,7 @@ def _cookie_secure() -> bool:
 
     This cookie carried no `secure` argument at all, so it defaulted to False
     and travelled over plaintext on any non-TLS deployment. Same default and
-    same single-purpose escape as hive-conductor: on by default, and a local
+    same single-purpose escape as core-host: on by default, and a local
     HTTP run says so out loud with TURING_ALLOW_INSECURE_TRANSPORT=1.
     """
     return os.environ.get("TURING_ALLOW_INSECURE_TRANSPORT", "") not in {"1", "true", "TRUE"}

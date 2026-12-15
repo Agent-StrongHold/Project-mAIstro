@@ -42,7 +42,7 @@ def workspace(tmp_path: Path):
 
     `packages/<dist>/src/<pkg>/` for the importable libraries; the scanned file
     is written wherever the test wants it, because what imports is not
-    constrained to those trees -- hive-conductor's flat backend is the whole
+    constrained to those trees -- core-host's flat backend is the whole
     reason this gate exists.
     """
     pkg = tmp_path / "packages" / "thing" / "src" / "thing"
@@ -202,11 +202,11 @@ class TestTheRepository:
         assert {"maistro", "maistro_design", "maistro_canvas"} <= set(roots)
 
     def test_the_conductor_backend_is_in_scope(self, check):
-        """hive-conductor has no wheel, so `verify-wheel-imports.py` skips it by
+        """core-host has no wheel, so `verify-wheel-imports.py` skips it by
         design. It is the package the defect shipped in; a scan that missed it
         would be a gate for everything except the thing that broke."""
         files = {str(p.relative_to(check.REPO_ROOT)) for p in check.source_files()}
-        assert "packages/hive-conductor/backend/services/design_service.py" in files
+        assert "packages/core.host/backend/services/design_service.py" in files
 
     @pytest.mark.timeout(120)
     def test_the_script_exits_zero_on_the_real_tree(self):
@@ -392,7 +392,7 @@ class TestTheScanCoversWhatItClaims:
 
     def test_the_packages_tree_is_still_scanned(self, check):
         files = {str(p.relative_to(check.REPO_ROOT)) for p in check.source_files()}
-        assert "packages/hive-conductor/backend/services/design_service.py" in files
+        assert "packages/core.host/backend/services/design_service.py" in files
 
     def test_widening_did_not_cost_coverage_elsewhere(self, check):
         """Measured when the roots were added: 207 further files, zero new
@@ -451,7 +451,7 @@ class TestMutationBoundaries:
 def backends(tmp_path: Path) -> Path:
     """A `packages/` dir with one flat backend and one that is itself a package.
 
-    The two shapes the real tree has: hive-conductor's `backend/` sits on
+    The two shapes the real tree has: core-host's `backend/` sits on
     `sys.path` with no `__init__.py`; Turing's `backend/` is a package.
     """
     packages = tmp_path / "packages"
@@ -551,4 +551,4 @@ class TestFlatBackendModules:
     def test_the_conductor_backend_is_measured(self, check):
         """A glob that stopped matching would report a clean tree by measuring
         nothing, and the stale check would then fail every entry -- so pin it."""
-        assert "hive-conductor/backend/main.py" in check.flat_backend_entries(check.PACKAGES)
+        assert "core-host/backend/main.py" in check.flat_backend_entries(check.PACKAGES)

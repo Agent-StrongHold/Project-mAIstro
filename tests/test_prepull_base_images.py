@@ -27,18 +27,18 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "prepull-base-images.sh"
-COMPOSE_FILE = ROOT / "packages" / "hive-conductor" / "docker-compose.test.yml"
+COMPOSE_FILE = ROOT / "packages" / "core.host" / "docker-compose.test.yml"
 
 #: The Dockerfiles `docker-build` actually builds, and so the ones the pre-pull
 #: step is given. Kept beside the assertion that they are covered, rather than
 #: only in the workflow, so a change to one without the other fails here.
 BUILT_DOCKERFILES = (
     "Dockerfile",
-    "packages/hive-conductor/Dockerfile",
+    "packages/core.host/Dockerfile",
     "Dockerfile.rsi-runner",
 )
 
-#: The Dockerfiles `packages/hive-conductor/docker-compose.test.yml` builds
+#: The Dockerfiles `packages/core.host/docker-compose.test.yml` builds
 #: (the `hive`, `api-tests` and `e2e-tests` services). This is the coverage a
 #: live develop protected push found missing: `hive-conductor-e2e` and
 #: `hive-conductor-e2e-ui` run `docker compose --build` directly, never call
@@ -46,9 +46,9 @@ BUILT_DOCKERFILES = (
 #: #204 exists to survive -- `python:3.13.15-slim-bookworm: ... connection
 #: reset by peer`.
 COMPOSE_DOCKERFILES = (
-    "packages/hive-conductor/Dockerfile",
-    "packages/hive-conductor/tests/Dockerfile",
-    "packages/hive-conductor/tests/Dockerfile.playwright",
+    "packages/core.host/Dockerfile",
+    "packages/core.host/tests/Dockerfile",
+    "packages/core.host/tests/Dockerfile.playwright",
 )
 
 #: What each e2e job actually builds, and so what each must pre-pull -- not
@@ -61,12 +61,12 @@ COMPOSE_DOCKERFILES = (
 #: going to touch.
 JOB_DOCKERFILES = {
     "hive-conductor-e2e": (
-        "packages/hive-conductor/Dockerfile",
-        "packages/hive-conductor/tests/Dockerfile",
+        "packages/core.host/Dockerfile",
+        "packages/core.host/tests/Dockerfile",
     ),
     "hive-conductor-e2e-ui": (
-        "packages/hive-conductor/Dockerfile",
-        "packages/hive-conductor/tests/Dockerfile.playwright",
+        "packages/core.host/Dockerfile",
+        "packages/core.host/tests/Dockerfile.playwright",
     ),
 }
 

@@ -236,14 +236,14 @@ class TestEverySingleProjectOperationTakesAScope:
 class TestTheHttpSurfacePassesTheScopeDown:
     """Parsed from the Conductor route, which this package cannot import.
 
-    `maistro-design` does not depend on `hive-conductor` and must not start to;
+    `maistro-design` does not depend on `core-host` and must not start to;
     the route is read as a file for the same reason the frontend criteria in
     other specs are.
     """
 
     SOURCE = (
         pathlib.Path(__file__).resolve().parents[2]
-        / "hive-conductor"
+        / "core.host"
         / "backend"
         / "routes"
         / "design.py"

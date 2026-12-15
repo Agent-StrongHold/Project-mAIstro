@@ -2,7 +2,7 @@
 
 Both the terminal wizard (``maistro_bootstrap.wizard`` →
 ``build_bootstrap_credentials``) and the SPA wizard
-(``hive-conductor`` frontend ``Setup.tsx``) read the defaults and
+(``core-host`` frontend ``Setup.tsx``) read the defaults and
 required-flags from here, rather than restating them independently.  The
 ``SetupCompleteBody`` API contract in ``routes/setup.py`` uses the same
 declarations, so an operator who provisions from the terminal gets the same

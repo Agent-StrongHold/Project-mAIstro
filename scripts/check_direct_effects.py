@@ -210,7 +210,7 @@ _EXCLUDED_PRODUCTION_FILES = frozenset(
     {
         # Standalone developer hill-climb driver, invoked manually rather than shipped
         # as an application/runtime path.
-        "packages/hive-conductor/run_hill_climb.py",
+        "packages/core.host/run_hill_climb.py",
     }
 )
 

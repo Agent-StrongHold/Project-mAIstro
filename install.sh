@@ -540,7 +540,7 @@ read_back_effective_ports() {
         engine_read=true
     fi
 
-    published="$(compose_published_port hive-conductor 8101 || true)"
+    published="$(compose_published_port core-host 8101 || true)"
     if [[ -n "$published" ]]; then
         ENGINE_BIND_HOST="$(binding_host_for_urls "${published%:*}")"
         CONDUCTOR_PORT="${published##*:}"
@@ -1903,7 +1903,7 @@ wait_for_conductor_health() {
     until http_ok "${CONDUCTOR_BASE_URL}/health/ready"; do
         attempts=$((attempts + 1))
         if [[ $attempts -gt 60 ]]; then
-            fail "Conductor did not become ready. Check: ${COMPOSE_CMD[*]} ${COMPOSE_FILES[*]} logs hive-conductor"
+            fail "Conductor did not become ready. Check: ${COMPOSE_CMD[*]} ${COMPOSE_FILES[*]} logs core-host"
         fi
         sleep 2
     done

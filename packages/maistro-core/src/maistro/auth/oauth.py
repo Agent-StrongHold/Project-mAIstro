@@ -3,7 +3,7 @@
 Real provider flow replacing the deleted ``maistro.security.oauth`` fabricating
 stub. This module provides *authentication only*: it verifies who the user is
 against an external IdP. Authorization (permissions, roles, sessions) remains
-the product's concern (e.g. hive-conductor's ``HiveUser`` + ``hive_session``).
+the product's concern (e.g. core-host's ``HiveUser`` + ``hive_session``).
 
 Security invariants (tested):
 - No identity is ever returned without a verified provider response.

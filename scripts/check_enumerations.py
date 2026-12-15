@@ -193,9 +193,9 @@ def check_routes() -> tuple[list[Gap], str | None]:
     the authority on what is actually mounted, including routers mounted
     conditionally behind feature flags, and it reports the true method set.
     """
-    backend = REPO / "packages" / "hive-conductor" / "backend"
+    backend = REPO / "packages" / "core.host" / "backend"
     if not backend.is_dir():
-        return [], "hive-conductor backend not present"
+        return [], "core-host backend not present"
 
     # The backend imports sibling workspace packages that are not pip-installed
     # (pytest supplies them via `src` roots in pyproject.toml), so mirror that

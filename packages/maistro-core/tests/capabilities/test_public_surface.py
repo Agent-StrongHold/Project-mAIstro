@@ -1,7 +1,7 @@
 """The capabilities package root publishes the typed workflow-authority surface.
 
 `ApprovalAuthority` and its sign/verify helpers are the canonical approval
-vocabulary consumed by downstream products (hive-conductor's chat gate and
+vocabulary consumed by downstream products (core-host's chat gate and
 approval routes import them). They are re-exported from the package root so
 the public API is importable as `from maistro.capabilities import ...`; this
 test pins that surface so it cannot silently regress (e.g. an `__all__` prune

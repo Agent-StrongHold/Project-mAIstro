@@ -49,8 +49,8 @@ BACKENDS = PACKAGES / "maistro-core" / "src" / "maistro" / "sandbox" / "backends
 #: a real service an operator can run.
 COMPOSE_FILES = (
     ROOT / "deploy" / "docker-compose.prod.yml",
-    ROOT / "packages" / "hive-conductor" / "docker-compose.yml",
-    ROOT / "packages" / "hive-conductor" / "docker-compose.test.yml",
+    ROOT / "packages" / "core.host" / "docker-compose.yml",
+    ROOT / "packages" / "core.host" / "docker-compose.test.yml",
 )
 
 #: Words in the Components column that name a capability rather than a

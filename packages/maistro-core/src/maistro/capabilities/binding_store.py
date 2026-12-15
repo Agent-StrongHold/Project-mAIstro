@@ -108,7 +108,7 @@ class RevocableBindingStore(BindingStore, Protocol):
     implements and which has the semantics boot needs on all three:
     idempotent for an identical Binding, ``ValueError`` for a changed one,
     and ``BindingNotFound`` over a revocation tombstone -- so a restart
-    cannot re-grant an identity an operator withdrew. hive-conductor's
+    cannot re-grant an identity an operator withdrew. core-host's
     self_repair and harness route went through the in-memory ``register``
     and narrowed to that concrete class first, which turned both off on
     exactly the deployments that persist anything; they call ``put`` now

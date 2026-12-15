@@ -3,7 +3,7 @@
 The container gate's Grype cross-check (``--fail-on high --only-fixed``) reads
 the CPython binary shipped inside every runtime image. CPython 3.13.16 and
 3.12.15 binaries carry CVE-2026-115557 (CRITICAL, fixed in 3.13.18 and 3.12.16
-respectively); the gate failed on ``hive-conductor:pr-2059`` at security.yml
+respectively); the gate failed on ``core-host:pr-2059`` at security.yml
 run 43844074725 (job 133219714506) on exactly that finding.
 
 Two contracts closed here:
@@ -87,7 +87,7 @@ def test_security_yml_version_asserts_name_the_pinned_3_13_patch() -> None:
     "dockerfile",
     (
         REPO_ROOT / "Dockerfile",
-        REPO_ROOT / "packages/hive-conductor/Dockerfile",
+        REPO_ROOT / "packages/core.host/Dockerfile",
     ),
     ids=lambda p: p.name,
 )
@@ -127,7 +127,7 @@ def test_the_hive_conductor_e2e_harness_pins_its_own_registered_row() -> None:
     image-pins.json row, not by the CVE-2026-115557 3.12 floor this module
     guards -- so its absence from the 3.12 parametrization above is a
     reviewed contract change, and this test holds the new row closed."""
-    text = (REPO_ROOT / "packages/hive-conductor/tests/Dockerfile").read_text(encoding="utf-8")
+    text = (REPO_ROOT / "packages/core.host/tests/Dockerfile").read_text(encoding="utf-8")
     registered = f"python:3.15-slim@{PYTHON_3_15_ROW['digest']}"
     assert registered in text, f"base pin {registered} not referenced verbatim"
 
@@ -136,10 +136,10 @@ def test_the_hive_conductor_e2e_harness_pins_its_own_registered_row() -> None:
     "dockerfile",
     (
         REPO_ROOT / "Dockerfile",
-        REPO_ROOT / "packages/hive-conductor/Dockerfile",
+        REPO_ROOT / "packages/core.host/Dockerfile",
         REPO_ROOT / "Dockerfile.research",
         REPO_ROOT / "Dockerfile.rsi-runner",
-        REPO_ROOT / "packages/hive-conductor/tests/Dockerfile",
+        REPO_ROOT / "packages/core.host/tests/Dockerfile",
         REPO_ROOT / "deploy/sbx/template/Dockerfile.tests",
     ),
     ids=lambda p: p.name,

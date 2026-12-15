@@ -305,7 +305,7 @@ def _load():
 
     def test_a_directory_without_an_init_does_not_shadow(self, check, tmp_path):
         """A namespace directory loses to a real module, so it is not a
-        collision — `hive-conductor/backend/config/` holds only a TOML file
+        collision — `core-host/backend/config/` holds only a TOML file
         beside `config.py` and must not fail the build."""
         pkg = tmp_path / "packages" / "demo" / "src" / "demo"
         (pkg / "assets").mkdir(parents=True)

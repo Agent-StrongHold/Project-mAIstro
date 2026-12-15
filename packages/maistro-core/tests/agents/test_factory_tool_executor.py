@@ -168,7 +168,7 @@ def test_instantiate_agent_builds_a_runtime_agent_from_a_ready_identity() -> Non
     """``instantiate_agent`` (#840 Slice 4) is the factory's single construction
     path for a caller that already holds a definition -- no manifest walk, but
     the strategy registry is seeded and the wiring rule fires exactly as a full
-    ``create_agents`` run would. hive-conductor's materialization service calls
+    ``create_agents`` run would. core-host's materialization service calls
     it cross-package, so the construction is pinned here, in maistro-core."""
 
     async def executor(tool_name: str, tool_args: dict[str, Any]) -> str:

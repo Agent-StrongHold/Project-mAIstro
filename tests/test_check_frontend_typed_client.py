@@ -13,10 +13,10 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "check-frontend-typed-client.py"
-LOGIN = ROOT / "packages/hive-conductor/frontend/src/pages/Login.tsx"
-API = ROOT / "packages/hive-conductor/frontend/src/lib/api.ts"
+LOGIN = ROOT / "packages/core.shell/src/pages/Login.tsx"
+API = ROOT / "packages/core.shell/src/lib/api.ts"
 # Agents.tsx was deleted in #2273; Backlog still carries hand-typed page shapes.
-BACKLOG = ROOT / "packages/hive-conductor/frontend/src/pages/Backlog.tsx"
+BACKLOG = ROOT / "packages/core.shell/src/pages/Backlog.tsx"
 
 
 @pytest.fixture(scope="module")
@@ -54,13 +54,13 @@ def test_waiver_skips_a_call_site(gate, tmp_path: Path) -> None:
 
 
 def test_new_debt_needs_authorization(gate) -> None:
-    key = "raw_fetch::packages/hive-conductor/frontend/src/pages/Dashboard.tsx:51"
+    key = "raw_fetch::packages/core.shell/src/pages/Dashboard.tsx:51"
     failures = gate.compare({key}, set(), set(), set())
     assert any("NEW frontend typed-client debt" in failure for failure in failures)
 
 
 def test_fixed_debt_must_leave_the_candidate_ledger(gate) -> None:
-    key = "hand_typed::packages/hive-conductor/frontend/src/pages/Backlog.tsx:21:BacklogItem"
+    key = "hand_typed::packages/core.shell/src/pages/Backlog.tsx:21:BacklogItem"
     assert gate.compare(set(), {key}, {key}, set()) == [
         f"{key}: fixed -- delete it from the candidate ledger"
     ]

@@ -412,7 +412,7 @@ def collect_errors(roots: list[str]) -> list[str]:
         "packages/maistro-canvas/tests",
         "packages/maistro-design/tests",
         "packages/maistro-rsi/tests",
-        "packages/hive-conductor/backend/tests",
+        "packages/core.host/backend/tests",
         "tests",
     ]
     all_errors.extend(check_ac_traceability(spec_roots, test_roots))

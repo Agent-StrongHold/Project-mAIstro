@@ -1073,7 +1073,7 @@ class TestPassingPerRoot:
 
     This used to be a single invocation over every root at once, which worked
     only because the roots it held did not collide. Adding
-    `packages/hive-conductor/backend/tests` made them collide -- `tests/config/`
+    `packages/core.host/backend/tests` made them collide -- `tests/config/`
     under maistro-core claims the top-level name `config`, which Hive's flat
     layout also uses -- and the interrupted session reported *every* criterion
     in the repository as unmeasured. Measured: design coverage 17.24% -> 0.0%.

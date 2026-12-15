@@ -15,7 +15,7 @@ Issue-acceptance mapping (each test class names the criterion it proves):
   → `TestCanvasIsABinding`
 - AC-6 "Design Studio can list packs without a pack-specific route becoming
   the product identity" → `TestSelectorListing` (substrate side; the HTTP
-  route lives in hive-conductor's design routes)
+  route lives in core-host's design routes)
 
 M7-A15 (#1614) adds the open pack cohort (`website`, `novel`,
 `training_program`, `interactive`, `small_business`) under the extension

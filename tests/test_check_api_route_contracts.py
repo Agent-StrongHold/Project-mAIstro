@@ -1,6 +1,6 @@
 """In-process proof for the API route-contract gate (#389).
 
-`packages/hive-conductor/backend/tests/test_noop_route_contracts.py` proves the
+`packages/core.host/backend/tests/test_noop_route_contracts.py` proves the
 gate passes on the shipped tree by running it as a subprocess. That is the
 shipped-behavior proof, but a subprocess records no coverage — the diff gate
 scores `scripts/` files, so the gate's own logic must also be exercised in

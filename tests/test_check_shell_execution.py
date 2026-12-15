@@ -166,7 +166,7 @@ class TestTheRepositorysOwnLedger:
         package; a shell added directly here would be the same defect with a
         shorter path."""
         conductor = [
-            entry for entry in gate.discovered() if entry[0].startswith("packages/hive-conductor")
+            entry for entry in gate.discovered() if entry[0].startswith("packages/core.host")
         ]
 
         assert conductor == []

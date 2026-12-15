@@ -52,7 +52,7 @@ GOVERNED: tuple[str, ...] = (
     "packages/maistro-rsi/src",
     "packages/maistro-bootstrap/src",
     "packages/maistro-registry/src",
-    "packages/hive-conductor/backend",
+    "packages/core.host/backend",
 )
 
 #: The one place harness transport is allowed to live: the provider
@@ -67,7 +67,7 @@ BOUNDARY: tuple[str, ...] = (
     # ADR-101 §2 hierarchical orchestration: this module is the *peer* client
     # for maistro's own HarnessRunner adapter-server protocol (it POSTs an
     # ExportBundle to another orchestrator's /v1/harness/sessions, the same
-    # protocol hive-conductor serves). It cannot reach OpenClaw's gateway or
+    # protocol core-host serves). It cannot reach OpenClaw's gateway or
     # Pi's CLI — those speak their own product APIs and stay provider-only.
     "packages/maistro-core/src/maistro/orchestrator/hierarchy.py",
 )

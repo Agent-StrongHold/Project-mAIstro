@@ -32,7 +32,7 @@ DEV = ROOT / "docker-compose.yml"
 PROD = ROOT / "deploy" / "docker-compose.prod.yml"
 
 #: Every gateway name the code reads. Precedence differs by package --
-#: hive-conductor tries LITELLM_API_BASE first, maistro-bootstrap LITELLM_URL --
+#: core-host tries LITELLM_API_BASE first, maistro-bootstrap LITELLM_URL --
 #: so the only safe state is all of them agreeing.
 URL_ALIASES = ("LITELLM_URL", "LITELLM_BASE_URL", "LITELLM_PROXY_URL")
 KEY_ALIASES = ("LITELLM_API_KEY", "LITELLM_PROXY_KEY")
@@ -79,7 +79,7 @@ def _gateway_consumers(rendered: dict[str, dict[str, str]]) -> dict[str, dict[st
 def test_every_gateway_consumer_follows_the_bundled_proxy_by_default() -> None:
     consumers = _gateway_consumers(_render(DEV, DEV_REQUIRED))
 
-    assert {"maistro-engine", "hive-conductor"} <= consumers.keys()
+    assert {"maistro-engine", "core-host"} <= consumers.keys()
     for name, env in consumers.items():
         for alias in URL_ALIASES:
             if alias in env:

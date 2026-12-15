@@ -86,7 +86,7 @@ class TestTheUniverseIsTheGraphsOwn:
         universe = check.load_module_universe()
 
         assert "maistro.runs.store" in universe
-        assert "@flat/hive-conductor/routes.settings" in universe
+        assert "@flat/core-host/routes.settings" in universe
         assert "@tool/ac_state_notes" in universe
 
 

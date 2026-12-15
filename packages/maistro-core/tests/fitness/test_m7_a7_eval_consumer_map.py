@@ -45,7 +45,7 @@ _PACKAGES = _REPO_ROOT / "packages"
 _DESIGN_SRC = _PACKAGES / "maistro-design" / "src"
 _EVOLVE_SRC = _PACKAGES / "maistro-evolve" / "src"
 _RSI_SRC = _PACKAGES / "maistro-rsi" / "src"
-_HIVE_BACKEND = _PACKAGES / "hive-conductor" / "backend"
+_HIVE_BACKEND = _PACKAGES / "core.host" / "backend"
 _RUBRIC_MODULE = _PACKAGES / "maistro-core" / "src" / "maistro" / "personas" / "rubric.py"
 _RSI_REACHABILITY_TEST = _PACKAGES / "maistro-rsi" / "tests" / "test_non_production_reachability.py"
 

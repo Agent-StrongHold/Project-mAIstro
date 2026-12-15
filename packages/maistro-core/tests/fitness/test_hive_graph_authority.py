@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-_SERVICES = Path(__file__).resolve().parents[3] / "hive-conductor" / "backend" / "services"
+_SERVICES = Path(__file__).resolve().parents[3] / "core.host" / "backend" / "services"
 
 
 @pytest.mark.parametrize(

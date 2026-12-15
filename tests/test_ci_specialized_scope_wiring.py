@@ -258,7 +258,7 @@ def test_non_candidate_events_and_foreign_merge_bases_run_unconditionally() -> N
     ("changed_path", "postgres_in_scope"),
     [
         ("docs/ci/MERGE-QUEUE.md", False),
-        ("packages/hive-conductor/backend/services/evolution.py", False),
+        ("packages/core.host/backend/services/evolution.py", False),
         ("alembic.ini", True),
         ("uv.lock", True),
     ],

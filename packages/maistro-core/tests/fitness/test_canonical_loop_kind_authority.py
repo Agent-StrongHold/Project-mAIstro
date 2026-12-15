@@ -39,12 +39,12 @@ _PACKAGES = _REPO_ROOT / "packages"
 #: measures as production coverage, the Canvas frontend server, and the
 #: Hive cage/dags/eval trees the Hive Dockerfile copies into the image.
 _FLAT_APP_ROOTS: tuple[Path, ...] = (
-    _PACKAGES / "hive-conductor" / "backend",
+    _PACKAGES / "core.host" / "backend",
     _PACKAGES / "maistro-turing" / "backend",
     _PACKAGES / "maistro-canvas" / "frontend" / "server",
-    _PACKAGES / "hive-conductor" / "cage",
-    _PACKAGES / "hive-conductor" / "dags",
-    _PACKAGES / "hive-conductor" / "eval",
+    _PACKAGES / "core.host" / "cage",
+    _PACKAGES / "core.host" / "dags",
+    _PACKAGES / "core.host" / "eval",
 )
 
 #: The only module allowed to register the canonical loop kinds. #791's

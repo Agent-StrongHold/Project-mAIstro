@@ -29,9 +29,9 @@ COMPOSE_RELATIVE_FILES = (
     Path("docker-compose.pm-poc.yml"),
     Path("docker-compose.docker-sock.override.example.yml"),
     Path("deploy/docker-compose.prod.yml"),
-    Path("packages/hive-conductor/docker-compose.yml"),
-    Path("packages/hive-conductor/docker-compose.test.yml"),
-    Path("packages/hive-conductor/compose/fragments/phoenix.yml"),
+    Path("packages/core.host/docker-compose.yml"),
+    Path("packages/core.host/docker-compose.test.yml"),
+    Path("packages/core.host/compose/fragments/phoenix.yml"),
     Path("packages/maistro-canvas/frontend/docker-compose.yml"),
 )
 COMPOSE_FILES = tuple(ROOT / relative for relative in COMPOSE_RELATIVE_FILES)
@@ -58,7 +58,7 @@ SERVICE_POLICIES: dict[str, ResourcePolicy] = {
     "maistro-engine": ResourcePolicy(512 * MiB, 4 * GiB, 128, 1024, 0.25, 4.0),
     "maistro-server-1": ResourcePolicy(512 * MiB, 4 * GiB, 128, 1024, 0.25, 4.0),
     "maistro-server-2": ResourcePolicy(512 * MiB, 4 * GiB, 128, 1024, 0.25, 4.0),
-    "hive-conductor": ResourcePolicy(256 * MiB, 2 * GiB, 64, 512, 0.1, 2.0),
+    "core-host": ResourcePolicy(256 * MiB, 2 * GiB, 64, 512, 0.1, 2.0),
     "hive": ResourcePolicy(256 * MiB, 2 * GiB, 64, 512, 0.1, 2.0),
     "postgres": ResourcePolicy(512 * MiB, 4 * GiB, 128, 1024, 0.25, 4.0),
     "postgres-primary": ResourcePolicy(512 * MiB, 4 * GiB, 128, 1024, 0.25, 4.0),

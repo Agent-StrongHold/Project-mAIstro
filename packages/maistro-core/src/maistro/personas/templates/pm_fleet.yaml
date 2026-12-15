@@ -7,7 +7,7 @@
 #   - maistro.agents.program_context.INTERVIEW_TEMPLATES["pm_fleet"] (the
 #     5-question intake script; unchanged, still lives in program_context.py,
 #     listed here only for traceability)
-#   - hive-conductor frontend's src/lib/pmBranding.ts (brand + nav strings,
+#   - core-host frontend's src/lib/pmBranding.ts (brand + nav strings,
 #     verbatim)
 #
 # Runtime reusable identity is owned here and materialized through the generic

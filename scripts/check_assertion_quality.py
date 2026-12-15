@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TEST_ROOTS = (ROOT / "tests", ROOT / "formal", *ROOT.glob("packages/*/tests"))
-DEFAULT_SOURCE_ROOTS = (ROOT / "packages", ROOT / "apps", ROOT / "hive-conductor", ROOT / "tools")
+DEFAULT_SOURCE_ROOTS = (ROOT / "packages", ROOT / "apps", ROOT / "core.host", ROOT / "tools")
 ACTIONABLE_CODES = {"literal_constant_assert"}
 
 

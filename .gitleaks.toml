@@ -43,7 +43,7 @@ paths = [
 ]
 
 [[allowlists]]
-# `packages/hive-conductor/eval/**` is immutable by policy: cage-guard.yml
+# `packages/core.host/eval/**` is immutable by policy: cage-guard.yml
 # auto-rejects any pull request that touches it, so the split-the-literal fix
 # used everywhere else is not available here. The corpus is also the one place
 # where a credential-shaped string is the point -- these are adversarial probes
@@ -51,7 +51,7 @@ paths = [
 description = "Adversarial probe corpus: credential-shaped strings are the fixture, and the path is immutable by policy."
 targetRules = ["generic-api-key"]
 paths = [
-  '''packages/hive-conductor/eval/adversarial/guardrail_probes\.py$''',
+  '''packages/core.host/eval/adversarial/guardrail_probes\.py$''',
 ]
 
 [[allowlists]]
@@ -160,7 +160,7 @@ description = "Deterministic CI-only probe secret in the PR #331 Compose durabil
 targetRules = ["generic-api-key"]
 commits = ["1e4058c3c2cb5148e1b9c2f9b11ac35776e00465"]
 paths = [
-  '''packages/hive-conductor/scripts/verify-compose-durability\.sh$'''
+  '''packages/core.host/scripts/verify-compose-durability\.sh$'''
 ]
 
 [[allowlists]]
@@ -192,7 +192,7 @@ description = "Fake provider-credential sentinel in the PR #2465 public-projecti
 targetRules = ["generic-api-key"]
 commits = ["7e00a4aa818427813399b24160c7bd4676aa362b"]
 paths = [
-  '''packages/hive-conductor/backend/tests/test_dag_failure_public_projection\.py$'''
+  '''packages/core.host/backend/tests/test_dag_failure_public_projection\.py$'''
 ]
 
 [[allowlists]]

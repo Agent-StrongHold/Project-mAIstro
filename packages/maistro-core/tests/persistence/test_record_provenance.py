@@ -218,7 +218,7 @@ async def _stored_provenance(handle: Any, kind: str, outcome_id: int) -> tuple[A
 class TestAnOutcomeNamesItsProducer:
     @pytest.mark.ac("SPEC-083026-b2b5/AC-3")
     async def test_the_canonical_ids_land_beside_the_dag_identity(self, outcomes: Any) -> None:
-        """Not instead of it: `dag_run_id` names a real hive-conductor object
+        """Not instead of it: `dag_run_id` names a real core-host object
         the Conductor UI reads, and ADR-019 puts that on the product side."""
         store, handle, kind = outcomes
         with bind_execution_context(run_id="r-1", node_run_id="nr-1", attempt_id="a-1"):

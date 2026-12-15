@@ -29,10 +29,10 @@
   "captured_from": {
     "commit": "8f9fc22984b9598f5d7d6453a24d1f9239ddd3da",
     "evidence_tests": [
-      "packages/hive-conductor/backend/tests/test_evolution_service.py::test_get_evolution_service_raises_when_not_started",
-      "packages/hive-conductor/backend/tests/test_evolution_service.py::test_run_loop_captures_cycle_exception",
-      "packages/hive-conductor/backend/tests/test_evolution_service.py::test_run_one_cycle_invokes_evolution_cycle",
-      "packages/hive-conductor/backend/tests/test_evolution_service.py::test_status_reports_population_size_and_tournament_stats"
+      "packages/core.host/backend/tests/test_evolution_service.py::test_get_evolution_service_raises_when_not_started",
+      "packages/core.host/backend/tests/test_evolution_service.py::test_run_loop_captures_cycle_exception",
+      "packages/core.host/backend/tests/test_evolution_service.py::test_run_one_cycle_invokes_evolution_cycle",
+      "packages/core.host/backend/tests/test_evolution_service.py::test_status_reports_population_size_and_tournament_stats"
     ]
   },
   "change_reason": "Initial immutable capture before Evolve cycle execution authority is retired.",

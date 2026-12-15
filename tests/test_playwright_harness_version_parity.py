@@ -24,8 +24,8 @@ import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DOCKERFILE = REPO_ROOT / "packages/hive-conductor/tests/Dockerfile.playwright"
-E2E_DIR = REPO_ROOT / "packages/hive-conductor/tests/e2e"
+DOCKERFILE = REPO_ROOT / "packages/core.host/tests/Dockerfile.playwright"
+E2E_DIR = REPO_ROOT / "packages/core.host/tests/e2e"
 
 # `FROM mcr.microsoft.com/playwright:vX.Y.Z-noble@sha256:<64 hex>` -- the
 # digest-pinned base (the digest itself is check-image-pins.py's contract).
@@ -86,7 +86,7 @@ def test_e2e_package_manifest_equals_the_harness_pin() -> None:
     manifest = json.loads((E2E_DIR / "package.json").read_text(encoding="utf-8"))
     declared = manifest["dependencies"]["@playwright/test"]
     assert declared == image, (
-        f"packages/hive-conductor/tests/e2e/package.json declares "
+        f"packages/core.host/tests/e2e/package.json declares "
         f"@playwright/test {declared} while the harness image/pin is "
         f"{image}; keep the manifest annotation in lockstep"
     )
@@ -98,8 +98,8 @@ def test_e2e_lockfile_equals_the_harness_pin() -> None:
     lock = json.loads((E2E_DIR / "package-lock.json").read_text(encoding="utf-8"))
     installed = lock["packages"]["node_modules/@playwright/test"]["version"]
     assert installed == image, (
-        f"packages/hive-conductor/tests/e2e/package-lock.json installs "
+        f"packages/core.host/tests/e2e/package-lock.json installs "
         f"@playwright/test {installed} while the harness image/pin is "
         f"{image}; regenerate the lockfile (`npm install --package-lock-only` "
-        "in packages/hive-conductor/tests/e2e) with the bump"
+        "in packages/core.host/tests/e2e) with the bump"
     )

@@ -21,7 +21,7 @@ DESIGN_SRC = Path(__file__).resolve().parents[1] / "src" / "maistro_design"
 # location scripts/check-design-model-egress.py scans).
 FRONTEND_PAGES = (
     Path(__file__).resolve().parents[2]
-    / "hive-conductor"
+    / "core.host"
     / "frontend"
     / "src"
     / "packages"

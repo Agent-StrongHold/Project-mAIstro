@@ -18,9 +18,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "check-workspace-retirement.py"
-PAGES = "packages/hive-conductor/frontend/src/pages"
-ROUTES = "packages/hive-conductor/backend/routes"
-STORES = "packages/hive-conductor/backend/stores.py"
+PAGES = "packages/core.shell/src/pages"
+ROUTES = "packages/core.host/backend/routes"
+STORES = "packages/core.host/backend/stores.py"
 
 
 @pytest.fixture(scope="module")
@@ -116,12 +116,12 @@ def test_a_live_entry_whose_asset_is_missing_fails(gate, tree: Path) -> None:
 
 
 def test_new_importers_of_a_retiring_page_router_or_store_fail(gate, tree: Path) -> None:
-    _write(tree, "packages/hive-conductor/frontend/src/Home.tsx", 'import D from "./pages/Docs";\n')
-    _write(tree, "packages/hive-conductor/backend/main.py", "from routes import memory\n")
+    _write(tree, "packages/core.shell/src/Home.tsx", 'import D from "./pages/Docs";\n')
+    _write(tree, "packages/core.host/backend/main.py", "from routes import memory\n")
     _write(
-        tree, "packages/hive-conductor/backend/services/x.py", "import stores\nstores.dag_runs\n"
+        tree, "packages/core.host/backend/services/x.py", "import stores\nstores.dag_runs\n"
     )
-    _write(tree, "packages/hive-conductor/backend/tests/test_x.py", "from routes import memory\n")
+    _write(tree, "packages/core.host/backend/tests/test_x.py", "from routes import memory\n")
     entries = [
         _entry(),
         _entry(kind="router", path=f"{ROUTES}/memory.py", disposition="PROJECT"),
@@ -132,18 +132,18 @@ def test_new_importers_of_a_retiring_page_router_or_store_fail(gate, tree: Path)
 
     assert sorted(failures) == sorted(
         [
-            f"{PAGES}/Docs.tsx: NEW importer packages/hive-conductor/frontend/src/Home.tsx"
+            f"{PAGES}/Docs.tsx: NEW importer packages/core.shell/src/Home.tsx"
             " -- a retiring surface may not gain consumers",
-            f"{ROUTES}/memory.py: NEW importer packages/hive-conductor/backend/main.py"
+            f"{ROUTES}/memory.py: NEW importer packages/core.host/backend/main.py"
             " -- a retiring surface may not gain consumers",
-            f"{STORES}::dag_runs: NEW importer packages/hive-conductor/backend/services/x.py"
+            f"{STORES}::dag_runs: NEW importer packages/core.host/backend/services/x.py"
             " -- a retiring surface may not gain consumers",
         ]
     )
 
 
 def test_a_recorded_importer_that_stopped_importing_must_be_pruned(gate, tree: Path) -> None:
-    stale = "packages/hive-conductor/frontend/src/App.tsx"
+    stale = "packages/core.shell/src/App.tsx"
     _write(tree, stale, "export {};\n")
 
     failures = gate.check({"entries": [_entry(importers=[stale])]}, tree)
@@ -152,7 +152,7 @@ def test_a_recorded_importer_that_stopped_importing_must_be_pruned(gate, tree: P
 
 
 def test_keep_entries_may_be_imported_freely(gate, tree: Path) -> None:
-    _write(tree, "packages/hive-conductor/frontend/src/App.tsx", 'import D from "./pages/Docs";\n')
+    _write(tree, "packages/core.shell/src/App.tsx", 'import D from "./pages/Docs";\n')
     keep = _entry(disposition="KEEP", delete_by=None)
 
     assert gate.check({"entries": [keep]}, tree) == []
@@ -163,7 +163,7 @@ def _ledger(*entries: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_an_importer_the_trusted_base_did_not_list_needs_a_landed_grant(gate) -> None:
-    app = "packages/hive-conductor/frontend/src/App.tsx"
+    app = "packages/core.shell/src/App.tsx"
     trusted = _ledger(_entry())
     candidate = _ledger(_entry(importers=[app]))
     key = f"{PAGES}/Docs.tsx::{app}"
@@ -200,20 +200,20 @@ def test_stores_module_aliases_are_tracked(gate, tree: Path) -> None:
     _write(tree, STORES, "dag_runs = JsonStore('dag_runs')\n")
     _write(
         tree,
-        "packages/hive-conductor/backend/services/x.py",
+        "packages/core.host/backend/services/x.py",
         "import stores as legacy\nlegacy.dag_runs\n",
     )
 
     failures = gate.check({"entries": [_entry(kind="store", path=f"{STORES}::dag_runs")]}, tree)
 
     assert failures == [
-        f"{STORES}::dag_runs: NEW importer packages/hive-conductor/backend/services/x.py"
+        f"{STORES}::dag_runs: NEW importer packages/core.host/backend/services/x.py"
         " -- a retiring surface may not gain consumers"
     ]
 
 
 def test_a_new_importer_cannot_be_self_authorized_in_the_candidate_ledger(gate, tree: Path) -> None:
-    app = "packages/hive-conductor/frontend/src/App.tsx"
+    app = "packages/core.shell/src/App.tsx"
     _write(tree, app, 'import D from "./pages/Docs";\n')
     trusted = _ledger(_entry())
     candidate = _ledger(_entry(importers=[app]))

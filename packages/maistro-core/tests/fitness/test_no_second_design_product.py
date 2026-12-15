@@ -48,8 +48,8 @@ import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _PACKAGES = _REPO_ROOT / "packages"
-_FRONTEND_SRC = _PACKAGES / "hive-conductor" / "frontend" / "src"
-_HIVE_BACKEND = _PACKAGES / "hive-conductor" / "backend"
+_FRONTEND_SRC = _PACKAGES / "core.shell" / "src"
+_HIVE_BACKEND = _PACKAGES / "core.host" / "backend"
 _DESIGN_SRC = _PACKAGES / "maistro-design" / "src" / "maistro_design"
 
 #: The Design Studio loop host plus the editors it composes. These are the
@@ -200,7 +200,7 @@ def _design_studio_files() -> list[Path]:
 
 @cache
 def _production_python_files() -> list[Path]:
-    """``packages/*/src`` trees plus the flat hive-conductor backend app."""
+    """``packages/*/src`` trees plus the flat core-host backend app."""
     files: list[Path] = []
     for pkg in sorted(_PACKAGES.iterdir()):
         src = pkg / "src"

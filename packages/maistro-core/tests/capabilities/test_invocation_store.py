@@ -507,7 +507,7 @@ async def test_sqlite_list_effect_with_stable_scope_spans_node_runs(tmp_path) ->
 async def test_list_effect_without_a_node_run_spans_every_node_run(tmp_path) -> None:
     """``node_run_id=None`` (no scope) is the cross-node audit read.
 
-    The develop contract — exercised by hive-conductor's real-model e2e —
+    The develop contract — exercised by core-host's real-model e2e —
     spans every node run under the run for the binding+effect_key pair. SQL
     stores must DROP the discriminator rather than bind NULL: an
     ``= NULL`` comparison matches no row at all, which silently reported

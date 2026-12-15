@@ -33,7 +33,7 @@ SCRIPT = ROOT / "scripts" / "prepull-base-images.sh"
 #: is therefore asserted for provenance only — never against this list.
 PREPULLED_DOCKERFILES = (
     "Dockerfile",
-    "packages/hive-conductor/Dockerfile",
+    "packages/core.host/Dockerfile",
     "Dockerfile.rsi-runner",
 )
 
