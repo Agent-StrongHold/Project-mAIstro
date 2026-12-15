@@ -6,7 +6,7 @@ services:
     image: ${MAISTRO_ENGINE_IMAGE:-maistro-engine:local}
     container_name: maistro-engine
     ports:
-      - "${MAISTRO_BIND_HOST:-127.0.0.1}:${MAISTRO_PORT:-8000}:8000"  # DevSkim: ignore DS162092 until 2027-12-31
+      - "0.0.0.0:8000:8000"  # DevSkim: ignore DS162092 until 2027-12-31
     environment:
       - DB_HOST=postgres
       - DB_PORT=5432
@@ -315,6 +315,7 @@ services:
       context: .
       dockerfile: packages/core.host/Dockerfile
     container_name: maistro-core-host
+    env_file: .env
     ports:
       # UI-only bind, independent of the internal services: CORE_HOST_UI_BIND_HOST
       # governs ONLY this app's published UI/API port. Exposing the Workshop UI
