@@ -1772,6 +1772,20 @@
       "deletion_path": null,
       "issue": "#2861",
       "notes": "One row per composition scope key (home:{workspace} or project:{workspace}:{project}) - the generalized durable layout boundary. Presentation state over canonical resources; no production-driven deletion path yet (#2862 owns the host wiring)."
+    },
+    {
+      "table": "canonical_workshop_agent_grants",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/workspaces/agent_delegation/sqlite_store.py",
+      "data_class": "security_evidence",
+      "retention": "bounded_by_parent",
+      "deletion_path": "maistro.workspaces.sqlite_store:SqliteWorkspaceStore.delete",
+      "issue": "#2882",
+      "parent": "canonical_workspaces",
+      "notes": "Workspace-scoped Workshop Agent delegation grants (#2882). Created by alembic 078 on PostgreSQL and by SqliteWorkshopAgentGrantStore.ensure_schema on SQLite. Historical revoked grants stay durable as security evidence and cascade-delete with their owning Workspace (ON DELETE CASCADE on canonical_workspaces)."
     }
   ]
 }

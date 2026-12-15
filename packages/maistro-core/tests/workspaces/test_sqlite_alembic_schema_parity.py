@@ -47,6 +47,7 @@ SCOPE_TABLES = (
     "canonical_workspaces",
     "canonical_workspace_memberships",
     "canonical_workspace_deletions",
+    "canonical_workshop_agent_grants",
     "canonical_projects",
     "canonical_project_memberships",
     "canonical_project_resources",
@@ -183,6 +184,25 @@ def _spec() -> dict[str, TableSpec]:
                 "deleted_at": ColumnSpec(nullable=False, pg_types=PG_TIMESTAMPTZ),
             },
             primary_key=("workspace_id",),
+        ),
+        "canonical_workshop_agent_grants": TableSpec(
+            # #2882: Workspace-scoped Workshop Agent delegation grants (078 on
+            # PostgreSQL, SqliteWorkshopAgentGrantStore.ensure_schema on SQLite).
+            columns={
+                "grant_id": ColumnSpec(nullable=False),
+                "workspace_id": ColumnSpec(nullable=False),
+                "agent_principal_id": ColumnSpec(nullable=False),
+                "granted_by": ColumnSpec(nullable=False),
+                "scope": ColumnSpec(nullable=False),
+                "granted_at": ColumnSpec(nullable=False, pg_types=PG_TIMESTAMPTZ),
+                "revoked_at": ColumnSpec(nullable=True, pg_types=PG_TIMESTAMPTZ),
+                "revoked_by": ColumnSpec(nullable=True),
+                "payload": ColumnSpec(nullable=False, pg_types=PG_DOC),
+            },
+            primary_key=("grant_id",),
+            foreign_keys=(("workspace_id", "canonical_workspaces", "workspace_id", "c"),),
+            unique_indexes=frozenset({(("agent_principal_id",), "revoked_atisnull")}),
+            indexes=frozenset({(("workspace_id", "granted_at"), "")}),
         ),
         "canonical_projects": TableSpec(
             columns={
@@ -547,12 +567,18 @@ async def test_sqlite_alembic_schema_parity(side: str) -> None:
         try:
             from maistro.goals.sqlite_store import SqliteGoalStore
             from maistro.projects.sqlite_scope_store import SqliteProjectScopeStore
+            from maistro.workspaces.agent_delegation.sqlite_store import (
+                SqliteWorkshopAgentGrantStore,
+            )
             from maistro.workspaces.sqlite_store import SqliteWorkspaceStore
 
             project_store = SqliteProjectScopeStore(conn)
             workspace_store = SqliteWorkspaceStore(conn, project_store=project_store)
             await project_store.ensure_schema()
             await workspace_store.ensure_schema()
+            await SqliteWorkshopAgentGrantStore(
+                conn, workspace_store=workspace_store
+            ).ensure_schema()
             await SqliteGoalStore(conn).ensure_schema()
             _compare("SQLite", False, await _sqlite_actual(conn), spec)
         finally:

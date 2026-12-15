@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
@@ -59,6 +59,9 @@ from .failure import sanitize_failure_message
 from .protocol import DurableRunStore
 from .spine import mirror_lifecycle
 from .types import RECOVERY_CLAIM_UNTIL_KEY, DurableRunRecord
+
+if TYPE_CHECKING:
+    from maistro.runs.store_boundary import RunStoreBoundary
 
 NodeResolver = Callable[[str, Graph], BaseNode[Any, Any]]
 
@@ -264,6 +267,7 @@ async def run_durable_graph(
     provenance: Mapping[str, Any] | None = None,
     blackboard_metadata: Mapping[str, Any] | None = None,
     run_store: RunStore | None = None,
+    run_boundary: RunStoreBoundary | None = None,
     max_steps: int = 256,
 ) -> DurableRunRecord:
     """Compatibility entry point delegating physical work to canonical Attempts.
@@ -286,6 +290,7 @@ async def run_durable_graph(
         provenance=provenance,
         blackboard_metadata=blackboard_metadata,
         run_store=run_store,
+        run_boundary=run_boundary,
         max_steps=max_steps,
     )
 
@@ -296,6 +301,7 @@ async def resume_durable_graph(
     store: DurableRunStore,
     node_resolver: NodeResolver,
     run_store: RunStore | None = None,
+    run_boundary: RunStoreBoundary | None = None,
     max_steps: int = 256,
     now: datetime | None = None,
 ) -> DurableRunRecord:
@@ -307,6 +313,7 @@ async def resume_durable_graph(
         store=store,
         node_resolver=node_resolver,
         run_store=run_store,
+        run_boundary=run_boundary,
         max_steps=max_steps,
         now=now,
     )
