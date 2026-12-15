@@ -108,7 +108,7 @@ class SqliteDecisionStreamStore:
     decides against the same rows."""
 
     def __init__(self, path: str | Path) -> None:
-        self._conn = sqlite3.connect(path, isolation_level=None)
+        self._conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         # WAL lets one process decide while another reads the same stream;
         # busy_timeout makes a concurrent writer wait instead of failing with
         # "database is locked", which would turn a shared ask into two
@@ -191,34 +191,36 @@ class SqliteDecisionStreamStore:
 
     def get(self, kind: str, subject: str, revision: str) -> DecisionRecord | None:
         """The decision record for one ask, or ``None`` when not yet decided."""
-        cursor = self._conn.execute(
-            _SELECT_DECISION_SQL,
-            (kind, subject, revision),
-        )
-        row = cursor.fetchone()
-        if row is None:
-            return None
-        return self._record_from_row(_row_dict(cursor, row))
+        with self._lock:
+            cursor = self._conn.execute(
+                _SELECT_DECISION_SQL,
+                (kind, subject, revision),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                return None
+            return self._record_from_row(_row_dict(cursor, row))
 
     def audit_events(self) -> tuple[DecisionAuditEvent, ...]:
         """The stream's audit trail, in committed write order."""
-        cursor = self._conn.execute(
-            "SELECT seq, event_type, kind, subject, revision, detail, at, decision_id "
-            "FROM decision_stream_audit ORDER BY seq"
-        )
-        return tuple(
-            DecisionAuditEvent(
-                event_id=f"audit-{int(row['seq'])}",
-                event_type=str(row["event_type"]),
-                kind=str(row["kind"]),
-                subject=str(row["subject"]),
-                revision=str(row["revision"]),
-                detail=str(row["detail"]),
-                at=str(row["at"]),
-                decision_id=str(row["decision_id"]),
+        with self._lock:
+            cursor = self._conn.execute(
+                "SELECT seq, event_type, kind, subject, revision, detail, at, decision_id "
+                "FROM decision_stream_audit ORDER BY seq"
             )
-            for row in (_row_dict(cursor, item) for item in cursor.fetchall())
-        )
+            return tuple(
+                DecisionAuditEvent(
+                    event_id=f"audit-{int(row['seq'])}",
+                    event_type=str(row["event_type"]),
+                    kind=str(row["kind"]),
+                    subject=str(row["subject"]),
+                    revision=str(row["revision"]),
+                    detail=str(row["detail"]),
+                    at=str(row["at"]),
+                    decision_id=str(row["decision_id"]),
+                )
+                for row in (_row_dict(cursor, item) for item in cursor.fetchall())
+            )
 
     def _append_audit(
         self,
