@@ -194,6 +194,37 @@ At the unchanged branch head `f328fe387a` (`git fetch origin`: origin/develop st
 
 ## Additional library coverage
 
+## Focused validation round — job 4d3b438b9ea2414a9f1317f031f02809
+
+At the unchanged branch head `bed95947da` (fresh `git fetch origin`: origin/develop still
+`330ca84812` — the 46-identity vulture grant has **not** landed; `quality/vulture-baseline.json`
+still carries zero marketplace rows), every gate was re-executed fresh at this head; driver
+`check-*.log` files were absent from the job directory again, so all logs below are fresh runs
+saved under that job directory:
+
+- `ruff check .` / `ruff format --check .`: exit 0. Targeted pytest (`packages/maistro-core/tests/marketplace`
+  + `packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py`): **41 passed**.
+- AC→test mapping re-read at this head, not trusted from prior rounds: AC1 `test_accept_bounty_with_sufficient_cap_succeeds`
+  (:254, HTLC-funded escrow, sats leave the customer) + `test_release_credits_maistro_and_owner_balances`
+  (:381, both balances read back from the adapter, HTLC consumed, reputation recorded);
+  AC2 :282/:292/:300/:309/:315 (cap refusal whatever the price, no capability-injection parameter,
+  fail-closed default resolvers); AC3 :482/:508 (escrow returned in full, strike recorded with
+  reason/customer/escrow, refund_rate 1.0); AC4 :596 (bench score from the Lightning key,
+  unknown → None, recorded score wins).
+- Gates exit 0: suite inventory (21 suites), reachability (75/1628), dispositions (28 groups),
+  stale-baselines, provenance verify, ratchet provenance, shipped-surface truth (`--require-clean`),
+  `mypy --strict packages/maistro-core/src` (929 files), wheel surface (`uv build --package
+  maistro-core --wheel` + `verify-wheel-imports.py --dist dist/ --only maistro-core --mode bare`,
+  74 checks).
+- CI-exact vulture (`scripts/check-vulture-baseline.py packages/*/src --min-confidence 60
+  --exclude '*/third_party/*'`, `RATCHET_BASE_REV=origin/develop`) exit 1 with the **identical
+  1195 → 1241 signature**: 24 pydantic-declarative-field, 6 dataclass-declarative-field,
+  14 core-public-api-surface, 2 protocol-and-adapter-port — all in `maistro.marketplace`.
+  The blocker remains develop-side (reviewed grant), which is out of scope for this lane by
+  the no-ledger-edit prohibition; no in-branch repair exists that does not delete the
+  deliverable's public surface or fake production wiring.
+- No test, source, ledger, or baseline edit this round; `inventory-delta` unchanged (+36).
+
 Plus the holes the first attempt left: the maistro cannot release its own escrow
 (`test_maistro_cannot_release_its_own_escrow`), Phantom fails closed at release
 (`test_phantom_failing_delivery_cannot_be_released`, `..._rechecked_at_release...`), first
