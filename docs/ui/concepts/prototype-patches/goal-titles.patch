@@ -1,0 +1,464 @@
+diff --git a/packages/hive-conductor/backend/services/home_projections.py b/packages/hive-conductor/backend/services/home_projections.py
+index bf27776a..2913d789 100644
+--- a/packages/hive-conductor/backend/services/home_projections.py
++++ b/packages/hive-conductor/backend/services/home_projections.py
+@@ -151,12 +151,12 @@ async def _goal_items(user_id: str, workspace_id: str) -> list[dict]:
+         goal_id = str(view.get("goal_id") or "")
+         if not goal_id:
+             continue
+-        title = str(
+-            view.get("desired_state")
+-            or view.get("goal_state")
+-            or view.get("execution_disposition")
+-            or goal_id
+-        )
++        # A Goal has no title field. Its readable name is the desired state
++        # its owner recorded on the latest revision; with none recorded the
++        # id names it. A status (goal_state, execution disposition) is never
++        # promoted into a title — that would present a state as a name.
++        desired = view.get("desired_state")
++        title = desired.strip() if isinstance(desired, str) and desired.strip() else goal_id
+         runs = view.get("runs") if isinstance(view.get("runs"), list) else []
+         latest = max(
+             (float(r.get("started_at") or 0) for r in runs if isinstance(r, dict)),
+diff --git a/packages/hive-conductor/backend/tests/test_home_routes.py b/packages/hive-conductor/backend/tests/test_home_routes.py
+index 71f24e17..11b89c03 100644
+--- a/packages/hive-conductor/backend/tests/test_home_routes.py
++++ b/packages/hive-conductor/backend/tests/test_home_routes.py
+@@ -374,19 +374,34 @@ def test_goal_items_maps_inspection_views_and_skips_blank_ids(
+                 "execution_disposition": "waiting_human",
+             },
+             {"goal_id": "g-fallback"},
++            {"goal_id": "g-blank", "desired_state": "   ", "goal_state": "open"},
++            {
++                "goal_id": "g-multiline",
++                "desired_state": "  Ship the cutover\nthen retire the old tree\n",
++            },
+         ]
+ 
+     monkeypatch.setattr(goal_inspection, "list_goal_views", _views)
+     items = asyncio.run(home_projections._goal_items("user", "ws-goals-map"))
+     by_id = {item["resource_id"]: item for item in items}
+-    assert set(by_id) == {"g-desired", "g-state", "g-disposition", "g-fallback"}
++    assert set(by_id) == {
++        "g-desired",
++        "g-state",
++        "g-disposition",
++        "g-fallback",
++        "g-blank",
++        "g-multiline",
++    }
+     assert by_id["g-desired"]["title"] == "Ship cutover"
+     assert by_id["g-desired"]["href"] == "/goals?goal=g-desired"
+     assert by_id["g-desired"]["updated_at"] == 40.0
+-    assert by_id["g-state"]["title"] == "open"
++    # A status is never promoted into a title: no desired state → the id.
++    assert by_id["g-state"]["title"] == "g-state"
+     assert by_id["g-state"]["updated_at"] is None
+-    assert by_id["g-disposition"]["title"] == "waiting_human"
++    assert by_id["g-disposition"]["title"] == "g-disposition"
+     assert by_id["g-fallback"]["title"] == "g-fallback"
++    assert by_id["g-blank"]["title"] == "g-blank"
++    assert by_id["g-multiline"]["title"] == "Ship the cutover\nthen retire the old tree"
+ 
+ 
+ def body_text_of(section: dict[str, Any]) -> str:
+diff --git a/packages/hive-conductor/frontend/src/components/CompositionRenderer.tsx b/packages/hive-conductor/frontend/src/components/CompositionRenderer.tsx
+index 57e5f8da..151aa9bd 100644
+--- a/packages/hive-conductor/frontend/src/components/CompositionRenderer.tsx
++++ b/packages/hive-conductor/frontend/src/components/CompositionRenderer.tsx
+@@ -30,6 +30,8 @@ import {
+   widgetDataPath,
+ } from "../lib/composition";
+ import { Card, Hex } from "./shared";
++import { GoalLabel } from "./goals/GoalLabel";
++import type { GoalView } from "../lib/goalInspection";
+ 
+ function sectionFor(sections: HomeProjectionSection[], kind: string): HomeProjectionSection | null {
+   return sections.find((s) => s.kind === kind) ?? null;
+@@ -200,13 +202,25 @@ function BoundInstanceBody({
+   }
+   const data = snapshot.data;
+   if (data.status === "ok") {
++    // A bound Goal is named the same way everywhere: its recorded desired
++    // state as the heading, the id beside it (components/goals/GoalLabel).
++    const goal =
++      region.resource_type === "goal" && data.data && typeof data.data === "object"
++        ? (data.data as GoalView)
++        : null;
+     return (
+       <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
+         <li style={{ fontSize: 13 }} data-testid="widget-ok">
+-          {title}
+-          <span style={{ display: "block", color: "var(--pencil)", fontSize: 12 }}>
+-            {region.resource_type} · {region.resource_id}
+-          </span>
++          {goal && region.resource_id ? (
++            <GoalLabel goalId={region.resource_id} desiredState={goal.desired_state} stacked />
++          ) : (
++            <>
++              {title}
++              <span style={{ display: "block", color: "var(--pencil)", fontSize: 12 }}>
++                {region.resource_type} · {region.resource_id}
++              </span>
++            </>
++          )}
+         </li>
+       </ul>
+     );
+@@ -450,7 +464,17 @@ export function CompositionRenderer({
+                               fontSize: 13,
+                             }}
+                           >
+-                            {item.title}
++                            {item.resource_type === "goal" ? (
++                              // Home's goal title is the desired state, or
++                              // the id itself when none is recorded.
++                              <GoalLabel
++                                goalId={item.resource_id}
++                                desiredState={item.title === item.resource_id ? null : item.title}
++                                stacked
++                              />
++                            ) : (
++                              item.title
++                            )}
+                           </button>
+                         </li>
+                       ))}
+diff --git a/packages/hive-conductor/frontend/src/components/goals/GoalLabel.tsx b/packages/hive-conductor/frontend/src/components/goals/GoalLabel.tsx
+new file mode 100644
+index 00000000..9e59c2bf
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/components/goals/GoalLabel.tsx
+@@ -0,0 +1,75 @@
++// One way to name a Goal everywhere: the recorded desired state's first line
++// as the heading (full text on hover), the hex id beside it in mono as
++// secondary text. No desired state recorded → the id alone, never a status
++// standing in for a title. See lib/goalTitle.ts.
++import { goalHeading, useGoalDesiredState } from "../../lib/goalTitle";
++
++export function GoalLabel({
++  goalId,
++  desiredState,
++  suffix,
++  stacked = false,
++}: {
++  goalId: string;
++  desiredState: string | null | undefined;
++  /** Extra mono text after the id, e.g. "@ r3". */
++  suffix?: string;
++  /** List rows and cards: heading on one line, id on its own line under
++   * it, and the label fills the remaining width of a flex row. */
++  stacked?: boolean;
++}) {
++  const heading = goalHeading(desiredState);
++  const outer = stacked
++    ? { display: "block", flex: "1 1 auto", minWidth: 0, overflow: "hidden" }
++    : { minWidth: 0 };
++  const id = (
++    <span
++      style={{
++        fontFamily: "var(--mono)",
++        fontSize: 12,
++        color: heading ? "var(--pencil)" : undefined,
++        display: stacked && heading ? "block" : undefined,
++        whiteSpace: stacked ? "nowrap" : undefined,
++        overflow: "hidden",
++        textOverflow: "ellipsis",
++      }}
++    >
++      {goalId}
++      {suffix ? ` ${suffix}` : ""}
++    </span>
++  );
++  if (!heading) return <span style={outer}>{id}</span>;
++  return (
++    <span style={outer} title={heading.full}>
++      <span
++        style={{
++          display: stacked ? "block" : undefined,
++          whiteSpace: stacked ? "nowrap" : undefined,
++          overflow: "hidden",
++          textOverflow: "ellipsis",
++        }}
++      >
++        {heading.text}
++      </span>
++      {stacked ? null : " "}
++      {id}
++    </span>
++  );
++}
++
++/** A Goal named by id only (a backlog item's link, a run's goal context):
++ * reads its desired state from the Workspace's Goal inspection door and
++ * renders the same label. Until that answer arrives — or if the goal is not
++ * visible in this Workspace — the id is shown alone. */
++export function GoalRef({
++  workspaceId,
++  goalId,
++  suffix,
++}: {
++  workspaceId: string | null | undefined;
++  goalId: string;
++  suffix?: string;
++}) {
++  const desiredState = useGoalDesiredState(workspaceId, goalId);
++  return <GoalLabel goalId={goalId} desiredState={desiredState} suffix={suffix} />;
++}
+diff --git a/packages/hive-conductor/frontend/src/components/shared.tsx b/packages/hive-conductor/frontend/src/components/shared.tsx
+index b5739958..02bdabc1 100644
+--- a/packages/hive-conductor/frontend/src/components/shared.tsx
++++ b/packages/hive-conductor/frontend/src/components/shared.tsx
+@@ -613,3 +613,8 @@ export function LoadingSpinner() {
+     </div>
+   );
+ }
++
++/* Goal naming lives with the Goal components; re-exported here so pages whose
++   import lines are pinned by the typed-client baseline (file:line keys) can
++   pick it up without renumbering. */
++export { GoalLabel, GoalRef } from "./goals/GoalLabel";
+diff --git a/packages/hive-conductor/frontend/src/lib/goalTitle.ts b/packages/hive-conductor/frontend/src/lib/goalTitle.ts
+new file mode 100644
+index 00000000..10684b96
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/lib/goalTitle.ts
+@@ -0,0 +1,75 @@
++// Readable Goal headings (NEXT-STEPS step 4).
++//
++// A Goal has no title field — the core model forbids extras, and this UI
++// does not mint one. What it does have is the desired state its owner
++// recorded on the latest revision, which the Goal inspection projection
++// already serves. The heading is that text's first non-empty line, cut at a
++// fixed length with an ellipsis; the full text stays available on hover and
++// in the detail view, and the hex id is always shown beside it as secondary
++// text. When no desired state is recorded there is no heading: the id is
++// shown alone rather than a status or a guess standing in for a title.
++//
++// Home's Goals section (backend/services/home_projections.py `_goal_items`)
++// sends the full desired state as the item title, or the id when none is
++// recorded; the renderer passes it through this same helper.
++
++import { useEffect, useState } from "react";
++import { apiGet } from "./api";
++import type { GoalView } from "./goalInspection";
++
++export const GOAL_HEADING_MAX = 80;
++
++export type GoalHeading = {
++  /** First line of the desired state, truncated with an ellipsis. */
++  text: string;
++  /** The full recorded desired state, for hover and detail. */
++  full: string;
++  truncated: boolean;
++};
++
++export function goalHeading(
++  desiredState: string | null | undefined,
++  max: number = GOAL_HEADING_MAX,
++): GoalHeading | null {
++  if (typeof desiredState !== "string") return null;
++  const full = desiredState.trim();
++  if (!full) return null;
++  const lines = full.split(/\r?\n/).map((line) => line.trim());
++  const first = lines.find((line) => line.length > 0) ?? "";
++  const multiLine = lines.filter((line) => line.length > 0).length > 1;
++  if (first.length > max) {
++    return { text: `${first.slice(0, max - 1).trimEnd()}…`, full, truncated: true };
++  }
++  return { text: multiLine ? `${first}…` : first, full, truncated: multiLine };
++}
++
++/** The recorded desired state for one Goal in one Workspace, read from the
++ * same Goal inspection door the Goals page uses. Answers `null` while
++ * loading, when the goal is not visible, or when nothing is recorded — the
++ * caller then shows the id alone. Keyed to (workspace, goal) so a stale
++ * answer for a previous goal is never shown. */
++export function useGoalDesiredState(
++  workspaceId: string | null | undefined,
++  goalId: string | null | undefined,
++): string | null {
++  const key = workspaceId && goalId ? `${workspaceId}:${goalId}` : null;
++  const [snapshot, setSnapshot] = useState<{ key: string; desired: string | null } | null>(null);
++  useEffect(() => {
++    if (!workspaceId || !goalId) return;
++    let alive = true;
++    const k = `${workspaceId}:${goalId}`;
++    apiGet<GoalView>(
++      `/v1/workspaces/${encodeURIComponent(workspaceId)}/goals/${encodeURIComponent(goalId)}`,
++    )
++      .then((view) => {
++        if (alive) setSnapshot({ key: k, desired: view.desired_state ?? null });
++      })
++      .catch(() => {
++        if (alive) setSnapshot({ key: k, desired: null });
++      });
++    return () => {
++      alive = false;
++    };
++  }, [workspaceId, goalId]);
++  return snapshot && snapshot.key === key ? snapshot.desired : null;
++}
+diff --git a/packages/hive-conductor/frontend/src/pages/Backlog.tsx b/packages/hive-conductor/frontend/src/pages/Backlog.tsx
+index 307f4423..c0f8c1aa 100644
+--- a/packages/hive-conductor/frontend/src/pages/Backlog.tsx
++++ b/packages/hive-conductor/frontend/src/pages/Backlog.tsx
+@@ -8,7 +8,7 @@
+ 
+ import { useCallback, useEffect, useRef, useState } from "react";
+ import { apiGet, apiPost, apiPatch, fallbackMessage, ApiError } from "../lib/api";
+-import { Hex, PageHeader, Modal, useToast } from "../components/shared";
++import { GoalRef, Hex, PageHeader, Modal, useToast } from "../components/shared";
+ 
+ type AutonomyMode =
+   | "autonomous"
+@@ -671,7 +671,7 @@ export default function Backlog() {
+               <Hex variant="accent">{detail.item.status}</Hex>
+               <Hex variant="muted">v{detail.item.version}</Hex>
+               <Hex variant="muted">owner: {detail.item.owner_id}</Hex>
+-              {detail.item.goal_id && <Hex variant="purple">goal: {detail.item.goal_id} @ r{detail.item.goal_revision ?? "?"}</Hex>}
++              {detail.item.goal_id && <Hex variant="purple">goal: <GoalRef workspaceId={detail.item.workspace_id} goalId={detail.item.goal_id} suffix={`@ r${detail.item.goal_revision ?? "?"}`} /></Hex>}
+             </div>
+ 
+             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+diff --git a/packages/hive-conductor/frontend/src/pages/DagRuns.tsx b/packages/hive-conductor/frontend/src/pages/DagRuns.tsx
+index 39529858..d070a753 100644
+--- a/packages/hive-conductor/frontend/src/pages/DagRuns.tsx
++++ b/packages/hive-conductor/frontend/src/pages/DagRuns.tsx
+@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+ import { useNavigate, useSearchParams } from "react-router-dom";
+ import { apiGet } from "../lib/api";
+ import { cancelDagRun, runIsCancellable } from "../lib/dagRuns";
++import { GoalRef } from "../components/goals/GoalLabel";
+ import type { DagEvent, RunDetail, RunSummary } from "../lib/dagRuns";
+ 
+ // Hard-laid topology — matches graph/pm_domain.PM_GRAPH_CONFIG.
+@@ -301,7 +302,12 @@ export default function DagRuns() {
+                   }}
+                   title="Open the Goal this run executes toward"
+                 >
+-                  Goal: {detail.goal_context.goal_id} · revision {detail.goal_context.goal_revision}
++                  Goal:{" "}
++                  <GoalRef
++                    workspaceId={detail.workspace_id}
++                    goalId={detail.goal_context.goal_id}
++                    suffix={`· revision ${detail.goal_context.goal_revision}`}
++                  />
+                 </button>
+               )}
+             </div>
+diff --git a/packages/hive-conductor/frontend/src/pages/Goals.tsx b/packages/hive-conductor/frontend/src/pages/Goals.tsx
+index 847fde7d..d72e19be 100644
+--- a/packages/hive-conductor/frontend/src/pages/Goals.tsx
++++ b/packages/hive-conductor/frontend/src/pages/Goals.tsx
+@@ -27,6 +27,8 @@ import { useWorkspaces } from "../context/WorkspaceContext";
+ import type { GoalView } from "../lib/goalInspection";
+ import { Card, EmptyState, LoadingSpinner, PageHeader } from "../components/shared";
+ import { GoalRunInspector } from "../components/goals/GoalInspector";
++import { GoalLabel } from "../components/goals/GoalLabel";
++import { goalHeading } from "../lib/goalTitle";
+ 
+ const DISPOSITION_LABELS: Record<string, { label: string; color: string }> = {
+   waiting_human: { label: "Waiting for you", color: "#e8a03a" },
+@@ -43,21 +45,39 @@ function disposition(value: string): { label: string; color: string } {
+ 
+ function GoalDetail({
+   view,
++  desiredStateOf,
+   onOpenGoal,
+   onOpenRun,
+   onOpenApprovals,
+ }: {
+   view: GoalView;
++  /** Desired state of another goal on this page (parent/subgoal links). */
++  desiredStateOf: (id: string) => string | null;
+   onOpenGoal: (id: string) => void;
+   onOpenRun: (id: string) => void;
+   onOpenApprovals: (runId: string | null) => void;
+ }) {
+   const disp = disposition(view.execution_disposition);
++  const heading = goalHeading(view.desired_state);
+   return (
+     <div style={{ display: "grid", gap: 12 }}>
+       <Card>
+         <div style={{ display: "flex", alignItems: "baseline", gap: 12, flexWrap: "wrap" }}>
+-          <h3 style={{ margin: 0, fontFamily: "var(--mono)" }}>{view.goal_id}</h3>
++          {/* Heading is the recorded desired state's first line; the full
++              text is under "Wants" below. No desired state → the id is the
++              heading, never a status standing in for a title. */}
++          {heading ? (
++            <h3 style={{ margin: 0, minWidth: 0 }} title={heading.full}>
++              {heading.text}
++            </h3>
++          ) : (
++            <h3 style={{ margin: 0, fontFamily: "var(--mono)" }}>{view.goal_id}</h3>
++          )}
++          {heading && (
++            <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }}>
++              {view.goal_id}
++            </span>
++          )}
+           <span
+             style={{
+               padding: "2px 10px",
+@@ -93,7 +113,7 @@ function GoalDetail({
+           }}
+         >
+           <dt style={{ color: "var(--pencil)" }}>Wants</dt>
+-          <dd style={{ margin: 0 }}>{view.desired_state ?? "not recorded"}</dd>
++          <dd style={{ margin: 0, whiteSpace: "pre-wrap" }}>{view.desired_state ?? "not recorded"}</dd>
+           <dt style={{ color: "var(--pencil)" }}>Done when</dt>
+           <dd style={{ margin: 0 }}>
+             {view.success_conditions.length > 0
+@@ -148,7 +168,10 @@ function GoalDetail({
+                     onOpenGoal(view.parent_goal_id as string);
+                   }}
+                 >
+-                  {view.parent_goal_id}
++                  <GoalLabel
++                    goalId={view.parent_goal_id}
++                    desiredState={desiredStateOf(view.parent_goal_id)}
++                  />
+                 </a>
+                 .{" "}
+               </>
+@@ -166,7 +189,7 @@ function GoalDetail({
+                         onOpenGoal(sub);
+                       }}
+                     >
+-                      {sub}
++                      <GoalLabel goalId={sub} desiredState={desiredStateOf(sub)} />
+                     </a>
+                   </span>
+                 ))}
+@@ -364,16 +387,11 @@ export default function Goals() {
+                             color: "inherit",
+                           }}
+                         >
+-                          <span
+-                            style={{
+-                              fontFamily: "var(--mono)",
+-                              fontSize: 12,
+-                              overflow: "hidden",
+-                              textOverflow: "ellipsis",
+-                            }}
+-                          >
+-                            {g.goal_id}
+-                          </span>
++                          <GoalLabel
++                            goalId={g.goal_id}
++                            desiredState={g.desired_state}
++                            stacked
++                          />
+                           <span style={{ fontSize: 11, color: disp.color, whiteSpace: "nowrap" }}>
+                             {disp.label} · {g.run_count}
+                           </span>
+@@ -389,6 +407,7 @@ export default function Goals() {
+             {selected ? (
+               <GoalDetail
+                 view={selected}
++                desiredStateOf={(id) => goals.find((g) => g.goal_id === id)?.desired_state ?? null}
+                 onOpenGoal={(id) => openGoal(id)}
+                 onOpenRun={(runId) => navigate(`/dag-runs?run=${encodeURIComponent(runId)}`)}
+                 onOpenApprovals={(runId) =>

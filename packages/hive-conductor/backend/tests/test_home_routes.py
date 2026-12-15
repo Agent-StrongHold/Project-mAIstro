@@ -192,7 +192,9 @@ def test_module_fields_round_trip_through_a_full_save(admin_client, authed_clien
 
     r = authed_client.post(
         f"/v1/workspaces/{ws}/home/adaptive/compose",
-        json={"regions": [{"id": "r-note", "kind": "note", "module": "note"}]},
+        json={
+            "regions": [{"id": "r-note", "kind": "note", "module": "note", "reason": "test pick"}]
+        },
     )
     assert r.status_code == 200, r.text
 
@@ -374,19 +376,34 @@ def test_goal_items_maps_inspection_views_and_skips_blank_ids(
                 "execution_disposition": "waiting_human",
             },
             {"goal_id": "g-fallback"},
+            {"goal_id": "g-blank", "desired_state": "   ", "goal_state": "open"},
+            {
+                "goal_id": "g-multiline",
+                "desired_state": "  Ship the cutover\nthen retire the old tree\n",
+            },
         ]
 
     monkeypatch.setattr(goal_inspection, "list_goal_views", _views)
     items = asyncio.run(home_projections._goal_items("user", "ws-goals-map"))
     by_id = {item["resource_id"]: item for item in items}
-    assert set(by_id) == {"g-desired", "g-state", "g-disposition", "g-fallback"}
+    assert set(by_id) == {
+        "g-desired",
+        "g-state",
+        "g-disposition",
+        "g-fallback",
+        "g-blank",
+        "g-multiline",
+    }
     assert by_id["g-desired"]["title"] == "Ship cutover"
     assert by_id["g-desired"]["href"] == "/goals?goal=g-desired"
     assert by_id["g-desired"]["updated_at"] == 40.0
-    assert by_id["g-state"]["title"] == "open"
+    # A status is never promoted into a title: no desired state → the id.
+    assert by_id["g-state"]["title"] == "g-state"
     assert by_id["g-state"]["updated_at"] is None
-    assert by_id["g-disposition"]["title"] == "waiting_human"
+    assert by_id["g-disposition"]["title"] == "g-disposition"
     assert by_id["g-fallback"]["title"] == "g-fallback"
+    assert by_id["g-blank"]["title"] == "g-blank"
+    assert by_id["g-multiline"]["title"] == "Ship the cutover\nthen retire the old tree"
 
 
 def body_text_of(section: dict[str, Any]) -> str:
@@ -765,6 +782,59 @@ def test_the_compose_tool_reports_the_layout_services_refusals(
 
     # None of those refusals wrote anything: the layout is where it was.
     assert home_layouts.load(ws).revision == 1
+
+
+def test_agent_picks_need_a_reason_through_every_door(admin_client, authed_client) -> None:
+    """Route and chat tool answer the same refusal for a reason-less pick, a
+    composed pick reads back marked `origin: agent`, and a PUT cannot mint one."""
+    from services.chat_completion import _tool_compose_home_adaptive
+
+    ws = _create_workspace(admin_client, name="Reasons WS")
+    _add_member(admin_client, ws, "user", "editor")
+    r = authed_client.post(
+        f"/v1/workspaces/{ws}/home/adaptive/compose",
+        json={"regions": [{"id": "agent-mute", "kind": "runs"}]},
+    )
+    assert r.status_code == 422, r.text
+    assert "non-empty reason" in r.text
+
+    _set_tool_workspace(ws)
+    try:
+        refused = asyncio.run(
+            _tool_compose_home_adaptive(
+                {"regions": [{"id": "agent-mute", "kind": "runs", "position": 0}]},
+                "user",
+                None,
+            )
+        )
+    finally:
+        _set_tool_workspace(None)
+    assert refused["composed"] is False
+    assert "non-empty reason" in refused["error"]
+    assert home_layouts.load(ws).revision == 0
+
+    r = authed_client.post(
+        f"/v1/workspaces/{ws}/home/adaptive/compose",
+        json={"regions": [{"id": "agent-runs", "kind": "runs", "reason": "two runs failed"}]},
+    )
+    assert r.status_code == 200, r.text
+    (picked,) = authed_client.get(f"/v1/workspaces/{ws}/home/layout").json()["regions"]
+    assert picked["origin"] == "agent"
+    assert picked["reason"] == "two runs failed"
+
+    # The GET round-trips through PUT with the mark intact; a new region
+    # claiming the mark is stored unmarked.
+    forged = {**picked, "id": "forged", "position": 1}
+    r = authed_client.put(
+        f"/v1/workspaces/{ws}/home/layout",
+        json={"regions": [picked, forged], "expectedRevision": 1},
+    )
+    assert r.status_code == 200, r.text
+    by_id = {
+        x["id"]: x for x in authed_client.get(f"/v1/workspaces/{ws}/home/layout").json()["regions"]
+    }
+    assert by_id["agent-runs"]["origin"] == "agent"
+    assert by_id["forged"]["origin"] is None
 
 
 def test_the_dismiss_tool_refuses_an_empty_identity_without_a_record() -> None:

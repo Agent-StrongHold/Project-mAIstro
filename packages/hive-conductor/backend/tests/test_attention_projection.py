@@ -39,6 +39,7 @@ def _paused_record(
     deadline: datetime | None = None,
     created_at: datetime | None = None,
     extra_metadata: dict[str, Any] | None = None,
+    paused_at: datetime | None = None,
 ) -> DurableRunRecord:
     """A Run paused on one node, shaped as the durable executor persists it."""
     graph = Graph(
@@ -75,6 +76,7 @@ def _paused_record(
                     "kind": kind,
                     "metadata": metadata,
                     "resume_at": deadline.isoformat() if deadline else None,
+                    **({"paused_at": paused_at.isoformat()} if paused_at else {}),
                 }
             },
         },
@@ -1261,3 +1263,166 @@ def test_an_unavailable_evolution_service_contributes_no_pack_promotion_items(
 
     monkeypatch.setattr(evolution_module, "get_evolution_service", _not_started, raising=False)
     assert attention_module._pack_promotion_items(workspace_id="ws-1") == []
+
+
+# --- wait-age grammar: canonical waiting_since / deadline on every item -------
+
+
+async def test_a_pause_carries_its_own_paused_at_and_deadline(run_store) -> None:
+    """The row's age and due time are the pause's persisted fields, verbatim."""
+    ws = await _workspace("admin", "Attention ages")
+    await run_store.create(
+        _paused_record(
+            "att-aged",
+            workspace_id=ws,
+            paused_at=_NOW - timedelta(hours=9),
+            deadline=_NOW + timedelta(minutes=20),
+        )
+    )
+
+    body = await list_attention("admin", ws, now=_NOW)
+
+    assert body is not None
+    (item,) = body["items"]
+    assert item["waiting_since"] == "2026-09-25T03:00:00+00:00"
+    assert item["waiting_since_field"] == "paused_at"
+    assert item["deadline"] == "2026-09-25T12:20:00+00:00"
+    assert item["deadline_field"] == "hitl_deadline"
+    # Nine hours of waiting is still not escalation evidence.
+    assert item["attention_class"] == "time_sensitive"
+
+
+async def test_a_pause_without_paused_at_reports_no_age_rather_than_inventing_one(
+    run_store,
+) -> None:
+    """The Run's created_at is not the pause time; absent stays absent."""
+    ws = await _workspace("admin", "Attention no age")
+    await run_store.create(
+        _paused_record("att-unstamped", workspace_id=ws, created_at=_NOW - timedelta(days=3))
+    )
+
+    body = await list_attention("admin", ws, now=_NOW)
+
+    assert body is not None
+    (item,) = body["items"]
+    assert item["waiting_since"] is None
+    assert item["waiting_since_field"] is None
+    assert item["deadline"] is None
+    assert item["deadline_field"] is None
+
+
+def test_each_source_names_the_field_its_wait_started_from() -> None:
+    """Failed Runs, messages, proposals and pack requests use their own stamps."""
+    from services.attention import (
+        _failed_item,
+        _message_item,
+        _optimizer_item,
+        _pack_promotion_item,
+        _public,
+    )
+
+    failed = _public(
+        _failed_item(
+            {
+                "id": "run-f",
+                "workspace_id": "ws",
+                "status": "failed",
+                "finished_at": "2026-09-25T10:00:00+00:00",
+            }
+        ),
+        1,
+        now=_NOW,
+    )
+    assert (failed["waiting_since"], failed["waiting_since_field"]) == (
+        "2026-09-25T10:00:00+00:00",
+        "finished_at",
+    )
+    assert failed["deadline"] is None
+
+    unfinished = _public(_failed_item({"id": "run-g", "status": "failed"}), 1, now=_NOW)
+    assert unfinished["waiting_since"] is None
+    assert unfinished["waiting_since_field"] is None
+
+    message = _message_item(
+        {"id": "m-1", "priority": "warning", "created_at": "2026-09-25T11:00:00Z"},
+        workspace_id="ws",
+    )
+    assert message is not None
+    assert (message.waiting_since, message.waiting_since_field) == (
+        "2026-09-25T11:00:00Z",
+        "created_at",
+    )
+
+    proposal = _optimizer_item(
+        {
+            "id": "p-1",
+            "decision": "pending",
+            "workspace_id": "ws",
+            "created_at": "2026-09-25T09:30:00Z",
+        },
+        workspace_id="ws",
+    )
+    assert proposal is not None
+    assert proposal.waiting_since == "2026-09-25T09:30:00Z"
+    assert proposal.waiting_since_field == "created_at"
+
+    undated = _optimizer_item(
+        {"id": "p-2", "decision": "pending", "workspace_id": "ws"}, workspace_id="ws"
+    )
+    assert undated is not None
+    assert undated.waiting_since is None
+
+    pack = _pack_promotion_item(
+        SimpleNamespace(
+            request_id="pack-1",
+            trial_id="t",
+            benchmark="b",
+            eval_hash="h",
+            requested_at="2026-09-25T08:00:00+00:00",
+        ),
+        workspace_id="ws",
+    )
+    assert pack is not None
+    assert (pack.waiting_since, pack.waiting_since_field) == (
+        "2026-09-25T08:00:00+00:00",
+        "requested_at",
+    )
+
+
+def test_a_discovery_shows_its_expiry_without_reranking() -> None:
+    """The expiry is shown as the due time but does not become the ranking deadline."""
+    from services.attention import _discovery_item, _public
+
+    item = _discovery_item(
+        {
+            "fingerprint": "fp-1",
+            "title": "Sale",
+            "surfaced_at": "2026-09-25T07:00:00+00:00",
+            "expires_at": "2099-01-01T00:00:00+00:00",
+        },
+        workspace_id="ws",
+        now=_NOW,
+        horizon=timedelta(hours=24),
+    )
+    assert item is not None
+    assert item.deadline is None
+    public = _public(item, 1, now=_NOW)
+    assert public["waiting_since"] == "2026-09-25T07:00:00+00:00"
+    assert public["waiting_since_field"] == "surfaced_at"
+    assert public["deadline"] == "2099-01-01T00:00:00+00:00"
+    assert public["deadline_field"] == "expires_at"
+
+
+def test_a_stack_waits_since_its_earliest_member_pause() -> None:
+    from services.attention import _stack_waiting_since
+
+    paused = {
+        "run-1": "2026-09-25T10:00:00+00:00",
+        "run-2": "2026-09-25T06:00:00Z",
+        "run-3": "not a time",
+    }
+    assert (
+        _stack_waiting_since(frozenset({"run-1", "run-2", "run-3"}), paused)
+        == "2026-09-25T06:00:00Z"
+    )
+    assert _stack_waiting_since(frozenset({"run-9"}), paused) is None

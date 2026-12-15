@@ -64,6 +64,27 @@ class ProvenanceEntry(BaseModel):
     detail: dict[str, Any] = {}
 
 
+#: Who created an item, as the server observed it (D3). ``unknown`` is the
+#: honest answer for items that predate origin stamping: they load with the
+#: default below and are shown as unknown, never guessed from ``source``.
+OriginKind = Literal["human", "agent", "unknown"]
+
+
+class BacklogOrigin(BaseModel):
+    """Server-stamped creation origin. Never accepted from a client.
+
+    ``principal_id`` is the authenticated human for ``human``, the Workspace
+    Agent's stable id for ``agent``; ``on_behalf_of`` names the human whose
+    turn the agent was acting in.
+    """
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    kind: OriginKind = "unknown"
+    principal_id: str | None = None
+    on_behalf_of: str | None = None
+
+
 class BacklogItem(BaseModel):
     # validate_assignment: mutations go through ``setattr`` in the service;
     # every assignment is re-validated so a bad enum or out-of-range priority
@@ -96,6 +117,8 @@ class BacklogItem(BaseModel):
 
     #: Inspection fields required by #99's detail view.
     acceptance_evidence: str = ""
+    #: Free-text "where did this come from" note. Descriptive only: it is
+    #: client-editable, so it is never treated as origin (see ``origin``).
     source: str = ""
     risk: RiskLevel = "medium"
     autonomy_mode: AutonomyMode = DEFAULT_AUTONOMY_MODE
@@ -108,6 +131,10 @@ class BacklogItem(BaseModel):
     #: to its owner; a workspace item answers to its Workspace membership.
     owner_id: str
     workspace_id: str | None = None
+
+    #: Server-stamped creation origin (D3). Not in the service's editable
+    #: field set, so neither create nor edit can take it from a client.
+    origin: BacklogOrigin = Field(default_factory=BacklogOrigin)
 
     #: Optimistic concurrency. Every mutation bumps this; a write that names a
     #: stale version is refused with the current copy attached (recoverable).

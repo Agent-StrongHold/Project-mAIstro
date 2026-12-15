@@ -14,6 +14,11 @@ import {
   hitlCancelPath,
 } from "../lib/approvals";
 import { EmptyState, LoadingSpinner, PageHeader, useToast } from "../components/shared";
+import { WaitAge } from "../components/WaitAge";
+import { useNow } from "../hooks/useNow";
+import { AGE_TICK_MS, staleAfterMsFromTokens } from "../lib/waitAge";
+import { TierPill } from "../components/TierPill";
+import { StandingApprovalOffers } from "../components/StandingApprovalOffers";
 
 /**
  * Minimal Workspace approvals projection (#2278 / Parity P-1).
@@ -30,6 +35,8 @@ export default function ApprovalsPage() {
   const [hitlError, setHitlError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
+  const now = useNow(AGE_TICK_MS);
+  const [staleAfterMs] = useState(staleAfterMsFromTokens);
 
   const loadCaps = useCallback(async () => {
     setCapsError(null);
@@ -127,6 +134,8 @@ export default function ApprovalsPage() {
 
       {loading ? <LoadingSpinner /> : null}
 
+      <StandingApprovalOffers />
+
       <section aria-labelledby="cap-approvals-heading" style={{ marginBottom: 28 }}>
         <h2 id="cap-approvals-heading" style={{ fontFamily: "var(--hand)", fontSize: 18 }}>
           Capability inbox
@@ -150,6 +159,7 @@ export default function ApprovalsPage() {
                   <div>
                     <strong>{req.action}</strong>{" "}
                     <span style={{ opacity: 0.7 }}>[{req.tier}]</span>
+                    <TierPill tier={req.display_tier} />
                     <div style={{ fontSize: 13, marginTop: 4 }}>
                       {req.request_id} · by {req.requester || "unknown"}
                     </div>
@@ -206,7 +216,13 @@ export default function ApprovalsPage() {
                     <Link to={`/dag-runs?run=${encodeURIComponent(item.run_id)}`}>Run {item.run_id}</Link>
                     {" · "}
                     node <code>{item.node_id}</code>
-                    {item.paused_at ? ` · paused ${item.paused_at}` : ""}
+                    {" · "}
+                    <WaitAge
+                      since={item.paused_at}
+                      now={now}
+                      staleAfterMs={staleAfterMs}
+                      testId={`approvals-age-${key}`}
+                    />
                   </div>
                   {Object.keys(item.payload).length > 0 && (
                     <pre

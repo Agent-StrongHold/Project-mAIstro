@@ -1,0 +1,3051 @@
+diff --git a/packages/hive-conductor/backend/main.py b/packages/hive-conductor/backend/main.py
+index 369d7eda..37b8d32c 100644
+--- a/packages/hive-conductor/backend/main.py
++++ b/packages/hive-conductor/backend/main.py
+@@ -68,6 +68,7 @@ from routes import (
+     work_items,
+     workspace_projects,
+     workspaces,
++    worksurfaces,
+     ws,
+ )
+ from routes import metrics as metrics_r
+@@ -458,6 +459,10 @@ def create_app() -> FastAPI:
+     # registers a path the other does.
+     app.include_router(project_widgets.router, prefix="/v1/workspaces")
+     app.include_router(composition.router, prefix="/v1/workspaces")
++    # Named worksurface views + personal layouts (#2806 AC1, D1) over the same
++    # composition store; publish is the one baseline write (gated, see
++    # services/authorization.py).
++    app.include_router(worksurfaces.router, prefix="/v1/workspaces")
+     app.include_router(mcp.router, prefix="/v1/mcp")
+     app.include_router(cli.router, prefix="/v1/cli")
+     app.include_router(containers.router, prefix="/v1/containers")
+diff --git a/packages/hive-conductor/backend/routes/worksurfaces.py b/packages/hive-conductor/backend/routes/worksurfaces.py
+new file mode 100644
+index 00000000..aeaecd94
+--- /dev/null
++++ b/packages/hive-conductor/backend/routes/worksurfaces.py
+@@ -0,0 +1,524 @@
++"""Named worksurface views (#2806 AC1) with personal layouts (D1) — HTTP surface.
++
++A thin adapter over `services.worksurfaces`, for both composition hosts:
++
++- `/{workspace_id}/home/views...` — Workspace Home;
++- `/{workspace_id}/projects/{project_id}/composition/views...` — one Project.
++
++Authorization is the composition routes' own, fail closed: anonymous 401,
++non-member 404, viewer 403 on writes, a Project not visible in this Workspace
++404. Every write lands in the caller's personal layer except
++`POST .../views/publish`, which replaces the host's shared baseline: that path
++is *not* covered by the per-member presentation carve-out
++(`services.authorization`), so the middleware requires an elevated
++`workspaces.write` on top of the in-route writer check.
++
++The legacy flat endpoints (`/home/layout`, `/home/regions...`,
++`/projects/{id}/composition`) are unchanged and keep addressing the host's
++default view in the shared baseline.
++"""
++
++from __future__ import annotations
++
++from collections.abc import Callable
++from typing import Any
++
++from fastapi import APIRouter, HTTPException, Request
++from pydantic import BaseModel, ConfigDict, Field
++from services import home_projections, worksurfaces
++from services.home_layouts import (
++    CompositionScope,
++    LayoutConflictError,
++    LayoutError,
++    LayoutPersistenceError,
++    PinnedRegionWriteError,
++)
++
++from routes.composition import (
++    _authorize_project_host,
++    _require_member,
++    _require_writer,
++    _write_refuse,
++)
++from routes.home import AdaptiveComposeBody, HomeLayoutBody, _regions_from
++
++router = APIRouter(tags=["worksurfaces"])
++
++
++class AddViewBody(BaseModel):
++    model_config = ConfigDict(extra="forbid")
++
++    title: str = Field(min_length=1, max_length=worksurfaces.MAX_TITLE)
++    expectedRevision: int | None = None
++
++
++class RenameViewBody(AddViewBody):
++    pass
++
++
++class ReorderViewsBody(BaseModel):
++    model_config = ConfigDict(extra="forbid")
++
++    viewIds: list[str] = Field(max_length=worksurfaces.MAX_VIEWS)
++    expectedRevision: int | None = None
++
++
++class RevisionBody(BaseModel):
++    model_config = ConfigDict(extra="forbid")
++
++    expectedRevision: int | None = None
++
++
++class AddViewRegionBody(BaseModel):
++    model_config = ConfigDict(extra="forbid")
++
++    module: str = Field(min_length=1, max_length=64)
++    representation: str | None = None
++    config: dict[str, Any] = Field(default_factory=dict)
++    resourceType: str = "none"
++    resourceId: str | None = None
++    pinned: bool = False
++    position: int | None = None
++    reason: str | None = None
++    expectedRevision: int | None = None
++
++
++class RegionControlBody(BaseModel):
++    model_config = ConfigDict(extra="forbid")
++
++    pinned: bool | None = None
++    config: dict[str, Any] | None = None
++    position: int | None = Field(default=None, ge=0)
++    size: str | None = Field(default=None, max_length=8)
++    expectedRevision: int | None = None
++
++
++def _view_dict(view: worksurfaces.MergedView) -> dict[str, Any]:
++    return {
++        "id": view.id,
++        "title": view.title,
++        "order": view.order,
++        "preset": view.preset,
++        "isDefault": view.is_default,
++        "revision": view.revision,
++        "layer": view.layer,
++        "personalOnly": view.personal_only,
++        "personalized": view.personalized,
++        "regions": [r.model_dump(mode="json") for r in view.regions],
++    }
++
++
++def _snapshot_dict(
++    snapshot: worksurfaces.ViewsSnapshot, view_id: str | None = None
++) -> dict[str, Any]:
++    out: dict[str, Any] = {
++        "ok": True,
++        "revision": snapshot.revision,
++        "baselineRevision": snapshot.baseline_revision,
++        "views": [_view_dict(v) for v in snapshot.views],
++        "hiddenViewIds": snapshot.hidden_view_ids,
++    }
++    if view_id is not None:
++        out["view"] = next((_view_dict(v) for v in snapshot.views if v.id == view_id), None)
++    return out
++
++
++async def _scope(
++    request: Request, workspace_id: str, project_id: str | None, *, write: bool
++) -> tuple[str, CompositionScope]:
++    gate = _require_writer if write else _require_member
++    user_id = await gate(request, workspace_id)
++    if project_id is None:
++        return user_id, CompositionScope(host="home", workspace_id=workspace_id)
++    await _authorize_project_host(user_id, workspace_id, project_id)
++    return user_id, CompositionScope(
++        host="project", workspace_id=workspace_id, project_id=project_id
++    )
++
++
++def _run(
++    call: Callable[[], worksurfaces.ViewsSnapshot], view_id: str | None = None
++) -> dict[str, Any]:
++    try:
++        snapshot = call()
++    except (
++        LayoutConflictError,
++        PinnedRegionWriteError,
++        LayoutPersistenceError,
++        LayoutError,
++    ) as exc:
++        raise _write_refuse(exc, "worksurface") from exc
++    return _snapshot_dict(snapshot, view_id)
++
++
++# --- shared implementations (one per operation, both hosts) ----------------
++
++
++async def _list(request: Request, ws: str, pid: str | None) -> dict[str, Any]:
++    user_id, scope = await _scope(request, ws, pid, write=False)
++    return _run(lambda: worksurfaces.list_views(scope, user_id))
++
++
++async def _add(request: Request, ws: str, pid: str | None, body: AddViewBody) -> dict[str, Any]:
++    user_id, scope = await _scope(request, ws, pid, write=True)
++    return _run(
++        lambda: worksurfaces.add_view(
++            scope, user_id, title=body.title, expected_revision=body.expectedRevision
++        )
++    )
++
++
++async def _reorder(
++    request: Request, ws: str, pid: str | None, body: ReorderViewsBody
++) -> dict[str, Any]:
++    user_id, scope = await _scope(request, ws, pid, write=True)
++    return _run(
++        lambda: worksurfaces.reorder_views(
++            scope, user_id, body.viewIds, expected_revision=body.expectedRevision
++        )
++    )
++
++
++async def _publish(
++    request: Request, ws: str, pid: str | None, body: RevisionBody
++) -> dict[str, Any]:
++    user_id, scope = await _scope(request, ws, pid, write=True)
++    return _run(
++        lambda: worksurfaces.publish_views(scope, user_id, expected_revision=body.expectedRevision)
++    )
++
++
++async def _rename(
++    request: Request, ws: str, pid: str | None, view_id: str, body: RenameViewBody
++) -> dict[str, Any]:
++    user_id, scope = await _scope(request, ws, pid, write=True)
++    return _run(
++        lambda: worksurfaces.rename_view(
++            scope, user_id, view_id, title=body.title, expected_revision=body.expectedRevision
++        ),
++        view_id,
++    )
++
++
++async def _delete(
++    request: Request, ws: str, pid: str | None, view_id: str, body: RevisionBody
++) -> dict[str, Any]:
++    user_id, scope = await _scope(request, ws, pid, write=True)
++    return _run(
++        lambda: worksurfaces.delete_view(
++            scope, user_id, view_id, expected_revision=body.expectedRevision
++        )
++    )
++
++
++async def _reset(
++    request: Request, ws: str, pid: str | None, view_id: str, body: RevisionBody
++) -> dict[str, Any]:
++    user_id, scope = await _scope(request, ws, pid, write=True)
++    return _run(
++        lambda: worksurfaces.reset_view(
++            scope, user_id, view_id, expected_revision=body.expectedRevision
++        ),
++        view_id,
++    )
++
++
++async def _save_regions(
++    request: Request, ws: str, pid: str | None, view_id: str, body: HomeLayoutBody
++) -> dict[str, Any]:
++    user_id, scope = await _scope(request, ws, pid, write=True)
++    try:
++        regions = _regions_from(body.regions)
++    except ValueError as exc:
++        raise HTTPException(status_code=422, detail=str(exc)) from exc
++    return _run(
++        lambda: worksurfaces.save_view_regions(
++            scope, user_id, view_id, regions, expected_revision=body.expectedRevision
++        ),
++        view_id,
++    )
++
++
++async def _add_region(
++    request: Request, ws: str, pid: str | None, view_id: str, body: AddViewRegionBody
++) -> dict[str, Any]:
++    user_id, scope = await _scope(request, ws, pid, write=True)
++    return _run(
++        lambda: worksurfaces.add_view_region(
++            scope,
++            user_id,
++            view_id,
++            module=body.module,
++            representation=body.representation,
++            config=body.config,
++            resource_type=body.resourceType,
++            resource_id=body.resourceId,
++            pinned=body.pinned,
++            position=body.position,
++            reason=body.reason,
++            expected_revision=body.expectedRevision,
++        ),
++        view_id,
++    )
++
++
++async def _control(
++    request: Request,
++    ws: str,
++    pid: str | None,
++    view_id: str,
++    region_id: str,
++    control: str,
++    body: RegionControlBody,
++) -> dict[str, Any]:
++    user_id, scope = await _scope(request, ws, pid, write=True)
++    return _run(
++        lambda: worksurfaces.region_control(
++            scope,
++            user_id,
++            view_id,
++            region_id,
++            control,
++            pinned=body.pinned,
++            config=body.config,
++            position=body.position,
++            size=body.size,
++            expected_revision=body.expectedRevision,
++        ),
++        view_id,
++    )
++
++
++async def _compose(
++    request: Request, ws: str, pid: str | None, view_id: str, body: AdaptiveComposeBody
++) -> dict[str, Any]:
++    user_id, scope = await _scope(request, ws, pid, write=True)
++    try:
++        regions = _regions_from(body.regions)
++    except ValueError as exc:
++        raise HTTPException(status_code=422, detail=str(exc)) from exc
++    return _run(
++        lambda: worksurfaces.compose_adaptive_view(
++            scope, user_id, view_id, regions, expected_revision=body.expectedRevision
++        ),
++        view_id,
++    )
++
++
++async def _widget_data(
++    request: Request, ws: str, pid: str | None, view_id: str, instance_id: str
++) -> dict[str, Any]:
++    """One instance's bound data, for an instance in the caller's merged view.
++
++    The binding comes from the caller's own view, never the request: an id
++    that is not a region of that view is 404, exactly like the flat route."""
++    user_id, scope = await _scope(request, ws, pid, write=False)
++    try:
++        snapshot = worksurfaces.list_views(scope, user_id)
++    except (LayoutPersistenceError, LayoutError) as exc:
++        raise _write_refuse(exc, "worksurface") from exc
++    view = next((v for v in snapshot.views if v.id == view_id), None)
++    region = next((r for r in view.regions if r.id == instance_id), None) if view else None
++    if region is None:
++        raise HTTPException(status_code=404, detail="no such widget instance")
++    if region.resource_type in ("none", None) or region.resource_id is None:
++        return {
++            "workspace_id": ws,
++            "instance_id": instance_id,
++            "status": "unsupported",
++            "reason": "this instance does not bind a canonical resource",
++            "data": None,
++        }
++    result = await home_projections.widget_data(
++        user_id, ws, resource_type=region.resource_type, resource_id=region.resource_id
++    )
++    return {"instance_id": instance_id, **result}
++
++
++# --- Home host ---------------------------------------------------------------
++
++
++@router.get("/{workspace_id}/home/views")
++async def list_home_views(workspace_id: str, request: Request) -> dict[str, Any]:
++    """The caller's Home views: the shared baseline merged with their layer."""
++    return await _list(request, workspace_id, None)
++
++
++@router.post("/{workspace_id}/home/views")
++async def add_home_view(workspace_id: str, body: AddViewBody, request: Request) -> dict[str, Any]:
++    return await _add(request, workspace_id, None, body)
++
++
++@router.post("/{workspace_id}/home/views/order")
++async def reorder_home_views(
++    workspace_id: str, body: ReorderViewsBody, request: Request
++) -> dict[str, Any]:
++    return await _reorder(request, workspace_id, None, body)
++
++
++@router.post("/{workspace_id}/home/views/publish")
++async def publish_home_views(
++    workspace_id: str, body: RevisionBody, request: Request
++) -> dict[str, Any]:
++    """Replace the shared Home baseline with the caller's views (gated)."""
++    return await _publish(request, workspace_id, None, body)
++
++
++@router.post("/{workspace_id}/home/views/{view_id}/rename")
++async def rename_home_view(
++    workspace_id: str, view_id: str, body: RenameViewBody, request: Request
++) -> dict[str, Any]:
++    return await _rename(request, workspace_id, None, view_id, body)
++
++
++@router.post("/{workspace_id}/home/views/{view_id}/delete")
++async def delete_home_view(
++    workspace_id: str, view_id: str, body: RevisionBody, request: Request
++) -> dict[str, Any]:
++    return await _delete(request, workspace_id, None, view_id, body)
++
++
++@router.post("/{workspace_id}/home/views/{view_id}/reset")
++async def reset_home_view(
++    workspace_id: str, view_id: str, body: RevisionBody, request: Request
++) -> dict[str, Any]:
++    return await _reset(request, workspace_id, None, view_id, body)
++
++
++@router.put("/{workspace_id}/home/views/{view_id}/regions")
++async def save_home_view_regions(
++    workspace_id: str, view_id: str, body: HomeLayoutBody, request: Request
++) -> dict[str, Any]:
++    return await _save_regions(request, workspace_id, None, view_id, body)
++
++
++@router.post("/{workspace_id}/home/views/{view_id}/regions")
++async def add_home_view_region(
++    workspace_id: str, view_id: str, body: AddViewRegionBody, request: Request
++) -> dict[str, Any]:
++    return await _add_region(request, workspace_id, None, view_id, body)
++
++
++@router.post("/{workspace_id}/home/views/{view_id}/regions/{region_id}/{control}")
++async def control_home_view_region(
++    workspace_id: str,
++    view_id: str,
++    region_id: str,
++    control: str,
++    body: RegionControlBody,
++    request: Request,
++) -> dict[str, Any]:
++    return await _control(request, workspace_id, None, view_id, region_id, control, body)
++
++
++@router.post("/{workspace_id}/home/views/{view_id}/adaptive/compose")
++async def compose_home_view_adaptive(
++    workspace_id: str, view_id: str, body: AdaptiveComposeBody, request: Request
++) -> dict[str, Any]:
++    """The Agent's adaptive write into the requesting user's personal layer."""
++    return await _compose(request, workspace_id, None, view_id, body)
++
++
++@router.get("/{workspace_id}/home/views/{view_id}/widget-data/{instance_id}")
++async def home_view_widget_data(
++    workspace_id: str, view_id: str, instance_id: str, request: Request
++) -> dict[str, Any]:
++    return await _widget_data(request, workspace_id, None, view_id, instance_id)
++
++
++# --- Project host ------------------------------------------------------------
++
++
++@router.get("/{workspace_id}/projects/{project_id}/composition/views")
++async def list_project_views(
++    workspace_id: str, project_id: str, request: Request
++) -> dict[str, Any]:
++    return await _list(request, workspace_id, project_id)
++
++
++@router.post("/{workspace_id}/projects/{project_id}/composition/views")
++async def add_project_view(
++    workspace_id: str, project_id: str, body: AddViewBody, request: Request
++) -> dict[str, Any]:
++    return await _add(request, workspace_id, project_id, body)
++
++
++@router.post("/{workspace_id}/projects/{project_id}/composition/views/order")
++async def reorder_project_views(
++    workspace_id: str, project_id: str, body: ReorderViewsBody, request: Request
++) -> dict[str, Any]:
++    return await _reorder(request, workspace_id, project_id, body)
++
++
++@router.post("/{workspace_id}/projects/{project_id}/composition/views/publish")
++async def publish_project_views(
++    workspace_id: str, project_id: str, body: RevisionBody, request: Request
++) -> dict[str, Any]:
++    """Replace the Project's published baseline with the caller's views (gated)."""
++    return await _publish(request, workspace_id, project_id, body)
++
++
++@router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/rename")
++async def rename_project_view(
++    workspace_id: str, project_id: str, view_id: str, body: RenameViewBody, request: Request
++) -> dict[str, Any]:
++    return await _rename(request, workspace_id, project_id, view_id, body)
++
++
++@router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/delete")
++async def delete_project_view(
++    workspace_id: str, project_id: str, view_id: str, body: RevisionBody, request: Request
++) -> dict[str, Any]:
++    return await _delete(request, workspace_id, project_id, view_id, body)
++
++
++@router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/reset")
++async def reset_project_view(
++    workspace_id: str, project_id: str, view_id: str, body: RevisionBody, request: Request
++) -> dict[str, Any]:
++    return await _reset(request, workspace_id, project_id, view_id, body)
++
++
++@router.put("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions")
++async def save_project_view_regions(
++    workspace_id: str, project_id: str, view_id: str, body: HomeLayoutBody, request: Request
++) -> dict[str, Any]:
++    return await _save_regions(request, workspace_id, project_id, view_id, body)
++
++
++@router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions")
++async def add_project_view_region(
++    workspace_id: str, project_id: str, view_id: str, body: AddViewRegionBody, request: Request
++) -> dict[str, Any]:
++    return await _add_region(request, workspace_id, project_id, view_id, body)
++
++
++@router.post(
++    "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/{control}"
++)
++async def control_project_view_region(
++    workspace_id: str,
++    project_id: str,
++    view_id: str,
++    region_id: str,
++    control: str,
++    body: RegionControlBody,
++    request: Request,
++) -> dict[str, Any]:
++    return await _control(request, workspace_id, project_id, view_id, region_id, control, body)
++
++
++@router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/compose")
++async def compose_project_view_adaptive(
++    workspace_id: str, project_id: str, view_id: str, body: AdaptiveComposeBody, request: Request
++) -> dict[str, Any]:
++    return await _compose(request, workspace_id, project_id, view_id, body)
++
++
++@router.get(
++    "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/widget-data/{instance_id}"
++)
++async def project_view_widget_data(
++    workspace_id: str, project_id: str, view_id: str, instance_id: str, request: Request
++) -> dict[str, Any]:
++    return await _widget_data(request, workspace_id, project_id, view_id, instance_id)
+diff --git a/packages/hive-conductor/backend/services/authorization.py b/packages/hive-conductor/backend/services/authorization.py
+index 3688b760..7e3940df 100644
+--- a/packages/hive-conductor/backend/services/authorization.py
++++ b/packages/hive-conductor/backend/services/authorization.py
+@@ -135,6 +135,11 @@ def _per_member_presentation_carveout(method: str, parts: list[str]) -> bool:
+         return False
+     if parts[2] != "workspaces":
+         return False
++    # Publishing a worksurface baseline (#2806, D1) replaces what every other
++    # member sees, so it is not a per-member presentation write: it falls
++    # through to the workspaces.write gate (permission_policy UI_MUTATIONS).
++    if [part for part in parts if part][-2:] == ["views", "publish"]:
++        return False
+     return parts[4] == "home" or (
+         len(parts) >= 7 and parts[4] == "projects" and parts[6] == "composition"
+     )
+diff --git a/packages/hive-conductor/backend/services/permission_policy.py b/packages/hive-conductor/backend/services/permission_policy.py
+index ddf18016..a3c97d90 100644
+--- a/packages/hive-conductor/backend/services/permission_policy.py
++++ b/packages/hive-conductor/backend/services/permission_policy.py
+@@ -193,6 +193,21 @@ UI_MUTATIONS: tuple[ProtectedOperation, ...] = (
+     ProtectedOperation(
+         "DELETE", "/v1/workspaces/{workspace_id}", "workspaces.write", "delete a workspace"
+     ),
++    # Worksurface layouts are personal by default (D1); publishing replaces
++    # the shared baseline every member falls back to, so it is gated here
++    # (the per-member presentation carve-out excludes the publish suffix).
++    ProtectedOperation(
++        "POST",
++        "/v1/workspaces/{workspace_id}/home/views/publish",
++        "workspaces.write",
++        "publish the shared Home layout",
++    ),
++    ProtectedOperation(
++        "POST",
++        "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/views/publish",
++        "workspaces.write",
++        "publish a project baseline layout",
++    ),
+ )
+ 
+ # The bootstrap account is a daily driver, not a second administrator.  It is
+diff --git a/packages/hive-conductor/backend/services/worksurfaces.py b/packages/hive-conductor/backend/services/worksurfaces.py
+new file mode 100644
+index 00000000..c47929b7
+--- /dev/null
++++ b/packages/hive-conductor/backend/services/worksurfaces.py
+@@ -0,0 +1,900 @@
++"""Named worksurface views over the shared composition runtime (#2806 AC1, D1).
++
++A composition host (Workspace Home, or one canonical Project) used to hold one
++flat region list. A *worksurface* is a named view of that host: a stable view
++id, a title, an order, and its own region list and revision. Home / Know / Do
++/ Make are the seeded presets for a new host — presets, not a fixed set: users
++add, rename, reorder and delete views.
++
++Layering (owner decision D1 — personal by default over an optional published
++baseline):
++
++- **Baseline.** One document per host (`baseline:<scope key>`) lists the
++  host's shared views. The *default* view's regions are not copied into it:
++  they stay in the existing flat `home_layouts` row for the host. That is the
++  migration contract — an existing flat layout *is* the default view, with
++  no data copied or lost, and every legacy reader and writer (`GET/PUT
++  /home/layout`, the granular region controls, the Agent's flat compose
++  tool) keeps addressing the same row it always did.
++- **Personal.** One document per (principal, host) holds that member's
++  overrides of baseline views (title, order, hidden, regions) plus views only
++  they have. Reads merge baseline + personal; every write through this
++  service lands in the caller's personal layer. A baseline view the member
++  never touched keeps following the baseline, so a later publish reaches it.
++- **Publish.** The only write to the baseline here, permission-gated at the
++  route: the caller's merged views become the host's baseline, and the
++  caller's personal layer is cleared (it now *is* the baseline).
++
++The Agent's adaptive write (`compose_adaptive_view`) targets the requesting
++user's personal layer and keeps the pinned-region rule of
++`home_layouts.compose_adaptive_scope`: it may only fill unpinned space.
++
++Durability follows `home_layouts`: one lock (the same `_save_lock`, so a
++publish and a flat write cannot interleave), revision-checked writes, and a
++read-back from the durable row so a write that did not land is not a success.
++"""
++
++from __future__ import annotations
++
++import json
++import logging
++import re
++import uuid
++from collections.abc import Callable
++from datetime import UTC, datetime
++from itertools import count
++from typing import Any, Literal
++from urllib.parse import quote
++
++import stores
++from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
++
++from services import composition_modules, home_layouts
++from services.dashboard_layouts import _backend, _settle
++from services.home_layouts import (
++    REGION_SIZES,
++    CompositionScope,
++    HomeLayout,
++    HomeLayoutRecord,
++    HomeRegion,
++    LayoutConflictError,
++    LayoutError,
++    LayoutPersistenceError,
++    PinnedRegionWriteError,
++)
++from services.model_store import JsonStore
++
++logger = logging.getLogger("hive.worksurfaces")
++
++SCHEMA_VERSION = 1
++STORE_NAME = "worksurface_views"
++
++#: The view backed by the host's flat `home_layouts` row. Stable on every host.
++DEFAULT_VIEW_ID = "home"
++#: Minted ids for user-added views; presets use their bare preset name.
++VIEW_ID_PREFIX = "wv-"
++#: A host with more views than this is a navigation problem, not a layout.
++MAX_VIEWS = 24
++MAX_TITLE = 64
++
++_VIEW_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
++
++RegionControl = Literal["pin", "configure", "move", "resize", "remove"]
++REGION_CONTROLS: tuple[str, ...] = ("pin", "configure", "move", "resize", "remove")
++
++view_store: JsonStore = stores.register_json_store(JsonStore(STORE_NAME))
++
++
++class WorksurfaceView(BaseModel):
++    """One named view as stored (baseline view, or a personal-only view)."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    id: str
++    title: str
++    order: int = 0
++    #: `home` / `know` / `do` / `make` for a seeded preset; `None` otherwise.
++    preset: str | None = None
++    #: The default view's regions live in the flat `home_layouts` row, so
++    #: `regions`/`revision` here are unused for it.
++    is_default: bool = False
++    revision: int = 0
++    regions: list[HomeRegion] = Field(default_factory=list)
++
++    @field_validator("id")
++    @classmethod
++    def _shape_id(cls, value: str) -> str:
++        if not _VIEW_ID.fullmatch(value):
++            raise ValueError(f"view id {value!r} is not a view id")
++        return value
++
++    @field_validator("title")
++    @classmethod
++    def _shape_title(cls, value: str) -> str:
++        return _clean_title(value)
++
++
++class BaselineViews(BaseModel):
++    """The host's shared views. Written by seeding/migration and by publish."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    schema_version: int = SCHEMA_VERSION
++    revision: int = 0
++    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
++    origin: Literal["seeded", "migrated", "published"] = "seeded"
++    published_by: str | None = None
++    views: list[WorksurfaceView] = Field(default_factory=list)
++
++
++class ViewOverride(BaseModel):
++    """One member's override of one baseline view. `None` means "follow the
++    baseline" for that field."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    title: str | None = None
++    order: int | None = None
++    hidden: bool = False
++    regions: list[HomeRegion] | None = None
++    revision: int = 0
++
++
++class PersonalViews(BaseModel):
++    """One member's personal layer for one host."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    schema_version: int = SCHEMA_VERSION
++    revision: int = 0
++    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
++    overrides: dict[str, ViewOverride] = Field(default_factory=dict)
++    views: list[WorksurfaceView] = Field(default_factory=list)
++
++
++class MergedView(BaseModel):
++    """What a client renders for one view: baseline merged with the caller's layer."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    id: str
++    title: str
++    order: int
++    preset: str | None
++    is_default: bool
++    revision: int
++    regions: list[HomeRegion]
++    #: Where this view's regions come from for this caller.
++    layer: Literal["baseline", "personal"]
++    #: A view only this caller has (not in the baseline).
++    personal_only: bool = False
++    #: The caller has any override of a baseline view (title/order/regions).
++    personalized: bool = False
++
++
++class ViewsSnapshot(BaseModel):
++    model_config = ConfigDict(extra="forbid")
++
++    #: The caller's personal-layer revision: list operations check against it.
++    revision: int
++    #: The host baseline's revision: publish checks against it.
++    baseline_revision: int
++    views: list[MergedView]
++    #: Baseline views this caller deleted from their layer (restorable by reset).
++    hidden_view_ids: list[str] = Field(default_factory=list)
++
++
++def _clean_title(value: str) -> str:
++    title = " ".join(str(value).split())
++    if not title:
++        raise ValueError("a view needs a title")
++    if len(title) > MAX_TITLE:
++        raise ValueError(f"a view title holds at most {MAX_TITLE} characters")
++    return title
++
++
++# ---------------------------------------------------------------------------
++# Keys and durable documents
++# ---------------------------------------------------------------------------
++
++
++def _baseline_key(scope: CompositionScope) -> str:
++    return f"baseline:{scope.durable_key()}"
++
++
++def _personal_key(scope: CompositionScope, principal: str) -> str:
++    if not isinstance(principal, str) or not principal.strip():
++        raise LayoutError("a personal layout needs an authenticated principal")
++    # Quoted so a principal id can never contain the ':' separator.
++    return f"personal:{quote(principal, safe='')}:{scope.durable_key()}"
++
++
++def _load_doc[T: BaseModel](key: str, model: type[T]) -> T | None:
++    raw = view_store.get(key)
++    if not isinstance(raw, dict):
++        return None
++    try:
++        return model.model_validate(raw)
++    except ValidationError:
++        # A preference document a future build wrote (or a past build broke)
++        # degrades to "not written yet"; the next write replaces it.
++        logger.warning("worksurface document %r was unreadable; serving empty", key)
++        return None
++
++
++def _write_doc(key: str, doc: BaselineViews | PersonalViews) -> None:
++    """Upsert, then confirm against the durable row (not the cache dict)."""
++    try:
++        view_store[key] = doc.model_dump(mode="json")
++    except Exception as exc:
++        raise LayoutPersistenceError(f"the worksurface store refused {key!r}: {exc}") from exc
++    backend = _backend(view_store)
++    if backend is None:
++        confirmed = view_store.get(key)
++    else:
++        _settle(backend)
++        document = backend.get_raw(STORE_NAME, key)
++        confirmed = json.loads(document) if document else None
++    if not isinstance(confirmed, dict) or confirmed.get("revision") != doc.revision:
++        raise LayoutPersistenceError(
++            f"the worksurface document {key!r} did not read back at revision {doc.revision}"
++        )
++
++
++# ---------------------------------------------------------------------------
++# Presets and migration
++# ---------------------------------------------------------------------------
++
++
++def _preset_regions(preset: str) -> list[HomeRegion]:
++    """Regions a seeded preset starts with. Kind references only — the
++    projection read resolves what each shows; nothing here is data."""
++    kinds: dict[str, list[str]] = {
++        "do": ["goals", "backlog", "attention", "runs"],
++        "make": ["design"],
++    }
++    if preset == "know":
++        # No knowledge-folder module exists yet; a labelled note says so
++        # rather than borrowing another module's data.
++        regions = [
++            HomeRegion(
++                id="preset-know-note",
++                kind="note",
++                config={
++                    "text": "Know: saved sources and briefs will appear here once the "
++                    "knowledge folder module ships."
++                },
++            )
++        ]
++    else:
++        regions = [
++            HomeRegion(id=f"preset-{preset}-{kind}", kind=kind, position=index)  # type: ignore[arg-type]
++            for index, kind in enumerate(kinds.get(preset, []))
++        ]
++    return home_layouts._resolve_regions(regions)
++
++
++def _default_view(title: str = "Home") -> WorksurfaceView:
++    return WorksurfaceView(id=DEFAULT_VIEW_ID, title=title, order=0, preset="home", is_default=True)
++
++
++def seed_views() -> list[WorksurfaceView]:
++    """Home / Know / Do / Make — the presets a new host starts with."""
++    return [
++        _default_view(),
++        *(
++            WorksurfaceView(
++                id=preset, title=title, order=index, preset=preset, regions=_preset_regions(preset)
++            )
++            for index, (preset, title) in enumerate(
++                (("know", "Know"), ("do", "Do"), ("make", "Make")), start=1
++            )
++        ),
++    ]
++
++
++def _initial_baseline(scope: CompositionScope) -> BaselineViews:
++    """A host's first baseline: a host that already saved a flat layout
++    migrates to exactly one default view (its layout, untouched); a new host
++    is seeded with the presets."""
++    if home_layouts.load_scope(scope).revision:
++        return BaselineViews(revision=1, origin="migrated", views=[_default_view()])
++    return BaselineViews(revision=1, origin="seeded", views=seed_views())
++
++
++def _baseline(scope: CompositionScope) -> BaselineViews:
++    """The host's baseline, written once on first touch so the seed-vs-migrate
++    decision is made exactly once and later flat saves cannot flip it."""
++    key = _baseline_key(scope)
++    doc = _load_doc(key, BaselineViews)
++    if doc is not None:
++        return doc
++    doc = _initial_baseline(scope)
++    try:
++        _write_doc(key, doc)
++    except LayoutPersistenceError as exc:
++        # The views can still be served; the next touch retries the write.
++        logger.warning("worksurface baseline for %r was not persisted: %s", key, exc)
++    return doc
++
++
++def _scope_from_flat_key(key: str) -> CompositionScope | None:
++    if key.startswith("project:"):
++        parts = key.split(":")
++        if len(parts) != 3:
++            return None
++        return CompositionScope(host="project", workspace_id=parts[1], project_id=parts[2])
++    if not key.strip():
++        return None
++    return CompositionScope(host="home", workspace_id=key)
++
++
++def migrate_flat_layouts() -> int:
++    """Give every host that has a flat layout but no views catalog its default
++    view. Idempotent; returns how many hosts it migrated. Reads do the same
++    lazily, so running this is an optimization, not a precondition."""
++    migrated = 0
++    with home_layouts._save_lock:
++        for key in list(home_layouts._store().keys()):
++            if not isinstance(key, str):
++                continue
++            try:
++                scope = _scope_from_flat_key(key)
++            except ValidationError:
++                scope = None
++            if scope is None or _load_doc(_baseline_key(scope), BaselineViews) is not None:
++                continue
++            _write_doc(_baseline_key(scope), _initial_baseline(scope))
++            migrated += 1
++    return migrated
++
++
++# ---------------------------------------------------------------------------
++# Merge
++# ---------------------------------------------------------------------------
++
++
++def _personal(scope: CompositionScope, principal: str) -> PersonalViews:
++    return _load_doc(_personal_key(scope, principal), PersonalViews) or PersonalViews()
++
++
++def _merge(
++    scope: CompositionScope, baseline: BaselineViews, personal: PersonalViews
++) -> tuple[list[MergedView], list[str]]:
++    flat = home_layouts.effective_scope(scope)
++    merged: list[MergedView] = []
++    hidden: list[str] = []
++    for view in baseline.views:
++        override = personal.overrides.get(view.id)
++        if override is not None and override.hidden and not view.is_default:
++            hidden.append(view.id)
++            continue
++        if view.is_default:
++            regions, revision = list(flat.layout.regions), flat.revision
++        else:
++            regions, revision = list(view.regions), view.revision
++        layer: Literal["baseline", "personal"] = "baseline"
++        if override is not None and override.regions is not None:
++            regions, revision, layer = list(override.regions), override.revision, "personal"
++        merged.append(
++            MergedView(
++                id=view.id,
++                title=(override.title if override and override.title else view.title),
++                order=(override.order if override and override.order is not None else view.order),
++                preset=view.preset,
++                is_default=view.is_default,
++                revision=revision,
++                regions=regions,
++                layer=layer,
++                personalized=override is not None,
++            )
++        )
++    for view in personal.views:
++        merged.append(
++            MergedView(
++                id=view.id,
++                title=view.title,
++                order=view.order,
++                preset=view.preset,
++                is_default=False,
++                revision=view.revision,
++                regions=list(view.regions),
++                layer="personal",
++                personal_only=True,
++            )
++        )
++    merged.sort(key=lambda v: (v.order, v.id))
++    return merged, hidden
++
++
++def _snapshot(
++    scope: CompositionScope, baseline: BaselineViews, personal: PersonalViews
++) -> ViewsSnapshot:
++    views, hidden = _merge(scope, baseline, personal)
++    return ViewsSnapshot(
++        revision=personal.revision,
++        baseline_revision=baseline.revision,
++        views=views,
++        hidden_view_ids=hidden,
++    )
++
++
++def list_views(scope: CompositionScope, principal: str) -> ViewsSnapshot:
++    """The caller's views for this host: baseline merged with their layer."""
++    with home_layouts._save_lock:
++        baseline = _baseline(scope)
++        return _snapshot(scope, baseline, _personal(scope, principal))
++
++
++def _find(views: list[MergedView], view_id: str) -> MergedView:
++    for view in views:
++        if view.id == view_id:
++            return view
++    raise LayoutError(f"no view {view_id!r} on this surface")
++
++
++def _as_record(view: MergedView) -> HomeLayoutRecord:
++    """A conflict carries the view's current regions so the caller can retry."""
++    return HomeLayoutRecord(revision=view.revision, layout=HomeLayout(regions=view.regions))
++
++
++def _list_conflict(expected: int | None, personal: PersonalViews) -> None:
++    if expected is not None and expected != personal.revision:
++        raise LayoutConflictError(expected, HomeLayoutRecord(revision=personal.revision))
++
++
++def _commit_personal(
++    scope: CompositionScope, principal: str, baseline: BaselineViews, personal: PersonalViews
++) -> ViewsSnapshot:
++    written = personal.model_copy(
++        update={"revision": personal.revision + 1, "updated_at": datetime.now(UTC)}
++    )
++    _write_doc(_personal_key(scope, principal), written)
++    return _snapshot(scope, baseline, written)
++
++
++# ---------------------------------------------------------------------------
++# View list operations (personal layer)
++# ---------------------------------------------------------------------------
++
++
++def add_view(
++    scope: CompositionScope,
++    principal: str,
++    *,
++    title: str,
++    expected_revision: int | None = None,
++) -> ViewsSnapshot:
++    """Add an empty view to the caller's layer, after the last view."""
++    try:
++        clean = _clean_title(title)
++    except ValueError as exc:
++        raise LayoutError(str(exc)) from exc
++    with home_layouts._save_lock:
++        baseline = _baseline(scope)
++        personal = _personal(scope, principal)
++        _list_conflict(expected_revision, personal)
++        views, _hidden = _merge(scope, baseline, personal)
++        if len(views) >= MAX_VIEWS:
++            raise LayoutError(f"a surface holds at most {MAX_VIEWS} views; delete one first")
++        view = WorksurfaceView(
++            id=f"{VIEW_ID_PREFIX}{uuid.uuid4().hex[:12]}",
++            title=clean,
++            order=max((v.order for v in views), default=-1) + 1,
++        )
++        personal = personal.model_copy(update={"views": [*personal.views, view]})
++        return _commit_personal(scope, principal, baseline, personal)
++
++
++def _override(personal: PersonalViews, view_id: str) -> ViewOverride:
++    current = personal.overrides.get(view_id)
++    return current.model_copy() if current is not None else ViewOverride()
++
++
++def _with_override(personal: PersonalViews, view_id: str, override: ViewOverride) -> PersonalViews:
++    return personal.model_copy(update={"overrides": {**personal.overrides, view_id: override}})
++
++
++def _with_personal_view(personal: PersonalViews, view: WorksurfaceView) -> PersonalViews:
++    return personal.model_copy(
++        update={"views": [view if v.id == view.id else v for v in personal.views]}
++    )
++
++
++def _personal_view(personal: PersonalViews, view_id: str) -> WorksurfaceView:
++    return next(v for v in personal.views if v.id == view_id).model_copy()
++
++
++def rename_view(
++    scope: CompositionScope,
++    principal: str,
++    view_id: str,
++    *,
++    title: str,
++    expected_revision: int | None = None,
++) -> ViewsSnapshot:
++    try:
++        clean = _clean_title(title)
++    except ValueError as exc:
++        raise LayoutError(str(exc)) from exc
++    with home_layouts._save_lock:
++        baseline = _baseline(scope)
++        personal = _personal(scope, principal)
++        _list_conflict(expected_revision, personal)
++        view = _find(_merge(scope, baseline, personal)[0], view_id)
++        if view.personal_only:
++            stored = _personal_view(personal, view_id)
++            stored.title = clean
++            personal = _with_personal_view(personal, stored)
++        else:
++            override = _override(personal, view_id)
++            override.title = clean
++            personal = _with_override(personal, view_id, override)
++        return _commit_personal(scope, principal, baseline, personal)
++
++
++def reorder_views(
++    scope: CompositionScope,
++    principal: str,
++    view_ids: list[str],
++    *,
++    expected_revision: int | None = None,
++) -> ViewsSnapshot:
++    """Set the caller's view order. `view_ids` must name every visible view once."""
++    with home_layouts._save_lock:
++        baseline = _baseline(scope)
++        personal = _personal(scope, principal)
++        _list_conflict(expected_revision, personal)
++        views, _hidden = _merge(scope, baseline, personal)
++        if sorted(view_ids) != sorted(v.id for v in views):
++            raise LayoutError("a reorder must name every view on this surface exactly once")
++        by_id = {v.id: v for v in views}
++        for index, view_id in enumerate(view_ids):
++            if by_id[view_id].personal_only:
++                stored = _personal_view(personal, view_id)
++                stored.order = index
++                personal = _with_personal_view(personal, stored)
++            else:
++                override = _override(personal, view_id)
++                override.order = index
++                personal = _with_override(personal, view_id, override)
++        return _commit_personal(scope, principal, baseline, personal)
++
++
++def delete_view(
++    scope: CompositionScope,
++    principal: str,
++    view_id: str,
++    *,
++    expected_revision: int | None = None,
++) -> ViewsSnapshot:
++    """Delete a view from the caller's layer.
++
++    A personal-only view is dropped with its regions. A baseline view is
++    hidden for this caller only (restorable with `reset_view`); the baseline
++    and other members are untouched. The default view backs the host's flat
++    layout, which legacy readers and the Agent's flat compose still address,
++    so it can be renamed and moved but not deleted.
++    """
++    with home_layouts._save_lock:
++        baseline = _baseline(scope)
++        personal = _personal(scope, principal)
++        _list_conflict(expected_revision, personal)
++        view = _find(_merge(scope, baseline, personal)[0], view_id)
++        if view.is_default:
++            raise LayoutError(
++                "the default view holds the surface's main layout and cannot be deleted"
++            )
++        if view.personal_only:
++            personal = personal.model_copy(
++                update={"views": [v for v in personal.views if v.id != view_id]}
++            )
++        else:
++            personal = _with_override(personal, view_id, ViewOverride(hidden=True))
++        return _commit_personal(scope, principal, baseline, personal)
++
++
++def reset_view(
++    scope: CompositionScope,
++    principal: str,
++    view_id: str,
++    *,
++    expected_revision: int | None = None,
++) -> ViewsSnapshot:
++    """Drop the caller's override of a baseline view so it follows the
++    baseline again (also restores a deleted baseline view)."""
++    with home_layouts._save_lock:
++        baseline = _baseline(scope)
++        personal = _personal(scope, principal)
++        _list_conflict(expected_revision, personal)
++        if view_id not in {v.id for v in baseline.views}:
++            raise LayoutError(f"{view_id!r} is not a shared view, so there is nothing to reset")
++        overrides = {k: v for k, v in personal.overrides.items() if k != view_id}
++        personal = personal.model_copy(update={"overrides": overrides})
++        return _commit_personal(scope, principal, baseline, personal)
++
++
++# ---------------------------------------------------------------------------
++# Region writes inside one view (personal layer)
++# ---------------------------------------------------------------------------
++
++
++def _store_regions(
++    personal: PersonalViews, view: MergedView, regions: list[HomeRegion]
++) -> PersonalViews:
++    if view.personal_only:
++        stored = _personal_view(personal, view.id)
++        stored.regions = regions
++        stored.revision = view.revision + 1
++        return _with_personal_view(personal, stored)
++    override = _override(personal, view.id)
++    override.regions = regions
++    override.revision = view.revision + 1
++    return _with_override(personal, view.id, override)
++
++
++def _write_regions(
++    scope: CompositionScope,
++    principal: str,
++    view_id: str,
++    build: Callable[[list[HomeRegion]], list[HomeRegion]],
++    *,
++    expected_revision: int | None,
++) -> ViewsSnapshot:
++    """One user-authority region write: build the new list from the view's
++    current regions, resolve/validate it exactly like a flat save, and store
++    it in the caller's personal layer."""
++    with home_layouts._save_lock:
++        baseline = _baseline(scope)
++        personal = _personal(scope, principal)
++        view = _find(_merge(scope, baseline, personal)[0], view_id)
++        if expected_revision is not None and expected_revision != view.revision:
++            raise LayoutConflictError(expected_revision, _as_record(view))
++        candidate = build([r.model_copy() for r in view.regions])
++        try:
++            resolved = home_layouts._resolved_layout(HomeLayout(regions=candidate))
++        except ValidationError as exc:
++            raise LayoutError(str(exc)) from exc
++        home_layouts._validate_module_kinds(resolved.regions)
++        personal = _store_regions(personal, view, resolved.regions)
++        return _commit_personal(scope, principal, baseline, personal)
++
++
++def _dense(regions: list[HomeRegion]) -> list[HomeRegion]:
++    return [r.model_copy(update={"position": i}) for i, r in enumerate(regions)]
++
++
++def save_view_regions(
++    scope: CompositionScope,
++    principal: str,
++    view_id: str,
++    regions: list[HomeRegion],
++    *,
++    expected_revision: int | None = None,
++) -> ViewsSnapshot:
++    """Replace one view's regions in the caller's layer (the full-save door)."""
++    return _write_regions(
++        scope, principal, view_id, lambda _current: regions, expected_revision=expected_revision
++    )
++
++
++def add_view_region(
++    scope: CompositionScope,
++    principal: str,
++    view_id: str,
++    *,
++    module: str,
++    representation: str | None = None,
++    config: dict[str, Any] | None = None,
++    resource_type: str = "none",
++    resource_id: str | None = None,
++    pinned: bool = False,
++    position: int | None = None,
++    reason: str | None = None,
++    expected_revision: int | None = None,
++) -> ViewsSnapshot:
++    try:
++        spec = composition_modules.resolve(module)
++        region = HomeRegion(
++            id=home_layouts._mint_instance_id(spec.module_id),
++            kind=spec.kind,  # type: ignore[arg-type]
++            pinned=pinned,
++            resource_type=resource_type,
++            resource_id=resource_id,
++            reason=reason,
++            module=spec.module_id,
++            module_version=spec.version,
++            representation=representation,
++            config=dict(config or {}),
++        )
++    except (composition_modules.ModuleUnavailable, ValidationError) as exc:
++        raise LayoutError(str(exc)) from exc
++
++    def build(current: list[HomeRegion]) -> list[HomeRegion]:
++        if len(current) >= home_layouts.MAX_REGIONS:
++            raise LayoutError(
++                f"the view holds at most {home_layouts.MAX_REGIONS} regions; remove one first"
++            )
++        if position is None:
++            current.append(region)
++        elif 0 <= position <= len(current):
++            current.insert(position, region)
++        else:
++            raise LayoutError(f"position {position} is outside the view (0..{len(current)})")
++        return _dense(current)
++
++    return _write_regions(scope, principal, view_id, build, expected_revision=expected_revision)
++
++
++def _control_update(
++    control: str, *, pinned: bool | None, config: dict[str, Any] | None, size: str | None
++) -> dict[str, Any]:
++    """The field change one pin / configure / resize control makes."""
++    if control == "pin":
++        if pinned is None:
++            raise LayoutError("pin needs `pinned`")
++        return {"pinned": pinned}
++    if control == "configure":
++        if config is None:
++            raise LayoutError("configure needs `config`")
++        # Validated against the instance's module by the save's resolve pass.
++        return {"config": dict(config)}
++    if size not in REGION_SIZES:
++        raise LayoutError(
++            f"size {size!r} is not a known size; known sizes: {', '.join(REGION_SIZES)}"
++        )
++    return {"size": size}
++
++
++def region_control(
++    scope: CompositionScope,
++    principal: str,
++    view_id: str,
++    region_id: str,
++    control: str,
++    *,
++    pinned: bool | None = None,
++    config: dict[str, Any] | None = None,
++    position: int | None = None,
++    size: str | None = None,
++    expected_revision: int | None = None,
++) -> ViewsSnapshot:
++    """Pin / configure / move / resize / remove one region of one view."""
++    if control not in REGION_CONTROLS:
++        raise LayoutError(
++            f"{control!r} is not a region control; known: {', '.join(REGION_CONTROLS)}"
++        )
++
++    def build(current: list[HomeRegion]) -> list[HomeRegion]:
++        index = next((i for i, r in enumerate(current) if r.id == region_id), None)
++        if index is None:
++            raise LayoutError(f"no region {region_id!r} in the view")
++        if control == "remove":
++            return _dense([r for r in current if r.id != region_id])
++        if control == "move":
++            if position is None or position < 0 or position >= len(current):
++                raise LayoutError(
++                    f"position {position} is outside the view (0..{len(current) - 1})"
++                )
++            current.insert(position, current.pop(index))
++            return _dense(current)
++        update = _control_update(control, pinned=pinned, config=config, size=size)
++        current[index] = current[index].model_copy(update=update)
++        return current
++
++    return _write_regions(scope, principal, view_id, build, expected_revision=expected_revision)
++
++
++def compose_adaptive_view(
++    scope: CompositionScope,
++    principal: str,
++    view_id: str,
++    adaptive_regions: list[HomeRegion],
++    *,
++    expected_revision: int | None = None,
++) -> ViewsSnapshot:
++    """The Agent's adaptive write for one view, into the requesting user's
++    personal layer. Same boundary as `home_layouts.compose_adaptive_scope`:
++    a pinned payload, an overlap with a pinned region, or a non-empty compose
++    over a view the user pinned entirely is `PinnedRegionWriteError`, and the
++    pinned regions keep their exact positions."""
++    for region in adaptive_regions:
++        if region.pinned:
++            raise PinnedRegionWriteError(
++                f"region {region.id!r} is pinned: the Agent composes only unpinned space"
++            )
++    home_layouts._validate_resource_pairs(adaptive_regions)
++    home_layouts._validate_module_kinds(adaptive_regions)
++    resolved = home_layouts._resolve_regions(adaptive_regions)
++    with home_layouts._save_lock:
++        baseline = _baseline(scope)
++        personal = _personal(scope, principal)
++        view = _find(_merge(scope, baseline, personal)[0], view_id)
++        if expected_revision is not None and expected_revision != view.revision:
++            raise LayoutConflictError(expected_revision, _as_record(view))
++        if view.revision and adaptive_regions and not any(not r.pinned for r in view.regions):
++            raise PinnedRegionWriteError(
++                "the user left no unpinned space in this view, so there is nothing "
++                "for the Agent to compose"
++            )
++        pinned = [r for r in view.regions if r.pinned]
++        overlap = {r.id for r in pinned} & {r.id for r in resolved}
++        if overlap:
++            raise PinnedRegionWriteError(
++                f"the compose payload rewrites pinned region(s) {sorted(overlap)}"
++            )
++        taken = {r.position for r in pinned}
++        free_slots = (slot for slot in count() if slot not in taken)
++        adaptive = [
++            region.model_copy(update={"position": next(free_slots)})
++            for region in sorted(resolved, key=lambda r: (r.position, r.id))
++        ]
++        try:
++            layout = HomeLayout(regions=[*pinned, *adaptive])
++        except ValidationError as exc:
++            raise LayoutError(str(exc)) from exc
++        personal = _store_regions(personal, view, layout.regions)
++        return _commit_personal(scope, principal, baseline, personal)
++
++
++# ---------------------------------------------------------------------------
++# Publish (the only baseline write; permission-gated by the route)
++# ---------------------------------------------------------------------------
++
++
++def publish_views(
++    scope: CompositionScope,
++    principal: str,
++    *,
++    expected_revision: int | None = None,
++) -> ViewsSnapshot:
++    """Make the caller's merged views the host's shared baseline.
++
++    The default view's regions are written to the host's flat layout (the row
++    legacy readers address); every other view is stored in the baseline
++    document. Baseline views the caller deleted are removed from the baseline.
++    Other members' overrides of surviving views keep shadowing the baseline;
++    the caller's own layer is cleared because it now *is* the baseline.
++    """
++    with home_layouts._save_lock:
++        baseline = _baseline(scope)
++        personal = _personal(scope, principal)
++        if expected_revision is not None and expected_revision != baseline.revision:
++            raise LayoutConflictError(
++                expected_revision, HomeLayoutRecord(revision=baseline.revision)
++            )
++        views, _hidden = _merge(scope, baseline, personal)
++        prior = {v.id: v for v in baseline.views}
++        published: list[WorksurfaceView] = []
++        for index, view in enumerate(views):
++            if view.is_default:
++                if view.layer == "personal":
++                    home_layouts.save_composition(scope, HomeLayout(regions=view.regions))
++                published.append(_default_view(view.title).model_copy(update={"order": index}))
++                continue
++            previous = prior.get(view.id)
++            published.append(
++                WorksurfaceView(
++                    id=view.id,
++                    title=view.title,
++                    order=index,
++                    preset=view.preset,
++                    revision=max(previous.revision if previous else 0, view.revision) + 1,
++                    regions=view.regions,
++                )
++            )
++        written = BaselineViews(
++            revision=baseline.revision + 1,
++            origin="published",
++            published_by=principal,
++            views=published,
++        )
++        _write_doc(_baseline_key(scope), written)
++        cleared = PersonalViews(revision=personal.revision + 1)
++        _write_doc(_personal_key(scope, principal), cleared)
++        return _snapshot(scope, written, cleared)
++
++
++def reset_for_tests() -> None:
++    for key in list(view_store.keys()):
++        view_store.pop(key, None)
+diff --git a/packages/hive-conductor/backend/tests/test_worksurfaces.py b/packages/hive-conductor/backend/tests/test_worksurfaces.py
+new file mode 100644
+index 00000000..f9bdbd75
+--- /dev/null
++++ b/packages/hive-conductor/backend/tests/test_worksurfaces.py
+@@ -0,0 +1,405 @@
++"""Named worksurface views (#2806 AC1) and personal layouts (D1).
++
++What these pin:
++
++- a new host is seeded with the Home / Know / Do / Make presets; a host with
++  an existing flat layout migrates to exactly one default view holding that
++  layout, untouched, and legacy flat readers keep working;
++- the seed-vs-migrate decision is made once: a later flat save cannot make
++  the presets disappear;
++- views have stable ids, titles, order and per-view regions + revisions;
++  add / rename / reorder / delete work and are revision-checked;
++- writes land in the caller's personal layer: another member keeps seeing
++  the baseline, and the shared flat row is untouched until a publish;
++- the Agent's adaptive compose targets the requesting user's personal layer
++  and keeps the pinned-region rule;
++- publish is gated (workspaces.write through the middleware) and replaces
++  the baseline, including the default view's flat row.
++"""
++
++from __future__ import annotations
++
++import asyncio
++from typing import Any
++
++import pytest
++from fastapi.testclient import TestClient
++from main import app
++from services import home_layouts, home_projections, worksurfaces
++from services.authorization import required_permission
++from services.home_layouts import (
++    CompositionScope,
++    HomeLayout,
++    HomeRegion,
++    LayoutConflictError,
++    LayoutError,
++    PinnedRegionWriteError,
++)
++
++
++@pytest.fixture(autouse=True)
++def _clean_state():
++    stores_ = (home_layouts.layout_store, home_projections.dismissal_store, worksurfaces.view_store)
++    for store in stores_:
++        for key in list(store.keys()):
++            store.pop(key, None)
++    yield
++    for store in stores_:
++        for key in list(store.keys()):
++            store.pop(key, None)
++
++
++def _home(ws: str = "ws-views") -> CompositionScope:
++    return CompositionScope(host="home", workspace_id=ws)
++
++
++def _ids(snapshot: worksurfaces.ViewsSnapshot) -> list[str]:
++    return [v.id for v in snapshot.views]
++
++
++def _view(snapshot: worksurfaces.ViewsSnapshot, view_id: str) -> worksurfaces.MergedView:
++    return next(v for v in snapshot.views if v.id == view_id)
++
++
++# --- seeding and migration ---------------------------------------------------
++
++
++def test_a_new_host_is_seeded_with_the_four_presets() -> None:
++    snap = worksurfaces.list_views(_home(), "alice")
++    assert _ids(snap) == ["home", "know", "do", "make"]
++    assert [v.title for v in snap.views] == ["Home", "Know", "Do", "Make"]
++    home = _view(snap, "home")
++    assert home.is_default and home.layer == "baseline"
++    # The default view is the host's existing default composition.
++    assert [r.id for r in home.regions] == [r.id for r in home_layouts.default_layout().regions]
++    assert {r.module for r in _view(snap, "do").regions} == {
++        "goal-list",
++        "backlog-list",
++        "attention-inbox",
++        "run-list",
++    }
++    # Know has no module of its own yet: a labelled note, not borrowed data.
++    know = _view(snap, "know").regions
++    assert [r.kind for r in know] == ["note"]
++    assert "knowledge folder" in know[0].config["text"]
++    # Seeding writes the catalog, never the flat layout.
++    assert home_layouts.load("ws-views").revision == 0
++
++
++def test_an_existing_flat_layout_migrates_to_one_default_view_without_loss() -> None:
++    saved = HomeLayout(regions=[HomeRegion(id="mine", kind="runs", pinned=True)])
++    home_layouts.save_layout("ws-legacy", saved)
++
++    snap = worksurfaces.list_views(_home("ws-legacy"), "alice")
++    assert _ids(snap) == ["home"]
++    home = _view(snap, "home")
++    assert [(r.id, r.pinned) for r in home.regions] == [("mine", True)]
++    assert home.revision == 1
++    # Legacy readers keep seeing the same row.
++    assert [r.id for r in home_layouts.effective("ws-legacy").layout.regions] == ["mine"]
++
++
++def test_bulk_migration_is_idempotent_and_covers_projects() -> None:
++    home_layouts.save_layout("ws-a", HomeLayout(regions=[HomeRegion(id="a", kind="goals")]))
++    project = CompositionScope(host="project", workspace_id="ws-a", project_id="p1")
++    home_layouts.save_composition(project, HomeLayout(regions=[HomeRegion(id="p", kind="runs")]))
++
++    assert worksurfaces.migrate_flat_layouts() == 2
++    assert worksurfaces.migrate_flat_layouts() == 0
++    assert _ids(worksurfaces.list_views(project, "alice")) == ["home"]
++
++
++def test_a_later_flat_save_does_not_unseed_the_presets() -> None:
++    worksurfaces.list_views(_home(), "alice")
++    home_layouts.save_layout("ws-views", HomeLayout(regions=[HomeRegion(id="x", kind="goals")]))
++    snap = worksurfaces.list_views(_home(), "alice")
++    assert _ids(snap) == ["home", "know", "do", "make"]
++    assert [r.id for r in _view(snap, "home").regions] == ["x"]
++
++
++# --- view list operations ----------------------------------------------------
++
++
++def test_add_rename_reorder_delete_are_personal_and_revision_checked() -> None:
++    scope = _home()
++    snap = worksurfaces.add_view(scope, "alice", title="  Write  ")
++    added = snap.views[-1]
++    assert added.title == "Write" and added.personal_only and added.id.startswith("wv-")
++
++    snap = worksurfaces.rename_view(scope, "alice", "do", title="Tasks", expected_revision=1)
++    assert _view(snap, "do").title == "Tasks"
++    with pytest.raises(LayoutConflictError):
++        worksurfaces.rename_view(scope, "alice", "do", title="Stale", expected_revision=1)
++
++    order = [added.id, "make", "do", "know", "home"]
++    snap = worksurfaces.reorder_views(scope, "alice", order)
++    assert _ids(snap) == order
++    with pytest.raises(LayoutError):
++        worksurfaces.reorder_views(scope, "alice", ["home"])
++
++    snap = worksurfaces.delete_view(scope, "alice", "know")
++    assert "know" not in _ids(snap) and snap.hidden_view_ids == ["know"]
++    snap = worksurfaces.delete_view(scope, "alice", added.id)
++    assert added.id not in _ids(snap)
++    with pytest.raises(LayoutError):
++        worksurfaces.delete_view(scope, "alice", "home")
++
++    # Bob never saw any of it: the baseline is untouched.
++    assert _ids(worksurfaces.list_views(scope, "bob")) == ["home", "know", "do", "make"]
++
++    # Reset restores a deleted baseline view for Alice.
++    snap = worksurfaces.reset_view(scope, "alice", "know")
++    assert "know" in _ids(snap)
++
++
++def test_view_titles_are_validated() -> None:
++    with pytest.raises(LayoutError):
++        worksurfaces.add_view(_home(), "alice", title="   ")
++    with pytest.raises(LayoutError):
++        worksurfaces.add_view(_home(), "alice", title="x" * 65)
++
++
++# --- region writes in a view -------------------------------------------------
++
++
++def test_region_writes_land_in_the_callers_layer_only() -> None:
++    scope = _home()
++    snap = worksurfaces.add_view_region(
++        scope, "alice", "home", module="note", config={"text": "hi"}
++    )
++    home = _view(snap, "home")
++    assert home.layer == "personal"
++    assert home.regions[-1].module == "note"
++    assert home.revision == 1
++    # The shared flat row and Bob's view are unchanged.
++    assert home_layouts.load("ws-views").revision == 0
++    assert _view(worksurfaces.list_views(scope, "bob"), "home").layer == "baseline"
++
++    note_id = home.regions[-1].id
++    snap = worksurfaces.region_control(
++        scope, "alice", "home", note_id, "move", position=0, expected_revision=1
++    )
++    assert _view(snap, "home").regions[0].id == note_id
++    snap = worksurfaces.region_control(scope, "alice", "home", note_id, "pin", pinned=True)
++    assert _view(snap, "home").regions[0].pinned
++    snap = worksurfaces.region_control(scope, "alice", "home", note_id, "resize", size="2")
++    assert _view(snap, "home").regions[0].size == "2"
++    snap = worksurfaces.region_control(
++        scope, "alice", "home", note_id, "configure", config={"text": "edited"}
++    )
++    assert _view(snap, "home").regions[0].config["text"] == "edited"
++    with pytest.raises(LayoutError):
++        worksurfaces.region_control(scope, "alice", "home", note_id, "configure", config={"x": 1})
++    with pytest.raises(LayoutConflictError):
++        worksurfaces.region_control(scope, "alice", "home", note_id, "remove", expected_revision=1)
++    snap = worksurfaces.region_control(scope, "alice", "home", note_id, "remove")
++    assert note_id not in {r.id for r in _view(snap, "home").regions}
++
++
++def test_unknown_modules_and_controls_are_refused() -> None:
++    with pytest.raises(LayoutError):
++        worksurfaces.add_view_region(_home(), "alice", "do", module="nope")
++    with pytest.raises(LayoutError):
++        worksurfaces.region_control(_home(), "alice", "do", "preset-do-goals", "explode")
++    with pytest.raises(LayoutError):
++        worksurfaces.add_view_region(_home(), "alice", "missing-view", module="note")
++
++
++# --- Agent adaptive compose --------------------------------------------------
++
++
++def test_agent_compose_targets_the_requesting_users_layer_and_keeps_pins() -> None:
++    scope = _home()
++    worksurfaces.region_control(scope, "alice", "do", "preset-do-goals", "pin", pinned=True)
++    snap = worksurfaces.compose_adaptive_view(
++        scope,
++        "alice",
++        "do",
++        [HomeRegion(id="agent-runs", kind="runs", reason="failed runs need you")],
++    )
++    regions = {r.id: r for r in _view(snap, "do").regions}
++    assert regions["preset-do-goals"].pinned
++    assert regions["preset-do-goals"].position == 0
++    assert set(regions) == {"preset-do-goals", "agent-runs"}
++    # Bob's Do view still follows the baseline.
++    assert len(_view(worksurfaces.list_views(scope, "bob"), "do").regions) == 4
++
++    with pytest.raises(PinnedRegionWriteError):
++        worksurfaces.compose_adaptive_view(
++            scope, "alice", "do", [HomeRegion(id="preset-do-goals", kind="goals")]
++        )
++    with pytest.raises(PinnedRegionWriteError):
++        worksurfaces.compose_adaptive_view(
++            scope, "alice", "do", [HomeRegion(id="sneak", kind="runs", pinned=True)]
++        )
++
++
++# --- publish -----------------------------------------------------------------
++
++
++def test_publish_promotes_the_callers_views_to_the_baseline() -> None:
++    scope = _home()
++    worksurfaces.add_view_region(scope, "alice", "home", module="note", config={"text": "shared"})
++    worksurfaces.delete_view(scope, "alice", "make")
++    worksurfaces.rename_view(scope, "alice", "do", title="Tasks")
++    bob_before = worksurfaces.rename_view(scope, "bob", "know", title="Library")
++
++    snap = worksurfaces.publish_views(scope, "alice", expected_revision=1)
++    assert snap.baseline_revision == 2
++    assert _ids(snap) == ["home", "know", "do"]
++    assert all(v.layer == "baseline" for v in snap.views)
++    # The default view's regions went to the flat row legacy readers use.
++    flat = home_layouts.load("ws-views")
++    assert flat.revision == 1
++    assert flat.layout.regions[-1].config["text"] == "shared"
++
++    bob = worksurfaces.list_views(scope, "bob")
++    assert _ids(bob) == ["home", "know", "do"]
++    assert _view(bob, "do").title == "Tasks"
++    # Bob's own override still shadows the baseline.
++    assert _view(bob, "know").title == "Library"
++    assert bob.revision == bob_before.revision
++
++    with pytest.raises(LayoutConflictError):
++        worksurfaces.publish_views(scope, "alice", expected_revision=1)
++
++
++def test_the_publish_path_is_gated_while_personal_writes_stay_member_scoped() -> None:
++    assert required_permission("POST", "/v1/workspaces/w/home/views/publish") == "workspaces.write"
++    assert (
++        required_permission("POST", "/v1/workspaces/w/projects/p/composition/views/publish")
++        == "workspaces.write"
++    )
++    assert required_permission("POST", "/v1/workspaces/w/home/views") is None
++    assert required_permission("POST", "/v1/workspaces/w/home/views/do/rename") is None
++    assert required_permission("PUT", "/v1/workspaces/w/home/views/do/regions") is None
++    assert required_permission("PUT", "/v1/workspaces/w/home/layout") is None
++
++
++# --- HTTP ---------------------------------------------------------------------
++
++
++def _create_workspace(admin_client: TestClient, name: str = "Views WS") -> str:
++    r = admin_client.post("/v1/workspaces", json={"persona_template_id": "pm_fleet", "name": name})
++    assert r.status_code == 201, r.text
++    return r.json()["id"]
++
++
++def _add_member(admin_client: TestClient, workspace_id: str, user_id: str, role: str) -> None:
++    r = admin_client.post(
++        f"/v1/workspaces/{workspace_id}/members", json={"user_id": user_id, "role": role}
++    )
++    assert r.status_code == 200, r.text
++
++
++def test_home_views_over_http(admin_client: TestClient, authed_client: TestClient) -> None:
++    anon = TestClient(app)
++    ws = _create_workspace(admin_client)
++    base = f"/v1/workspaces/{ws}/home/views"
++
++    assert anon.get(base).status_code == 401
++    assert authed_client.get(base).status_code == 404  # not a member yet
++
++    _add_member(admin_client, ws, "user", "viewer")
++    listed = authed_client.get(base)
++    assert listed.status_code == 200, listed.text
++    assert [v["id"] for v in listed.json()["views"]] == ["home", "know", "do", "make"]
++    assert authed_client.post(base, json={"title": "Mine"}).status_code == 403
++
++    _add_member(admin_client, ws, "user", "editor")
++    added = authed_client.post(base, json={"title": "Write"})
++    assert added.status_code == 200, added.text
++    write_id = added.json()["views"][-1]["id"]
++    assert added.json()["views"][-1]["personalOnly"] is True
++
++    region = authed_client.post(f"{base}/{write_id}/regions", json={"module": "note"})
++    assert region.status_code == 200, region.text
++    view = region.json()["view"]
++    region_id = view["regions"][0]["id"]
++    resized = authed_client.post(
++        f"{base}/{write_id}/regions/{region_id}/resize",
++        json={"size": "2", "expectedRevision": view["revision"]},
++    )
++    assert resized.status_code == 200, resized.text
++    stale = authed_client.post(
++        f"{base}/{write_id}/regions/{region_id}/resize",
++        json={"size": "1", "expectedRevision": view["revision"]},
++    )
++    assert stale.status_code == 409
++    bad = authed_client.post(f"{base}/{write_id}/regions/{region_id}/explode", json={})
++    assert bad.status_code == 422
++
++    renamed = authed_client.post(f"{base}/do/rename", json={"title": "Tasks"})
++    assert renamed.status_code == 200 and renamed.json()["view"]["title"] == "Tasks"
++    assert authed_client.post(f"{base}/home/delete", json={}).status_code == 422
++
++    compose = authed_client.post(
++        f"{base}/do/adaptive/compose",
++        json={"regions": [{"id": "agent-a", "kind": "runs", "reason": "because"}]},
++    )
++    assert compose.status_code == 200, compose.text
++
++    # The admin (owner) still sees the untouched baseline.
++    admin_view = admin_client.get(base).json()
++    assert [v["id"] for v in admin_view["views"]] == ["home", "know", "do", "make"]
++    assert next(v for v in admin_view["views"] if v["id"] == "do")["title"] == "Do"
++
++    # An unelevated editor cannot publish; the owner (admin) can.
++    assert authed_client.post(f"{base}/publish", json={}).status_code == 403
++    published = admin_client.post(f"{base}/publish", json={"expectedRevision": 1})
++    assert published.status_code == 200, published.text
++    assert published.json()["baselineRevision"] == 2
++
++    # The legacy flat endpoint still answers for the default view.
++    assert authed_client.get(f"/v1/workspaces/{ws}/home/layout").status_code == 200
++
++
++@pytest.mark.usefixtures("chat_run_spine")
++def test_project_views_over_http(admin_client: TestClient, authed_client: TestClient) -> None:
++    from services.engine import get_engine
++
++    ws = _create_workspace(admin_client, "Project views WS")
++    _add_member(admin_client, ws, "user", "editor")
++    store = get_engine().project_scope_store
++    assert store is not None
++
++    async def _make() -> str:
++        root = await store.create_root(ws)
++        child = await store.create(workspace_id=ws, parent_project_id=root.project_id, name="P")
++        return child.project_id
++
++    project_id = asyncio.run(_make())
++    base = f"/v1/workspaces/{ws}/projects/{project_id}/composition/views"
++    listed = authed_client.get(base)
++    assert listed.status_code == 200, listed.text
++    body: dict[str, Any] = listed.json()
++    assert [v["id"] for v in body["views"]] == ["home", "know", "do", "make"]
++    # A project's default view starts empty, like the flat project default.
++    assert body["views"][0]["regions"] == []
++
++    assert (
++        authed_client.get(f"/v1/workspaces/{ws}/projects/nope/composition/views").status_code == 404
++    )
++    moved = authed_client.post(
++        f"{base}/order", json={"viewIds": ["do", "home", "know", "make"], "expectedRevision": 0}
++    )
++    assert moved.status_code == 200, moved.text
++    assert moved.json()["views"][0]["id"] == "do"
++
++
++def test_view_widget_data_reads_only_the_callers_view(
++    admin_client: TestClient, authed_client: TestClient
++) -> None:
++    ws = _create_workspace(admin_client, "Widget data WS")
++    _add_member(admin_client, ws, "user", "editor")
++    base = f"/v1/workspaces/{ws}/home/views"
++    added = authed_client.post(f"{base}/know/regions", json={"module": "note"})
++    assert added.status_code == 200, added.text
++    instance = added.json()["view"]["regions"][-1]["id"]
++
++    mine = authed_client.get(f"{base}/know/widget-data/{instance}")
++    assert mine.status_code == 200, mine.text
++    assert mine.json()["status"] == "unsupported"
++    # The instance lives only in the editor's personal layer.
++    assert admin_client.get(f"{base}/know/widget-data/{instance}").status_code == 404
++    assert authed_client.get(f"{base}/do/widget-data/{instance}").status_code == 404
+diff --git a/packages/hive-conductor/frontend/src/components/WorksurfaceHost.tsx b/packages/hive-conductor/frontend/src/components/WorksurfaceHost.tsx
+new file mode 100644
+index 00000000..0e939304
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/components/WorksurfaceHost.tsx
+@@ -0,0 +1,487 @@
++// Worksurface host (#2806 AC1, D1) — named views over one composition host.
++//
++// A host (Workspace Home, or one canonical Project) shows a tab strip of
++// named views — Home / Know / Do / Make for a new host, then whatever the
++// user adds, renames, reorders or deletes — and renders the selected view
++// with the shared CompositionRenderer. Everything here projects the backend's
++// answer (`routes/worksurfaces.py`): the view list, each view's regions and
++// revision, and whether the caller's copy is personal or the shared baseline.
++// Nothing is inferred client-side; every control sends the revision it saw
++// and adopts the snapshot the backend returns, or says what failed and
++// re-reads.
++//
++// Layouts are personal by default: every write lands in the caller's own
++// layer. "Publish as shared" is the one baseline write, and it goes through
++// the elevation affordance for `workspaces.write`.
++
++import { useCallback, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
++import { useNavigate } from "react-router-dom";
++import { ApiError, apiGet, apiPost } from "../lib/api";
++import type { HomeProjectionSection, HomeProjections, HomeRegion } from "../lib/home";
++import { projectionsPath } from "../lib/home";
++import type { CompositionScope } from "../lib/composition";
++import { ADDABLE_MODULES } from "../lib/composition";
++import type { WorksurfaceSnapshot, WorksurfaceView } from "../lib/worksurfaces";
++import { PUBLISH_PERMISSION, viewPath, viewRegionControlPath, viewsPath } from "../lib/worksurfaces";
++import { useAuthorization } from "../context/AuthorizationContext";
++import { useAuthorizedAction } from "./Elevation";
++import { CompositionRenderer } from "./CompositionRenderer";
++import { Card, EmptyState, LoadingSpinner, useToast } from "./shared";
++
++const SECTION_KINDS = ["goals", "backlog", "runs", "chat", "design", "attention"];
++
++const smallButton = {
++  fontFamily: "var(--font-mono)",
++  fontSize: "var(--text-xs)",
++  padding: "2px 8px",
++} as const;
++
++function tabStyle(selected: boolean) {
++  return {
++    fontFamily: "var(--font-body)",
++    fontSize: "var(--text-sm)",
++    padding: "4px 12px",
++    borderRadius: "var(--radius-pill)",
++    border: "1px solid var(--border-soft)",
++    background: selected ? "var(--accent)" : "transparent",
++    color: selected ? "var(--accent-on)" : "var(--fg-2)",
++    cursor: "pointer",
++  } as const;
++}
++
++export function WorksurfaceHost({ scope: scopeProp, testId }: { scope: CompositionScope; testId?: string }) {
++  // Keyed on the host identity, not the caller's object, so a parent that
++  // rebuilds the scope each render does not re-trigger the load.
++  const { host, workspaceId, projectId } = scopeProp;
++  const scope = useMemo<CompositionScope>(
++    () => ({ host, workspaceId, projectId }),
++    [host, workspaceId, projectId],
++  );
++  const toast = useToast();
++  const navigate = useNavigate();
++  const authorization = useAuthorization();
++  const authorizedAction = useAuthorizedAction();
++  const canPublish =
++    authorization.can(PUBLISH_PERMISSION) || authorization.canElevate(PUBLISH_PERMISSION);
++
++  const [snapshot, setSnapshot] = useState<WorksurfaceSnapshot | null>(null);
++  const [sections, setSections] = useState<HomeProjectionSection[]>([]);
++  const [loading, setLoading] = useState(true);
++  const [error, setError] = useState<string | null>(null);
++  const [selectedId, setSelectedId] = useState<string | null>(null);
++  const [busy, setBusy] = useState<string | null>(null);
++  const [configuringId, setConfiguringId] = useState<string | null>(null);
++  const [addModule, setAddModule] = useState<string>("note");
++  const [newTitle, setNewTitle] = useState<string | null>(null);
++  const [renameDraft, setRenameDraft] = useState<string | null>(null);
++
++  const load = useCallback(async () => {
++    setLoading(true);
++    try {
++      const [views, projections] = await Promise.all([
++        apiGet<WorksurfaceSnapshot>(viewsPath(scope)),
++        apiGet<HomeProjections>(projectionsPath(scope.workspaceId)).catch(() => null),
++      ]);
++      setSnapshot(views);
++      // A projection read that failed is shown as unavailable, never as empty.
++      setSections(
++        projections?.sections ??
++          SECTION_KINDS.map((kind) => ({
++            kind,
++            status: "unavailable" as const,
++            items: [],
++            reason: "Couldn't load this projection.",
++          })),
++      );
++      setError(null);
++    } catch (e) {
++      setError(e instanceof ApiError ? e.message : "Couldn't load this surface's views.");
++    } finally {
++      setLoading(false);
++    }
++  }, [scope]);
++
++  useEffect(() => {
++    const first = setTimeout(() => void load(), 0);
++    return () => clearTimeout(first);
++  }, [load]);
++
++  const views = useMemo(() => snapshot?.views ?? [], [snapshot]);
++  const selected: WorksurfaceView | null =
++    views.find((v) => v.id === selectedId) ?? views[0] ?? null;
++  const regions = useMemo(() => {
++    const list = selected?.regions ?? [];
++    return [...list].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
++  }, [selected]);
++
++  /** One write: send it, adopt the returned snapshot, or say what failed and re-read. */
++  const write = useCallback(
++    async (label: string, key: string, send: () => Promise<WorksurfaceSnapshot>) => {
++      setBusy(key);
++      try {
++        const next = await send();
++        setSnapshot(next);
++        return next;
++      } catch (e) {
++        toast(e instanceof ApiError ? e.message : `Couldn't ${label}.`, "error");
++        await load();
++        return null;
++      } finally {
++        setBusy(null);
++      }
++    },
++    [toast, load],
++  );
++
++  if (loading && !snapshot) {
++    return (
++      <div aria-busy="true" aria-label="Loading views" data-testid="worksurface-loading">
++        <LoadingSpinner />
++      </div>
++    );
++  }
++  if (error || !snapshot || !selected) {
++    return (
++      <Card>
++        <p style={{ margin: 0, color: "var(--danger)" }} data-testid="worksurface-error">
++          {error ?? "This surface has no views."}
++        </p>
++        <button type="button" onClick={() => void load()} style={{ marginTop: 8 }}>
++          Retry
++        </button>
++      </Card>
++    );
++  }
++
++  const index = views.findIndex((v) => v.id === selected.id);
++  const viewScope: CompositionScope = { ...scope, viewId: selected.id };
++  const revision = selected.revision;
++
++  const control = (region: HomeRegion, name: string, body: Record<string, unknown>, label: string) =>
++    void write(label, region.id, () =>
++      apiPost<WorksurfaceSnapshot>(viewRegionControlPath(scope, selected.id, region.id, name), {
++        ...body,
++        expectedRevision: revision,
++      }),
++    );
++
++  const reorder = (from: number, to: number) => {
++    const ids = views.map((v) => v.id);
++    const [moved] = ids.splice(from, 1);
++    ids.splice(to, 0, moved);
++    void write("reorder the views", "views", () =>
++      apiPost<WorksurfaceSnapshot>(`${viewsPath(scope)}/order`, {
++        viewIds: ids,
++        expectedRevision: snapshot.revision,
++      }),
++    );
++  };
++
++  const onTabKey = (e: KeyboardEvent<HTMLButtonElement>, at: number) => {
++    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
++    e.preventDefault();
++    const next = views[(at + (e.key === "ArrowRight" ? 1 : views.length - 1)) % views.length];
++    setSelectedId(next.id);
++    setConfiguringId(null);
++  };
++
++  const onAddView = async (e: FormEvent) => {
++    e.preventDefault();
++    const title = (newTitle ?? "").trim();
++    if (!title) return;
++    const next = await write("add the view", "views", () =>
++      apiPost<WorksurfaceSnapshot>(viewsPath(scope), { title, expectedRevision: snapshot.revision }),
++    );
++    if (next) {
++      setNewTitle(null);
++      const created = next.views.find((v) => !views.some((old) => old.id === v.id));
++      if (created) setSelectedId(created.id);
++    }
++  };
++
++  const onRename = async (e: FormEvent) => {
++    e.preventDefault();
++    const title = (renameDraft ?? "").trim();
++    if (!title) return;
++    const next = await write("rename the view", "views", () =>
++      apiPost<WorksurfaceSnapshot>(viewPath(scope, selected.id, "rename"), {
++        title,
++        expectedRevision: snapshot.revision,
++      }),
++    );
++    if (next) setRenameDraft(null);
++  };
++
++  const onDelete = () => {
++    void write("delete the view", "views", () =>
++      apiPost<WorksurfaceSnapshot>(viewPath(scope, selected.id, "delete"), {
++        expectedRevision: snapshot.revision,
++      }),
++    ).then((next) => {
++      if (next) setSelectedId(null);
++    });
++  };
++
++  const onReset = () => {
++    void write("reset the view", "views", () =>
++      apiPost<WorksurfaceSnapshot>(viewPath(scope, selected.id, "reset"), {
++        expectedRevision: snapshot.revision,
++      }),
++    );
++  };
++
++  const onPublish = () => {
++    void write("publish the shared layout", "views", () =>
++      authorizedAction(PUBLISH_PERMISSION, () =>
++        apiPost<WorksurfaceSnapshot>(`${viewsPath(scope)}/publish`, {
++          expectedRevision: snapshot.baselineRevision,
++        }),
++      ),
++    ).then((next) => {
++      if (next) toast("Published as the shared layout", "ok");
++    });
++  };
++
++  const onAddWidget = () => {
++    void write("add the widget", "new", () =>
++      apiPost<WorksurfaceSnapshot>(viewPath(scope, selected.id, "regions"), {
++        module: addModule,
++        expectedRevision: revision,
++      }),
++    );
++  };
++
++  const onOpen = (href: string) => {
++    if (href.startsWith("/")) navigate(href);
++    else window.location.assign(href);
++  };
++
++  const viewsBusy = busy === "views";
++
++  return (
++    <section data-testid={testId ?? "worksurface-host"} aria-label="Worksurface views">
++      <div
++        style={{
++          display: "flex",
++          alignItems: "center",
++          gap: "var(--space-2)",
++          flexWrap: "wrap",
++          margin: "0 0 var(--space-3)",
++        }}
++      >
++        <div role="tablist" aria-label="Views" style={{ display: "flex", gap: "var(--space-1)", flexWrap: "wrap" }}>
++          {views.map((view, at) => (
++            <button
++              key={view.id}
++              type="button"
++              role="tab"
++              id={`worksurface-tab-${view.id}`}
++              aria-selected={view.id === selected.id}
++              aria-controls="worksurface-panel"
++              tabIndex={view.id === selected.id ? 0 : -1}
++              data-view-id={view.id}
++              style={tabStyle(view.id === selected.id)}
++              onKeyDown={(e) => onTabKey(e, at)}
++              onClick={() => {
++                setSelectedId(view.id);
++                setConfiguringId(null);
++                setRenameDraft(null);
++              }}
++            >
++              {view.title}
++            </button>
++          ))}
++        </div>
++        {newTitle === null ? (
++          <button
++            type="button"
++            style={smallButton}
++            disabled={viewsBusy}
++            aria-label="Add a view"
++            data-testid="worksurface-add-view"
++            onClick={() => setNewTitle("")}
++          >
++            + View
++          </button>
++        ) : (
++          <form onSubmit={(e) => void onAddView(e)} style={{ display: "flex", gap: "var(--space-1)" }}>
++            <input
++              value={newTitle}
++              maxLength={64}
++              onChange={(e) => setNewTitle(e.target.value)}
++              placeholder="View name"
++              aria-label="New view name"
++              style={{ fontSize: "var(--text-sm)" }}
++            />
++            <button type="submit" style={smallButton} disabled={viewsBusy || !newTitle.trim()}>
++              Add
++            </button>
++            <button type="button" style={smallButton} aria-label="Cancel new view" onClick={() => setNewTitle(null)}>
++              Cancel
++            </button>
++          </form>
++        )}
++        {canPublish && (
++          <button
++            type="button"
++            style={{ ...smallButton, marginLeft: "auto" }}
++            disabled={viewsBusy}
++            data-testid="worksurface-publish"
++            title="Make your views the shared layout members start from"
++            onClick={onPublish}
++          >
++            Publish as shared
++          </button>
++        )}
++      </div>
++
++      <div
++        style={{
++          display: "flex",
++          alignItems: "center",
++          gap: "var(--space-2)",
++          flexWrap: "wrap",
++          margin: "0 0 var(--space-3)",
++          fontSize: "var(--text-xs)",
++          color: "var(--muted)",
++        }}
++      >
++        {renameDraft === null ? (
++          <>
++            <span data-testid="worksurface-layer">
++              {selected.personalOnly
++                ? "Only you have this view."
++                : selected.personalized
++                  ? "Your personal version of a shared view."
++                  : "Shared view — your changes stay personal until you publish."}
++            </span>
++            <button
++              type="button"
++              style={smallButton}
++              disabled={viewsBusy}
++              aria-label={`Rename ${selected.title}`}
++              onClick={() => setRenameDraft(selected.title)}
++            >
++              Rename
++            </button>
++            <button
++              type="button"
++              style={smallButton}
++              disabled={viewsBusy || index <= 0}
++              aria-label={`Move ${selected.title} left`}
++              onClick={() => reorder(index, index - 1)}
++            >
++              ←
++            </button>
++            <button
++              type="button"
++              style={smallButton}
++              disabled={viewsBusy || index >= views.length - 1}
++              aria-label={`Move ${selected.title} right`}
++              onClick={() => reorder(index, index + 1)}
++            >
++              →
++            </button>
++            {!selected.isDefault && (
++              <button
++                type="button"
++                style={smallButton}
++                disabled={viewsBusy}
++                aria-label={`Delete ${selected.title}`}
++                onClick={onDelete}
++              >
++                Delete
++              </button>
++            )}
++            {selected.personalized && !selected.personalOnly && (
++              <button
++                type="button"
++                style={smallButton}
++                disabled={viewsBusy}
++                aria-label={`Reset ${selected.title} to the shared version`}
++                onClick={onReset}
++              >
++                Reset to shared
++              </button>
++            )}
++          </>
++        ) : (
++          <form onSubmit={(e) => void onRename(e)} style={{ display: "flex", gap: "var(--space-1)" }}>
++            <input
++              value={renameDraft}
++              maxLength={64}
++              onChange={(e) => setRenameDraft(e.target.value)}
++              aria-label="View name"
++              style={{ fontSize: "var(--text-sm)" }}
++            />
++            <button type="submit" style={smallButton} disabled={viewsBusy || !renameDraft.trim()}>
++              Save
++            </button>
++            <button type="button" style={smallButton} aria-label="Cancel rename" onClick={() => setRenameDraft(null)}>
++              Cancel
++            </button>
++          </form>
++        )}
++        <span style={{ marginLeft: "auto", display: "flex", gap: "var(--space-1)", alignItems: "center" }}>
++          <label
++            htmlFor="worksurface-add-module"
++            style={{ display: "flex", gap: "var(--space-1)", alignItems: "center" }}
++          >
++            Add widget
++            <select
++              id="worksurface-add-module"
++              aria-label="Add widget module"
++              value={addModule}
++              onChange={(e) => setAddModule(e.target.value)}
++              style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-xs)" }}
++            >
++              {ADDABLE_MODULES.map((m) => (
++                <option key={m.module_id} value={m.module_id}>
++                  {m.label}
++                </option>
++              ))}
++            </select>
++          </label>
++          <button
++            type="button"
++            style={smallButton}
++            disabled={busy !== null}
++            data-testid="home-add-widget"
++            aria-label="Add widget"
++            onClick={onAddWidget}
++          >
++            Add
++          </button>
++        </span>
++      </div>
++
++      <div role="tabpanel" id="worksurface-panel" aria-labelledby={`worksurface-tab-${selected.id}`}>
++        <CompositionRenderer
++          key={selected.id}
++          scope={viewScope}
++          regions={regions}
++          sections={sections}
++          busyId={busy}
++          configuringId={configuringId}
++          onTogglePin={(region) => control(region, "pin", { pinned: !region.pinned }, "update the pin")}
++          onConfigure={(region) => setConfiguringId(region.id)}
++          onConfigureSave={(region, config) => {
++            setConfiguringId(null);
++            control(region, "configure", { config }, "save the configuration");
++          }}
++          onConfigureCancel={() => setConfiguringId(null)}
++          onMove={(region, position) => control(region, "move", { position }, "move the widget")}
++          onResize={(region, size) => control(region, "resize", { size }, "resize the widget")}
++          onRemove={(region) => control(region, "remove", {}, "remove the widget")}
++          onOpen={onOpen}
++        />
++        {regions.length === 0 && (
++          <EmptyState
++            title={`An empty ${selected.title} view`}
++            action="Add a widget above, or let the Agent compose this space."
++          />
++        )}
++      </div>
++    </section>
++  );
++}
+diff --git a/packages/hive-conductor/frontend/src/lib/composition.ts b/packages/hive-conductor/frontend/src/lib/composition.ts
+index 9ff6cc4a..8ac8e4c1 100644
+--- a/packages/hive-conductor/frontend/src/lib/composition.ts
++++ b/packages/hive-conductor/frontend/src/lib/composition.ts
+@@ -12,6 +12,9 @@ export type CompositionScope = {
+   host: "home" | "project";
+   workspaceId: string;
+   projectId?: string;
++  /** A named worksurface view (#2806) on the host; widget data then
++   * resolves against the caller's merged view instead of the main layout. */
++  viewId?: string;
+ };
+ 
+ export type CompositionModuleInfo = {
+@@ -197,5 +200,8 @@ export function removeRegionPath(scope: CompositionScope, instanceId: string): s
+ }
+ 
+ export function widgetDataPath(scope: CompositionScope, instanceId: string): string {
++  if (scope.viewId) {
++    return `${compositionPath(scope)}/views/${encodeURIComponent(scope.viewId)}/widget-data/${encodeURIComponent(instanceId)}`;
++  }
+   return `${compositionPath(scope)}/widget-data/${encodeURIComponent(instanceId)}`;
+ }
+diff --git a/packages/hive-conductor/frontend/src/lib/worksurfaces.ts b/packages/hive-conductor/frontend/src/lib/worksurfaces.ts
+new file mode 100644
+index 00000000..c71eaf6f
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/lib/worksurfaces.ts
+@@ -0,0 +1,56 @@
++/** Named worksurface views (#2806 AC1) with personal layouts (D1). Mirrors the
++ * JSON returned by `routes/worksurfaces.py` / `services.worksurfaces`. Kept
++ * under `lib/` so the page and the host component share one contract
++ * (typed-client ratchet, same reason as `lib/home.ts`). */
++
++import type { HomeRegion } from "./home";
++import type { CompositionScope } from "./composition";
++import { compositionPath } from "./composition";
++
++export type WorksurfaceView = {
++  id: string;
++  title: string;
++  order: number;
++  preset: string | null;
++  /** The view backed by the host's main (legacy flat) layout. Not deletable. */
++  isDefault: boolean;
++  revision: number;
++  /** Where this view's regions come from for the caller. */
++  layer: "baseline" | "personal";
++  /** Only the caller has this view. */
++  personalOnly: boolean;
++  /** The caller changed this shared view (title, order or widgets). */
++  personalized: boolean;
++  regions: HomeRegion[];
++};
++
++export type WorksurfaceSnapshot = {
++  ok?: boolean;
++  /** The caller's personal-layer revision (list operations check it). */
++  revision: number;
++  /** The shared baseline's revision (publish checks it). */
++  baselineRevision: number;
++  views: WorksurfaceView[];
++  hiddenViewIds: string[];
++  view?: WorksurfaceView | null;
++};
++
++/** The permission the publish door requires (see services/permission_policy). */
++export const PUBLISH_PERMISSION = "workspaces.write";
++
++export function viewsPath(scope: CompositionScope): string {
++  return `${compositionPath(scope)}/views`;
++}
++
++export function viewPath(scope: CompositionScope, viewId: string, action: string): string {
++  return `${viewsPath(scope)}/${encodeURIComponent(viewId)}/${action}`;
++}
++
++export function viewRegionControlPath(
++  scope: CompositionScope,
++  viewId: string,
++  regionId: string,
++  control: string,
++): string {
++  return `${viewPath(scope, viewId, "regions")}/${encodeURIComponent(regionId)}/${control}`;
++}
+diff --git a/packages/hive-conductor/frontend/src/pages/Home.tsx b/packages/hive-conductor/frontend/src/pages/Home.tsx
+index df1622e4..bec6d208 100644
+--- a/packages/hive-conductor/frontend/src/pages/Home.tsx
++++ b/packages/hive-conductor/frontend/src/pages/Home.tsx
+@@ -1,199 +1,26 @@
+-// Workspace Home (#1048, composed through the shared runtime #2554) —
+-// Mission-Control composition over canonical services.
++// Workspace Home (#1048, composed through the shared runtime #2554, named
++// worksurface views #2806) — Mission-Control composition over canonical
++// services.
+ //
+-// This page is a projection layer only: layout, module identity and pin state
+-// come from `/v1/workspaces/{id}/home/layout` and the composition controls
+-// (`services.home_layouts` through `routes/composition.py`); compact sections
+-// come from `/…/home/projections`. It owns no Goals, chat, backlog, runs, or
+-// adaptive authority. Selecting a compact item navigates to that resource's
+-// full surface via the projection's own `href` — the same resource id the
+-// backend returned.
+-//
+-// The instance grid is the shared renderer (`components/CompositionRenderer`),
+-// which hosts every instance — two instances of one module bound to different
+-// resources each render their own binding and config. Responsive rearrangement
+-// is CSS and ephemeral; only explicit control writes (add, pin, configure,
+-// move, resize, remove) reach the durable, revision-checked layout.
++// This page is a projection layer only. The views (Home / Know / Do / Make
++// for a new Workspace, then whatever the user makes of them), each view's
++// regions and the personal-vs-shared layer come from
++// `/v1/workspaces/{id}/home/views` (`services.worksurfaces`, over the same
++// `services.home_layouts` store); compact sections come from
++// `/…/home/projections`. It owns no Goals, chat, backlog, runs, or adaptive
++// authority. `components/WorksurfaceHost` renders the tab strip and the
++// selected view through the shared `CompositionRenderer`; responsive
++// rearrangement is CSS and ephemeral, and only explicit control writes reach
++// the durable, revision-checked layout — the caller's personal layer unless
++// they publish.
+ 
+-import { useCallback, useEffect, useMemo, useState } from "react";
+-import { useNavigate } from "react-router-dom";
+-import { ApiError, apiDelete, apiGet, apiPost } from "../lib/api";
+-import type { HomeLayout, HomeProjections, HomeRegion } from "../lib/home";
+-import { layoutPath, pinPath, projectionsPath } from "../lib/home";
+-import type { CompositionScope } from "../lib/composition";
+-import {
+-  ADDABLE_MODULES,
+-  addRegionPath,
+-  regionControlPath,
+-  removeRegionPath,
+-} from "../lib/composition";
+ import { useWorkspaces } from "../context/WorkspaceContext";
+-import { Card, EmptyState, LoadingSpinner, PageHeader, useToast } from "../components/shared";
++import { EmptyState, LoadingSpinner, PageHeader } from "../components/shared";
+ import { SetupChecklist } from "../components/SetupChecklist";
+-import { CompositionRenderer } from "../components/CompositionRenderer";
+-
+-function homeScope(workspaceId: string): CompositionScope {
+-  return { host: "home", workspaceId };
+-}
+-
+-function applyRegionUpdate(prev: HomeLayout, result: HomeLayout & { ok?: boolean }): HomeLayout {
+-  void prev;
+-  return { revision: result.revision, updatedAt: result.updatedAt, regions: result.regions };
+-}
++import { WorksurfaceHost } from "../components/WorksurfaceHost";
+ 
+ export default function Home() {
+   const { activeWorkspaceId, ready: workspacesReady } = useWorkspaces();
+-  const toast = useToast();
+-  const navigate = useNavigate();
+-  const [layout, setLayout] = useState<HomeLayout | null>(null);
+-  const [projections, setProjections] = useState<HomeProjections | null>(null);
+-  const [loading, setLoading] = useState(true);
+-  const [error, setError] = useState<string | null>(null);
+-  const [busyId, setBusyId] = useState<string | null>(null);
+-  const [configuringId, setConfiguringId] = useState<string | null>(null);
+-  const [addModule, setAddModule] = useState<string>("note");
+-
+-  const load = useCallback(async () => {
+-    if (!activeWorkspaceId) {
+-      setLayout(null);
+-      setProjections(null);
+-      setError(null);
+-      setLoading(false);
+-      return;
+-    }
+-    setLoading(true);
+-    try {
+-      const [nextLayout, nextProjections] = await Promise.all([
+-        apiGet<HomeLayout>(layoutPath(activeWorkspaceId)),
+-        apiGet<HomeProjections>(projectionsPath(activeWorkspaceId)),
+-      ]);
+-      setLayout(nextLayout);
+-      setProjections(nextProjections);
+-      setError(null);
+-    } catch (e) {
+-      const message = e instanceof ApiError ? e.message : "Couldn't load Workspace Home.";
+-      setError(message);
+-    } finally {
+-      setLoading(false);
+-    }
+-  }, [activeWorkspaceId]);
+-
+-  useEffect(() => {
+-    // Defer the first fetch to a timer tick (same pattern as Goals.tsx): a
+-    // synchronous load in the effect body cascades a render on mount.
+-    if (!workspacesReady) return;
+-    const first = setTimeout(() => void load(), 0);
+-    return () => clearTimeout(first);
+-  }, [load, workspacesReady]);
+-
+-  // Display order: dense by position, tie-broken by id — the same order the
+-  // durable store keeps, re-derived defensively so the renderer's move
+-  // controls always speak the visible order.
+-  const regions = useMemo(() => {
+-    const list = layout?.regions ?? [];
+-    return [...list].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+-  }, [layout]);
+-
+-  /** One control write: send it revision-checked, adopt the returned durable
+-   * layout, and on any refusal say what happened and re-sync. */
+-  const control = useCallback(
+-    async (label: string, regionId: string, send: () => Promise<HomeLayout & { ok?: boolean }>) => {
+-      if (!activeWorkspaceId || layout == null) return;
+-      setBusyId(regionId);
+-      try {
+-        const result = await send();
+-        setLayout(applyRegionUpdate(layout, result));
+-      } catch (e) {
+-        toast(e instanceof ApiError ? e.message : `Couldn't ${label}.`, "error");
+-        await load();
+-      } finally {
+-        setBusyId(null);
+-      }
+-    },
+-    [activeWorkspaceId, layout, toast, load]
+-  );
+-
+-  const onTogglePin = (region: HomeRegion) => {
+-    if (!activeWorkspaceId || layout == null) return;
+-    setBusyId(region.id);
+-    apiPost<{ ok: boolean; revision: number; region: HomeRegion | null }>(
+-      pinPath(activeWorkspaceId, region.id),
+-      { pinned: !region.pinned, expectedRevision: layout.revision },
+-    )
+-      .then((result) => {
+-        setLayout((prev) => {
+-          if (!prev) return prev;
+-          const nextRegions = prev.regions.map((r) =>
+-            r.id === region.id && result.region
+-              ? { ...r, ...result.region }
+-              : r.id === region.id
+-                ? { ...r, pinned: !region.pinned }
+-                : r,
+-          );
+-          return { ...prev, revision: result.revision, regions: nextRegions };
+-        });
+-      })
+-      .catch(async (e) => {
+-        toast(e instanceof ApiError ? e.message : "Couldn't update pin.", "error");
+-        await load();
+-      })
+-      .finally(() => setBusyId(null));
+-  };
+-
+-  const onConfigure = (region: HomeRegion) => setConfiguringId(region.id);
+-  const onConfigureCancel = () => setConfiguringId(null);
+-  const onConfigureSave = (region: HomeRegion, config: Record<string, unknown>) => {
+-    setConfiguringId(null);
+-    void control("save the configuration", region.id, () =>
+-      apiPost<HomeLayout & { ok: boolean }>(
+-        regionControlPath(homeScope(activeWorkspaceId ?? ""), region.id, "configure"),
+-        { config, expectedRevision: layout?.revision },
+-      ),
+-    );
+-  };
+-
+-  const onMove = (region: HomeRegion, position: number) => {
+-    void control("move the widget", region.id, () =>
+-      apiPost<HomeLayout & { ok: boolean }>(
+-        regionControlPath(homeScope(activeWorkspaceId ?? ""), region.id, "move"),
+-        { position, expectedRevision: layout?.revision },
+-      ),
+-    );
+-  };
+-
+-  const onResize = (region: HomeRegion, size: string) => {
+-    void control("resize the widget", region.id, () =>
+-      apiPost<HomeLayout & { ok: boolean }>(
+-        regionControlPath(homeScope(activeWorkspaceId ?? ""), region.id, "resize"),
+-        { size, expectedRevision: layout?.revision },
+-      ),
+-    );
+-  };
+-
+-  const onRemove = (region: HomeRegion) => {
+-    void control("remove the widget", region.id, () =>
+-      apiDelete<HomeLayout & { ok: boolean }>(
+-        `${removeRegionPath(homeScope(activeWorkspaceId ?? ""), region.id)}?expectedRevision=${layout?.revision ?? 0}`,
+-      ),
+-    );
+-  };
+-
+-  const onAdd = () => {
+-    if (!activeWorkspaceId || layout == null) return;
+-    void control("add the widget", "new", () =>
+-      apiPost<HomeLayout & { ok: boolean }>(addRegionPath(homeScope(activeWorkspaceId)), {
+-        module: addModule,
+-        expectedRevision: layout.revision,
+-      }),
+-    );
+-  };
+-
+-  const onOpen = (href: string) => {
+-    if (href.startsWith("/")) navigate(href);
+-    else window.location.assign(href);
+-  };
+-
+-  const scope = activeWorkspaceId ? homeScope(activeWorkspaceId) : null;
+ 
+   return (
+     <div style={{ padding: 16 }} data-testid="workspace-home">
+@@ -207,93 +34,26 @@ export default function Home() {
+           renders null while loading or when every step is done/dismissed. */}
+       <SetupChecklist />
+ 
+-      {!workspacesReady || loading ? (
++      {!workspacesReady ? (
+         <div data-testid="home-loading" aria-busy="true" aria-label="Loading Workspace Home">
+           <LoadingSpinner />
+         </div>
+-      ) : !activeWorkspaceId || !scope ? (
++      ) : !activeWorkspaceId ? (
+         <EmptyState
+           title="No Workspace selected"
+           action="Open a Workspace tab to load Home"
+         />
+-      ) : error ? (
+-        <Card>
+-          <p style={{ margin: 0, color: "#c4452a" }} data-testid="home-error">
+-            {error}
+-          </p>
+-          <button type="button" onClick={() => void load()} style={{ marginTop: 8 }}>
+-            Retry
+-          </button>
+-        </Card>
+       ) : (
+         <>
+-          <div
+-            style={{
+-              display: "flex",
+-              alignItems: "center",
+-              justifyContent: "space-between",
+-              gap: 12,
+-              margin: "0 0 12px",
+-              flexWrap: "wrap",
+-            }}
+-          >
+-            <p style={{ margin: 0, fontSize: 13, color: "var(--pencil)" }}>
+-              Pinning changes presentation only — live domain state still comes
+-              from the surfaces each region links to.
+-            </p>
+-            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+-              <label
+-                htmlFor="home-add-module"
+-                style={{ fontSize: 12, fontFamily: "var(--mono)", display: "flex", gap: 6, alignItems: "center" }}
+-              >
+-                Add widget
+-                <select
+-                  id="home-add-module"
+-                  aria-label="Add widget module"
+-                  value={addModule}
+-                  onChange={(e) => setAddModule(e.target.value)}
+-                  style={{ fontFamily: "var(--mono)", fontSize: 12 }}
+-                >
+-                  {ADDABLE_MODULES.map((m) => (
+-                    <option key={m.module_id} value={m.module_id}>
+-                      {m.label}
+-                    </option>
+-                  ))}
+-                </select>
+-              </label>
+-              <button
+-                type="button"
+-                style={{ fontFamily: "var(--mono)", fontSize: 12 }}
+-                disabled={busyId !== null}
+-                data-testid="home-add-widget"
+-                aria-label="Add widget"
+-                onClick={onAdd}
+-              >
+-                Add
+-              </button>
+-            </div>
+-          </div>
+-          <CompositionRenderer
+-            scope={scope}
+-            regions={regions}
+-            sections={projections?.sections ?? []}
+-            busyId={busyId}
+-            configuringId={configuringId}
+-            onTogglePin={onTogglePin}
+-            onConfigure={onConfigure}
+-            onConfigureSave={onConfigureSave}
+-            onConfigureCancel={onConfigureCancel}
+-            onMove={onMove}
+-            onResize={onResize}
+-            onRemove={onRemove}
+-            onOpen={onOpen}
++          <p style={{ margin: "0 0 12px", fontSize: 13, color: "var(--pencil)" }}>
++            Pinning changes presentation only — live domain state still comes
++            from the surfaces each region links to.
++          </p>
++          <WorksurfaceHost
++            key={activeWorkspaceId}
++            scope={{ host: "home", workspaceId: activeWorkspaceId }}
++            testId="home-worksurfaces"
+           />
+-          {regions.length === 0 && (
+-            <EmptyState
+-              title="An empty Home"
+-              action="Add a widget above, or let the Agent compose this space."
+-            />
+-          )}
+         </>
+       )}
+     </div>
+diff --git a/packages/hive-conductor/frontend/src/pages/ProjectHost.tsx b/packages/hive-conductor/frontend/src/pages/ProjectHost.tsx
+index 67fd99ab..a1b680a3 100644
+--- a/packages/hive-conductor/frontend/src/pages/ProjectHost.tsx
++++ b/packages/hive-conductor/frontend/src/pages/ProjectHost.tsx
+@@ -10,6 +10,7 @@ import { useWorkspaces } from "../context/WorkspaceContext";
+ import { useAuthorization } from "../context/AuthorizationContext";
+ import { useToast } from "../components/shared";
+ import { useAuthorizedAction } from "../components/Elevation";
++import { WorksurfaceHost } from "../components/WorksurfaceHost";
+ 
+ /** Canonical Project host (#2553).
+ 
+@@ -211,6 +212,13 @@ export default function ProjectHost() {
+           navigate(`/w/${encodeURIComponent(workspaceId)}/p/${encodeURIComponent(childId)}`);
+         }}
+       />
++      {/* Named worksurface views (#2806): keyed by the resolved host and the
++          context epoch, so one Project's views never leak into another's. */}
++      <WorksurfaceHost
++        key={`${workspaceId}:${project.project_id}:${contextEpoch}`}
++        scope={{ host: "project", workspaceId, projectId: project.project_id }}
++        testId="project-worksurfaces"
++      />
+     </div>
+   );
+ }
+diff --git a/quality/shipped-surface-truth.json b/quality/shipped-surface-truth.json
+index 50af575d..1d3e1024 100644
+--- a/quality/shipped-surface-truth.json
++++ b/quality/shipped-surface-truth.json
+@@ -1093,6 +1093,206 @@
+       "reason": "the Agent's write path for a Project composition: fills the unpinned space through the same service function as Home; pinned writes refused to Agent and API alike (#2554)",
+       "effect_owner": "stores.home_layouts"
+     },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/home/views",
++      "handler": "add_home_view",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "adds a named view to the caller's personal worksurface layer (#2806, D1); writer members only, revision-checked",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/home/views/order",
++      "handler": "reorder_home_views",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "reorders the caller's worksurface views in their personal layer; writer members only, revision-checked",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/home/views/publish",
++      "handler": "publish_home_views",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "replaces the host's shared worksurface baseline with the caller's views (D1); gated by workspaces.write in middleware plus the in-route writer check, revision-checked",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/home/views/{view_id}/rename",
++      "handler": "rename_home_view",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "renames one worksurface view in the caller's personal layer",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/home/views/{view_id}/delete",
++      "handler": "delete_home_view",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "drops a personal view or hides a shared view for the caller only; the default view is refused",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/home/views/{view_id}/reset",
++      "handler": "reset_home_view",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "drops the caller's override so a shared view follows the baseline again",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "PUT",
++      "route": "/{workspace_id}/home/views/{view_id}/regions",
++      "handler": "save_home_view_regions",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "replaces one view's regions in the caller's personal layer through the shared module resolution and revision check",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/home/views/{view_id}/regions",
++      "handler": "add_home_view_region",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "adds one module instance to a view in the caller's personal layer; revision-checked",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/home/views/{view_id}/regions/{region_id}/{control}",
++      "handler": "control_home_view_region",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "pins/configures/moves/resizes/removes one region of a view in the caller's personal layer; revision-checked",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/home/views/{view_id}/adaptive/compose",
++      "handler": "compose_home_view_adaptive",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "the Agent's adaptive compose for one view, written to the requesting user's personal layer; pinned regions are refused",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/projects/{project_id}/composition/views",
++      "handler": "add_project_view",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "adds a named view to the caller's personal worksurface layer (#2806, D1); writer members only, revision-checked",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/projects/{project_id}/composition/views/order",
++      "handler": "reorder_project_views",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "reorders the caller's worksurface views in their personal layer; writer members only, revision-checked",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/projects/{project_id}/composition/views/publish",
++      "handler": "publish_project_views",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "replaces the host's shared worksurface baseline with the caller's views (D1); gated by workspaces.write in middleware plus the in-route writer check, revision-checked",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/rename",
++      "handler": "rename_project_view",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "renames one worksurface view in the caller's personal layer",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/delete",
++      "handler": "delete_project_view",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "drops a personal view or hides a shared view for the caller only; the default view is refused",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/reset",
++      "handler": "reset_project_view",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "drops the caller's override so a shared view follows the baseline again",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "PUT",
++      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions",
++      "handler": "save_project_view_regions",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "replaces one view's regions in the caller's personal layer through the shared module resolution and revision check",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions",
++      "handler": "add_project_view_region",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "adds one module instance to a view in the caller's personal layer; revision-checked",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/{control}",
++      "handler": "control_project_view_region",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "pins/configures/moves/resizes/removes one region of a view in the caller's personal layer; revision-checked",
++      "effect_owner": "stores.worksurface_views"
++    },
++    {
++      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
++      "method": "POST",
++      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/compose",
++      "handler": "compose_project_view_adaptive",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "the Agent's adaptive compose for one view, written to the requesting user's personal layer; pinned regions are refused",
++      "effect_owner": "stores.worksurface_views"
++    },
+     {
+       "source": "packages/hive-conductor/backend/routes/discovery.py",
+       "method": "PUT",

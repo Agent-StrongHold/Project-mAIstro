@@ -21,6 +21,7 @@ from uuid import uuid4
 
 import stores
 from fastapi import HTTPException
+from models.schemas import ChatSessionKind
 from pydantic import BaseModel, ConfigDict, Field
 
 from maistro.sessions.search import SessionSummary, search_sessions
@@ -56,6 +57,10 @@ class ConversationSessionRecord(BaseModel):
     # in-flight turn to the Project just left.
     project_id: str | None = None
     title: str
+    # What the session is for (`models.schemas.ChatSessionKind`). Defaulted so
+    # rows written before the field load as ordinary chats; the Workspace
+    # Agent dock adopts only `workspace_agent` rows, never a title match.
+    kind: ChatSessionKind = "chat"
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
@@ -115,7 +120,9 @@ def require_owned(
     return record
 
 
-async def create(user_id: str, workspace_id: str, title: str) -> ConversationSessionRecord:
+async def create(
+    user_id: str, workspace_id: str, title: str, *, kind: ChatSessionKind = "chat"
+) -> ConversationSessionRecord:
     await _require_member(user_id, workspace_id)
     t = _now()
     record = ConversationSessionRecord(
@@ -123,6 +130,7 @@ async def create(user_id: str, workspace_id: str, title: str) -> ConversationSes
         user_id=user_id,
         workspace_id=workspace_id,
         title=title or "New chat",
+        kind=kind,
         created_at=t,
         updated_at=t,
     )

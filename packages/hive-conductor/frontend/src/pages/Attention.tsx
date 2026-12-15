@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ApiError, apiGet } from "../lib/api";
+import { ApiError } from "../lib/api";
 import type {
   AttentionItem,
   AttentionPayload,
@@ -15,10 +15,11 @@ import type {
 } from "../lib/attention";
 import {
   attentionClassLabel,
-  attentionPath,
   canApprovePrefixTo,
+  deadlineKindOf,
   decideOptimizerProposal,
   decideStackedRuns,
+  fetchAttention,
   dismissAttentionItem,
   hitlAnswerBody,
   inspectionHref,
@@ -30,12 +31,16 @@ import {
 import { useWorkspaces } from "../context/WorkspaceContext";
 import { useAuthorizedAction } from "../components/Elevation";
 import { Card, EmptyState, Hex, LoadingSpinner, PageHeader } from "../components/shared";
+import { TierPill } from "../components/TierPill";
 import {
   remindInteraction,
   reassignInteraction,
   splitInteractionId,
 } from "../lib/interactions";
 import type { InteractionRecipient } from "../lib/interactions";
+import { WaitAge } from "../components/WaitAge";
+import { useNow } from "../hooks/useNow";
+import { AGE_TICK_MS, staleAfterMsFromTokens } from "../lib/waitAge";
 
 function classVariant(name: string): "ok" | "danger" | "warn" | "muted" | "accent" | "" {
   if (name === "time_sensitive" || name === "severity") return "danger";
@@ -320,9 +325,14 @@ function AttentionRow({
   mutationsEnabled,
   onInspect,
   onAnswered,
+  now,
+  staleAfterMs,
 }: {
   item: AttentionItem;
   workspaceId: string;
+  /** Page clock (one timer for every row) and the `--age-stale-after` token. */
+  now: number;
+  staleAfterMs: number;
   /** False when displayed items belong to a Workspace that is no longer active. */
   mutationsEnabled: boolean;
   onInspect: (href: string) => void;
@@ -508,9 +518,18 @@ function AttentionRow({
             {interruptionLabel(item.interruption)}
           </Hex>
         ) : null}
+        <TierPill tier={item.display_tier} />
         <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }}>
           #{item.rank} · {item.source_kind}
         </span>
+        <WaitAge
+          since={item.waiting_since}
+          deadline={item.deadline}
+          deadlineKind={deadlineKindOf(item)}
+          now={now}
+          staleAfterMs={staleAfterMs}
+          testId={`attention-age-${item.rank}`}
+        />
       </div>
       <p style={{ margin: 0, fontSize: 14 }}>{item.reason}</p>
       <PausePayload evidence={item.evidence ?? {}} />
@@ -756,6 +775,9 @@ export default function Attention() {
   const [payload, setPayload] = useState<AttentionPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // One clock for every row's wait age; the stale threshold is the design token.
+  const now = useNow(AGE_TICK_MS);
+  const [staleAfterMs] = useState(staleAfterMsFromTokens);
   // Drop in-flight loads (incl. post-answer/dismiss refresh) after Workspace switch.
   const loadGenerationRef = useRef(0);
   const activeWorkspaceIdRef = useRef(activeWorkspaceId);
@@ -779,7 +801,7 @@ export default function Attention() {
     }
     setLoading(true);
     try {
-      const data = await apiGet<AttentionPayload>(attentionPath(workspaceId));
+      const data = await fetchAttention(workspaceId);
       if (
         generation !== loadGenerationRef.current ||
         activeWorkspaceIdRef.current !== workspaceId
@@ -916,6 +938,8 @@ export default function Attention() {
                   item={item}
                   workspaceId={activeWorkspaceId}
                   mutationsEnabled={mutationsEnabled}
+                  now={now}
+                  staleAfterMs={staleAfterMs}
                   onInspect={(href) => navigate(href)}
                   onAnswered={() => {
                     // Dismiss/answer may finish after a Workspace switch; do not

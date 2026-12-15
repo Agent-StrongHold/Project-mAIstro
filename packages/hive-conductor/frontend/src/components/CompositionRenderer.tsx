@@ -12,7 +12,12 @@
 // - an unbound instance renders its kind's section projection;
 // - the controls (pin, configure, move, resize, remove) all carry the
 //   layout revision so the backend's revision contract can refuse a stale
-//   editor; the page owns the handlers and the refresh.
+//   editor; the page owns the handlers and the refresh;
+// - a region the Workspace Agent composed (`origin: "agent"`, set only by
+//   the backend's adaptive compose) is labelled as the Agent's pick with its
+//   reason always shown, and — when one canonical item is behind it — offers
+//   "Not this", which records a dismissal for that item. Whether an item is
+//   dismissed is read from the backend's dismissal counts, never assumed.
 //
 // Responsive arrangement is CSS (auto-fill grid) and is deliberately
 // ephemeral: the viewport reflow is never saved — only explicit control
@@ -21,6 +26,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, apiGet } from "../lib/api";
 import type { HomeProjectionSection, HomeRegion } from "../lib/home";
+import { AGENT_PICK_LABEL, dismissTargetFor, isAgentPick } from "../lib/home";
 import type { CompositionScope, WidgetData } from "../lib/composition";
 import {
   checkHostedInstance,
@@ -30,6 +36,8 @@ import {
   widgetDataPath,
 } from "../lib/composition";
 import { Card, Hex } from "./shared";
+import { GoalLabel } from "./goals/GoalLabel";
+import type { GoalView } from "../lib/goalInspection";
 
 function sectionFor(sections: HomeProjectionSection[], kind: string): HomeProjectionSection | null {
   return sections.find((s) => s.kind === kind) ?? null;
@@ -173,6 +181,33 @@ function ConfigForm({
   );
 }
 
+/** A pinned knowledge folder: its name and newest item titles, exactly as
+ * the canonical folder read returned them (D2). */
+function KnowledgeFolderBody({ region, data }: { region: HomeRegion; data: unknown }) {
+  const folder = (data ?? {}) as { id?: string; name?: string; item_count?: number; items?: { id: string; title: string; kind: string }[] };
+  const limit = typeof region.config?.limit === "number" ? region.config.limit : 6;
+  const items = (folder.items ?? []).slice(0, limit);
+  return (
+    <div data-testid="widget-knowledge-folder" style={{ fontSize: 13 }}>
+      <a href={`/know?folder=${encodeURIComponent(folder.id ?? "")}`} style={{ fontWeight: 600 }}>
+        {folder.name ?? region.resource_id}
+      </a>
+      <span style={{ color: "var(--pencil)", fontSize: 12 }}> · {folder.item_count ?? 0} saved</span>
+      {items.length === 0 ? (
+        <p style={{ margin: "6px 0 0", color: "var(--pencil)" }}>Nothing saved here yet.</p>
+      ) : (
+        <ul style={{ listStyle: "none", margin: "6px 0 0", padding: 0, display: "grid", gap: 4 }}>
+          {items.map((item) => (
+            <li key={item.id}>
+              <span style={{ color: "var(--pencil)", fontSize: 12 }}>{item.kind}</span> {item.title}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function BoundInstanceBody({
   scope,
   region,
@@ -199,14 +234,29 @@ function BoundInstanceBody({
     );
   }
   const data = snapshot.data;
+  if (data.status === "ok" && moduleForRegion(region) === "knowledge-folder") {
+    return <KnowledgeFolderBody region={region} data={data.data} />;
+  }
   if (data.status === "ok") {
+    // A bound Goal is named the same way everywhere: its recorded desired
+    // state as the heading, the id beside it (components/goals/GoalLabel).
+    const goal =
+      region.resource_type === "goal" && data.data && typeof data.data === "object"
+        ? (data.data as GoalView)
+        : null;
     return (
       <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
         <li style={{ fontSize: 13 }} data-testid="widget-ok">
-          {title}
-          <span style={{ display: "block", color: "var(--pencil)", fontSize: 12 }}>
-            {region.resource_type} · {region.resource_id}
-          </span>
+          {goal && region.resource_id ? (
+            <GoalLabel goalId={region.resource_id} desiredState={goal.desired_state} stacked />
+          ) : (
+            <>
+              {title}
+              <span style={{ display: "block", color: "var(--pencil)", fontSize: 12 }}>
+                {region.resource_type} · {region.resource_id}
+              </span>
+            </>
+          )}
         </li>
       </ul>
     );
@@ -239,6 +289,8 @@ export function CompositionRenderer({
   onResize,
   onRemove,
   onOpen,
+  dismissed,
+  onDismiss,
 }: {
   scope: CompositionScope;
   regions: HomeRegion[];
@@ -253,6 +305,10 @@ export function CompositionRenderer({
   onResize: (region: HomeRegion, size: string) => void;
   onRemove: (region: HomeRegion) => void;
   onOpen: (href: string) => void;
+  /** The backend's dismissal counts for this host, keyed `item_type:item_id`. */
+  dismissed?: Record<string, number>;
+  /** Record "not this" for the item behind an Agent pick. Omitted: no control. */
+  onDismiss?: (region: HomeRegion) => void;
 }) {
   return (
     <div
@@ -280,6 +336,9 @@ export function CompositionRenderer({
         const prev = index > 0 ? regions[index - 1] : null;
         const next = index < regions.length - 1 ? regions[index + 1] : null;
         const bound = region.resource_type !== "none" && region.resource_id != null;
+        const agentPick = isAgentPick(region);
+        const dismissTarget = dismissTargetFor(region);
+        const isDismissed = dismissTarget != null && (dismissed?.[dismissTarget.key] ?? 0) > 0;
         return (
           <div
             key={region.id}
@@ -287,6 +346,9 @@ export function CompositionRenderer({
             data-testid="composition-instance"
             data-instance-module={region.module ?? undefined}
             data-instance-id={region.id}
+            // Agent bar: names this widget in the dock's typed context when
+            // it is on screen at send time (lib/agentContext.ts).
+            data-agent-panel={region.module ?? undefined}
           >
             <Card>
               <div
@@ -304,7 +366,22 @@ export function CompositionRenderer({
                   {region.pinned ? (
                     <Hex variant="accent">Pinned</Hex>
                   ) : (
-                    <Hex variant="muted">Adaptive</Hex>
+                    !agentPick && <Hex variant="muted">Adaptive</Hex>
+                  )}
+                  {agentPick && (
+                    <span
+                      data-testid="agent-pick-label"
+                      style={{
+                        fontFamily: "var(--mono)",
+                        fontSize: 12,
+                        padding: "1px 6px",
+                        borderRadius: 4,
+                        color: "var(--actor-agent)",
+                        background: "var(--actor-agent-soft)",
+                      }}
+                    >
+                      {AGENT_PICK_LABEL}
+                    </span>
                   )}
                 </div>
                 <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
@@ -367,10 +444,55 @@ export function CompositionRenderer({
                 </div>
               </div>
 
-              {region.reason && (
-                <p style={{ margin: "0 0 6px", fontSize: 12, color: "var(--pencil)" }}>
-                  {region.reason}
-                </p>
+              {agentPick ? (
+                <div
+                  data-testid="agent-pick-why"
+                  style={{
+                    margin: "0 0 8px",
+                    padding: "6px 8px",
+                    borderLeft: "3px solid var(--actor-agent)",
+                    background: "var(--actor-agent-soft)",
+                    fontSize: 12,
+                    display: "grid",
+                    gap: 4,
+                  }}
+                >
+                  {/* The backend refuses an Agent pick without a reason; a row
+                      that still lacks one predates that rule and says so. */}
+                  <span>
+                    <strong style={{ color: "var(--actor-agent)" }}>Why: </strong>
+                    {region.reason || "no reason was recorded for this pick."}
+                  </span>
+                  {dismissTarget && isDismissed && (
+                    <span style={{ color: "var(--pencil)" }} data-testid="agent-pick-dismissed">
+                      Dismissed for everyone in this Workspace. The agent does not read dismissals
+                      yet, so this does not change what it picks. Remove the widget to clear it now.
+                    </span>
+                  )}
+                  {dismissTarget && !isDismissed && onDismiss && (
+                    <span style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        style={controlButton}
+                        disabled={busyId === region.id}
+                        data-action="dismiss"
+                        aria-label={`Not this: record that ${title} is not wanted here`}
+                        onClick={() => onDismiss(region)}
+                      >
+                        Not this
+                      </button>
+                      <span style={{ color: "var(--pencil)" }}>
+                        Recorded for everyone in this Workspace. The agent does not read it yet.
+                      </span>
+                    </span>
+                  )}
+                </div>
+              ) : (
+                region.reason && (
+                  <p style={{ margin: "0 0 6px", fontSize: 12, color: "var(--pencil)" }}>
+                    {region.reason}
+                  </p>
+                )
               )}
 
               {/* An instance whose stored identity this build does not host
@@ -450,7 +572,17 @@ export function CompositionRenderer({
                               fontSize: 13,
                             }}
                           >
-                            {item.title}
+                            {item.resource_type === "goal" ? (
+                              // Home's goal title is the desired state, or
+                              // the id itself when none is recorded.
+                              <GoalLabel
+                                goalId={item.resource_id}
+                                desiredState={item.title === item.resource_id ? null : item.title}
+                                stacked
+                              />
+                            ) : (
+                              item.title
+                            )}
                           </button>
                         </li>
                       ))}

@@ -24,6 +24,7 @@ letting a human decision disappear on restart.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -78,6 +79,7 @@ from routes.agents import ScanBudgetExceeded, scan_config
 from routes.audit import log_audit
 
 router = APIRouter(tags=["hitl"])
+logger = logging.getLogger("hive.hitl")
 
 #: A responder must not be able to name the execution state of the node it is
 #: answering, so the store stamps the real pause under this key *after* the
@@ -1157,6 +1159,118 @@ async def answer_human_work(
         "run_status": updated.run.status.value,
         "still_pending": [item.node_id for item in _pending_items(updated)],
     }
+
+
+@router.post("/approvals/{request_id}/revoke")
+async def revoke_durable_approval(request_id: str, request: Request) -> dict[str, Any]:
+    """Undo v0: withdraw a granted approval whose effect has not claimed it yet.
+
+    The store linearizes this against the governed effect's claim
+    (``ApprovalStore.consume``): a revoke that wins stops the effect at its
+    resume gate; one that loses is refused with 409 and ``undo: logged``,
+    because nothing compensates an effect that already ran. Authority is the
+    same intersection that settles a decision: approver authority plus live
+    Project access to the Run the approval belongs to.
+    """
+    from maistro.capabilities.approval_store import ApprovalAlreadyConsumed
+
+    actor = _require_approver_authority(request)
+    approvals = _approval_store()
+    try:
+        loaded = await approvals.get(request_id)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="ApprovalStore unavailable") from exc
+    if loaded is None:
+        raise HTTPException(status_code=404, detail="approval request not found")
+    record = await _authorized_record(request, loaded.run_id)
+    await _require_project_access(
+        request,
+        workspace_id=record.run.workspace_id,
+        project_id=record.run.project_id,
+        permission=HITL_ANSWER,
+    )
+    if loaded.revoked_at is not None:
+        return _revocation_body(loaded, newly_revoked=False)
+    if loaded.status is not ApprovalStatus.APPROVED:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": f"approval is {loaded.status.value}; only a granted approval is revoked",
+                "undo": "logged",
+            },
+        )
+    try:
+        revoked = await approvals.revoke(request_id, actor=actor)
+    except ApprovalAlreadyConsumed as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"error": str(exc), "undo": "logged", "label": "Logged, cannot be undone"},
+        ) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="approval request not found") from exc
+    if revoked.revoked_by != actor:
+        # Idempotent replay of someone else's earlier withdrawal: report it as is.
+        return _revocation_body(revoked, newly_revoked=False)
+    await _emit_approval_revoked(revoked, run=record.run)
+    log_audit(
+        "hitl_approval_revoked",
+        actor,
+        target=request_id,
+        detail={"run_id": revoked.run_id, "node_run_id": revoked.node_run_id},
+    )
+    return _revocation_body(revoked, newly_revoked=True)
+
+
+def _revocation_body(approval: DurableApproval, *, newly_revoked: bool) -> dict[str, Any]:
+    return {
+        "request_id": approval.request.request_id,
+        "run_id": approval.run_id,
+        "revoked_at": approval.revoked_at.isoformat() if approval.revoked_at else None,
+        "revoked_by": approval.revoked_by,
+        "newly_revoked": newly_revoked,
+        "undo": "ok",
+    }
+
+
+async def _emit_approval_revoked(approval: DurableApproval, *, run: Any) -> None:
+    """Record the withdrawal on the canonical Workspace stream, best effort.
+
+    The ApprovalStore row is the authority; this event is what the activity log
+    shows. A missing or failing event store must not turn a revoke that already
+    took effect into an error the user would retry. The event is scoped to the
+    Run's Workspace/Project, not the Binding's (which may be synthetic, #2423).
+    """
+    from services.engine import get_engine
+
+    from maistro.events.envelope import EventEnvelope
+
+    container = getattr(getattr(get_engine(), "_agent_port", None), "container", None)
+    events = getattr(getattr(container, "capability_effects", None), "event_store", None)
+    if events is None:
+        return
+    capability = approval.request.action.removeprefix("invoke:")
+    try:
+        await events.append(
+            EventEnvelope(
+                type="capability.invocation.approval_revoked",
+                workspace_id=run.workspace_id,
+                project_id=run.project_id,
+                run_id=approval.run_id,
+                node_run_id=approval.node_run_id,
+                correlation_id=approval.run_id,
+                source="hive.hitl",
+                actor_id=approval.revoked_by,
+                payload={
+                    "request_id": approval.request.request_id,
+                    "binding_id": approval.binding_id,
+                    "capability": capability,
+                    "effect_key": approval.effect_key,
+                    "revoked_by": approval.revoked_by,
+                },
+            )
+        )
+    except Exception:
+        logger.warning("approval_revoked event not recorded", exc_info=True)
 
 
 # --- One-time external interaction invitations (#2713, epic #2703 A4) -------

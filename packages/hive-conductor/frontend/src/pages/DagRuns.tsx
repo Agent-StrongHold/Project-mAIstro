@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { apiGet } from "../lib/api";
 import { cancelDagRun, runIsCancellable } from "../lib/dagRuns";
+import { GoalRef } from "../components/goals/GoalLabel";
 import type { DagEvent, RunDetail, RunSummary } from "../lib/dagRuns";
 
 // Hard-laid topology — matches graph/pm_domain.PM_GRAPH_CONFIG.
@@ -301,7 +302,12 @@ export default function DagRuns() {
                   }}
                   title="Open the Goal this run executes toward"
                 >
-                  Goal: {detail.goal_context.goal_id} · revision {detail.goal_context.goal_revision}
+                  Goal:{" "}
+                  <GoalRef
+                    workspaceId={detail.workspace_id}
+                    goalId={detail.goal_context.goal_id}
+                    suffix={`· revision ${detail.goal_context.goal_revision}`}
+                  />
                 </button>
               )}
             </div>

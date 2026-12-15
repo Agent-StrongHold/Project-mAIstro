@@ -1,0 +1,1650 @@
+diff --git a/packages/hive-conductor/backend/main.py b/packages/hive-conductor/backend/main.py
+index 369d7eda..f8fcecf7 100644
+--- a/packages/hive-conductor/backend/main.py
++++ b/packages/hive-conductor/backend/main.py
+@@ -38,6 +38,7 @@ from routes import (
+     discovery,
+     eval_judge,
+     feedback,
++    goal_proposals,
+     goals,
+     harness,
+     health,
+@@ -481,6 +482,9 @@ def create_app() -> FastAPI:
+     # only through the /v1/dag-runs seam above, so the Goal view can never
+     # become a second run or Goal authority.
+     app.include_router(goals.router, prefix="/v1/workspaces")
++    # D3: agent-proposed Goals beside the Goal view. List/accept/reject only;
++    # accepting opens the brief interview the commit boundary finishes.
++    app.include_router(goal_proposals.router, prefix="/v1/workspaces")
+     # Phase 5 Signal #4: thumbs feedback piggybacks on /v1/dag-runs path
+     # space so the SSE stream + feedback live together for the client.
+     app.include_router(feedback.router, prefix="/v1/dag-runs")
+diff --git a/packages/hive-conductor/backend/models/backlog.py b/packages/hive-conductor/backend/models/backlog.py
+index 33699bb8..5c95ba1f 100644
+--- a/packages/hive-conductor/backend/models/backlog.py
++++ b/packages/hive-conductor/backend/models/backlog.py
+@@ -64,6 +64,27 @@ class ProvenanceEntry(BaseModel):
+     detail: dict[str, Any] = {}
+ 
+ 
++#: Who created an item, as the server observed it (D3). ``unknown`` is the
++#: honest answer for items that predate origin stamping: they load with the
++#: default below and are shown as unknown, never guessed from ``source``.
++OriginKind = Literal["human", "agent", "unknown"]
++
++
++class BacklogOrigin(BaseModel):
++    """Server-stamped creation origin. Never accepted from a client.
++
++    ``principal_id`` is the authenticated human for ``human``, the Workspace
++    Agent's stable id for ``agent``; ``on_behalf_of`` names the human whose
++    turn the agent was acting in.
++    """
++
++    model_config = ConfigDict(extra="ignore", frozen=True)
++
++    kind: OriginKind = "unknown"
++    principal_id: str | None = None
++    on_behalf_of: str | None = None
++
++
+ class BacklogItem(BaseModel):
+     # validate_assignment: mutations go through ``setattr`` in the service;
+     # every assignment is re-validated so a bad enum or out-of-range priority
+@@ -96,6 +117,8 @@ class BacklogItem(BaseModel):
+ 
+     #: Inspection fields required by #99's detail view.
+     acceptance_evidence: str = ""
++    #: Free-text "where did this come from" note. Descriptive only: it is
++    #: client-editable, so it is never treated as origin (see ``origin``).
+     source: str = ""
+     risk: RiskLevel = "medium"
+     autonomy_mode: AutonomyMode = DEFAULT_AUTONOMY_MODE
+@@ -109,6 +132,10 @@ class BacklogItem(BaseModel):
+     owner_id: str
+     workspace_id: str | None = None
+ 
++    #: Server-stamped creation origin (D3). Not in the service's editable
++    #: field set, so neither create nor edit can take it from a client.
++    origin: BacklogOrigin = Field(default_factory=BacklogOrigin)
++
+     #: Optimistic concurrency. Every mutation bumps this; a write that names a
+     #: stale version is refused with the current copy attached (recoverable).
+     version: int = 1
+diff --git a/packages/hive-conductor/backend/routes/backlog.py b/packages/hive-conductor/backend/routes/backlog.py
+index 85c9557c..6d091079 100644
+--- a/packages/hive-conductor/backend/routes/backlog.py
++++ b/packages/hive-conductor/backend/routes/backlog.py
+@@ -55,6 +55,8 @@ def _http_error(exc: BacklogError) -> HTTPException:
+ 
+ 
+ class BacklogCreate(BaseModel):
++    # extra="ignore" is load-bearing for D3: a client-supplied ``origin`` is
++    # dropped here, and the route stamps the session's principal instead.
+     model_config = ConfigDict(extra="ignore")
+ 
+     title: str = Field(min_length=1, max_length=300)
+@@ -141,6 +143,9 @@ async def create_backlog_item(spec: BacklogCreate, request: Request) -> dict[str
+             actor,
+             title=spec.title.strip(),
+             workspace_id=spec.workspace_id,
++            # A /v1 session is a human login; agents create through the
++            # Workspace Agent tool, which stamps agent origin itself.
++            origin=backlog_svc.human_origin(actor),
+             description=spec.description,
+             priority=spec.priority,
+             status=spec.status,  # type: ignore[arg-type]
+@@ -278,7 +283,11 @@ async def decompose_backlog_item(
+     actor = _actor(request)
+     try:
+         children = await backlog_svc.decompose_item(
+-            actor, item_id, expected_version=body.expected_version, children=body.children
++            actor,
++            item_id,
++            expected_version=body.expected_version,
++            children=body.children,
++            origin=backlog_svc.human_origin(actor),
+         )
+     except BacklogError as exc:
+         raise _http_error(exc) from exc
+diff --git a/packages/hive-conductor/backend/routes/goal_proposals.py b/packages/hive-conductor/backend/routes/goal_proposals.py
+new file mode 100644
+index 00000000..bffb8961
+--- /dev/null
++++ b/packages/hive-conductor/backend/routes/goal_proposals.py
+@@ -0,0 +1,90 @@
++"""Goal proposals — list, accept, reject (D3; ``services.goal_proposals``).
++
++Mounted under the declared ``/v1/workspaces`` prefix beside the Goal
++inspection routes. There is deliberately no create route: proposals come
++only from the Workspace Agent's ``propose_goal`` tool, which stamps the agent
++origin on the server, so no client can mint an "agent" proposal.
++
++Accept and reject are POSTs under ``/v1/workspaces`` and therefore carry the
++``workspaces.write`` elevation the permission policy declares for them; the
++service then applies the administer decision the brief commit boundary uses.
++"""
++
++from __future__ import annotations
++
++from typing import Any
++
++from fastapi import APIRouter, HTTPException, Request
++from pydantic import BaseModel, ConfigDict, Field
++from services import goal_proposals as proposals_svc
++from services.request_principal import require_actor_id
++
++from routes.audit import log_audit
++
++router = APIRouter(tags=["goal-proposals"])
++
++
++class ProposalReject(BaseModel):
++    model_config = ConfigDict(extra="ignore")
++
++    reason: str | None = Field(default=None, max_length=2000)
++
++
++def _http_error(exc: proposals_svc.ProposalError) -> HTTPException:
++    if isinstance(exc, proposals_svc.ProposalNotFound):
++        return HTTPException(status_code=404, detail=str(exc))
++    if isinstance(exc, proposals_svc.ProposalNotAuthorized):
++        return HTTPException(status_code=403, detail=str(exc))
++    if isinstance(exc, proposals_svc.ProposalConflict):
++        return HTTPException(status_code=409, detail=str(exc))
++    return HTTPException(status_code=422, detail=str(exc))
++
++
++@router.get("/{workspace_id}/goal-proposals")
++async def list_goal_proposals(
++    workspace_id: str, request: Request, status: str = "pending"
++) -> dict[str, Any]:
++    user_id = require_actor_id(request)
++    try:
++        rows = await proposals_svc.list_proposals(
++            user_id, workspace_id, status=None if status == "all" else status
++        )
++    except proposals_svc.ProposalError as exc:
++        raise _http_error(exc) from exc
++    return {"proposals": rows, "daily_cap": proposals_svc.DAILY_PROPOSAL_CAP}
++
++
++@router.post("/{workspace_id}/goal-proposals/{proposal_id}/accept")
++async def accept_goal_proposal(
++    workspace_id: str, proposal_id: str, request: Request
++) -> dict[str, Any]:
++    user_id = require_actor_id(request)
++    try:
++        record = await proposals_svc.accept(user_id, workspace_id, proposal_id)
++    except proposals_svc.ProposalError as exc:
++        raise _http_error(exc) from exc
++    log_audit(
++        "goal_proposal.accepted",
++        user_id,
++        target=proposal_id,
++        detail={"workspace_id": workspace_id, "next_step": record.get("next_step")},
++    )
++    return {"proposal": record}
++
++
++@router.post("/{workspace_id}/goal-proposals/{proposal_id}/reject")
++async def reject_goal_proposal(
++    workspace_id: str, proposal_id: str, body: ProposalReject, request: Request
++) -> dict[str, Any]:
++    user_id = require_actor_id(request)
++    try:
++        record = await proposals_svc.reject(user_id, workspace_id, proposal_id, reason=body.reason)
++    except proposals_svc.ProposalError as exc:
++        raise _http_error(exc) from exc
++    log_audit(
++        "goal_proposal.rejected",
++        user_id,
++        target=proposal_id,
++        detail={"workspace_id": workspace_id},
++    )
++    return {"proposal": record}
+diff --git a/packages/hive-conductor/backend/services/backlog.py b/packages/hive-conductor/backend/services/backlog.py
+index 6adc7b6c..503b9de4 100644
+--- a/packages/hive-conductor/backend/services/backlog.py
++++ b/packages/hive-conductor/backend/services/backlog.py
+@@ -37,6 +37,7 @@ from models.backlog import (
+     BACKLOG_STATUSES,
+     RISK_LEVELS,
+     BacklogItem,
++    BacklogOrigin,
+     ProvenanceEntry,
+ )
+ from pydantic import ValidationError
+@@ -154,6 +155,16 @@ def _now() -> datetime:
+     return datetime.now(UTC)
+ 
+ 
++def human_origin(actor: str) -> BacklogOrigin:
++    """Origin for an item an authenticated human session created (D3)."""
++    return BacklogOrigin(kind="human", principal_id=actor)
++
++
++def agent_origin(agent_id: str, *, on_behalf_of: str) -> BacklogOrigin:
++    """Origin for an item the Workspace Agent created in a human's turn (D3)."""
++    return BacklogOrigin(kind="agent", principal_id=agent_id, on_behalf_of=on_behalf_of)
++
++
+ def _get(item_id: str) -> BacklogItem | None:
+     return stores.backlog_items.get(item_id)
+ 
+@@ -318,12 +329,18 @@ async def create_item(
+     *,
+     title: str,
+     workspace_id: str | None = None,
++    origin: BacklogOrigin | None = None,
+     **fields: Any,
+ ) -> BacklogItem:
+     """Create an item owned by ``actor``.
+ 
+     A workspace-scoped item requires the actor to be an editing member
+     (viewer-role members cannot create work either).
++
++    ``origin`` is supplied by server code only (the HTTP adapter stamps the
++    session's human, the agent tool stamps the Workspace Agent); it is not an
++    editable field, so ``**fields`` cannot carry it. Omitted, it is
++    ``unknown`` rather than a guess.
+     """
+     if not actor:
+         raise BacklogNotAuthorizedError("an authenticated actor is required")
+@@ -345,6 +362,7 @@ async def create_item(
+             title=title,
+             owner_id=actor,
+             workspace_id=workspace_id or None,
++            origin=origin or BacklogOrigin(),
+             created_at=_now(),
+             updated_at=_now(),
+             **fields,
+@@ -353,7 +371,7 @@ async def create_item(
+         raise BacklogValidationError(str(exc)) from exc
+     if item.dependencies:
+         _validate_dependencies(item, item.dependencies)
+-    _record(item, actor, "created", {"title": item.title})
++    _record(item, actor, "created", {"title": item.title, "origin": item.origin.kind})
+     stores.backlog_items[item.id] = item
+     return item
+ 
+@@ -509,6 +527,7 @@ async def decompose_item(
+     *,
+     expected_version: int,
+     children: list[dict[str, Any]],
++    origin: BacklogOrigin | None = None,
+ ) -> list[BacklogItem]:
+     """Split an item into child items; the parent stays as the umbrella."""
+     item = _get(item_id)
+@@ -535,6 +554,7 @@ async def decompose_item(
+             priority=item.priority,
+             autonomy_mode=item.autonomy_mode,
+             source=item.source,
++            origin=origin or BacklogOrigin(),
+             created_at=_now(),
+             updated_at=_now(),
+         )
+diff --git a/packages/hive-conductor/backend/services/brief_commit.py b/packages/hive-conductor/backend/services/brief_commit.py
+index e4d43502..cd470d98 100644
+--- a/packages/hive-conductor/backend/services/brief_commit.py
++++ b/packages/hive-conductor/backend/services/brief_commit.py
+@@ -366,6 +366,13 @@ async def _require_committer(user_id: str, workspace_id: str) -> None:
+         raise CommitNotAuthorized(workspace_id) from None
+ 
+ 
++#: Public name for callers that decide on behalf of this boundary before
++#: handing work to it (goal proposals, D3): the same administer decision, so
++#: a principal who could not commit the resulting Goal cannot accept its
++#: proposal either.
++require_committer = _require_committer
++
++
+ async def _workspace_view(workspace_id: str) -> Any:
+     """The canonical Workspace's product view (persona/theme references)."""
+     from services import workspace_authority
+diff --git a/packages/hive-conductor/backend/services/chat_completion.py b/packages/hive-conductor/backend/services/chat_completion.py
+index 630b1843..bfd31a10 100644
+--- a/packages/hive-conductor/backend/services/chat_completion.py
++++ b/packages/hive-conductor/backend/services/chat_completion.py
+@@ -986,6 +986,48 @@ PM_TOOLS: list[dict[str, Any]] = [
+             },
+         },
+     },
++    {
++        "type": "function",
++        "function": {
++            "name": "add_goal_todo",
++            "description": "Add a to-do to the current Workspace's backlog under one of its Goals (D3). The item is stamped origin agent on the server, so the person sees it as your suggestion, not theirs. Use the Goal's id from the Goals view; do not invent one.",
++            "parameters": {
++                "type": "object",
++                "properties": {
++                    "goal_id": {"type": "string", "description": "Goal id in this Workspace"},
++                    "title": {"type": "string", "description": "Short imperative to-do"},
++                    "description": {"type": "string"},
++                },
++                "required": ["goal_id", "title"],
++            },
++        },
++    },
++    {
++        "type": "function",
++        "function": {
++            "name": "propose_goal",
++            "description": "Propose a new Goal for the current Workspace (D3). This never creates a Goal: a person accepts or rejects it on the Goals page, and acceptance continues through the brief interview. At most 3 proposals per Workspace per day; a rejected proposal is never re-offered.",
++            "parameters": {
++                "type": "object",
++                "properties": {
++                    "title": {"type": "string"},
++                    "desired_state": {
++                        "type": "string",
++                        "description": "What is true when the Goal is met",
++                    },
++                    "rationale": {
++                        "type": "string",
++                        "description": "Why you are proposing it, in one or two sentences",
++                    },
++                    "parent_goal_id": {
++                        "type": "string",
++                        "description": "Optional existing Goal this would serve",
++                    },
++                },
++                "required": ["title", "desired_state", "rationale"],
++            },
++        },
++    },
+     {
+         "type": "function",
+         "function": {
+@@ -2516,6 +2558,121 @@ async def _tool_set_workspace_agent_persona(
+     }
+ 
+ 
++async def _agent_workspace_turn(user_id: str) -> tuple[str, str] | dict[str, Any]:
++    """``(workspace_id, workspace_agent_id)`` for an agent write, or an error.
++
++    The Workspace comes from the turn context and the agent id from the
++    canonical resolver — never from model arguments. A read-only member's
++    turn cannot write through the agent either."""
++    from services import workspace_agent, workspace_authority
++
++    workspace_id = _chat_workspace_id.get()
++    if not workspace_id:
++        return {"error": "no Workspace context for this turn; this tool is Workspace-scoped"}
++    if await workspace_authority.visible_view(user_id, workspace_id) is None:
++        return {"error": "workspace not found"}
++    if await workspace_authority.member_role(user_id, workspace_id) == "viewer":
++        return {"error": "read-only Workspace members cannot add work through the agent"}
++    try:
++        agent = await workspace_agent.resolve_workspace_agent(workspace_id)
++    except workspace_agent.WorkspaceNotFound:
++        return {"error": "workspace not found"}
++    return workspace_id, agent.id
++
++
++async def _goal_in_workspace(user_id: str, workspace_id: str, goal_id: str) -> bool:
++    from services.goal_inspection import goal_view
++
++    try:
++        return await goal_view(user_id, goal_id, workspace_id=workspace_id) is not None
++    except Exception:  # an unreadable Goal seam is a refusal, not a guess
++        logger.warning("goal_lookup_failed workspace=%s goal=%s", workspace_id, goal_id)
++        return False
++
++
++async def _tool_add_goal_todo(
++    args: dict[str, Any], user_id: str, jira_pat: str | None
++) -> dict[str, Any]:
++    """Create a backlog to-do under a Goal, stamped origin agent (D3).
++
++    Same service as POST /v1/backlog; the only difference is who the server
++    records as origin. Governed like the other write tools (TOOL_EFFECT_MUTATE
++    in chat_gate)."""
++    from services import backlog as backlog_svc
++
++    bound = await _agent_workspace_turn(user_id)
++    if not isinstance(bound, tuple):
++        return {"created": False, "error": bound["error"]}
++    workspace_id, agent_id = bound
++    goal_id = str(args.get("goal_id") or "").strip()
++    title = str(args.get("title") or "").strip()
++    if not goal_id or not title:
++        return {"created": False, "error": "goal_id and title are required"}
++    if not await _goal_in_workspace(user_id, workspace_id, goal_id):
++        return {"created": False, "error": "goal not found in this Workspace"}
++    description = args.get("description")
++    try:
++        item = await backlog_svc.create_item(
++            user_id,
++            title=title,
++            workspace_id=workspace_id,
++            origin=backlog_svc.agent_origin(agent_id, on_behalf_of=user_id),
++            goal_id=goal_id,
++            description=description if isinstance(description, str) else "",
++            source="workspace agent",
++        )
++    except backlog_svc.BacklogError as exc:
++        return {"created": False, "error": str(exc)}
++    log_audit(
++        "backlog.item.created",
++        user_id,
++        target=item.id,
++        detail={"title": item.title, "origin": "agent", "agent_id": agent_id},
++    )
++    return {"created": True, "item_id": item.id, "goal_id": goal_id, "origin": "agent"}
++
++
++async def _tool_propose_goal(
++    args: dict[str, Any], user_id: str, jira_pat: str | None
++) -> dict[str, Any]:
++    """Propose a Goal (D3); a human accepts or rejects it on the Goals page."""
++    from services import goal_proposals
++
++    bound = await _agent_workspace_turn(user_id)
++    if not isinstance(bound, tuple):
++        return {"proposed": False, "error": bound["error"]}
++    workspace_id, agent_id = bound
++    parent = str(args.get("parent_goal_id") or "").strip() or None
++    if parent and not await _goal_in_workspace(user_id, workspace_id, parent):
++        return {"proposed": False, "error": "parent goal not found in this Workspace"}
++    try:
++        result = await goal_proposals.propose(
++            user_id,
++            workspace_id,
++            agent_id=agent_id,
++            title=args.get("title"),
++            desired_state=args.get("desired_state"),
++            rationale=args.get("rationale"),
++            parent_goal_id=parent,
++        )
++    except goal_proposals.ProposalError as exc:
++        return {"proposed": False, "error": str(exc)}
++    proposal = result["proposal"]
++    if not result["duplicate"]:
++        log_audit(
++            "goal_proposal.created",
++            user_id,
++            target=proposal["id"],
++            detail={"workspace_id": workspace_id, "agent_id": agent_id},
++        )
++    return {
++        "proposed": True,
++        "proposal_id": proposal["id"],
++        "duplicate": result["duplicate"],
++        "status": proposal["status"],
++    }
++
++
+ _TOOL_HANDLERS: dict[str, Any] = {
+     "poll_jira": _tool_poll_jira,
+     "fetch_program_state": _tool_poll_jira,
+@@ -2561,6 +2718,9 @@ _TOOL_HANDLERS: dict[str, Any] = {
+     "record_project_module_preference": _tool_record_project_module_preference,
+     # Workspace Agent persona (#2277): same write door as PUT …/agent.
+     "set_workspace_agent_persona": _tool_set_workspace_agent_persona,
++    # D3: agent to-dos (origin agent) and Goal proposals (never a Goal write).
++    "add_goal_todo": _tool_add_goal_todo,
++    "propose_goal": _tool_propose_goal,
+ }
+ 
+ # Add hill-climbing and structural mutation from substrate tools
+diff --git a/packages/hive-conductor/backend/services/chat_gate.py b/packages/hive-conductor/backend/services/chat_gate.py
+index 9ea29b96..2298fdd1 100644
+--- a/packages/hive-conductor/backend/services/chat_gate.py
++++ b/packages/hive-conductor/backend/services/chat_gate.py
+@@ -284,6 +284,10 @@ TOOL_EFFECTS: dict[str, str] = {
+     "project_composition_context": TOOL_EFFECT_READ,
+     "compose_project_adaptive": TOOL_EFFECT_MUTATE,
+     "record_project_module_preference": TOOL_EFFECT_MUTATE,
++    # D3: an agent to-do writes a backlog row and a goal proposal writes a
++    # proposal record (never a Goal), so both carry the mutation bar.
++    "add_goal_todo": TOOL_EFFECT_MUTATE,
++    "propose_goal": TOOL_EFFECT_MUTATE,
+     # destroy — privileged effect, approval independent of the model required
+     "remove_agent_button": TOOL_EFFECT_DESTROY,
+     "memory_delete": TOOL_EFFECT_DESTROY,
+diff --git a/packages/hive-conductor/backend/services/goal_proposals.py b/packages/hive-conductor/backend/services/goal_proposals.py
+new file mode 100644
+index 00000000..6fafd79f
+--- /dev/null
++++ b/packages/hive-conductor/backend/services/goal_proposals.py
+@@ -0,0 +1,284 @@
++"""Agent-proposed Goals: a proposal store in front of the brief commit boundary.
++
++The Workspace Agent may *propose* a Goal (title, desired state, rationale, an
++optional parent Goal); it never writes one. A human lists the Workspace's
++proposals and accepts or rejects each:
++
++- **Accept** hands the proposal to the one authorized Goal writer this product
++  has, ``services.brief_commit``, by opening the brief interview for the
++  accepting human, seeded from the proposal. The Goal exists only after that
++  human confirms the interview in chat ("commit it"), which runs the commit
++  boundary with its own revalidation and authorization. Nothing here writes a
++  Goal, and nothing is invented to fill interview fields the proposal does
++  not answer: the title is recorded as the subject (source ``record`` — it
++  came from this proposal record, not from the person's own words), and the
++  desired state, rationale and proposal id ride along as interview notes so
++  the committed brief keeps the provenance.
++- **Reject** is remembered: a later proposal with the same fingerprint
++  (Workspace + parent + normalized title + normalized desired state) is
++  refused instead of being re-offered.
++
++The agent is capped at :data:`DAILY_PROPOSAL_CAP` proposals per Workspace per
++UTC day, counted over every proposal created that day whatever its outcome,
++so rejecting proposals does not refill the agent's budget.
++
++Accept and reject are administer decisions (the same check the commit
++boundary applies) and are registered in ``services.permission_policy``.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import hashlib
++import re
++from datetime import UTC, datetime
++from typing import Any
++from uuid import uuid4
++
++import stores
++
++from maistro.agents.brief_interview import VIDEO_BRIEF_SCRIPT, BriefAnswer, BriefInterview
++from maistro.agents.program_context import InterviewTurn
++from services import brief_store, workspace_authority
++from services.model_store import JsonStore
++
++#: Service-owned durable store beside its only writer (#1046 cutover rule).
++_proposals = stores.register_json_store(JsonStore("goal_proposals"))
++
++#: Proposals the agent may create per Workspace per UTC day.
++DAILY_PROPOSAL_CAP = 3
++
++_TITLE_MAX = 200
++_TEXT_MAX = 2000
++
++PROPOSAL_STATUSES: tuple[str, ...] = ("pending", "accepted", "rejected")
++
++_propose_lock = asyncio.Lock()
++
++
++class ProposalError(Exception):
++    """Base class; the route and tool layers map subclasses onto answers."""
++
++
++class ProposalNotFound(ProposalError):
++    """No such proposal in this Workspace, or the caller may not know of it."""
++
++
++class ProposalNotAuthorized(ProposalError):
++    """The caller can see the proposal but may not decide it."""
++
++
++class ProposalConflict(ProposalError):
++    """The decision cannot apply in the current state (already decided, or an
++    open brief interview would be overwritten)."""
++
++
++class ProposalRefused(ProposalError):
++    """The agent's proposal was refused: malformed, previously rejected, or
++    over the daily cap."""
++
++
++def _now() -> datetime:
++    return datetime.now(UTC)
++
++
++def _normalize(text: str) -> str:
++    return re.sub(r"\s+", " ", text).strip().casefold()
++
++
++def fingerprint(
++    workspace_id: str, title: str, desired_state: str, parent_goal_id: str | None
++) -> str:
++    """Stable identity of "the same proposal" for rejection memory."""
++    body = "\x1f".join(
++        (workspace_id, parent_goal_id or "", _normalize(title), _normalize(desired_state))
++    )
++    return hashlib.sha256(body.encode("utf-8")).hexdigest()
++
++
++def _records(workspace_id: str) -> list[dict[str, Any]]:
++    return [
++        dict(record)
++        for record in _proposals.values()
++        if isinstance(record, dict) and record.get("workspace_id") == workspace_id
++    ]
++
++
++def _get(workspace_id: str, proposal_id: str) -> dict[str, Any] | None:
++    record = _proposals.get(proposal_id)
++    if not isinstance(record, dict) or record.get("workspace_id") != workspace_id:
++        return None
++    return dict(record)
++
++
++async def _require_member(user_id: str, workspace_id: str) -> None:
++    if not user_id or await workspace_authority.visible_view(user_id, workspace_id) is None:
++        raise ProposalNotFound("workspace not found")
++
++
++async def _require_decider(user_id: str, workspace_id: str) -> None:
++    from services.brief_commit import CommitNotAuthorized, require_committer
++
++    try:
++        await require_committer(user_id, workspace_id)
++    except CommitNotAuthorized:
++        raise ProposalNotAuthorized(
++            "only a Workspace owner can accept or reject a goal proposal"
++        ) from None
++
++
++def _clean(value: Any, field: str, limit: int, *, required: bool) -> str:
++    text = str(value or "").strip()
++    if required and not text:
++        raise ProposalRefused(f"a goal proposal needs a {field}")
++    if len(text) > limit:
++        raise ProposalRefused(f"{field} is too long (max {limit} characters)")
++    return text
++
++
++async def propose(
++    user_id: str,
++    workspace_id: str,
++    *,
++    agent_id: str,
++    title: Any,
++    desired_state: Any,
++    rationale: Any,
++    parent_goal_id: str | None = None,
++) -> dict[str, Any]:
++    """Record one agent proposal; returns ``{"proposal": ..., "duplicate": bool}``.
++
++    ``user_id`` is the human whose turn the agent is acting in (membership is
++    checked against them); ``agent_id`` is the Workspace Agent, resolved by
++    the caller on the server — never a model argument.
++    """
++    await _require_member(user_id, workspace_id)
++    clean_title = _clean(title, "title", _TITLE_MAX, required=True)
++    clean_desired = _clean(desired_state, "desired state", _TEXT_MAX, required=True)
++    clean_rationale = _clean(rationale, "rationale", _TEXT_MAX, required=True)
++    parent = (parent_goal_id or "").strip() or None
++    fp = fingerprint(workspace_id, clean_title, clean_desired, parent)
++
++    async with _propose_lock:
++        existing = _records(workspace_id)
++        for record in existing:
++            if record.get("fingerprint") != fp:
++                continue
++            status = record.get("status")
++            if status == "rejected":
++                raise ProposalRefused(
++                    "this goal was proposed before and rejected; it will not be re-offered"
++                )
++            if status == "accepted":
++                raise ProposalRefused("this goal was proposed before and already accepted")
++            return {"proposal": record, "duplicate": True}
++        today = _now().date().isoformat()
++        made_today = sum(1 for r in existing if str(r.get("created_at", "")).startswith(today))
++        if made_today >= DAILY_PROPOSAL_CAP:
++            raise ProposalRefused(
++                f"daily limit reached: at most {DAILY_PROPOSAL_CAP} goal proposals "
++                "per Workspace per day"
++            )
++        now = _now().isoformat()
++        record = {
++            "id": str(uuid4()),
++            "workspace_id": workspace_id,
++            "title": clean_title,
++            "desired_state": clean_desired,
++            "rationale": clean_rationale,
++            "parent_goal_id": parent,
++            "fingerprint": fp,
++            "status": "pending",
++            "origin": {"kind": "agent", "principal_id": agent_id, "on_behalf_of": user_id},
++            "created_at": now,
++            "decided_by": None,
++            "decided_at": None,
++            "decision_reason": None,
++            "next_step": None,
++        }
++        _proposals[record["id"]] = record
++    return {"proposal": record, "duplicate": False}
++
++
++async def list_proposals(
++    user_id: str, workspace_id: str, *, status: str | None = "pending"
++) -> list[dict[str, Any]]:
++    """The Workspace's proposals, oldest first; ``status=None`` lists all."""
++    await _require_member(user_id, workspace_id)
++    if status is not None and status not in PROPOSAL_STATUSES:
++        raise ProposalRefused(f"unknown proposal status: {status}")
++    rows = [r for r in _records(workspace_id) if status is None or r.get("status") == status]
++    rows.sort(key=lambda r: str(r.get("created_at", "")))
++    return rows
++
++
++def _seeded_interview(record: dict[str, Any]) -> BriefInterview:
++    """The brief interview the accepting human continues in chat.
++
++    Only the subject is answered (from this record); every other required
++    field is left for the person, so the commit gate still asks for it."""
++    at = _now().isoformat()
++    opening = f"Accepted goal proposal: {record['title']}"
++    return BriefInterview(
++        script_id=VIDEO_BRIEF_SCRIPT.id,
++        opening=opening,
++        answers={"subject": BriefAnswer(value=record["title"], source="record")},
++        notes=[
++            f"desired state (agent proposal): {record['desired_state']}",
++            f"agent rationale: {record['rationale']}",
++            f"goal proposal: {record['id']}",
++            *(
++                [f"proposed parent goal: {record['parent_goal_id']}"]
++                if record.get("parent_goal_id")
++                else []
++            ),
++        ],
++        transcript=[InterviewTurn(role="user", text=opening, at=at)],
++        updated_at=at,
++    )
++
++
++async def accept(user_id: str, workspace_id: str, proposal_id: str) -> dict[str, Any]:
++    """Accept: start the brief interview the commit boundary finishes."""
++    await _require_member(user_id, workspace_id)
++    record = _get(workspace_id, proposal_id)
++    if record is None:
++        raise ProposalNotFound("goal proposal not found")
++    await _require_decider(user_id, workspace_id)
++    if record.get("status") != "pending":
++        raise ProposalConflict(f"this proposal was already {record.get('status')}")
++    open_interview = brief_store.get_interview(user_id, workspace_id)
++    if open_interview is not None and not open_interview.dropped:
++        raise ProposalConflict(
++            "a brief interview is already open in this Workspace; finish or drop it first"
++        )
++    brief_store.save_interview(user_id, workspace_id, _seeded_interview(record))
++    record.update(
++        status="accepted",
++        decided_by=user_id,
++        decided_at=_now().isoformat(),
++        next_step="brief_interview",
++    )
++    _proposals[proposal_id] = record
++    return record
++
++
++async def reject(
++    user_id: str, workspace_id: str, proposal_id: str, *, reason: str | None = None
++) -> dict[str, Any]:
++    """Reject and remember the fingerprint so it is not re-offered."""
++    await _require_member(user_id, workspace_id)
++    record = _get(workspace_id, proposal_id)
++    if record is None:
++        raise ProposalNotFound("goal proposal not found")
++    await _require_decider(user_id, workspace_id)
++    if record.get("status") != "pending":
++        raise ProposalConflict(f"this proposal was already {record.get('status')}")
++    record.update(
++        status="rejected",
++        decided_by=user_id,
++        decided_at=_now().isoformat(),
++        decision_reason=(reason or "").strip()[:_TEXT_MAX] or None,
++    )
++    _proposals[proposal_id] = record
++    return record
+diff --git a/packages/hive-conductor/backend/services/permission_policy.py b/packages/hive-conductor/backend/services/permission_policy.py
+index ddf18016..99374c2a 100644
+--- a/packages/hive-conductor/backend/services/permission_policy.py
++++ b/packages/hive-conductor/backend/services/permission_policy.py
+@@ -193,6 +193,21 @@ UI_MUTATIONS: tuple[ProtectedOperation, ...] = (
+     ProtectedOperation(
+         "DELETE", "/v1/workspaces/{workspace_id}", "workspaces.write", "delete a workspace"
+     ),
++    # D3: deciding an agent's goal proposal. Accepting opens the brief
++    # interview the commit boundary finishes; both decisions also pass the
++    # boundary's administer check in services.goal_proposals.
++    ProtectedOperation(
++        "POST",
++        "/v1/workspaces/{workspace_id}/goal-proposals/{proposal_id}/accept",
++        "workspaces.write",
++        "accept a goal proposal",
++    ),
++    ProtectedOperation(
++        "POST",
++        "/v1/workspaces/{workspace_id}/goal-proposals/{proposal_id}/reject",
++        "workspaces.write",
++        "reject a goal proposal",
++    ),
+ )
+ 
+ # The bootstrap account is a daily driver, not a second administrator.  It is
+diff --git a/packages/hive-conductor/backend/tests/test_backlog_origin.py b/packages/hive-conductor/backend/tests/test_backlog_origin.py
+new file mode 100644
+index 00000000..403833c8
+--- /dev/null
++++ b/packages/hive-conductor/backend/tests/test_backlog_origin.py
+@@ -0,0 +1,195 @@
++"""D3: backlog origin is stamped by the server, never taken from a client.
++
++- an HTTP create stamps ``human`` with the session's principal, and a
++  client-supplied ``origin`` is ignored on create and refused on edit;
++- an item stored before origin existed loads as ``unknown`` (not guessed
++  from the free-text ``source``);
++- the Workspace Agent's ``add_goal_todo`` tool writes through the same
++  service, stamped ``agent`` with the Workspace Agent's id, and is governed
++  as a mutation by the chat gate.
++"""
++
++from __future__ import annotations
++
++from datetime import UTC, datetime
++from types import SimpleNamespace
++
++import pytest
++import stores
++from models.backlog import BacklogItem
++
++
++@pytest.fixture(autouse=True)
++def _clear_backlog():
++    for key in list(stores.backlog_items.keys()):
++        stores.backlog_items.pop(key, None)
++    yield
++    for key in list(stores.backlog_items.keys()):
++        stores.backlog_items.pop(key, None)
++
++
++def test_http_create_stamps_human_origin_and_ignores_client_origin(authed_client) -> None:
++    r = authed_client.post(
++        "/v1/backlog",
++        json={
++            "title": "Write the release notes",
++            "source": "agent said so",
++            "origin": {"kind": "agent", "principal_id": "spoofed-agent"},
++        },
++    )
++    assert r.status_code == 201, r.text
++    body = r.json()
++    assert body["origin"]["kind"] == "human"
++    assert body["origin"]["principal_id"] == body["owner_id"]
++    assert body["origin"]["principal_id"] != "spoofed-agent"
++    # The free-text source is kept, and is not origin.
++    assert body["source"] == "agent said so"
++
++
++def test_origin_is_not_editable(authed_client) -> None:
++    created = authed_client.post("/v1/backlog", json={"title": "Edit me"}).json()
++    r = authed_client.patch(
++        f"/v1/backlog/{created['id']}",
++        json={"expected_version": 1, "changes": {"origin": {"kind": "agent"}}},
++    )
++    assert r.status_code == 422
++    assert "origin" in r.json()["detail"]
++    detail = authed_client.get(f"/v1/backlog/{created['id']}").json()
++    assert detail["item"]["origin"]["kind"] == "human"
++
++
++def test_decomposed_children_carry_the_deciding_humans_origin(authed_client) -> None:
++    parent = authed_client.post("/v1/backlog", json={"title": "Umbrella"}).json()
++    r = authed_client.post(
++        f"/v1/backlog/{parent['id']}/decompose",
++        json={"expected_version": 1, "children": [{"title": "part one"}]},
++    )
++    assert r.status_code == 200, r.text
++    child = r.json()["children"][0]
++    assert child["origin"] == {
++        "kind": "human",
++        "principal_id": parent["owner_id"],
++        "on_behalf_of": None,
++    }
++
++
++def test_legacy_items_load_as_unknown_origin() -> None:
++    """A row persisted before origin existed is shown as unknown, not guessed."""
++    now = datetime.now(UTC).isoformat()
++    legacy = BacklogItem.model_validate(
++        {
++            "id": "legacy-1",
++            "title": "Old work",
++            "source": "agent",  # free text must not become origin
++            "owner_id": "someone",
++            "created_at": now,
++            "updated_at": now,
++        }
++    )
++    assert legacy.origin.kind == "unknown"
++    assert legacy.origin.principal_id is None
++    assert legacy.model_dump(mode="json")["origin"]["kind"] == "unknown"
++
++
++def test_service_create_without_origin_is_unknown() -> None:
++    import asyncio
++
++    from services import backlog as backlog_svc
++
++    item = asyncio.run(backlog_svc.create_item("u-1", title="Scripted"))
++    assert item.origin.kind == "unknown"
++
++
++# ---------------------------------------------------------------------------
++# The agent write path
++# ---------------------------------------------------------------------------
++
++
++def _bind_agent_turn(monkeypatch, *, role: str = "editor", goal_known: bool = True):
++    from services import chat_completion, goal_inspection, workspace_agent, workspace_authority
++
++    async def _visible(user_id, workspace_id):
++        return SimpleNamespace(id=workspace_id)
++
++    async def _role(user_id, workspace_id):
++        return role
++
++    async def _agent(workspace_id):
++        return SimpleNamespace(id=f"agent-{workspace_id}")
++
++    async def _goal_view(user_id, goal_id, *, workspace_id=None):
++        return {"goal_id": goal_id} if goal_known else None
++
++    monkeypatch.setattr(workspace_authority, "visible_view", _visible)
++    monkeypatch.setattr(workspace_authority, "member_role", _role)
++    monkeypatch.setattr(workspace_agent, "resolve_workspace_agent", _agent)
++    monkeypatch.setattr(goal_inspection, "goal_view", _goal_view)
++    token = chat_completion._chat_workspace_id.set("ws-1")
++    return chat_completion, token
++
++
++async def test_agent_todo_is_stamped_agent_origin(monkeypatch) -> None:
++    chat_completion, token = _bind_agent_turn(monkeypatch)
++    try:
++        result = await chat_completion._tool_add_goal_todo(
++            {"goal_id": "goal-1", "title": "Draft the outline", "origin": "human"},
++            "user-1",
++            None,
++        )
++    finally:
++        chat_completion._chat_workspace_id.reset(token)
++    assert result["created"] is True, result
++    item = stores.backlog_items[result["item_id"]]
++    assert item.origin.kind == "agent"
++    assert item.origin.principal_id == "agent-ws-1"
++    assert item.origin.on_behalf_of == "user-1"
++    assert item.goal_id == "goal-1"
++    assert item.workspace_id == "ws-1"
++    assert item.owner_id == "user-1"
++
++
++async def test_agent_todo_refuses_unknown_goal_and_viewers(monkeypatch) -> None:
++    chat_completion, token = _bind_agent_turn(monkeypatch, goal_known=False)
++    try:
++        missing = await chat_completion._tool_add_goal_todo(
++            {"goal_id": "nope", "title": "x"}, "user-1", None
++        )
++    finally:
++        chat_completion._chat_workspace_id.reset(token)
++    assert missing == {"created": False, "error": "goal not found in this Workspace"}
++
++    chat_completion, token = _bind_agent_turn(monkeypatch, role="viewer")
++    try:
++        viewer = await chat_completion._tool_add_goal_todo(
++            {"goal_id": "goal-1", "title": "x"}, "user-1", None
++        )
++    finally:
++        chat_completion._chat_workspace_id.reset(token)
++    assert viewer["created"] is False
++    assert len(stores.backlog_items) == 0
++
++
++async def test_agent_todo_needs_a_workspace_turn() -> None:
++    from services import chat_completion
++
++    token = chat_completion._chat_workspace_id.set(None)
++    try:
++        result = await chat_completion._tool_add_goal_todo(
++            {"goal_id": "g", "title": "x"}, "user-1", None
++        )
++    finally:
++        chat_completion._chat_workspace_id.reset(token)
++    assert result["created"] is False
++
++
++def test_agent_write_tools_are_governed_mutations() -> None:
++    from services import chat_completion, chat_gate
++
++    names = {tool["function"]["name"] for tool in chat_completion.PM_TOOLS}
++    for tool in ("add_goal_todo", "propose_goal"):
++        assert tool in names
++        assert tool in chat_completion._TOOL_HANDLERS
++        assert chat_gate.tool_effect(tool) == chat_gate.TOOL_EFFECT_MUTATE
++        refused = chat_gate.gate_tool_dispatch(tool, "user-1")
++        assert refused is not None
++        assert refused.reason == "approval_required"
+diff --git a/packages/hive-conductor/backend/tests/test_goal_proposals.py b/packages/hive-conductor/backend/tests/test_goal_proposals.py
+new file mode 100644
+index 00000000..d029cc65
+--- /dev/null
++++ b/packages/hive-conductor/backend/tests/test_goal_proposals.py
+@@ -0,0 +1,290 @@
++"""D3: agent-proposed Goals (services/goal_proposals.py + routes + tool).
++
++- the agent proposes; a human lists, accepts or rejects;
++- accepting never writes a Goal: it opens the brief interview (seeded from
++  the proposal, subject only) that the commit boundary finishes;
++- a rejected fingerprint is never re-offered; the agent is capped at three
++  proposals per Workspace per UTC day, rejections included;
++- accept/reject need the commit boundary's administer decision and are
++  registered in the permission policy.
++"""
++
++from __future__ import annotations
++
++from types import SimpleNamespace
++
++import pytest
++import stores
++from services import brief_store
++from services import goal_proposals as svc
++
++
++@pytest.fixture(autouse=True)
++def _clean_proposals():
++    svc._proposals.clear()
++    for key in list(stores.brief_interviews.keys()):
++        stores.brief_interviews.pop(key, None)
++    yield
++    svc._proposals.clear()
++    for key in list(stores.brief_interviews.keys()):
++        stores.brief_interviews.pop(key, None)
++
++
++@pytest.fixture
++def member(monkeypatch):
++    """Every caller is a member; ``owners`` may decide."""
++    from services import brief_commit, workspace_authority
++
++    owners = {"owner-1"}
++
++    async def _visible(user_id, workspace_id):
++        return SimpleNamespace(id=workspace_id) if user_id != "stranger" else None
++
++    async def _committer(user_id, workspace_id):
++        if user_id not in owners:
++            raise brief_commit.CommitNotAuthorized(workspace_id)
++
++    monkeypatch.setattr(workspace_authority, "visible_view", _visible)
++    monkeypatch.setattr(brief_commit, "require_committer", _committer)
++    return owners
++
++
++async def _propose(title="Launch the newsletter", desired="Weekly issue ships", **kw):
++    return await svc.propose(
++        kw.pop("user_id", "owner-1"),
++        kw.pop("workspace_id", "ws-1"),
++        agent_id="agent-ws-1",
++        title=title,
++        desired_state=desired,
++        rationale=kw.pop("rationale", "Three readers asked for it"),
++        **kw,
++    )
++
++
++async def test_proposal_is_recorded_with_agent_origin(member) -> None:
++    result = await _propose(parent_goal_id="goal-root")
++    proposal = result["proposal"]
++    assert result["duplicate"] is False
++    assert proposal["status"] == "pending"
++    assert proposal["origin"] == {
++        "kind": "agent",
++        "principal_id": "agent-ws-1",
++        "on_behalf_of": "owner-1",
++    }
++    assert proposal["parent_goal_id"] == "goal-root"
++    listed = await svc.list_proposals("owner-1", "ws-1")
++    assert [p["id"] for p in listed] == [proposal["id"]]
++
++
++async def test_same_pending_proposal_is_a_duplicate_not_a_second_row(member) -> None:
++    first = await _propose()
++    again = await _propose(title="  launch THE newsletter ", desired="weekly issue   ships")
++    assert again["duplicate"] is True
++    assert again["proposal"]["id"] == first["proposal"]["id"]
++    assert len(await svc.list_proposals("owner-1", "ws-1", status=None)) == 1
++
++
++async def test_rejected_proposal_is_never_re_offered(member) -> None:
++    first = await _propose()
++    rejected = await svc.reject("owner-1", "ws-1", first["proposal"]["id"], reason="not now")
++    assert rejected["status"] == "rejected"
++    assert rejected["decision_reason"] == "not now"
++    with pytest.raises(svc.ProposalRefused, match="rejected"):
++        await _propose()
++    # A genuinely different proposal is still allowed.
++    other = await _propose(title="Run a reader survey")
++    assert other["duplicate"] is False
++
++
++async def test_daily_cap_counts_every_proposal_including_rejected(member) -> None:
++    a = await _propose(title="One")
++    await _propose(title="Two")
++    await svc.reject("owner-1", "ws-1", a["proposal"]["id"])
++    await _propose(title="Three")
++    with pytest.raises(svc.ProposalRefused, match="daily limit"):
++        await _propose(title="Four")
++    # The cap is per Workspace.
++    elsewhere = await _propose(title="Four", workspace_id="ws-2")
++    assert elsewhere["duplicate"] is False
++
++
++async def test_proposal_needs_title_desired_state_and_rationale(member) -> None:
++    with pytest.raises(svc.ProposalRefused):
++        await _propose(title="  ")
++    with pytest.raises(svc.ProposalRefused):
++        await _propose(desired="")
++    with pytest.raises(svc.ProposalRefused):
++        await _propose(rationale="")
++
++
++async def test_accept_opens_the_brief_interview_and_writes_no_goal(member) -> None:
++    proposal = (await _propose(parent_goal_id="goal-root"))["proposal"]
++    accepted = await svc.accept("owner-1", "ws-1", proposal["id"])
++    assert accepted["status"] == "accepted"
++    assert accepted["decided_by"] == "owner-1"
++    assert accepted["next_step"] == "brief_interview"
++    interview = brief_store.get_interview("owner-1", "ws-1")
++    assert interview is not None
++    assert interview.script_id == "video_brief"
++    # Only the subject is answered, from the proposal record — nothing else
++    # is invented, so the commit gate still asks for the rest.
++    assert set(interview.answers) == {"subject"}
++    assert interview.answers["subject"].value == "Launch the newsletter"
++    assert interview.answers["subject"].source == "record"
++    assert any(proposal["id"] in note for note in interview.notes)
++    assert any("Weekly issue ships" in note for note in interview.notes)
++    assert any("goal-root" in note for note in interview.notes)
++    # Accepting twice is a conflict, not a second interview.
++    with pytest.raises(svc.ProposalConflict):
++        await svc.accept("owner-1", "ws-1", proposal["id"])
++
++
++async def test_accept_refuses_to_overwrite_an_open_interview(member) -> None:
++    first = (await _propose(title="One"))["proposal"]
++    second = (await _propose(title="Two"))["proposal"]
++    await svc.accept("owner-1", "ws-1", first["id"])
++    with pytest.raises(svc.ProposalConflict, match="already open"):
++        await svc.accept("owner-1", "ws-1", second["id"])
++    assert (await svc.list_proposals("owner-1", "ws-1"))[0]["id"] == second["id"]
++
++
++async def test_deciding_requires_the_commit_boundary_authority(member) -> None:
++    proposal = (await _propose())["proposal"]
++    with pytest.raises(svc.ProposalNotAuthorized):
++        await svc.accept("editor-1", "ws-1", proposal["id"])
++    with pytest.raises(svc.ProposalNotAuthorized):
++        await svc.reject("editor-1", "ws-1", proposal["id"])
++    # Strangers get not-found, and a proposal is invisible from another Workspace.
++    with pytest.raises(svc.ProposalNotFound):
++        await svc.list_proposals("stranger", "ws-1")
++    with pytest.raises(svc.ProposalNotFound):
++        await svc.accept("owner-1", "ws-2", proposal["id"])
++    assert (await svc.list_proposals("owner-1", "ws-1"))[0]["status"] == "pending"
++
++
++def test_accept_and_reject_are_registered_in_the_permission_policy() -> None:
++    from services.permission_policy import UI_MUTATIONS, permission_for_ui_action
++
++    paths = {(op.method, op.path) for op in UI_MUTATIONS}
++    base = "/v1/workspaces/{workspace_id}/goal-proposals/{proposal_id}"
++    assert ("POST", f"{base}/accept") in paths
++    assert ("POST", f"{base}/reject") in paths
++    assert permission_for_ui_action("accept a goal proposal") == "workspaces.write"
++    assert permission_for_ui_action("reject a goal proposal") == "workspaces.write"
++
++
++# ---------------------------------------------------------------------------
++# The agent tool
++# ---------------------------------------------------------------------------
++
++
++async def test_propose_goal_tool_resolves_the_agent_on_the_server(member, monkeypatch) -> None:
++    from services import chat_completion, workspace_agent, workspace_authority
++
++    async def _role(user_id, workspace_id):
++        return "editor"
++
++    async def _agent(workspace_id):
++        return SimpleNamespace(id="agent-canonical")
++
++    monkeypatch.setattr(workspace_authority, "member_role", _role)
++    monkeypatch.setattr(workspace_agent, "resolve_workspace_agent", _agent)
++    token = chat_completion._chat_workspace_id.set("ws-1")
++    try:
++        result = await chat_completion._tool_propose_goal(
++            {
++                "title": "Publish the FAQ",
++                "desired_state": "FAQ page is live",
++                "rationale": "Support keeps answering the same five questions",
++                "agent_id": "model-chosen",  # ignored: not a tool argument
++            },
++            "owner-1",
++            None,
++        )
++    finally:
++        chat_completion._chat_workspace_id.reset(token)
++    assert result["proposed"] is True, result
++    stored = svc._proposals[result["proposal_id"]]
++    assert stored["origin"]["principal_id"] == "agent-canonical"
++    assert stored["workspace_id"] == "ws-1"
++
++
++# ---------------------------------------------------------------------------
++# HTTP surface
++# ---------------------------------------------------------------------------
++
++
++def _create_workspace(admin_client) -> str:
++    r = admin_client.post(
++        "/v1/workspaces", json={"persona_template_id": "pm_fleet", "name": "Proposal WS"}
++    )
++    assert r.status_code == 201, r.text
++    return r.json()["id"]
++
++
++def test_routes_list_and_reject_for_the_owner(admin_client, authed_client) -> None:
++    import asyncio
++
++    ws = _create_workspace(admin_client)
++    admin_id = admin_client.get("/v1/auth/whoami").json()["user"]["id"]
++    result = asyncio.run(
++        svc.propose(
++            admin_id,
++            ws,
++            agent_id="agent-x",
++            title="Ship docs",
++            desired_state="Docs are live",
++            rationale="Asked twice",
++        )
++    )
++    pid = result["proposal"]["id"]
++
++    listed = admin_client.get(f"/v1/workspaces/{ws}/goal-proposals")
++    assert listed.status_code == 200, listed.text
++    assert [p["id"] for p in listed.json()["proposals"]] == [pid]
++    assert listed.json()["daily_cap"] == 3
++
++    # A non-member gets the missing-workspace answer.
++    assert authed_client.get(f"/v1/workspaces/{ws}/goal-proposals").status_code == 404
++
++    rejected = admin_client.post(
++        f"/v1/workspaces/{ws}/goal-proposals/{pid}/reject", json={"reason": "later"}
++    )
++    assert rejected.status_code == 200, rejected.text
++    assert rejected.json()["proposal"]["status"] == "rejected"
++    again = admin_client.post(f"/v1/workspaces/{ws}/goal-proposals/{pid}/reject", json={})
++    assert again.status_code == 409
++    missing = admin_client.post(f"/v1/workspaces/{ws}/goal-proposals/nope/accept")
++    assert missing.status_code == 404
++    everything = admin_client.get(f"/v1/workspaces/{ws}/goal-proposals?status=all")
++    assert everything.json()["proposals"][0]["status"] == "rejected"
++
++
++def test_route_decisions_require_workspaces_write_elevation(admin_client, authed_client) -> None:
++    ws = _create_workspace(admin_client)
++    r = authed_client.post(f"/v1/workspaces/{ws}/goal-proposals/any/accept")
++    assert r.status_code == 403
++    assert "workspaces.write" in r.json()["detail"]
++
++
++def test_route_accept_passes_the_real_administer_check(admin_client) -> None:
++    import asyncio
++
++    ws = _create_workspace(admin_client)
++    admin_id = admin_client.get("/v1/auth/whoami").json()["user"]["id"]
++    pid = asyncio.run(
++        svc.propose(
++            admin_id,
++            ws,
++            agent_id="agent-x",
++            title="Grow the list",
++            desired_state="500 subscribers",
++            rationale="Momentum",
++        )
++    )["proposal"]["id"]
++    r = admin_client.post(f"/v1/workspaces/{ws}/goal-proposals/{pid}/accept")
++    assert r.status_code == 200, r.text
++    assert r.json()["proposal"]["next_step"] == "brief_interview"
++    interview = brief_store.get_interview(admin_id, ws)
++    assert interview is not None
++    assert interview.answers["subject"].value == "Grow the list"
+diff --git a/packages/hive-conductor/frontend/src/components/backlog/OriginPill.tsx b/packages/hive-conductor/frontend/src/components/backlog/OriginPill.tsx
+new file mode 100644
+index 00000000..65053560
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/components/backlog/OriginPill.tsx
+@@ -0,0 +1,43 @@
++// Origin pill for a backlog item (D3).
++//
++// Shows the server-stamped origin exactly as recorded: "you"/"human" for a
++// person, "agent" for the Workspace Agent, and "origin unknown" for items
++// that predate origin stamping. It never falls back to the free-text
++// `source` field: that is a description anyone can edit, not who created it.
++export type BacklogOrigin = {
++  kind: "human" | "agent" | "unknown";
++  principal_id: string | null;
++  on_behalf_of: string | null;
++};
++
++const STYLES: Record<BacklogOrigin["kind"], { label: string; color: string; bg: string }> = {
++  human: { label: "human", color: "var(--actor-human)", bg: "var(--actor-human-soft)" },
++  agent: { label: "agent", color: "var(--actor-agent)", bg: "var(--actor-agent-soft)" },
++  unknown: { label: "origin unknown", color: "var(--actor-system)", bg: "var(--actor-system-soft)" },
++};
++
++export function OriginPill({ origin }: { origin?: BacklogOrigin | null }) {
++  const kind = origin?.kind ?? "unknown";
++  const style = STYLES[kind] ?? STYLES.unknown;
++  const title =
++    kind === "agent"
++      ? `Created by agent ${origin?.principal_id ?? "?"}${origin?.on_behalf_of ? ` in ${origin.on_behalf_of}'s turn` : ""}`
++      : kind === "human"
++        ? `Created by ${origin?.principal_id ?? "a person"}`
++        : "Created before origin was recorded";
++  return (
++    <span
++      title={title}
++      style={{
++        fontSize: 11,
++        padding: "0 6px",
++        borderRadius: 8,
++        color: style.color,
++        background: style.bg,
++        border: kind === "agent" ? "1px dashed var(--actor-agent)" : "1px solid transparent",
++      }}
++    >
++      {style.label}
++    </span>
++  );
++}
+diff --git a/packages/hive-conductor/frontend/src/components/goals/GoalProposals.tsx b/packages/hive-conductor/frontend/src/components/goals/GoalProposals.tsx
+new file mode 100644
+index 00000000..6f7ac6ac
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/components/goals/GoalProposals.tsx
+@@ -0,0 +1,105 @@
++// Agent goal proposals on the Goals page (D3).
++//
++// The Workspace Agent proposes; a person decides. This module reads one door
++//   GET  /v1/workspaces/{id}/goal-proposals            — pending proposals
++// and decides through two
++//   POST /v1/workspaces/{id}/goal-proposals/{pid}/accept
++//   POST /v1/workspaces/{id}/goal-proposals/{pid}/reject
++// both carrying the workspaces.write elevation the permission policy names.
++//
++// Presentation law: it shows the canonical record and nothing inferred.
++// A proposal is drawn as a dashed sub-item in the agent's actor colour, so it
++// never reads as a Goal; its wait age is shown and keeps ticking. Accepting
++// does not create a Goal here: it opens the brief interview in chat, and the
++// Goal appears only once the person confirms it there.
++import type { GoalProposal } from "./useGoalProposals";
++
++function age(createdAt: string, now: number): string {
++  const ms = now - new Date(createdAt).getTime();
++  if (!Number.isFinite(ms) || ms < 0) return "just now";
++  const minutes = Math.floor(ms / 60_000);
++  if (minutes < 1) return "just now";
++  if (minutes < 60) return `${minutes}m`;
++  const hours = Math.floor(minutes / 60);
++  if (hours < 48) return `${hours}h`;
++  return `${Math.floor(hours / 24)}d`;
++}
++
++export function ProposalSubItem({
++  proposal,
++  now,
++  onDecide,
++}: {
++  proposal: GoalProposal;
++  now: number;
++  onDecide: (proposal: GoalProposal, decision: "accept" | "reject") => void;
++}) {
++  return (
++    <div
++      data-testid="goal-proposal"
++      style={{
++        marginTop: 4,
++        marginLeft: 12,
++        padding: "6px 8px",
++        borderRadius: 6,
++        border: "1px dashed var(--actor-agent)",
++        background: "var(--actor-agent-soft)",
++        fontSize: 12,
++        display: "grid",
++        gap: 4,
++      }}
++    >
++      <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
++        <strong style={{ color: "var(--actor-agent)" }}>{proposal.title}</strong>
++        <span style={{ color: "var(--pencil)", whiteSpace: "nowrap" }}>
++          agent proposal · waiting {age(proposal.created_at, now)}
++        </span>
++      </div>
++      <div>Wants: {proposal.desired_state}</div>
++      <div style={{ color: "var(--pencil)" }}>Why: {proposal.rationale}</div>
++      <div style={{ display: "flex", gap: 6 }}>
++        <button type="button" onClick={() => onDecide(proposal, "accept")}>
++          Accept
++        </button>
++        <button type="button" onClick={() => onDecide(proposal, "reject")}>
++          Reject
++        </button>
++      </div>
++    </div>
++  );
++}
++
++/** Proposals with no parent goal (or whose parent is not in view), plus the
++ * decision notice and any load error. */
++export function UnparentedProposals({
++  proposals,
++  shownParents,
++  now,
++  error,
++  notice,
++  onDecide,
++}: {
++  proposals: GoalProposal[];
++  shownParents: Set<string>;
++  now: number;
++  error: string | null;
++  notice: string | null;
++  onDecide: (proposal: GoalProposal, decision: "accept" | "reject") => void;
++}) {
++  const loose = proposals.filter(
++    (p) => !p.parent_goal_id || !shownParents.has(p.parent_goal_id),
++  );
++  if (loose.length === 0 && !error && !notice) return null;
++  return (
++    <div style={{ marginBottom: 12, display: "grid", gap: 4 }}>
++      {notice && <div style={{ fontSize: 13 }}>{notice}</div>}
++      {error && <div style={{ fontSize: 13, color: "#c4452a" }}>{error}</div>}
++      {loose.length > 0 && (
++        <div style={{ fontSize: 11, color: "var(--pencil)" }}>Proposed by the agent</div>
++      )}
++      {loose.map((p) => (
++        <ProposalSubItem key={p.id} proposal={p} now={now} onDecide={onDecide} />
++      ))}
++    </div>
++  );
++}
+diff --git a/packages/hive-conductor/frontend/src/components/goals/useGoalProposals.ts b/packages/hive-conductor/frontend/src/components/goals/useGoalProposals.ts
+new file mode 100644
+index 00000000..9d3ebd49
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/components/goals/useGoalProposals.ts
+@@ -0,0 +1,87 @@
++// Data + decisions for agent goal proposals (D3); rendered by GoalProposals.tsx.
++import { useCallback, useEffect, useMemo, useState } from "react";
++import { apiGet, apiPost } from "../../lib/api";
++import { useAuthorizedAction } from "../Elevation";
++
++export type GoalProposal = {
++  id: string;
++  workspace_id: string;
++  title: string;
++  desired_state: string;
++  rationale: string;
++  parent_goal_id: string | null;
++  status: "pending" | "accepted" | "rejected";
++  origin: { kind: string; principal_id: string | null; on_behalf_of: string | null };
++  created_at: string;
++};
++
++export function useGoalProposals(workspaceId: string | null) {
++  const [proposals, setProposals] = useState<GoalProposal[]>([]);
++  const [error, setError] = useState<string | null>(null);
++  const [notice, setNotice] = useState<string | null>(null);
++  const [now, setNow] = useState(() => Date.now());
++  const authorizedAction = useAuthorizedAction();
++
++  const load = useCallback(async () => {
++    if (!workspaceId) {
++      setProposals([]);
++      return;
++    }
++    try {
++      const body = await apiGet<{ proposals: GoalProposal[] }>(
++        `/v1/workspaces/${encodeURIComponent(workspaceId)}/goal-proposals`,
++      );
++      setProposals(body.proposals);
++      setError(null);
++    } catch (e) {
++      setError((e as Error).message ?? "Couldn't load goal proposals.");
++    }
++  }, [workspaceId]);
++
++  useEffect(() => {
++    const first = setTimeout(() => void load(), 0);
++    const poll = setInterval(() => void load(), 10_000);
++    // Wait ages tick even when nothing new arrives.
++    const tick = setInterval(() => setNow(Date.now()), 30_000);
++    return () => {
++      clearTimeout(first);
++      clearInterval(poll);
++      clearInterval(tick);
++    };
++  }, [load]);
++
++  const decide = useCallback(
++    async (proposal: GoalProposal, decision: "accept" | "reject") => {
++      if (!workspaceId) return;
++      const path = `/v1/workspaces/${encodeURIComponent(workspaceId)}/goal-proposals/${encodeURIComponent(proposal.id)}/${decision}`;
++      try {
++        await authorizedAction("workspaces.write", () =>
++          apiPost(path, decision === "reject" ? {} : undefined),
++        );
++        setNotice(
++          decision === "accept"
++            ? `Accepted "${proposal.title}". Finish the brief in chat to commit it as a Goal.`
++            : `Rejected "${proposal.title}". The agent won't propose it again.`,
++        );
++        setError(null);
++      } catch (e) {
++        setError((e as Error).message ?? "Couldn't record the decision.");
++      }
++      await load();
++    },
++    [authorizedAction, load, workspaceId],
++  );
++
++  const byParent = useMemo(() => {
++    const map = new Map<string, GoalProposal[]>();
++    for (const p of proposals) {
++      if (!p.parent_goal_id) continue;
++      const list = map.get(p.parent_goal_id) ?? [];
++      list.push(p);
++      map.set(p.parent_goal_id, list);
++    }
++    return map;
++  }, [proposals]);
++
++  return { proposals, byParent, error, notice, now, decide };
++}
+diff --git a/packages/hive-conductor/frontend/src/pages/Backlog.tsx b/packages/hive-conductor/frontend/src/pages/Backlog.tsx
+index 307f4423..1bee181b 100644
+--- a/packages/hive-conductor/frontend/src/pages/Backlog.tsx
++++ b/packages/hive-conductor/frontend/src/pages/Backlog.tsx
+@@ -8,6 +8,7 @@
+ 
+ import { useCallback, useEffect, useRef, useState } from "react";
+ import { apiGet, apiPost, apiPatch, fallbackMessage, ApiError } from "../lib/api";
++import { OriginPill, type BacklogOrigin } from "../components/backlog/OriginPill";
+ import { Hex, PageHeader, Modal, useToast } from "../components/shared";
+ 
+ type AutonomyMode =
+@@ -40,6 +41,7 @@ type BacklogItem = {
+   goal_revision: number | null;
+   owner_id: string;
+   workspace_id: string | null;
++  origin?: BacklogOrigin;
+   version: number;
+   provenance: ProvenanceEntry[];
+   created_at: string;
+@@ -435,6 +437,7 @@ export default function Backlog() {
+   function cardMeta(it: BacklogItem) {
+     return (
+       <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
++        <OriginPill origin={it.origin} />
+         <Hex variant={it.priority === 1 ? "danger" : it.priority <= 2 ? "warn" : "muted"}>P{it.priority}</Hex>
+         <Hex variant={it.risk === "high" ? "danger" : it.risk === "medium" ? "warn" : "ok"}>{it.risk}</Hex>
+         <Hex variant="purple">{it.autonomy_mode === "human-only" ? "human-only" : it.autonomy_mode.replace("autonomous", "auto")}</Hex>
+diff --git a/packages/hive-conductor/frontend/src/pages/Goals.tsx b/packages/hive-conductor/frontend/src/pages/Goals.tsx
+index 847fde7d..f7c4083b 100644
+--- a/packages/hive-conductor/frontend/src/pages/Goals.tsx
++++ b/packages/hive-conductor/frontend/src/pages/Goals.tsx
+@@ -27,6 +27,8 @@ import { useWorkspaces } from "../context/WorkspaceContext";
+ import type { GoalView } from "../lib/goalInspection";
+ import { Card, EmptyState, LoadingSpinner, PageHeader } from "../components/shared";
+ import { GoalRunInspector } from "../components/goals/GoalInspector";
++import { ProposalSubItem, UnparentedProposals } from "../components/goals/GoalProposals";
++import { useGoalProposals } from "../components/goals/useGoalProposals";
+ 
+ const DISPOSITION_LABELS: Record<string, { label: string; color: string }> = {
+   waiting_human: { label: "Waiting for you", color: "#e8a03a" },
+@@ -242,6 +244,7 @@ export default function Goals() {
+   // A run's Goal back-link names the Workspace its goal lives in (?ws=);
+   // plain navigation inspects the active Workspace tab.
+   const wsId = searchParams.get("ws") ?? activeWorkspaceId;
++  const proposals = useGoalProposals(wsId);
+ 
+   const load = useCallback(async () => {
+     if (!wsId) {
+@@ -319,6 +322,14 @@ export default function Goals() {
+           {error}
+         </div>
+       )}
++      <UnparentedProposals
++        proposals={proposals.proposals}
++        shownParents={new Set(goals.map((g) => g.goal_id))}
++        now={proposals.now}
++        error={proposals.error}
++        notice={proposals.notice}
++        onDecide={(p, d) => void proposals.decide(p, d)}
++      />
+       {loading ? (
+         <LoadingSpinner />
+       ) : goals.length === 0 ? (
+@@ -378,6 +389,14 @@ export default function Goals() {
+                             {disp.label} · {g.run_count}
+                           </span>
+                         </button>
++                        {(proposals.byParent.get(g.goal_id) ?? []).map((p) => (
++                          <ProposalSubItem
++                            key={p.id}
++                            proposal={p}
++                            now={proposals.now}
++                            onDecide={(prop, d) => void proposals.decide(prop, d)}
++                          />
++                        ))}
+                       </li>
+                     );
+                   })}

@@ -366,6 +366,13 @@ async def _require_committer(user_id: str, workspace_id: str) -> None:
         raise CommitNotAuthorized(workspace_id) from None
 
 
+#: Public name for callers that decide on behalf of this boundary before
+#: handing work to it (goal proposals, D3): the same administer decision, so
+#: a principal who could not commit the resulting Goal cannot accept its
+#: proposal either.
+require_committer = _require_committer
+
+
 async def _workspace_view(workspace_id: str) -> Any:
     """The canonical Workspace's product view (persona/theme references)."""
     from services import workspace_authority

@@ -98,7 +98,12 @@ RegionKind = Literal[
     "design",
     "attention",
     "note",
+    "knowledge",
 ]
+
+#: Who placed a region, when that is recorded. Only the Agent's compose sets
+#: it today; seeded defaults and user-placed regions carry `None`.
+RegionOrigin = Literal["agent"]
 
 REGION_KINDS: tuple[str, ...] = (
     "goals",
@@ -108,12 +113,22 @@ REGION_KINDS: tuple[str, ...] = (
     "design",
     "attention",
     "note",
+    "knowledge",
 )
 
 #: Canonical resource types a region may reference. The type names the
 #: authority that owns the identity; Home never mints any of them.
 RESOURCE_TYPES: frozenset[str] = frozenset(
-    {"goal", "backlog_item", "run", "chat_session", "design_surface", "attention_item", "none"}
+    {
+        "goal",
+        "backlog_item",
+        "run",
+        "chat_session",
+        "design_surface",
+        "attention_item",
+        "knowledge_folder",
+        "none",
+    }
 )
 
 #: The resize vocabulary. A size is a relative width in the responsive grid
@@ -174,6 +189,15 @@ class HomeRegion(BaseModel):
     #: space ("this lens fills the focal-range gap you planned"); a pinned
     #: region's reason is the user's, and is never rewritten by a compose.
     reason: str | None = None
+    #: Who put this region here, when it was the Agent. `"agent"` is set only
+    #: by `compose_adaptive_scope` — every region that write lands is the
+    #: Agent's pick and must carry a non-empty `reason` (refused otherwise).
+    #: A user write can keep the mark on a region the Agent placed (move,
+    #: resize, pin, configure) but can never assert it: `save_layout` clears
+    #: it on any region the stored layout did not already mark, or whose
+    #: kind/binding the user changed, so "Agent picked" is never a claim the
+    #: UI or a PUT can fabricate. `None` means seeded default or user-placed.
+    origin: RegionOrigin | None = None
     #: The first-party module this instance renders, resolved against
     #: `services.composition_modules`. `None` on a stored row means the row
     #: was written before modules existed (#1048 shape): it still loads and
@@ -576,6 +600,54 @@ def _from_document(document: str | None, workspace_id: str) -> HomeLayoutRecord:
         return _empty()
 
 
+def _carry_agent_origin(
+    regions: list[HomeRegion], stored_regions: list[HomeRegion]
+) -> list[HomeRegion]:
+    """A user write keeps the Agent's mark only where the Agent actually placed it.
+
+    `origin="agent"` survives a user save only on a region the stored layout
+    already marks, with the same kind and the same canonical binding — a move,
+    resize, pin or configure of the Agent's pick is still the Agent's pick,
+    and its reason (the Agent's, from the compose) comes with it when the
+    payload omits one. Anything else — a new id, a re-bound region, a PUT that
+    claims the mark — is written as unmarked: the user authority cannot
+    fabricate an Agent pick, and an Agent reason never sticks to content the
+    Agent did not choose.
+    """
+    by_id = {r.id: r for r in stored_regions}
+    out: list[HomeRegion] = []
+    for region in regions:
+        prior = by_id.get(region.id)
+        keeps = (
+            prior is not None
+            and prior.origin == "agent"
+            and prior.reason
+            and prior.kind == region.kind
+            and prior.resource_type == region.resource_type
+            and prior.resource_id == region.resource_id
+        )
+        if keeps and prior is not None:
+            out.append(
+                region.model_copy(
+                    update={"origin": "agent", "reason": region.reason or prior.reason}
+                )
+            )
+        elif region.origin is not None:
+            out.append(region.model_copy(update={"origin": None}))
+        else:
+            out.append(region)
+    return out
+
+
+def _require_agent_reasons(regions: list[HomeRegion]) -> None:
+    """Every region the Agent composes says why it is there, or nothing is written."""
+    missing = sorted(r.id for r in regions if not (r.reason or "").strip())
+    if missing:
+        raise LayoutError(
+            f"every Agent-composed region needs a non-empty reason; missing on {missing}"
+        )
+
+
 def save_layout(
     workspace_id: str,
     layout: HomeLayout,
@@ -601,7 +673,7 @@ def save_layout(
             schema_version=SCHEMA_VERSION,
             revision=stored.revision + 1,
             updated_at=datetime.now(UTC),
-            layout=resolved,
+            layout=HomeLayout(regions=_carry_agent_origin(resolved.regions, stored.layout.regions)),
         )
         _write(workspace_id, written)
         return _read_back(workspace_id, written)
@@ -958,6 +1030,12 @@ def compose_adaptive_scope(
     so an unknown module is refused the same way a pinned overwrite is: an
     invalid compose must not half-apply.
 
+    Every region in the payload is an Agent pick, so every one must carry a
+    non-empty `reason` (`LayoutError` otherwise, nothing written) and is
+    stored with `origin="agent"` — the mark the UI's "Agent picked" label and
+    its "Not this" control read. Seeded defaults and user-placed regions carry
+    no mark and need no reason; only this function sets it.
+
     Unpinned regions absent from the payload are dropped: the Agent owns the
     unpinned space's *composition*, including what it removes. The unpinned
     space itself is whatever the user left unpinned — a layout with no
@@ -972,7 +1050,10 @@ def compose_adaptive_scope(
             )
     _validate_resource_pairs(adaptive_regions)
     _validate_module_kinds(adaptive_regions)
-    resolved = _resolve_regions(adaptive_regions)
+    resolved = [
+        region.model_copy(update={"origin": "agent"})
+        for region in _resolve_regions(adaptive_regions)
+    ]
     scope_key = scope.durable_key()
     with _save_lock:
         stored = load(scope_key)
@@ -993,6 +1074,10 @@ def compose_adaptive_scope(
             raise PinnedRegionWriteError(
                 f"the compose payload rewrites pinned region(s) {sorted(overlap)}"
             )
+        # After the pinned-space checks, so a payload that reaches into the
+        # user's space is answered with that refusal first; still before any
+        # write, so a reason-less compose changes nothing.
+        _require_agent_reasons(resolved)
         # Pinned positions survive byte-for-byte: re-ranking the combined list
         # would let a compose move pinned space the payload never named (an
         # empty compose over a pinned region at position 2 would drag it to 0).

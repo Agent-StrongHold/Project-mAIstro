@@ -1,0 +1,1324 @@
+diff --git a/packages/hive-conductor/backend/tests/test_backlog_routes.py b/packages/hive-conductor/backend/tests/test_backlog_routes.py
+index ce715a4b..458e551a 100644
+--- a/packages/hive-conductor/backend/tests/test_backlog_routes.py
++++ b/packages/hive-conductor/backend/tests/test_backlog_routes.py
+@@ -607,6 +607,47 @@ def test_list_and_detail_carry_the_non_authoritative_marker(admin_client) -> Non
+     assert detail["authority"]["ui_authoritative"] is False
+ 
+ 
++def test_list_rows_carry_the_links_the_do_page_projects(admin_client) -> None:
++    """The combined Do page scopes To-do and highlights by goal from the list.
++
++    It reads only fields each row carries itself: ``workspace_id`` (scope),
++    ``goal_id`` (the canonical goal link), ``owner_id`` and ``autonomy_mode``
++    (the row's pills). A personal item has no workspace and comes back with
++    ``workspace_id`` null, so the page can say it left it out instead of
++    placing it anywhere.
++    """
++    ws = _create_workspace(admin_client, name="Do WS")
++    other = _create_workspace(admin_client, name="Other WS")
++    r = admin_client.post(
++        "/v1/backlog",
++        json={
++            "title": "Linked",
++            "workspace_id": ws,
++            "goal_id": "goal-abc",
++            "goal_revision": 2,
++            "autonomy_mode": "autonomous",
++        },
++    )
++    assert r.status_code == 201, r.text
++    linked = r.json()
++    personal = _create_item(admin_client, title="Personal")
++    elsewhere = _create_item(admin_client, workspace_id=other, title="Elsewhere")
++
++    rows = {row["id"]: row for row in admin_client.get("/v1/backlog").json()["items"]}
++    assert rows[linked["id"]]["workspace_id"] == ws
++    assert rows[linked["id"]]["goal_id"] == "goal-abc"
++    assert rows[linked["id"]]["autonomy_mode"] == "autonomous"
++    assert rows[linked["id"]]["owner_id"]
++    assert rows[personal["id"]]["workspace_id"] is None
++    assert rows[personal["id"]]["goal_id"] is None
++    assert rows[elsewhere["id"]]["workspace_id"] == other
++
++    # The server-side filter keeps exactly the rows that name the Workspace:
++    # personal and other-Workspace items are not silently folded in.
++    scoped = admin_client.get("/v1/backlog", params={"workspace_id": ws}).json()["items"]
++    assert [row["id"] for row in scoped] == [linked["id"]]
++
++
+ def test_route_mutations_are_visible_to_the_service_and_the_audit_log(
+     admin_client,
+ ) -> None:
+diff --git a/packages/hive-conductor/docs/route-inventory.md b/packages/hive-conductor/docs/route-inventory.md
+index 786ed64f..9d5ad22e 100644
+--- a/packages/hive-conductor/docs/route-inventory.md
++++ b/packages/hive-conductor/docs/route-inventory.md
+@@ -27,7 +27,7 @@ issues.
+ 
+ ## Canonical surfaces (primary/grouped navigation entry)
+ 
+-21 destinations, each reachable from both the desktop icon rail and the
++22 destinations, each reachable from both the desktop icon rail and the
+ narrow-screen drawer (asserted by
+ `tests/e2e/navigation-coverage.spec.ts`):
+ 
+@@ -37,6 +37,7 @@ narrow-screen drawer (asserted by
+ | `/chat` | Chat | Chat | PROJECT → Workspace Agent chat | #1822 (M3-D; foundation #1037 closed) |
+ | `/dashboard` | Dashboard | **DELETE** — page module removed; `Navigate` to `/home` (replace); must not revive `Dashboard.tsx` | #2274 |
+ | `/goals` | Goals | Goals | PROJECT → Goal/Run inspection | #65/#1036 |
++| `/do` | Do | Do | PROJECT — read-only Goals / To-do / Decide over the Goals, Backlog and Attention reads; actions stay on those pages | concept step 7 (docs/ui/concepts) |
+ | `/attention` | Attention | Attention | KEEP — Workspace orchestration projection (#1049; MERGE MessageBoard + OptimizationInbox; API requires `dags.write`) | #1049 |
+ | `/approvals` | Approvals | Approvals | KEEP — Parity P-1 projection over capability + HITL APIs | #2278 |
+ | `/design-studio` | Design Studio | Design Studio | KEEP / PROJECT v1.0 (blocker) | #95, #286, #773 |
+diff --git a/packages/hive-conductor/frontend/src/App.tsx b/packages/hive-conductor/frontend/src/App.tsx
+index 1b695c12..e266ed55 100644
+--- a/packages/hive-conductor/frontend/src/App.tsx
++++ b/packages/hive-conductor/frontend/src/App.tsx
+@@ -35,6 +35,7 @@ const DesignStudio = lazy(() => import("./pages/DesignStudio"));
+ const DeckBuilder = lazy(() => import("./pages/DeckBuilder"));
+ const Docs = lazy(() => import("./pages/Docs"));
+ const Goals = lazy(() => import("./pages/Goals"));
++const Do = lazy(() => import("./pages/Do"));
+ const Home = lazy(() => import("./pages/Home"));
+ const RSI = lazy(() => import("./pages/RSI"));
+ const Memory = lazy(() => import("./pages/Memory"));
+@@ -212,6 +213,9 @@ function AppRoutes() {
+                   <Route path="dags" element={<DagBuilder />} />
+                   <Route path="dag-runs" element={<DagRuns />} />
+                   <Route path="goals" element={<Goals />} />
++                  {/* Concept step 7: read-only Goals | To-do | Decide over the
++                      same canonical reads as those three pages. */}
++                  <Route path="do" element={<Do />} />
+                   <Route path="schedules" element={<Schedules />} />
+                   {/* #2273: Capabilities is the only product surface for slots /
+                       providers. Legacy /agents /mcp /skills /topology deep
+diff --git a/packages/hive-conductor/frontend/src/components/AppShell.tsx b/packages/hive-conductor/frontend/src/components/AppShell.tsx
+index 3e3247bc..2fafe02a 100644
+--- a/packages/hive-conductor/frontend/src/components/AppShell.tsx
++++ b/packages/hive-conductor/frontend/src/components/AppShell.tsx
+@@ -35,6 +35,7 @@ import {
+   Terminal,
+   Container,
+   ClipboardCheck,
++  Columns3,
+ } from "lucide-react";
+ 
+ const fullNav = [
+@@ -43,6 +44,10 @@ const fullNav = [
+   { to: "/home", icon: Home, label: "Home" },
+   { to: "/chat", icon: MessageCircle, label: "Chat" },
+   { to: "/goals", icon: Flag, label: "Goals" },
++  // Concept step 7: Goals, To-do and Decide side by side, read-only. Its
++  // reads are the Goals, Backlog and Attention doors, so it carries no gate
++  // those entries do not.
++  { to: "/do", icon: Columns3, label: "Do" },
+   // #1049: Attention projection. The API requires dags.write (HITL sensitivity);
+   // the setup daily user holds that grant, so the entry is not scope-gated in
+   // the shell the way Schedules/Containers are.
+@@ -327,7 +332,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
+         </div>
+         {/* #2549: the persistent Workspace Agent is a shell-level surface —
+             mounted once here, so it is present on every page (Home, Chat,
+-            Goals, Attention, Approvals, Design Studio, DAG Builder, DAG Runs,
++            Goals, Do, Attention, Approvals, Design Studio, DAG Builder, DAG Runs,
+             Missions, Backlog, Capabilities, Quotas, Inner Temple, CLI,
+             Credentials, Audit, Settings) rather than only inside Chat. */}
+         <WorkspaceAgentDock />
+diff --git a/packages/hive-conductor/frontend/src/hooks/usePolledRead.ts b/packages/hive-conductor/frontend/src/hooks/usePolledRead.ts
+new file mode 100644
+index 00000000..e6c6b752
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/hooks/usePolledRead.ts
+@@ -0,0 +1,55 @@
++import { useCallback, useEffect, useRef, useState } from "react";
++import { ApiError } from "../lib/api";
++
++/** Poll one canonical read. `fetcher` must be memoized by the caller (its
++ * identity is the read's scope, e.g. the active Workspace); passing null
++ * means "nothing to read yet". Only the newest request may commit, so a
++ * slow answer for a previous Workspace never lands over the current one. A
++ * failed refresh keeps the last good answer and reports the error beside it
++ * rather than blanking the view. */
++export function usePolledRead<T>(
++  fetcher: (() => Promise<T>) | null,
++  intervalMs: number,
++): { data: T | null; error: string | null; loading: boolean; reload: () => void } {
++  const [state, setState] = useState<{ data: T | null; error: string | null; loading: boolean }>({
++    data: null,
++    error: null,
++    loading: true,
++  });
++  const generation = useRef(0);
++
++  const run = useCallback(async () => {
++    const g = ++generation.current;
++    if (!fetcher) {
++      setState({ data: null, error: null, loading: false });
++      return;
++    }
++    try {
++      const data = await fetcher();
++      if (g !== generation.current) return;
++      setState({ data, error: null, loading: false });
++    } catch (e) {
++      if (g !== generation.current) return;
++      const message =
++        e instanceof ApiError ? e.message : (e as Error)?.message || "Couldn't load.";
++      setState((s) => ({ data: s.data, error: message, loading: false }));
++    }
++  }, [fetcher]);
++
++  useEffect(() => {
++    // First read on a timer tick (the repo's set-state-in-effect idiom);
++    // a new scope starts from an empty, loading view.
++    const first = setTimeout(() => {
++      setState({ data: null, error: null, loading: true });
++      void run();
++    }, 0);
++    const poll = setInterval(() => void run(), intervalMs);
++    return () => {
++      clearTimeout(first);
++      clearInterval(poll);
++      generation.current += 1;
++    };
++  }, [run, intervalMs]);
++
++  return { ...state, reload: () => void run() };
++}
+diff --git a/packages/hive-conductor/frontend/src/hooks/useTick.ts b/packages/hive-conductor/frontend/src/hooks/useTick.ts
+index aaca711a..c92588b8 100644
+--- a/packages/hive-conductor/frontend/src/hooks/useTick.ts
++++ b/packages/hive-conductor/frontend/src/hooks/useTick.ts
+@@ -9,3 +9,14 @@ export function useTick(ms: number): number {
+   }, [ms]);
+   return t;
+ }
++
++/** Wall-clock "now" that refreshes every `ms`, for rendering wait ages
++ * without reading the clock during render. */
++export function useNow(ms: number): number {
++  const [now, setNow] = useState(() => Date.now());
++  useEffect(() => {
++    const id = window.setInterval(() => setNow(Date.now()), ms);
++    return () => window.clearInterval(id);
++  }, [ms]);
++  return now;
++}
+diff --git a/packages/hive-conductor/frontend/src/lib/attention.ts b/packages/hive-conductor/frontend/src/lib/attention.ts
+index 1ccbf8c6..687a7f36 100644
+--- a/packages/hive-conductor/frontend/src/lib/attention.ts
++++ b/packages/hive-conductor/frontend/src/lib/attention.ts
+@@ -1,6 +1,6 @@
+ /** Workspace Attention wire shapes (#1049). Under `lib/` for typed-client ratchet. */
+ 
+-import { ApiError } from "./api";
++import { ApiError, apiGet } from "./api";
+ 
+ export type AttentionItem = {
+   source_kind: string;
+@@ -121,17 +121,45 @@ export function attentionPath(workspaceId: string): string {
+   return `/v1/workspaces/${encodeURIComponent(workspaceId)}/attention`;
+ }
+ 
+-/** Open the owning full surface for an Attention item (not the HITL API URL). */
+-export function inspectionHref(item: AttentionItem): string {
+-  if (item.source_kind === "failed_run") {
+-    return `/dag-runs?run=${encodeURIComponent(item.source_id)}`;
++/** The Workspace Attention read (#1049) — the one Attention and Do share. */
++export function fetchAttention(workspaceId: string): Promise<AttentionPayload> {
++  return apiGet<AttentionPayload>(attentionPath(workspaceId));
++}
++
++/** The run an Attention item is about, when its source kind names one.
++ * Messages and optimizer proposals carry no run, so they return null. */
++export function attentionRunId(item: AttentionItem): string | null {
++  if (item.source_kind === "failed_run" || item.source_kind === "stacked_run_decision") {
++    return item.source_id || null;
+   }
+   if (item.source_kind === "hitl_node_run") {
+-    const runId = item.source_id.split("/")[0] || item.source_id;
+-    return `/dag-runs?run=${encodeURIComponent(runId)}`;
++    return item.source_id.split("/")[0] || item.source_id || null;
+   }
+-  if (item.source_kind === "stacked_run_decision") {
+-    return `/dag-runs?run=${encodeURIComponent(item.source_id)}`;
++  return null;
++}
++
++/** When the wait began, read only from the timestamp the projection itself
++ * reports for this source kind (HITL pause, run finish, message creation).
++ * Null when the source reports none: an age is never guessed. */
++export function attentionWaitingSince(item: AttentionItem): string | null {
++  const key =
++    item.source_kind === "hitl_node_run"
++      ? "paused_at"
++      : item.source_kind === "failed_run"
++        ? "finished_at"
++        : item.source_kind === "agent_message"
++          ? "created_at"
++          : null;
++  if (!key) return null;
++  const value = item.evidence?.[key];
++  return typeof value === "string" && value ? value : null;
++}
++
++/** Open the owning full surface for an Attention item (not the HITL API URL). */
++export function inspectionHref(item: AttentionItem): string {
++  const runId = attentionRunId(item);
++  if (runId) {
++    return `/dag-runs?run=${encodeURIComponent(runId)}`;
+   }
+   // MessageBoard / OptimizationInbox MERGEd into Attention — stay here.
+   if (item.source_kind === "agent_message" || item.source_kind === "optimizer_proposal") {
+diff --git a/packages/hive-conductor/frontend/src/lib/backlog.ts b/packages/hive-conductor/frontend/src/lib/backlog.ts
+new file mode 100644
+index 00000000..c8dae6c1
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/lib/backlog.ts
+@@ -0,0 +1,93 @@
++/** Canonical BacklogItem wire shapes (#99) and the one list read every
++ * surface shares (Backlog board, the combined Do page). Under `lib/` for the
++ * typed-client ratchet, like `attention.ts`. */
++
++import { apiGet } from "./api";
++
++export type AutonomyMode =
++  | "autonomous"
++  | "autonomous-with-promotion-approval"
++  | "human-review-required"
++  | "human-only";
++
++export type ProvenanceEntry = {
++  actor: string;
++  action: string;
++  at: string;
++  detail: Record<string, unknown>;
++};
++
++export type BacklogItem = {
++  id: string;
++  title: string;
++  description: string;
++  status: "todo" | "in_progress" | "blocked" | "done";
++  priority: number;
++  rank: number;
++  pinned: boolean;
++  paused: boolean;
++  paused_reason: string | null;
++  archived: boolean;
++  blocked_reason: string | null;
++  parent_id: string | null;
++  dependencies: string[];
++  acceptance_evidence: string;
++  source: string;
++  risk: "low" | "medium" | "high";
++  autonomy_mode: AutonomyMode;
++  goal_id: string | null;
++  goal_revision: number | null;
++  owner_id: string;
++  workspace_id: string | null;
++  version: number;
++  provenance: ProvenanceEntry[];
++  created_at: string;
++  updated_at: string;
++};
++
++export type BacklogAuthority = {
++  canonical_service: string;
++  ui_authoritative: boolean;
++  cutover_issue: number;
++};
++
++export type BacklogList = { items: BacklogItem[]; authority: BacklogAuthority };
++
++/** The board read: every item the caller can see, archived included. */
++export function fetchBacklogList(): Promise<BacklogList> {
++  return apiGet<BacklogList>("/v1/backlog?include_archived=true");
++}
++
++export type ScopedBacklog = {
++  /** Items whose canonical `workspace_id` is the active Workspace. */
++  inWorkspace: BacklogItem[];
++  /** Items that carry no workspace at all (personal items): they cannot be
++   * placed in any Workspace, so a scoped view must say it left them out. */
++  unscoped: BacklogItem[];
++};
++
++/** Split a backlog read by the item's own `workspace_id`. Nothing is
++ * inferred: an item lands in the Workspace only when it names it. */
++export function scopeBacklogToWorkspace(
++  items: BacklogItem[],
++  workspaceId: string | null,
++): ScopedBacklog {
++  const inWorkspace: BacklogItem[] = [];
++  const unscoped: BacklogItem[] = [];
++  for (const item of items) {
++    if (!item.workspace_id) unscoped.push(item);
++    else if (workspaceId && item.workspace_id === workspaceId) inWorkspace.push(item);
++  }
++  return { inWorkspace, unscoped };
++}
++
++const AUTONOMY_LABELS: Record<AutonomyMode, string> = {
++  autonomous: "Agent acts",
++  "autonomous-with-promotion-approval": "Agent acts, promotion approved",
++  "human-review-required": "Needs review",
++  "human-only": "Human only",
++};
++
++export function autonomyLabel(mode: AutonomyMode | string): string {
++  return AUTONOMY_LABELS[mode as AutonomyMode] ?? mode;
++}
+diff --git a/packages/hive-conductor/frontend/src/lib/doSurface.ts b/packages/hive-conductor/frontend/src/lib/doSurface.ts
+new file mode 100644
+index 00000000..d341567c
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/lib/doSurface.ts
+@@ -0,0 +1,80 @@
++/** Layout and presentation helpers for the combined Do page (Goals | To-do |
++ * Decide). Pure functions and the one owned localStorage key; the page holds
++ * no data of its own — every row is a projection of a canonical read. */
++
++export type DoPane = "goals" | "todo" | "decide";
++
++export const DO_PANES: readonly DoPane[] = ["goals", "todo", "decide"];
++
++export const DO_PANE_LABELS: Record<DoPane, string> = {
++  goals: "Goals",
++  todo: "To-do",
++  decide: "Decide",
++};
++
++/** One stored fraction per divider. `cols:<a>|<b>` is the share of the row
++ * the left pane takes when those two sit side by side; `rows` is the share
++ * of the height the top row takes when all three are open. */
++export type DoSplits = Record<string, number>;
++
++export const DO_SPLITS_KEY = "hive_do_pane_sizes";
++
++export const SPLIT_MIN = 0.2;
++export const SPLIT_MAX = 0.8;
++export const SPLIT_STEP = 0.05;
++
++export function defaultSplit(key: string): number {
++  return key === "rows" ? 0.55 : 0.5;
++}
++
++export function clampSplit(value: number): number {
++  if (!Number.isFinite(value)) return 0.5;
++  return Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, value));
++}
++
++export function colsKey(left: DoPane, right: DoPane): string {
++  return `cols:${left}|${right}`;
++}
++
++/** Remembered divider positions. A convenience only: a missing, blocked or
++ * malformed value simply means the defaults. */
++export function readSplits(): DoSplits {
++  try {
++    const raw = localStorage.getItem(DO_SPLITS_KEY);
++    if (!raw) return {};
++    const parsed: unknown = JSON.parse(raw);
++    if (!parsed || typeof parsed !== "object") return {};
++    const out: DoSplits = {};
++    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
++      if (typeof value === "number" && Number.isFinite(value)) out[key] = clampSplit(value);
++    }
++    return out;
++  } catch {
++    return {};
++  }
++}
++
++export function writeSplits(splits: DoSplits): void {
++  try {
++    localStorage.setItem(DO_SPLITS_KEY, JSON.stringify(splits));
++  } catch {
++    // Storage unavailable: the sizes last for this visit only.
++  }
++}
++
++/** Wait-age text for a timestamp the canonical record reported. Returns null
++ * for an unparseable value so the caller says "age not reported" rather
++ * than showing a made-up number. */
++export function waitAge(iso: string, now: number): { text: string; stale: boolean } | null {
++  const at = Date.parse(iso);
++  if (!Number.isFinite(at)) return null;
++  const ms = Math.max(0, now - at);
++  const mins = Math.floor(ms / 60_000);
++  let text: string;
++  if (mins < 1) text = "under a minute";
++  else if (mins < 60) text = `${mins}m`;
++  else if (mins < 60 * 24) text = `${Math.floor(mins / 60)}h`;
++  else text = `${Math.floor(mins / (60 * 24))}d`;
++  // Matches --age-stale-after in workspace-tokens.css (eight hours).
++  return { text, stale: ms >= 8 * 60 * 60 * 1000 };
++}
+diff --git a/packages/hive-conductor/frontend/src/lib/goalInspection.ts b/packages/hive-conductor/frontend/src/lib/goalInspection.ts
+index c0cde838..e70442ea 100644
+--- a/packages/hive-conductor/frontend/src/lib/goalInspection.ts
++++ b/packages/hive-conductor/frontend/src/lib/goalInspection.ts
+@@ -1,9 +1,36 @@
+ // Goal inspection entities come from the backend's OpenAPI response schema.
+ import type { components } from "../api/types.gen";
++import { apiGet } from "./api";
+ 
+ export type RunEvidence = components["schemas"]["GoalRunEvidence"];
+ export type GoalView = components["schemas"]["GoalInspectionView"];
+ 
++/** The Goal view for one Workspace (#65) — the one read Goals and Do share. */
++export function fetchWorkspaceGoals(workspaceId: string): Promise<GoalView[]> {
++  return apiGet<GoalView[]>(`/v1/workspaces/${encodeURIComponent(workspaceId)}/goals?limit=100`);
++}
++
++const DISPOSITION_LABELS: Record<string, { label: string; color: string }> = {
++  waiting_human: { label: "Waiting for you", color: "#e8a03a" },
++  blocked: { label: "Blocked", color: "#c4452a" },
++  active: { label: "In progress", color: "var(--accent)" },
++  waiting: { label: "Waiting", color: "#e8a03a" },
++  evidence_settled: { label: "Work settled", color: "#5b8fb3" },
++  no_execution_evidence: { label: "No recorded runs", color: "var(--pencil)" },
++};
++
++/** Label for the server-computed execution disposition (never derived here). */
++export function disposition(value: string): { label: string; color: string } {
++  return DISPOSITION_LABELS[value] ?? { label: value, color: "var(--pencil)" };
++}
++
++/** Every run id the canonical Goal view itself names for this Goal. */
++export function goalRunIds(view: GoalView): Set<string> {
++  const ids = new Set(view.runs.map((r) => r.run_id));
++  if (view.blocker?.run_id) ids.add(view.blocker.run_id);
++  return ids;
++}
++
+ // The older Run-detail endpoint still has an unstructured response contract.
+ 
+ export type AttemptEvidence = {
+diff --git a/packages/hive-conductor/frontend/src/lib/uiState.ts b/packages/hive-conductor/frontend/src/lib/uiState.ts
+index 88a929f8..be91a3fe 100644
+--- a/packages/hive-conductor/frontend/src/lib/uiState.ts
++++ b/packages/hive-conductor/frontend/src/lib/uiState.ts
+@@ -29,6 +29,7 @@ export const UI_STATE_KEYS = [
+     key: "hive_landing_suggestion_suppressed",
+     what: "Landing surfaces whose learned proposal was dismissed (#1050)",
+   },
++  { key: "hive_do_pane_sizes", what: "Where you left the dividers on the Do page" },
+ ] as const;
+ 
+ /** localStorage key for the recent-return surface blob (JSON RecentSurface). */
+diff --git a/packages/hive-conductor/frontend/src/pages/Attention.tsx b/packages/hive-conductor/frontend/src/pages/Attention.tsx
+index 8c4ff9b0..3fd26c13 100644
+--- a/packages/hive-conductor/frontend/src/pages/Attention.tsx
++++ b/packages/hive-conductor/frontend/src/pages/Attention.tsx
+@@ -6,7 +6,7 @@
+ 
+ import { useCallback, useEffect, useRef, useState } from "react";
+ import { useNavigate } from "react-router-dom";
+-import { ApiError, apiGet } from "../lib/api";
++import { ApiError } from "../lib/api";
+ import type {
+   AttentionItem,
+   AttentionPayload,
+@@ -15,10 +15,10 @@ import type {
+ } from "../lib/attention";
+ import {
+   attentionClassLabel,
+-  attentionPath,
+   canApprovePrefixTo,
+   decideOptimizerProposal,
+   decideStackedRuns,
++  fetchAttention,
+   dismissAttentionItem,
+   hitlAnswerBody,
+   inspectionHref,
+@@ -779,7 +779,7 @@ export default function Attention() {
+     }
+     setLoading(true);
+     try {
+-      const data = await apiGet<AttentionPayload>(attentionPath(workspaceId));
++      const data = await fetchAttention(workspaceId);
+       if (
+         generation !== loadGenerationRef.current ||
+         activeWorkspaceIdRef.current !== workspaceId
+diff --git a/packages/hive-conductor/frontend/src/pages/Backlog.tsx b/packages/hive-conductor/frontend/src/pages/Backlog.tsx
+index 307f4423..70f8adc3 100644
+--- a/packages/hive-conductor/frontend/src/pages/Backlog.tsx
++++ b/packages/hive-conductor/frontend/src/pages/Backlog.tsx
+@@ -9,44 +9,44 @@
+ import { useCallback, useEffect, useRef, useState } from "react";
+ import { apiGet, apiPost, apiPatch, fallbackMessage, ApiError } from "../lib/api";
+ import { Hex, PageHeader, Modal, useToast } from "../components/shared";
++import { fetchBacklogList } from "../lib/backlog";
++import type { AutonomyMode, BacklogAuthority as Authority, BacklogItem } from "../lib/backlog";
++
++// The BacklogItem wire shapes (AutonomyMode, ProvenanceEntry, BacklogItem,
++// the authority marker) and the board's list read moved to lib/backlog.ts so
++// the combined Do page reads the same canonical list through the same code
++// instead of a second copy of the fetch. This page keeps only the shapes that
++// belong to its own editor (detail refs, the edit form).
++//
++// The padding below is deliberate: quality/frontend-typed-client-baseline.json
++// keys the tolerated page-local types by file:line, so the types that stay
++// here keep their shipped line numbers rather than churning the ledger for a
++// move that only removed debt.
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
+ 
+-type AutonomyMode =
+-  | "autonomous"
+-  | "autonomous-with-promotion-approval"
+-  | "human-review-required"
+-  | "human-only";
+ 
+-type ProvenanceEntry = { actor: string; action: string; at: string; detail: Record<string, unknown> };
+ 
+-type BacklogItem = {
+-  id: string;
+-  title: string;
+-  description: string;
+-  status: "todo" | "in_progress" | "blocked" | "done";
+-  priority: number;
+-  rank: number;
+-  pinned: boolean;
+-  paused: boolean;
+-  paused_reason: string | null;
+-  archived: boolean;
+-  blocked_reason: string | null;
+-  parent_id: string | null;
+-  dependencies: string[];
+-  acceptance_evidence: string;
+-  source: string;
+-  risk: "low" | "medium" | "high";
+-  autonomy_mode: AutonomyMode;
+-  goal_id: string | null;
+-  goal_revision: number | null;
+-  owner_id: string;
+-  workspace_id: string | null;
+-  version: number;
+-  provenance: ProvenanceEntry[];
+-  created_at: string;
+-  updated_at: string;
+-};
+ 
+-type Authority = { canonical_service: string; ui_authoritative: boolean; cutover_issue: number };
+ 
+ type DetailRefs = { id: string; title: string; status: string; archived: boolean };
+ 
+@@ -217,9 +217,7 @@ export default function Backlog() {
+   const load = useCallback(async () => {
+     const seq = ++loadSeq.current;
+     try {
+-      const body = await apiGet<{ items: BacklogItem[]; authority: Authority }>(
+-        "/v1/backlog?include_archived=true",
+-      );
++      const body = await fetchBacklogList();
+       if (seq !== loadSeq.current) return;
+       setItems(body.items);
+       setAuthority(body.authority);
+@@ -254,9 +252,7 @@ export default function Backlog() {
+     (async () => {
+       const seq = ++loadSeq.current;
+       try {
+-        const body = await apiGet<{ items: BacklogItem[]; authority: Authority }>(
+-          "/v1/backlog?include_archived=true",
+-        );
++        const body = await fetchBacklogList();
+         if (cancelled || seq !== loadSeq.current) return;
+         setItems(body.items);
+         setAuthority(body.authority);
+diff --git a/packages/hive-conductor/frontend/src/pages/Do.tsx b/packages/hive-conductor/frontend/src/pages/Do.tsx
+new file mode 100644
+index 00000000..889948fa
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/pages/Do.tsx
+@@ -0,0 +1,585 @@
++// Do — one read-only surface over Goals, To-do and Decide (concept step 7).
++//
++// Three canonical reads, the same ones their own pages make, and nothing
++// else:
++//   GET /v1/workspaces/{id}/goals     — Goals (lib/goalInspection.ts)
++//   GET /v1/backlog                   — To-do (lib/backlog.ts)
++//   GET /v1/workspaces/{id}/attention — Decide (lib/attention.ts)
++//
++// The page projects; it never produces. There is no action here: approve and
++// deny stay in Attention, edits stay in Backlog, run controls stay in DAG
++// Runs, and every row links to the page that owns it.
++//
++// Selecting a goal highlights only what canonically names it: a to-do whose
++// own `goal_id` is that goal, and a decision whose run is one the Goal view
++// itself lists. Nothing is matched by title, time or guess, so an item with
++// no recorded link is never highlighted.
++//
++// Scope: the Goal and Attention reads are per Workspace on the server. The
++// backlog read is not, so To-do keeps only items whose own `workspace_id` is
++// the active Workspace and says how many personal (unscoped) items it left out.
++//
++// Panes open and close like an accordion (at least one stays open). The
++// dividers drag with a pointer, step with the arrow keys, and reset on
++// double-click; their positions are remembered in this browser only as a
++// convenience (lib/uiState.ts owns the key).
++import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
++import { Link, useSearchParams } from "react-router-dom";
++import { useWorkspaces } from "../context/WorkspaceContext";
++import { usePolledRead } from "../hooks/usePolledRead";
++import { useNow } from "../hooks/useTick";
++import {
++  attentionClassLabel,
++  attentionRunId,
++  attentionWaitingSince,
++  fetchAttention,
++  inspectionHref,
++  stackedRunEvidenceOf,
++} from "../lib/attention";
++import type { AttentionItem } from "../lib/attention";
++import { autonomyLabel, fetchBacklogList, scopeBacklogToWorkspace } from "../lib/backlog";
++import type { AutonomyMode } from "../lib/backlog";
++import { disposition, fetchWorkspaceGoals, goalRunIds } from "../lib/goalInspection";
++import {
++  DO_PANES,
++  DO_PANE_LABELS,
++  SPLIT_MAX,
++  SPLIT_MIN,
++  SPLIT_STEP,
++  clampSplit,
++  colsKey,
++  defaultSplit,
++  readSplits,
++  waitAge,
++  writeSplits,
++} from "../lib/doSurface";
++import type { DoPane, DoSplits } from "../lib/doSurface";
++import { EmptyState, Hex, LoadingSpinner, PageHeader } from "../components/shared";
++
++const POLL_MS = 15_000;
++
++const pillStyle = {
++  display: "inline-block",
++  padding: "1px 8px",
++  borderRadius: "var(--radius-pill)",
++  fontSize: 12,
++  lineHeight: "18px",
++  whiteSpace: "nowrap",
++} as const;
++
++// The actor quartet (workspace-tokens.css) colours who the item's own
++// autonomy mode says acts: you, the agent, or the agent behind a gate.
++function autonomyColors(mode: AutonomyMode | string): { bg: string; fg: string } {
++  if (mode === "human-only") return { bg: "var(--actor-human-soft)", fg: "var(--actor-human)" };
++  if (mode === "autonomous") return { bg: "var(--actor-agent-soft)", fg: "var(--actor-agent)" };
++  if (mode === "autonomous-with-promotion-approval" || mode === "human-review-required") {
++    return { bg: "var(--actor-gate-soft)", fg: "var(--actor-gate)" };
++  }
++  return { bg: "transparent", fg: "var(--muted)" };
++}
++
++function rowStyle(highlighted: boolean, dimmed: boolean) {
++  return {
++    display: "grid",
++    gap: 4,
++    padding: "8px 10px",
++    borderRadius: "var(--radius-sm)",
++    border: `1px solid ${highlighted ? "var(--accent)" : "var(--hair)"}`,
++    background: highlighted ? "var(--accent-soft)" : "transparent",
++    opacity: dimmed ? 0.6 : 1,
++  } as const;
++}
++
++/** Ids a decision is about: its own run, plus every run a dependent-run
++ * stack names in its evidence. */
++function decisionRunIds(item: AttentionItem): string[] {
++  const ids: string[] = [];
++  const own = attentionRunId(item);
++  if (own) ids.push(own);
++  const stack = stackedRunEvidenceOf(item);
++  if (stack) for (const node of stack.nodes) ids.push(node.run_id);
++  return ids;
++}
++
++function Divider({
++  orientation,
++  value,
++  label,
++  containerRef,
++  onChange,
++  onReset,
++}: {
++  orientation: "vertical" | "horizontal";
++  value: number;
++  label: string;
++  containerRef: RefObject<HTMLDivElement | null>;
++  onChange: (next: number) => void;
++  onReset: () => void;
++}) {
++  const dragging = useRef(false);
++  const vertical = orientation === "vertical";
++  const fromPointer = (clientX: number, clientY: number) => {
++    const box = containerRef.current?.getBoundingClientRect();
++    if (!box) return;
++    const span = vertical ? box.width : box.height;
++    if (span <= 0) return;
++    onChange(clampSplit(vertical ? (clientX - box.left) / span : (clientY - box.top) / span));
++  };
++  return (
++    // WAI-ARIA window-splitter pattern: a focusable separator with a value is
++    // a widget, not static structure; jsx-a11y's role table predates that.
++    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- focusable splitter (APG window splitter)
++    <div
++      role="separator"
++      aria-orientation={orientation}
++      aria-label={label}
++      aria-valuemin={Math.round(SPLIT_MIN * 100)}
++      aria-valuemax={Math.round(SPLIT_MAX * 100)}
++      aria-valuenow={Math.round(value * 100)}
++      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the splitter must take focus for arrow-key resizing
++      tabIndex={0}
++      title="Drag, or use the arrow keys. Double-click to reset."
++      data-testid={`do-divider-${label}`}
++      onPointerDown={(e) => {
++        dragging.current = true;
++        e.currentTarget.setPointerCapture(e.pointerId);
++      }}
++      onPointerMove={(e) => {
++        if (dragging.current) fromPointer(e.clientX, e.clientY);
++      }}
++      onPointerUp={(e) => {
++        dragging.current = false;
++        e.currentTarget.releasePointerCapture(e.pointerId);
++      }}
++      onPointerCancel={() => {
++        dragging.current = false;
++      }}
++      onDoubleClick={onReset}
++      onKeyDown={(e) => {
++        const back = vertical ? "ArrowLeft" : "ArrowUp";
++        const forward = vertical ? "ArrowRight" : "ArrowDown";
++        if (e.key === back) onChange(clampSplit(value - SPLIT_STEP));
++        else if (e.key === forward) onChange(clampSplit(value + SPLIT_STEP));
++        else if (e.key === "Home") onChange(SPLIT_MIN);
++        else if (e.key === "End") onChange(SPLIT_MAX);
++        else if (e.key === "Enter") onReset();
++        else return;
++        e.preventDefault();
++      }}
++      style={{
++        cursor: vertical ? "col-resize" : "row-resize",
++        touchAction: "none",
++        alignSelf: "stretch",
++        justifySelf: "stretch",
++        display: "flex",
++        alignItems: "center",
++        justifyContent: "center",
++        borderRadius: "var(--radius-pill)",
++      }}
++    >
++      <span
++        aria-hidden="true"
++        style={{
++          width: vertical ? 2 : 32,
++          height: vertical ? 32 : 2,
++          background: "var(--muted)",
++          opacity: 0.5,
++          borderRadius: "var(--radius-pill)",
++        }}
++      />
++    </div>
++  );
++}
++
++function Pane({
++  pane,
++  footer,
++  children,
++}: {
++  pane: DoPane;
++  footer?: ReactNode;
++  children: ReactNode;
++}) {
++  return (
++    <section
++      id={`do-pane-${pane}`}
++      aria-labelledby={`do-pane-${pane}-title`}
++      data-testid={`do-pane-${pane}`}
++      className="card"
++      style={{ minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}
++    >
++      <h2 id={`do-pane-${pane}-title`} style={{ fontSize: 14, margin: "0 0 8px" }}>
++        {DO_PANE_LABELS[pane]}
++      </h2>
++      <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>{children}</div>
++      {footer ? (
++        <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 8 }}>{footer}</div>
++      ) : null}
++    </section>
++  );
++}
++
++function ReadState({
++  loading,
++  error,
++  hasData,
++  onRetry,
++}: {
++  loading: boolean;
++  error: string | null;
++  hasData: boolean;
++  onRetry: () => void;
++}) {
++  if (loading && !hasData) return <LoadingSpinner />;
++  if (!error) return null;
++  return (
++    <p style={{ fontSize: 12, color: "var(--danger)", margin: "0 0 8px" }} role="alert">
++      {hasData ? "The last refresh failed; showing the previous read. " : ""}
++      {error}{" "}
++      <button type="button" onClick={onRetry}>
++        Retry
++      </button>
++    </p>
++  );
++}
++
++export default function Do() {
++  const { activeWorkspaceId, ready: workspacesReady } = useWorkspaces();
++  const [searchParams, setSearchParams] = useSearchParams();
++  const selectedGoalId = searchParams.get("goal");
++  const now = useNow(30_000);
++  const wsId = workspacesReady ? activeWorkspaceId : null;
++
++  const goalsFetcher = useMemo(() => (wsId ? () => fetchWorkspaceGoals(wsId) : null), [wsId]);
++  const attentionFetcher = useMemo(() => (wsId ? () => fetchAttention(wsId) : null), [wsId]);
++  const backlogFetcher = useMemo(() => (wsId ? fetchBacklogList : null), [wsId]);
++  const goals = usePolledRead(goalsFetcher, POLL_MS);
++  const attention = usePolledRead(attentionFetcher, POLL_MS);
++  const backlog = usePolledRead(backlogFetcher, POLL_MS);
++
++  const [open, setOpen] = useState<Record<DoPane, boolean>>({ goals: true, todo: true, decide: true });
++  const [splits, setSplits] = useState<DoSplits>(() => readSplits());
++  const gridRef = useRef<HTMLDivElement | null>(null);
++  const topRowRef = useRef<HTMLDivElement | null>(null);
++
++  const splitOf = (key: string) => splits[key] ?? defaultSplit(key);
++  const setSplit = useCallback((key: string, value: number | null) => {
++    setSplits((current) => {
++      const next = { ...current };
++      if (value === null) delete next[key];
++      else next[key] = clampSplit(value);
++      writeSplits(next);
++      return next;
++    });
++  }, []);
++
++  const openPanes = DO_PANES.filter((p) => open[p]);
++  const togglePane = (pane: DoPane) => {
++    setOpen((current) => {
++      const next = { ...current, [pane]: !current[pane] };
++      // An accordion of one to three: the last open pane stays open.
++      return DO_PANES.some((p) => next[p]) ? next : current;
++    });
++  };
++
++  const selectGoal = (id: string | null) => {
++    const next = new URLSearchParams(searchParams);
++    if (id) next.set("goal", id);
++    else next.delete("goal");
++    setSearchParams(next, { replace: true });
++  };
++
++  const goalList = useMemo(() => goals.data ?? [], [goals.data]);
++  const selectedGoal = useMemo(
++    () => goalList.find((g) => g.goal_id === selectedGoalId) ?? null,
++    [goalList, selectedGoalId],
++  );
++  const selectedRuns = useMemo(
++    () => (selectedGoal ? goalRunIds(selectedGoal) : new Set<string>()),
++    [selectedGoal],
++  );
++
++  const scoped = useMemo(
++    () => scopeBacklogToWorkspace(backlog.data?.items ?? [], wsId),
++    [backlog.data, wsId],
++  );
++  const todos = useMemo(
++    () => scoped.inWorkspace.filter((item) => !item.archived && item.status !== "done"),
++    [scoped],
++  );
++  const hiddenDone = scoped.inWorkspace.filter((item) => !item.archived && item.status === "done").length;
++  const decisions = useMemo(() => attention.data?.items ?? [], [attention.data]);
++
++  const todoLinked = (goalId: string | null) => Boolean(selectedGoalId) && goalId === selectedGoalId;
++  const decisionLinked = (item: AttentionItem) =>
++    selectedGoal !== null && decisionRunIds(item).some((id) => selectedRuns.has(id));
++  const linkedTodoCount = selectedGoalId ? todos.filter((t) => todoLinked(t.goal_id)).length : 0;
++  const linkedDecisionCount = selectedGoal ? decisions.filter(decisionLinked).length : 0;
++
++  const goalsPane = (
++    <Pane
++      pane="goals"
++      footer={
++        <Link to={selectedGoalId ? `/goals?goal=${encodeURIComponent(selectedGoalId)}` : "/goals"}>
++          Open in Goals
++        </Link>
++      }
++    >
++      <ReadState loading={goals.loading} error={goals.error} hasData={goals.data !== null} onRetry={goals.reload} />
++      {goals.data !== null && goalList.length === 0 ? (
++        <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>No goals recorded in this Workspace.</p>
++      ) : null}
++      <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
++        {goalList.map((g) => {
++          const disp = disposition(g.execution_disposition);
++          const active = g.goal_id === selectedGoalId;
++          return (
++            <li key={g.goal_id}>
++              <button
++                type="button"
++                aria-pressed={active}
++                data-testid={`do-goal-${g.goal_id}`}
++                onClick={() => selectGoal(active ? null : g.goal_id)}
++                style={{
++                  ...rowStyle(active, false),
++                  width: "100%",
++                  textAlign: "left",
++                  cursor: "pointer",
++                  color: "inherit",
++                  font: "inherit",
++                }}
++              >
++                <span style={{ fontFamily: "var(--mono)", fontSize: 12, overflow: "hidden", textOverflow: "ellipsis" }}>
++                  {g.goal_id}
++                </span>
++                <span style={{ fontSize: 12, color: "var(--muted)" }}>
++                  <span style={{ color: disp.color }}>{disp.label}</span> · {g.run_count} run
++                  {g.run_count === 1 ? "" : "s"}
++                  {g.desired_state ? ` · ${g.desired_state}` : ""}
++                </span>
++              </button>
++            </li>
++          );
++        })}
++      </ul>
++    </Pane>
++  );
++
++  const todoPane = (
++    <Pane
++      pane="todo"
++      footer={
++        <>
++          Only items filed in this Workspace are shown
++          {scoped.unscoped.length > 0
++            ? `; ${scoped.unscoped.length} personal item${scoped.unscoped.length === 1 ? "" : "s"} with no workspace ${scoped.unscoped.length === 1 ? "is" : "are"} left out`
++            : ""}
++          {hiddenDone > 0 ? `; ${hiddenDone} done` : ""}. <Link to="/backlog">Open Backlog</Link>
++        </>
++      }
++    >
++      <ReadState loading={backlog.loading} error={backlog.error} hasData={backlog.data !== null} onRetry={backlog.reload} />
++      {backlog.data !== null && todos.length === 0 ? (
++        <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>No open to-dos in this Workspace.</p>
++      ) : null}
++      <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
++        {todos.map((item) => {
++          const linked = todoLinked(item.goal_id);
++          const colors = autonomyColors(item.autonomy_mode);
++          return (
++            <li
++              key={item.id}
++              style={rowStyle(linked, Boolean(selectedGoalId) && !linked)}
++              data-testid={`do-todo-${item.id}`}
++              data-linked={linked ? "true" : undefined}
++            >
++              <span style={{ fontSize: 13, overflow: "hidden", textOverflow: "ellipsis" }}>{item.title}</span>
++              <span style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
++                <span style={{ ...pillStyle, border: "1px solid var(--hair)", color: "var(--muted)" }}>
++                  owner <span style={{ fontFamily: "var(--mono)" }}>{item.owner_id}</span>
++                </span>
++                <span style={{ ...pillStyle, background: colors.bg, color: colors.fg }}>
++                  {autonomyLabel(item.autonomy_mode)}
++                </span>
++                <span style={{ fontSize: 12, color: "var(--muted)" }}>{item.status.replace("_", " ")}</span>
++              </span>
++            </li>
++          );
++        })}
++      </ul>
++    </Pane>
++  );
++
++  const decidePane = (
++    <Pane
++      pane="decide"
++      footer={
++        <>
++          Approve and deny in <Link to="/attention">Attention</Link>.
++        </>
++      }
++    >
++      <ReadState
++        loading={attention.loading}
++        error={attention.error}
++        hasData={attention.data !== null}
++        onRetry={attention.reload}
++      />
++      {attention.data !== null && decisions.length === 0 ? (
++        <p style={{ fontSize: 13, color: "var(--muted)", margin: 0 }}>Nothing needs a decision right now.</p>
++      ) : null}
++      <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
++        {decisions.map((item) => {
++          const linked = decisionLinked(item);
++          const since = attentionWaitingSince(item);
++          const age = since ? waitAge(since, now) : null;
++          return (
++            <li
++              key={`${item.source_kind}:${item.source_id}`}
++              style={rowStyle(linked, selectedGoal !== null && !linked)}
++              data-testid={`do-decision-${item.source_kind}-${item.source_id}`}
++              data-linked={linked ? "true" : undefined}
++            >
++              <span style={{ fontSize: 13 }}>{item.reason}</span>
++              <span style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", fontSize: 12 }}>
++                <Hex variant="muted">{attentionClassLabel(item.attention_class)}</Hex>
++                {age ? (
++                  <span
++                    style={{ fontFamily: "var(--mono)", color: age.stale ? "var(--age-stale)" : "var(--age-fresh)" }}
++                    title={since ?? undefined}
++                  >
++                    waiting {age.text}
++                  </span>
++                ) : (
++                  <span style={{ color: "var(--age-fresh)" }}>age not reported</span>
++                )}
++                <Link to={inspectionHref(item)}>Inspect</Link>
++              </span>
++            </li>
++          );
++        })}
++      </ul>
++    </Pane>
++  );
++
++  const paneNode: Record<DoPane, ReactNode> = { goals: goalsPane, todo: todoPane, decide: decidePane };
++
++  let layout: ReactNode;
++  if (openPanes.length === 3) {
++    const cols = colsKey("goals", "todo");
++    const c = splitOf(cols);
++    const r = splitOf("rows");
++    layout = (
++      <div
++        ref={gridRef}
++        style={{ display: "grid", gridTemplateRows: `${r}fr 12px ${1 - r}fr`, height: "100%", minHeight: 0 }}
++      >
++        <div
++          ref={topRowRef}
++          style={{ display: "grid", gridTemplateColumns: `${c}fr 12px ${1 - c}fr`, minHeight: 0 }}
++        >
++          {goalsPane}
++          <Divider
++            orientation="vertical"
++            label="Goals and To-do"
++            value={c}
++            containerRef={topRowRef}
++            onChange={(v) => setSplit(cols, v)}
++            onReset={() => setSplit(cols, null)}
++          />
++          {todoPane}
++        </div>
++        <Divider
++          orientation="horizontal"
++          label="Top row and Decide"
++          value={r}
++          containerRef={gridRef}
++          onChange={(v) => setSplit("rows", v)}
++          onReset={() => setSplit("rows", null)}
++        />
++        {decidePane}
++      </div>
++    );
++  } else if (openPanes.length === 2) {
++    const [left, right] = openPanes;
++    const key = colsKey(left, right);
++    const c = splitOf(key);
++    layout = (
++      <div
++        ref={gridRef}
++        style={{ display: "grid", gridTemplateColumns: `${c}fr 12px ${1 - c}fr`, height: "100%", minHeight: 0 }}
++      >
++        {paneNode[left]}
++        <Divider
++          orientation="vertical"
++          label={`${DO_PANE_LABELS[left]} and ${DO_PANE_LABELS[right]}`}
++          value={c}
++          containerRef={gridRef}
++          onChange={(v) => setSplit(key, v)}
++          onReset={() => setSplit(key, null)}
++        />
++        {paneNode[right]}
++      </div>
++    );
++  } else {
++    layout = <div style={{ display: "grid", height: "100%", minHeight: 0 }}>{paneNode[openPanes[0]]}</div>;
++  }
++
++  return (
++    <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12 }} data-testid="workspace-do">
++      <PageHeader
++        title="Do"
++        subtitle="Goals, to-dos and decisions for this Workspace side by side. Read-only: each row opens the page that owns it."
++      />
++      {!workspacesReady ? (
++        <LoadingSpinner />
++      ) : !activeWorkspaceId ? (
++        <EmptyState title="No Workspace selected" action="Open a Workspace tab to load Do" />
++      ) : (
++        <>
++          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }} role="toolbar" aria-label="Do panes">
++            {DO_PANES.map((pane) => {
++              const isOpen = open[pane];
++              const onlyOpen = isOpen && openPanes.length === 1;
++              const count =
++                pane === "goals"
++                  ? goals.data?.length
++                  : pane === "todo"
++                    ? backlog.data
++                      ? todos.length
++                      : undefined
++                    : attention.data?.items.length;
++              return (
++                <button
++                  key={pane}
++                  type="button"
++                  aria-expanded={isOpen}
++                  aria-controls={`do-pane-${pane}`}
++                  disabled={onlyOpen}
++                  title={onlyOpen ? "At least one pane stays open" : undefined}
++                  onClick={() => togglePane(pane)}
++                  data-testid={`do-toggle-${pane}`}
++                >
++                  {isOpen ? "▾" : "▸"} {DO_PANE_LABELS[pane]}
++                  {count !== undefined ? ` (${count})` : ""}
++                </button>
++              );
++            })}
++            {selectedGoalId ? (
++              <span style={{ fontSize: 12, color: "var(--muted)" }} data-testid="do-highlight-note">
++                Goal <span style={{ fontFamily: "var(--mono)" }}>{selectedGoalId}</span>:{" "}
++                {linkedTodoCount} linked to-do{linkedTodoCount === 1 ? "" : "s"},{" "}
++                {linkedDecisionCount} decision{linkedDecisionCount === 1 ? "" : "s"} on its runs. Only
++                recorded goal and run links count.{" "}
++                <button type="button" onClick={() => selectGoal(null)}>
++                  Clear
++                </button>
++              </span>
++            ) : null}
++          </div>
++          <div style={{ height: "calc(100vh - 220px)", minHeight: 420 }}>{layout}</div>
++        </>
++      )}
++    </div>
++  );
++}
+diff --git a/packages/hive-conductor/frontend/src/pages/Goals.tsx b/packages/hive-conductor/frontend/src/pages/Goals.tsx
+index 847fde7d..1d20590d 100644
+--- a/packages/hive-conductor/frontend/src/pages/Goals.tsx
++++ b/packages/hive-conductor/frontend/src/pages/Goals.tsx
+@@ -22,25 +22,12 @@
+ // same view after a restart.
+ import { useCallback, useEffect, useMemo, useState } from "react";
+ import { useNavigate, useSearchParams } from "react-router-dom";
+-import { apiGet } from "../lib/api";
+ import { useWorkspaces } from "../context/WorkspaceContext";
++import { disposition, fetchWorkspaceGoals } from "../lib/goalInspection";
+ import type { GoalView } from "../lib/goalInspection";
+ import { Card, EmptyState, LoadingSpinner, PageHeader } from "../components/shared";
+ import { GoalRunInspector } from "../components/goals/GoalInspector";
+ 
+-const DISPOSITION_LABELS: Record<string, { label: string; color: string }> = {
+-  waiting_human: { label: "Waiting for you", color: "#e8a03a" },
+-  blocked: { label: "Blocked", color: "#c4452a" },
+-  active: { label: "In progress", color: "var(--accent)" },
+-  waiting: { label: "Waiting", color: "#e8a03a" },
+-  evidence_settled: { label: "Work settled", color: "#5b8fb3" },
+-  no_execution_evidence: { label: "No recorded runs", color: "var(--pencil)" },
+-};
+-
+-function disposition(value: string): { label: string; color: string } {
+-  return DISPOSITION_LABELS[value] ?? { label: value, color: "var(--pencil)" };
+-}
+-
+ function GoalDetail({
+   view,
+   onOpenGoal,
+@@ -253,9 +240,7 @@ export default function Goals() {
+       return;
+     }
+     try {
+-      const data = await apiGet<GoalView[]>(
+-        `/v1/workspaces/${encodeURIComponent(wsId)}/goals?limit=100`,
+-      );
++      const data = await fetchWorkspaceGoals(wsId);
+       setGoals(data);
+       setError(null);
+     } catch (e) {
+diff --git a/packages/hive-conductor/tests/e2e/navigation-coverage.spec.ts b/packages/hive-conductor/tests/e2e/navigation-coverage.spec.ts
+index c3d272bd..30ec467b 100644
+--- a/packages/hive-conductor/tests/e2e/navigation-coverage.spec.ts
++++ b/packages/hive-conductor/tests/e2e/navigation-coverage.spec.ts
+@@ -51,6 +51,8 @@ const NAV_ENTRIES: Array<{ label: string; path: string; scope?: string; probe: (
+   // here like every other shipped destination; goals-navigation.spec.ts owns
+   // the surface's own deep-link behavior so this row stays a chrome check.
+   { label: "Goals", path: "/goals", probe: (p) => p.getByRole("heading", { name: "Goals", exact: true }) },
++  // Concept step 7: the read-only combined Goals | To-do | Decide surface.
++  { label: "Do", path: "/do", probe: (p) => p.getByRole("heading", { name: "Do", exact: true }) },
+   { label: "Attention", path: "/attention", probe: (p) => p.getByRole("heading", { name: "Attention", exact: true }) },
+   { label: "Approvals", path: "/approvals", probe: (p) => p.getByRole("heading", { name: "Approvals", exact: true }) },
+   { label: "Design Studio", path: "/design-studio", probe: (p) => p.getByRole("heading", { name: "Design Studio", exact: true }) },
+diff --git a/quality/frontend-typed-client-baseline.json b/quality/frontend-typed-client-baseline.json
+index 00fbf2af..78714da8 100644
+--- a/quality/frontend-typed-client-baseline.json
++++ b/quality/frontend-typed-client-baseline.json
+@@ -24,10 +24,6 @@
+     "hand_typed::packages/hive-conductor/frontend/src/components/shared.tsx:420:SecretFieldProps": "local interface/type in pages/ or components/",
+     "hand_typed::packages/hive-conductor/frontend/src/components/shared.tsx:71:ModalProps": "local interface/type in pages/ or components/",
+     "hand_typed::packages/hive-conductor/frontend/src/components/shared.tsx:9:CSSProperties": "local interface/type in pages/ or components/",
+-    "hand_typed::packages/hive-conductor/frontend/src/pages/Backlog.tsx:13:AutonomyMode": "local interface/type in pages/ or components/",
+-    "hand_typed::packages/hive-conductor/frontend/src/pages/Backlog.tsx:19:ProvenanceEntry": "local interface/type in pages/ or components/",
+-    "hand_typed::packages/hive-conductor/frontend/src/pages/Backlog.tsx:21:BacklogItem": "local interface/type in pages/ or components/",
+-    "hand_typed::packages/hive-conductor/frontend/src/pages/Backlog.tsx:49:Authority": "local interface/type in pages/ or components/",
+     "hand_typed::packages/hive-conductor/frontend/src/pages/Backlog.tsx:51:DetailRefs": "local interface/type in pages/ or components/",
+     "hand_typed::packages/hive-conductor/frontend/src/pages/Backlog.tsx:53:BacklogDetail": "local interface/type in pages/ or components/",
+     "hand_typed::packages/hive-conductor/frontend/src/pages/Backlog.tsx:72:EditForm": "local interface/type in pages/ or components/",
+diff --git a/tests/test_check_frontend_typed_client.py b/tests/test_check_frontend_typed_client.py
+index 142ee2e3..4f76bb93 100644
+--- a/tests/test_check_frontend_typed_client.py
++++ b/tests/test_check_frontend_typed_client.py
+@@ -40,7 +40,7 @@ def test_raw_fetch_inside_lib_is_ignored(gate) -> None:
+ 
+ def test_hand_typed_in_pages_is_measured(gate) -> None:
+     violations = gate._scan_hand_typed(BACKLOG)
+-    assert any(item.kind == "hand_typed" and item.subject == "BacklogItem" for item in violations)
++    assert any(item.kind == "hand_typed" and item.subject == "BacklogDetail" for item in violations)
+ 
+ 
+ def test_waiver_skips_a_call_site(gate, tmp_path: Path) -> None:

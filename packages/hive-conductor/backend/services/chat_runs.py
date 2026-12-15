@@ -226,8 +226,13 @@ async def admit_turn(
     workspace_id: Any = None,
     session_id: Any = None,
     turn_id: Any = None,
+    client_context: dict[str, Any] | None = None,
 ) -> AdmittedTurn:
-    """Admit one turn as a RUNNING chat Run, or refuse it before the model."""
+    """Admit one turn as a RUNNING chat Run, or refuse it before the model.
+
+    ``client_context`` is the route's already-validated view context; it is
+    recorded on the Run's provenance and never reaches the model.
+    """
     user_id = user_id_from_request(request)
     # Authz before availability (#1822 AC-5): foreign/unknown session ids must
     # not become 503 merely because the Run spine is down.
@@ -251,6 +256,7 @@ async def admit_turn(
             session_id=owned_session,
             request_id=_request_id(request),
             actor_principal_id=user_id,
+            client_context=client_context,
         )
         await container.run_store.transition_run(run.run_id, RunStatus.QUEUED)
         # Marked while still QUEUED, before RUNNING, so a concurrent sweep

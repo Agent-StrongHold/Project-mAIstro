@@ -14,6 +14,7 @@ import logging
 import os
 from collections.abc import AsyncIterator, Collection
 from typing import Any
+from urllib.parse import urlsplit
 
 from adapters.llm_http import HttpOpenAIProtocolLLM
 from adapters.telemetry_langfuse import telemetry
@@ -849,7 +850,7 @@ PM_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "compose_home_adaptive",
-            "description": "Fill the Workspace Home's adaptive (unpinned) space (#1048). Pass the regions to show; the user's pinned regions are never touched, and a payload that tries to pin, unpin, move or drop one is refused. Each region: {id, kind, position, size?, resource_type?, resource_id?, reason?}. kind: goals, backlog, runs, chat, sessions, design, attention, note.",
+            "description": "Fill the Workspace Home's adaptive (unpinned) space (#1048). Pass the regions to show; the user's pinned regions are never touched, and a payload that tries to pin, unpin, move or drop one is refused. Each region: {id, kind, reason, position, size?, resource_type?, resource_id?}. kind: goals, backlog, runs, chat, sessions, design, attention, note. reason is required and shown to the user beside the region as why you picked it; a region without one refuses the whole composition. Bind resource_type/resource_id to the one canonical item a region is about when there is one, so the user can dismiss it with Not this.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -875,7 +876,7 @@ PM_TOOLS: list[dict[str, Any]] = [
                                     "description": "Why this region earns its place, from the user's own evidence",
                                 },
                             },
-                            "required": ["id", "kind"],
+                            "required": ["id", "kind", "reason"],
                         },
                         "description": "The adaptive regions to show in unpinned space",
                     },
@@ -921,7 +922,7 @@ PM_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "compose_project_adaptive",
-            "description": "Compose the current Project's unpinned widget space (#2556). Pass the widget instances to show; the user's pinned regions are never touched, and a payload that tries to pin, unpin, move or drop one is refused. Each region: {id, kind, module?, position, size?, resource_type?, resource_id?, reason?}. kind: goals, backlog, runs, chat, design, attention, note. module: goal-list, backlog-list, run-list, run-card, design-surface, chat-sessions, attention-inbox, note (use project_composition_context for the authoritative manifest). Always give each region a reason grounded in the Project's own evidence.",
+            "description": "Compose the current Project's unpinned widget space (#2556). Pass the widget instances to show; the user's pinned regions are never touched, and a payload that tries to pin, unpin, move or drop one is refused. Each region: {id, kind, reason, module?, position, size?, resource_type?, resource_id?}. kind: goals, backlog, runs, chat, design, attention, note. module: goal-list, backlog-list, run-list, run-card, design-surface, chat-sessions, attention-inbox, note (use project_composition_context for the authoritative manifest). Every region needs a non-empty reason grounded in the Project's own evidence; a region without one refuses the whole composition.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -951,7 +952,7 @@ PM_TOOLS: list[dict[str, Any]] = [
                                     "description": "Why this widget earns its place, from the Project's own evidence",
                                 },
                             },
-                            "required": ["id", "kind"],
+                            "required": ["id", "kind", "reason"],
                         },
                         "description": "The widget instances to show in unpinned space",
                     },
@@ -989,6 +990,48 @@ PM_TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "add_goal_todo",
+            "description": "Add a to-do to the current Workspace's backlog under one of its Goals (D3). The item is stamped origin agent on the server, so the person sees it as your suggestion, not theirs. Use the Goal's id from the Goals view; do not invent one.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "goal_id": {"type": "string", "description": "Goal id in this Workspace"},
+                    "title": {"type": "string", "description": "Short imperative to-do"},
+                    "description": {"type": "string"},
+                },
+                "required": ["goal_id", "title"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "propose_goal",
+            "description": "Propose a new Goal for the current Workspace (D3). This never creates a Goal: a person accepts or rejects it on the Goals page, and acceptance continues through the brief interview. At most 3 proposals per Workspace per day; a rejected proposal is never re-offered.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "desired_state": {
+                        "type": "string",
+                        "description": "What is true when the Goal is met",
+                    },
+                    "rationale": {
+                        "type": "string",
+                        "description": "Why you are proposing it, in one or two sentences",
+                    },
+                    "parent_goal_id": {
+                        "type": "string",
+                        "description": "Optional existing Goal this would serve",
+                    },
+                },
+                "required": ["title", "desired_state", "rationale"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "set_workspace_agent_persona",
             "description": "Swap the Workspace Agent's persona template id (#2277) without changing its stable agent id. Uses the same service as PUT /v1/workspaces/{id}/agent. persona_template_id must be a lowercase snake_case id (e.g. program_manager, delivery).",
             "parameters": {
@@ -1000,6 +1043,31 @@ PM_TOOLS: list[dict[str, Any]] = [
                     },
                 },
                 "required": ["persona_template_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "save_to_folder",
+            "description": "Save one source (link, image, snippet, note or citation) into a knowledge folder of the current Workspace, with provenance. ONLY call this when the user explicitly asked to save something to a folder in this turn; never save on your own initiative. It is a governed write: it needs the user's approval and is recorded as saved by the agent on the user's behalf. Text is security-scanned before it is stored.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "folder_id": {
+                        "type": "string",
+                        "description": "The knowledge folder id to save into",
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": ["link", "image", "snippet", "note", "citation"],
+                    },
+                    "title": {"type": "string", "description": "A short title for the item"},
+                    "url": {"type": "string", "description": "http(s) source link, if any"},
+                    "snippet": {"type": "string", "description": "The saved excerpt, if any"},
+                    "source_run_id": {"type": "string", "description": "Run it came from, if any"},
+                },
+                "required": ["folder_id", "kind", "title"],
             },
         },
     },
@@ -2516,6 +2584,164 @@ async def _tool_set_workspace_agent_persona(
     }
 
 
+async def _agent_workspace_turn(user_id: str) -> tuple[str, str] | dict[str, Any]:
+    """``(workspace_id, workspace_agent_id)`` for an agent write, or an error.
+
+    The Workspace comes from the turn context and the agent id from the
+    canonical resolver — never from model arguments. A read-only member's
+    turn cannot write through the agent either."""
+    from services import workspace_agent, workspace_authority
+
+    workspace_id = _chat_workspace_id.get()
+    if not workspace_id:
+        return {"error": "no Workspace context for this turn; this tool is Workspace-scoped"}
+    if await workspace_authority.visible_view(user_id, workspace_id) is None:
+        return {"error": "workspace not found"}
+    if await workspace_authority.member_role(user_id, workspace_id) == "viewer":
+        return {"error": "read-only Workspace members cannot add work through the agent"}
+    try:
+        agent = await workspace_agent.resolve_workspace_agent(workspace_id)
+    except workspace_agent.WorkspaceNotFound:
+        return {"error": "workspace not found"}
+    return workspace_id, agent.id
+
+
+async def _goal_in_workspace(user_id: str, workspace_id: str, goal_id: str) -> bool:
+    from services.goal_inspection import goal_view
+
+    try:
+        return await goal_view(user_id, goal_id, workspace_id=workspace_id) is not None
+    except Exception:  # an unreadable Goal seam is a refusal, not a guess
+        logger.warning("goal_lookup_failed workspace=%s goal=%s", workspace_id, goal_id)
+        return False
+
+
+async def _tool_add_goal_todo(
+    args: dict[str, Any], user_id: str, jira_pat: str | None
+) -> dict[str, Any]:
+    """Create a backlog to-do under a Goal, stamped origin agent (D3).
+
+    Same service as POST /v1/backlog; the only difference is who the server
+    records as origin. Governed like the other write tools (TOOL_EFFECT_MUTATE
+    in chat_gate)."""
+    from services import backlog as backlog_svc
+
+    bound = await _agent_workspace_turn(user_id)
+    if not isinstance(bound, tuple):
+        return {"created": False, "error": bound["error"]}
+    workspace_id, agent_id = bound
+    goal_id = str(args.get("goal_id") or "").strip()
+    title = str(args.get("title") or "").strip()
+    if not goal_id or not title:
+        return {"created": False, "error": "goal_id and title are required"}
+    if not await _goal_in_workspace(user_id, workspace_id, goal_id):
+        return {"created": False, "error": "goal not found in this Workspace"}
+    description = args.get("description")
+    try:
+        item = await backlog_svc.create_item(
+            user_id,
+            title=title,
+            workspace_id=workspace_id,
+            origin=backlog_svc.agent_origin(agent_id, on_behalf_of=user_id),
+            goal_id=goal_id,
+            description=description if isinstance(description, str) else "",
+            source="workspace agent",
+        )
+    except backlog_svc.BacklogError as exc:
+        return {"created": False, "error": str(exc)}
+    log_audit(
+        "backlog.item.created",
+        user_id,
+        target=item.id,
+        detail={"title": item.title, "origin": "agent", "agent_id": agent_id},
+    )
+    return {"created": True, "item_id": item.id, "goal_id": goal_id, "origin": "agent"}
+
+
+async def _tool_propose_goal(
+    args: dict[str, Any], user_id: str, jira_pat: str | None
+) -> dict[str, Any]:
+    """Propose a Goal (D3); a human accepts or rejects it on the Goals page."""
+    from services import goal_proposals
+
+    bound = await _agent_workspace_turn(user_id)
+    if not isinstance(bound, tuple):
+        return {"proposed": False, "error": bound["error"]}
+    workspace_id, agent_id = bound
+    parent = str(args.get("parent_goal_id") or "").strip() or None
+    if parent and not await _goal_in_workspace(user_id, workspace_id, parent):
+        return {"proposed": False, "error": "parent goal not found in this Workspace"}
+    try:
+        result = await goal_proposals.propose(
+            user_id,
+            workspace_id,
+            agent_id=agent_id,
+            title=args.get("title"),
+            desired_state=args.get("desired_state"),
+            rationale=args.get("rationale"),
+            parent_goal_id=parent,
+        )
+    except goal_proposals.ProposalError as exc:
+        return {"proposed": False, "error": str(exc)}
+    proposal = result["proposal"]
+    if not result["duplicate"]:
+        log_audit(
+            "goal_proposal.created",
+            user_id,
+            target=proposal["id"],
+            detail={"workspace_id": workspace_id, "agent_id": agent_id},
+        )
+    return {
+        "proposed": True,
+        "proposal_id": proposal["id"],
+        "duplicate": result["duplicate"],
+        "status": proposal["status"],
+    }
+
+
+async def _tool_save_to_folder(
+    args: dict[str, Any], user_id: str, jira_pat: str | None
+) -> dict[str, Any]:
+    """Save one item into a knowledge folder (D2) through the same service the
+    HTTP route serves. The Workspace comes from the turn's context, never a
+    model argument; the saver is stamped as the agent acting for ``user_id``.
+    Dispatch only reaches here past the mutate-effect approval gate."""
+    from services import knowledge_folders as kf
+
+    workspace_id = _chat_workspace_id.get()
+    if not workspace_id:
+        return {"saved": False, "error": "no Workspace context for this turn"}
+    try:
+        item = kf.ItemInput.model_validate(
+            {
+                "kind": args.get("kind"),
+                "title": str(args.get("title") or ""),
+                "url": args.get("url") or None,
+                "snippet": str(args.get("snippet") or ""),
+                "source_run_id": args.get("source_run_id") or None,
+            }
+        )
+    except Exception as exc:
+        return {"saved": False, "error": f"item rejected: {exc}"}
+    folder_id = str(args.get("folder_id") or "")
+    try:
+        saved = await kf.save_item(user_id, workspace_id, folder_id, item, saved_by_kind="agent")
+    except kf.KnowledgeError as exc:
+        return {"saved": False, "error": str(exc)}
+    log_audit(
+        "knowledge.item.saved",
+        user_id or "anonymous",
+        target=saved.id,
+        detail={
+            "workspace_id": workspace_id,
+            "folder_id": folder_id,
+            "kind": saved.kind,
+            "saved_by_kind": "agent",
+        },
+    )
+    return {"saved": True, "folder_id": folder_id, "item_id": saved.id, "title": saved.title}
+
+
 _TOOL_HANDLERS: dict[str, Any] = {
     "poll_jira": _tool_poll_jira,
     "fetch_program_state": _tool_poll_jira,
@@ -2561,6 +2787,13 @@ _TOOL_HANDLERS: dict[str, Any] = {
     "record_project_module_preference": _tool_record_project_module_preference,
     # Workspace Agent persona (#2277): same write door as PUT …/agent.
     "set_workspace_agent_persona": _tool_set_workspace_agent_persona,
+    # D3: agent to-dos (origin agent) and Goal proposals (never a Goal write).
+    "add_goal_todo": _tool_add_goal_todo,
+    "propose_goal": _tool_propose_goal,
+
+
+    # Knowledge folders (D2): a governed write, only when the user asked.
+    "save_to_folder": _tool_save_to_folder,
 }
 
 # Add hill-climbing and structural mutation from substrate tools
@@ -3359,7 +3592,15 @@ async def run_chat_completion_streaming(  # noqa: C901  streaming state machine
                     gate_id,
                     approval_evidence=approval_evidence,
                 )
-            yield {"type": "tool_result", "tool": name, "summary": summary}
+            frame: dict[str, Any] = {"type": "tool_result", "tool": name, "summary": summary}
+            # Sources for Know: the result above has already crossed the
+            # tool_result gate; a withheld result is replaced by the blocked
+            # marker, which `_frame_citations` refuses, so citations are
+            # never shown for a result the gate did not let through.
+            citations = _frame_citations(name, result)
+            if citations:
+                frame["citations"] = citations
+            yield frame
 
             messages.append(
                 {
@@ -3384,6 +3625,61 @@ async def run_chat_completion_streaming(  # noqa: C901  streaming state machine
     )
     content = (final_out.get("choices") or [{}])[0].get("message", {}).get("content", "")
     yield {"type": "done", "content": content, "model": model}
+
+
+#: Bounds on the citations a tool_result frame may carry to the client.
+_FRAME_CITATIONS_MAX = 8
+_CITATION_TITLE_MAX = 200
+_CITATION_URL_MAX = 2048
+_CITATION_SNIPPET_MAX = 280
+_CITING_TOOLS = frozenset({"web_search", "browse_url"})
+
+
+def _clip(value: Any, limit: int) -> str:
+    text = " ".join(value.split()) if isinstance(value, str) else ""
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _frame_citations(tool_name: str, result: Any) -> list[dict[str, str]]:
+    """Bounded `{title, url, snippet}` sources for a gate-passed tool result.
+
+    Only `web_search` (its `citations` list) and `browse_url` (the one page
+    it fetched) cite. Returns nothing for an error or a gate-withheld result
+    (`blocked`), for non-http(s) URLs, and past `_FRAME_CITATIONS_MAX`
+    entries. Everything returned is a subset of the serialized result the
+    tool_result gate already scanned — nothing new crosses to the client.
+    """
+    if tool_name not in _CITING_TOOLS or not isinstance(result, dict):
+        return []
+    if result.get("blocked") or "error" in result:
+        return []
+    if tool_name == "browse_url":
+        raw: list[Any] = [{"title": result.get("title"), "url": result.get("url"), "snippet": ""}]
+    else:
+        listed = result.get("citations")
+        raw = listed if isinstance(listed, list) else []
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in raw:
+        if len(out) >= _FRAME_CITATIONS_MAX:
+            break
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        if not isinstance(url, str) or len(url) > _CITATION_URL_MAX or url in seen:
+            continue
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username:
+            continue
+        seen.add(url)
+        out.append(
+            {
+                "title": _clip(item.get("title"), _CITATION_TITLE_MAX) or parts.hostname,
+                "url": url,
+                "snippet": _clip(item.get("snippet"), _CITATION_SNIPPET_MAX),
+            }
+        )
+    return out
 
 
 def _summarize_result(result: dict[str, Any]) -> str:

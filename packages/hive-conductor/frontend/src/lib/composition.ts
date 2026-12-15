@@ -4,7 +4,7 @@
  * renderer consume shared types instead of minting hand-typed contracts
  * (typed-client ratchet, same reason as `lib/home.ts`). */
 
-import type { HomeLayout, HomeRegion } from "./home";
+import type { HomeLayout, HomeProjectionSection, HomeRegion } from "./home";
 
 /** Which canonical host a composition belongs to. `home` is Workspace-wide;
  * `project` is one canonical Project of that Workspace (#38). */
@@ -12,6 +12,9 @@ export type CompositionScope = {
   host: "home" | "project";
   workspaceId: string;
   projectId?: string;
+  /** A named worksurface view (#2806) on the host; widget data then
+   * resolves against the caller's merged view instead of the main layout. */
+  viewId?: string;
 };
 
 export type CompositionModuleInfo = {
@@ -59,6 +62,7 @@ export const HOSTED_MODULE_LABELS: Record<string, string> = {
   "design-surface": "Design",
   "attention-inbox": "Attention",
   note: "Note",
+  "knowledge-folder": "Knowledge folder",
 };
 
 /** This build's module generation and the representations the renderer
@@ -106,6 +110,7 @@ export const ADDABLE_MODULES: { module_id: string; label: string }[] = [
   { module_id: "design-surface", label: "Design" },
   { module_id: "attention-inbox", label: "Attention" },
   { module_id: "note", label: "Note" },
+  { module_id: "knowledge-folder", label: "Knowledge" },
 ];
 
 /** Config fields per module, derived from the module's closed schema. This is
@@ -141,6 +146,9 @@ const CONFIG_FIELDS: Record<string, ConfigField[]> = {
     { key: "limit", kind: "number", label: "Items shown", min: 1, max: 20, default: 6 },
   ],
   note: [{ key: "text", kind: "text", label: "Note text", max_length: 2000, default: "" }],
+  "knowledge-folder": [
+    { key: "limit", kind: "number", label: "Items shown", min: 1, max: 20, default: 6 },
+  ],
 };
 
 export function configFieldsFor(moduleId: string): ConfigField[] {
@@ -159,6 +167,7 @@ export function moduleForRegion(region: HomeRegion): string {
     design: "design-surface",
     attention: "attention-inbox",
     note: "note",
+    knowledge: "knowledge-folder",
   };
   return byKind[region.kind] ?? region.kind;
 }
@@ -197,5 +206,75 @@ export function removeRegionPath(scope: CompositionScope, instanceId: string): s
 }
 
 export function widgetDataPath(scope: CompositionScope, instanceId: string): string {
+  if (scope.viewId) {
+    return `${compositionPath(scope)}/views/${encodeURIComponent(scope.viewId)}/widget-data/${encodeURIComponent(instanceId)}`;
+  }
   return `${compositionPath(scope)}/widget-data/${encodeURIComponent(instanceId)}`;
 }
+
+/** A Project host's composition scope (#38). */
+export function projectScope(workspaceId: string, projectId: string): CompositionScope {
+  return { host: "project", workspaceId, projectId };
+}
+
+/** `GET /v1/workspaces/{id}/projects/{pid}/composition`
+ * (`routes/project_widgets.py`): the durable layout plus the modules the
+ * Project host offers (`project_composition.PROJECT_MODULES`, a subset of the
+ * `composition_modules` catalog). */
+export type ProjectCompositionRead = HomeLayout & {
+  workspace_id: string;
+  project_id: string;
+  modules: CompositionModuleInfo[];
+  preferences: Record<string, unknown>;
+};
+
+/** The 409 detail a composition write door returns on a stale revision: the
+ * stored state, verbatim. The granular doors (`_refuse` in `routes/home.py`)
+ * name the text `message`; the pin and full-save doors (`_refuse` in
+ * `routes/project_widgets.py`) name it `error`. */
+export type CompositionConflictDetail = {
+  message: string;
+  revision: number;
+  regions: HomeRegion[];
+};
+
+export function compositionConflict(detail: unknown): CompositionConflictDetail | null {
+  if (detail == null || typeof detail !== "object") return null;
+  const d = detail as { message?: unknown; error?: unknown; revision?: unknown; regions?: unknown };
+  if (typeof d.revision !== "number" || !Array.isArray(d.regions)) return null;
+  const text = typeof d.message === "string" ? d.message : typeof d.error === "string" ? d.error : "";
+  return {
+    message: text || "the composition changed while you were editing",
+    revision: d.revision,
+    regions: d.regions as HomeRegion[],
+  };
+}
+
+/** The Add list for a host: the modules the host's catalog offers, narrowed
+ * to the ones this renderer can add unbound and host at this build's
+ * version. The catalog is the authority on what exists; this build only
+ * decides what it can render. Order follows `ADDABLE_MODULES`. */
+export function addableFromCatalog(catalog: CompositionModuleInfo[]): { module_id: string; label: string }[] {
+  const offered = new Map(catalog.map((m) => [m.module_id, m]));
+  return ADDABLE_MODULES.filter((m) => {
+    const info = offered.get(m.module_id);
+    return info != null && info.version === HOSTED_MODULE_VERSION;
+  });
+}
+
+/** The Project host has no section projection read (Home's
+ * `/home/projections` is Workspace-wide). Unbound list instances therefore
+ * say exactly that instead of an inferred "nothing here yet". */
+export const PROJECT_UNBOUND_SECTIONS: HomeProjectionSection[] = [
+  "goals",
+  "backlog",
+  "runs",
+  "chat",
+  "design",
+  "attention",
+].map((kind) => ({
+  kind,
+  status: "unavailable" as const,
+  items: [],
+  reason: "No project-scoped summary is available for this widget yet.",
+}));

@@ -8,45 +8,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiGet, apiPost, apiPatch, fallbackMessage, ApiError } from "../lib/api";
-import { Hex, PageHeader, Modal, useToast } from "../components/shared";
+import { OriginPill } from "../components/backlog/OriginPill";
+import { GoalRef, Hex, PageHeader, Modal, useToast } from "../components/shared";
+import { fetchBacklogList } from "../lib/backlog";
+import type { AutonomyMode, BacklogAuthority as Authority, BacklogItem } from "../lib/backlog";
 
-type AutonomyMode =
-  | "autonomous"
-  | "autonomous-with-promotion-approval"
-  | "human-review-required"
-  | "human-only";
-
-type ProvenanceEntry = { actor: string; action: string; at: string; detail: Record<string, unknown> };
-
-type BacklogItem = {
-  id: string;
-  title: string;
-  description: string;
-  status: "todo" | "in_progress" | "blocked" | "done";
-  priority: number;
-  rank: number;
-  pinned: boolean;
-  paused: boolean;
-  paused_reason: string | null;
-  archived: boolean;
-  blocked_reason: string | null;
-  parent_id: string | null;
-  dependencies: string[];
-  acceptance_evidence: string;
-  source: string;
-  risk: "low" | "medium" | "high";
-  autonomy_mode: AutonomyMode;
-  goal_id: string | null;
-  goal_revision: number | null;
-  owner_id: string;
-  workspace_id: string | null;
-  version: number;
-  provenance: ProvenanceEntry[];
-  created_at: string;
-  updated_at: string;
-};
-
-type Authority = { canonical_service: string; ui_authoritative: boolean; cutover_issue: number };
+// The BacklogItem wire shapes (AutonomyMode, ProvenanceEntry, BacklogItem,
+// the authority marker) and the board's list read live in lib/backlog.ts so
+// the combined Do page reads the same canonical list through the same code
+// instead of a second copy of the fetch. This page keeps only the shapes that
+// belong to its own editor (detail refs, the edit form).
 
 type DetailRefs = { id: string; title: string; status: string; archived: boolean };
 
@@ -217,9 +188,7 @@ export default function Backlog() {
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
     try {
-      const body = await apiGet<{ items: BacklogItem[]; authority: Authority }>(
-        "/v1/backlog?include_archived=true",
-      );
+      const body = await fetchBacklogList();
       if (seq !== loadSeq.current) return;
       setItems(body.items);
       setAuthority(body.authority);
@@ -254,9 +223,7 @@ export default function Backlog() {
     (async () => {
       const seq = ++loadSeq.current;
       try {
-        const body = await apiGet<{ items: BacklogItem[]; authority: Authority }>(
-          "/v1/backlog?include_archived=true",
-        );
+        const body = await fetchBacklogList();
         if (cancelled || seq !== loadSeq.current) return;
         setItems(body.items);
         setAuthority(body.authority);
@@ -435,6 +402,7 @@ export default function Backlog() {
   function cardMeta(it: BacklogItem) {
     return (
       <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
+        <OriginPill origin={it.origin} />
         <Hex variant={it.priority === 1 ? "danger" : it.priority <= 2 ? "warn" : "muted"}>P{it.priority}</Hex>
         <Hex variant={it.risk === "high" ? "danger" : it.risk === "medium" ? "warn" : "ok"}>{it.risk}</Hex>
         <Hex variant="purple">{it.autonomy_mode === "human-only" ? "human-only" : it.autonomy_mode.replace("autonomous", "auto")}</Hex>
@@ -671,7 +639,7 @@ export default function Backlog() {
               <Hex variant="accent">{detail.item.status}</Hex>
               <Hex variant="muted">v{detail.item.version}</Hex>
               <Hex variant="muted">owner: {detail.item.owner_id}</Hex>
-              {detail.item.goal_id && <Hex variant="purple">goal: {detail.item.goal_id} @ r{detail.item.goal_revision ?? "?"}</Hex>}
+              {detail.item.goal_id && <Hex variant="purple">goal: <GoalRef workspaceId={detail.item.workspace_id} goalId={detail.item.goal_id} suffix={`@ r${detail.item.goal_revision ?? "?"}`} /></Hex>}
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>

@@ -565,30 +565,13 @@ class CreativeArtifactService:
             brief_ref=brief_ref,
             decision_inputs=dict(decision_inputs or {}),
         )
-        # Get active locks for lock checking. For generation (version 1) only
-        # branch and decision locks can bind: version and region locks name a
-        # version that does not exist yet.
-        inputs = dict(decision_inputs or {})
-        conflicts: list[tuple[str, str]] = []
-        details: list[str] = []
-        for lock in await self._store.active_locks(org_id, project_id, lineage_id):
-            if lock.scope in (LockScope.VERSION, LockScope.REGION):
-                continue
-            if _lock_blocks_change(
-                lock,
-                origin=ChangeOrigin.AGENT,
-                parent=None,
-                decision_inputs=inputs,
-            ):
-                conflicts.append((lock.lock_id, lock.scope.value))
-                details.append(f"{lock.scope.value} lock {lock.lock_id}")
-
-        if conflicts:
-            raise ArtifactLockConflict(
-                f"change to lineage {lineage_id!r} v1 "
-                f"conflicts with {len(conflicts)} active lock(s): {', '.join(details)}",
-                conflicts=tuple(conflicts),
-            )
+        await self._assert_lineage_start_unlocked(
+            org_id,
+            project_id,
+            lineage_id,
+            origin=ChangeOrigin.AGENT,
+            decision_inputs=dict(decision_inputs or {}),
+        )
         return await self._store.append_version(version)
 
     async def record_manual_edit(
@@ -637,6 +620,47 @@ class CreativeArtifactService:
             parent_version=parent.version,
             brief_ref=brief_ref or parent.brief_ref,
             decision_inputs=dict(decision_inputs or {}),
+            author=author,
+        )
+        return await self._store.append_version(version)
+
+    async def record_initial_edit(
+        self,
+        *,
+        org_id: str,
+        project_id: str,
+        lineage_id: str,
+        author: str,
+        content: str,
+        format: str | None = None,
+        title: str = "",
+        brief_ref: str | None = None,
+    ) -> ArtifactVersion:
+        """Start a lineage from a person's own content as v1.
+
+        `record_generation` requires a canonical Run and `record_manual_edit`
+        requires a parent, so a person who opens an editor and saves the first
+        state had no write path. This is that path: a human-origin v1 carrying
+        the author principal and no run ids, refused by the same branch and
+        decision locks a generation would be (version and region locks name a
+        version that does not exist yet, so they cannot bind).
+        """
+        if not author:
+            raise ArtifactVersionError("a manual edit must name its author")
+        await self._assert_lineage_start_unlocked(
+            org_id, project_id, lineage_id, origin=ChangeOrigin.HUMAN, decision_inputs={}
+        )
+        version = ArtifactVersion(
+            org_id=org_id,
+            project_id=project_id,
+            lineage_id=lineage_id,
+            version=1,
+            kind=ChangeKind.MANUAL_EDIT,
+            origin=ChangeOrigin.HUMAN,
+            title=title,
+            format=format,
+            content=content,
+            brief_ref=brief_ref,
             author=author,
         )
         return await self._store.append_version(version)
@@ -1009,6 +1033,37 @@ class CreativeArtifactService:
             )
         return found
 
+    async def _assert_lineage_start_unlocked(
+        self,
+        org_id: str,
+        project_id: str,
+        lineage_id: str,
+        *,
+        origin: ChangeOrigin,
+        decision_inputs: dict[str, str],
+    ) -> None:
+        """Refuse a v1 write that a branch or decision lock binds.
+
+        For version 1 only branch and decision locks can bind: version and
+        region locks name a version that does not exist yet.
+        """
+        conflicts: list[tuple[str, str]] = []
+        details: list[str] = []
+        for lock in await self._store.active_locks(org_id, project_id, lineage_id):
+            if lock.scope in (LockScope.VERSION, LockScope.REGION):
+                continue
+            if _lock_blocks_change(
+                lock, origin=origin, parent=None, decision_inputs=decision_inputs
+            ):
+                conflicts.append((lock.lock_id, lock.scope.value))
+                details.append(f"{lock.scope.value} lock {lock.lock_id}")
+        if conflicts:
+            raise ArtifactLockConflict(
+                f"change to lineage {lineage_id!r} v1 "
+                f"conflicts with {len(conflicts)} active lock(s): {', '.join(details)}",
+                conflicts=tuple(conflicts),
+            )
+
     def _assert_not_locked(
         self,
         locks: list[ArtifactLock],
@@ -1064,6 +1119,7 @@ if TYPE_CHECKING:
         _ = ControlMode.COLLABORATIVE
         _ = service.record_generation
         _ = service.record_manual_edit
+        _ = service.record_initial_edit
         _ = service.record_refinement
         _ = service.fork
         _ = service.reject

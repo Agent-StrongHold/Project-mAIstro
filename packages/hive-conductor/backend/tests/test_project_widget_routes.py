@@ -308,6 +308,7 @@ def test_route_compose_and_tool_compose_are_one_authority(
                     "kind": "runs",
                     "module": "run-list",
                     "position": 1,
+                    "reason": "recent Runs on this Project",
                 },
             ]
         },

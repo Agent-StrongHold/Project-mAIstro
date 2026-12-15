@@ -9,3 +9,14 @@ export function useTick(ms: number): number {
   }, [ms]);
   return t;
 }
+
+/** Wall-clock "now" that refreshes every `ms`, for rendering wait ages
+ * without reading the clock during render. */
+export function useNow(ms: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), ms);
+    return () => window.clearInterval(id);
+  }, [ms]);
+  return now;
+}

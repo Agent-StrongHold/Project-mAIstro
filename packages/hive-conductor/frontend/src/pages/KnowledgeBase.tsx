@@ -109,7 +109,7 @@ export default function KnowledgeBase() {
   const deleteEntry = async (id: string) => { await fetch(`/v1/memory/entries/${id}`, { method: "DELETE", credentials: "same-origin" }); load(); };
   const reinforceEntry = async (id: string) => { await fetch(`/v1/memory/entries/${id}/reinforce`, { method: "POST", credentials: "same-origin" }); load(); };
 
-  const MEMORY_SYSTEM = `You are Blake's memory assistant. Your job is to learn about the user and fill their profile through natural conversation. Be warm but brief — one sentence acknowledgment, then keep the conversation moving.
+  const MEMORY_SYSTEM = `You are the user's memory assistant. Your job is to learn about the user and fill their profile through natural conversation. Be warm but brief — one sentence acknowledgment, then keep the conversation moving.
 
 On EVERY message:
 1. If they share info — call profile_set or memory_add immediately, acknowledge casually, then ask the next thing.

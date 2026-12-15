@@ -1,15 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MessageCircle, X } from "lucide-react";
+import { useLocation } from "react-router-dom";
 import { ApiError, apiGet, apiPost, fallbackMessage } from "../lib/api";
 import { randomId } from "../lib/ids";
 import type { Message } from "../lib/chatUi";
-import type { ChatSessionDetail, ChatSessionSummary, ChatStreamFrame } from "../lib/chatSessions";
+import type {
+  ChatCitation,
+  ChatContextEcho,
+  ChatSessionDetail,
+  ChatSessionKind,
+  ChatSessionSummary,
+} from "../lib/chatSessions";
 import {
   fetchModelsCatalog,
   openChatStream,
+  parseChatStreamFrame,
   sessionsListPath,
 } from "../lib/chatSessions";
+import { buildClientContext, projectFromPath, viewLabel } from "../lib/agentContext";
 import { useWorkspaces } from "../context/WorkspaceContext";
+import { SaveToFolder } from "./SaveToFolder";
 
 /**
  * Persistent Workspace Agent shell surface (#2549, Slice B).
@@ -41,12 +51,29 @@ import { useWorkspaces } from "../context/WorkspaceContext";
  * dead toggle whose `aria-expanded` claims a surface that never renders.
  */
 
-// Dedicated durable session title so the dock's transcript is identifiable in
-// the same session store the Chat page lists.
+// The dock's transcript is identified by the server-side session `kind`, set
+// once at creation — never by title, which any user-created session can share.
+// The title is display only, so the Chat page list still names the transcript.
+const DOCK_SESSION_KIND: ChatSessionKind = "workspace_agent";
 const DOCK_SESSION_TITLE = "Workspace Agent";
 
 // Keep the request payload bounded — mirrors Chat.tsx's HISTORY_LIMIT.
 const HISTORY_LIMIT = 20;
+
+/** A dock turn: the shared chat Message plus what this surface adds — the
+ * sources the turn's tools cited and the context the server echoed. */
+type DockTurn = Message & {
+  citations?: ChatCitation[];
+  context?: ChatContextEcho;
+};
+
+function citationHost(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
 
 function generateId() {
   // Via `randomId` (CSPRNG, works over plain HTTP) — these ids name turns the
@@ -60,7 +87,8 @@ function generateId() {
 function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
   const [model, setModel] = useState("");
   const [session, setSession] = useState<ChatSessionSummary | null>(null);
-  const [turns, setTurns] = useState<Message[]>([]);
+  const [turns, setTurns] = useState<DockTurn[]>([]);
+  const location = useLocation();
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -105,7 +133,7 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
           sessionsListPath(workspaceId),
         );
         if (cancelled || epochRef.current !== generation) return;
-        const existing = list.find((s) => s.title === DOCK_SESSION_TITLE);
+        const existing = list.find((s) => s.kind === DOCK_SESSION_KIND);
         if (existing) {
           // Hydrate the transcript from durable truth.
           const detail = await apiGet<ChatSessionDetail>(
@@ -131,6 +159,7 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
           const created = await apiPost<ChatSessionDetail>("/v1/chat/sessions", {
             title: DOCK_SESSION_TITLE,
             workspace_id: workspaceId,
+            kind: DOCK_SESSION_KIND,
           });
           if (cancelled || epochRef.current !== generation) return;
           setSession({
@@ -138,6 +167,7 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
             user_id: created.user_id,
             workspace_id: created.workspace_id,
             title: created.title,
+            kind: created.kind,
             message_count: created.messages.length,
             updated_at: created.updated_at,
           });
@@ -178,14 +208,14 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
       const abort = new AbortController();
       abortRef.current = abort;
 
-      const userTurn: Message = {
+      const userTurn: DockTurn = {
         id: generateId(),
         role: "user",
         content: trimmed,
         timestamp: new Date(),
       };
       const assistantId = generateId();
-      const assistantTurn: Message = {
+      const assistantTurn: DockTurn = {
         id: assistantId,
         role: "assistant",
         content: "",
@@ -205,12 +235,20 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
       setInput("");
       setBusy(true);
 
-      const patchAssistant = (fn: (m: Message) => Message) => {
+      const patchAssistant = (fn: (m: DockTurn) => DockTurn) => {
         if (epochRef.current !== epoch) return;
         setTurns((prev) =>
           prev.map((m) => (m.id === assistantId ? fn(m) : m)),
         );
       };
+
+      // Typed context, read at send time (agent bar). The Project is sent
+      // only when the URL's Workspace is the active one; the route then
+      // authorizes it and the echo lists it only if the scope was recorded.
+      const inProject = projectFromPath(location.pathname);
+      const projectId =
+        inProject && inProject.workspaceId === workspaceId ? inProject.projectId : undefined;
+      const clientContext = buildClientContext(location.pathname);
 
       try {
         const res = await openChatStream(
@@ -220,6 +258,8 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
             workspace_id: workspaceId,
             session_id: sessionId,
             turn_id: generateId(),
+            ...(projectId ? { project_id: projectId } : {}),
+            client_context: clientContext,
           },
           abort.signal,
         );
@@ -241,13 +281,12 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
             if (!trimmedFrame.startsWith("data:")) continue;
             const payload = trimmedFrame.slice(5).trim();
             if (!payload) continue;
-            let evt: ChatStreamFrame;
-            try {
-              evt = JSON.parse(payload) as ChatStreamFrame;
-            } catch {
-              continue;
-            }
-            if (evt.type === "status") {
+            const evt = parseChatStreamFrame(payload);
+            if (!evt) continue;
+            if (evt.type === "context") {
+              const echoed = evt.context;
+              if (echoed) patchAssistant((m) => ({ ...m, context: echoed }));
+            } else if (evt.type === "status") {
               patchAssistant((m) => ({ ...m, status: evt.message }));
             } else if (evt.type === "delta") {
               if (evt.content) {
@@ -268,6 +307,7 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
                 ],
               }));
             } else if (evt.type === "tool_result") {
+              const cited = evt.citations ?? [];
               patchAssistant((m) => {
                 const steps = (m.steps ?? []).slice();
                 for (let k = steps.length - 1; k >= 0; k--) {
@@ -276,7 +316,16 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
                     break;
                   }
                 }
-                return { ...m, steps };
+                if (cited.length === 0) return { ...m, steps };
+                const known = new Set((m.citations ?? []).map((c) => c.url));
+                const merged = [...(m.citations ?? [])];
+                for (const c of cited) {
+                  if (!known.has(c.url)) {
+                    known.add(c.url);
+                    merged.push(c);
+                  }
+                }
+                return { ...m, steps, citations: merged };
               });
             } else if (evt.type === "done") {
               gotContent = true;
@@ -313,7 +362,7 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
         if (epochRef.current === epoch) setBusy(false);
       }
     },
-    [busy, model, session, turns, workspaceId],
+    [busy, location.pathname, model, session, turns, workspaceId],
   );
 
   const canCompose = Boolean(session && model && !loadError);
@@ -340,7 +389,8 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
           <div className="agent-dock-messages" role="log" aria-live="polite" aria-label="Workspace Agent messages">
             {turns.length === 0 && (
               <div className="agent-dock-empty" role="status">
-                Ask your Workspace Agent anything — workspace ops, workflows, runs, approvals.
+                Ask your Workspace Agent a question. In this prototype it can only reply: it cannot
+                change Home, save to folders, add to-dos, propose goals or run anything for you.
               </div>
             )}
             {turns.map((turn) => (
@@ -363,6 +413,28 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
                   <div className="agent-dock-bubble" style={{ whiteSpace: "pre-wrap" }}>
                     {turn.content}
                   </div>
+                )}
+                {(turn.citations ?? []).length > 0 && (
+                  <ul className="agent-dock-sources" aria-label="Sources">
+                    {(turn.citations ?? []).map((c) => (
+                      <li key={c.url}>
+                        <a
+                          className="agent-dock-source"
+                          href={c.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={c.snippet || c.url}
+                        >
+                          <span className="agent-dock-source-title">{c.title}</span>
+                          <span className="agent-dock-source-host">{citationHost(c.url)}</span>
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {turn.context && <DockContextChips context={turn.context} />}
+                {turn.role === "assistant" && turn.content && !turn.status && (
+                  <SaveToFolder workspaceId={workspaceId} text={turn.content} sessionId={session.id} />
                 )}
               </div>
             ))}
@@ -402,6 +474,31 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
         </>
       )}
     </div>
+  );
+}
+
+/** What the server echoed it received for this turn. Received, not
+ * "weighted": the context is recorded on the Run and is not yet model input,
+ * and the chips say so rather than implying the agent used it. */
+function DockContextChips({ context }: { context: ChatContextEcho }) {
+  const chips: string[] = [`In view: ${viewLabel(context.view)}`];
+  if (context.project_id) chips.push(`Project: ${context.project_id}`);
+  for (const panel of context.visible_panels) chips.push(`Panel: ${viewLabel(panel)}`);
+  if (context.selection) {
+    chips.push(`Selected: ${context.selection.label || `${context.selection.kind} ${context.selection.id}`}`);
+  }
+  return (
+    <ul
+      className="agent-dock-context"
+      aria-label="Context sent with this turn (recorded, not yet used by the agent)"
+      title="Sent with this turn and recorded on its Run. Not yet used by the agent."
+    >
+      {chips.map((chip) => (
+        <li key={chip} className="agent-dock-context-chip">
+          {chip}
+        </li>
+      ))}
+    </ul>
   );
 }
 

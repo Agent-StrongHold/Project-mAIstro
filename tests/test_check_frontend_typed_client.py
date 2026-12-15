@@ -40,7 +40,7 @@ def test_raw_fetch_inside_lib_is_ignored(gate) -> None:
 
 def test_hand_typed_in_pages_is_measured(gate) -> None:
     violations = gate._scan_hand_typed(BACKLOG)
-    assert any(item.kind == "hand_typed" and item.subject == "BacklogItem" for item in violations)
+    assert any(item.kind == "hand_typed" and item.subject == "BacklogDetail" for item in violations)
 
 
 def test_waiver_skips_a_call_site(gate, tmp_path: Path) -> None:

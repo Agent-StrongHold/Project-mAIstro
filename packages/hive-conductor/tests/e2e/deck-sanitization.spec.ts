@@ -169,6 +169,10 @@ async function generate(reply: string): Promise<void> {
   await prompt.fill("Generate the security test slide");
   await page.getByRole("button", { name: "Generate" }).click();
   await expect(prompt).toHaveValue("");
+  // Agent output is a suggestion reviewed per slide, never applied on
+  // arrival (make-versions); the harness has no Workspace, so it is a local
+  // suggestion. Accepting it is what puts the markup into the deck.
+  await page.getByRole("button", { name: "Accept all suggestions" }).click();
 }
 
 async function putCaretAtEnd(locator: ReturnType<Page["locator"]>): Promise<void> {

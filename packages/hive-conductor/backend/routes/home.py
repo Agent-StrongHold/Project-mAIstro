@@ -30,6 +30,7 @@ from services.home_layouts import (
     LayoutError,
     LayoutPersistenceError,
     PinnedRegionWriteError,
+    RegionOrigin,
 )
 from services.request_principal import require_actor_id
 from services.workspace_authority import member_role, visible_view
@@ -72,6 +73,10 @@ class HomeRegionBody(BaseModel):
     position: int = 0
     size: str = "1"
     reason: str | None = None
+    #: `"agent"` on a region the Agent composed. Accepted so a GET's regions
+    #: round-trip through PUT; the service keeps it only where the stored
+    #: layout already had it (a client cannot mint an Agent pick).
+    origin: RegionOrigin | None = None
     #: Module identity and configuration, persisted per instance since the
     #: module runtime (#2554). Optional so legacy kind-only payloads keep
     #: working; accepted on every write so a GET's regions round-trip

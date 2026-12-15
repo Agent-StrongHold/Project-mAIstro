@@ -1687,6 +1687,61 @@ input, select, textarea {
   white-space: nowrap;
 }
 
+/* Agent bar: source chips (gate-passed citations) and context chips (what
+   the server echoed it received). Workspace tokens only; 12px floor. */
+.agent-dock-sources,
+.agent-dock-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-dock-source {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-pill);
+  background: var(--actor-agent-soft);
+  color: var(--fg-2);
+  font-size: var(--text-xs);
+  text-decoration: none;
+}
+
+.agent-dock-source:hover {
+  border-color: var(--actor-agent);
+}
+
+.agent-dock-source:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.agent-dock-source-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 22ch;
+}
+
+.agent-dock-source-host {
+  color: var(--meta);
+  font-family: var(--font-mono);
+}
+
+.agent-dock-context-chip {
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--actor-system-soft);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
 .agent-dock-composer {
   display: flex;
   align-items: flex-end;

@@ -151,12 +151,12 @@ async def _goal_items(user_id: str, workspace_id: str) -> list[dict]:
         goal_id = str(view.get("goal_id") or "")
         if not goal_id:
             continue
-        title = str(
-            view.get("desired_state")
-            or view.get("goal_state")
-            or view.get("execution_disposition")
-            or goal_id
-        )
+        # A Goal has no title field. Its readable name is the desired state
+        # its owner recorded on the latest revision; with none recorded the
+        # id names it. A status (goal_state, execution disposition) is never
+        # promoted into a title — that would present a state as a name.
+        desired = view.get("desired_state")
+        title = desired.strip() if isinstance(desired, str) and desired.strip() else goal_id
         runs = view.get("runs") if isinstance(view.get("runs"), list) else []
         latest = max(
             (float(r.get("started_at") or 0) for r in runs if isinstance(r, dict)),
@@ -286,6 +286,23 @@ async def _attention_items(user_id: str, workspace_id: str) -> list[dict]:
     return out
 
 
+async def _knowledge_items(user_id: str, workspace_id: str) -> list[dict]:
+    """Home Knowledge section: the Workspace's folders, newest first."""
+    from services import knowledge_folders
+
+    folders = await knowledge_folders.list_folders(user_id, workspace_id)
+    return [
+        _item(
+            "knowledge_folder",
+            f.id,
+            f"{f.name} ({len(f.items)})",
+            f"/know?folder={f.id}",
+            f.updated_at,
+        )
+        for f in folders[:PROJECTION_LIMIT]
+    ]
+
+
 async def _resolve(section: str, coro: Awaitable[list[dict]]) -> dict:
     """One section's read. A failure is that section's `unavailable`, never a
     failed response for all of Home and never a stand-in row."""
@@ -317,6 +334,7 @@ async def list_projections(user_id: str, workspace_id: str) -> dict[str, Any]:
         if design_reason is None
         else _unavailable("design", design_reason),
         _resolve("attention", _attention_items(user_id, workspace_id)),
+        _resolve("knowledge", _knowledge_items(user_id, workspace_id)),
     )
 
     return {
@@ -514,6 +532,14 @@ async def _run_widget(user_id: str, workspace_id: str, resource_id: str) -> dict
     return detail
 
 
+async def _knowledge_folder_widget(
+    user_id: str, workspace_id: str, resource_id: str
+) -> dict | None:
+    from services import knowledge_folders
+
+    return await knowledge_folders.widget_view(user_id, workspace_id, resource_id)
+
+
 #: The closed dispatch table. A widget instance binds a canonical resource
 #: TYPE, and this table — not a URL from the instance's config, not a
 #: model-selected endpoint — decides which canonical service answers. Adding
@@ -523,6 +549,7 @@ _WIDGET_READERS = {
     "goal": _goal_widget,
     "backlog_item": _backlog_item_widget,
     "run": _run_widget,
+    "knowledge_folder": _knowledge_folder_widget,
 }
 
 

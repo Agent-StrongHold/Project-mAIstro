@@ -1,0 +1,552 @@
+diff --git a/packages/hive-conductor/backend/tests/test_project_composition_routes.py b/packages/hive-conductor/backend/tests/test_project_composition_routes.py
+index 551d8c7b..9242e4e6 100644
+--- a/packages/hive-conductor/backend/tests/test_project_composition_routes.py
++++ b/packages/hive-conductor/backend/tests/test_project_composition_routes.py
+@@ -317,6 +317,71 @@ def test_a_stale_revision_gets_409_carrying_the_stored_composition(admin_client)
+     assert detail["revision"] == 1  # what the row actually is now
+ 
+ 
++# The unbound modules the Project host's Add control can offer (mirrors
++# `ADDABLE_MODULES` in frontend/src/lib/composition.ts, narrowed by the
++# catalog the composition read returns).
++_FRONTEND_ADDABLE = (
++    "goal-list",
++    "backlog-list",
++    "run-list",
++    "chat-sessions",
++    "design-surface",
++    "attention-inbox",
++    "note",
++)
++
++
++def test_the_project_host_add_list_is_offered_by_the_read_and_each_entry_adds(
++    admin_client, authed_client
++) -> None:
++    """The contract `components/ProjectComposition.tsx` is built on: the
++    composition read names the modules this host offers (with the build
++    version the renderer checks), each offered unbound module can be added
++    through the Project regions door, and a stale write's 409 carries the
++    stored revision and regions the conflict notice re-syncs from."""
++    ws = _create_workspace(admin_client, "Composition add list WS")
++    _add_member(admin_client, ws, "user", "editor")
++    project = _create_project(ws, "Add list project")
++
++    body = authed_client.get(_composition_path(ws, project)).json()
++    offered = {m["module_id"]: m for m in body["modules"]}
++    addable = [m for m in _FRONTEND_ADDABLE if m in offered]
++    # The host offers a real Add list, and only modules the catalog names.
++    assert "note" in addable and "goal-list" in addable
++    assert set(offered) <= {m["module_id"] for m in project_composition.PROJECT_MODULES.values()}
++    for module_id in addable:
++        assert offered[module_id]["version"] == "1.0.0"
++        assert "compact" in offered[module_id]["representations"]
++
++    revision = body["revision"]
++    for module_id in addable:
++        r = authed_client.post(
++            f"{_composition_path(ws, project)}/regions",
++            json={"module": module_id, "expectedRevision": revision},
++        )
++        assert r.status_code == 200, (module_id, r.text)
++        result = r.json()
++        assert result["revision"] == revision + 1
++        revision = result["revision"]
++        added = [reg for reg in result["regions"] if reg["module"] == module_id]
++        assert len(added) == 1
++        assert added[0]["module_version"] == "1.0.0"
++        assert added[0]["resource_type"] == "none"
++
++    stale = authed_client.post(
++        f"{_composition_path(ws, project)}/regions",
++        json={"module": "note", "expectedRevision": 0},
++    )
++    assert stale.status_code == 409
++    detail = stale.json()["detail"]
++    # Granular doors name it `message` (routes/home.py `_refuse`), the pin
++    # and full-save doors `error` (routes/project_widgets.py); the UI reads
++    # either and needs revision + regions from both.
++    assert isinstance(detail.get("message") or detail.get("error"), str)
++    assert detail["revision"] == revision
++    assert len(detail["regions"]) == len(addable)
++
++
+ def test_out_of_contract_payloads_get_422(admin_client, authed_client) -> None:
+     ws = _create_workspace(admin_client, "Composition hostile WS")
+     _add_member(admin_client, ws, "user", "editor")
+diff --git a/packages/hive-conductor/frontend/src/App.css b/packages/hive-conductor/frontend/src/App.css
+index bc264940..6744cb28 100644
+--- a/packages/hive-conductor/frontend/src/App.css
++++ b/packages/hive-conductor/frontend/src/App.css
+@@ -266,6 +266,68 @@
+   gap: 20px;
+ }
+ 
++/* Project composition (#2862): the shared widget grid under the header. */
++.project-composition {
++  margin: 0 0 20px;
++}
++
++.project-composition-toolbar {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  flex-wrap: wrap;
++  margin: 0 0 12px;
++}
++
++.project-composition-toolbar h2 {
++  margin: 0;
++}
++
++.project-composition-add,
++.project-composition-add label {
++  display: flex;
++  align-items: center;
++  gap: 6px;
++  font-family: var(--mono);
++  font-size: 12px;
++}
++
++.project-composition-add select,
++.project-composition-add button {
++  font-family: var(--mono);
++  font-size: 12px;
++}
++
++.project-composition-conflict {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  margin: 0 0 12px;
++  padding: 8px 12px;
++  border-radius: 6px;
++  background: var(--warn-soft);
++  color: var(--warn);
++  font-size: 13px;
++}
++
++.project-composition-conflict button {
++  font: inherit;
++  font-size: 12px;
++  padding: 2px 8px;
++  border-radius: 6px;
++  border: 1px solid currentColor;
++  background: transparent;
++  color: inherit;
++  cursor: pointer;
++}
++
++.project-composition-error {
++  margin: 0 0 8px;
++  color: var(--danger);
++}
++
+ .project-host-details dl {
+   display: grid;
+   grid-template-columns: max-content 1fr;
+diff --git a/packages/hive-conductor/frontend/src/components/ProjectComposition.tsx b/packages/hive-conductor/frontend/src/components/ProjectComposition.tsx
+new file mode 100644
+index 00000000..023e5442
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/components/ProjectComposition.tsx
+@@ -0,0 +1,285 @@
++// Project composition host (#2554/#2862) — the one composition runtime,
++// applied at Project scope inside the canonical Project host (#2553).
++// Adapted from the component in PR #2881.
++//
++// This component owns no domain data and no second authority: the layout,
++// module identity, pin state and the modules this host offers all come from
++// `GET /v1/workspaces/{id}/projects/{pid}/composition`
++// (`routes/project_widgets.py`); the granular controls speak the same
++// revision-checked wire contract `routes/composition.py` serves for Home
++// (`services.home_layouts` is the one store behind both hosts); and bound
++// instances read their data through the named canonical `widget-data` read.
++// The same shared renderer (`components/CompositionRenderer`) hosts every
++// instance, so a widget composed on Home and one composed here are the same
++// presentation instance over the same canonical resource.
++//
++// The Project host has no section projection read (Home's
++// `/home/projections` is Workspace-wide): unbound list instances say so
++// rather than showing an inferred empty state.
++
++import { useCallback, useEffect, useMemo, useState } from "react";
++import { useNavigate } from "react-router-dom";
++import { ApiError, apiDelete, apiGet, apiPost } from "../lib/api";
++import type { HomeLayout, HomePinResult, HomeRegion } from "../lib/home";
++import type { CompositionModuleInfo, ProjectCompositionRead } from "../lib/composition";
++import {
++  PROJECT_UNBOUND_SECTIONS,
++  addRegionPath,
++  addableFromCatalog,
++  compositionConflict,
++  compositionPath,
++  projectScope,
++  regionControlPath,
++  removeRegionPath,
++} from "../lib/composition";
++import { Card, useToast } from "./shared";
++import { CompositionRenderer } from "./CompositionRenderer";
++
++export function ProjectComposition({
++  workspaceId,
++  projectId,
++}: {
++  workspaceId: string;
++  projectId: string;
++}) {
++  const toast = useToast();
++  const navigate = useNavigate();
++  const [layout, setLayout] = useState<HomeLayout | null>(null);
++  const [catalog, setCatalog] = useState<CompositionModuleInfo[]>([]);
++  const [loading, setLoading] = useState(true);
++  const [error, setError] = useState<string | null>(null);
++  const [conflict, setConflict] = useState<string | null>(null);
++  const [busyId, setBusyId] = useState<string | null>(null);
++  const [configuringId, setConfiguringId] = useState<string | null>(null);
++  const [addModule, setAddModule] = useState<string>("note");
++
++  const scope = useMemo(() => projectScope(workspaceId, projectId), [workspaceId, projectId]);
++
++  /** Read the durable composition. A re-sync after a refused write keeps the
++   * current grid on screen (`quiet`) instead of flashing the loading state. */
++  const load = useCallback(
++    async (quiet = false) => {
++      if (!quiet) setLoading(true);
++      try {
++        const next = await apiGet<ProjectCompositionRead>(compositionPath(scope));
++        setLayout({ revision: next.revision, updatedAt: next.updatedAt, regions: next.regions });
++        setCatalog(Array.isArray(next.modules) ? next.modules : []);
++        setError(null);
++      } catch (e) {
++        setError(e instanceof ApiError ? e.message : "Couldn't load this project's widgets.");
++      } finally {
++        setLoading(false);
++      }
++    },
++    [scope],
++  );
++
++  useEffect(() => {
++    // Defer the first fetch to a timer tick (the Home/Goals convention): a
++    // synchronous load in the effect body cascades a render on mount.
++    const first = setTimeout(() => void load(), 0);
++    return () => clearTimeout(first);
++  }, [load]);
++
++  const regions = useMemo(() => {
++    const list = layout?.regions ?? [];
++    return [...list].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
++  }, [layout]);
++
++  const addable = useMemo(() => addableFromCatalog(catalog), [catalog]);
++  const selectedAdd = addable.some((m) => m.module_id === addModule)
++    ? addModule
++    : (addable[0]?.module_id ?? "");
++
++  /** A refused write: a stale revision shows the conflict notice, anything
++   * else is named in a toast; either way the durable state is re-read. */
++  const refused = useCallback(
++    async (e: unknown, label: string) => {
++      const stale = e instanceof ApiError && e.status === 409 ? compositionConflict(e.detail) : null;
++      if (stale) {
++        setConfiguringId(null);
++        setConflict(
++          `Someone else changed this project's widgets while you were editing, so your change to ${label} was not saved. The latest layout is shown.`,
++        );
++      } else {
++        toast(e instanceof ApiError ? e.message : `Couldn't ${label}.`, "error");
++      }
++      await load(true);
++    },
++    [toast, load],
++  );
++
++  /** One control write: send it revision-checked and adopt the returned
++   * durable layout. */
++  const control = useCallback(
++    async (label: string, regionId: string, send: () => Promise<HomeLayout & { ok?: boolean }>) => {
++      if (layout == null) return;
++      setBusyId(regionId);
++      setConflict(null);
++      try {
++        const result = await send();
++        setLayout({ revision: result.revision, updatedAt: result.updatedAt, regions: result.regions });
++      } catch (e) {
++        await refused(e, label);
++      } finally {
++        setBusyId(null);
++      }
++    },
++    [layout, refused],
++  );
++
++  const onTogglePin = (region: HomeRegion) => {
++    if (layout == null) return;
++    setBusyId(region.id);
++    setConflict(null);
++    apiPost<HomePinResult>(regionControlPath(scope, region.id, "pin"), {
++      pinned: !region.pinned,
++      expectedRevision: layout.revision,
++    })
++      .then((result) => {
++        setLayout((prev) => {
++          if (!prev) return prev;
++          const nextRegions = prev.regions.map((r) =>
++            r.id === region.id && result.region
++              ? { ...r, ...result.region }
++              : r.id === region.id
++                ? { ...r, pinned: !region.pinned }
++                : r,
++          );
++          return { ...prev, revision: result.revision, regions: nextRegions };
++        });
++      })
++      .catch((e) => refused(e, region.pinned ? "unpin the widget" : "pin the widget"))
++      .finally(() => setBusyId(null));
++  };
++
++  const onAdd = () => {
++    if (layout == null || !selectedAdd) return;
++    void control("add the widget", "new", () =>
++      apiPost<HomeLayout & { ok: boolean }>(addRegionPath(scope), {
++        module: selectedAdd,
++        expectedRevision: layout.revision,
++      }),
++    );
++  };
++
++  const onOpen = (href: string) => {
++    if (href.startsWith("/")) navigate(href);
++    else window.location.assign(href);
++  };
++
++  return (
++    <section
++      aria-label="Project widgets"
++      className="project-composition"
++      data-testid="project-composition"
++    >
++      <div className="project-composition-toolbar">
++        <h2>Widgets</h2>
++        {layout != null && !error && (
++          <div className="project-composition-add">
++            <label htmlFor="project-add-module">
++              Add widget
++              <select
++                id="project-add-module"
++                aria-label="Add widget module"
++                value={selectedAdd}
++                disabled={addable.length === 0}
++                onChange={(e) => setAddModule(e.target.value)}
++              >
++                {addable.length === 0 && <option value="">No widgets offered</option>}
++                {addable.map((m) => (
++                  <option key={m.module_id} value={m.module_id}>
++                    {m.label}
++                  </option>
++                ))}
++              </select>
++            </label>
++            <button
++              type="button"
++              disabled={busyId !== null || !selectedAdd}
++              data-testid="project-add-widget"
++              aria-label="Add widget"
++              onClick={onAdd}
++            >
++              Add
++            </button>
++          </div>
++        )}
++      </div>
++      {conflict && (
++        <div role="status" className="project-composition-conflict" data-testid="project-composition-conflict">
++          <span>{conflict}</span>
++          <button type="button" onClick={() => setConflict(null)} aria-label="Dismiss conflict notice">
++            Dismiss
++          </button>
++        </div>
++      )}
++      {loading ? (
++        <p className="muted" role="status" aria-busy="true" data-testid="project-composition-loading">
++          Loading this project&#39;s widgets&#8230;
++        </p>
++      ) : error ? (
++        <Card>
++          <p role="alert" className="project-composition-error" data-testid="project-composition-error">
++            {error}
++          </p>
++          <button type="button" onClick={() => void load()}>
++            Retry
++          </button>
++        </Card>
++      ) : (
++        <>
++          <CompositionRenderer
++            scope={scope}
++            regions={regions}
++            sections={PROJECT_UNBOUND_SECTIONS}
++            busyId={busyId}
++            configuringId={configuringId}
++            onTogglePin={onTogglePin}
++            onConfigure={(region) => setConfiguringId(region.id)}
++            onConfigureSave={(region, config) => {
++              setConfiguringId(null);
++              void control("save the configuration", region.id, () =>
++                apiPost<HomeLayout & { ok: boolean }>(regionControlPath(scope, region.id, "configure"), {
++                  config,
++                  expectedRevision: layout?.revision,
++                }),
++              );
++            }}
++            onConfigureCancel={() => setConfiguringId(null)}
++            onMove={(region, position) => {
++              void control("move the widget", region.id, () =>
++                apiPost<HomeLayout & { ok: boolean }>(regionControlPath(scope, region.id, "move"), {
++                  position,
++                  expectedRevision: layout?.revision,
++                }),
++              );
++            }}
++            onResize={(region, size) => {
++              void control("resize the widget", region.id, () =>
++                apiPost<HomeLayout & { ok: boolean }>(regionControlPath(scope, region.id, "resize"), {
++                  size,
++                  expectedRevision: layout?.revision,
++                }),
++              );
++            }}
++            onRemove={(region) => {
++              void control("remove the widget", region.id, () =>
++                apiDelete<HomeLayout & { ok: boolean }>(
++                  `${removeRegionPath(scope, region.id)}?expectedRevision=${layout?.revision ?? 0}`,
++                ),
++              );
++            }}
++            onOpen={onOpen}
++          />
++          {regions.length === 0 && (
++            <p className="muted" data-testid="project-composition-empty">
++              No widgets in this project yet. Add one above, or ask the agent to set this space up.
++            </p>
++          )}
++        </>
++      )}
++    </section>
++  );
++}
+diff --git a/packages/hive-conductor/frontend/src/lib/composition.ts b/packages/hive-conductor/frontend/src/lib/composition.ts
+index 9ff6cc4a..4449c779 100644
+--- a/packages/hive-conductor/frontend/src/lib/composition.ts
++++ b/packages/hive-conductor/frontend/src/lib/composition.ts
+@@ -4,7 +4,7 @@
+  * renderer consume shared types instead of minting hand-typed contracts
+  * (typed-client ratchet, same reason as `lib/home.ts`). */
+ 
+-import type { HomeLayout, HomeRegion } from "./home";
++import type { HomeLayout, HomeProjectionSection, HomeRegion } from "./home";
+ 
+ /** Which canonical host a composition belongs to. `home` is Workspace-wide;
+  * `project` is one canonical Project of that Workspace (#38). */
+@@ -199,3 +199,70 @@ export function removeRegionPath(scope: CompositionScope, instanceId: string): s
+ export function widgetDataPath(scope: CompositionScope, instanceId: string): string {
+   return `${compositionPath(scope)}/widget-data/${encodeURIComponent(instanceId)}`;
+ }
++
++/** A Project host's composition scope (#38). */
++export function projectScope(workspaceId: string, projectId: string): CompositionScope {
++  return { host: "project", workspaceId, projectId };
++}
++
++/** `GET /v1/workspaces/{id}/projects/{pid}/composition`
++ * (`routes/project_widgets.py`): the durable layout plus the modules the
++ * Project host offers (`project_composition.PROJECT_MODULES`, a subset of the
++ * `composition_modules` catalog). */
++export type ProjectCompositionRead = HomeLayout & {
++  workspace_id: string;
++  project_id: string;
++  modules: CompositionModuleInfo[];
++  preferences: Record<string, unknown>;
++};
++
++/** The 409 detail a composition write door returns on a stale revision: the
++ * stored state, verbatim. The granular doors (`_refuse` in `routes/home.py`)
++ * name the text `message`; the pin and full-save doors (`_refuse` in
++ * `routes/project_widgets.py`) name it `error`. */
++export type CompositionConflictDetail = {
++  message: string;
++  revision: number;
++  regions: HomeRegion[];
++};
++
++export function compositionConflict(detail: unknown): CompositionConflictDetail | null {
++  if (detail == null || typeof detail !== "object") return null;
++  const d = detail as { message?: unknown; error?: unknown; revision?: unknown; regions?: unknown };
++  if (typeof d.revision !== "number" || !Array.isArray(d.regions)) return null;
++  const text = typeof d.message === "string" ? d.message : typeof d.error === "string" ? d.error : "";
++  return {
++    message: text || "the composition changed while you were editing",
++    revision: d.revision,
++    regions: d.regions as HomeRegion[],
++  };
++}
++
++/** The Add list for a host: the modules the host's catalog offers, narrowed
++ * to the ones this renderer can add unbound and host at this build's
++ * version. The catalog is the authority on what exists; this build only
++ * decides what it can render. Order follows `ADDABLE_MODULES`. */
++export function addableFromCatalog(catalog: CompositionModuleInfo[]): { module_id: string; label: string }[] {
++  const offered = new Map(catalog.map((m) => [m.module_id, m]));
++  return ADDABLE_MODULES.filter((m) => {
++    const info = offered.get(m.module_id);
++    return info != null && info.version === HOSTED_MODULE_VERSION;
++  });
++}
++
++/** The Project host has no section projection read (Home's
++ * `/home/projections` is Workspace-wide). Unbound list instances therefore
++ * say exactly that instead of an inferred "nothing here yet". */
++export const PROJECT_UNBOUND_SECTIONS: HomeProjectionSection[] = [
++  "goals",
++  "backlog",
++  "runs",
++  "chat",
++  "design",
++  "attention",
++].map((kind) => ({
++  kind,
++  status: "unavailable" as const,
++  items: [],
++  reason: "No project-scoped summary is available for this widget yet.",
++}));
+diff --git a/packages/hive-conductor/frontend/src/pages/ProjectHost.tsx b/packages/hive-conductor/frontend/src/pages/ProjectHost.tsx
+index 67fd99ab..9ad1c9f4 100644
+--- a/packages/hive-conductor/frontend/src/pages/ProjectHost.tsx
++++ b/packages/hive-conductor/frontend/src/pages/ProjectHost.tsx
+@@ -10,6 +10,7 @@ import { useWorkspaces } from "../context/WorkspaceContext";
+ import { useAuthorization } from "../context/AuthorizationContext";
+ import { useToast } from "../components/shared";
+ import { useAuthorizedAction } from "../components/Elevation";
++import { ProjectComposition } from "../components/ProjectComposition";
+ 
+ /** Canonical Project host (#2553).
+ 
+@@ -195,6 +196,15 @@ export default function ProjectHost() {
+           toast(err instanceof Error ? err.message : "Delete failed", "error");
+         }
+       }} />
++      {/* The shared composition runtime at Project scope (#2554/#2862), below
++          the identity header. Keyed by the resolved context: a tree change
++          that moves the epoch remounts it, so a draft or in-flight read from
++          the old (workspace, project, epoch) cannot survive into the new one. */}
++      <ProjectComposition
++        key={`${workspaceId}:${projectId}:${contextEpoch}`}
++        workspaceId={workspaceId}
++        projectId={projectId}
++      />
+       <ProjectBody
+         workspaceId={workspaceId}
+         project={project}

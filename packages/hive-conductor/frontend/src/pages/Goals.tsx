@@ -22,42 +22,51 @@
 // same view after a restart.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { apiGet } from "../lib/api";
 import { useWorkspaces } from "../context/WorkspaceContext";
+import { disposition, fetchWorkspaceGoals } from "../lib/goalInspection";
 import type { GoalView } from "../lib/goalInspection";
 import { Card, EmptyState, LoadingSpinner, PageHeader } from "../components/shared";
 import { GoalRunInspector } from "../components/goals/GoalInspector";
-
-const DISPOSITION_LABELS: Record<string, { label: string; color: string }> = {
-  waiting_human: { label: "Waiting for you", color: "#e8a03a" },
-  blocked: { label: "Blocked", color: "#c4452a" },
-  active: { label: "In progress", color: "var(--accent)" },
-  waiting: { label: "Waiting", color: "#e8a03a" },
-  evidence_settled: { label: "Work settled", color: "#5b8fb3" },
-  no_execution_evidence: { label: "No recorded runs", color: "var(--pencil)" },
-};
-
-function disposition(value: string): { label: string; color: string } {
-  return DISPOSITION_LABELS[value] ?? { label: value, color: "var(--pencil)" };
-}
+import { GoalLabel } from "../components/goals/GoalLabel";
+import { goalHeading } from "../lib/goalTitle";
+import { ProposalSubItem, UnparentedProposals } from "../components/goals/GoalProposals";
+import { useGoalProposals } from "../components/goals/useGoalProposals";
 
 function GoalDetail({
   view,
+  desiredStateOf,
   onOpenGoal,
   onOpenRun,
   onOpenApprovals,
 }: {
   view: GoalView;
+  /** Desired state of another goal on this page (parent/subgoal links). */
+  desiredStateOf: (id: string) => string | null;
   onOpenGoal: (id: string) => void;
   onOpenRun: (id: string) => void;
   onOpenApprovals: (runId: string | null) => void;
 }) {
   const disp = disposition(view.execution_disposition);
+  const heading = goalHeading(view.desired_state);
   return (
     <div style={{ display: "grid", gap: 12 }}>
       <Card>
         <div style={{ display: "flex", alignItems: "baseline", gap: 12, flexWrap: "wrap" }}>
-          <h3 style={{ margin: 0, fontFamily: "var(--mono)" }}>{view.goal_id}</h3>
+          {/* Heading is the recorded desired state's first line; the full
+              text is under "Wants" below. No desired state → the id is the
+              heading, never a status standing in for a title. */}
+          {heading ? (
+            <h3 style={{ margin: 0, minWidth: 0 }} title={heading.full}>
+              {heading.text}
+            </h3>
+          ) : (
+            <h3 style={{ margin: 0, fontFamily: "var(--mono)" }}>{view.goal_id}</h3>
+          )}
+          {heading && (
+            <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }}>
+              {view.goal_id}
+            </span>
+          )}
           <span
             style={{
               padding: "2px 10px",
@@ -93,7 +102,7 @@ function GoalDetail({
           }}
         >
           <dt style={{ color: "var(--pencil)" }}>Wants</dt>
-          <dd style={{ margin: 0 }}>{view.desired_state ?? "not recorded"}</dd>
+          <dd style={{ margin: 0, whiteSpace: "pre-wrap" }}>{view.desired_state ?? "not recorded"}</dd>
           <dt style={{ color: "var(--pencil)" }}>Done when</dt>
           <dd style={{ margin: 0 }}>
             {view.success_conditions.length > 0
@@ -148,7 +157,10 @@ function GoalDetail({
                     onOpenGoal(view.parent_goal_id as string);
                   }}
                 >
-                  {view.parent_goal_id}
+                  <GoalLabel
+                    goalId={view.parent_goal_id}
+                    desiredState={desiredStateOf(view.parent_goal_id)}
+                  />
                 </a>
                 .{" "}
               </>
@@ -166,7 +178,7 @@ function GoalDetail({
                         onOpenGoal(sub);
                       }}
                     >
-                      {sub}
+                      <GoalLabel goalId={sub} desiredState={desiredStateOf(sub)} />
                     </a>
                   </span>
                 ))}
@@ -242,6 +254,7 @@ export default function Goals() {
   // A run's Goal back-link names the Workspace its goal lives in (?ws=);
   // plain navigation inspects the active Workspace tab.
   const wsId = searchParams.get("ws") ?? activeWorkspaceId;
+  const proposals = useGoalProposals(wsId);
 
   const load = useCallback(async () => {
     if (!wsId) {
@@ -253,9 +266,7 @@ export default function Goals() {
       return;
     }
     try {
-      const data = await apiGet<GoalView[]>(
-        `/v1/workspaces/${encodeURIComponent(wsId)}/goals?limit=100`,
-      );
+      const data = await fetchWorkspaceGoals(wsId);
       setGoals(data);
       setError(null);
     } catch (e) {
@@ -319,6 +330,14 @@ export default function Goals() {
           {error}
         </div>
       )}
+      <UnparentedProposals
+        proposals={proposals.proposals}
+        shownParents={new Set(goals.map((g) => g.goal_id))}
+        now={proposals.now}
+        error={proposals.error}
+        notice={proposals.notice}
+        onDecide={(p, d) => void proposals.decide(p, d)}
+      />
       {loading ? (
         <LoadingSpinner />
       ) : goals.length === 0 ? (
@@ -364,20 +383,23 @@ export default function Goals() {
                             color: "inherit",
                           }}
                         >
-                          <span
-                            style={{
-                              fontFamily: "var(--mono)",
-                              fontSize: 12,
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                            }}
-                          >
-                            {g.goal_id}
-                          </span>
+                          <GoalLabel
+                            goalId={g.goal_id}
+                            desiredState={g.desired_state}
+                            stacked
+                          />
                           <span style={{ fontSize: 11, color: disp.color, whiteSpace: "nowrap" }}>
                             {disp.label} · {g.run_count}
                           </span>
                         </button>
+                        {(proposals.byParent.get(g.goal_id) ?? []).map((p) => (
+                          <ProposalSubItem
+                            key={p.id}
+                            proposal={p}
+                            now={proposals.now}
+                            onDecide={(prop, d) => void proposals.decide(prop, d)}
+                          />
+                        ))}
                       </li>
                     );
                   })}
@@ -389,6 +411,7 @@ export default function Goals() {
             {selected ? (
               <GoalDetail
                 view={selected}
+                desiredStateOf={(id) => goals.find((g) => g.goal_id === id)?.desired_state ?? null}
                 onOpenGoal={(id) => openGoal(id)}
                 onOpenRun={(runId) => navigate(`/dag-runs?run=${encodeURIComponent(runId)}`)}
                 onOpenApprovals={(runId) =>

@@ -262,8 +262,12 @@ async def _shared_surface_context(
     return recalled, attention
 
 
-async def _start(user_id: str, workspace_id: str, text: str) -> BriefTurn:
+async def _start(
+    user_id: str, workspace_id: str, text: str, notes: list[str] | None = None
+) -> BriefTurn:
     state = start_brief_interview(_SCRIPT, text)
+    if notes:
+        state = state.model_copy(update={"notes": [*state.notes, *notes]})
     brief_store.save_interview(user_id, workspace_id, state)
     pre = [
         f"{f['label'].lower()}: {f['value']}"
@@ -362,6 +366,11 @@ async def _drafted(user_id: str, workspace_id: str, state: BriefInterview) -> Br
         return _refused_turn(str(exc), state)
     if outcome.durable:
         brief_store.clear_interview(user_id, workspace_id)
+        # A folder-seeded interview (knowledge "create goal from folder")
+        # links its folder to the Goal this commit wrote — by reference only.
+        from services.knowledge_folders import link_pending_goal
+
+        link_pending_goal(user_id, workspace_id, state, outcome.goal_id)
         return BriefTurn(
             text=_committed_text(outcome, draft),
             event="committed",
@@ -411,6 +420,18 @@ def _answered(user_id: str, workspace_id: str, state: BriefInterview, text: str)
         brief=_view(reply.state),
         citations=[f"brief: {reply.field} <- {reply.event}"] if reply.field else ["no write"],
     )
+
+
+async def open_interview(
+    user_id: str, workspace_id: str, opening: str, *, notes: list[str] | None = None
+) -> BriefTurn:
+    """Open the interview from a non-chat door (a knowledge folder's "create goal").
+
+    The caller has already authorized the request. Same opening as a chat
+    turn that asks for work; ``notes`` ride the interview as context only.
+    Later turns continue as ordinary chat turns in this Workspace.
+    """
+    return await _start(user_id, workspace_id, opening, notes)
 
 
 async def brief_turn(user_id: str, workspace_id: str | None, text: str) -> BriefTurn | None:

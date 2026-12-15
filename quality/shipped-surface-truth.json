@@ -914,6 +914,16 @@
       "effect_owner": "services.interaction_invitations revocation marker plus successor ledger row"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/hitl.py",
+      "method": "POST",
+      "route": "/approvals/{request_id}/revoke",
+      "handler": "revoke_durable_approval",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "withdraws a granted DurableApproval before its effect claims it; refused with 409 once the effect has consumed it (undo v0)",
+      "effect_owner": "maistro.capabilities.approval_store ApprovalStore.revoke (linearized with consume)"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/home.py",
       "method": "PUT",
       "route": "/{workspace_id}/home/layout",
@@ -942,6 +952,86 @@
       "production_enabled": true,
       "reason": "records a counted, backend-side adaptive dismissal as negative reinforcement; viewer members are refused",
       "effect_owner": "stores.home_adaptive_dismissals"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/knowledge_folders.py",
+      "method": "POST",
+      "route": "/{workspace_id}/knowledge/folders",
+      "handler": "create_folder",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "creates one Workspace-scoped knowledge folder (optional Project); name is Warden-scanned; viewer members are refused",
+      "effect_owner": "services.knowledge_folders"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/knowledge_folders.py",
+      "method": "PATCH",
+      "route": "/{workspace_id}/knowledge/folders/{folder_id}",
+      "handler": "rename_folder",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "renames one knowledge folder; name is Warden-scanned; viewer members are refused",
+      "effect_owner": "services.knowledge_folders"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/knowledge_folders.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/knowledge/folders/{folder_id}",
+      "handler": "delete_folder",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "deletes one knowledge folder, its items and its goal reference links; viewer members are refused",
+      "effect_owner": "services.knowledge_folders"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/knowledge_folders.py",
+      "method": "POST",
+      "route": "/{workspace_id}/knowledge/folders/{folder_id}/items",
+      "handler": "save_item",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "saves one source with server-stamped provenance (saved_by, human/agent); text is Warden-scanned before storing; bounded per folder",
+      "effect_owner": "services.knowledge_folders"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/knowledge_folders.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/knowledge/folders/{folder_id}/items/{item_id}",
+      "handler": "remove_item",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "removes one saved item from a knowledge folder; viewer members are refused",
+      "effect_owner": "services.knowledge_folders"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/knowledge_folders.py",
+      "method": "POST",
+      "route": "/{workspace_id}/knowledge/folders/{folder_id}/goals",
+      "handler": "link_goal",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records a goal <-> folder reference link after the canonical Goal view resolves the goal; never writes the Goal",
+      "effect_owner": "services.knowledge_folders"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/knowledge_folders.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/knowledge/folders/{folder_id}/goals/{goal_id}",
+      "handler": "unlink_goal",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "removes one goal <-> folder reference link; never writes the Goal",
+      "effect_owner": "services.knowledge_folders"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/knowledge_folders.py",
+      "method": "POST",
+      "route": "/{workspace_id}/knowledge/folders/{folder_id}/start-goal",
+      "handler": "start_goal",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "opens the brief interview seeded with the folder's item titles and records a pending link; no Goal is written until the interview's commit boundary commits",
+      "effect_owner": "services.brief_store"
     },
     {
       "source": "packages/hive-conductor/backend/routes/attention.py",
@@ -1092,6 +1182,206 @@
       "production_enabled": true,
       "reason": "the Agent's write path for a Project composition: fills the unpinned space through the same service function as Home; pinned writes refused to Agent and API alike (#2554)",
       "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/views",
+      "handler": "add_home_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "adds a named view to the caller's personal worksurface layer (#2806, D1); writer members only, revision-checked",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/views/order",
+      "handler": "reorder_home_views",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "reorders the caller's worksurface views in their personal layer; writer members only, revision-checked",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/views/publish",
+      "handler": "publish_home_views",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "replaces the host's shared worksurface baseline with the caller's views (D1); gated by workspaces.write in middleware plus the in-route writer check, revision-checked",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/views/{view_id}/rename",
+      "handler": "rename_home_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "renames one worksurface view in the caller's personal layer",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/views/{view_id}/delete",
+      "handler": "delete_home_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "drops a personal view or hides a shared view for the caller only; the default view is refused",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/views/{view_id}/reset",
+      "handler": "reset_home_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "drops the caller's override so a shared view follows the baseline again",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/home/views/{view_id}/regions",
+      "handler": "save_home_view_regions",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "replaces one view's regions in the caller's personal layer through the shared module resolution and revision check",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/views/{view_id}/regions",
+      "handler": "add_home_view_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "adds one module instance to a view in the caller's personal layer; revision-checked",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/views/{view_id}/regions/{region_id}/{control}",
+      "handler": "control_home_view_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "pins/configures/moves/resizes/removes one region of a view in the caller's personal layer; revision-checked",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/views/{view_id}/adaptive/compose",
+      "handler": "compose_home_view_adaptive",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "the Agent's adaptive compose for one view, written to the requesting user's personal layer; pinned regions are refused",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views",
+      "handler": "add_project_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "adds a named view to the caller's personal worksurface layer (#2806, D1); writer members only, revision-checked",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/order",
+      "handler": "reorder_project_views",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "reorders the caller's worksurface views in their personal layer; writer members only, revision-checked",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/publish",
+      "handler": "publish_project_views",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "replaces the host's shared worksurface baseline with the caller's views (D1); gated by workspaces.write in middleware plus the in-route writer check, revision-checked",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/rename",
+      "handler": "rename_project_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "renames one worksurface view in the caller's personal layer",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/delete",
+      "handler": "delete_project_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "drops a personal view or hides a shared view for the caller only; the default view is refused",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/reset",
+      "handler": "reset_project_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "drops the caller's override so a shared view follows the baseline again",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions",
+      "handler": "save_project_view_regions",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "replaces one view's regions in the caller's personal layer through the shared module resolution and revision check",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions",
+      "handler": "add_project_view_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "adds one module instance to a view in the caller's personal layer; revision-checked",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/{control}",
+      "handler": "control_project_view_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "pins/configures/moves/resizes/removes one region of a view in the caller's personal layer; revision-checked",
+      "effect_owner": "stores.worksurface_views"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/worksurfaces.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/compose",
+      "handler": "compose_project_view_adaptive",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "the Agent's adaptive compose for one view, written to the requesting user's personal layer; pinned regions are refused",
+      "effect_owner": "stores.worksurface_views"
     },
     {
       "source": "packages/hive-conductor/backend/routes/discovery.py",
@@ -3224,6 +3514,16 @@
       "production_enabled": true,
       "reason": "Attention Answer CTA posts to the canonical HITL answer door (#1049)",
       "effect_owner": "routes/hitl.py answer_human_work (durable HITL store)"
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/lib/activity.ts",
+      "signal": "mutating-api-call",
+      "method": "POST",
+      "route": "/v1/hitl/approvals/${requestId}/revoke",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "Activity log Revoke posts to the canonical HITL revoke door for a granted, unexecuted approval (undo v0)",
+      "effect_owner": "routes/hitl.py revoke_durable_approval (ApprovalStore.revoke)"
     },
     {
       "source": "packages/hive-conductor/frontend/src/lib/attention.ts",

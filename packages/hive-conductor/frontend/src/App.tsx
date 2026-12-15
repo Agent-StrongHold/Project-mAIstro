@@ -21,6 +21,7 @@ import Setup from "./pages/Setup";
 // Setup and Login (above) stay eager -- one of them is needed for the very
 // first paint of every session, so splitting them would only add a round
 // trip with nothing to show meanwhile.
+const Activity = lazy(() => import("./pages/Activity"));
 const Approvals = lazy(() => import("./pages/Approvals"));
 const Attention = lazy(() => import("./pages/Attention"));
 const AuditLog = lazy(() => import("./pages/AuditLog"));
@@ -35,6 +36,7 @@ const DesignStudio = lazy(() => import("./pages/DesignStudio"));
 const DeckBuilder = lazy(() => import("./pages/DeckBuilder"));
 const Docs = lazy(() => import("./pages/Docs"));
 const Goals = lazy(() => import("./pages/Goals"));
+const Do = lazy(() => import("./pages/Do"));
 const Home = lazy(() => import("./pages/Home"));
 const RSI = lazy(() => import("./pages/RSI"));
 const Memory = lazy(() => import("./pages/Memory"));
@@ -46,6 +48,8 @@ const Profile = lazy(() => import("./pages/Profile"));
 const Credentials = lazy(() => import("./pages/Credentials"));
 const WorkItems = lazy(() => import("./pages/WorkItems"));
 const KnowledgeBase = lazy(() => import("./pages/KnowledgeBase"));
+// D2: knowledge folders (saved sources with provenance).
+const Know = lazy(() => import("./pages/Know"));
 // #2553: the canonical Project host — deep links /w/:workspaceId/p/:projectId
 // resolve against the canonical Project store or refuse.
 const ProjectHost = lazy(() => import("./pages/ProjectHost"));
@@ -204,6 +208,8 @@ function AppRoutes() {
                   {/* #1049: Attention is the Workspace orchestration inbox
                       (read-only projection). Home links default here. */}
                   <Route path="attention" element={<Attention />} />
+                  {/* Undo v0: activity log ("what happened, and who decided"). */}
+                  <Route path="activity" element={<Activity />} />
                   <Route path="missions" element={<Missions />} />
                   <Route path="backlog" element={<Backlog />} />
                   {/* #2278 / Parity P-1: approvals projection over the same
@@ -212,6 +218,9 @@ function AppRoutes() {
                   <Route path="dags" element={<DagBuilder />} />
                   <Route path="dag-runs" element={<DagRuns />} />
                   <Route path="goals" element={<Goals />} />
+                  {/* Concept step 7: read-only Goals | To-do | Decide over the
+                      same canonical reads as those three pages. */}
+                  <Route path="do" element={<Do />} />
                   <Route path="schedules" element={<Schedules />} />
                   {/* #2273: Capabilities is the only product surface for slots /
                       providers. Legacy /agents /mcp /skills /topology deep
@@ -223,6 +232,7 @@ function AppRoutes() {
                   <Route path="mcp" element={<Navigate to="/capabilities" replace />} />
                   <Route path="topology" element={<Navigate to="/capabilities" replace />} />
                   <Route path="work-items" element={<WorkItems />} />
+                  <Route path="know" element={<Know />} />
                   <Route path="knowledge" element={<KnowledgeBase />} />
                   {/* #311 M0 containment lifted: the M2 Deck sanitizer
                       (lib/deckSanitizer.ts, #752/#873) now sanitizes every

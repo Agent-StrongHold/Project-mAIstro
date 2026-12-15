@@ -25,6 +25,7 @@ from services.home_layouts import (
     HomeLayout,
     HomeRegion,
     LayoutConflictError,
+    LayoutError,
     PinnedRegionWriteError,
 )
 
@@ -316,8 +317,8 @@ def test_a_compose_never_moves_a_pinned_position() -> None:
     record = home_layouts.compose_adaptive(
         "ws-pinned-pos",
         [
-            _region("agent-second", "backlog", position=9),
-            _region("agent-first", "runs", position=0),
+            _region("agent-second", "backlog", position=9, reason="test pick"),
+            _region("agent-first", "runs", position=0, reason="test pick"),
         ],
     )
     assert [(r.id, r.position) for r in record.layout.regions] == [
@@ -355,7 +356,7 @@ def test_pinning_zero_percent_gives_the_agent_the_whole_surface() -> None:
         HomeLayout(regions=[_region("r-goals", "goals", pinned=False, position=0)]),
     )
     record = home_layouts.compose_adaptive(
-        "ws-no-pin", [_region("agent-takeover", "runs", position=9)]
+        "ws-no-pin", [_region("agent-takeover", "runs", position=9, reason="test pick")]
     )
     ids = {r.id for r in record.layout.regions}
     # The unpinned region was the Agent's to drop: composition includes removal.
@@ -382,7 +383,9 @@ def test_unpinning_hands_the_region_back_to_the_agent() -> None:
     assert regions["r-goals"].pinned is False
     # With r-goals unpinned there is unpinned space again, so the Agent may
     # now rewrite it (and own the composition of the rest).
-    home_layouts.compose_adaptive("ws-unpin", [_region("r-goals", "goals", position=4)])
+    home_layouts.compose_adaptive(
+        "ws-unpin", [_region("r-goals", "goals", position=4, reason="test pick")]
+    )
 
 
 def test_an_explicitly_emptied_home_leaves_the_agent_nothing_too() -> None:
@@ -538,3 +541,101 @@ def test_a_store_registered_after_persistence_is_wired_and_initialized_immediate
     finally:
         stores._all_json_stores.remove(late)
         stores.configure_persistence(None)
+
+
+# --- Agent picks carry a reason and an honest mark ----------------------------
+
+
+@pytest.mark.parametrize("reason", [None, "", "   "])
+def test_a_compose_region_without_a_reason_refuses_the_whole_compose(reason: Any) -> None:
+    """Every Agent pick says why it is there. One reason-less region refuses
+    the whole payload and nothing is written — no half-applied compose."""
+    home_layouts.save_layout("ws-why", _pinned_record())
+    with pytest.raises(LayoutError, match="non-empty reason") as refused:
+        home_layouts.compose_adaptive(
+            "ws-why",
+            [
+                _region("agent-ok", "runs", position=0, reason="a run failed here"),
+                _region("agent-mute", "backlog", position=1, reason=reason),
+            ],
+        )
+    assert "agent-mute" in str(refused.value)
+    assert "agent-ok" not in str(refused.value)
+    assert home_layouts.load("ws-why").revision == 1
+
+
+def test_composed_regions_are_marked_agent_and_keep_their_reason() -> None:
+    home_layouts.save_layout("ws-mark", _pinned_record())
+    record = home_layouts.compose_adaptive(
+        "ws-mark",
+        [_region("agent-lens", "backlog", position=9, reason="blocked item in the backlog")],
+    )
+    by_id = {r.id: r for r in record.layout.regions}
+    assert by_id["agent-lens"].origin == "agent"
+    assert by_id["agent-lens"].reason == "blocked item in the backlog"
+    # The user's pinned regions are not Agent picks and gain no mark.
+    assert by_id["r-goals"].origin is None
+    assert by_id["r-backlog"].origin is None
+
+
+def test_seeded_defaults_are_not_agent_picks_and_need_no_reason() -> None:
+    record = home_layouts.effective("ws-seeded")
+    assert all(r.origin is None and r.reason is None for r in record.layout.regions)
+    # A user pin persists the seeded default unmarked, still reason-less.
+    pinned = home_layouts.set_region_pinned("ws-seeded", "default-goals", pinned=True)
+    assert all(r.origin is None for r in pinned.layout.regions)
+
+
+def test_a_user_save_cannot_mint_an_agent_pick() -> None:
+    """The mark is the Agent's alone: a PUT claiming `origin="agent"` on a region
+    the Agent never placed is stored unmarked."""
+    record = home_layouts.save_layout(
+        "ws-forge",
+        HomeLayout(regions=[_region("mine", "runs", origin="agent", reason="I say so")]),
+    )
+    (region,) = record.layout.regions
+    assert region.origin is None
+    assert region.reason == "I say so"  # the user's own note survives, unlabelled
+
+
+def test_user_edits_keep_the_agent_mark_until_the_binding_changes() -> None:
+    """Moving, resizing or pinning the Agent's pick keeps it the Agent's pick —
+    with the Agent's reason, even when a round-tripping client drops it. Re-
+    binding it to other content drops the mark: the reason no longer applies."""
+    home_layouts.save_layout(
+        "ws-keep", HomeLayout(regions=[_region("r-goals", "goals", pinned=False)])
+    )
+    home_layouts.compose_adaptive(
+        "ws-keep",
+        [
+            _region(
+                "agent-run",
+                "runs",
+                position=0,
+                resource_type="run",
+                resource_id="run-1",
+                reason="this run failed",
+            ),
+            _region("agent-goals", "goals", position=1, reason="goals moved today"),
+        ],
+    )
+    scope = home_layouts.CompositionScope(host="home", workspace_id="ws-keep")
+    home_layouts.resize_region(scope, "agent-run", size="2")
+    home_layouts.move_region(scope, "agent-run", position=1)
+    pinned = home_layouts.set_region_pinned("ws-keep", "agent-run", pinned=True)
+    run = next(r for r in pinned.layout.regions if r.id == "agent-run")
+    assert (run.origin, run.reason, run.pinned, run.size) == ("agent", "this run failed", True, "2")
+
+    # A full save that drops the reason keeps the Agent's; one that re-binds
+    # the region to another run drops the mark.
+    regions = [r.model_copy() for r in pinned.layout.regions]
+    for r in regions:
+        r.reason = None
+        if r.id == "agent-goals":
+            r.resource_type, r.resource_id = "goal", "g-other"
+    saved = home_layouts.save_layout("ws-keep", HomeLayout(regions=regions))
+    by_id = {r.id: r for r in saved.layout.regions}
+    assert by_id["agent-run"].origin == "agent"
+    assert by_id["agent-run"].reason == "this run failed"
+    assert by_id["agent-goals"].origin is None
+    assert by_id["agent-goals"].reason is None

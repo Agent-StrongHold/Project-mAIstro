@@ -284,6 +284,13 @@ TOOL_EFFECTS: dict[str, str] = {
     "project_composition_context": TOOL_EFFECT_READ,
     "compose_project_adaptive": TOOL_EFFECT_MUTATE,
     "record_project_module_preference": TOOL_EFFECT_MUTATE,
+    # D3: an agent to-do writes a backlog row and a goal proposal writes a
+    # proposal record (never a Goal), so both carry the mutation bar.
+    "add_goal_todo": TOOL_EFFECT_MUTATE,
+    "propose_goal": TOOL_EFFECT_MUTATE,
+    # Knowledge folders (D2): saving a source writes a durable Workspace
+    # record, so it is a mutation behind the same approval bar.
+    "save_to_folder": TOOL_EFFECT_MUTATE,
     # destroy — privileged effect, approval independent of the model required
     "remove_agent_button": TOOL_EFFECT_DESTROY,
     "memory_delete": TOOL_EFFECT_DESTROY,

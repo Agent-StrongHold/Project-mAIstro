@@ -1,0 +1,1254 @@
+diff --git a/packages/hive-conductor/backend/models/schemas.py b/packages/hive-conductor/backend/models/schemas.py
+index 92b62d65..72eb9660 100644
+--- a/packages/hive-conductor/backend/models/schemas.py
++++ b/packages/hive-conductor/backend/models/schemas.py
+@@ -2,10 +2,11 @@
+ 
+ from __future__ import annotations
+ 
++import re
+ from datetime import datetime
+ from typing import Any, Literal
+ 
+-from pydantic import BaseModel, ConfigDict, Field
++from pydantic import BaseModel, ConfigDict, Field, field_validator
+ 
+ from maistro.scheduling.model import DEFAULT_CATCHUP_WINDOW_SECONDS
+ 
+@@ -52,6 +53,50 @@ class CreateSessionBody(BaseModel):
+     workspace_id: str
+ 
+ 
++_CONTEXT_SLUG = r"^[a-z0-9][a-z0-9_-]{0,47}$"
++
++
++class ChatSelectionRef(BaseModel):
++    """A reference to what the user selected — an identity, never content."""
++
++    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
++
++    kind: str = Field(pattern=_CONTEXT_SLUG)
++    id: str = Field(min_length=1, max_length=128)
++    label: str | None = Field(default=None, max_length=120)
++
++
++class ChatClientContext(BaseModel):
++    """What the user had on screen when they sent a dock turn (agent bar).
++
++    Strict and bounded: unknown keys, wrong types and oversized values are
++    refused (422), never silently dropped. The server records it as Run
++    provenance and echoes it back as a `context` frame; it is deliberately
++    NOT injected into the model prompt yet (that waits on the gate-ordering
++    fix and a weighting decision). The Project the turn runs in is not part
++    of this object — it travels as the request's top-level `project_id`,
++    which the chat route already authorizes (#2556).
++    """
++
++    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
++
++    view: str = Field(pattern=_CONTEXT_SLUG)
++    route: str = Field(min_length=1, max_length=256, pattern=r"^/[^\s?#]*$")
++    visible_panels: list[str] = Field(default_factory=list, max_length=12)
++    selection: ChatSelectionRef | None = None
++
++    @field_validator("visible_panels")
++    @classmethod
++    def _panel_slugs(cls, value: list[str]) -> list[str]:
++        out: list[str] = []
++        for panel in value:
++            if not isinstance(panel, str) or not re.fullmatch(_CONTEXT_SLUG, panel):
++                raise ValueError("visible_panels entries must be short lowercase slugs")
++            if panel not in out:
++                out.append(panel)
++        return out
++
++
+ class ChatCompletionRequest(BaseModel):
+     model_config = ConfigDict(extra="allow")
+ 
+diff --git a/packages/hive-conductor/backend/routes/chat.py b/packages/hive-conductor/backend/routes/chat.py
+index a73c22b5..b94eca38 100644
+--- a/packages/hive-conductor/backend/routes/chat.py
++++ b/packages/hive-conductor/backend/routes/chat.py
+@@ -8,13 +8,14 @@ from uuid import uuid4
+ from fastapi import APIRouter, HTTPException, Query, Request
+ from fastapi.responses import StreamingResponse
+ from models.schemas import (
++    ChatClientContext,
+     ChatCompletionRequest,
+     ChatMessage,
+     ChatSession,
+     ChatSessionSummary,
+     CreateSessionBody,
+ )
+-from pydantic import BaseModel, ConfigDict
++from pydantic import BaseModel, ConfigDict, ValidationError
+ from services import conversation_sessions
+ from services.brief_chat import BriefTurn, brief_turn
+ from services.chat_completion import _execute_workflow_with_approval, build_llm_port
+@@ -292,7 +293,65 @@ def _conversation_messages(req: ChatCompletionRequest) -> list[dict]:
+     return messages
+ 
+ 
+-async def _admit(req: ChatCompletionRequest, request: Request, messages: list[dict]):
++def _client_context(req: ChatCompletionRequest) -> ChatClientContext | None:
++    """The turn's typed view context, validated strictly — or None if absent.
++
++    `ChatCompletionRequest` tolerates extras for legacy presentation metadata;
++    this one is not tolerated loosely. A malformed context is a 422 naming
++    the offending fields (never their values), not a silent drop, so a client
++    bug shows up instead of the server quietly recording less than was sent.
++    """
++    raw = (req.model_extra or {}).get("client_context")
++    if raw is None:
++        return None
++    try:
++        return ChatClientContext.model_validate(raw)
++    except ValidationError as exc:
++        fields = sorted(
++            {".".join(str(p) for p in err["loc"]) or "client_context" for err in exc.errors()}
++        )
++        raise HTTPException(
++            status_code=422,
++            detail={"error": "invalid client_context", "fields": fields},
++        ) from None
++
++
++def _context_event_data(
++    context: ChatClientContext,
++    run_id: str,
++    scoped_project: str | None,
++    project_binding: str | None = None,
++) -> dict[str, Any]:
++    """The `context` frame: exactly what the server received and recorded.
++
++    `context.project_id` is listed only when the session's Project scope was
++    actually recorded (an authorized Project), so the chip never claims a
++    Project the caller cannot see. The top-level `project_id` is the turn's
++    stream binding, stamped like every other frame (#2556). The frame says
++    "received", not "used": the context is provenance only and is not part of
++    the model prompt (`in_prompt: false`).
++    """
++    received: dict[str, Any] = context.model_dump(mode="json")
++    if scoped_project:
++        received["project_id"] = scoped_project
++    data: dict[str, Any] = {
++        "type": "context",
++        "run_id": run_id,
++        "context": received,
++        "in_prompt": False,
++    }
++    if project_binding:
++        data["project_id"] = project_binding
++    return data
++
++
++async def _admit(
++    req: ChatCompletionRequest,
++    request: Request,
++    messages: list[dict],
++    client_context: ChatClientContext | None = None,
++) -> tuple[AdmittedTurn, str | None]:
++    """Admit the turn; return it with the Project scope recorded, if any."""
+     extra = req.model_extra or {}
+     turn = await admit_turn(
+         request,
+@@ -300,6 +359,9 @@ async def _admit(req: ChatCompletionRequest, request: Request, messages: list[di
+         workspace_id=extra.get("workspace_id"),
+         session_id=extra.get("session_id"),
+         turn_id=extra.get("turn_id"),
++        client_context=(
++            client_context.model_dump(mode="json") if client_context is not None else None
++        ),
+     )
+     # Record the session's current Project scope (#2556) once the turn is
+     # admitted. Fail closed: a Project the caller cannot compose leaves the
+@@ -319,16 +381,16 @@ async def _admit(req: ChatCompletionRequest, request: Request, messages: list[di
+         and raw_project.strip()
+         and isinstance(raw_workspace, str)
+         and raw_workspace.strip()
+-        and (await conversation_sessions.get_session_workspace(turn.session_id))
+-        == raw_workspace.strip()
++        and conversation_sessions.get_session_workspace(turn.session_id) == raw_workspace.strip()
+     ):
+-        await conversation_sessions.set_project_scope(
++        scoped = await conversation_sessions.set_project_scope(
+             user_id_from_request(request),
+             turn.session_id,
+             raw_workspace.strip(),
+             raw_project.strip(),
+         )
+-    return turn
++        return turn, (raw_project.strip() if scoped else None)
++    return turn, None
+ 
+ 
+ def _turn_project_id(req: ChatCompletionRequest) -> str | None:
+@@ -384,6 +446,7 @@ async def complete(req: ChatCompletionRequest, request: Request) -> dict:
+         # interprets textual ```widget_update``` blocks, so tool disabling alone
+         # would not contain model-authored widget mutations (#483).
+         return _disabled_dashboard_response()
++    client_context = _client_context(req)
+     refusal = await _gate_messages(req, request, "chat_complete")
+     if refusal is not None:
+         return refusal
+@@ -395,8 +458,13 @@ async def complete(req: ChatCompletionRequest, request: Request) -> dict:
+             "brief": turn.payload(),
+         }
+     messages = _conversation_messages(req)
+-    turn = await _admit(req, request, messages)
+-    return await execute_turn(turn, messages, _model_call(turn, req, messages))
++    turn, scoped_project = await _admit(req, request, messages, client_context)
++    result = await execute_turn(turn, messages, _model_call(turn, req, messages))
++    if client_context is not None:
++        result["context"] = _context_event_data(client_context, turn.run.run_id, scoped_project)[
++            "context"
++        ]
++    return result
+ 
+ 
+ @router.post("/stream")
+@@ -417,6 +485,7 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
+             media_type="text/event-stream",
+             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+         )
++    client_context = _client_context(req)
+     refusal = await _gate_messages(req, request, "chat_stream")
+     if refusal is not None:
+         content = refusal["choices"][0]["message"]["content"]
+@@ -438,7 +507,7 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
+     # Admitted before the response exists, so a turn that cannot be admitted
+     # is a 503 rather than a 200 stream that then fails (#1037, #1108).
+     messages = _conversation_messages(req)
+-    turn = await _admit(req, request, messages)
++    turn, scoped_project = await _admit(req, request, messages, client_context)
+     run_id = turn.run.run_id
+     project_binding = _turn_project_id(req)
+ 
+@@ -447,6 +516,10 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
+     async def event_gen():
+         nonlocal started
+         started = True
++        if client_context is not None:
++            # Echo what was received and recorded, before the answer, so the
++            # dock's context chips reflect the turn's admitted view.
++            yield f"data: {json.dumps(_context_event_data(client_context, run_id, scoped_project, project_binding))}\n\n"
+         try:
+             result = await execute_turn(turn, messages, _model_call(turn, req, messages))
+             choice = (result.get("choices") or [{}])[0]
+diff --git a/packages/hive-conductor/backend/services/chat_completion.py b/packages/hive-conductor/backend/services/chat_completion.py
+index 630b1843..930d6655 100644
+--- a/packages/hive-conductor/backend/services/chat_completion.py
++++ b/packages/hive-conductor/backend/services/chat_completion.py
+@@ -14,6 +14,7 @@ import logging
+ import os
+ from collections.abc import AsyncIterator, Collection
+ from typing import Any
++from urllib.parse import urlsplit
+ 
+ from adapters.llm_http import HttpOpenAIProtocolLLM
+ from adapters.telemetry_langfuse import telemetry
+@@ -3359,7 +3360,15 @@ async def run_chat_completion_streaming(  # noqa: C901  streaming state machine
+                     gate_id,
+                     approval_evidence=approval_evidence,
+                 )
+-            yield {"type": "tool_result", "tool": name, "summary": summary}
++            frame: dict[str, Any] = {"type": "tool_result", "tool": name, "summary": summary}
++            # Sources for Know: the result above has already crossed the
++            # tool_result gate; a withheld result is replaced by the blocked
++            # marker, which `_frame_citations` refuses, so citations are
++            # never shown for a result the gate did not let through.
++            citations = _frame_citations(name, result)
++            if citations:
++                frame["citations"] = citations
++            yield frame
+ 
+             messages.append(
+                 {
+@@ -3386,6 +3395,61 @@ async def run_chat_completion_streaming(  # noqa: C901  streaming state machine
+     yield {"type": "done", "content": content, "model": model}
+ 
+ 
++#: Bounds on the citations a tool_result frame may carry to the client.
++_FRAME_CITATIONS_MAX = 8
++_CITATION_TITLE_MAX = 200
++_CITATION_URL_MAX = 2048
++_CITATION_SNIPPET_MAX = 280
++_CITING_TOOLS = frozenset({"web_search", "browse_url"})
++
++
++def _clip(value: Any, limit: int) -> str:
++    text = " ".join(value.split()) if isinstance(value, str) else ""
++    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
++
++
++def _frame_citations(tool_name: str, result: Any) -> list[dict[str, str]]:
++    """Bounded `{title, url, snippet}` sources for a gate-passed tool result.
++
++    Only `web_search` (its `citations` list) and `browse_url` (the one page
++    it fetched) cite. Returns nothing for an error or a gate-withheld result
++    (`blocked`), for non-http(s) URLs, and past `_FRAME_CITATIONS_MAX`
++    entries. Everything returned is a subset of the serialized result the
++    tool_result gate already scanned — nothing new crosses to the client.
++    """
++    if tool_name not in _CITING_TOOLS or not isinstance(result, dict):
++        return []
++    if result.get("blocked") or "error" in result:
++        return []
++    if tool_name == "browse_url":
++        raw: list[Any] = [{"title": result.get("title"), "url": result.get("url"), "snippet": ""}]
++    else:
++        listed = result.get("citations")
++        raw = listed if isinstance(listed, list) else []
++    out: list[dict[str, str]] = []
++    seen: set[str] = set()
++    for item in raw:
++        if len(out) >= _FRAME_CITATIONS_MAX:
++            break
++        if not isinstance(item, dict):
++            continue
++        url = item.get("url")
++        if not isinstance(url, str) or len(url) > _CITATION_URL_MAX or url in seen:
++            continue
++        parts = urlsplit(url)
++        if parts.scheme not in ("http", "https") or not parts.hostname or parts.username:
++            continue
++        seen.add(url)
++        out.append(
++            {
++                "title": _clip(item.get("title"), _CITATION_TITLE_MAX) or parts.hostname,
++                "url": url,
++                "snippet": _clip(item.get("snippet"), _CITATION_SNIPPET_MAX),
++            }
++        )
++    return out
++
++
+ def _summarize_result(result: dict[str, Any]) -> str:
+     """Short summary of a tool result for the status stream."""
+     if "error" in result:
+diff --git a/packages/hive-conductor/backend/services/chat_runs.py b/packages/hive-conductor/backend/services/chat_runs.py
+index 87808360..f485f4a9 100644
+--- a/packages/hive-conductor/backend/services/chat_runs.py
++++ b/packages/hive-conductor/backend/services/chat_runs.py
+@@ -226,8 +226,13 @@ async def admit_turn(
+     workspace_id: Any = None,
+     session_id: Any = None,
+     turn_id: Any = None,
++    client_context: dict[str, Any] | None = None,
+ ) -> AdmittedTurn:
+-    """Admit one turn as a RUNNING chat Run, or refuse it before the model."""
++    """Admit one turn as a RUNNING chat Run, or refuse it before the model.
++
++    ``client_context`` is the route's already-validated view context; it is
++    recorded on the Run's provenance and never reaches the model.
++    """
+     user_id = user_id_from_request(request)
+     # Authz before availability (#1822 AC-5): foreign/unknown session ids must
+     # not become 503 merely because the Run spine is down.
+@@ -251,6 +256,7 @@ async def admit_turn(
+             session_id=owned_session,
+             request_id=_request_id(request),
+             actor_principal_id=user_id,
++            client_context=client_context,
+         )
+         await container.run_store.transition_run(run.run_id, RunStatus.QUEUED)
+         # Marked while still QUEUED, before RUNNING, so a concurrent sweep
+diff --git a/packages/hive-conductor/backend/tests/test_chat_agent_bar_context.py b/packages/hive-conductor/backend/tests/test_chat_agent_bar_context.py
+new file mode 100644
+index 00000000..7d3d8231
+--- /dev/null
++++ b/packages/hive-conductor/backend/tests/test_chat_agent_bar_context.py
+@@ -0,0 +1,165 @@
++"""Agent bar slice: sources on tool results and typed client context.
++
++(A) `web_search` / `browse_url` results carry structured citations; the
++streaming tool_result frame now passes a bounded subset of the already
++gate-scanned result through, and never for a result the gate withheld.
++
++(B) The dock sends a typed `client_context` (view, route, visible panels,
++optional selection ref). The route validates it strictly (422 on unknown keys
++or oversized values, never a silent drop), records it on the Run's
++provenance, does NOT put it in the model prompt, and echoes a `context` frame
++listing what it received. The route-level tests live beside the Run
++admission suite (`test_chat_run_admission.py`), which owns those fixtures.
++"""
++
++from __future__ import annotations
++
++from typing import Any
++
++import pytest
++from models.schemas import ChatClientContext, ChatCompletionRequest
++from pydantic import ValidationError
++from services import chat_completion
++from services.chat_completion import _frame_citations, run_chat_completion_streaming
++from services.chat_gate import GateDecision
++
++# --------------------------------------------------------------------------- #
++# (A) citations
++# --------------------------------------------------------------------------- #
++
++
++def test_web_search_citations_are_bounded_and_http_only() -> None:
++    result = {
++        "query": "q",
++        "summary": "s",
++        "citations": [
++            {"title": "  A   page ", "url": "https://a.example/x", "snippet": "one " * 200},
++            {"title": "dup", "url": "https://a.example/x", "snippet": ""},
++            {"title": "js", "url": "javascript:alert(1)", "snippet": ""},
++            {"title": "creds", "url": "https://user:pw@b.example/", "snippet": ""},
++            "not-a-dict",
++            *({"title": f"t{i}", "url": f"https://c.example/{i}"} for i in range(20)),
++        ],
++    }
++    out = _frame_citations("web_search", result)
++    assert len(out) == 8
++    assert out[0]["title"] == "A page"
++    assert out[0]["url"] == "https://a.example/x"
++    assert len(out[0]["snippet"]) <= 280
++    urls = [c["url"] for c in out]
++    assert len(set(urls)) == len(urls)
++    assert not any(u.startswith("javascript:") or "@" in u for u in urls)
++
++
++def test_browse_url_cites_the_page_it_fetched() -> None:
++    out = _frame_citations(
++        "browse_url", {"url": "https://d.example/a", "title": "Doc", "text": "body"}
++    )
++    assert out == [{"title": "Doc", "url": "https://d.example/a", "snippet": ""}]
++
++
++def test_no_citations_for_errors_blocked_results_or_other_tools() -> None:
++    cited = {"citations": [{"title": "x", "url": "https://e.example"}]}
++    assert _frame_citations("web_search", {**cited, "blocked": True}) == []
++    assert _frame_citations("web_search", {**cited, "error": "boom"}) == []
++    assert _frame_citations("check_blockers", cited) == []
++    assert _frame_citations("web_search", "nope") == []
++
++
++class _FakeLLM:
++    def __init__(self, turns: list[list[dict[str, Any]]]) -> None:
++        self._turns = [list(t) for t in turns]
++
++    async def complete(self, req: ChatCompletionRequest) -> dict[str, Any]:
++        return {"choices": [{"message": {"role": "assistant", "content": ""}}]}
++
++    async def stream(self, req: ChatCompletionRequest):
++        for c in self._turns.pop(0) if self._turns else []:
++            yield c
++
++
++def _search_turns() -> list[list[dict[str, Any]]]:
++    call = {
++        "index": 0,
++        "id": "call_1",
++        "function": {"name": "web_search", "arguments": '{"query": "q"}'},
++    }
++    return [
++        [
++            {"choices": [{"delta": {"tool_calls": [call]}, "finish_reason": None}]},
++            {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
++        ],
++        [{"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}],
++    ]
++
++
++async def _search_stream_events(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
++    monkeypatch.setattr(chat_completion, "_build_system_prompt", lambda uid: "SYS")
++
++    async def fake_exec(tool_name: str, args: dict[str, Any], user_id: str) -> dict[str, Any]:
++        return {
++            "query": "q",
++            "summary": "s",
++            "citations": [{"title": "Src", "url": "https://src.example/p", "snippet": "sn"}],
++        }
++
++    monkeypatch.setattr(chat_completion, "_execute_tool", fake_exec)
++    monkeypatch.setattr(chat_completion, "build_llm_port", lambda: _FakeLLM(_search_turns()))
++    req = ChatCompletionRequest(messages=[{"role": "user", "content": "find"}], model="m")
++    return [e async for e in run_chat_completion_streaming(req, user_id="")]
++
++
++async def test_tool_result_frame_carries_gate_passed_citations(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    events = await _search_stream_events(monkeypatch)
++    (frame,) = [e for e in events if e["type"] == "tool_result"]
++    assert frame["citations"] == [{"title": "Src", "url": "https://src.example/p", "snippet": "sn"}]
++
++
++async def test_withheld_result_frame_carries_no_citations(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    real_gate = chat_completion.gate_untrusted
++
++    async def gate(payload: object, **kwargs: Any) -> GateDecision:
++        if kwargs.get("boundary") == "tool_result":
++            return GateDecision(allowed=False, reason="injection", boundary="tool_result")
++        return await real_gate(payload, **kwargs)
++
++    monkeypatch.setattr(chat_completion, "gate_untrusted", gate)
++    events = await _search_stream_events(monkeypatch)
++    (frame,) = [e for e in events if e["type"] == "tool_result"]
++    assert "citations" not in frame
++    assert frame["summary"] == "Result withheld by security gate"
++
++
++# --------------------------------------------------------------------------- #
++# (B) typed client context
++# --------------------------------------------------------------------------- #
++
++_CTX = {
++    "view": "home",
++    "route": "/home",
++    "visible_panels": ["attention", "goals", "attention"],
++    "selection": {"kind": "goal", "id": "g-1", "label": "Ship v1"},
++}
++
++
++def test_client_context_model_is_strict_and_bounded() -> None:
++    ctx = ChatClientContext.model_validate(_CTX)
++    assert ctx.visible_panels == ["attention", "goals"]  # de-duplicated, order kept
++    bad = [
++        {**_CTX, "surprise": 1},  # unknown key — not silently dropped
++        {**_CTX, "view": "Home Page"},
++        {**_CTX, "route": "https://evil.example/"},
++        {**_CTX, "route": "/home?x=1"},
++        {**_CTX, "visible_panels": [f"p{i}" for i in range(13)]},
++        {**_CTX, "visible_panels": ["Not A Slug"]},
++        {**_CTX, "selection": {"kind": "goal", "id": "g", "content": "body"}},
++        {**_CTX, "selection": {"kind": "goal", "id": "x" * 129}},
++        {**_CTX, "view": 3},
++    ]
++    for raw in bad:
++        with pytest.raises(ValidationError):
++            ChatClientContext.model_validate(raw)
+diff --git a/packages/hive-conductor/backend/tests/test_chat_run_admission.py b/packages/hive-conductor/backend/tests/test_chat_run_admission.py
+index 975e7390..132fc196 100644
+--- a/packages/hive-conductor/backend/tests/test_chat_run_admission.py
++++ b/packages/hive-conductor/backend/tests/test_chat_run_admission.py
+@@ -1062,3 +1062,131 @@ def test_admit_turn_records_client_turn_id(container: Container) -> None:
+         return turn.client_turn_id
+ 
+     assert _run(_turn()) == "client-turn-1"
++
++
++# --------------------------------------------------------------------------- #
++# Agent bar: typed client context (view, route, panels, selection) is
++# validated strictly, recorded on the Run, echoed as a `context` frame, and
++# never put in the model prompt.
++# --------------------------------------------------------------------------- #
++
++_CTX = {
++    "view": "home",
++    "route": "/home",
++    "visible_panels": ["attention", "goals", "attention"],
++    "selection": {"kind": "goal", "id": "g-1", "label": "Ship v1"},
++}
++
++
++def _stream_ctx(client: Any, **extra: Any) -> tuple[int, list[dict[str, Any]]]:
++    with client.stream(
++        "POST",
++        "/v1/chat/stream",
++        json={"messages": [{"role": "user", "content": "hi"}], "model": "m", **extra},
++    ) as r:
++        status = r.status_code
++        body = "".join(r.iter_text())
++    if status != 200:
++        return status, []
++    return status, [
++        json.loads(line[len("data: ") :]) for line in body.splitlines() if line.startswith("data: ")
++    ]
++
++
++@pytest.mark.contract("behavioral")
++def test_stream_records_context_on_the_run_echoes_it_and_keeps_it_out_of_the_prompt(
++    authed_client: Any, container: Container, gateway: _Gateway
++) -> None:
++    ws = _workspace()
++    status, events = _stream_ctx(authed_client, workspace_id=ws, client_context=_CTX)
++    assert status == 200
++
++    types = [e.get("type") for e in events]
++    assert types == ["context", "done"]  # echoed before the answer
++    ctx_frame, done = events
++    assert ctx_frame["run_id"] == done["run_id"]
++    assert ctx_frame["in_prompt"] is False
++    assert ctx_frame["context"] == {
++        "view": "home",
++        "route": "/home",
++        "visible_panels": ["attention", "goals"],
++        "selection": {"kind": "goal", "id": "g-1", "label": "Ship v1"},
++    }
++    # No authorized Project scope was recorded, so none is claimed.
++    assert "project_id" not in ctx_frame["context"]
++
++    run, _node_runs, _attempts = _evidence(container, done["run_id"])
++    assert run.provenance["client_context"]["view"] == "home"
++    assert run.provenance["client_context"]["visible_panels"] == ["attention", "goals"]
++
++    # Not injected into the model prompt: no request to the gateway mentions it.
++    sent = json.dumps(gateway.requests)
++    assert "client_context" not in sent
++    assert "Ship v1" not in sent and "visible_panels" not in sent
++
++
++@pytest.mark.contract("behavioral")
++def test_invalid_context_is_refused_with_field_names_not_values(
++    authed_client: Any, container: Container, gateway: _Gateway
++) -> None:
++    ws = _workspace()
++    r = authed_client.post(
++        "/v1/chat/stream",
++        json={
++            "messages": [{"role": "user", "content": "hi"}],
++            "model": "m",
++            "workspace_id": ws,
++            "client_context": {**_CTX, "secret_extra": "do-not-echo"},
++        },
++    )
++    assert r.status_code == 422
++    detail = r.json()["detail"]
++    assert detail["error"] == "invalid client_context"
++    assert detail["fields"] == ["secret_extra"]
++    assert "do-not-echo" not in r.text
++    assert gateway.requests == []  # refused before the model
++
++
++@pytest.mark.contract("behavioral")
++def test_turn_without_context_has_no_context_frame(
++    authed_client: Any, container: Container, gateway: _Gateway
++) -> None:
++    ws = _workspace()
++    status, events = _stream_ctx(authed_client, workspace_id=ws)
++    assert status == 200
++    assert [e.get("type") for e in events] == ["done"]
++    run, _n, _a = _evidence(container, events[0]["run_id"])
++    assert "client_context" not in run.provenance
++
++
++@pytest.mark.contract("behavioral")
++def test_context_echo_lists_the_project_only_when_its_scope_was_recorded(
++    authed_client: Any, container: Container, gateway: _Gateway
++) -> None:
++    ws = _workspace()
++    store = workspace_authority.canonical_store_for_tests().project_store
++
++    async def _root() -> str:
++        found = await store.root_for_workspace(ws)
++        return (found or await store.create_root(ws)).project_id
++
++    root = _run(_root())
++    sid = authed_client.post("/v1/chat/sessions", json={"title": "t", "workspace_id": ws}).json()[
++        "id"
++    ]
++
++    _status, events = _stream_ctx(
++        authed_client, workspace_id=ws, session_id=sid, project_id=root, client_context=_CTX
++    )
++    ctx_frame = next(e for e in events if e.get("type") == "context")
++    assert ctx_frame["context"]["project_id"] == root
++
++    _status, events = _stream_ctx(
++        authed_client,
++        workspace_id=ws,
++        session_id=sid,
++        project_id="no-such-project",
++        client_context=_CTX,
++    )
++    ctx_frame = next(e for e in events if e.get("type") == "context")
++    assert "project_id" not in ctx_frame["context"]
+diff --git a/packages/hive-conductor/frontend/src/components/CompositionRenderer.tsx b/packages/hive-conductor/frontend/src/components/CompositionRenderer.tsx
+index 57e5f8da..7a22d8c6 100644
+--- a/packages/hive-conductor/frontend/src/components/CompositionRenderer.tsx
++++ b/packages/hive-conductor/frontend/src/components/CompositionRenderer.tsx
+@@ -287,6 +287,9 @@ export function CompositionRenderer({
+             data-testid="composition-instance"
+             data-instance-module={region.module ?? undefined}
+             data-instance-id={region.id}
++            // Agent bar: names this widget in the dock's typed context when
++            // it is on screen at send time (lib/agentContext.ts).
++            data-agent-panel={region.module ?? undefined}
+           >
+             <Card>
+               <div
+diff --git a/packages/hive-conductor/frontend/src/components/WorkspaceAgentDock.tsx b/packages/hive-conductor/frontend/src/components/WorkspaceAgentDock.tsx
+index c27f44b7..8110aefc 100644
+--- a/packages/hive-conductor/frontend/src/components/WorkspaceAgentDock.tsx
++++ b/packages/hive-conductor/frontend/src/components/WorkspaceAgentDock.tsx
+@@ -1,14 +1,22 @@
+ import { useCallback, useEffect, useRef, useState } from "react";
+ import { MessageCircle, X } from "lucide-react";
++import { useLocation } from "react-router-dom";
+ import { ApiError, apiGet, apiPost, fallbackMessage } from "../lib/api";
+ import { randomId } from "../lib/ids";
+ import type { Message } from "../lib/chatUi";
+-import type { ChatSessionDetail, ChatSessionSummary, ChatStreamFrame } from "../lib/chatSessions";
++import type {
++  ChatCitation,
++  ChatContextEcho,
++  ChatSessionDetail,
++  ChatSessionSummary,
++} from "../lib/chatSessions";
+ import {
+   fetchModelsCatalog,
+   openChatStream,
++  parseChatStreamFrame,
+   sessionsListPath,
+ } from "../lib/chatSessions";
++import { buildClientContext, projectFromPath, viewLabel } from "../lib/agentContext";
+ import { useWorkspaces } from "../context/WorkspaceContext";
+ 
+ /**
+@@ -48,6 +56,21 @@ const DOCK_SESSION_TITLE = "Workspace Agent";
+ // Keep the request payload bounded — mirrors Chat.tsx's HISTORY_LIMIT.
+ const HISTORY_LIMIT = 20;
+ 
++/** A dock turn: the shared chat Message plus what this surface adds — the
++ * sources the turn's tools cited and the context the server echoed. */
++type DockTurn = Message & {
++  citations?: ChatCitation[];
++  context?: ChatContextEcho;
++};
++
++function citationHost(url: string): string {
++  try {
++    return new URL(url).hostname.replace(/^www\./, "");
++  } catch {
++    return "";
++  }
++}
++
+ function generateId() {
+   // Via `randomId` (CSPRNG, works over plain HTTP) — these ids name turns the
+   // backend may key idempotence on (#1822 AC-4), same as Chat.tsx.
+@@ -60,7 +83,8 @@ function generateId() {
+ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
+   const [model, setModel] = useState("");
+   const [session, setSession] = useState<ChatSessionSummary | null>(null);
+-  const [turns, setTurns] = useState<Message[]>([]);
++  const [turns, setTurns] = useState<DockTurn[]>([]);
++  const location = useLocation();
+   const [input, setInput] = useState("");
+   const [busy, setBusy] = useState(false);
+   const [loadError, setLoadError] = useState<string | null>(null);
+@@ -178,14 +202,14 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
+       const abort = new AbortController();
+       abortRef.current = abort;
+ 
+-      const userTurn: Message = {
++      const userTurn: DockTurn = {
+         id: generateId(),
+         role: "user",
+         content: trimmed,
+         timestamp: new Date(),
+       };
+       const assistantId = generateId();
+-      const assistantTurn: Message = {
++      const assistantTurn: DockTurn = {
+         id: assistantId,
+         role: "assistant",
+         content: "",
+@@ -205,13 +229,21 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
+       setInput("");
+       setBusy(true);
+ 
+-      const patchAssistant = (fn: (m: Message) => Message) => {
++      const patchAssistant = (fn: (m: DockTurn) => DockTurn) => {
+         if (epochRef.current !== epoch) return;
+         setTurns((prev) =>
+           prev.map((m) => (m.id === assistantId ? fn(m) : m)),
+         );
+       };
+ 
++      // Typed context, read at send time (agent bar). The Project is sent
++      // only when the URL's Workspace is the active one; the route then
++      // authorizes it and the echo lists it only if the scope was recorded.
++      const inProject = projectFromPath(location.pathname);
++      const projectId =
++        inProject && inProject.workspaceId === workspaceId ? inProject.projectId : undefined;
++      const clientContext = buildClientContext(location.pathname);
++
+       try {
+         const res = await openChatStream(
+           {
+@@ -220,6 +252,8 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
+             workspace_id: workspaceId,
+             session_id: sessionId,
+             turn_id: generateId(),
++            ...(projectId ? { project_id: projectId } : {}),
++            client_context: clientContext,
+           },
+           abort.signal,
+         );
+@@ -241,13 +275,12 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
+             if (!trimmedFrame.startsWith("data:")) continue;
+             const payload = trimmedFrame.slice(5).trim();
+             if (!payload) continue;
+-            let evt: ChatStreamFrame;
+-            try {
+-              evt = JSON.parse(payload) as ChatStreamFrame;
+-            } catch {
+-              continue;
+-            }
+-            if (evt.type === "status") {
++            const evt = parseChatStreamFrame(payload);
++            if (!evt) continue;
++            if (evt.type === "context") {
++              const echoed = evt.context;
++              if (echoed) patchAssistant((m) => ({ ...m, context: echoed }));
++            } else if (evt.type === "status") {
+               patchAssistant((m) => ({ ...m, status: evt.message }));
+             } else if (evt.type === "delta") {
+               if (evt.content) {
+@@ -268,6 +301,7 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
+                 ],
+               }));
+             } else if (evt.type === "tool_result") {
++              const cited = evt.citations ?? [];
+               patchAssistant((m) => {
+                 const steps = (m.steps ?? []).slice();
+                 for (let k = steps.length - 1; k >= 0; k--) {
+@@ -276,7 +310,16 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
+                     break;
+                   }
+                 }
+-                return { ...m, steps };
++                if (cited.length === 0) return { ...m, steps };
++                const known = new Set((m.citations ?? []).map((c) => c.url));
++                const merged = [...(m.citations ?? [])];
++                for (const c of cited) {
++                  if (!known.has(c.url)) {
++                    known.add(c.url);
++                    merged.push(c);
++                  }
++                }
++                return { ...m, steps, citations: merged };
+               });
+             } else if (evt.type === "done") {
+               gotContent = true;
+@@ -313,7 +356,7 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
+         if (epochRef.current === epoch) setBusy(false);
+       }
+     },
+-    [busy, model, session, turns, workspaceId],
++    [busy, location.pathname, model, session, turns, workspaceId],
+   );
+ 
+   const canCompose = Boolean(session && model && !loadError);
+@@ -364,6 +407,25 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
+                     {turn.content}
+                   </div>
+                 )}
++                {(turn.citations ?? []).length > 0 && (
++                  <ul className="agent-dock-sources" aria-label="Sources">
++                    {(turn.citations ?? []).map((c) => (
++                      <li key={c.url}>
++                        <a
++                          className="agent-dock-source"
++                          href={c.url}
++                          target="_blank"
++                          rel="noopener noreferrer"
++                          title={c.snippet || c.url}
++                        >
++                          <span className="agent-dock-source-title">{c.title}</span>
++                          <span className="agent-dock-source-host">{citationHost(c.url)}</span>
++                        </a>
++                      </li>
++                    ))}
++                  </ul>
++                )}
++                {turn.context && <DockContextChips context={turn.context} />}
+               </div>
+             ))}
+             <div ref={listEndRef} />
+@@ -405,6 +467,31 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
+   );
+ }
+ 
++/** What the server echoed it received for this turn. Received, not
++ * "weighted": the context is recorded on the Run and is not yet model input,
++ * and the chips say so rather than implying the agent used it. */
++function DockContextChips({ context }: { context: ChatContextEcho }) {
++  const chips: string[] = [`In view: ${viewLabel(context.view)}`];
++  if (context.project_id) chips.push(`Project: ${context.project_id}`);
++  for (const panel of context.visible_panels) chips.push(`Panel: ${viewLabel(panel)}`);
++  if (context.selection) {
++    chips.push(`Selected: ${context.selection.label || `${context.selection.kind} ${context.selection.id}`}`);
++  }
++  return (
++    <ul
++      className="agent-dock-context"
++      aria-label="Context sent with this turn (recorded, not yet used by the agent)"
++      title="Sent with this turn and recorded on its Run. Not yet used by the agent."
++    >
++      {chips.map((chip) => (
++        <li key={chip} className="agent-dock-context-chip">
++          {chip}
++        </li>
++      ))}
++    </ul>
++  );
++}
++
+ export function WorkspaceAgentDock() {
+   const { activeWorkspaceId } = useWorkspaces();
+   const [open, setOpen] = useState(false);
+diff --git a/packages/hive-conductor/frontend/src/index.css b/packages/hive-conductor/frontend/src/index.css
+index 7e35c2f0..69e31a5c 100644
+--- a/packages/hive-conductor/frontend/src/index.css
++++ b/packages/hive-conductor/frontend/src/index.css
+@@ -1687,6 +1687,61 @@ input, select, textarea {
+   white-space: nowrap;
+ }
+ 
++/* Agent bar: source chips (gate-passed citations) and context chips (what
++   the server echoed it received). Workspace tokens only; 12px floor. */
++.agent-dock-sources,
++.agent-dock-context {
++  display: flex;
++  flex-wrap: wrap;
++  gap: var(--space-1);
++  margin: var(--space-1) 0 0;
++  padding: 0;
++  list-style: none;
++}
++
++.agent-dock-source {
++  display: inline-flex;
++  align-items: baseline;
++  gap: var(--space-1);
++  max-width: 100%;
++  padding: 2px var(--space-2);
++  border: 1px solid var(--border-soft);
++  border-radius: var(--radius-pill);
++  background: var(--actor-agent-soft);
++  color: var(--fg-2);
++  font-size: var(--text-xs);
++  text-decoration: none;
++}
++
++.agent-dock-source:hover {
++  border-color: var(--actor-agent);
++}
++
++.agent-dock-source:focus-visible {
++  outline: none;
++  box-shadow: var(--focus-ring);
++}
++
++.agent-dock-source-title {
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++  max-width: 22ch;
++}
++
++.agent-dock-source-host {
++  color: var(--meta);
++  font-family: var(--font-mono);
++}
++
++.agent-dock-context-chip {
++  padding: 1px var(--space-2);
++  border-radius: var(--radius-pill);
++  background: var(--actor-system-soft);
++  color: var(--muted);
++  font-size: var(--text-xs);
++}
++
+ .agent-dock-composer {
+   display: flex;
+   align-items: flex-end;
+diff --git a/packages/hive-conductor/frontend/src/lib/agentContext.ts b/packages/hive-conductor/frontend/src/lib/agentContext.ts
+new file mode 100644
+index 00000000..f8fa3d2a
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/lib/agentContext.ts
+@@ -0,0 +1,113 @@
++/** Typed client context for the Workspace Agent dock (agent bar).
++ *
++ * Projects what is on screen into the strict `ChatClientContext` the chat
++ * route validates (backend models/schemas.py). It reads the route and the
++ * DOM at send time and infers nothing else: a panel counts as visible only
++ * when an element marked `data-agent-panel` intersects the viewport. Values
++ * are clamped to the server's bounds so a long path or many panels never
++ * turns a turn into a 422. */
++
++import type { ChatClientContext, ChatSelectionRef } from "./chatSessions";
++
++const SLUG_MAX = 48;
++const ROUTE_MAX = 256;
++const PANELS_MAX = 12;
++
++/** Human labels for the views the shell routes to; the chip reads these. */
++const VIEW_LABELS: Record<string, string> = {
++  home: "Home",
++  chat: "Chat",
++  goals: "Goals",
++  attention: "Attention",
++  approvals: "Approvals",
++  "design-studio": "Design Studio",
++  dags: "DAG Builder",
++  "dag-runs": "DAG Runs",
++  schedules: "Schedules",
++  missions: "Missions",
++  backlog: "Backlog",
++  capabilities: "Capabilities",
++  quotas: "Quotas",
++  knowledge: "Inner Temple",
++  rsi: "RSI",
++  containers: "Containers",
++  cli: "CLI",
++  credentials: "Credentials",
++  audit: "Audit",
++  settings: "Settings",
++  project: "Project",
++};
++
++const PROJECT_ROUTE = /^\/w\/([^/]+)\/p\/([^/]+)/;
++
++/** Lowercase `[a-z0-9_-]` slug of at most 48 chars, or "" if nothing is left. */
++export function toContextSlug(raw: string): string {
++  return raw
++    .toLowerCase()
++    .replace(/[^a-z0-9_-]+/g, "-")
++    .replace(/^[-_]+/, "")
++    .slice(0, SLUG_MAX);
++}
++
++export function viewLabel(view: string): string {
++  if (VIEW_LABELS[view]) return VIEW_LABELS[view];
++  const words = view.replace(/[-_]+/g, " ").trim();
++  return words ? words.charAt(0).toUpperCase() + words.slice(1) : view;
++}
++
++function safeDecode(s: string): string {
++  try {
++    return decodeURIComponent(s);
++  } catch {
++    return s;
++  }
++}
++
++/** The Workspace and Project named by a `/w/:ws/p/:pid` path, if any. */
++export function projectFromPath(pathname: string): { workspaceId: string; projectId: string } | null {
++  const m = PROJECT_ROUTE.exec(pathname);
++  if (!m) return null;
++  return { workspaceId: safeDecode(m[1]), projectId: safeDecode(m[2]) };
++}
++
++export function viewFromPath(pathname: string): string {
++  if (projectFromPath(pathname)) return "project";
++  const first = pathname.split("/").filter(Boolean)[0] ?? "home";
++  return toContextSlug(first) || "other";
++}
++
++function routeFromPath(pathname: string): string {
++  const clean = pathname.replace(/[\s?#]/g, "");
++  const rooted = clean.startsWith("/") ? clean : `/${clean}`;
++  return rooted.slice(0, ROUTE_MAX);
++}
++
++/** Panels marked `data-agent-panel` that currently intersect the viewport,
++ * outside the dock itself. De-duplicated, slugged, capped at 12. */
++export function visiblePanels(root: ParentNode = document): string[] {
++  const out: string[] = [];
++  const vh = window.innerHeight || document.documentElement.clientHeight;
++  const vw = window.innerWidth || document.documentElement.clientWidth;
++  for (const el of Array.from(root.querySelectorAll<HTMLElement>("[data-agent-panel]"))) {
++    if (out.length >= PANELS_MAX) break;
++    if (el.closest(".agent-dock")) continue;
++    const r = el.getBoundingClientRect();
++    if (r.width === 0 || r.height === 0) continue;
++    if (r.bottom <= 0 || r.right <= 0 || r.top >= vh || r.left >= vw) continue;
++    const slug = toContextSlug(el.dataset.agentPanel ?? "");
++    if (/^[a-z0-9]/.test(slug) && !out.includes(slug)) out.push(slug);
++  }
++  return out;
++}
++
++export function buildClientContext(
++  pathname: string,
++  selection?: ChatSelectionRef | null,
++): ChatClientContext {
++  return {
++    view: viewFromPath(pathname),
++    route: routeFromPath(pathname),
++    visible_panels: visiblePanels(),
++    ...(selection ? { selection } : {}),
++  };
++}
+diff --git a/packages/hive-conductor/frontend/src/lib/chatSessions.ts b/packages/hive-conductor/frontend/src/lib/chatSessions.ts
+index 4ee4f4d6..9760d173 100644
+--- a/packages/hive-conductor/frontend/src/lib/chatSessions.ts
++++ b/packages/hive-conductor/frontend/src/lib/chatSessions.ts
+@@ -50,8 +50,122 @@ export type ChatStreamFrame = {
+   tool?: string;
+   args?: Record<string, unknown>;
+   summary?: string;
++  /** tool_result only: gate-passed sources (web_search / browse_url). */
++  citations?: ChatCitation[];
++  /** context only: what the server received and recorded for this turn. */
++  context?: ChatContextEcho;
++  /** context only: false while context is provenance, not model input. */
++  in_prompt?: boolean;
++  run_id?: string;
++  project_id?: string;
+ };
+ 
++/** A source a tool result cited. `url` is always http(s) after parsing. */
++export type ChatCitation = { title: string; url: string; snippet: string };
++
++/** A reference to the user's selection — an identity, never its content. */
++export type ChatSelectionRef = { kind: string; id: string; label?: string | null };
++
++/** Typed client context sent on every dock turn. Mirrors the backend's
++ * strict `ChatClientContext` (models/schemas.py): unknown keys are a 422, so
++ * this type is the whole contract. The Project travels as the request's
++ * top-level `project_id`, which the chat route authorizes. */
++export type ChatClientContext = {
++  view: string;
++  route: string;
++  visible_panels: string[];
++  selection?: ChatSelectionRef | null;
++};
++
++/** The `context` frame's echo: the received context plus the Project scope
++ * the server actually recorded (absent when none was authorized). */
++export type ChatContextEcho = ChatClientContext & { project_id?: string };
++
++function str(v: unknown): string | undefined {
++  return typeof v === "string" ? v : undefined;
++}
++
++function parseCitation(raw: unknown): ChatCitation | null {
++  if (!raw || typeof raw !== "object") return null;
++  const r = raw as Record<string, unknown>;
++  const url = str(r.url);
++  if (!url) return null;
++  let parsed: URL;
++  try {
++    parsed = new URL(url);
++  } catch {
++    return null;
++  }
++  // Defence in depth: the server already restricts to http(s); a link that
++  // opens anything else is never rendered.
++  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
++  return { title: str(r.title) || parsed.hostname, url: parsed.href, snippet: str(r.snippet) ?? "" };
++}
++
++function parseContextEcho(raw: unknown): ChatContextEcho | undefined {
++  if (!raw || typeof raw !== "object") return undefined;
++  const r = raw as Record<string, unknown>;
++  const view = str(r.view);
++  const route = str(r.route);
++  if (!view || !route) return undefined;
++  const panels = Array.isArray(r.visible_panels)
++    ? r.visible_panels.filter((p): p is string => typeof p === "string")
++    : [];
++  let selection: ChatSelectionRef | null = null;
++  if (r.selection && typeof r.selection === "object") {
++    const s = r.selection as Record<string, unknown>;
++    const kind = str(s.kind);
++    const id = str(s.id);
++    if (kind && id) selection = { kind, id, label: str(s.label) ?? null };
++  }
++  const projectId = str(r.project_id);
++  return {
++    view,
++    route,
++    visible_panels: panels,
++    selection,
++    ...(projectId ? { project_id: projectId } : {}),
++  };
++}
++
++/** Parse one SSE `data:` payload into a typed frame, or null if it is not a
++ * JSON object. Every field is type-checked rather than trusted from a cast;
++ * fields of the wrong type are dropped, and malformed citations are skipped
++ * individually (bounded to 8, matching the server's cap). */
++export function parseChatStreamFrame(payload: string): ChatStreamFrame | null {
++  let raw: unknown;
++  try {
++    raw = JSON.parse(payload);
++  } catch {
++    return null;
++  }
++  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
++  const r = raw as Record<string, unknown>;
++  const frame: ChatStreamFrame = {
++    type: str(r.type),
++    content: str(r.content),
++    message: str(r.message),
++    tool: str(r.tool),
++    summary: str(r.summary),
++    run_id: str(r.run_id),
++    project_id: str(r.project_id),
++  };
++  if (r.args && typeof r.args === "object" && !Array.isArray(r.args)) {
++    frame.args = r.args as Record<string, unknown>;
++  }
++  if (Array.isArray(r.citations)) {
++    const citations = r.citations
++      .map(parseCitation)
++      .filter((c): c is ChatCitation => c !== null)
++      .slice(0, 8);
++    if (citations.length > 0) frame.citations = citations;
++  }
++  const context = parseContextEcho(r.context);
++  if (context) frame.context = context;
++  if (typeof r.in_prompt === "boolean") frame.in_prompt = r.in_prompt;
++  return frame;
++}
++
+ /** Streaming chat completion — bare fetch lives in lib/ for the ratchet. */
+ export function openChatStream(
+   body: {
+@@ -61,6 +175,10 @@ export function openChatStream(
+     session_id: string;
+     /** Client logical-turn key (#1822 AC-4); optional on the wire. */
+     turn_id?: string;
++    /** The Project in view (`/w/:ws/p/:pid`); the route authorizes it. */
++    project_id?: string;
++    /** Typed view context (agent bar); recorded, echoed, not in the prompt. */
++    client_context?: ChatClientContext;
+   },
+   signal: AbortSignal,
+ ): Promise<Response> {
+diff --git a/packages/maistro-core/src/maistro/runs/chat_admission.py b/packages/maistro-core/src/maistro/runs/chat_admission.py
+index 0b2e0e22..d7b18548 100644
+--- a/packages/maistro-core/src/maistro/runs/chat_admission.py
++++ b/packages/maistro-core/src/maistro/runs/chat_admission.py
+@@ -64,6 +64,10 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
+ #: Provenance keys correlating the Run back to the conversation it belongs to.
+ SESSION_ID_KEY = "session_id"
+ REQUEST_ID_KEY = "request_id"
++#: The client's typed view context for the turn (what the user had on screen),
++#: recorded as provenance only. The caller validates and bounds it; admission
++#: records it verbatim and never feeds it to the model.
++CLIENT_CONTEXT_KEY = "client_context"
+ 
+ #: Provenance key recording that the turn's agent was not resolved at
+ #: admission, and its one value.
+@@ -292,6 +296,7 @@ class ChatRunAdmitter:
+         known_task_types: Container[str] | None = None,
+         actor_principal_id: str | None = None,
+         authorization: RunAuthorization | None = None,
++        client_context: dict[str, Any] | None = None,
+     ) -> Run:
+         """Admit one chat turn as a Run over the trivial one-node Graph.
+ 
+@@ -329,6 +334,8 @@ class ChatRunAdmitter:
+             provenance[SESSION_ID_KEY] = session_id
+         if request_id:
+             provenance[REQUEST_ID_KEY] = request_id
++        if client_context:
++            provenance[CLIENT_CONTEXT_KEY] = dict(client_context)
+         run = await admit_direct_work(
+             self._runs,
+             workspace_id=self._workspace_id,

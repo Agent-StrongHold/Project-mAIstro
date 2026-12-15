@@ -607,6 +607,47 @@ def test_list_and_detail_carry_the_non_authoritative_marker(admin_client) -> Non
     assert detail["authority"]["ui_authoritative"] is False
 
 
+def test_list_rows_carry_the_links_the_do_page_projects(admin_client) -> None:
+    """The combined Do page scopes To-do and highlights by goal from the list.
+
+    It reads only fields each row carries itself: ``workspace_id`` (scope),
+    ``goal_id`` (the canonical goal link), ``owner_id`` and ``autonomy_mode``
+    (the row's pills). A personal item has no workspace and comes back with
+    ``workspace_id`` null, so the page can say it left it out instead of
+    placing it anywhere.
+    """
+    ws = _create_workspace(admin_client, name="Do WS")
+    other = _create_workspace(admin_client, name="Other WS")
+    r = admin_client.post(
+        "/v1/backlog",
+        json={
+            "title": "Linked",
+            "workspace_id": ws,
+            "goal_id": "goal-abc",
+            "goal_revision": 2,
+            "autonomy_mode": "autonomous",
+        },
+    )
+    assert r.status_code == 201, r.text
+    linked = r.json()
+    personal = _create_item(admin_client, title="Personal")
+    elsewhere = _create_item(admin_client, workspace_id=other, title="Elsewhere")
+
+    rows = {row["id"]: row for row in admin_client.get("/v1/backlog").json()["items"]}
+    assert rows[linked["id"]]["workspace_id"] == ws
+    assert rows[linked["id"]]["goal_id"] == "goal-abc"
+    assert rows[linked["id"]]["autonomy_mode"] == "autonomous"
+    assert rows[linked["id"]]["owner_id"]
+    assert rows[personal["id"]]["workspace_id"] is None
+    assert rows[personal["id"]]["goal_id"] is None
+    assert rows[elsewhere["id"]]["workspace_id"] == other
+
+    # The server-side filter keeps exactly the rows that name the Workspace:
+    # personal and other-Workspace items are not silently folded in.
+    scoped = admin_client.get("/v1/backlog", params={"workspace_id": ws}).json()["items"]
+    assert [row["id"] for row in scoped] == [linked["id"]]
+
+
 def test_route_mutations_are_visible_to_the_service_and_the_audit_log(
     admin_client,
 ) -> None:

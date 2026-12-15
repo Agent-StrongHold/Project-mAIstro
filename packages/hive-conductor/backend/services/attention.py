@@ -18,6 +18,13 @@ every failed Run is queued. Unread critical messages are severity; unread
 warnings are queued; unread info and pending optimizer proposals enter as
 proactive (Waiting). Age is never evidence on its own, so an item that has
 merely waited a long time keeps the class it had on day one.
+
+Every item also carries the timestamps a surface needs to show how long it
+has waited (``waiting_since``) and when it is due (``deadline``). Both are
+copied from the owning source's own field -- a pause's ``paused_at``, a
+failed Run's ``finished_at``, a message's ``created_at`` -- and are named in
+``waiting_since_field`` / ``deadline_field``. A source with no such field
+reports ``None``; nothing is substituted or estimated.
 """
 
 from __future__ import annotations
@@ -42,6 +49,7 @@ from maistro.graph.durable_runs import (
 )
 from maistro.graph.durable_runs.hitl import hitl_deadline, settlement_time
 from maistro.graph.nodes.base import PAUSE_AWAITING_HUMAN_APPROVAL, PAUSE_AWAITING_HUMAN_REVIEW
+from services.action_tier import attention_display_tier, tier_counts
 from services.dag_run_inspection import list_visible_runs
 from services.dag_run_store import MAX_RUNS
 from services.interactions import _delivery_of, _delivery_status, _reviewer_binding
@@ -127,6 +135,16 @@ class _Item:
     evidence: dict[str, Any] = field(default_factory=dict)
     answer_href: str | None = None
     deadline: datetime | None = None
+    #: Canonical start of the wait, verbatim from the source (never derived).
+    waiting_since: str | None = None
+    #: The source field ``waiting_since`` was read from, e.g. ``paused_at``.
+    waiting_since_field: str | None = None
+    #: Canonical due time shown to the user, verbatim from the source. Kept
+    #: apart from ``deadline`` (which ranks) so showing a discovery's expiry
+    #: does not reorder the page.
+    due_at: str | None = None
+    #: The source field ``due_at`` was read from, e.g. ``expires_at``.
+    deadline_field: str | None = None
 
     def sort_key(self) -> tuple[int, float, str]:
         return (
@@ -190,6 +208,26 @@ async def _paused_records(
     return found, not scan.exhausted, False
 
 
+def _stamp(value: Any) -> str | None:
+    """A source timestamp as the string the source holds, or None when absent."""
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _parse_stamp(value: str | None) -> datetime | None:
+    """Parse an ISO stamp for comparison only; the wire keeps the source string."""
+    if not value:
+        return None
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=UTC)
+
+
 def _deadline(record: Any, node_id: str) -> datetime | None:
     try:
         return hitl_deadline(record, node_id, require_pause=False)
@@ -208,6 +246,7 @@ def _human_item(
     else:
         base = f"Run {pending.run_id} is waiting on your answer at node {pending.node_id}"
     deadline = _deadline(record, pending.node_id)
+    paused_at = _stamp(pending.paused_at)
     answer_href: str | None = f"/v1/hitl/{pending.run_id}/{pending.node_id}/answer"
     time_sensitive = False
     reason = base
@@ -245,12 +284,17 @@ def _human_item(
         evidence=evidence,
         answer_href=answer_href,
         deadline=deadline,
+        waiting_since=paused_at,
+        waiting_since_field="paused_at" if paused_at else None,
+        due_at=deadline.isoformat() if deadline is not None else None,
+        deadline_field="hitl_deadline" if deadline is not None else None,
     )
 
 
 def _failed_item(summary: dict[str, Any]) -> _Item:
     run_id = str(summary.get("id") or "")
     error = summary.get("error")
+    failed_at = _stamp(summary.get("finished_at"))
     failed_node_keys = sorted(
         str(node) for node, state in (summary.get("node_states") or {}).items() if state == "failed"
     )
@@ -266,6 +310,8 @@ def _failed_item(summary: dict[str, Any]) -> _Item:
             "dag_id": summary.get("dag_id") or None,
             "finished_at": summary.get("finished_at"),
         },
+        waiting_since=failed_at,
+        waiting_since_field="finished_at" if failed_at else None,
     )
 
 
@@ -296,6 +342,7 @@ def _message_item(row: dict[str, Any], *, workspace_id: str) -> _Item | None:
     subject = str(row.get("subject") or "(no subject)")
     from_agent = str(row.get("from_agent") or "agent")
     category = str(row.get("category") or "general")
+    created_at = _stamp(row.get("created_at"))
     return _Item(
         source_kind="agent_message",
         source_id=msg_id,
@@ -315,6 +362,8 @@ def _message_item(row: dict[str, Any], *, workspace_id: str) -> _Item | None:
             "interruption": INTERRUPTION_FOR_CLASS[attention_class],
         },
         answer_href=None,
+        waiting_since=created_at,
+        waiting_since_field="created_at" if created_at else None,
     )
 
 
@@ -381,6 +430,7 @@ def _optimizer_item(row: dict[str, Any], *, workspace_id: str) -> _Item | None:
             )
             if key in topology
         }
+    created_at = _stamp(row.get("created_at"))
     return _Item(
         source_kind="optimizer_proposal",
         source_id=proposal_id,
@@ -389,6 +439,8 @@ def _optimizer_item(row: dict[str, Any], *, workspace_id: str) -> _Item | None:
         reason=reason,
         evidence=evidence,
         answer_href=None,
+        waiting_since=created_at,
+        waiting_since_field="created_at" if created_at else None,
     )
 
 
@@ -424,6 +476,7 @@ def _pack_promotion_item(request: Any, *, workspace_id: str) -> _Item | None:
     trial_id = str(getattr(request, "trial_id", "") or "")
     benchmark = str(getattr(request, "benchmark", "") or "")
     eval_hash = str(getattr(request, "eval_hash", "") or "")
+    requested_at = _stamp(getattr(request, "requested_at", None))
     return _Item(
         source_kind="evolve_pack_promotion",
         source_id=request_id,
@@ -443,6 +496,8 @@ def _pack_promotion_item(request: Any, *, workspace_id: str) -> _Item | None:
             "reject_href": f"/v1/evolution/pack-promotions/{request_id}/reject",
         },
         answer_href=None,
+        waiting_since=requested_at,
+        waiting_since_field="requested_at" if requested_at else None,
     )
 
 
@@ -497,6 +552,7 @@ def _discovery_item(
         if deadline is not None and datetime.now(UTC) < deadline <= now + horizon
         else "proactive"
     )
+    surfaced_at = _stamp(row.get("surfaced_at"))
     return _Item(
         source_kind="discovery_item",
         source_id=fingerprint,
@@ -518,6 +574,10 @@ def _discovery_item(
             "interruption": INTERRUPTION_FOR_CLASS[attention_class],
         },
         answer_href=None,
+        waiting_since=surfaced_at,
+        waiting_since_field="surfaced_at" if surfaced_at else None,
+        due_at=expires if deadline is not None else None,
+        deadline_field="expires_at" if deadline is not None else None,
     )
 
 
@@ -546,6 +606,19 @@ async def _discovery_items(
             if item is not None:
                 items.append(item)
     return items
+
+
+def _stack_waiting_since(run_ids: frozenset[str], paused_at: dict[str, str]) -> str | None:
+    """The earliest member pause's own ``paused_at``; None when no member records one."""
+    earliest: tuple[datetime, str] | None = None
+    for rid in run_ids:
+        raw = paused_at.get(rid)
+        stamp = _parse_stamp(raw)
+        if raw is None or stamp is None:
+            continue
+        if earliest is None or stamp < earliest[0]:
+            earliest = (stamp, raw)
+    return earliest[1] if earliest is not None else None
 
 
 def _stack_urgency(
@@ -590,6 +663,11 @@ async def _stacked_run_items(
         for item in existing_items
         if item.source_kind == "hitl_node_run"
     }
+    hitl_paused_at: dict[str, str] = {
+        item.source_id.split("/", 1)[0]: item.waiting_since
+        for item in existing_items
+        if item.source_kind == "hitl_node_run" and item.waiting_since
+    }
 
     projected: list[_Item] = []
     covered_run_ids: set[str] = set()
@@ -597,6 +675,7 @@ async def _stacked_run_items(
         covered_run_ids.update(stack.run_ids)
         chain_label = " -> ".join(node.run_id for node in stack.nodes)
         is_time_sensitive, earliest_deadline = _stack_urgency(stack.run_ids, hitl_deadlines)
+        waiting_since = _stack_waiting_since(stack.run_ids, hitl_paused_at)
         if stack.has_pending:
             attention_class = "time_sensitive" if is_time_sensitive else "queued"
             reason = (
@@ -616,6 +695,10 @@ async def _stacked_run_items(
                 evidence=stack.to_evidence(),
                 answer_href=None,
                 deadline=earliest_deadline,
+                waiting_since=waiting_since,
+                waiting_since_field="paused_at" if waiting_since else None,
+                due_at=earliest_deadline.isoformat() if earliest_deadline else None,
+                deadline_field="hitl_deadline" if earliest_deadline else None,
             )
         )
     return projected, covered_run_ids
@@ -738,7 +821,11 @@ def _summary(
     }
 
 
-def _public(item: _Item, rank: int) -> dict[str, Any]:
+def _display_tier(item: _Item, now: datetime) -> dict[str, Any] | None:
+    return attention_display_tier(item.source_kind, item.evidence, item.deadline, now=now)
+
+
+def _public(item: _Item, rank: int, *, now: datetime) -> dict[str, Any]:
     return {
         "source_kind": item.source_kind,
         "source_id": item.source_id,
@@ -749,6 +836,13 @@ def _public(item: _Item, rank: int) -> dict[str, Any]:
         "reason": item.reason,
         "evidence": item.evidence,
         "answer_href": item.answer_href,
+        # Wait-age grammar: canonical stamps only; None when the source has none.
+        "waiting_since": item.waiting_since,
+        "waiting_since_field": item.waiting_since_field,
+        "deadline": item.due_at,
+        "deadline_field": item.deadline_field,
+        # Server-computed display tier (D4) + the inputs behind it; never agent-set.
+        "display_tier": _display_tier(item, now),
     }
 
 
@@ -818,11 +912,16 @@ async def list_attention(
     truncated = scan_capped or len(items) > _MAX_ITEMS
     return {
         "workspace_id": workspace_id,
-        "items": [_public(item, rank) for rank, item in enumerate(items[:_MAX_ITEMS], start=1)],
+        "items": [
+            _public(item, rank, now=now) for rank, item in enumerate(items[:_MAX_ITEMS], start=1)
+        ],
         "summary": _summary(
             items,
             truncated=truncated,
             hitl_unavailable=hitl_unavailable,
             dismissed_count=dismissed_count,
         ),
+        # D4 display-tier counts over everything scanned (separate from the
+        # class summary so tier stays a projection beside, not inside, ranking).
+        "tier_summary": {"counts_by_tier": tier_counts(_display_tier(item, now) for item in items)},
     }

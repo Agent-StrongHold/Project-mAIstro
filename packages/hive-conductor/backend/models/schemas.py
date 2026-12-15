@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from maistro.scheduling.model import DEFAULT_CATCHUP_WINDOW_SECONDS
 
@@ -22,6 +23,12 @@ class ChatMessage(BaseModel):
     tool_call_id: str | None = None
 
 
+#: What a durable chat session is for. `workspace_agent` marks the one
+#: transcript the persistent Workspace Agent dock adopts; it is set only at
+#: creation, so a session is never adopted by the dock because of its title.
+ChatSessionKind = Literal["chat", "workspace_agent"]
+
+
 class ChatSession(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -29,6 +36,7 @@ class ChatSession(BaseModel):
     user_id: str = ""
     workspace_id: str | None = None
     title: str
+    kind: ChatSessionKind = "chat"
     messages: list[ChatMessage] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
@@ -41,6 +49,7 @@ class ChatSessionSummary(BaseModel):
     user_id: str = ""
     workspace_id: str | None = None
     title: str
+    kind: ChatSessionKind = "chat"
     message_count: int
     updated_at: datetime
 
@@ -50,6 +59,51 @@ class CreateSessionBody(BaseModel):
 
     title: str = "New chat"
     workspace_id: str
+    kind: ChatSessionKind = "chat"
+
+
+_CONTEXT_SLUG = r"^[a-z0-9][a-z0-9_-]{0,47}$"
+
+
+class ChatSelectionRef(BaseModel):
+    """A reference to what the user selected — an identity, never content."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    kind: str = Field(pattern=_CONTEXT_SLUG)
+    id: str = Field(min_length=1, max_length=128)
+    label: str | None = Field(default=None, max_length=120)
+
+
+class ChatClientContext(BaseModel):
+    """What the user had on screen when they sent a dock turn (agent bar).
+
+    Strict and bounded: unknown keys, wrong types and oversized values are
+    refused (422), never silently dropped. The server records it as Run
+    provenance and echoes it back as a `context` frame; it is deliberately
+    NOT injected into the model prompt yet (that waits on the gate-ordering
+    fix and a weighting decision). The Project the turn runs in is not part
+    of this object — it travels as the request's top-level `project_id`,
+    which the chat route already authorizes (#2556).
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    view: str = Field(pattern=_CONTEXT_SLUG)
+    route: str = Field(min_length=1, max_length=256, pattern=r"^/[^\s?#]*$")
+    visible_panels: list[str] = Field(default_factory=list, max_length=12)
+    selection: ChatSelectionRef | None = None
+
+    @field_validator("visible_panels")
+    @classmethod
+    def _panel_slugs(cls, value: list[str]) -> list[str]:
+        out: list[str] = []
+        for panel in value:
+            if not isinstance(panel, str) or not re.fullmatch(_CONTEXT_SLUG, panel):
+                raise ValueError("visible_panels entries must be short lowercase slugs")
+            if panel not in out:
+                out.append(panel)
+        return out
 
 
 class ChatCompletionRequest(BaseModel):

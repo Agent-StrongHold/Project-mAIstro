@@ -90,6 +90,10 @@ APPROVAL_DECISION_WINDOW = timedelta(hours=24)
 #: misconfiguration, not a policy, and must not outlive the operator's intent.
 MAX_APPROVAL_DECISION_WINDOW = timedelta(days=7)
 
+#: Default and ceiling for one ``ApprovalStore.history`` read: a bounded page,
+#: never an unbounded scan of every decision a Workspace ever made.
+APPROVAL_HISTORY_LIMIT = 500
+
 
 class ApprovalPolicyViolation(ValueError):
     """A durable approval cannot carry the authority it is being used for.
@@ -97,6 +101,16 @@ class ApprovalPolicyViolation(ValueError):
     Subclasses ``ValueError`` so every existing caller's refusal handling (the
     HITL door maps store refusals to a client error) keeps working: a decision
     that cannot be honored is a bad request, not a new failure class.
+    """
+
+
+class ApprovalAlreadyConsumed(ApprovalPolicyViolation):
+    """A revoke arrived after the governed effect already claimed the decision.
+
+    Consumption is the linearization point between "withdraw this decision" and
+    "release the effect": both take the same store lock, so exactly one wins. A
+    revoke that loses must say so rather than record a withdrawal that cannot
+    stop anything (undo v0 — no compensator runs).
     """
 
 
@@ -147,6 +161,9 @@ class DurableApproval(BaseModel):
     #: Withdrawal: a settled decision that no longer authorizes the effect.
     revoked_at: datetime | None = None
     revoked_by: str = ""
+    #: When the governed effect claimed this approved decision for execution.
+    #: Set atomically with the revocation check; after it, revoke is refused.
+    consumed_at: datetime | None = None
 
     @model_validator(mode="after")
     def _validate_state(self) -> DurableApproval:
@@ -217,6 +234,8 @@ class DurableApproval(BaseModel):
 
         if (self.revoked_at is None) != (not self.revoked_by.strip()):
             raise ValueError("revocation requires both revoked_at and the revoking principal")
+        if self.consumed_at is not None and self.status is not ApprovalStatus.APPROVED:
+            raise ValueError("only an approved decision can be consumed by its effect")
 
     @property
     def effect_identity(self) -> tuple[str, str, str, str]:
@@ -312,6 +331,43 @@ class ApprovalStore(Protocol):
         *,
         actor: str,
     ) -> DurableApproval: ...
+
+    async def consume(self, request_id: str) -> DurableApproval: ...
+
+    async def history(
+        self,
+        *,
+        workspace_id: str,
+        limit: int = APPROVAL_HISTORY_LIMIT,
+    ) -> list[DurableApproval]:
+        """Settled decisions in one Workspace, most recently resolved first.
+
+        Pending rows are excluded: history is what humans *decided*. Revoked
+        decisions are included with their withdrawal pair, so a consumer that
+        reads history (the standing-approval projection) can count a withdrawal
+        against the decision instead of never seeing it.
+        """
+        ...
+
+
+def _history_bounds(workspace_id: str, limit: int) -> int:
+    """Validate a history read; a blank Workspace would answer for every tenant."""
+    if not isinstance(workspace_id, str) or not workspace_id.strip():
+        raise ValueError("workspace_id must be a non-empty string")
+    return max(0, min(int(limit), APPROVAL_HISTORY_LIMIT))
+
+
+def _settled_newest_first(rows: Any, limit: int) -> list[DurableApproval]:
+    """Order settled rows by resolution time (newest first), request id as tiebreak."""
+    settled = [row for row in rows if row.status is not ApprovalStatus.PENDING]
+    settled.sort(
+        key=lambda row: (
+            _aware(row.resolved_at) if row.resolved_at is not None else _aware(row.created_at),
+            row.request.request_id,
+        ),
+        reverse=True,
+    )
+    return settled[:limit]
 
 
 def _require_actor(actor: str) -> None:
@@ -625,6 +681,31 @@ def _revocation_update(*, actor: str, now: datetime) -> dict[str, Any]:
     return {"revoked_at": now, "revoked_by": actor}
 
 
+def _refuse_revoke_after_consumption(existing: DurableApproval) -> None:
+    """A decision the effect already claimed cannot be withdrawn (undo v0)."""
+
+    if existing.consumed_at is not None:
+        raise ApprovalAlreadyConsumed(
+            f"approval {existing.request.request_id!r} was already claimed by its effect "
+            "and cannot be revoked"
+        )
+
+
+def _consumption_update(existing: DurableApproval, *, now: datetime) -> dict[str, Any] | None:
+    """The claim an executing effect writes, or ``None`` when nothing changes.
+
+    A revoked, unapproved or already-claimed row is returned untouched: the
+    caller reads ``revoked_at``/``status`` off the result and refuses, and a
+    retried Attempt re-claims idempotently.
+    """
+
+    if existing.revoked_at is not None:
+        return None
+    if existing.status is not ApprovalStatus.APPROVED or existing.consumed_at is not None:
+        return None
+    return {"consumed_at": now}
+
+
 class InMemoryApprovalStore:
     def __init__(self) -> None:
         self._items: dict[str, DurableApproval] = {}
@@ -702,11 +783,35 @@ class InMemoryApprovalStore:
                 raise KeyError(f"approval request {request_id!r} does not exist")
             if existing.revoked_at is not None:
                 return existing.model_copy(deep=True)
+            _refuse_revoke_after_consumption(existing)
             revoked = existing.model_copy(
                 update=_revocation_update(actor=actor, now=datetime.now(UTC))
             )
             self._items[request_id] = revoked
             return revoked.model_copy(deep=True)
+
+    async def consume(self, request_id: str) -> DurableApproval:
+        async with self._lock:
+            existing = self._items.get(request_id)
+            if existing is None:
+                raise KeyError(f"approval request {request_id!r} does not exist")
+            update = _consumption_update(existing, now=datetime.now(UTC))
+            if update is None:
+                return existing.model_copy(deep=True)
+            consumed = existing.model_copy(update=update)
+            self._items[request_id] = consumed
+            return consumed.model_copy(deep=True)
+
+    async def history(
+        self, *, workspace_id: str, limit: int = APPROVAL_HISTORY_LIMIT
+    ) -> list[DurableApproval]:
+        bound = _history_bounds(workspace_id, limit)
+        rows = [
+            approval.model_copy(deep=True)
+            for approval in self._items.values()
+            if approval.workspace_id == workspace_id
+        ]
+        return _settled_newest_first(rows, bound)
 
 
 class SqliteApprovalStore:
@@ -885,6 +990,7 @@ CREATE TABLE IF NOT EXISTS capability_approvals (
                 if existing.revoked_at is not None:
                     await self._conn.commit()
                     return existing
+                _refuse_revoke_after_consumption(existing)
                 revoked = existing.model_copy(
                     update=_revocation_update(actor=actor, now=datetime.now(UTC))
                 )
@@ -897,6 +1003,52 @@ CREATE TABLE IF NOT EXISTS capability_approvals (
             except BaseException:
                 await self._conn.rollback()
                 raise
+
+    async def consume(self, request_id: str) -> DurableApproval:
+        """Claim an approved decision for execution under the revoke write lock."""
+
+        async with self._lock:
+            await self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = await self._conn.execute(
+                    "SELECT payload FROM capability_approvals WHERE request_id = ?",
+                    (request_id,),
+                )
+                row = await cursor.fetchone()
+                if row is None:
+                    raise KeyError(f"approval request {request_id!r} does not exist")
+                existing = DurableApproval.model_validate_json(str(row[0]))
+                update = _consumption_update(existing, now=datetime.now(UTC))
+                if update is None:
+                    await self._conn.commit()
+                    return existing
+                consumed = existing.model_copy(update=update)
+                await self._conn.execute(
+                    "UPDATE capability_approvals SET payload = ? WHERE request_id = ?",
+                    (consumed.model_dump_json(), request_id),
+                )
+                await self._conn.commit()
+                return consumed
+            except BaseException:
+                await self._conn.rollback()
+                raise
+
+    async def history(
+        self, *, workspace_id: str, limit: int = APPROVAL_HISTORY_LIMIT
+    ) -> list[DurableApproval]:
+        # The table keys effect identity, not Workspace, so the Workspace and
+        # status filters read the JSON payload (JSON1 ships with SQLite). The
+        # ordering is applied after decoding: resolved_at is an ISO string whose
+        # fractional-second width varies, so a lexical ORDER BY would misorder.
+        bound = _history_bounds(workspace_id, limit)
+        cursor = await self._conn.execute(
+            """SELECT payload FROM capability_approvals
+               WHERE json_extract(payload, '$.workspace_id') = ?
+                 AND json_extract(payload, '$.status') != ?""",
+            (workspace_id, ApprovalStatus.PENDING.value),
+        )
+        rows = [DurableApproval.model_validate_json(str(row[0])) for row in await cursor.fetchall()]
+        return _settled_newest_first(rows, bound)
 
 
 class PgApprovalStore:
@@ -1029,6 +1181,7 @@ class PgApprovalStore:
             existing = _approval_from_payload(row["payload"])
             if existing.revoked_at is not None:
                 return existing
+            _refuse_revoke_after_consumption(existing)
             revoked = existing.model_copy(
                 update=_revocation_update(actor=actor, now=datetime.now(UTC))
             )
@@ -1039,6 +1192,45 @@ class PgApprovalStore:
             )
             return revoked
 
+    async def consume(self, request_id: str) -> DurableApproval:
+        """Claim an approved decision under the same row lock revoke takes."""
+
+        async with self._pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT payload FROM capability_approvals WHERE request_id=$1 FOR UPDATE",
+                request_id,
+            )
+            if row is None:
+                raise KeyError(f"approval request {request_id!r} does not exist")
+            existing = _approval_from_payload(row["payload"])
+            update = _consumption_update(existing, now=datetime.now(UTC))
+            if update is None:
+                return existing
+            consumed = existing.model_copy(update=update)
+            await conn.execute(
+                "UPDATE capability_approvals SET payload=$1::jsonb WHERE request_id=$2",
+                consumed.model_dump_json(),
+                request_id,
+            )
+            return consumed
+
+    async def history(
+        self, *, workspace_id: str, limit: int = APPROVAL_HISTORY_LIMIT
+    ) -> list[DurableApproval]:
+        bound = _history_bounds(workspace_id, limit)
+        rows = await self._pool.fetch(
+            """SELECT payload FROM capability_approvals
+               WHERE payload->>'workspace_id' = $1 AND payload->>'status' <> $2
+               ORDER BY (payload->>'resolved_at')::timestamptz DESC NULLS LAST, request_id DESC
+               LIMIT $3""",
+            workspace_id,
+            ApprovalStatus.PENDING.value,
+            bound,
+        )
+        return _settled_newest_first(
+            [_approval_from_payload(row["payload"]) for row in rows], bound
+        )
+
 
 def _approval_from_payload(payload: Any) -> DurableApproval:
     if isinstance(payload, str):
@@ -1048,7 +1240,9 @@ def _approval_from_payload(payload: Any) -> DurableApproval:
 
 __all__ = [
     "APPROVAL_DECISION_WINDOW",
+    "APPROVAL_HISTORY_LIMIT",
     "MAX_APPROVAL_DECISION_WINDOW",
+    "ApprovalAlreadyConsumed",
     "ApprovalPolicyViolation",
     "ApprovalStatus",
     "ApprovalStore",

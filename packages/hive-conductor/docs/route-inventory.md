@@ -27,7 +27,7 @@ issues.
 
 ## Canonical surfaces (primary/grouped navigation entry)
 
-21 destinations, each reachable from both the desktop icon rail and the
+22 destinations, each reachable from both the desktop icon rail and the
 narrow-screen drawer (asserted by
 `tests/e2e/navigation-coverage.spec.ts`):
 
@@ -37,6 +37,7 @@ narrow-screen drawer (asserted by
 | `/chat` | Chat | Chat | PROJECT → Workspace Agent chat | #1822 (M3-D; foundation #1037 closed) |
 | `/dashboard` | Dashboard | **DELETE** — page module removed; `Navigate` to `/home` (replace); must not revive `Dashboard.tsx` | #2274 |
 | `/goals` | Goals | Goals | PROJECT → Goal/Run inspection | #65/#1036 |
+| `/do` | Do | Do | PROJECT — read-only Goals / To-do / Decide over the Goals, Backlog and Attention reads; actions stay on those pages | concept step 7 (docs/ui/concepts) |
 | `/attention` | Attention | Attention | KEEP — Workspace orchestration projection (#1049; MERGE MessageBoard + OptimizationInbox; API requires `dags.write`) | #1049 |
 | `/approvals` | Approvals | Approvals | KEEP — Parity P-1 projection over capability + HITL APIs | #2278 |
 | `/design-studio` | Design Studio | Design Studio | KEEP / PROJECT v1.0 (blocker) | #95, #286, #773 |

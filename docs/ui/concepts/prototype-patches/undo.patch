@@ -1,0 +1,1866 @@
+diff --git a/packages/hive-conductor/backend/main.py b/packages/hive-conductor/backend/main.py
+index 369d7eda..287a814a 100644
+--- a/packages/hive-conductor/backend/main.py
++++ b/packages/hive-conductor/backend/main.py
+@@ -20,6 +20,7 @@ from middleware.privilege import PrivilegeMiddleware
+ from middleware.request_log import RequestLogMiddleware
+ from middleware.security_headers import SecurityHeadersMiddleware
+ from routes import (
++    activity,
+     agents,
+     api_docs,
+     attention,
+@@ -436,6 +437,9 @@ def create_app() -> FastAPI:
+     # router declares the rest of the path itself.
+     app.include_router(workspace_projects.router)
+     app.include_router(attention.router, prefix="/v1/workspaces")
++    # Activity log (undo v0): read-only projection under the Attention prefix;
++    # its only undo settles on the HITL revoke door.
++    app.include_router(activity.router, prefix="/v1/workspaces")
+     # Interaction management (#2722 A9): the same /v1/workspaces prefix as
+     # Attention, so no new route-permissions prefix is introduced. Reads are
+     # the HITL walk's authorization; the only mutation here is an idempotent
+diff --git a/packages/hive-conductor/backend/routes/activity.py b/packages/hive-conductor/backend/routes/activity.py
+new file mode 100644
+index 00000000..11f3cc7e
+--- /dev/null
++++ b/packages/hive-conductor/backend/routes/activity.py
+@@ -0,0 +1,38 @@
++"""Workspace activity log route: "What happened, and who decided" (undo v0).
++
++Read-only projection (``services.activity_log``). The one undo it advertises,
++revoking a granted-but-unexecuted approval, settles on the canonical HITL door
++``POST /v1/hitl/approvals/{request_id}/revoke``; this router has no mutation.
++"""
++
++from __future__ import annotations
++
++from datetime import UTC, datetime
++from typing import Any
++
++from fastapi import APIRouter, HTTPException, Request
++from services.activity_log import DEFAULT_ACTIVITY_LIMIT, workspace_activity
++from services.request_principal import require_principal
++
++from routes.hitl import _request_user_id
++
++router = APIRouter(tags=["activity"])
++
++#: Same scope as Attention and ``/v1/hitl/pending``: entries name in-flight
++#: execution (capabilities, policy rules, approvers) of the same sensitivity.
++_READ_SCOPE = "dags.write"
++
++
++@router.get("/{workspace_id}/activity")
++async def get_workspace_activity(
++    workspace_id: str, request: Request, limit: int = DEFAULT_ACTIVITY_LIMIT
++) -> dict[str, Any]:
++    user_id = _request_user_id(request)
++    if not require_principal(request).has_permission(_READ_SCOPE):
++        raise HTTPException(
++            status_code=403, detail=f"Permission '{_READ_SCOPE}' required. Elevate to proceed."
++        )
++    body = await workspace_activity(user_id, workspace_id, now=datetime.now(UTC), limit=limit)
++    if body is None:
++        raise HTTPException(status_code=404, detail="workspace not found")
++    return body
+diff --git a/packages/hive-conductor/backend/routes/hitl.py b/packages/hive-conductor/backend/routes/hitl.py
+index 2ce32e25..b062e612 100644
+--- a/packages/hive-conductor/backend/routes/hitl.py
++++ b/packages/hive-conductor/backend/routes/hitl.py
+@@ -24,6 +24,7 @@ letting a human decision disappear on restart.
+ 
+ from __future__ import annotations
+ 
++import logging
+ from collections.abc import Mapping
+ from datetime import UTC, datetime
+ from typing import Any
+@@ -78,6 +79,7 @@ from routes.agents import ScanBudgetExceeded, scan_config
+ from routes.audit import log_audit
+ 
+ router = APIRouter(tags=["hitl"])
++logger = logging.getLogger("hive.hitl")
+ 
+ #: A responder must not be able to name the execution state of the node it is
+ #: answering, so the store stamps the real pause under this key *after* the
+@@ -1159,6 +1161,118 @@ async def answer_human_work(
+     }
+ 
+ 
++@router.post("/approvals/{request_id}/revoke")
++async def revoke_durable_approval(request_id: str, request: Request) -> dict[str, Any]:
++    """Undo v0: withdraw a granted approval whose effect has not claimed it yet.
++
++    The store linearizes this against the governed effect's claim
++    (``ApprovalStore.consume``): a revoke that wins stops the effect at its
++    resume gate; one that loses is refused with 409 and ``undo: logged``,
++    because nothing compensates an effect that already ran. Authority is the
++    same intersection that settles a decision: approver authority plus live
++    Project access to the Run the approval belongs to.
++    """
++    from maistro.capabilities.approval_store import ApprovalAlreadyConsumed
++
++    actor = _require_approver_authority(request)
++    approvals = _approval_store()
++    try:
++        loaded = await approvals.get(request_id)
++    except Exception as exc:
++        raise HTTPException(status_code=503, detail="ApprovalStore unavailable") from exc
++    if loaded is None:
++        raise HTTPException(status_code=404, detail="approval request not found")
++    record = await _authorized_record(request, loaded.run_id)
++    await _require_project_access(
++        request,
++        workspace_id=record.run.workspace_id,
++        project_id=record.run.project_id,
++        permission=HITL_ANSWER,
++    )
++    if loaded.revoked_at is not None:
++        return _revocation_body(loaded, newly_revoked=False)
++    if loaded.status is not ApprovalStatus.APPROVED:
++        raise HTTPException(
++            status_code=409,
++            detail={
++                "error": f"approval is {loaded.status.value}; only a granted approval is revoked",
++                "undo": "logged",
++            },
++        )
++    try:
++        revoked = await approvals.revoke(request_id, actor=actor)
++    except ApprovalAlreadyConsumed as exc:
++        raise HTTPException(
++            status_code=409,
++            detail={"error": str(exc), "undo": "logged", "label": "Logged, cannot be undone"},
++        ) from exc
++    except KeyError as exc:
++        raise HTTPException(status_code=404, detail="approval request not found") from exc
++    if revoked.revoked_by != actor:
++        # Idempotent replay of someone else's earlier withdrawal: report it as is.
++        return _revocation_body(revoked, newly_revoked=False)
++    await _emit_approval_revoked(revoked, run=record.run)
++    log_audit(
++        "hitl_approval_revoked",
++        actor,
++        target=request_id,
++        detail={"run_id": revoked.run_id, "node_run_id": revoked.node_run_id},
++    )
++    return _revocation_body(revoked, newly_revoked=True)
++
++
++def _revocation_body(approval: DurableApproval, *, newly_revoked: bool) -> dict[str, Any]:
++    return {
++        "request_id": approval.request.request_id,
++        "run_id": approval.run_id,
++        "revoked_at": approval.revoked_at.isoformat() if approval.revoked_at else None,
++        "revoked_by": approval.revoked_by,
++        "newly_revoked": newly_revoked,
++        "undo": "ok",
++    }
++
++
++async def _emit_approval_revoked(approval: DurableApproval, *, run: Any) -> None:
++    """Record the withdrawal on the canonical Workspace stream, best effort.
++
++    The ApprovalStore row is the authority; this event is what the activity log
++    shows. A missing or failing event store must not turn a revoke that already
++    took effect into an error the user would retry. The event is scoped to the
++    Run's Workspace/Project, not the Binding's (which may be synthetic, #2423).
++    """
++    from services.engine import get_engine
++
++    from maistro.events.envelope import EventEnvelope
++
++    container = getattr(getattr(get_engine(), "_agent_port", None), "container", None)
++    events = getattr(getattr(container, "capability_effects", None), "event_store", None)
++    if events is None:
++        return
++    capability = approval.request.action.removeprefix("invoke:")
++    try:
++        await events.append(
++            EventEnvelope(
++                type="capability.invocation.approval_revoked",
++                workspace_id=run.workspace_id,
++                project_id=run.project_id,
++                run_id=approval.run_id,
++                node_run_id=approval.node_run_id,
++                correlation_id=approval.run_id,
++                source="hive.hitl",
++                actor_id=approval.revoked_by,
++                payload={
++                    "request_id": approval.request.request_id,
++                    "binding_id": approval.binding_id,
++                    "capability": capability,
++                    "effect_key": approval.effect_key,
++                    "revoked_by": approval.revoked_by,
++                },
++            )
++        )
++    except Exception:
++        logger.warning("approval_revoked event not recorded", exc_info=True)
++
++
+ # --- One-time external interaction invitations (#2713, epic #2703 A4) -------
+ #
+ # The invitee's own door (preview/redeem) lives in `routes/interaction_access`
+diff --git a/packages/hive-conductor/backend/services/activity_log.py b/packages/hive-conductor/backend/services/activity_log.py
+new file mode 100644
+index 00000000..38f8a4e4
+--- /dev/null
++++ b/packages/hive-conductor/backend/services/activity_log.py
+@@ -0,0 +1,307 @@
++"""Workspace activity log: "What happened, and who decided" (undo v0).
++
++A read-time projection, never a store. Two canonical owners feed it:
++
++- the Workspace's canonical event stream (``workspace:{id}`` in the Container's
++  EventStore): policy decisions, approval asks, approval spends, revocations,
++  invocation terminals and stacked-Run decisions; and
++- the durable ApprovalStore, read for each approval ask in the window, so a
++  human's approve/deny is shown with who made it and whether it can still be
++  withdrawn.
++
++Presentation law: the actor kind comes from a fixed table keyed by event type
++(``ACTOR_BY_EVENT``), not guessed per event; an unknown type is ``system``.
++Every entry carries its server-computed age.
++
++Undo is offered only where it is real. The single real affordance today is
++**Revoke** on an approval that was granted and whose effect has not claimed it
++yet (``DurableApproval.consumed_at`` is unset); the revoke and the claim are
++linearized in the store, so the button can lose a race but can never lie.
++Everything else says ``logged`` -- "Logged, cannot be undone" -- because no
++compensator runs anywhere in the system. The ``partial`` outcome token exists
++in the design vocabulary but nothing can produce it yet, so nothing does.
++Standing approvals have no store in this tree, so no reversal is offered.
++"""
++
++from __future__ import annotations
++
++import logging
++from collections import deque
++from collections.abc import Iterable, Mapping
++from datetime import UTC, datetime
++from typing import Any, Literal
++
++from maistro.capabilities.approval_store import ApprovalStatus, DurableApproval
++
++logger = logging.getLogger("hive.activity_log")
++
++ActorKind = Literal["human", "agent", "gate", "system"]
++UndoToken = Literal["ok", "partial", "logged"]
++
++#: How many of the newest stream events one read projects.
++DEFAULT_ACTIVITY_LIMIT = 100
++MAX_ACTIVITY_LIMIT = 300
++
++#: Fixed actor table. The four actor colours ("who decided this"): a person,
++#: an agent acting inside a Run, a policy gate, or the platform itself.
++ACTOR_BY_EVENT: Mapping[str, ActorKind] = {
++    "capability.invocation.policy_decision": "gate",
++    "capability.invocation.approval_required": "gate",
++    "capability.invocation.approval_satisfied": "human",
++    "capability.invocation.approval_revoked": "human",
++    "capability.invocation.completed": "agent",
++    "capability.invocation.failed": "agent",
++    "capability.invocation.unknown": "agent",
++    "run.decision.approved": "human",
++    "run.decision.denied": "human",
++    "run.decision.cascade_denied": "system",
++}
++
++EVENT_APPROVAL_REQUIRED = "capability.invocation.approval_required"
++EVENT_APPROVAL_REVOKED = "capability.invocation.approval_revoked"
++
++LOGGED_LABEL = "Logged, cannot be undone"
++
++
++def _logged() -> dict[str, Any]:
++    return {"available": False, "token": "logged", "label": LOGGED_LABEL, "action": None}
++
++
++def revoke_href(request_id: str) -> str:
++    return f"/v1/hitl/approvals/{request_id}/revoke"
++
++
++def approval_undo(approval: DurableApproval) -> dict[str, Any]:
++    """The honest undo state of one human approval decision."""
++
++    if approval.revoked_at is not None:
++        return {
++            "available": False,
++            "token": "ok",
++            "label": f"Revoked by {approval.revoked_by} before it ran",
++            "action": None,
++        }
++    if approval.status is ApprovalStatus.APPROVED and approval.consumed_at is None:
++        return {
++            "available": True,
++            "token": "ok",
++            "label": "Revoke",
++            "action": {"method": "POST", "href": revoke_href(approval.request.request_id)},
++        }
++    return _logged()
++
++
++def _age_seconds(at: datetime, now: datetime) -> int:
++    return max(0, int((now - at).total_seconds()))
++
++
++def _aware(moment: datetime) -> datetime:
++    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
++
++
++def _text(value: Any) -> str:
++    return value.strip() if isinstance(value, str) else ""
++
++
++def _event_action(event_type: str, payload: Mapping[str, Any]) -> str:
++    capability = _text(payload.get("capability")) or "an effect"
++    if event_type == "capability.invocation.policy_decision":
++        decision = _text(payload.get("decision")) or "decision not recorded"
++        return f"Policy {decision.replace('_', ' ')} for {capability}"
++    if event_type == EVENT_APPROVAL_REQUIRED:
++        return f"Asked for approval to run {capability}"
++    if event_type == "capability.invocation.approval_satisfied":
++        return f"Approved effect released: {capability}"
++    if event_type == EVENT_APPROVAL_REVOKED:
++        return f"Revoked approval for {capability}"
++    if event_type.startswith("capability.invocation."):
++        status = event_type.rsplit(".", 1)[-1]
++        return f"Ran {capability}: {status}"
++    if event_type.startswith("run.decision."):
++        return event_type.removeprefix("run.decision.").replace("_", " ").capitalize() + " Run"
++    return event_type
++
++
++def _event_actor_name(event: Any, kind: ActorKind) -> str:
++    payload = event.payload if isinstance(event.payload, Mapping) else {}
++    if kind == "human":
++        return (
++            _text(payload.get("actor"))
++            or _text(payload.get("revoked_by"))
++            or _text(event.actor_id)
++            or "Actor not recorded"
++        )
++    if kind == "gate":
++        return _text(payload.get("rule")) or "policy"
++    return _text(event.actor_id) or _text(event.source) or "system"
++
++
++def project_event(event: Any, *, now: datetime) -> dict[str, Any]:
++    """One canonical event as an activity entry. Undo is always ``logged``."""
++
++    kind: ActorKind = ACTOR_BY_EVENT.get(event.type, "system")
++    payload = event.payload if isinstance(event.payload, Mapping) else {}
++    at = datetime.fromtimestamp(float(event.timestamp), tz=UTC)
++    return {
++        "id": f"event:{event.event_id}",
++        "source": "event",
++        "type": event.type,
++        "actor": {"kind": kind, "name": _event_actor_name(event, kind)},
++        "action": _event_action(event.type, payload),
++        "at": at.isoformat(),
++        "age_seconds": _age_seconds(at, now),
++        "run_id": event.run_id or None,
++        "project_id": event.project_id or None,
++        "undo": _logged(),
++    }
++
++
++def project_approval_decision(
++    approval: DurableApproval, *, capability: str, now: datetime
++) -> dict[str, Any] | None:
++    """A human's approve/deny as an entry, or ``None`` while still pending."""
++
++    if approval.status is ApprovalStatus.PENDING or approval.resolved_at is None:
++        return None
++    at = _aware(approval.resolved_at)
++    verb = "Approved" if approval.status is ApprovalStatus.APPROVED else "Denied"
++    return {
++        "id": f"approval:{approval.request.request_id}",
++        "source": "approval",
++        "type": f"approval.{approval.status.value}",
++        "actor": {"kind": "human", "name": approval.actor or "Actor not recorded"},
++        "action": f"{verb} {capability or 'an effect'}",
++        "at": at.isoformat(),
++        "age_seconds": _age_seconds(at, now),
++        "run_id": approval.run_id,
++        "project_id": approval.project_id,
++        "request_id": approval.request.request_id,
++        "executed": approval.consumed_at is not None,
++        "undo": approval_undo(approval),
++    }
++
++
++def build_activity(
++    events: Iterable[Any],
++    approvals: Mapping[str, DurableApproval],
++    *,
++    visible_project_ids: set[str],
++    now: datetime,
++) -> list[dict[str, Any]]:
++    """Pure projection: visible events plus approval decisions, newest first.
++
++    Events without a Project, or in a Project the caller may not inspect, are
++    dropped (fail closed) rather than disclosed at Workspace scope.
++    """
++
++    entries: list[dict[str, Any]] = []
++    capability_of: dict[str, str] = {}
++    for event in events:
++        if not event.project_id or event.project_id not in visible_project_ids:
++            continue
++        entries.append(project_event(event, now=now))
++        if event.type == EVENT_APPROVAL_REQUIRED:
++            request_id = _text(event.payload.get("request_id"))
++            if request_id:
++                capability_of[request_id] = _text(event.payload.get("capability"))
++    for request_id, capability in capability_of.items():
++        approval = approvals.get(request_id)
++        if approval is None or approval.project_id not in visible_project_ids:
++            continue
++        entry = project_approval_decision(approval, capability=capability, now=now)
++        if entry is not None:
++            entries.append(entry)
++    entries.sort(key=lambda entry: (entry["at"], entry["id"]), reverse=True)
++    return entries
++
++
++def _capability_effects() -> Any | None:
++    from services.engine import get_engine
++
++    engine = get_engine()
++    container = getattr(getattr(engine, "_agent_port", None), "container", None)
++    return getattr(container, "capability_effects", None)
++
++
++async def _tail_events(event_store: Any, stream_id: str, *, limit: int) -> list[Any]:
++    """The newest ``limit`` events of one stream, in ascending order."""
++
++    after = 0
++    watermark = getattr(event_store, "stream_watermark", None)
++    if callable(watermark):
++        after = max(0, int(await watermark(stream_id)) - limit)
++    tail: deque[Any] = deque(maxlen=limit)
++    while True:
++        page = await event_store.list_stream(stream_id, after_sequence=after, limit=100)
++        tail.extend(page)
++        if len(page) < 100:
++            return list(tail)
++        after = page[-1].sequence
++
++
++async def workspace_activity(
++    user_id: str,
++    workspace_id: str,
++    *,
++    now: datetime,
++    limit: int = DEFAULT_ACTIVITY_LIMIT,
++) -> dict[str, Any] | None:
++    """The caller's activity log for one Workspace, or ``None`` if not a member."""
++
++    from services.hitl_authorization import authorized_project_ids
++    from services.workspace_authority import is_member
++
++    if not await is_member(user_id, workspace_id):
++        return None
++    limit = max(1, min(int(limit), MAX_ACTIVITY_LIMIT))
++    effects = _capability_effects()
++    event_store = getattr(effects, "event_store", None)
++    approval_store = getattr(effects, "approval_store", None)
++    body: dict[str, Any] = {
++        "workspace_id": workspace_id,
++        "generated_at": now.isoformat(),
++        "entries": [],
++        "events_available": event_store is not None,
++        "approvals_available": approval_store is not None,
++        "compensators": "none",
++    }
++    if event_store is None:
++        return body
++    visible = set(await authorized_project_ids(principal_id=user_id, workspace_id=workspace_id))
++    try:
++        events = await _tail_events(event_store, f"workspace:{workspace_id}", limit=limit)
++    except Exception:
++        logger.warning("activity log event read failed", exc_info=True)
++        body["events_available"] = False
++        return body
++    approvals: dict[str, DurableApproval] = {}
++    if approval_store is not None:
++        for event in events:
++            if event.type != EVENT_APPROVAL_REQUIRED or event.project_id not in visible:
++                continue
++            request_id = _text(event.payload.get("request_id"))
++            if not request_id or request_id in approvals:
++                continue
++            try:
++                approval = await approval_store.get(request_id)
++            except Exception:
++                logger.warning("activity log approval read failed", exc_info=True)
++                body["approvals_available"] = False
++                break
++            if approval is not None:
++                approvals[request_id] = approval
++    body["entries"] = build_activity(events, approvals, visible_project_ids=visible, now=now)
++    return body
++
++
++__all__ = [
++    "ACTOR_BY_EVENT",
++    "EVENT_APPROVAL_REVOKED",
++    "LOGGED_LABEL",
++    "approval_undo",
++    "build_activity",
++    "project_approval_decision",
++    "project_event",
++    "revoke_href",
++    "workspace_activity",
++]
+diff --git a/packages/hive-conductor/backend/tests/test_activity_log_undo.py b/packages/hive-conductor/backend/tests/test_activity_log_undo.py
+new file mode 100644
+index 00000000..ff4dc7b7
+--- /dev/null
++++ b/packages/hive-conductor/backend/tests/test_activity_log_undo.py
+@@ -0,0 +1,277 @@
++"""Undo v0: revoke a granted-but-unexecuted approval; honest activity log."""
++
++from __future__ import annotations
++
++from datetime import UTC, datetime, timedelta
++from types import SimpleNamespace
++
++import pytest
++from services.activity_log import LOGGED_LABEL, build_activity, revoke_href
++
++from maistro.capabilities.approval_store import (
++    ApprovalStatus,
++    DurableApproval,
++    InMemoryApprovalStore,
++    approval_request_digest,
++)
++from maistro.capabilities.slots.approval import ApprovalRequest
++from maistro.events.envelope import EventEnvelope, InMemoryEventStore
++from maistro.graph.durable_runs import InMemoryDurableRunStore
++
++
++def _load_sibling(name: str):
++    """Reuse the durable-approval pause seeding without a second copy of it."""
++    import importlib.util
++    from pathlib import Path
++
++    spec = importlib.util.spec_from_file_location(
++        f"_activity_{name}", Path(__file__).with_name(f"{name}.py")
++    )
++    assert spec is not None and spec.loader is not None
++    module = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(module)
++    return module
++
++
++_seed_approval_pause = _load_sibling("test_hitl_durable_approval")._seed_approval_pause
++
++
++@pytest.fixture
++def bound(monkeypatch: pytest.MonkeyPatch, admin_client):
++    from services import dag_agents
++    from services.engine import get_engine
++
++    graph_store = InMemoryDurableRunStore()
++    approvals = InMemoryApprovalStore()
++    events = InMemoryEventStore()
++    monkeypatch.setattr(dag_agents, "get_canonical_run_store", lambda: graph_store)
++    effects = SimpleNamespace(approval_store=approvals, event_store=events)
++    port = SimpleNamespace(container=SimpleNamespace(capability_effects=effects))
++    monkeypatch.setattr(get_engine(), "_agent_port", port)
++    return SimpleNamespace(
++        client=admin_client, graph_store=graph_store, approvals=approvals, events=events
++    )
++
++
++async def _approved(bound, run_id: str, request_id: str) -> tuple[str, str]:
++    workspace_id, project_id, _ = await _seed_approval_pause(
++        bound.graph_store, bound.approvals, run_id=run_id, request_id=request_id
++    )
++    response = bound.client.post(
++        f"/v1/hitl/{run_id}/effect/answer",
++        json={"approved": True, "expected_approval_request_id": request_id},
++    )
++    assert response.status_code == 200, response.text
++    return workspace_id, project_id
++
++
++# --- revoke door -------------------------------------------------------------
++
++
++async def test_revoke_granted_unexecuted_approval(bound) -> None:
++    workspace_id, project_id = await _approved(bound, "undo-ok", "apr-undo-ok")
++
++    response = bound.client.post(revoke_href("apr-undo-ok"))
++    assert response.status_code == 200, response.text
++    body = response.json()
++    assert body["newly_revoked"] is True and body["undo"] == "ok"
++    stored = await bound.approvals.get("apr-undo-ok")
++    assert stored is not None and stored.revoked_at is not None and stored.revoked_by
++
++    # The effect's claim now sees the withdrawal and refuses to release it.
++    claimed = await bound.approvals.consume("apr-undo-ok")
++    assert claimed.revoked_at is not None and claimed.consumed_at is None
++
++    stream = await bound.events.list_stream(f"workspace:{workspace_id}")
++    revoked_events = [e for e in stream if e.type == "capability.invocation.approval_revoked"]
++    assert len(revoked_events) == 1
++    assert revoked_events[0].project_id == project_id
++
++    again = bound.client.post(revoke_href("apr-undo-ok"))
++    assert again.status_code == 200
++    assert again.json()["newly_revoked"] is False
++    stream = await bound.events.list_stream(f"workspace:{workspace_id}")
++    assert sum(e.type == "capability.invocation.approval_revoked" for e in stream) == 1
++
++
++async def test_revoke_after_effect_claimed_is_refused_as_logged(bound) -> None:
++    await _approved(bound, "undo-late", "apr-undo-late")
++    await bound.approvals.consume("apr-undo-late")
++
++    response = bound.client.post(revoke_href("apr-undo-late"))
++    assert response.status_code == 409
++    assert response.json()["detail"]["undo"] == "logged"
++    stored = await bound.approvals.get("apr-undo-late")
++    assert stored is not None and stored.revoked_at is None
++
++
++async def test_revoke_pending_approval_is_409(bound) -> None:
++    await _seed_approval_pause(
++        bound.graph_store, bound.approvals, run_id="undo-pending", request_id="apr-undo-pending"
++    )
++    response = bound.client.post(revoke_href("apr-undo-pending"))
++    assert response.status_code == 409
++    assert (await bound.approvals.get("apr-undo-pending")).revoked_at is None
++
++
++def test_revoke_unknown_approval_is_404(bound) -> None:
++    assert bound.client.post(revoke_href("apr-missing")).status_code == 404
++
++
++# --- activity route ------------------------------------------------------------
++
++
++async def _ask(bound, workspace_id: str, project_id: str, request_id: str) -> None:
++    await bound.events.append(
++        EventEnvelope(
++            type="capability.invocation.approval_required",
++            workspace_id=workspace_id,
++            project_id=project_id,
++            run_id="r",
++            source="maistro.capabilities",
++            payload={"request_id": request_id, "capability": "external_write", "rule": "review"},
++        )
++    )
++
++
++async def test_activity_route_offers_revoke_then_reports_the_revocation(bound) -> None:
++    workspace_id, project_id = await _approved(bound, "undo-feed", "apr-undo-feed")
++    await _ask(bound, workspace_id, project_id, "apr-undo-feed")
++
++    body = bound.client.get(f"/v1/workspaces/{workspace_id}/activity").json()
++    assert body["compensators"] == "none"
++    decision = next(e for e in body["entries"] if e["id"] == "approval:apr-undo-feed")
++    assert decision["actor"]["kind"] == "human"
++    assert decision["undo"]["available"] is True
++    assert decision["undo"]["action"]["href"] == revoke_href("apr-undo-feed")
++    ask = next(e for e in body["entries"] if e["type"].endswith("approval_required"))
++    assert ask["actor"]["kind"] == "gate"
++    assert ask["undo"]["label"] == LOGGED_LABEL
++    assert all(isinstance(e["age_seconds"], int) for e in body["entries"])
++
++    assert bound.client.post(revoke_href("apr-undo-feed")).status_code == 200
++    body = bound.client.get(f"/v1/workspaces/{workspace_id}/activity").json()
++    decision = next(e for e in body["entries"] if e["id"] == "approval:apr-undo-feed")
++    assert decision["undo"]["available"] is False
++    assert decision["undo"]["label"].startswith("Revoked by ")
++    revoked = [e for e in body["entries"] if e["type"].endswith("approval_revoked")]
++    assert len(revoked) == 1 and revoked[0]["actor"]["kind"] == "human"
++
++
++def test_activity_route_unknown_workspace_is_404(bound) -> None:
++    assert bound.client.get("/v1/workspaces/ws-nope/activity").status_code == 404
++
++
++# --- pure projection -----------------------------------------------------------
++
++_NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
++
++
++def _approval(request_id: str, *, project_id: str = "p1") -> DurableApproval:
++    return DurableApproval(
++        request=ApprovalRequest(
++            request_id=request_id,
++            action="invoke:external_write",
++            params={},
++            tier="policy",
++            requester="nr-1",
++        ),
++        workspace_id="ws",
++        project_id=project_id,
++        run_id="run-1",
++        node_run_id="nr-1",
++        attempt_id="a-1",
++        binding_id="b-1",
++        effect_key=f"k-{request_id}",
++        request_digest=approval_request_digest({}),
++    )
++
++
++def _settled(request_id: str, **update) -> DurableApproval:
++    base = _approval(request_id).model_copy(
++        update={
++            "status": ApprovalStatus.APPROVED,
++            "actor": "alice",
++            "resolved_at": _NOW - timedelta(minutes=5),
++        }
++    )
++    return DurableApproval.model_validate({**base.model_dump(), **update})
++
++
++def _event(event_type: str, *, project_id: str = "p1", **payload) -> EventEnvelope:
++    return EventEnvelope(
++        type=event_type,
++        workspace_id="ws",
++        project_id=project_id,
++        timestamp=(_NOW - timedelta(hours=1)).timestamp(),
++        payload=payload,
++    )
++
++
++def test_projection_undo_is_real_only_for_unclaimed_approvals() -> None:
++    events = [
++        _event("capability.invocation.approval_required", request_id=rid, capability="x")
++        for rid in ("open", "ran", "withdrawn", "denied", "waiting")
++    ]
++    approvals = {
++        "open": _settled("open"),
++        "ran": _settled("ran", consumed_at=_NOW - timedelta(minutes=1)),
++        "withdrawn": _settled(
++            "withdrawn", revoked_at=_NOW - timedelta(minutes=2), revoked_by="bob"
++        ),
++        "denied": _settled("denied", status=ApprovalStatus.DENIED),
++        "waiting": _approval("waiting"),
++    }
++    entries = build_activity(events, approvals, visible_project_ids={"p1"}, now=_NOW)
++    by_id = {e["id"]: e for e in entries}
++
++    assert by_id["approval:open"]["undo"]["available"] is True
++    assert by_id["approval:open"]["undo"]["token"] == "ok"
++    assert by_id["approval:ran"]["undo"] == {
++        "available": False,
++        "token": "logged",
++        "label": LOGGED_LABEL,
++        "action": None,
++    }
++    assert by_id["approval:ran"]["executed"] is True
++    assert by_id["approval:withdrawn"]["undo"]["label"] == "Revoked by bob before it ran"
++    assert by_id["approval:denied"]["undo"]["token"] == "logged"
++    assert "approval:waiting" not in by_id  # still pending: no decision to show
++    assert by_id["approval:open"]["age_seconds"] == 300
++    # Newest first.
++    assert [e["at"] for e in entries] == sorted((e["at"] for e in entries), reverse=True)
++    # No entry ever claims a partial compensation: nothing can produce one.
++    assert all(e["undo"]["token"] != "partial" for e in entries)
++
++
++def test_projection_actor_kinds_come_from_the_fixed_table() -> None:
++    entries = build_activity(
++        [
++            _event("capability.invocation.policy_decision", decision="deny", rule="no-prod"),
++            _event("capability.invocation.completed", capability="x"),
++            _event("run.decision.approved"),
++            _event("something.new"),
++        ],
++        {},
++        visible_project_ids={"p1"},
++        now=_NOW,
++    )
++    kinds = {e["type"]: e["actor"] for e in entries}
++    assert kinds["capability.invocation.policy_decision"] == {"kind": "gate", "name": "no-prod"}
++    assert kinds["capability.invocation.completed"]["kind"] == "agent"
++    assert kinds["run.decision.approved"] == {"kind": "human", "name": "Actor not recorded"}
++    assert kinds["something.new"]["kind"] == "system"
++    assert all(e["undo"]["label"] == LOGGED_LABEL for e in entries)
++
++
++def test_projection_drops_events_outside_visible_projects() -> None:
++    entries = build_activity(
++        [
++            _event("capability.invocation.approval_required", project_id="secret", request_id="s"),
++            _event("capability.invocation.completed", project_id=""),
++        ],
++        {"s": _settled("s")},
++        visible_project_ids={"p1"},
++        now=_NOW,
++    )
++    assert entries == []
+diff --git a/packages/hive-conductor/frontend/src/App.tsx b/packages/hive-conductor/frontend/src/App.tsx
+index 1b695c12..e10f1aed 100644
+--- a/packages/hive-conductor/frontend/src/App.tsx
++++ b/packages/hive-conductor/frontend/src/App.tsx
+@@ -21,6 +21,7 @@ import Setup from "./pages/Setup";
+ // Setup and Login (above) stay eager -- one of them is needed for the very
+ // first paint of every session, so splitting them would only add a round
+ // trip with nothing to show meanwhile.
++const Activity = lazy(() => import("./pages/Activity"));
+ const Approvals = lazy(() => import("./pages/Approvals"));
+ const Attention = lazy(() => import("./pages/Attention"));
+ const AuditLog = lazy(() => import("./pages/AuditLog"));
+@@ -204,6 +205,8 @@ function AppRoutes() {
+                   {/* #1049: Attention is the Workspace orchestration inbox
+                       (read-only projection). Home links default here. */}
+                   <Route path="attention" element={<Attention />} />
++                  {/* Undo v0: activity log ("what happened, and who decided"). */}
++                  <Route path="activity" element={<Activity />} />
+                   <Route path="missions" element={<Missions />} />
+                   <Route path="backlog" element={<Backlog />} />
+                   {/* #2278 / Parity P-1: approvals projection over the same
+diff --git a/packages/hive-conductor/frontend/src/api/types.gen.ts b/packages/hive-conductor/frontend/src/api/types.gen.ts
+index 28775bfe..612661ed 100644
+--- a/packages/hive-conductor/frontend/src/api/types.gen.ts
++++ b/packages/hive-conductor/frontend/src/api/types.gen.ts
+@@ -2662,6 +2662,33 @@ export interface paths {
+         patch?: never;
+         trace?: never;
+     };
++    "/v1/hitl/approvals/{request_id}/revoke": {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        get?: never;
++        put?: never;
++        /**
++         * Revoke Durable Approval
++         * @description Undo v0: withdraw a granted approval whose effect has not claimed it yet.
++         *
++         *     The store linearizes this against the governed effect's claim
++         *     (``ApprovalStore.consume``): a revoke that wins stops the effect at its
++         *     resume gate; one that loses is refused with 409 and ``undo: logged``,
++         *     because nothing compensates an effect that already ran. Authority is the
++         *     same intersection that settles a decision: approver authority plus live
++         *     Project access to the Run the approval belongs to.
++         */
++        post: operations["revoke_durable_approval_v1_hitl_approvals__request_id__revoke_post"];
++        delete?: never;
++        options?: never;
++        head?: never;
++        patch?: never;
++        trace?: never;
++    };
+     "/v1/hitl/expire": {
+         parameters: {
+             query?: never;
+@@ -5365,6 +5392,23 @@ export interface paths {
+         patch: operations["update_workspace_v1_workspaces__workspace_id__patch"];
+         trace?: never;
+     };
++    "/v1/workspaces/{workspace_id}/activity": {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        /** Get Workspace Activity */
++        get: operations["get_workspace_activity_v1_workspaces__workspace_id__activity_get"];
++        put?: never;
++        post?: never;
++        delete?: never;
++        options?: never;
++        head?: never;
++        patch?: never;
++        trace?: never;
++    };
+     "/v1/workspaces/{workspace_id}/agent": {
+         parameters: {
+             query?: never;
+@@ -14224,6 +14268,39 @@ export interface operations {
+             };
+         };
+     };
++    revoke_durable_approval_v1_hitl_approvals__request_id__revoke_post: {
++        parameters: {
++            query?: never;
++            header?: never;
++            path: {
++                request_id: string;
++            };
++            cookie?: never;
++        };
++        requestBody?: never;
++        responses: {
++            /** @description Successful Response */
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": {
++                        [key: string]: unknown;
++                    };
++                };
++            };
++            /** @description Validation Error */
++            422: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["HTTPValidationError"];
++                };
++            };
++        };
++    };
+     expire_human_work_v1_hitl_expire_post: {
+         parameters: {
+             query?: {
+@@ -19180,6 +19257,41 @@ export interface operations {
+             };
+         };
+     };
++    get_workspace_activity_v1_workspaces__workspace_id__activity_get: {
++        parameters: {
++            query?: {
++                limit?: number;
++            };
++            header?: never;
++            path: {
++                workspace_id: string;
++            };
++            cookie?: never;
++        };
++        requestBody?: never;
++        responses: {
++            /** @description Successful Response */
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": {
++                        [key: string]: unknown;
++                    };
++                };
++            };
++            /** @description Validation Error */
++            422: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["HTTPValidationError"];
++                };
++            };
++        };
++    };
+     get_workspace_agent_v1_workspaces__workspace_id__agent_get: {
+         parameters: {
+             query?: never;
+diff --git a/packages/hive-conductor/frontend/src/components/AppShell.tsx b/packages/hive-conductor/frontend/src/components/AppShell.tsx
+index 3e3247bc..6cea6328 100644
+--- a/packages/hive-conductor/frontend/src/components/AppShell.tsx
++++ b/packages/hive-conductor/frontend/src/components/AppShell.tsx
+@@ -35,6 +35,7 @@ import {
+   Terminal,
+   Container,
+   ClipboardCheck,
++  History,
+ } from "lucide-react";
+ 
+ const fullNav = [
+@@ -50,6 +51,9 @@ const fullNav = [
+   // #2278: minimal approvals projection (capability inbox + HITL) — same
+   // authority as API/CLI; not a parallel store.
+   { to: "/approvals", icon: ClipboardCheck, label: "Approvals" },
++  // Undo v0: activity log over canonical events + approval decisions. Same
++  // dags.write read scope as Attention; Revoke is the only undo it offers.
++  { to: "/activity", icon: History, label: "Activity" },
+   // #95: Design Studio is the parent creative-production surface, so it is a
+   // first-class nav destination at its canonical route. Canvas is a tool it
+   // consumes, not a sibling studio; the implementation-era /cli/canvas path is
+diff --git a/packages/hive-conductor/frontend/src/lib/activity.ts b/packages/hive-conductor/frontend/src/lib/activity.ts
+new file mode 100644
+index 00000000..075bba78
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/lib/activity.ts
+@@ -0,0 +1,97 @@
++/** Workspace activity log wire shapes (undo v0). Under `lib/` for the typed-client ratchet.
++ *
++ * The server projects canonical events and approval decisions; the UI never
++ * infers an actor, a status or an undo outcome. `undo.available` is the only
++ * thing that shows a button, and only the server sets it.
++ */
++
++import { ApiError } from "./api";
++
++export type ActivityActorKind = "human" | "agent" | "gate" | "system";
++export type UndoToken = "ok" | "partial" | "logged";
++
++export type ActivityUndo = {
++  available: boolean;
++  token: UndoToken;
++  label: string;
++  action: { method: "POST"; href: string } | null;
++};
++
++export type ActivityEntry = {
++  id: string;
++  source: "event" | "approval";
++  type: string;
++  actor: { kind: ActivityActorKind; name: string };
++  action: string;
++  at: string;
++  age_seconds: number;
++  run_id: string | null;
++  project_id: string | null;
++  request_id?: string;
++  executed?: boolean;
++  undo: ActivityUndo;
++};
++
++export type ActivityPayload = {
++  workspace_id: string;
++  generated_at: string;
++  entries: ActivityEntry[];
++  events_available: boolean;
++  approvals_available: boolean;
++  compensators: string;
++};
++
++export function activityPath(workspaceId: string): string {
++  return `/v1/workspaces/${encodeURIComponent(workspaceId)}/activity`;
++}
++
++export const ACTOR_LABELS: Record<ActivityActorKind, string> = {
++  human: "Person",
++  agent: "Agent",
++  gate: "Gate",
++  system: "System",
++};
++
++/** Eight hours, matching `--age-stale-after` in workspace-tokens.css. */
++export const AGE_STALE_AFTER_SECONDS = 8 * 60 * 60;
++
++export function formatAge(seconds: number): string {
++  if (!Number.isFinite(seconds) || seconds < 0) return "age not recorded";
++  if (seconds < 60) return "just now";
++  const minutes = Math.floor(seconds / 60);
++  if (minutes < 60) return `${minutes}m ago`;
++  const hours = Math.floor(minutes / 60);
++  if (hours < 48) return `${hours}h ago`;
++  return `${Math.floor(hours / 24)}d ago`;
++}
++
++/** Parse the one revoke door the server may advertise; refuse anything else. */
++export function revokeRequestIdOf(href: string): string | null {
++  const match = /^\/v1\/hitl\/approvals\/([^/]+)\/revoke$/.exec(href);
++  return match ? match[1] : null;
++}
++
++/** `requestId` must come from `revokeRequestIdOf` (no slash can survive it). */
++export async function revokeApproval(requestId: string): Promise<unknown> {
++  // Bare `fetch` + literal path: shipped-surface-truth discovers mutating
++  // browser calls by scanning fetch sites, not apiPost helpers.
++  const response = await fetch(`/v1/hitl/approvals/${requestId}/revoke`, {
++    method: "POST",
++    credentials: "same-origin",
++  });
++  if (!response.ok) {
++    let detail = response.statusText;
++    try {
++      const body = (await response.json()) as { detail?: unknown };
++      if (typeof body.detail === "string") detail = body.detail;
++      else if (body.detail && typeof body.detail === "object") {
++        const error = (body.detail as { error?: unknown }).error;
++        if (typeof error === "string") detail = error;
++      }
++    } catch {
++      // keep statusText
++    }
++    throw new ApiError(detail || "Revoke failed", response.status, "/v1/hitl/approvals/.../revoke");
++  }
++  return response.json();
++}
+diff --git a/packages/hive-conductor/frontend/src/pages/Activity.tsx b/packages/hive-conductor/frontend/src/pages/Activity.tsx
+new file mode 100644
+index 00000000..ce71cacb
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/pages/Activity.tsx
+@@ -0,0 +1,252 @@
++// Workspace activity log (undo v0): "What happened, and who decided".
++//
++// A projection of canonical events and approval decisions served by
++// GET /v1/workspaces/{id}/activity. The page never infers an actor, a status
++// or an undo outcome: the actor colour comes from the server's `actor.kind`,
++// the age from `age_seconds`, and the only button is the one the server marks
++// `undo.available` (Revoke on a granted approval whose effect has not run).
++// Everything else carries the honest outcome label the server sends.
++
++import { useCallback, useEffect, useRef, useState } from "react";
++import { ApiError, apiGet } from "../lib/api";
++import type { ActivityEntry, ActivityPayload } from "../lib/activity";
++import {
++  ACTOR_LABELS,
++  AGE_STALE_AFTER_SECONDS,
++  activityPath,
++  formatAge,
++  revokeApproval,
++  revokeRequestIdOf,
++} from "../lib/activity";
++import { useWorkspaces } from "../context/WorkspaceContext";
++import { useAuthorizedAction } from "../components/Elevation";
++import { Card, EmptyState, LoadingSpinner, PageHeader } from "../components/shared";
++
++const UNDO_STYLE: Record<string, { color: string; background: string }> = {
++  ok: { color: "var(--undo-ok-fg)", background: "var(--undo-ok-bg)" },
++  partial: { color: "var(--undo-partial-fg)", background: "var(--undo-partial-bg)" },
++  logged: { color: "var(--undo-logged-fg)", background: "transparent" },
++};
++
++function ActorBadge({ entry }: { entry: ActivityEntry }) {
++  const kind = entry.actor.kind;
++  return (
++    <span
++      data-testid="activity-actor"
++      data-actor-kind={kind}
++      style={{
++        display: "inline-flex",
++        gap: 6,
++        alignItems: "baseline",
++        fontSize: 12,
++        padding: "2px 8px",
++        borderRadius: 999,
++        color: `var(--actor-${kind})`,
++        background: `var(--actor-${kind}-soft)`,
++      }}
++    >
++      <strong>{ACTOR_LABELS[kind]}</strong>
++      <span>{entry.actor.name}</span>
++    </span>
++  );
++}
++
++function UndoCell({
++  entry,
++  busy,
++  onRevoke,
++}: {
++  entry: ActivityEntry;
++  busy: boolean;
++  onRevoke: (requestId: string) => void;
++}) {
++  const requestId =
++    entry.undo.available && entry.undo.action ? revokeRequestIdOf(entry.undo.action.href) : null;
++  if (requestId) {
++    return (
++      <button
++        type="button"
++        disabled={busy}
++        data-testid="activity-revoke"
++        aria-label={`Revoke approval: ${entry.action}`}
++        onClick={() => onRevoke(requestId)}
++      >
++        {busy ? "Revoking…" : entry.undo.label}
++      </button>
++    );
++  }
++  const style = UNDO_STYLE[entry.undo.token] ?? UNDO_STYLE.logged;
++  return (
++    <span
++      data-testid="activity-undo-label"
++      data-undo-token={entry.undo.token}
++      style={{ fontSize: 12, padding: "2px 6px", borderRadius: 4, ...style }}
++    >
++      {entry.undo.label}
++    </span>
++  );
++}
++
++export default function Activity() {
++  const { activeWorkspaceId, ready: workspacesReady } = useWorkspaces();
++  const authorizedAction = useAuthorizedAction();
++  const [payload, setPayload] = useState<ActivityPayload | null>(null);
++  const [loading, setLoading] = useState(true);
++  const [error, setError] = useState<string | null>(null);
++  const [notice, setNotice] = useState<string | null>(null);
++  const [busyId, setBusyId] = useState<string | null>(null);
++  const loadGenerationRef = useRef(0);
++  const activeWorkspaceIdRef = useRef(activeWorkspaceId);
++  useEffect(() => {
++    activeWorkspaceIdRef.current = activeWorkspaceId;
++  }, [activeWorkspaceId]);
++
++  const load = useCallback(async () => {
++    const workspaceId = activeWorkspaceIdRef.current;
++    const generation = ++loadGenerationRef.current;
++    const current = () =>
++      generation === loadGenerationRef.current && activeWorkspaceIdRef.current === workspaceId;
++    if (!workspaceId) {
++      setPayload(null);
++      setError(null);
++      setLoading(false);
++      return;
++    }
++    setLoading(true);
++    try {
++      const data = await apiGet<ActivityPayload>(activityPath(workspaceId));
++      if (!current()) return;
++      setPayload(data);
++      setError(null);
++    } catch (e) {
++      if (!current()) return;
++      setError(e instanceof ApiError ? e.message : "Couldn't load the activity log.");
++      setPayload(null);
++    } finally {
++      if (current()) setLoading(false);
++    }
++  }, []);
++
++  useEffect(() => {
++    if (!workspacesReady) return;
++    const first = setTimeout(() => void load(), 0);
++    return () => {
++      clearTimeout(first);
++      loadGenerationRef.current += 1;
++    };
++  }, [load, workspacesReady, activeWorkspaceId]);
++
++  const onRevoke = useCallback(
++    async (requestId: string) => {
++      setBusyId(requestId);
++      setNotice(null);
++      try {
++        await authorizedAction("dags.write", () => revokeApproval(requestId));
++        setNotice("Approval revoked. Its effect will not run.");
++      } catch (e) {
++        // A 409 means the effect claimed the approval first: say so plainly.
++        setNotice(
++          e instanceof ApiError && e.status === 409
++            ? `Couldn't revoke: ${e.message}`
++            : e instanceof ApiError
++              ? e.message
++              : "Couldn't revoke the approval.",
++        );
++      } finally {
++        setBusyId(null);
++        void load();
++      }
++    },
++    [authorizedAction, load],
++  );
++
++  const entries = payload?.entries ?? [];
++
++  return (
++    <div style={{ padding: 16 }} data-testid="workspace-activity">
++      <PageHeader
++        title="Activity"
++        subtitle="What happened, and who decided. Revoke appears only on an approval whose effect has not run yet; nothing else can be undone, and each entry says so."
++        helpHref="/docs#workspaces"
++      />
++      {!workspacesReady || loading ? (
++        <div aria-busy="true" aria-label="Loading activity">
++          <LoadingSpinner />
++        </div>
++      ) : !activeWorkspaceId ? (
++        <EmptyState title="No Workspace selected" action="Open a Workspace tab to load activity" />
++      ) : error ? (
++        <Card>
++          <p
++            style={{ margin: 0, color: "var(--face-error-fg)" }}
++            data-testid="activity-error"
++            role="alert"
++          >
++            {error}
++          </p>
++          <button type="button" onClick={() => void load()} style={{ marginTop: 8 }}>
++            Retry
++          </button>
++        </Card>
++      ) : (
++        <>
++          {notice ? (
++            <p role="status" data-testid="activity-notice" style={{ fontSize: 13 }}>
++              {notice}
++            </p>
++          ) : null}
++          {payload && !payload.events_available ? (
++            <p data-testid="activity-events-unavailable" style={{ fontSize: 13, color: "var(--face-error-fg)" }}>
++              The canonical event stream is unavailable, so this log may be incomplete.
++            </p>
++          ) : null}
++          {payload && !payload.approvals_available ? (
++            <p data-testid="activity-approvals-unavailable" style={{ fontSize: 13, color: "var(--face-error-fg)" }}>
++              Approval decisions are unavailable, so no revoke can be offered right now.
++            </p>
++          ) : null}
++          {entries.length === 0 ? (
++            <EmptyState title="Nothing recorded in this Workspace yet" />
++          ) : (
++            <ol
++              style={{ listStyle: "none", margin: "12px 0 0", padding: 0, display: "grid", gap: 8 }}
++              data-testid="activity-entries"
++            >
++              {entries.map((entry) => {
++                const stale = entry.age_seconds >= AGE_STALE_AFTER_SECONDS;
++                return (
++                  <li key={entry.id} data-testid="activity-entry">
++                    <Card>
++                      <div
++                        style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}
++                      >
++                        <ActorBadge entry={entry} />
++                        <span style={{ flex: "1 1 240px", fontSize: 14 }}>{entry.action}</span>
++                        <time
++                          dateTime={entry.at}
++                          title={entry.at}
++                          data-testid="activity-age"
++                          style={{
++                            fontSize: 12,
++                            color: stale ? "var(--age-stale)" : "var(--age-fresh)",
++                          }}
++                        >
++                          {formatAge(entry.age_seconds)}
++                        </time>
++                        <UndoCell
++                          entry={entry}
++                          busy={busyId !== null && busyId === entry.request_id}
++                          onRevoke={(requestId) => void onRevoke(requestId)}
++                        />
++                      </div>
++                    </Card>
++                  </li>
++                );
++              })}
++            </ol>
++          )}
++        </>
++      )}
++    </div>
++  );
++}
+diff --git a/packages/maistro-core/src/maistro/capabilities/__init__.py b/packages/maistro-core/src/maistro/capabilities/__init__.py
+index b208c1ae..27d2a34d 100644
+--- a/packages/maistro-core/src/maistro/capabilities/__init__.py
++++ b/packages/maistro-core/src/maistro/capabilities/__init__.py
+@@ -3,6 +3,7 @@
+ from __future__ import annotations
+ 
+ from maistro.capabilities.approval_store import (
++    ApprovalAlreadyConsumed,
+     ApprovalPolicyViolation,
+     ApprovalStatus,
+     DurableApproval,
+@@ -119,6 +120,7 @@ __all__ = [
+     "IMAGE_GENERATE_CAPABILITY",
+     "PREFERRED_CODEX_PROVIDER",
+     "ActionGate",
++    "ApprovalAlreadyConsumed",
+     "ApprovalAuthority",
+     "ApprovalEvidence",
+     "ApprovalPolicyViolation",
+diff --git a/packages/maistro-core/src/maistro/capabilities/approval_store.py b/packages/maistro-core/src/maistro/capabilities/approval_store.py
+index d87eabcf..09b56049 100644
+--- a/packages/maistro-core/src/maistro/capabilities/approval_store.py
++++ b/packages/maistro-core/src/maistro/capabilities/approval_store.py
+@@ -100,6 +100,16 @@ class ApprovalPolicyViolation(ValueError):
+     """
+ 
+ 
++class ApprovalAlreadyConsumed(ApprovalPolicyViolation):
++    """A revoke arrived after the governed effect already claimed the decision.
++
++    Consumption is the linearization point between "withdraw this decision" and
++    "release the effect": both take the same store lock, so exactly one wins. A
++    revoke that loses must say so rather than record a withdrawal that cannot
++    stop anything (undo v0 — no compensator runs).
++    """
++
++
+ #: The correlation fields an approval is looked up by; none may be blank.
+ _IDENTITY_FIELDS = (
+     "workspace_id",
+@@ -147,6 +157,9 @@ class DurableApproval(BaseModel):
+     #: Withdrawal: a settled decision that no longer authorizes the effect.
+     revoked_at: datetime | None = None
+     revoked_by: str = ""
++    #: When the governed effect claimed this approved decision for execution.
++    #: Set atomically with the revocation check; after it, revoke is refused.
++    consumed_at: datetime | None = None
+ 
+     @model_validator(mode="after")
+     def _validate_state(self) -> DurableApproval:
+@@ -217,6 +230,8 @@ class DurableApproval(BaseModel):
+ 
+         if (self.revoked_at is None) != (not self.revoked_by.strip()):
+             raise ValueError("revocation requires both revoked_at and the revoking principal")
++        if self.consumed_at is not None and self.status is not ApprovalStatus.APPROVED:
++            raise ValueError("only an approved decision can be consumed by its effect")
+ 
+     @property
+     def effect_identity(self) -> tuple[str, str, str, str]:
+@@ -313,6 +328,8 @@ class ApprovalStore(Protocol):
+         actor: str,
+     ) -> DurableApproval: ...
+ 
++    async def consume(self, request_id: str) -> DurableApproval: ...
++
+ 
+ def _require_actor(actor: str) -> None:
+     """Reject decisions that cannot be attributed to a verified principal."""
+@@ -625,6 +642,31 @@ def _revocation_update(*, actor: str, now: datetime) -> dict[str, Any]:
+     return {"revoked_at": now, "revoked_by": actor}
+ 
+ 
++def _refuse_revoke_after_consumption(existing: DurableApproval) -> None:
++    """A decision the effect already claimed cannot be withdrawn (undo v0)."""
++
++    if existing.consumed_at is not None:
++        raise ApprovalAlreadyConsumed(
++            f"approval {existing.request.request_id!r} was already claimed by its effect "
++            "and cannot be revoked"
++        )
++
++
++def _consumption_update(existing: DurableApproval, *, now: datetime) -> dict[str, Any] | None:
++    """The claim an executing effect writes, or ``None`` when nothing changes.
++
++    A revoked, unapproved or already-claimed row is returned untouched: the
++    caller reads ``revoked_at``/``status`` off the result and refuses, and a
++    retried Attempt re-claims idempotently.
++    """
++
++    if existing.revoked_at is not None:
++        return None
++    if existing.status is not ApprovalStatus.APPROVED or existing.consumed_at is not None:
++        return None
++    return {"consumed_at": now}
++
++
+ class InMemoryApprovalStore:
+     def __init__(self) -> None:
+         self._items: dict[str, DurableApproval] = {}
+@@ -702,12 +744,25 @@ class InMemoryApprovalStore:
+                 raise KeyError(f"approval request {request_id!r} does not exist")
+             if existing.revoked_at is not None:
+                 return existing.model_copy(deep=True)
++            _refuse_revoke_after_consumption(existing)
+             revoked = existing.model_copy(
+                 update=_revocation_update(actor=actor, now=datetime.now(UTC))
+             )
+             self._items[request_id] = revoked
+             return revoked.model_copy(deep=True)
+ 
++    async def consume(self, request_id: str) -> DurableApproval:
++        async with self._lock:
++            existing = self._items.get(request_id)
++            if existing is None:
++                raise KeyError(f"approval request {request_id!r} does not exist")
++            update = _consumption_update(existing, now=datetime.now(UTC))
++            if update is None:
++                return existing.model_copy(deep=True)
++            consumed = existing.model_copy(update=update)
++            self._items[request_id] = consumed
++            return consumed.model_copy(deep=True)
++
+ 
+ class SqliteApprovalStore:
+     """SQLite persistence for approval requests that survive process restart."""
+@@ -885,6 +940,7 @@ CREATE TABLE IF NOT EXISTS capability_approvals (
+                 if existing.revoked_at is not None:
+                     await self._conn.commit()
+                     return existing
++                _refuse_revoke_after_consumption(existing)
+                 revoked = existing.model_copy(
+                     update=_revocation_update(actor=actor, now=datetime.now(UTC))
+                 )
+@@ -898,6 +954,35 @@ CREATE TABLE IF NOT EXISTS capability_approvals (
+                 await self._conn.rollback()
+                 raise
+ 
++    async def consume(self, request_id: str) -> DurableApproval:
++        """Claim an approved decision for execution under the revoke write lock."""
++
++        async with self._lock:
++            await self._conn.execute("BEGIN IMMEDIATE")
++            try:
++                cursor = await self._conn.execute(
++                    "SELECT payload FROM capability_approvals WHERE request_id = ?",
++                    (request_id,),
++                )
++                row = await cursor.fetchone()
++                if row is None:
++                    raise KeyError(f"approval request {request_id!r} does not exist")
++                existing = DurableApproval.model_validate_json(str(row[0]))
++                update = _consumption_update(existing, now=datetime.now(UTC))
++                if update is None:
++                    await self._conn.commit()
++                    return existing
++                consumed = existing.model_copy(update=update)
++                await self._conn.execute(
++                    "UPDATE capability_approvals SET payload = ? WHERE request_id = ?",
++                    (consumed.model_dump_json(), request_id),
++                )
++                await self._conn.commit()
++                return consumed
++            except BaseException:
++                await self._conn.rollback()
++                raise
++
+ 
+ class PgApprovalStore:
+     """PostgreSQL approval persistence with database-enforced effect identity."""
+@@ -1029,6 +1114,7 @@ class PgApprovalStore:
+             existing = _approval_from_payload(row["payload"])
+             if existing.revoked_at is not None:
+                 return existing
++            _refuse_revoke_after_consumption(existing)
+             revoked = existing.model_copy(
+                 update=_revocation_update(actor=actor, now=datetime.now(UTC))
+             )
+@@ -1039,6 +1125,28 @@ class PgApprovalStore:
+             )
+             return revoked
+ 
++    async def consume(self, request_id: str) -> DurableApproval:
++        """Claim an approved decision under the same row lock revoke takes."""
++
++        async with self._pool.acquire() as conn, conn.transaction():
++            row = await conn.fetchrow(
++                "SELECT payload FROM capability_approvals WHERE request_id=$1 FOR UPDATE",
++                request_id,
++            )
++            if row is None:
++                raise KeyError(f"approval request {request_id!r} does not exist")
++            existing = _approval_from_payload(row["payload"])
++            update = _consumption_update(existing, now=datetime.now(UTC))
++            if update is None:
++                return existing
++            consumed = existing.model_copy(update=update)
++            await conn.execute(
++                "UPDATE capability_approvals SET payload=$1::jsonb WHERE request_id=$2",
++                consumed.model_dump_json(),
++                request_id,
++            )
++            return consumed
++
+ 
+ def _approval_from_payload(payload: Any) -> DurableApproval:
+     if isinstance(payload, str):
+@@ -1049,6 +1157,7 @@ def _approval_from_payload(payload: Any) -> DurableApproval:
+ __all__ = [
+     "APPROVAL_DECISION_WINDOW",
+     "MAX_APPROVAL_DECISION_WINDOW",
++    "ApprovalAlreadyConsumed",
+     "ApprovalPolicyViolation",
+     "ApprovalStatus",
+     "ApprovalStore",
+diff --git a/packages/maistro-core/src/maistro/capabilities/governed_invocation.py b/packages/maistro-core/src/maistro/capabilities/governed_invocation.py
+index 25000714..9c6899c5 100644
+--- a/packages/maistro-core/src/maistro/capabilities/governed_invocation.py
++++ b/packages/maistro-core/src/maistro/capabilities/governed_invocation.py
+@@ -676,6 +676,21 @@ class GovernedInvocationExecutionService:
+                 approved_verdict.reason
+                 or "approved capability invocation was not accepted by policy"
+             )
++        if self._approvals is not None:
++            # Linearize against revoke: the claim and a withdrawal take the same
++            # store lock, so a revoke that landed after the gate above (while
++            # policy was re-asked) still stops the effect, and one that lands
++            # after this claim is refused instead of recorded as if it worked.
++            claimed = await self._approvals.consume(approval.request.request_id)
++            if claimed.revoked_at is not None:
++                raise InvocationDenied(
++                    f"approval {approval.request.request_id!r} was revoked by "
++                    f"{claimed.revoked_by!r}"
++                )
++            if claimed.status is not ApprovalStatus.APPROVED:
++                raise InvocationDenied(
++                    f"approval {approval.request.request_id!r} is no longer approved"
++                )
+         await self._events.append(
+             EventEnvelope(
+                 type="capability.invocation.approval_satisfied",
+diff --git a/packages/maistro-core/tests/capabilities/test_approval_revoke_before_execute.py b/packages/maistro-core/tests/capabilities/test_approval_revoke_before_execute.py
+new file mode 100644
+index 00000000..b5014c75
+--- /dev/null
++++ b/packages/maistro-core/tests/capabilities/test_approval_revoke_before_execute.py
+@@ -0,0 +1,231 @@
++"""Undo v0: revoking a granted approval before its effect executes.
++
++Consumption is the linearization point between a withdrawal and the governed
++effect: both run under the same store lock, so exactly one of them wins. A
++revoke that wins stops the effect; a revoke that loses is refused rather than
++recorded as if it could still stop anything.
++"""
++
++from __future__ import annotations
++
++from dataclasses import dataclass
++from typing import Any
++
++import aiosqlite
++import pytest
++
++from maistro.capabilities.approval_store import (
++    ApprovalAlreadyConsumed,
++    ApprovalStatus,
++    DurableApproval,
++    InMemoryApprovalStore,
++    SqliteApprovalStore,
++    approval_request_digest,
++)
++from maistro.capabilities.binding import Binding, ResolvedCapabilityProvider
++from maistro.capabilities.governed_invocation import (
++    GovernedInvocationExecutionService,
++    InvocationApprovalPending,
++    InvocationDenied,
++    InvocationPolicyContext,
++)
++from maistro.capabilities.invocation import InMemoryInvocationStore, InvocationExecutionService
++from maistro.capabilities.slots.approval import ApprovalRequest
++from maistro.events.envelope import InMemoryEventStore
++from maistro.policy.types import Decision, PolicyVerdict
++
++
++@dataclass(frozen=True)
++class _Provider:
++    name: str = "provider-a"
++    slot: str = "external_write"
++    trust_tier: str = "trusted"
++
++
++def _binding() -> Binding:
++    return Binding(
++        binding_id="binding-1",
++        workspace_id="ws-1",
++        project_id="project-1",
++        node_id="node-1",
++        capability="external_write",
++        policy_refs=("human-review",),
++    )
++
++
++async def _resolver(_binding: Binding) -> _Provider:
++    return _Provider()
++
++
++def _approval(request_id: str = "apr-1") -> DurableApproval:
++    return DurableApproval(
++        request=ApprovalRequest(
++            request_id=request_id,
++            action="invoke:external_write",
++            params={"request": {"value": 1}},
++            tier="policy",
++            requester="node-run-1",
++        ),
++        workspace_id="ws-1",
++        project_id="project-1",
++        run_id="run-1",
++        node_run_id="node-run-1",
++        attempt_id="attempt-1",
++        binding_id="binding-1",
++        effect_key="write:1",
++        request_digest=approval_request_digest({"value": 1}),
++    )
++
++
++class _Harness:
++    def __init__(self, approvals: Any, *, on_approved_policy: Any = None) -> None:
++        self.approvals = approvals
++        self.events = InMemoryEventStore()
++        self.calls = 0
++        self._on_approved_policy = on_approved_policy
++
++        async def policy(
++            _binding: Binding, _request: Any, context: InvocationPolicyContext
++        ) -> PolicyVerdict:
++            if context.approved:
++                if self._on_approved_policy is not None:
++                    await self._on_approved_policy()
++                return PolicyVerdict(Decision.ALLOW, reason="approved", rule="human-review")
++            return PolicyVerdict(Decision.REQUIRE_APPROVAL, reason="ask", rule="human-review")
++
++        self.service = GovernedInvocationExecutionService(
++            invocation_service=InvocationExecutionService(store=InMemoryInvocationStore()),
++            event_store=self.events,
++            policy_evaluator=policy,
++            approval_store=approvals,
++        )
++
++    async def execute(self, _provider: ResolvedCapabilityProvider, request: Any) -> dict[str, Any]:
++        self.calls += 1
++        return {"committed": request}
++
++    async def invoke(self, attempt_id: str) -> Any:
++        return await self.service.invoke(
++            binding=_binding(),
++            run_id="run-1",
++            node_run_id="node-run-1",
++            attempt_id=attempt_id,
++            effect_key="ticket:create:1",
++            request={"title": "one"},
++            resolver=_resolver,
++            executor=self.execute,
++        )
++
++    async def park_and_approve(self) -> str:
++        with pytest.raises(InvocationApprovalPending) as pending:
++            await self.invoke("attempt-1")
++        request_id = pending.value.request_id
++        await self.approvals.resolve(request_id, approved=True, actor="alice")
++        return request_id
++
++
++@pytest.mark.asyncio
++async def test_revoke_after_approval_before_execution_stops_the_effect() -> None:
++    harness = _Harness(InMemoryApprovalStore())
++    request_id = await harness.park_and_approve()
++
++    revoked = await harness.approvals.revoke(request_id, actor="alice")
++    assert revoked.revoked_by == "alice"
++    assert revoked.consumed_at is None
++
++    with pytest.raises(InvocationDenied, match="revoked"):
++        await harness.invoke("attempt-2")
++    assert harness.calls == 0
++    types = [event.type for event in await harness.events.list_stream("workspace:ws-1")]
++    assert "capability.invocation.approval_satisfied" not in types
++
++
++@pytest.mark.asyncio
++async def test_revoke_racing_the_resume_window_still_stops_the_effect() -> None:
++    """A revoke landing after the first gate but before the claim still wins."""
++
++    approvals = InMemoryApprovalStore()
++    request_ids: list[str] = []
++
++    async def revoke_mid_resume() -> None:
++        await approvals.revoke(request_ids[0], actor="bob")
++
++    harness = _Harness(approvals, on_approved_policy=revoke_mid_resume)
++    request_ids.append(await harness.park_and_approve())
++
++    with pytest.raises(InvocationDenied, match="revoked by 'bob'"):
++        await harness.invoke("attempt-2")
++    assert harness.calls == 0
++    settled = await approvals.get(request_ids[0])
++    assert settled is not None and settled.consumed_at is None
++
++
++@pytest.mark.asyncio
++async def test_revoke_after_the_effect_claimed_the_approval_is_refused() -> None:
++    harness = _Harness(InMemoryApprovalStore())
++    request_id = await harness.park_and_approve()
++
++    await harness.invoke("attempt-2")
++    assert harness.calls == 1
++    claimed = await harness.approvals.get(request_id)
++    assert claimed is not None and claimed.consumed_at is not None
++
++    with pytest.raises(ApprovalAlreadyConsumed):
++        await harness.approvals.revoke(request_id, actor="alice")
++    after = await harness.approvals.get(request_id)
++    assert after is not None and after.revoked_at is None
++
++
++@pytest.mark.asyncio
++async def test_retried_attempt_reclaims_idempotently() -> None:
++    harness = _Harness(InMemoryApprovalStore())
++    request_id = await harness.park_and_approve()
++    await harness.invoke("attempt-2")
++    first = await harness.approvals.get(request_id)
++    again = await harness.approvals.consume(request_id)
++    assert first is not None and again.consumed_at == first.consumed_at
++
++
++@pytest.mark.asyncio
++async def test_consume_leaves_pending_denied_and_revoked_rows_unclaimed() -> None:
++    approvals = InMemoryApprovalStore()
++    await approvals.create(_approval("pending"))
++    assert (await approvals.consume("pending")).consumed_at is None
++
++    await approvals.create(_approval("denied").model_copy(update={"effect_key": "write:2"}))
++    await approvals.resolve("denied", approved=False, actor="alice")
++    denied = await approvals.consume("denied")
++    assert denied.status is ApprovalStatus.DENIED and denied.consumed_at is None
++
++    await approvals.create(_approval("revoked").model_copy(update={"effect_key": "write:3"}))
++    await approvals.resolve("revoked", approved=True, actor="alice")
++    await approvals.revoke("revoked", actor="alice")
++    assert (await approvals.consume("revoked")).consumed_at is None
++
++
++def test_only_an_approved_decision_can_carry_consumed_at() -> None:
++    from datetime import UTC, datetime
++
++    with pytest.raises(ValueError, match="only an approved decision"):
++        DurableApproval.model_validate(
++            {**_approval().model_dump(), "consumed_at": datetime.now(UTC)}
++        )
++
++
++@pytest.mark.asyncio
++async def test_sqlite_revoke_and_consume_are_mutually_exclusive(tmp_path) -> None:
++    async with aiosqlite.connect(tmp_path / "approvals.db") as conn:
++        store = SqliteApprovalStore(conn)
++        await store.ensure_schema()
++        await store.create(_approval("a"))
++        await store.resolve("a", approved=True, actor="alice")
++        claimed = await store.consume("a")
++        assert claimed.consumed_at is not None
++        with pytest.raises(ApprovalAlreadyConsumed):
++            await store.revoke("a", actor="alice")
++
++        await store.create(_approval("b").model_copy(update={"effect_key": "write:2"}))
++        await store.resolve("b", approved=True, actor="alice")
++        await store.revoke("b", actor="alice")
++        unclaimed = await store.consume("b")
++        assert unclaimed.revoked_at is not None and unclaimed.consumed_at is None
+diff --git a/quality/shipped-surface-truth.json b/quality/shipped-surface-truth.json
+index 50af575d..b8ac34e0 100644
+--- a/quality/shipped-surface-truth.json
++++ b/quality/shipped-surface-truth.json
+@@ -913,6 +913,16 @@
+       "reason": "revokes the predecessor token and issues a fresh one for the same binding",
+       "effect_owner": "services.interaction_invitations revocation marker plus successor ledger row"
+     },
++    {
++      "source": "packages/hive-conductor/backend/routes/hitl.py",
++      "method": "POST",
++      "route": "/approvals/{request_id}/revoke",
++      "handler": "revoke_durable_approval",
++      "disposition": "domain-state",
++      "production_enabled": true,
++      "reason": "withdraws a granted DurableApproval before its effect claims it; refused with 409 once the effect has consumed it (undo v0)",
++      "effect_owner": "maistro.capabilities.approval_store ApprovalStore.revoke (linearized with consume)"
++    },
+     {
+       "source": "packages/hive-conductor/backend/routes/home.py",
+       "method": "PUT",
+@@ -3225,6 +3235,16 @@
+       "reason": "Attention Answer CTA posts to the canonical HITL answer door (#1049)",
+       "effect_owner": "routes/hitl.py answer_human_work (durable HITL store)"
+     },
++    {
++      "source": "packages/hive-conductor/frontend/src/lib/activity.ts",
++      "signal": "mutating-api-call",
++      "method": "POST",
++      "route": "/v1/hitl/approvals/${requestId}/revoke",
++      "disposition": "canonical",
++      "production_enabled": true,
++      "reason": "Activity log Revoke posts to the canonical HITL revoke door for a granted, unexecuted approval (undo v0)",
++      "effect_owner": "routes/hitl.py revoke_durable_approval (ApprovalStore.revoke)"
++    },
+     {
+       "source": "packages/hive-conductor/frontend/src/lib/attention.ts",
+       "signal": "mutating-api-call",

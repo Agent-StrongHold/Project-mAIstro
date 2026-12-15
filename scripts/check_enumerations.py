@@ -153,6 +153,7 @@ ROUTE_EXEMPT = {
     "/v1/tasks": "the user's own missions",
     "/v1/backlog": "the user's own planning board — per-item ownership is enforced fail-closed in routes/services.backlog (401 anonymous, 403 viewer/non-member, 404 not-yours with no existence oracle), and elevation would 403 the daily account off its primary planning surface (#99/#102)",
     "/v1/work-items": "the user's own drafts (suggest/clarify/confirm)",
+    "/v1/standing-approvals": "the user's own standing-approval answers (D5): decline ('Not now') and revoke only REDUCE authority, are owner-only in-route (another principal's grant is a 404) and audited; the one authority-adding POST, /v1/standing-approvals/grants, is scoped at dags.write in _PROTECTED_OPS and re-checked in-route",
     "/v1/memory": "the user's own memory entries (CRUD + reinforce/decay/contradict)",
     "/v1/program": "onboarding coaching (guidance/interview/pulse)",
     "/v1/dag-runs": "run feedback/ratings; execution itself is scoped at /v1/dags",

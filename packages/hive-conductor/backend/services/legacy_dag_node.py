@@ -29,6 +29,7 @@ from maistro.graph.policies import DEFAULT_NODE_TIMEOUT_S, resolve_node_timeout_
 from maistro.http import shared_client
 from services.governed_tools import hive_tool_reversibility, validate_hive_tool_arguments
 from services.safe_projection import HOST_POLICY_NODE_REFUSAL
+from services.standing_approvals import governed_with_standing_approvals
 from services.tool_executor import ModelCall
 
 logger = logging.getLogger(__name__)
@@ -439,7 +440,13 @@ async def _run_tool_node(
                     model_call=_tool_model_caller(node, ctx, governed_runtime),
                 )
 
-            invocation = await effect_context.invocations.invoke(
+            # Flag-gated (default OFF): a live standing approval held by the
+            # invoking principal may stand in for a fresh human decision on a
+            # reversible effect; irreversible/destructive effects never qualify.
+            invocations = governed_with_standing_approvals(
+                effect_context.invocations, actor_id=str(ctx.user_id or "")
+            )
+            invocation = await invocations.invoke(
                 binding=binding,
                 run_id=ctx.run_id,
                 node_run_id=ctx.node_run_id,

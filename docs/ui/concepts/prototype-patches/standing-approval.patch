@@ -1,0 +1,2389 @@
+diff --git a/packages/hive-conductor/backend/main.py b/packages/hive-conductor/backend/main.py
+index 369d7eda..4088a647 100644
+--- a/packages/hive-conductor/backend/main.py
++++ b/packages/hive-conductor/backend/main.py
+@@ -62,6 +62,7 @@ from routes import (
+     setup,
+     setup_checklist,
+     skills,
++    standing_approvals,
+     topology,
+     voice,
+     widgets,
+@@ -506,6 +507,9 @@ def create_app() -> FastAPI:
+     attention_service.set_message_rows_provider(messages.list_messages)
+     app.include_router(audit.router, prefix="/v1/audit")
+     app.include_router(quotas.router, prefix="/v1/quotas")
++    # Standing approvals (D5 earned trust): offers project ApprovalStore
++    # history; grants are audited user records; enforcement is flag-gated OFF.
++    app.include_router(standing_approvals.router, prefix="/v1/standing-approvals")
+     # Referral credit settlement — authoritative commercial ledger (#2723).
+     # Distinct from the provider quota panel; kept outside core graph runtime.
+     app.include_router(referrals.router, prefix="/v1/referrals")
+diff --git a/packages/hive-conductor/backend/routes/standing_approvals.py b/packages/hive-conductor/backend/routes/standing_approvals.py
+new file mode 100644
+index 00000000..0670df00
+--- /dev/null
++++ b/packages/hive-conductor/backend/routes/standing_approvals.py
+@@ -0,0 +1,197 @@
++"""Standing-approval routes (D5 earned trust; see ``services.standing_approvals``).
++
++- ``GET  /v1/standing-approvals?workspace_id=`` — the caller's own grants.
++- ``GET  /v1/standing-approvals/offers?workspace_id=`` — offers the caller has
++  earned, projected from canonical ApprovalStore history on every read.
++- ``POST /v1/standing-approvals/grants`` — opt in to one current offer. Gated by
++  ``dags.write`` in ``services.permission_policy`` (the authority that answers
++  the approvals being delegated) and re-checked here.
++- ``POST /v1/standing-approvals/offers/decline`` — "Not now" for 30 days.
++- ``POST /v1/standing-approvals/{grant_id}/revoke`` — withdraw your own grant.
++  Reducing authority is never elevation-gated.
++
++Every route is the caller's own data inside a Workspace they belong to; a
++non-member gets 404, and another principal's grant is indistinguishable from a
++missing one.
++"""
++
++from __future__ import annotations
++
++from typing import Any
++
++from fastapi import APIRouter, HTTPException, Request
++from pydantic import BaseModel, Field
++from services.request_principal import require_principal
++from services.standing_approvals import (
++    DECLINE_QUIET,
++    OFFER_STREAK_MIN,
++    StandingApprovalError,
++    StandingApprovalNotFound,
++    decline_offer,
++    enforcement_enabled,
++    grant_standing_approval,
++    list_grants,
++    list_offers,
++    live_capability_effects,
++    revoke_standing_approval,
++)
++from services.workspace_authority import is_member
++
++router = APIRouter(tags=["standing-approvals"])
++
++#: Opting in delegates the caller's approval answers, so it takes the same
++#: scope that answers them (``/v1/hitl``).
++GRANT_PERMISSION = "dags.write"
++
++
++class OfferRef(BaseModel):
++    workspace_id: str = Field(min_length=1)
++    action_kind: str = Field(min_length=1)
++    tool_digest: str = Field(min_length=64, max_length=64)
++
++
++class StandingApprovalPolicy(BaseModel):
++    offer_streak_min: int
++    decline_quiet_days: int
++    enforcement_enabled: bool
++
++
++class StandingApprovalOffer(BaseModel):
++    workspace_id: str
++    action_kind: str
++    tool_digest: str
++    capability: str
++    consecutive_approvals: int
++    evidence_request_ids: list[str]
++    last_approved_at: str | None = None
++
++
++class StandingApprovalGrant(BaseModel):
++    id: str
++    workspace_id: str
++    principal: str
++    action_kind: str
++    capability: str = ""
++    tool_digest: str
++    evidence_request_ids: list[str] = Field(default_factory=list)
++    granted_at: str
++    revoked_at: str | None = None
++    revoked_by: str | None = None
++
++
++class StandingApprovalOffersResponse(StandingApprovalPolicy):
++    offers: list[StandingApprovalOffer]
++
++
++class StandingApprovalGrantsResponse(StandingApprovalPolicy):
++    items: list[StandingApprovalGrant]
++
++
++class StandingApprovalGrantResponse(BaseModel):
++    grant: StandingApprovalGrant
++
++
++class StandingApprovalDecline(BaseModel):
++    workspace_id: str
++    principal: str
++    action_kind: str
++    tool_digest: str
++    declined_at: str
++    quiet_until: str
++
++
++class StandingApprovalDeclineResponse(BaseModel):
++    declined: StandingApprovalDecline
++
++
++async def _member(request: Request, workspace_id: str) -> str:
++    principal = require_principal(request).actor_id()
++    if not workspace_id.strip() or not await is_member(principal, workspace_id):
++        raise HTTPException(status_code=404, detail="workspace not found")
++    return principal
++
++
++def _history_sources() -> tuple[Any, Any]:
++    effects = live_capability_effects()
++    approvals = getattr(effects, "approval_store", None) if effects is not None else None
++    bindings = getattr(effects, "bindings", None) if effects is not None else None
++    if approvals is None or bindings is None:
++        raise HTTPException(
++            status_code=503,
++            detail="durable ApprovalStore is required to compute standing-approval offers",
++        )
++    return approvals, bindings
++
++
++def _policy() -> dict[str, Any]:
++    return {
++        "offer_streak_min": OFFER_STREAK_MIN,
++        "decline_quiet_days": DECLINE_QUIET.days,
++        "enforcement_enabled": enforcement_enabled(),
++    }
++
++
++async def _offers_for(workspace_id: str, principal: str) -> list[dict[str, Any]]:
++    approvals, bindings = _history_sources()
++    return await list_offers(approvals, bindings, workspace_id=workspace_id, principal=principal)
++
++
++@router.get("", response_model=StandingApprovalGrantsResponse)
++async def get_standing_approvals(
++    request: Request, workspace_id: str, include_revoked: bool = False
++) -> dict[str, Any]:
++    principal = await _member(request, workspace_id)
++    return {
++        "items": list_grants(workspace_id, principal, include_revoked=include_revoked),
++        **_policy(),
++    }
++
++
++@router.get("/offers", response_model=StandingApprovalOffersResponse)
++async def get_standing_approval_offers(request: Request, workspace_id: str) -> dict[str, Any]:
++    principal = await _member(request, workspace_id)
++    return {"offers": await _offers_for(workspace_id, principal), **_policy()}
++
++
++@router.post("/grants", response_model=StandingApprovalGrantResponse)
++async def post_standing_approval_grant(body: OfferRef, request: Request) -> dict[str, Any]:
++    if not require_principal(request).has_permission(GRANT_PERMISSION):
++        raise HTTPException(
++            status_code=403,
++            detail=f"Permission '{GRANT_PERMISSION}' required. Elevate to proceed.",
++        )
++    principal = await _member(request, body.workspace_id)
++    offers = await _offers_for(body.workspace_id, principal)
++    try:
++        grant = grant_standing_approval(
++            offers,
++            workspace_id=body.workspace_id,
++            principal=principal,
++            action_kind=body.action_kind,
++            digest=body.tool_digest,
++        )
++    except StandingApprovalError as exc:
++        raise HTTPException(status_code=409, detail=str(exc)) from exc
++    return {"grant": grant}
++
++
++@router.post("/offers/decline", response_model=StandingApprovalDeclineResponse)
++async def post_standing_approval_decline(body: OfferRef, request: Request) -> dict[str, Any]:
++    principal = await _member(request, body.workspace_id)
++    record = decline_offer(
++        workspace_id=body.workspace_id,
++        principal=principal,
++        action_kind=body.action_kind,
++        digest=body.tool_digest,
++    )
++    return {"declined": record}
++
++
++@router.post("/{grant_id}/revoke", response_model=StandingApprovalGrantResponse)
++async def post_standing_approval_revoke(grant_id: str, request: Request) -> dict[str, Any]:
++    principal = require_principal(request).actor_id()
++    try:
++        grant = revoke_standing_approval(grant_id, principal=principal)
++    except StandingApprovalNotFound as exc:
++        raise HTTPException(status_code=404, detail="standing approval not found") from exc
++    return {"grant": grant}
+diff --git a/packages/hive-conductor/backend/services/authorization.py b/packages/hive-conductor/backend/services/authorization.py
+index 3688b760..0b0f5f6e 100644
+--- a/packages/hive-conductor/backend/services/authorization.py
++++ b/packages/hive-conductor/backend/services/authorization.py
+@@ -48,6 +48,9 @@ PROTECTED_OPS: dict[str, dict[str, str]] = {
+         "/v1/dags": "dags.write",
+         "/v1/optimizer": "dags.write",
+         "/v1/hitl": "dags.write",
++        # Opting in to a standing approval delegates the caller's approval
++        # answers (D5); decline/revoke reduce authority and stay ungated.
++        "/v1/standing-approvals/grants": "dags.write",
+         "/v1/schedules": "schedules.write",
+         "/v1/workspaces": "workspaces.write",
+         "/v1/evolution": "rsi.execute",
+diff --git a/packages/hive-conductor/backend/services/governed_tools.py b/packages/hive-conductor/backend/services/governed_tools.py
+index 440943eb..aec03a6c 100644
+--- a/packages/hive-conductor/backend/services/governed_tools.py
++++ b/packages/hive-conductor/backend/services/governed_tools.py
+@@ -167,6 +167,11 @@ def hive_tool_reversibility(name: str) -> ToolReversibility:
+     return _registry().reversibility_of(name)
+ 
+ 
++def hive_tool_contract(name: str) -> ToolContract | None:
++    """The host-owned contract for ``name``, or None when it is not exposed."""
++    return _registry().get(name)
++
++
+ def hive_tool_names() -> frozenset[str]:
+     """The host-owned exposure: the only names this seam will admit."""
+     return _registry().names()
+diff --git a/packages/hive-conductor/backend/services/legacy_dag_node.py b/packages/hive-conductor/backend/services/legacy_dag_node.py
+index 8252f1e0..f70d833a 100644
+--- a/packages/hive-conductor/backend/services/legacy_dag_node.py
++++ b/packages/hive-conductor/backend/services/legacy_dag_node.py
+@@ -29,6 +29,7 @@ from maistro.graph.policies import DEFAULT_NODE_TIMEOUT_S, resolve_node_timeout_
+ from maistro.http import shared_client
+ from services.governed_tools import hive_tool_reversibility, validate_hive_tool_arguments
+ from services.safe_projection import HOST_POLICY_NODE_REFUSAL
++from services.standing_approvals import governed_with_standing_approvals
+ from services.tool_executor import ModelCall
+ 
+ logger = logging.getLogger(__name__)
+@@ -439,7 +440,13 @@ async def _run_tool_node(
+                     model_call=_tool_model_caller(node, ctx, governed_runtime),
+                 )
+ 
+-            invocation = await effect_context.invocations.invoke(
++            # Flag-gated (default OFF): a live standing approval held by the
++            # invoking principal may stand in for a fresh human decision on a
++            # reversible effect; irreversible/destructive effects never qualify.
++            invocations = governed_with_standing_approvals(
++                effect_context.invocations, actor_id=str(ctx.user_id or "")
++            )
++            invocation = await invocations.invoke(
+                 binding=binding,
+                 run_id=ctx.run_id,
+                 node_run_id=ctx.node_run_id,
+diff --git a/packages/hive-conductor/backend/services/permission_policy.py b/packages/hive-conductor/backend/services/permission_policy.py
+index ddf18016..bd59abf6 100644
+--- a/packages/hive-conductor/backend/services/permission_policy.py
++++ b/packages/hive-conductor/backend/services/permission_policy.py
+@@ -60,6 +60,13 @@ PROTECTED_OPERATIONS: tuple[ProtectedOperation, ...] = (
+     ProtectedOperation("POST", "/v1/hitl", "dags.write", "answer graph approvals"),
+     ProtectedOperation("POST", "/v1/schedules", "schedules.write", "change schedules"),
+     ProtectedOperation("POST", "/v1/workspaces", "workspaces.write", "change workspaces"),
++    # Opting in to a standing approval delegates the caller's own approval
++    # answers to the agent for one content-addressed action, so it takes the
++    # scope that answers them (/v1/hitl). Decline and revoke reduce authority
++    # and stay ungated beyond authentication + in-route ownership.
++    ProtectedOperation(
++        "POST", "/v1/standing-approvals/grants", "dags.write", "grant a standing approval"
++    ),
+     ProtectedOperation("POST", "/v1/evolution", "rsi.execute", "run evolution"),
+     # Chat workflow execution creates durable Run history and can invoke
+     # mutating nodes. It uses the shared approval capability before the
+@@ -157,6 +164,12 @@ UI_MUTATIONS: tuple[ProtectedOperation, ...] = (
+     ProtectedOperation(
+         "POST", "/v1/schedules/{schedule_id}/run", "schedules.write", "run a schedule"
+     ),
++    ProtectedOperation(
++        "POST",
++        "/v1/standing-approvals/grants",
++        "dags.write",
++        "let the agent act on its own",
++    ),
+     ProtectedOperation(
+         "PUT", "/v1/credentials/{provider_id}", "credentials.write", "store a credential"
+     ),
+diff --git a/packages/hive-conductor/backend/services/standing_approvals.py b/packages/hive-conductor/backend/services/standing_approvals.py
+new file mode 100644
+index 00000000..c06d2aee
+--- /dev/null
++++ b/packages/hive-conductor/backend/services/standing_approvals.py
+@@ -0,0 +1,575 @@
++"""Standing approvals: earned, audited, revocable "let the agent do this" grants (D5).
++
++The UX concept calls this *earned trust*; code says **standing approval** so it
++never collides with provider trust tiers (``maistro.security.trust``).
++
++Three halves, each with one owner:
++
++1. **The offer is a projection.** :func:`decision_streaks` reads the canonical
++   :class:`~maistro.capabilities.approval_store.ApprovalStore` history (the
++   settled human decisions, newest first) and counts, per principal and action
++   kind, consecutive approvals since that principal's last denial or
++   withdrawal. Nothing is persisted to make an offer: it appears when the
++   history says it should (``OFFER_STREAK_MIN`` approvals, zero denials in the
++   streak, no live grant, no "Not now" in the last ``DECLINE_QUIET``) and
++   disappears when the history changes.
++2. **The grant is an explicit user record.** Opting in writes one row to a
++   service-owned ``JsonStore`` and one audit entry; revoking stamps the row and
++   writes another. A grant can only be minted for an offer the server computes
++   *now* for the caller — a client cannot name an action kind it has not earned.
++3. **Enforcement is a policy decorator behind a flag that defaults OFF.**
++   :func:`with_standing_approvals` turns a ``REQUIRE_APPROVAL`` verdict into
++   ``ALLOW`` only when ``HIVE_STANDING_APPROVAL_ENFORCEMENT`` is on, the
++   effect's host-resolved reversibility is ``internal`` or ``reversible``, the
++   verdict demands neither separation of duties nor step-up assurance, and the
++   invoking principal holds a live grant for the exact content address. It is
++   never applied to irreversible or destructive effects.
++
++**Content addressing (SPEC-080226-510f).** The action kind is the approval's
++``action`` (``invoke:<capability>``); the grant is keyed additionally on a
++SHA-256 of the Binding's capability, provider pin, config, and — for host tools
++— the host-owned ToolContract (schema, policy version, reversibility). Change
++any of those and the digest changes, so an updated tool neither inherits a grant
++nor continues an old streak. Native provider *code* hashing is not available
++from this seam yet; the contract fingerprint is the strongest identity the host
++owns today.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import logging
++import os
++import uuid
++from collections.abc import Mapping
++from dataclasses import dataclass, field
++from datetime import UTC, datetime, timedelta
++from typing import Any
++
++import stores
++
++from maistro.capabilities.approval_store import ApprovalStatus, ApprovalStore
++from maistro.capabilities.binding import Binding
++from maistro.capabilities.binding_store import BindingStore
++from maistro.capabilities.governed_invocation import (
++    GovernedInvocationExecutionService,
++    InvocationPolicyContext,
++    PolicyEvaluator,
++)
++from maistro.policy.types import Decision, PolicyVerdict
++from services.model_store import JsonStore
++
++logger = logging.getLogger("hive.standing_approvals")
++
++#: Feature flag for enforcement. Offers and grants work regardless; nothing is
++#: auto-approved until this is explicitly on (pending security review).
++ENFORCEMENT_ENV = "HIVE_STANDING_APPROVAL_ENFORCEMENT"
++
++#: Consecutive approvals (zero denials) of one action kind before an offer.
++#: Same band as the learned-landing proposal (``LEARNED_STREAK_MIN``).
++OFFER_STREAK_MIN = 3
++
++#: How long "Not now" keeps one offer quiet.
++DECLINE_QUIET = timedelta(days=30)
++
++#: Reversibility classes a standing approval may ever cover.
++ELIGIBLE_REVERSIBILITY: frozenset[str] = frozenset({"internal", "reversible"})
++
++#: Legacy binding effects that are never eligible regardless of tool tier.
++_INELIGIBLE_EFFECTS: frozenset[str] = frozenset({"destroy"})
++
++GRANTS_STORE = "standing_approvals"
++DECLINES_STORE = "standing_approval_declines"
++grant_store: JsonStore = stores.register_json_store(JsonStore(GRANTS_STORE))
++decline_store: JsonStore = stores.register_json_store(JsonStore(DECLINES_STORE))
++
++_LEGACY_TOOL_PREFIX = "legacy_tool:"
++
++
++class StandingApprovalError(ValueError):
++    """A standing-approval request the caller is not entitled to make."""
++
++
++class StandingApprovalNotFound(LookupError):
++    """No grant with that id is visible to the caller."""
++
++
++def enforcement_enabled() -> bool:
++    """Whether standing approvals may substitute for a human decision."""
++    return os.environ.get(ENFORCEMENT_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
++
++
++# --- content address --------------------------------------------------------
++
++
++def _contract_fingerprint(capability: str) -> dict[str, Any] | None:
++    """The host-owned ToolContract identity behind a legacy tool capability."""
++    if not capability.startswith(_LEGACY_TOOL_PREFIX):
++        return None
++    from services.governed_tools import hive_tool_contract, hive_tool_reversibility
++
++    name = capability[len(_LEGACY_TOOL_PREFIX) :]
++    contract = hive_tool_contract(name)
++    if contract is None:
++        return {"name": name, "registered": False}
++    return {
++        "name": contract.name,
++        "capability": contract.capability,
++        "provider_name": contract.provider_name,
++        "schema": contract.schema,
++        "high_impact": contract.high_impact,
++        "policy_version": contract.policy_version,
++        "reversibility": hive_tool_reversibility(name).value,
++    }
++
++
++def tool_digest(binding: Binding) -> str:
++    """Content address of what a decision about ``binding`` actually covered.
++
++    Deliberately excludes ``binding_id``/``node_id``/``project_id``: the same tool
++    version bound at two DAG nodes is the same action, while a changed config,
++    provider pin or host contract is a different one.
++    """
++    material = {
++        "capability": binding.capability,
++        "provider_name": binding.provider_name,
++        "config": binding.config,
++        "contract": _contract_fingerprint(binding.capability),
++    }
++    encoded = json.dumps(material, sort_keys=True, separators=(",", ":"), default=str)
++    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
++
++
++def offer_eligible(binding: Binding) -> bool:
++    """Whether enforcement could ever honor a grant for this binding.
++
++    Only host tools whose contract resolves to internal/reversible qualify: an
++    offer the enforcement hook would always refuse would mislead the user.
++    """
++    if binding.config.get("effect") in _INELIGIBLE_EFFECTS:
++        return False
++    fingerprint = _contract_fingerprint(binding.capability)
++    if not fingerprint or not fingerprint.get("registered", True):
++        return False
++    return str(fingerprint.get("reversibility") or "") in ELIGIBLE_REVERSIBILITY
++
++
++def action_kind_for(binding: Binding) -> str:
++    """The approval ``action`` the governed path records for this binding."""
++    return f"invoke:{binding.capability}"
++
++
++# --- the offer projection ---------------------------------------------------
++
++
++@dataclass
++class DecisionStreak:
++    """Consecutive approvals of one content-addressed action by one principal."""
++
++    action_kind: str
++    tool_digest: str
++    capability: str
++    consecutive_approvals: int = 0
++    request_ids: list[str] = field(default_factory=list)
++    last_approved_at: datetime | None = None
++    broken: bool = False
++    eligible: bool = False
++
++    def as_offer(self) -> dict[str, Any]:
++        return {
++            "action_kind": self.action_kind,
++            "tool_digest": self.tool_digest,
++            "capability": self.capability,
++            "consecutive_approvals": self.consecutive_approvals,
++            "evidence_request_ids": list(self.request_ids),
++            "last_approved_at": _iso(self.last_approved_at),
++        }
++
++
++def _iso(moment: datetime | None) -> str | None:
++    return moment.isoformat() if moment is not None else None
++
++
++def _aware(moment: datetime) -> datetime:
++    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
++
++
++async def decision_streaks(
++    approvals: ApprovalStore,
++    bindings: BindingStore,
++    *,
++    workspace_id: str,
++    principal: str,
++) -> list[DecisionStreak]:
++    """Per action kind, the principal's current run of approvals.
++
++    History is newest first, so each kind's streak grows until the first denial
++    or withdrawal, which freezes it. Decisions the principal did not make are
++    not theirs to count. A decision whose Binding can no longer be read cannot
++    be content-addressed and is skipped rather than guessed.
++    """
++    history = await approvals.history(workspace_id=workspace_id)
++    digests: dict[str, tuple[str, str, bool] | None] = {}
++    streaks: dict[tuple[str, str], DecisionStreak] = {}
++    for approval in history:
++        if approval.actor != principal:
++            continue
++        if approval.binding_id not in digests:
++            binding = await bindings.get(approval.binding_id)
++            digests[approval.binding_id] = (
++                (tool_digest(binding), binding.capability, offer_eligible(binding))
++                if binding is not None
++                else None
++            )
++        resolved = digests[approval.binding_id]
++        if resolved is None:
++            continue
++        digest, capability, eligible = resolved
++        key = (approval.request.action, digest)
++        streak = streaks.setdefault(
++            key,
++            DecisionStreak(
++                action_kind=key[0], tool_digest=digest, capability=capability, eligible=eligible
++            ),
++        )
++        if streak.broken:
++            continue
++        if approval.status is ApprovalStatus.APPROVED and approval.revoked_at is None:
++            streak.consecutive_approvals += 1
++            streak.request_ids.append(approval.request.request_id)
++            if streak.last_approved_at is None and approval.resolved_at is not None:
++                streak.last_approved_at = _aware(approval.resolved_at)
++        else:
++            streak.broken = True
++    return list(streaks.values())
++
++
++def _decline_key(workspace_id: str, principal: str, action_kind: str, digest: str) -> str:
++    return "|".join((workspace_id, principal, action_kind, digest))
++
++
++def _recently_declined(
++    workspace_id: str, principal: str, action_kind: str, digest: str, *, now: datetime
++) -> bool:
++    record = decline_store.get(_decline_key(workspace_id, principal, action_kind, digest))
++    if not isinstance(record, Mapping):
++        return False
++    try:
++        declined_at = _aware(datetime.fromisoformat(str(record.get("declined_at"))))
++    except ValueError:
++        return False
++    return now - declined_at < DECLINE_QUIET
++
++
++async def list_offers(
++    approvals: ApprovalStore,
++    bindings: BindingStore,
++    *,
++    workspace_id: str,
++    principal: str,
++    now: datetime | None = None,
++) -> list[dict[str, Any]]:
++    """Offers the principal has earned and not answered, strongest streak first."""
++    moment = now or datetime.now(UTC)
++    offers: list[dict[str, Any]] = []
++    for streak in await decision_streaks(
++        approvals, bindings, workspace_id=workspace_id, principal=principal
++    ):
++        if not streak.eligible or streak.consecutive_approvals < OFFER_STREAK_MIN:
++            continue
++        if active_grant(workspace_id, principal, streak.action_kind, streak.tool_digest):
++            continue
++        if _recently_declined(
++            workspace_id, principal, streak.action_kind, streak.tool_digest, now=moment
++        ):
++            continue
++        offers.append({"workspace_id": workspace_id, **streak.as_offer()})
++    offers.sort(key=lambda offer: (-offer["consecutive_approvals"], offer["action_kind"]))
++    return offers
++
++
++# --- the grant store --------------------------------------------------------
++
++
++def _is_live(record: Any) -> bool:
++    return isinstance(record, Mapping) and not record.get("revoked_at")
++
++
++def active_grant(
++    workspace_id: str, principal: str, action_kind: str, digest: str
++) -> dict[str, Any] | None:
++    """The principal's live grant for this exact content address, if any."""
++    for record in grant_store.values():
++        if (
++            _is_live(record)
++            and record.get("workspace_id") == workspace_id
++            and record.get("principal") == principal
++            and record.get("action_kind") == action_kind
++            and record.get("tool_digest") == digest
++        ):
++            return dict(record)
++    return None
++
++
++def list_grants(
++    workspace_id: str, principal: str, *, include_revoked: bool = False
++) -> list[dict[str, Any]]:
++    """The principal's own grants in one Workspace, newest first."""
++    rows = [
++        dict(record)
++        for record in grant_store.values()
++        if isinstance(record, Mapping)
++        and record.get("workspace_id") == workspace_id
++        and record.get("principal") == principal
++        and (include_revoked or _is_live(record))
++    ]
++    rows.sort(key=lambda row: str(row.get("granted_at") or ""), reverse=True)
++    return rows
++
++
++def _audit(action: str, actor: str, target: str, detail: dict[str, Any]) -> None:
++    from routes.audit import log_audit
++
++    log_audit(action, actor=actor, target=target, detail=detail)
++
++
++def grant_standing_approval(
++    offers: list[dict[str, Any]],
++    *,
++    workspace_id: str,
++    principal: str,
++    action_kind: str,
++    digest: str,
++    now: datetime | None = None,
++) -> dict[str, Any]:
++    """Opt in to one offer the server computed for this principal just now."""
++    offer = next(
++        (
++            candidate
++            for candidate in offers
++            if candidate["action_kind"] == action_kind and candidate["tool_digest"] == digest
++        ),
++        None,
++    )
++    existing = active_grant(workspace_id, principal, action_kind, digest)
++    if existing is not None:
++        return existing
++    if offer is None:
++        raise StandingApprovalError(
++            "no standing-approval offer for that action: it needs "
++            f"{OFFER_STREAK_MIN} consecutive approvals by you with no denials"
++        )
++    moment = now or datetime.now(UTC)
++    record = {
++        "id": uuid.uuid4().hex,
++        "workspace_id": workspace_id,
++        "principal": principal,
++        "action_kind": action_kind,
++        "capability": offer["capability"],
++        "tool_digest": digest,
++        "evidence_request_ids": list(offer["evidence_request_ids"]),
++        "granted_at": moment.isoformat(),
++        "revoked_at": None,
++        "revoked_by": None,
++    }
++    if not grant_store.put_if_absent(record["id"], record):
++        raise StandingApprovalError("standing approval id collision; retry")
++    _audit(
++        "standing_approval.granted",
++        principal,
++        record["id"],
++        {
++            "workspace_id": workspace_id,
++            "action_kind": action_kind,
++            "tool_digest": digest,
++            "evidence_request_ids": record["evidence_request_ids"],
++            "enforcement_enabled": enforcement_enabled(),
++        },
++    )
++    return dict(record)
++
++
++def revoke_standing_approval(
++    grant_id: str, *, principal: str, now: datetime | None = None
++) -> dict[str, Any]:
++    """Withdraw the principal's own grant. Idempotent: a revoked grant stays revoked."""
++    grant_store.refresh(grant_id)
++    record = grant_store.get(grant_id)
++    if not isinstance(record, Mapping) or record.get("principal") != principal:
++        # Another principal's grant is indistinguishable from a missing one.
++        raise StandingApprovalNotFound(grant_id)
++    if record.get("revoked_at"):
++        return dict(record)
++    revoked = {
++        **record,
++        "revoked_at": (now or datetime.now(UTC)).isoformat(),
++        "revoked_by": principal,
++    }
++    grant_store[grant_id] = revoked
++    # Revoking is an answer too: the same offer must not reappear the moment
++    # the grant is withdrawn, so it goes quiet exactly like "Not now".
++    decline_store[
++        _decline_key(
++            str(record.get("workspace_id")),
++            principal,
++            str(record.get("action_kind")),
++            str(record.get("tool_digest")),
++        )
++    ] = {
++        "workspace_id": record.get("workspace_id"),
++        "principal": principal,
++        "action_kind": record.get("action_kind"),
++        "tool_digest": record.get("tool_digest"),
++        "declined_at": revoked["revoked_at"],
++        "reason": "revoked",
++    }
++    _audit(
++        "standing_approval.revoked",
++        principal,
++        grant_id,
++        {
++            "workspace_id": record.get("workspace_id"),
++            "action_kind": record.get("action_kind"),
++            "tool_digest": record.get("tool_digest"),
++        },
++    )
++    return dict(revoked)
++
++
++def decline_offer(
++    *,
++    workspace_id: str,
++    principal: str,
++    action_kind: str,
++    digest: str,
++    now: datetime | None = None,
++) -> dict[str, Any]:
++    """Record "Not now": the same offer stays quiet for ``DECLINE_QUIET``."""
++    moment = now or datetime.now(UTC)
++    record = {
++        "workspace_id": workspace_id,
++        "principal": principal,
++        "action_kind": action_kind,
++        "tool_digest": digest,
++        "declined_at": moment.isoformat(),
++        "quiet_until": (moment + DECLINE_QUIET).isoformat(),
++    }
++    key = _decline_key(workspace_id, principal, action_kind, digest)
++    decline_store[key] = record
++    _audit(
++        "standing_approval.offer_declined",
++        principal,
++        key,
++        {"workspace_id": workspace_id, "action_kind": action_kind, "tool_digest": digest},
++    )
++    return record
++
++
++# --- enforcement ------------------------------------------------------------
++
++
++def _eligible_effect(binding: Binding, request: Any) -> bool:
++    """Only host-resolved internal/reversible effects; fail closed otherwise."""
++    if binding.config.get("effect") in _INELIGIBLE_EFFECTS:
++        return False
++    if not isinstance(request, Mapping):
++        return False
++    return str(request.get("_tool_reversibility") or "") in ELIGIBLE_REVERSIBILITY
++
++
++def _live_grant_for(binding: Binding, actor_id: str) -> dict[str, Any] | None:
++    grant = active_grant(
++        binding.workspace_id, actor_id, action_kind_for(binding), tool_digest(binding)
++    )
++    if grant is None:
++        return None
++    # The cache is loaded once per bind: re-read the durable row so a revoke
++    # written by another process is honored before authority is substituted.
++    grant_store.refresh(str(grant["id"]))
++    current = grant_store.get(str(grant["id"]))
++    return dict(current) if _is_live(current) else None
++
++
++def with_standing_approvals(inner: PolicyEvaluator, *, actor_id: str) -> PolicyEvaluator:
++    """Decorate ``inner`` so a live standing approval can stand in for a human.
++
++    The decorator never widens a DENY, never touches an ALLOW, and never
++    applies when enforcement is off, when no principal is known, when the
++    verdict demands a distinct approver or step-up assurance, or when the
++    effect is not host-resolved as internal/reversible.
++    """
++
++    async def evaluate(
++        binding: Binding, request: Any, context: InvocationPolicyContext
++    ) -> PolicyVerdict:
++        verdict = await inner(binding, request, context)
++        if verdict.decision is not Decision.REQUIRE_APPROVAL or not enforcement_enabled():
++            return verdict
++        if not actor_id.strip() or verdict.require_distinct_approver:
++            return verdict
++        if verdict.required_assurance.strip() or not _eligible_effect(binding, request):
++            return verdict
++        grant = _live_grant_for(binding, actor_id)
++        if grant is None:
++            return verdict
++        return PolicyVerdict(
++            Decision.ALLOW,
++            reason=(
++                f"standing approval {grant['id']} granted by {actor_id} "
++                f"in place of: {verdict.reason or verdict.rule}"
++            ),
++            rule="standing_approval",
++        )
++
++    return evaluate
++
++
++def governed_with_standing_approvals(
++    service: GovernedInvocationExecutionService, *, actor_id: str
++) -> GovernedInvocationExecutionService:
++    """The same governed service, consulting standing approvals when the flag is on."""
++    if not enforcement_enabled():
++        return service
++    return service.with_policy_evaluator(
++        with_standing_approvals(service.policy_evaluator, actor_id=actor_id)
++    )
++
++
++# --- composition-root lookups ----------------------------------------------
++
++
++def live_capability_effects() -> Any | None:
++    """The Container's capability effect context, or None when unwired."""
++    try:
++        from services.engine import get_engine
++
++        engine = get_engine()
++    except RuntimeError:
++        return None
++    container = getattr(getattr(engine, "_agent_port", None), "container", None)
++    return getattr(container, "capability_effects", None)
++
++
++__all__ = [
++    "DECLINE_QUIET",
++    "ENFORCEMENT_ENV",
++    "OFFER_STREAK_MIN",
++    "DecisionStreak",
++    "StandingApprovalError",
++    "StandingApprovalNotFound",
++    "action_kind_for",
++    "active_grant",
++    "decision_streaks",
++    "decline_offer",
++    "enforcement_enabled",
++    "governed_with_standing_approvals",
++    "grant_standing_approval",
++    "list_grants",
++    "list_offers",
++    "live_capability_effects",
++    "offer_eligible",
++    "revoke_standing_approval",
++    "tool_digest",
++    "with_standing_approvals",
++]
+diff --git a/packages/hive-conductor/backend/tests/test_standing_approvals.py b/packages/hive-conductor/backend/tests/test_standing_approvals.py
+new file mode 100644
+index 00000000..3317ce3b
+--- /dev/null
++++ b/packages/hive-conductor/backend/tests/test_standing_approvals.py
+@@ -0,0 +1,513 @@
++"""Standing approvals (D5 earned trust): projection, audited store, flag-gated enforcement.
++
++Driven against the canonical in-memory ApprovalStore/BindingStore and the real
++governed Invocation service, not mocks: offers must come from settled human
++decisions, grants must be explicit audited records, and enforcement must never
++apply when the flag is off or the effect is irreversible/destructive.
++"""
++
++from __future__ import annotations
++
++from datetime import UTC, datetime, timedelta
++from types import SimpleNamespace
++from typing import Any
++
++import pytest
++import stores
++from services import standing_approvals as sa
++from services.model_store import JsonStore
++from services.workspace_authority import create_workspace
++
++from maistro.capabilities.approval_store import (
++    ApprovalStatus,
++    DurableApproval,
++    InMemoryApprovalStore,
++)
++from maistro.capabilities.binding import Binding
++from maistro.capabilities.binding_store import InMemoryBindingStore
++from maistro.capabilities.effect_context import binding_scope_policy, new_effect_context
++from maistro.capabilities.governed_invocation import (
++    InvocationApprovalPending,
++    InvocationPolicyContext,
++)
++from maistro.capabilities.slots.approval import ApprovalRequest
++from maistro.policy.types import Decision, PolicyVerdict
++
++_T0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
++_WS = "ws-standing"
++_TOOL = "web_search"  # host contract resolves it as internal (eligible)
++
++
++@pytest.fixture(autouse=True)
++def _isolated_stores(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
++    monkeypatch.setattr(sa, "grant_store", JsonStore("standing_approvals_test"))
++    monkeypatch.setattr(sa, "decline_store", JsonStore("standing_approval_declines_test"))
++    monkeypatch.delenv(sa.ENFORCEMENT_ENV, raising=False)
++    audits: list[tuple[str, Any]] = []
++    monkeypatch.setattr(
++        sa, "_audit", lambda action, actor, target, detail: audits.append((action, detail))
++    )
++    return audits
++
++
++def _binding(
++    *, effect: str = "mutate", tool: str = _TOOL, node: str = "n1", **extra: Any
++) -> Binding:
++    return Binding(
++        binding_id=f"legacy-tool:{_WS}:p:{node}:{tool}:{effect}:{sorted(extra.items())}",
++        workspace_id=_WS,
++        project_id="p",
++        node_id=node,
++        capability=f"legacy_tool:{tool}",
++        config={"effect": effect, **extra},
++    )
++
++
++def _decided(
++    binding: Binding,
++    index: int,
++    *,
++    approved: bool = True,
++    actor: str = "alice",
++    revoked: bool = False,
++) -> DurableApproval:
++    resolved_at = _T0 + timedelta(minutes=index)
++    return DurableApproval(
++        request=ApprovalRequest(
++            action=sa.action_kind_for(binding),
++            params={"binding_id": binding.binding_id},
++            tier="policy",
++            requester=f"node-run-{index}",
++            request_id=f"req-{binding.binding_id}-{index}",
++        ),
++        workspace_id=_WS,
++        project_id="p",
++        run_id=f"run-{index}",
++        node_run_id=f"node-run-{index}",
++        attempt_id="attempt-1",
++        binding_id=binding.binding_id,
++        effect_key=f"legacy-tool:{_TOOL}",
++        status=ApprovalStatus.APPROVED if approved else ApprovalStatus.DENIED,
++        actor=actor,
++        created_at=resolved_at - timedelta(seconds=30),
++        resolved_at=resolved_at,
++        revoked_at=resolved_at if revoked else None,
++        revoked_by=actor if revoked else "",
++    )
++
++
++async def _history(
++    binding: Binding, decisions: list[dict[str, Any]]
++) -> tuple[InMemoryApprovalStore, InMemoryBindingStore]:
++    approvals = InMemoryApprovalStore()
++    bindings = InMemoryBindingStore()
++    await bindings.put(binding)
++    for index, terms in enumerate(decisions):
++        await approvals.create(_decided(binding, index, **terms))
++    return approvals, bindings
++
++
++async def _offers(approvals: Any, bindings: Any, **kw: Any) -> list[dict[str, Any]]:
++    return await sa.list_offers(
++        approvals, bindings, workspace_id=_WS, principal=kw.pop("principal", "alice"), **kw
++    )
++
++
++# --- projection --------------------------------------------------------------
++
++
++async def test_three_consecutive_approvals_earn_one_offer() -> None:
++    binding = _binding()
++    approvals, bindings = await _history(binding, [{}, {}])
++    assert await _offers(approvals, bindings) == []
++
++    await approvals.create(_decided(binding, 2))
++    offers = await _offers(approvals, bindings)
++    assert len(offers) == 1
++    offer = offers[0]
++    assert offer["action_kind"] == f"invoke:legacy_tool:{_TOOL}"
++    assert offer["tool_digest"] == sa.tool_digest(binding)
++    assert offer["consecutive_approvals"] == 3
++    assert len(offer["evidence_request_ids"]) == 3
++
++
++async def test_a_denial_resets_the_streak_and_only_later_approvals_count() -> None:
++    binding = _binding()
++    approvals, bindings = await _history(binding, [{}, {}, {}, {"approved": False}, {}, {}])
++    assert await _offers(approvals, bindings) == []
++    await approvals.create(_decided(binding, 6))
++    [offer] = await _offers(approvals, bindings)
++    assert offer["consecutive_approvals"] == 3
++
++
++async def test_a_withdrawn_approval_breaks_the_streak() -> None:
++    binding = _binding()
++    approvals, bindings = await _history(binding, [{}, {}, {"revoked": True}])
++    assert await _offers(approvals, bindings) == []
++
++
++async def test_only_the_principals_own_decisions_count() -> None:
++    binding = _binding()
++    approvals, bindings = await _history(binding, [{}, {"actor": "bob"}, {}, {"actor": "bob"}])
++    assert await _offers(approvals, bindings) == []
++    assert await _offers(approvals, bindings, principal="bob") == []
++
++
++async def test_an_updated_tool_neither_continues_a_streak_nor_inherits_a_grant() -> None:
++    old = _binding()
++    approvals, bindings = await _history(old, [{}, {}, {}])
++    [offer] = await _offers(approvals, bindings)
++    sa.grant_standing_approval(
++        [offer],
++        workspace_id=_WS,
++        principal="alice",
++        action_kind=offer["action_kind"],
++        digest=offer["tool_digest"],
++    )
++    updated = _binding(region="eu")  # same name, different definition
++    assert sa.tool_digest(updated) != sa.tool_digest(old)
++    assert (
++        sa.active_grant(_WS, "alice", sa.action_kind_for(updated), sa.tool_digest(updated)) is None
++    )
++    await bindings.put(updated)
++    await approvals.create(_decided(updated, 10))
++    streaks = {
++        s.tool_digest: s.consecutive_approvals
++        for s in await sa.decision_streaks(approvals, bindings, workspace_id=_WS, principal="alice")
++    }
++    assert streaks[sa.tool_digest(updated)] == 1
++
++
++def test_the_digest_tracks_the_host_contract(monkeypatch: pytest.MonkeyPatch) -> None:
++    binding = _binding()
++    before = sa.tool_digest(binding)
++    import services.governed_tools as governed_tools
++
++    real = governed_tools.hive_tool_contract
++
++    def bumped(name: str) -> Any:
++        contract = real(name)
++        return SimpleNamespace(**{**contract.__dict__, "policy_version": "v-next"})
++
++    monkeypatch.setattr(governed_tools, "hive_tool_contract", bumped)
++    assert sa.tool_digest(binding) != before
++    # Node placement is not part of the identity: the same tool at another
++    # node is the same action.
++    monkeypatch.setattr(governed_tools, "hive_tool_contract", real)
++    assert sa.tool_digest(_binding(node="n2")) == before
++
++
++async def test_destructive_and_unregistered_actions_are_never_offered() -> None:
++    for binding in (_binding(effect="destroy"), _binding(tool="git_push")):
++        approvals, bindings = await _history(binding, [{}, {}, {}, {}])
++        assert await _offers(approvals, bindings) == [], binding.capability
++
++
++# --- grant / decline / revoke ------------------------------------------------
++
++
++async def test_not_now_quiets_the_offer_for_thirty_days(_isolated_stores: list) -> None:
++    binding = _binding()
++    approvals, bindings = await _history(binding, [{}, {}, {}])
++    [offer] = await _offers(approvals, bindings)
++    sa.decline_offer(
++        workspace_id=_WS,
++        principal="alice",
++        action_kind=offer["action_kind"],
++        digest=offer["tool_digest"],
++        now=_T0,
++    )
++    assert _isolated_stores[-1][0] == "standing_approval.offer_declined"
++    assert await _offers(approvals, bindings, now=_T0 + timedelta(days=29)) == []
++    assert len(await _offers(approvals, bindings, now=_T0 + timedelta(days=31))) == 1
++
++
++async def test_grant_is_audited_requires_a_current_offer_and_revoke_is_audited(
++    _isolated_stores: list,
++) -> None:
++    binding = _binding()
++    approvals, bindings = await _history(binding, [{}, {}])
++    digest = sa.tool_digest(binding)
++    kind = sa.action_kind_for(binding)
++    with pytest.raises(sa.StandingApprovalError):
++        sa.grant_standing_approval(
++            await _offers(approvals, bindings),
++            workspace_id=_WS,
++            principal="alice",
++            action_kind=kind,
++            digest=digest,
++        )
++    assert _isolated_stores == []
++
++    await approvals.create(_decided(binding, 2))
++    grant = sa.grant_standing_approval(
++        await _offers(approvals, bindings),
++        workspace_id=_WS,
++        principal="alice",
++        action_kind=kind,
++        digest=digest,
++    )
++    assert _isolated_stores[-1][0] == "standing_approval.granted"
++    assert _isolated_stores[-1][1]["enforcement_enabled"] is False
++    assert grant["evidence_request_ids"]
++    assert sa.list_grants(_WS, "alice") == [grant]
++    assert sa.list_grants(_WS, "bob") == []
++    # A live grant answers the offer.
++    assert await _offers(approvals, bindings) == []
++
++    with pytest.raises(sa.StandingApprovalNotFound):
++        sa.revoke_standing_approval(grant["id"], principal="bob")
++    revoked = sa.revoke_standing_approval(grant["id"], principal="alice")
++    assert revoked["revoked_by"] == "alice" and revoked["revoked_at"]
++    assert _isolated_stores[-1][0] == "standing_approval.revoked"
++    assert sa.active_grant(_WS, "alice", kind, digest) is None
++    assert sa.list_grants(_WS, "alice") == []
++    assert sa.list_grants(_WS, "alice", include_revoked=True)[0]["id"] == grant["id"]
++    # Revoking is an answer: the offer does not immediately return.
++    assert await _offers(approvals, bindings) == []
++    # Idempotent: a second revoke changes nothing and writes no audit row.
++    before = len(_isolated_stores)
++    assert sa.revoke_standing_approval(grant["id"], principal="alice") == revoked
++    assert len(_isolated_stores) == before
++
++
++# --- enforcement ---------------------------------------------------------------
++
++
++async def _grant_for(binding: Binding, principal: str = "alice") -> dict[str, Any]:
++    approvals, bindings = await _history(binding, [{"actor": principal}] * 3)
++    offers = await _offers(approvals, bindings, principal=principal)
++    return sa.grant_standing_approval(
++        offers,
++        workspace_id=_WS,
++        principal=principal,
++        action_kind=sa.action_kind_for(binding),
++        digest=sa.tool_digest(binding),
++    )
++
++
++def _ctx() -> InvocationPolicyContext:
++    return InvocationPolicyContext(
++        run_id="run-x", node_run_id="nr-x", attempt_id="a-x", effect_key="legacy-tool:x"
++    )
++
++
++def _request(reversibility: str = "internal") -> dict[str, Any]:
++    return {"_tool_name": _TOOL, "_tool_reversibility": reversibility, "task": "t"}
++
++
++async def test_enforcement_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
++    binding = _binding()
++    await _grant_for(binding)
++    assert sa.enforcement_enabled() is False
++    evaluate = sa.with_standing_approvals(binding_scope_policy, actor_id="alice")
++    verdict = await evaluate(binding, _request(), _ctx())
++    assert verdict.decision is Decision.REQUIRE_APPROVAL
++
++
++async def test_enforcement_substitutes_only_for_eligible_owned_effects(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    monkeypatch.setenv(sa.ENFORCEMENT_ENV, "1")
++    binding = _binding()
++    grant = await _grant_for(binding)
++    evaluate = sa.with_standing_approvals(binding_scope_policy, actor_id="alice")
++
++    allowed = await evaluate(binding, _request(), _ctx())
++    assert allowed.decision is Decision.ALLOW
++    assert allowed.rule == "standing_approval"
++    assert grant["id"] in allowed.reason
++
++    # Never for irreversible effects, unknown reversibility, or another principal.
++    assert (await evaluate(binding, _request("irreversible"), _ctx())).decision is (
++        Decision.REQUIRE_APPROVAL
++    )
++    assert (await evaluate(binding, {"task": "t"}, _ctx())).decision is Decision.REQUIRE_APPROVAL
++    other = sa.with_standing_approvals(binding_scope_policy, actor_id="bob")
++    assert (await other(binding, _request(), _ctx())).decision is Decision.REQUIRE_APPROVAL
++    # A different tool version is not covered.
++    assert (await evaluate(_binding(region="eu"), _request(), _ctx())).decision is (
++        Decision.REQUIRE_APPROVAL
++    )
++
++    # Separation of duties and step-up floors are never waived.
++    async def strict(*_: Any) -> PolicyVerdict:
++        return PolicyVerdict(Decision.REQUIRE_APPROVAL, require_distinct_approver=True)
++
++    async def stepped(*_: Any) -> PolicyVerdict:
++        return PolicyVerdict(Decision.REQUIRE_APPROVAL, required_assurance="mfa")
++
++    for inner in (strict, stepped):
++        wrapped = sa.with_standing_approvals(inner, actor_id="alice")
++        assert (await wrapped(binding, _request(), _ctx())).decision is Decision.REQUIRE_APPROVAL
++
++    # DENY is never widened.
++    async def deny(*_: Any) -> PolicyVerdict:
++        return PolicyVerdict(Decision.DENY, reason="no")
++
++    assert (
++        await sa.with_standing_approvals(deny, actor_id="alice")(binding, _request(), _ctx())
++    ).decision is Decision.DENY
++
++    sa.revoke_standing_approval(grant["id"], principal="alice")
++    assert (await evaluate(binding, _request(), _ctx())).decision is Decision.REQUIRE_APPROVAL
++
++
++async def test_destroy_effects_are_never_waived(monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.setenv(sa.ENFORCEMENT_ENV, "1")
++    binding = _binding(effect="destroy")
++    record = {
++        "id": "forged",
++        "workspace_id": _WS,
++        "principal": "alice",
++        "action_kind": sa.action_kind_for(binding),
++        "tool_digest": sa.tool_digest(binding),
++        "revoked_at": None,
++    }
++    sa.grant_store["forged"] = record  # even a row written around the offer gate
++    evaluate = sa.with_standing_approvals(binding_scope_policy, actor_id="alice")
++    assert (await evaluate(binding, _request(), _ctx())).decision is Decision.REQUIRE_APPROVAL
++
++
++async def test_governed_invocation_runs_without_parking_only_when_flag_and_grant(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    effects = new_effect_context(
++        policy_evaluator=binding_scope_policy, approval_store=InMemoryApprovalStore()
++    )
++    binding = await effects.bindings.put(_binding())
++
++    from services.legacy_dag_node import _LegacyToolProvider
++
++    provider = _LegacyToolProvider(_TOOL)
++
++    async def resolve(_b: Binding) -> Any:
++        return provider
++
++    async def execute(_p: Any, _r: Any) -> str:
++        return "done"
++
++    async def invoke(service: Any, run: str) -> Any:
++        return await service.invoke(
++            binding=binding,
++            run_id=run,
++            node_run_id=f"{run}-nr",
++            attempt_id=f"{run}-a",
++            effect_key=f"legacy-tool:{_TOOL}",
++            request=_request(),
++            resolver=resolve,
++            executor=execute,
++            actor_id="alice",
++        )
++
++    await _grant_for(binding)
++    # Flag off: the wrapper is the same service and the effect parks.
++    assert sa.governed_with_standing_approvals(effects.invocations, actor_id="alice") is (
++        effects.invocations
++    )
++    with pytest.raises(InvocationApprovalPending):
++        await invoke(effects.invocations, "run-off")
++
++    monkeypatch.setenv(sa.ENFORCEMENT_ENV, "true")
++    service = sa.governed_with_standing_approvals(effects.invocations, actor_id="alice")
++    invocation = await invoke(service, "run-on")
++    assert invocation.result == "done"
++    decisions = [
++        event.payload
++        for event in effects.event_store._events_by_id.values()
++        if event.type == "capability.invocation.policy_decision" and event.run_id == "run-on"
++    ]
++    assert [d["rule"] for d in decisions] == ["standing_approval"]
++    assert [d["decision"] for d in decisions] == [Decision.ALLOW.value]
++
++
++# --- routes ------------------------------------------------------------------
++
++
++async def _workspace(owner: str, name: str) -> str:
++    workspace = await create_workspace(
++        creator_user_id=owner,
++        name=name,
++        persona_template_id="default",
++        checklist=[],
++        theme_id="default",
++        voice_tone_override=None,
++    )
++    return workspace.id
++
++
++async def test_routes_offer_grant_decline_revoke(
++    admin_client: Any, authed_client: Any, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    import routes.standing_approvals as routes_sa
++
++    ws = await _workspace("admin", "Standing approvals")
++    binding = _binding().model_copy(update={"workspace_id": ws})
++    approvals = InMemoryApprovalStore()
++    bindings = InMemoryBindingStore()
++    await bindings.put(binding)
++    for index in range(3):
++        await approvals.create(
++            _decided(binding, index, actor="admin").model_copy(update={"workspace_id": ws})
++        )
++    monkeypatch.setattr(
++        routes_sa,
++        "live_capability_effects",
++        lambda: SimpleNamespace(approval_store=approvals, bindings=bindings),
++    )
++
++    listed = admin_client.get("/v1/standing-approvals/offers", params={"workspace_id": ws})
++    assert listed.status_code == 200, listed.text
++    body = listed.json()
++    assert body["enforcement_enabled"] is False and body["offer_streak_min"] == 3
++    [offer] = body["offers"]
++    ref = {
++        "workspace_id": ws,
++        "action_kind": offer["action_kind"],
++        "tool_digest": offer["tool_digest"],
++    }
++
++    # A non-member sees nothing; an unelevated principal cannot opt in.
++    assert (
++        authed_client.get("/v1/standing-approvals/offers", params={"workspace_id": ws}).status_code
++        == 404
++    )
++    assert authed_client.post("/v1/standing-approvals/grants", json=ref).status_code == 403
++    # A digest nobody earned is refused.
++    forged = {**ref, "tool_digest": "0" * 64}
++    assert admin_client.post("/v1/standing-approvals/grants", json=forged).status_code == 409
++
++    granted = admin_client.post("/v1/standing-approvals/grants", json=ref)
++    assert granted.status_code == 200, granted.text
++    grant_id = granted.json()["grant"]["id"]
++    mine = admin_client.get("/v1/standing-approvals", params={"workspace_id": ws}).json()["items"]
++    assert [g["id"] for g in mine] == [grant_id]
++    assert (
++        admin_client.get("/v1/standing-approvals/offers", params={"workspace_id": ws}).json()[
++            "offers"
++        ]
++        == []
++    )
++
++    assert authed_client.post(f"/v1/standing-approvals/{grant_id}/revoke").status_code == 404
++    revoked = admin_client.post(f"/v1/standing-approvals/{grant_id}/revoke")
++    assert revoked.status_code == 200 and revoked.json()["grant"]["revoked_by"] == "admin"
++
++    declined = admin_client.post("/v1/standing-approvals/offers/decline", json=ref)
++    assert declined.status_code == 200
++    assert declined.json()["declined"]["quiet_until"]
++
++
++def test_grant_route_is_registered_in_the_permission_policy() -> None:
++    from services.authorization import required_permission
++
++    assert required_permission("POST", "/v1/standing-approvals/grants") == "dags.write"
++    assert required_permission("POST", "/v1/standing-approvals/abc123/revoke") is None
++    assert required_permission("POST", "/v1/standing-approvals/offers/decline") is None
++
++
++def test_stores_are_registered_for_persistence() -> None:
++    assert any(
++        store is sa.grant_store or store._store_name == sa.GRANTS_STORE
++        for store in stores._all_json_stores
++    )
+diff --git a/packages/hive-conductor/frontend/src/api/types.gen.ts b/packages/hive-conductor/frontend/src/api/types.gen.ts
+index 28775bfe..3dc32b62 100644
+--- a/packages/hive-conductor/frontend/src/api/types.gen.ts
++++ b/packages/hive-conductor/frontend/src/api/types.gen.ts
+@@ -4784,6 +4784,91 @@ export interface paths {
+         patch: operations["toggle_skill_v1_skills__skill_id__toggle_patch"];
+         trace?: never;
+     };
++    "/v1/standing-approvals": {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        /** Get Standing Approvals */
++        get: operations["get_standing_approvals_v1_standing_approvals_get"];
++        put?: never;
++        post?: never;
++        delete?: never;
++        options?: never;
++        head?: never;
++        patch?: never;
++        trace?: never;
++    };
++    "/v1/standing-approvals/grants": {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        get?: never;
++        put?: never;
++        /** Post Standing Approval Grant */
++        post: operations["post_standing_approval_grant_v1_standing_approvals_grants_post"];
++        delete?: never;
++        options?: never;
++        head?: never;
++        patch?: never;
++        trace?: never;
++    };
++    "/v1/standing-approvals/offers": {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        /** Get Standing Approval Offers */
++        get: operations["get_standing_approval_offers_v1_standing_approvals_offers_get"];
++        put?: never;
++        post?: never;
++        delete?: never;
++        options?: never;
++        head?: never;
++        patch?: never;
++        trace?: never;
++    };
++    "/v1/standing-approvals/offers/decline": {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        get?: never;
++        put?: never;
++        /** Post Standing Approval Decline */
++        post: operations["post_standing_approval_decline_v1_standing_approvals_offers_decline_post"];
++        delete?: never;
++        options?: never;
++        head?: never;
++        patch?: never;
++        trace?: never;
++    };
++    "/v1/standing-approvals/{grant_id}/revoke": {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        get?: never;
++        put?: never;
++        /** Post Standing Approval Revoke */
++        post: operations["post_standing_approval_revoke_v1_standing_approvals__grant_id__revoke_post"];
++        delete?: never;
++        options?: never;
++        head?: never;
++        patch?: never;
++        trace?: never;
++    };
+     "/v1/tasks": {
+         parameters: {
+             query?: never;
+@@ -8337,6 +8422,15 @@ export interface components {
+             /** Position */
+             position: number;
+         };
++        /** OfferRef */
++        OfferRef: {
++            /** Action Kind */
++            action_kind: string;
++            /** Tool Digest */
++            tool_digest: string;
++            /** Workspace Id */
++            workspace_id: string;
++        };
+         /** PatchCapabilityBody */
+         PatchCapabilityBody: {
+             /** Active Provider */
+@@ -9072,6 +9166,94 @@ export interface components {
+             /** Targetrunid */
+             targetRunId?: string | null;
+         };
++        /** StandingApprovalDecline */
++        StandingApprovalDecline: {
++            /** Action Kind */
++            action_kind: string;
++            /** Declined At */
++            declined_at: string;
++            /** Principal */
++            principal: string;
++            /** Quiet Until */
++            quiet_until: string;
++            /** Tool Digest */
++            tool_digest: string;
++            /** Workspace Id */
++            workspace_id: string;
++        };
++        /** StandingApprovalDeclineResponse */
++        StandingApprovalDeclineResponse: {
++            declined: components["schemas"]["StandingApprovalDecline"];
++        };
++        /** StandingApprovalGrant */
++        StandingApprovalGrant: {
++            /** Action Kind */
++            action_kind: string;
++            /**
++             * Capability
++             * @default
++             */
++            capability: string;
++            /** Evidence Request Ids */
++            evidence_request_ids?: string[];
++            /** Granted At */
++            granted_at: string;
++            /** Id */
++            id: string;
++            /** Principal */
++            principal: string;
++            /** Revoked At */
++            revoked_at?: string | null;
++            /** Revoked By */
++            revoked_by?: string | null;
++            /** Tool Digest */
++            tool_digest: string;
++            /** Workspace Id */
++            workspace_id: string;
++        };
++        /** StandingApprovalGrantResponse */
++        StandingApprovalGrantResponse: {
++            grant: components["schemas"]["StandingApprovalGrant"];
++        };
++        /** StandingApprovalGrantsResponse */
++        StandingApprovalGrantsResponse: {
++            /** Decline Quiet Days */
++            decline_quiet_days: number;
++            /** Enforcement Enabled */
++            enforcement_enabled: boolean;
++            /** Items */
++            items: components["schemas"]["StandingApprovalGrant"][];
++            /** Offer Streak Min */
++            offer_streak_min: number;
++        };
++        /** StandingApprovalOffer */
++        StandingApprovalOffer: {
++            /** Action Kind */
++            action_kind: string;
++            /** Capability */
++            capability: string;
++            /** Consecutive Approvals */
++            consecutive_approvals: number;
++            /** Evidence Request Ids */
++            evidence_request_ids: string[];
++            /** Last Approved At */
++            last_approved_at?: string | null;
++            /** Tool Digest */
++            tool_digest: string;
++            /** Workspace Id */
++            workspace_id: string;
++        };
++        /** StandingApprovalOffersResponse */
++        StandingApprovalOffersResponse: {
++            /** Decline Quiet Days */
++            decline_quiet_days: number;
++            /** Enforcement Enabled */
++            enforcement_enabled: boolean;
++            /** Offer Streak Min */
++            offer_streak_min: number;
++            /** Offers */
++            offers: components["schemas"]["StandingApprovalOffer"][];
++        };
+         /** StartBody */
+         StartBody: {
+             /**
+@@ -18019,6 +18201,166 @@ export interface operations {
+             };
+         };
+     };
++    get_standing_approvals_v1_standing_approvals_get: {
++        parameters: {
++            query: {
++                workspace_id: string;
++                include_revoked?: boolean;
++            };
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        requestBody?: never;
++        responses: {
++            /** @description Successful Response */
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["StandingApprovalGrantsResponse"];
++                };
++            };
++            /** @description Validation Error */
++            422: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["HTTPValidationError"];
++                };
++            };
++        };
++    };
++    post_standing_approval_grant_v1_standing_approvals_grants_post: {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        requestBody: {
++            content: {
++                "application/json": components["schemas"]["OfferRef"];
++            };
++        };
++        responses: {
++            /** @description Successful Response */
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["StandingApprovalGrantResponse"];
++                };
++            };
++            /** @description Validation Error */
++            422: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["HTTPValidationError"];
++                };
++            };
++        };
++    };
++    get_standing_approval_offers_v1_standing_approvals_offers_get: {
++        parameters: {
++            query: {
++                workspace_id: string;
++            };
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        requestBody?: never;
++        responses: {
++            /** @description Successful Response */
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["StandingApprovalOffersResponse"];
++                };
++            };
++            /** @description Validation Error */
++            422: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["HTTPValidationError"];
++                };
++            };
++        };
++    };
++    post_standing_approval_decline_v1_standing_approvals_offers_decline_post: {
++        parameters: {
++            query?: never;
++            header?: never;
++            path?: never;
++            cookie?: never;
++        };
++        requestBody: {
++            content: {
++                "application/json": components["schemas"]["OfferRef"];
++            };
++        };
++        responses: {
++            /** @description Successful Response */
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["StandingApprovalDeclineResponse"];
++                };
++            };
++            /** @description Validation Error */
++            422: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["HTTPValidationError"];
++                };
++            };
++        };
++    };
++    post_standing_approval_revoke_v1_standing_approvals__grant_id__revoke_post: {
++        parameters: {
++            query?: never;
++            header?: never;
++            path: {
++                grant_id: string;
++            };
++            cookie?: never;
++        };
++        requestBody?: never;
++        responses: {
++            /** @description Successful Response */
++            200: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["StandingApprovalGrantResponse"];
++                };
++            };
++            /** @description Validation Error */
++            422: {
++                headers: {
++                    [name: string]: unknown;
++                };
++                content: {
++                    "application/json": components["schemas"]["HTTPValidationError"];
++                };
++            };
++        };
++    };
+     list_missions_v1_tasks_get: {
+         parameters: {
+             query?: never;
+diff --git a/packages/hive-conductor/frontend/src/components/StandingApprovalOffers.tsx b/packages/hive-conductor/frontend/src/components/StandingApprovalOffers.tsx
+new file mode 100644
+index 00000000..ee4acd53
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/components/StandingApprovalOffers.tsx
+@@ -0,0 +1,132 @@
++/**
++ * Standing-approval offer banner (D5 earned trust).
++ *
++ * The server projects offers from settled approval history: N consecutive
++ * approvals by you of one exact tool version, zero denials, no live grant and
++ * no "Not now" in the last 30 days. This component only shows that projection
++ * and sends the answer — it never counts a streak itself. "Yes" opts in through
++ * task-scoped elevation (the same scope that answers approvals); "Not now"
++ * quiets the offer server-side so it does not nag on the next visit.
++ */
++
++import { useCallback, useEffect, useState } from "react";
++import { ApiError } from "../lib/api";
++import {
++  STANDING_APPROVAL_GRANT_PERMISSION,
++  declineStandingApprovalOffer,
++  grantStandingApproval,
++  loadStandingApprovalOffers,
++  standingActionLabel,
++} from "../lib/standingApprovals";
++import type { StandingApprovalOffer } from "../lib/standingApprovals";
++import { useWorkspaces } from "../context/WorkspaceContext";
++import { useAuthorizedAction } from "./Elevation";
++import { useToast } from "./shared";
++
++export function StandingApprovalOffers() {
++  const { activeWorkspaceId } = useWorkspaces();
++  const authorizedAction = useAuthorizedAction();
++  const toast = useToast();
++  const [offers, setOffers] = useState<StandingApprovalOffer[]>([]);
++  const [enforcementOn, setEnforcementOn] = useState(false);
++  const [busy, setBusy] = useState<string | null>(null);
++
++  const load = useCallback(async (workspaceId: string) => {
++    try {
++      const body = await loadStandingApprovalOffers(workspaceId);
++      setOffers(body.offers);
++      setEnforcementOn(body.enforcement_enabled);
++    } catch {
++      // No offer is the honest fallback: an unavailable projection must not
++      // invent one, and the approvals below still work without it.
++      setOffers([]);
++    }
++  }, []);
++
++  useEffect(() => {
++    if (!activeWorkspaceId) return;
++    const boot = window.setTimeout(() => void load(activeWorkspaceId), 0);
++    return () => window.clearTimeout(boot);
++  }, [activeWorkspaceId, load]);
++
++  if (!activeWorkspaceId || offers.length === 0) return null;
++
++  async function answer(offer: StandingApprovalOffer, accept: boolean) {
++    const key = `${offer.action_kind}:${offer.tool_digest}`;
++    setBusy(key);
++    try {
++      if (accept) {
++        await authorizedAction(STANDING_APPROVAL_GRANT_PERMISSION, () =>
++          grantStandingApproval(offer),
++        );
++        toast("Standing approval saved — revoke it any time in Settings", "ok");
++      } else {
++        await declineStandingApprovalOffer(offer);
++      }
++      if (activeWorkspaceId) await load(activeWorkspaceId);
++    } catch (e) {
++      toast(e instanceof ApiError ? e.message : "Couldn't save your answer", "error");
++    } finally {
++      setBusy(null);
++    }
++  }
++
++  return (
++    <section aria-label="Standing approval offers" style={{ marginBottom: 20, display: "flex", flexDirection: "column", gap: 10 }}>
++      {offers.map((offer) => {
++        const key = `${offer.action_kind}:${offer.tool_digest}`;
++        return (
++          <aside
++            key={key}
++            data-testid="standing-approval-offer"
++            style={{
++              padding: "12px 16px",
++              borderRadius: "var(--radius-md)",
++              background: "var(--actor-agent-soft)",
++              border: "1px solid var(--border-soft)",
++              color: "var(--fg)",
++              fontFamily: "var(--font-body)",
++              fontSize: "var(--text-sm)",
++              display: "flex",
++              alignItems: "center",
++              justifyContent: "space-between",
++              gap: 12,
++              flexWrap: "wrap",
++            }}
++          >
++            <div>
++              <strong>
++                You've approved {standingActionLabel(offer.action_kind)}{" "}
++                {offer.consecutive_approvals} times. Let the agent do these on its own?
++              </strong>
++              <div style={{ fontSize: "var(--text-xs)", color: "var(--muted)", marginTop: 4 }}>
++                Covers only this version of the tool, only reversible effects, and only work you start.
++                {enforcementOn
++                  ? " Logged and revocable in Settings."
++                  : " Logged and revocable in Settings. Not active yet: standing approvals are switched off on this server, so you will still be asked."}
++              </div>
++            </div>
++            <div style={{ display: "flex", gap: 8 }}>
++              <button
++                type="button"
++                className="btn btn-accent"
++                disabled={busy === key}
++                onClick={() => void answer(offer, true)}
++              >
++                Yes
++              </button>
++              <button
++                type="button"
++                className="btn"
++                disabled={busy === key}
++                onClick={() => void answer(offer, false)}
++              >
++                Not now
++              </button>
++            </div>
++          </aside>
++        );
++      })}
++    </section>
++  );
++}
+diff --git a/packages/hive-conductor/frontend/src/components/StandingApprovalsSettings.tsx b/packages/hive-conductor/frontend/src/components/StandingApprovalsSettings.tsx
+new file mode 100644
+index 00000000..aafa3d83
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/components/StandingApprovalsSettings.tsx
+@@ -0,0 +1,113 @@
++/**
++ * Settings list of your standing approvals (D5 earned trust), with Revoke.
++ *
++ * Shows exactly the server's grant records for the active Workspace. Revoking
++ * reduces authority, so it needs no elevation; the server audits it and the
++ * same offer stays quiet for 30 days.
++ */
++
++import { useCallback, useEffect, useState } from "react";
++import { ApiError } from "../lib/api";
++import {
++  loadStandingApprovals,
++  revokeStandingApproval,
++  standingActionLabel,
++} from "../lib/standingApprovals";
++import type { StandingApprovalGrant } from "../lib/standingApprovals";
++import { useWorkspaces } from "../context/WorkspaceContext";
++import { useToast } from "./shared";
++
++export function StandingApprovalsSettings() {
++  const { activeWorkspaceId } = useWorkspaces();
++  const toast = useToast();
++  const [grants, setGrants] = useState<StandingApprovalGrant[] | null>(null);
++  const [enforcementOn, setEnforcementOn] = useState(false);
++  const [error, setError] = useState<string | null>(null);
++  const [busy, setBusy] = useState<string | null>(null);
++
++  const load = useCallback(async (workspaceId: string) => {
++    setError(null);
++    try {
++      const body = await loadStandingApprovals(workspaceId);
++      setGrants(body.items);
++      setEnforcementOn(body.enforcement_enabled);
++    } catch (e) {
++      setGrants([]);
++      setError(e instanceof ApiError ? e.message : "Couldn't load standing approvals.");
++    }
++  }, []);
++
++  useEffect(() => {
++    if (!activeWorkspaceId) return;
++    const boot = window.setTimeout(() => void load(activeWorkspaceId), 0);
++    return () => window.clearTimeout(boot);
++  }, [activeWorkspaceId, load]);
++
++  async function revoke(grant: StandingApprovalGrant) {
++    setBusy(grant.id);
++    try {
++      await revokeStandingApproval(grant.id);
++      toast("Revoked — the agent will ask again", "ok");
++      if (activeWorkspaceId) await load(activeWorkspaceId);
++    } catch (e) {
++      toast(e instanceof ApiError ? e.message : "Revoke failed", "error");
++    } finally {
++      setBusy(null);
++    }
++  }
++
++  if (!activeWorkspaceId) return null;
++
++  return (
++    <section
++      aria-labelledby="standing-approvals-heading"
++      className="card"
++      style={{ marginBottom: 16, maxWidth: 640 }}
++    >
++      <h2 id="standing-approvals-heading" style={{ fontFamily: "var(--font-display)", fontSize: "var(--text-lg)", margin: 0 }}>
++        Standing approvals
++      </h2>
++      <p style={{ fontSize: "var(--text-xs)", color: "var(--muted)", margin: "4px 0 10px" }}>
++        Actions you let the agent take without asking, for one tool version each.
++        {enforcementOn
++          ? " Active on this server."
++          : " Recorded but not active: standing approvals are switched off on this server, so you are still asked every time."}
++      </p>
++      {error && (
++        <p role="alert" style={{ color: "var(--danger)", fontSize: "var(--text-sm)" }}>
++          {error}
++        </p>
++      )}
++      {grants !== null && grants.length === 0 && !error ? (
++        <p style={{ fontSize: "var(--text-sm)", color: "var(--muted)", margin: 0 }}>
++          None yet. After you approve the same action three times in a row, you'll be offered one.
++        </p>
++      ) : (
++        <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: 8 }}>
++          {(grants ?? []).map((grant) => (
++            <li
++              key={grant.id}
++              data-testid="standing-approval-grant"
++              style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, borderBottom: "1px dotted var(--border-soft)", paddingBottom: 8 }}
++            >
++              <div style={{ fontSize: "var(--text-sm)" }}>
++                <strong>{standingActionLabel(grant.action_kind)}</strong>
++                <div style={{ fontSize: "var(--text-xs)", color: "var(--muted)", fontFamily: "var(--font-mono)" }}>
++                  granted {grant.granted_at} · version {grant.tool_digest.slice(0, 12)}
++                </div>
++              </div>
++              <button
++                type="button"
++                className="btn"
++                disabled={busy === grant.id}
++                onClick={() => void revoke(grant)}
++              >
++                Revoke
++              </button>
++            </li>
++          ))}
++        </ul>
++      )}
++    </section>
++  );
++}
+diff --git a/packages/hive-conductor/frontend/src/lib/standingApprovals.ts b/packages/hive-conductor/frontend/src/lib/standingApprovals.ts
+new file mode 100644
+index 00000000..e95fac7d
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/lib/standingApprovals.ts
+@@ -0,0 +1,72 @@
++/** Standing approvals (D5 earned trust) wire contract. Under `lib/` for
++ * typed-client: shapes come from the generated OpenAPI types, and every call
++ * goes through the shared HTTP client. Offers are a server projection over
++ * settled approvals — the UI never computes a streak or an eligibility. */
++
++import type { components } from "../api/types.gen";
++import { apiGet, apiPost } from "./api";
++
++export type StandingApprovalOffer = components["schemas"]["StandingApprovalOffer"];
++export type StandingApprovalGrant = components["schemas"]["StandingApprovalGrant"];
++export type StandingApprovalOffersResponse =
++  components["schemas"]["StandingApprovalOffersResponse"];
++export type StandingApprovalGrantsResponse =
++  components["schemas"]["StandingApprovalGrantsResponse"];
++export type StandingApprovalGrantResponse =
++  components["schemas"]["StandingApprovalGrantResponse"];
++export type StandingApprovalDeclineResponse =
++  components["schemas"]["StandingApprovalDeclineResponse"];
++
++/** Opting in delegates approval answers; same scope as answering them. */
++export const STANDING_APPROVAL_GRANT_PERMISSION = "dags.write";
++
++const BASE = "/v1/standing-approvals";
++
++function offerRef(offer: StandingApprovalOffer) {
++  return {
++    workspace_id: offer.workspace_id,
++    action_kind: offer.action_kind,
++    tool_digest: offer.tool_digest,
++  };
++}
++
++export function loadStandingApprovalOffers(
++  workspaceId: string,
++): Promise<StandingApprovalOffersResponse> {
++  return apiGet<StandingApprovalOffersResponse>(
++    `${BASE}/offers?workspace_id=${encodeURIComponent(workspaceId)}`,
++  );
++}
++
++export function loadStandingApprovals(
++  workspaceId: string,
++): Promise<StandingApprovalGrantsResponse> {
++  return apiGet<StandingApprovalGrantsResponse>(
++    `${BASE}?workspace_id=${encodeURIComponent(workspaceId)}`,
++  );
++}
++
++export function grantStandingApproval(
++  offer: StandingApprovalOffer,
++): Promise<StandingApprovalGrantResponse> {
++  return apiPost<StandingApprovalGrantResponse>(`${BASE}/grants`, offerRef(offer));
++}
++
++export function declineStandingApprovalOffer(
++  offer: StandingApprovalOffer,
++): Promise<StandingApprovalDeclineResponse> {
++  return apiPost<StandingApprovalDeclineResponse>(`${BASE}/offers/decline`, offerRef(offer));
++}
++
++export function revokeStandingApproval(grantId: string): Promise<StandingApprovalGrantResponse> {
++  return apiPost<StandingApprovalGrantResponse>(
++    `${BASE}/${encodeURIComponent(grantId)}/revoke`,
++    {},
++  );
++}
++
++/** Human label for an action kind (`invoke:legacy_tool:web_search` → `web_search`). */
++export function standingActionLabel(actionKind: string): string {
++  const parts = actionKind.split(":");
++  return parts[parts.length - 1] || actionKind;
++}
+diff --git a/packages/hive-conductor/frontend/src/pages/Approvals.tsx b/packages/hive-conductor/frontend/src/pages/Approvals.tsx
+index 99c6e518..7337c392 100644
+--- a/packages/hive-conductor/frontend/src/pages/Approvals.tsx
++++ b/packages/hive-conductor/frontend/src/pages/Approvals.tsx
+@@ -14,6 +14,7 @@ import {
+   hitlCancelPath,
+ } from "../lib/approvals";
+ import { EmptyState, LoadingSpinner, PageHeader, useToast } from "../components/shared";
++import { StandingApprovalOffers } from "../components/StandingApprovalOffers";
+ 
+ /**
+  * Minimal Workspace approvals projection (#2278 / Parity P-1).
+@@ -127,6 +128,8 @@ export default function ApprovalsPage() {
+ 
+       {loading ? <LoadingSpinner /> : null}
+ 
++      <StandingApprovalOffers />
++
+       <section aria-labelledby="cap-approvals-heading" style={{ marginBottom: 28 }}>
+         <h2 id="cap-approvals-heading" style={{ fontFamily: "var(--hand)", fontSize: 18 }}>
+           Capability inbox
+diff --git a/packages/hive-conductor/frontend/src/pages/Settings.tsx b/packages/hive-conductor/frontend/src/pages/Settings.tsx
+index a9eabb93..a8c4a75e 100644
+--- a/packages/hive-conductor/frontend/src/pages/Settings.tsx
++++ b/packages/hive-conductor/frontend/src/pages/Settings.tsx
+@@ -5,6 +5,7 @@ import { apiGet, apiPatch, apiPost } from "../lib/api";
+ import { AuthorizationNotice } from "../components/Authorization";
+ import { useAuthorization } from "../context/AuthorizationContext";
+ import { PageHeader, SecretField } from "../components/shared";
++import { StandingApprovalsSettings } from "../components/StandingApprovalsSettings";
+ 
+ // frontend-typed-client: allow pre-existing banked local type (was :6); line shifted by the #2283 authorization import lines above.
+ type Settings = Record<string, unknown>;
+@@ -88,6 +89,8 @@ export default function Settings() {
+           product call, not the mechanical one that rule is for. */}
+       <AuthorizationNotice permission={configPermission} label="Settings changes" />
+ 
++      <StandingApprovalsSettings />
++
+       <div className="card" style={{ marginBottom: 16, maxWidth: 480 }}>
+         <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)", marginBottom: 6 }}>
+           Integration tokens (Jira, GitHub, …) are stored encrypted on the server per account.
+diff --git a/packages/maistro-core/src/maistro/capabilities/approval_store.py b/packages/maistro-core/src/maistro/capabilities/approval_store.py
+index d87eabcf..f2251af1 100644
+--- a/packages/maistro-core/src/maistro/capabilities/approval_store.py
++++ b/packages/maistro-core/src/maistro/capabilities/approval_store.py
+@@ -90,6 +90,10 @@ APPROVAL_DECISION_WINDOW = timedelta(hours=24)
+ #: misconfiguration, not a policy, and must not outlive the operator's intent.
+ MAX_APPROVAL_DECISION_WINDOW = timedelta(days=7)
+ 
++#: Default and ceiling for one ``ApprovalStore.history`` read: a bounded page,
++#: never an unbounded scan of every decision a Workspace ever made.
++APPROVAL_HISTORY_LIMIT = 500
++
+ 
+ class ApprovalPolicyViolation(ValueError):
+     """A durable approval cannot carry the authority it is being used for.
+@@ -313,6 +317,41 @@ class ApprovalStore(Protocol):
+         actor: str,
+     ) -> DurableApproval: ...
+ 
++    async def history(
++        self,
++        *,
++        workspace_id: str,
++        limit: int = APPROVAL_HISTORY_LIMIT,
++    ) -> list[DurableApproval]:
++        """Settled decisions in one Workspace, most recently resolved first.
++
++        Pending rows are excluded: history is what humans *decided*. Revoked
++        decisions are included with their withdrawal pair, so a consumer that
++        reads history (the standing-approval projection) can count a withdrawal
++        against the decision instead of never seeing it.
++        """
++        ...
++
++
++def _history_bounds(workspace_id: str, limit: int) -> int:
++    """Validate a history read; a blank Workspace would answer for every tenant."""
++    if not isinstance(workspace_id, str) or not workspace_id.strip():
++        raise ValueError("workspace_id must be a non-empty string")
++    return max(0, min(int(limit), APPROVAL_HISTORY_LIMIT))
++
++
++def _settled_newest_first(rows: Any, limit: int) -> list[DurableApproval]:
++    """Order settled rows by resolution time (newest first), request id as tiebreak."""
++    settled = [row for row in rows if row.status is not ApprovalStatus.PENDING]
++    settled.sort(
++        key=lambda row: (
++            _aware(row.resolved_at) if row.resolved_at is not None else _aware(row.created_at),
++            row.request.request_id,
++        ),
++        reverse=True,
++    )
++    return settled[:limit]
++
+ 
+ def _require_actor(actor: str) -> None:
+     """Reject decisions that cannot be attributed to a verified principal."""
+@@ -708,6 +747,17 @@ class InMemoryApprovalStore:
+             self._items[request_id] = revoked
+             return revoked.model_copy(deep=True)
+ 
++    async def history(
++        self, *, workspace_id: str, limit: int = APPROVAL_HISTORY_LIMIT
++    ) -> list[DurableApproval]:
++        bound = _history_bounds(workspace_id, limit)
++        rows = [
++            approval.model_copy(deep=True)
++            for approval in self._items.values()
++            if approval.workspace_id == workspace_id
++        ]
++        return _settled_newest_first(rows, bound)
++
+ 
+ class SqliteApprovalStore:
+     """SQLite persistence for approval requests that survive process restart."""
+@@ -898,6 +948,23 @@ CREATE TABLE IF NOT EXISTS capability_approvals (
+                 await self._conn.rollback()
+                 raise
+ 
++    async def history(
++        self, *, workspace_id: str, limit: int = APPROVAL_HISTORY_LIMIT
++    ) -> list[DurableApproval]:
++        # The table keys effect identity, not Workspace, so the Workspace and
++        # status filters read the JSON payload (JSON1 ships with SQLite). The
++        # ordering is applied after decoding: resolved_at is an ISO string whose
++        # fractional-second width varies, so a lexical ORDER BY would misorder.
++        bound = _history_bounds(workspace_id, limit)
++        cursor = await self._conn.execute(
++            """SELECT payload FROM capability_approvals
++               WHERE json_extract(payload, '$.workspace_id') = ?
++                 AND json_extract(payload, '$.status') != ?""",
++            (workspace_id, ApprovalStatus.PENDING.value),
++        )
++        rows = [DurableApproval.model_validate_json(str(row[0])) for row in await cursor.fetchall()]
++        return _settled_newest_first(rows, bound)
++
+ 
+ class PgApprovalStore:
+     """PostgreSQL approval persistence with database-enforced effect identity."""
+@@ -1039,6 +1106,23 @@ class PgApprovalStore:
+             )
+             return revoked
+ 
++    async def history(
++        self, *, workspace_id: str, limit: int = APPROVAL_HISTORY_LIMIT
++    ) -> list[DurableApproval]:
++        bound = _history_bounds(workspace_id, limit)
++        rows = await self._pool.fetch(
++            """SELECT payload FROM capability_approvals
++               WHERE payload->>'workspace_id' = $1 AND payload->>'status' <> $2
++               ORDER BY (payload->>'resolved_at')::timestamptz DESC NULLS LAST, request_id DESC
++               LIMIT $3""",
++            workspace_id,
++            ApprovalStatus.PENDING.value,
++            bound,
++        )
++        return _settled_newest_first(
++            [_approval_from_payload(row["payload"]) for row in rows], bound
++        )
++
+ 
+ def _approval_from_payload(payload: Any) -> DurableApproval:
+     if isinstance(payload, str):
+@@ -1048,6 +1132,7 @@ def _approval_from_payload(payload: Any) -> DurableApproval:
+ 
+ __all__ = [
+     "APPROVAL_DECISION_WINDOW",
++    "APPROVAL_HISTORY_LIMIT",
+     "MAX_APPROVAL_DECISION_WINDOW",
+     "ApprovalPolicyViolation",
+     "ApprovalStatus",
+diff --git a/packages/maistro-core/src/maistro/capabilities/governed_invocation.py b/packages/maistro-core/src/maistro/capabilities/governed_invocation.py
+index 25000714..bb30b983 100644
+--- a/packages/maistro-core/src/maistro/capabilities/governed_invocation.py
++++ b/packages/maistro-core/src/maistro/capabilities/governed_invocation.py
+@@ -138,6 +138,15 @@ class GovernedInvocationExecutionService:
+         self._policy = policy_evaluator
+         self._approvals = approval_store
+ 
++    @property
++    def policy_evaluator(self) -> PolicyEvaluator:
++        """The evaluator this service applies, so a consumer can decorate it.
++
++        Read-only: narrowing still goes through :meth:`with_policy_evaluator`,
++        which shares the same lifecycle, event and approval authorities.
++        """
++        return self._policy
++
+     def with_policy_evaluator(
+         self, policy_evaluator: PolicyEvaluator
+     ) -> GovernedInvocationExecutionService:
+diff --git a/packages/maistro-core/tests/conformance/_approval_contract.py b/packages/maistro-core/tests/conformance/_approval_contract.py
+index c55106bd..ff95a5e4 100644
+--- a/packages/maistro-core/tests/conformance/_approval_contract.py
++++ b/packages/maistro-core/tests/conformance/_approval_contract.py
+@@ -351,6 +351,49 @@ async def revocation_withdraws_and_survives(store: Any, leg: Any) -> None:
+         raise _fail("the revocation did not survive a restart")
+ 
+ 
++async def history_lists_settled_decisions_newest_first(store: Any, leg: Any) -> None:
++    """history() is one Workspace's settled decisions, newest resolution first.
++
++    Pending rows are not history, another Workspace's decisions never leak in,
++    a revoked decision stays visible with its withdrawal, the read is bounded,
++    and a blank Workspace is refused rather than read as "every Workspace".
++    """
++
++    ns = uuid.uuid4().hex
++    other = uuid.uuid4().hex
++    for index in range(4):
++        await store.create(_approval(ns, f"req-{ns}-{index}", f"gate:write-{index}"))
++    await store.create(_approval(other, f"req-{other}", "gate:write"))
++    await store.resolve(f"req-{ns}-0", approved=True, actor="alice")
++    await store.resolve(f"req-{ns}-1", approved=False, actor="alice")
++    await store.resolve(f"req-{ns}-2", approved=True, actor="alice")
++    await store.revoke(f"req-{ns}-2", actor="alice")
++    await store.resolve(f"req-{other}", approved=True, actor="alice")
++
++    history = await store.history(workspace_id=f"ws-{ns}")
++    ids = [row.request.request_id for row in history]
++    if f"req-{ns}-3" in ids:
++        raise _fail("history() listed a pending approval")
++    if f"req-{other}" in ids:
++        raise _fail("history() leaked another Workspace's decision")
++    if sorted(ids) != sorted([f"req-{ns}-0", f"req-{ns}-1", f"req-{ns}-2"]):
++        raise _fail(f"history() returned the wrong decisions: {ids!r}")
++    moments = [row.resolved_at for row in history]
++    if any(moment is None for moment in moments) or moments != sorted(moments, reverse=True):
++        raise _fail("history() is not ordered newest resolution first")
++    revoked = next(row for row in history if row.request.request_id == f"req-{ns}-2")
++    if revoked.revoked_at is None or revoked.revoked_by != "alice":
++        raise _fail("history() dropped a decision's withdrawal")
++    if len(await store.history(workspace_id=f"ws-{ns}", limit=2)) != 2:
++        raise _fail("history() ignored its limit")
++    for blank in ("", "   "):
++        try:
++            await store.history(workspace_id=blank)
++        except ValueError:
++            continue
++        raise _fail(f"history() accepted the unscoped Workspace {blank!r}")
++
++
+ APPROVAL_CHECKS: dict[str, Callable[[Any, Any], Awaitable[None]]] = {
+     check.__name__: check
+     for check in (
+@@ -366,6 +409,7 @@ APPROVAL_CHECKS: dict[str, Callable[[Any, Any], Awaitable[None]]] = {
+         a_requester_cannot_approve_its_own_effect,
+         revocation_withdraws_and_survives,
+         a_distinct_approver_demand_survives_the_store_and_binds_an_unknown_executor,
++        history_lists_settled_decisions_newest_first,
+     )
+ }
+ 
+diff --git a/scripts/check_enumerations.py b/scripts/check_enumerations.py
+index c257c690..9764fc8f 100644
+--- a/scripts/check_enumerations.py
++++ b/scripts/check_enumerations.py
+@@ -153,6 +153,7 @@ ROUTE_EXEMPT = {
+     "/v1/tasks": "the user's own missions",
+     "/v1/backlog": "the user's own planning board — per-item ownership is enforced fail-closed in routes/services.backlog (401 anonymous, 403 viewer/non-member, 404 not-yours with no existence oracle), and elevation would 403 the daily account off its primary planning surface (#99/#102)",
+     "/v1/work-items": "the user's own drafts (suggest/clarify/confirm)",
++    "/v1/standing-approvals": "the user's own standing-approval answers (D5): decline ('Not now') and revoke only REDUCE authority, are owner-only in-route (another principal's grant is a 404) and audited; the one authority-adding POST, /v1/standing-approvals/grants, is scoped at dags.write in _PROTECTED_OPS and re-checked in-route",
+     "/v1/memory": "the user's own memory entries (CRUD + reinforce/decay/contradict)",
+     "/v1/program": "onboarding coaching (guidance/interview/pulse)",
+     "/v1/dag-runs": "run feedback/ratings; execution itself is scoped at /v1/dags",

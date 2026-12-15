@@ -55,6 +55,8 @@ def _http_error(exc: BacklogError) -> HTTPException:
 
 
 class BacklogCreate(BaseModel):
+    # extra="ignore" is load-bearing for D3: a client-supplied ``origin`` is
+    # dropped here, and the route stamps the session's principal instead.
     model_config = ConfigDict(extra="ignore")
 
     title: str = Field(min_length=1, max_length=300)
@@ -141,6 +143,9 @@ async def create_backlog_item(spec: BacklogCreate, request: Request) -> dict[str
             actor,
             title=spec.title.strip(),
             workspace_id=spec.workspace_id,
+            # A /v1 session is a human login; agents create through the
+            # Workspace Agent tool, which stamps agent origin itself.
+            origin=backlog_svc.human_origin(actor),
             description=spec.description,
             priority=spec.priority,
             status=spec.status,  # type: ignore[arg-type]
@@ -278,7 +283,11 @@ async def decompose_backlog_item(
     actor = _actor(request)
     try:
         children = await backlog_svc.decompose_item(
-            actor, item_id, expected_version=body.expected_version, children=body.children
+            actor,
+            item_id,
+            expected_version=body.expected_version,
+            children=body.children,
+            origin=backlog_svc.human_origin(actor),
         )
     except BacklogError as exc:
         raise _http_error(exc) from exc

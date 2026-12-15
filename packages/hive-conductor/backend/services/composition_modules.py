@@ -101,6 +101,10 @@ class AttentionInboxConfig(_ModuleConfig):
     limit: int = Field(default=6, ge=1, le=20)
 
 
+class KnowledgeFolderConfig(_ModuleConfig):
+    limit: int = Field(default=6, ge=1, le=20)
+
+
 class NoteConfig(_ModuleConfig):
     text: str = Field(default="", max_length=2000)
 
@@ -212,6 +216,14 @@ _MODULES: dict[str, ModuleSpec] = {
             config_model=AttentionInboxConfig,
         ),
         ModuleSpec(
+            module_id="knowledge-folder",
+            version=VERSION,
+            title="Knowledge folder",
+            kind="knowledge",
+            resource_types=frozenset({"knowledge_folder"}),
+            config_model=KnowledgeFolderConfig,
+        ),
+        ModuleSpec(
             module_id="note",
             version=VERSION,
             title="Note",
@@ -235,6 +247,7 @@ DEFAULT_MODULE_BY_KIND: dict[str, str] = {
     "design": "design-surface",
     "attention": "attention-inbox",
     "note": "note",
+    "knowledge": "knowledge-folder",
 }
 
 

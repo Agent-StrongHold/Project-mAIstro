@@ -20,6 +20,7 @@ from middleware.privilege import PrivilegeMiddleware
 from middleware.request_log import RequestLogMiddleware
 from middleware.security_headers import SecurityHeadersMiddleware
 from routes import (
+    activity,
     agents,
     api_docs,
     attention,
@@ -38,6 +39,7 @@ from routes import (
     discovery,
     eval_judge,
     feedback,
+    goal_proposals,
     goals,
     harness,
     health,
@@ -46,6 +48,7 @@ from routes import (
     install,
     interaction_access,
     interactions,
+    knowledge_folders,
     mcp,
     memory,
     messages,
@@ -62,12 +65,14 @@ from routes import (
     setup,
     setup_checklist,
     skills,
+    standing_approvals,
     topology,
     voice,
     widgets,
     work_items,
     workspace_projects,
     workspaces,
+    worksurfaces,
     ws,
 )
 from routes import metrics as metrics_r
@@ -436,6 +441,9 @@ def create_app() -> FastAPI:
     # router declares the rest of the path itself.
     app.include_router(workspace_projects.router)
     app.include_router(attention.router, prefix="/v1/workspaces")
+    # Activity log (undo v0): read-only projection under the Attention prefix;
+    # its only undo settles on the HITL revoke door.
+    app.include_router(activity.router, prefix="/v1/workspaces")
     # Interaction management (#2722 A9): the same /v1/workspaces prefix as
     # Attention, so no new route-permissions prefix is introduced. Reads are
     # the HITL walk's authorization; the only mutation here is an idempotent
@@ -458,6 +466,10 @@ def create_app() -> FastAPI:
     # registers a path the other does.
     app.include_router(project_widgets.router, prefix="/v1/workspaces")
     app.include_router(composition.router, prefix="/v1/workspaces")
+    # Named worksurface views + personal layouts (#2806 AC1, D1) over the same
+    # composition store; publish is the one baseline write (gated, see
+    # services/authorization.py).
+    app.include_router(worksurfaces.router, prefix="/v1/workspaces")
     app.include_router(mcp.router, prefix="/v1/mcp")
     app.include_router(cli.router, prefix="/v1/cli")
     app.include_router(containers.router, prefix="/v1/containers")
@@ -481,6 +493,13 @@ def create_app() -> FastAPI:
     # only through the /v1/dag-runs seam above, so the Goal view can never
     # become a second run or Goal authority.
     app.include_router(goals.router, prefix="/v1/workspaces")
+    # D3: agent-proposed Goals beside the Goal view. List/accept/reject only;
+    # accepting opens the brief interview the commit boundary finishes.
+    app.include_router(goal_proposals.router, prefix="/v1/workspaces")
+    # Knowledge folders (D2): Workspace-scoped saved sources with provenance,
+    # under the declared /v1/workspaces prefix like Home/Goals. Membership and
+    # the viewer write line are re-checked in the service on every call.
+    app.include_router(knowledge_folders.router, prefix="/v1/workspaces")
     # Phase 5 Signal #4: thumbs feedback piggybacks on /v1/dag-runs path
     # space so the SSE stream + feedback live together for the client.
     app.include_router(feedback.router, prefix="/v1/dag-runs")
@@ -506,6 +525,9 @@ def create_app() -> FastAPI:
     attention_service.set_message_rows_provider(messages.list_messages)
     app.include_router(audit.router, prefix="/v1/audit")
     app.include_router(quotas.router, prefix="/v1/quotas")
+    # Standing approvals (D5 earned trust): offers project ApprovalStore
+    # history; grants are audited user records; enforcement is flag-gated OFF.
+    app.include_router(standing_approvals.router, prefix="/v1/standing-approvals")
     # Referral credit settlement — authoritative commercial ledger (#2723).
     # Distinct from the provider quota panel; kept outside core graph runtime.
     app.include_router(referrals.router, prefix="/v1/referrals")
@@ -522,6 +544,9 @@ def create_app() -> FastAPI:
     # the base API available, but it must never make an entire route family
     # disappear without an actionable startup log.
     _include_optional_router(app, "routes.design", prefix="/v1")
+    # Versioned Make artifacts (SPEC-092826-a780): same /v1/design prefix, so
+    # the ROUTE_EXEMPT classification and in-route Workspace authorization apply.
+    _include_optional_router(app, "routes.design_versions", prefix="/v1")
     _include_optional_router(app, "routes.canvas")
     _include_optional_router(app, "routes.evolution", prefix="/v1/evolution")
     _include_optional_router(app, "routes.rsi", prefix="/v1/rsi")

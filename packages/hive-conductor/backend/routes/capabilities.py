@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from middleware.auth import principal_has_permission
 from models.schemas import CapabilitySetting
 from pydantic import BaseModel, ConfigDict
+from services.action_tier import approval_display_tier
 from services.engine import get_engine
 from services.request_principal import request_principal
 from starlette.concurrency import run_in_threadpool
@@ -195,7 +197,7 @@ def _is_inbox(provider: Any) -> bool:
     return provider is not None and hasattr(provider, "pending") and hasattr(provider, "resolve")
 
 
-def _approval_view(req: Any) -> dict[str, Any]:
+def _approval_view(req: Any, *, now: datetime | None = None) -> dict[str, Any]:
     return {
         "request_id": req.request_id,
         "action": req.action,
@@ -203,6 +205,9 @@ def _approval_view(req: Any) -> dict[str, Any]:
         "tier": req.tier,
         "requester": req.requester,
         "rationale": req.rationale,
+        # D4: server-computed display tier + its inputs; ``tier`` above is the
+        # producer's routing label and is never read to choose this.
+        "display_tier": approval_display_tier(req, now=now or datetime.now(UTC)),
     }
 
 

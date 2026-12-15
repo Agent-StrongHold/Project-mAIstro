@@ -5,6 +5,7 @@ import { apiGet, apiPatch, apiPost } from "../lib/api";
 import { AuthorizationNotice } from "../components/Authorization";
 import { useAuthorization } from "../context/AuthorizationContext";
 import { PageHeader, SecretField } from "../components/shared";
+import { StandingApprovalsSettings } from "../components/StandingApprovalsSettings";
 
 // frontend-typed-client: allow pre-existing banked local type (was :6); line shifted by the #2283 authorization import lines above.
 type Settings = Record<string, unknown>;
@@ -87,6 +88,8 @@ export default function Settings() {
           and "keep the generic branch" would have removed it — which is a
           product call, not the mechanical one that rule is for. */}
       <AuthorizationNotice permission={configPermission} label="Settings changes" />
+
+      <StandingApprovalsSettings />
 
       <div className="card" style={{ marginBottom: 16, maxWidth: 480 }}>
         <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)", marginBottom: 6 }}>

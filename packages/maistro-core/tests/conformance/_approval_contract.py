@@ -351,6 +351,49 @@ async def revocation_withdraws_and_survives(store: Any, leg: Any) -> None:
         raise _fail("the revocation did not survive a restart")
 
 
+async def history_lists_settled_decisions_newest_first(store: Any, leg: Any) -> None:
+    """history() is one Workspace's settled decisions, newest resolution first.
+
+    Pending rows are not history, another Workspace's decisions never leak in,
+    a revoked decision stays visible with its withdrawal, the read is bounded,
+    and a blank Workspace is refused rather than read as "every Workspace".
+    """
+
+    ns = uuid.uuid4().hex
+    other = uuid.uuid4().hex
+    for index in range(4):
+        await store.create(_approval(ns, f"req-{ns}-{index}", f"gate:write-{index}"))
+    await store.create(_approval(other, f"req-{other}", "gate:write"))
+    await store.resolve(f"req-{ns}-0", approved=True, actor="alice")
+    await store.resolve(f"req-{ns}-1", approved=False, actor="alice")
+    await store.resolve(f"req-{ns}-2", approved=True, actor="alice")
+    await store.revoke(f"req-{ns}-2", actor="alice")
+    await store.resolve(f"req-{other}", approved=True, actor="alice")
+
+    history = await store.history(workspace_id=f"ws-{ns}")
+    ids = [row.request.request_id for row in history]
+    if f"req-{ns}-3" in ids:
+        raise _fail("history() listed a pending approval")
+    if f"req-{other}" in ids:
+        raise _fail("history() leaked another Workspace's decision")
+    if sorted(ids) != sorted([f"req-{ns}-0", f"req-{ns}-1", f"req-{ns}-2"]):
+        raise _fail(f"history() returned the wrong decisions: {ids!r}")
+    moments = [row.resolved_at for row in history]
+    if any(moment is None for moment in moments) or moments != sorted(moments, reverse=True):
+        raise _fail("history() is not ordered newest resolution first")
+    revoked = next(row for row in history if row.request.request_id == f"req-{ns}-2")
+    if revoked.revoked_at is None or revoked.revoked_by != "alice":
+        raise _fail("history() dropped a decision's withdrawal")
+    if len(await store.history(workspace_id=f"ws-{ns}", limit=2)) != 2:
+        raise _fail("history() ignored its limit")
+    for blank in ("", "   "):
+        try:
+            await store.history(workspace_id=blank)
+        except ValueError:
+            continue
+        raise _fail(f"history() accepted the unscoped Workspace {blank!r}")
+
+
 APPROVAL_CHECKS: dict[str, Callable[[Any, Any], Awaitable[None]]] = {
     check.__name__: check
     for check in (
@@ -366,6 +409,7 @@ APPROVAL_CHECKS: dict[str, Callable[[Any, Any], Awaitable[None]]] = {
         a_requester_cannot_approve_its_own_effect,
         revocation_withdraws_and_survives,
         a_distinct_approver_demand_survives_the_store_and_binds_an_unknown_executor,
+        history_lists_settled_decisions_newest_first,
     )
 }
 

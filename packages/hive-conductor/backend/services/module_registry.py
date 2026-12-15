@@ -84,12 +84,22 @@ REGION_KINDS: tuple[str, ...] = (
     "design",
     "attention",
     "note",
+    "knowledge",
 )
 
 #: Canonical resource types a representation may reference. Mirrors
 #: ``services.home_layouts.RESOURCE_TYPES``; same anti-drift pin.
 RESOURCE_TYPES: frozenset[str] = frozenset(
-    {"goal", "backlog_item", "run", "chat_session", "design_surface", "attention_item", "none"}
+    {
+        "goal",
+        "backlog_item",
+        "run",
+        "chat_session",
+        "design_surface",
+        "attention_item",
+        "knowledge_folder",
+        "none",
+    }
 )
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
@@ -1192,6 +1202,20 @@ def _first_party_descriptors() -> list[dict[str, Any]]:
             "representations": [
                 home_repr(
                     "note.card", "note", ("none",), "A text note the user or the Agent wrote."
+                )
+            ],
+        },
+        {
+            "module_id": "core.knowledge",
+            "version": "1.0.0",
+            "title": "Knowledge",
+            "description": "Workspace knowledge folders from the knowledge-folder service.",
+            "representations": [
+                home_repr(
+                    "knowledge.folder",
+                    "knowledge",
+                    ("knowledge_folder", "none"),
+                    "Knowledge lens; references one knowledge folder or the Workspace's folders.",
                 )
             ],
         },

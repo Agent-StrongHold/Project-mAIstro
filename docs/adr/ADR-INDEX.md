@@ -243,6 +243,7 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-120826-b7f4 | v1 | Proposed | 2026-12-08 | — | — | One asynchronous interaction contract over canonical durable pauses; the pause tables stay the single classification authority. |
 | ADR-120826-d3e5 | v1 | Proposed | 2026-12-08 | — | — | Referral credits spend but never tier — lifetime capability tiers advance on net settled paid spend only. |
 | ADR-121426-1c9d | v1 | Proposed | 2026-12-14 | — | — | Run-scoped (unattended) effects are not approvable yet — durable approvals stay node-shaped until a real approver principal exists. |
+| ADR-121526-ba6e | v1 | Proposed | 2026-12-15 | — | — | Editor substrate for Write and Make — ProseMirror via TipTap MIT packages for prose, extend the layer editor for visual (no Konva in v1), schema-validated JSON in `versions.py` lineages with dotted addresses, suggestions projected from agent drafts, one sanitizer boundary, video integrated not built. |
 *Turing-specific ADRs (autonoetic self-model) are tracked as a separate set — see `OUT-OF-SCOPE.md`
 §Turing and `DECISION-BACKLOG.md` §Turing. ADR-061 (maistro-design-package) and ADR-100 (its
 bundled/cataloged design systems) land via a separate in-flight branch.*

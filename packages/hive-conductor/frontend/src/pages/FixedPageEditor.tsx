@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { randomId } from "../lib/ids";
-
+import { clearUnsentDraft, createArtifact, recordManualEdit, saveUnsentDraft, toFixedPageDocument, unsentDraftKey } from "../lib/artifactVersions";
 type FixedPageEditorProps = {
   artifactName: string;
   initialPrompt: string;
   onExit: () => void;
-  onSave?: () => Promise<void>;
+  onSave?: () => Promise<string | void>; workspaceId?: string | null; designProjectId?: string | null;
 };
 
 type Layer = {
@@ -40,7 +40,7 @@ function makeId(): string {
   return `layer-${randomId().slice(0, 8)}`;
 }
 
-export default function FixedPageEditor({ artifactName, initialPrompt, onExit, onSave }: FixedPageEditorProps) {
+export default function FixedPageEditor({ artifactName, initialPrompt, onExit, onSave, workspaceId = null, designProjectId = null }: FixedPageEditorProps) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [layers, setLayers] = useState<Layer[]>([
     {
@@ -69,6 +69,12 @@ export default function FixedPageEditor({ artifactName, initialPrompt, onExit, o
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [status, setStatus] = useState("Draft editor ready. No remote generation has been requested.");
   const [saving, setSaving] = useState(false);
+  // Versioned Make (SPEC-092826-a780): layers carry stable addresses
+  // (`layers.<id>`) and each save appends a version; browser storage keeps
+  // only an unsent-draft copy when there is nowhere durable to send it.
+  const [projectId, setProjectId] = useState<string | null>(designProjectId);
+  const [lineageId, setLineageId] = useState<string | null>(null);
+  const [baseVersion, setBaseVersion] = useState<number | null>(null);
 
   useEffect(() => {
     headingRef.current?.focus();
@@ -127,14 +133,36 @@ export default function FixedPageEditor({ artifactName, initialPrompt, onExit, o
   }
 
   async function saveDraft(): Promise<void> {
-    if (!onSave || saving) return;
+    if (saving) return;
     setSaving(true);
-    setStatus("Saving project through the Design service...");
+    setStatus("Saving a version through the Design service...");
+    const document = toFixedPageDocument(artifactName, layers);
+    const unsentKey = unsentDraftKey("fixed_page", lineageId ?? projectId);
     try {
-      await onSave();
-      setStatus("Project saved. This editor remains available for local changes.");
+      let pid = projectId;
+      if (workspaceId && !lineageId && !pid && onSave) {
+        const saved = await onSave();
+        pid = typeof saved === "string" && saved ? saved : null;
+        if (pid) setProjectId(pid);
+      }
+      if (workspaceId && lineageId && baseVersion !== null) {
+        const version = await recordManualEdit(workspaceId, lineageId, baseVersion, document);
+        setBaseVersion(version.version);
+        clearUnsentDraft(unsentKey);
+        setStatus(`Saved as version ${version.version}.`);
+      } else if (workspaceId && pid) {
+        const created = await createArtifact(workspaceId, pid, "fixed_page", document);
+        setLineageId(created.lineage.lineage_id);
+        setBaseVersion(created.version.version);
+        clearUnsentDraft(unsentKey);
+        setStatus(`Saved as version ${created.version.version}.`);
+      } else {
+        saveUnsentDraft(unsentKey, document);
+        setStatus(workspaceId ? "Kept as a local unsent draft: save the project in Design Studio to version this design." : "Kept as a local unsent draft: no Workspace is selected, so nothing was sent.");
+      }
     } catch (error) {
-      setStatus(error instanceof Error ? `Project save failed: ${error.message}` : "Project save failed.");
+      saveUnsentDraft(unsentKey, document);
+      setStatus(`Save failed: ${error instanceof Error ? error.message : String(error)}. Your changes are kept as a local unsent draft.`);
     } finally {
       setSaving(false);
     }
@@ -170,12 +198,13 @@ export default function FixedPageEditor({ artifactName, initialPrompt, onExit, o
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <button type="button" onClick={onExit}>Back to Design Studio</button>
-          {onSave && <button type="button" onClick={() => void saveDraft()} disabled={saving}>{saving ? "Saving..." : "Save project"}</button>}
+          <button type="button" onClick={() => void saveDraft()} disabled={saving}>{saving ? "Saving..." : workspaceId && (lineageId || projectId || onSave) ? "Save version" : "Save local draft"}</button>
           <button type="button" className="btn-primary" onClick={exportHtml}>Export HTML</button>
         </div>
       </div>
 
       <p role="status" aria-live="polite" style={{ minHeight: 18, color: "var(--pencil)", fontSize: 12 }}>{status}</p>
+      <p style={{ margin: "0 0 8px", color: "var(--pencil)", fontSize: 12 }}>{lineageId && baseVersion !== null ? `Version ${baseVersion}` : "Not yet versioned"}</p>
 
       <div style={{ display: "grid", gridTemplateColumns: "minmax(150px, 220px) minmax(0, 1fr) minmax(190px, 260px)", gap: 16, alignItems: "start" }}>
         <section className="card" aria-labelledby="fixed-layers-title">

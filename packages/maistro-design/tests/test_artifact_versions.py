@@ -1394,3 +1394,72 @@ class TestBackendRowHelpersAreDriverIndependent:
     @pytest.mark.contract("behavioral")
     async def test_the_package_reexports_the_version_store(self) -> None:
         assert maistro_design.PgArtifactVersionStore is PgArtifactVersionStore
+
+
+class TestAPersonCanStartALineage:
+    """A person's first save is a human-origin v1 (make-versions slice).
+
+    `record_generation` needs a canonical Run and `record_manual_edit` needs a
+    parent, so an editor saving its first state had no write path at all.
+    """
+
+    @pytest.mark.contract("behavioral")
+    async def test_initial_edit_is_human_v1_with_no_run_ids(self, tmp_path: Path) -> None:
+        service = CreativeArtifactService(_open_store(tmp_path / "a.sqlite3"))
+        v1 = await service.record_initial_edit(
+            org_id=ORG,
+            project_id=PROJECT,
+            lineage_id="deck",
+            author="user-9",
+            content='{"slides": []}',
+            format="json",
+            title="Deck",
+        )
+        assert (v1.version, v1.parent_version) == (1, None)
+        assert v1.kind is ChangeKind.MANUAL_EDIT and v1.origin is ChangeOrigin.HUMAN
+        assert v1.author == "user-9" and (v1.run_id, v1.node_run_id, v1.attempt_id) == ("", "", "")
+        assert v1.format == "json" and v1.state is VersionState.DRAFT
+        # The next manual edit and an agent refinement continue the same lineage.
+        v2 = await service.record_manual_edit(
+            org_id=ORG, project_id=PROJECT, lineage_id="deck", author="user-9", content="{}"
+        )
+        v3 = await _refine(service, "deck", "{}")
+        assert (v2.parent_version, v3.parent_version) == (1, 2)
+
+    @pytest.mark.contract("behavioral")
+    async def test_initial_edit_requires_an_author_and_refuses_a_second_v1(
+        self, tmp_path: Path
+    ) -> None:
+        service = CreativeArtifactService(_open_store(tmp_path / "a.sqlite3"))
+        with pytest.raises(ArtifactVersionError):
+            await service.record_initial_edit(
+                org_id=ORG, project_id=PROJECT, lineage_id="deck", author="", content=""
+            )
+        await service.record_initial_edit(
+            org_id=ORG, project_id=PROJECT, lineage_id="deck", author="u", content="a"
+        )
+        with pytest.raises(ArtifactVersionExistsError):
+            await service.record_initial_edit(
+                org_id=ORG, project_id=PROJECT, lineage_id="deck", author="u", content="b"
+            )
+
+    @pytest.mark.contract("behavioral")
+    async def test_initial_edit_is_refused_by_a_branch_lock(self, tmp_path: Path) -> None:
+        store = _open_store(tmp_path / "a.sqlite3")
+        service = CreativeArtifactService(store)
+        # `lock_branch` requires a tip; a lock that pre-dates v1 is written
+        # straight to the store, as a migration or another surface could.
+        await store.add_lock(
+            ArtifactLock(
+                org_id=ORG,
+                project_id=PROJECT,
+                lineage_id="deck",
+                scope=LockScope.BRANCH,
+                created_by="u",
+            )
+        )
+        with pytest.raises(ArtifactLockConflict) as raised:
+            await service.record_initial_edit(
+                org_id=ORG, project_id=PROJECT, lineage_id="deck", author="u", content="a"
+            )
+        assert [scope for _, scope in raised.value.conflicts] == ["branch"]

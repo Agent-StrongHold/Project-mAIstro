@@ -681,8 +681,8 @@ def test_home_save_refuses_a_region_whose_module_is_gated_off(
 def test_home_save_and_agent_compose_share_the_registry_seam() -> None:
     """One seam, both doors: a save and an adaptive compose pass the same check."""
     regions = [
-        HomeRegion(id="r-goals", kind="goals", position=0),
-        HomeRegion(id="r-note", kind="note", position=1),
+        HomeRegion(id="r-goals", kind="goals", position=0, reason="test pick"),
+        HomeRegion(id="r-note", kind="note", position=1, reason="test pick"),
     ]
     home_layouts._validate_module_kinds(regions)
     home_layouts.compose_adaptive("ws-registry-shared", regions)

@@ -64,6 +64,10 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 #: Provenance keys correlating the Run back to the conversation it belongs to.
 SESSION_ID_KEY = "session_id"
 REQUEST_ID_KEY = "request_id"
+#: The client's typed view context for the turn (what the user had on screen),
+#: recorded as provenance only. The caller validates and bounds it; admission
+#: records it verbatim and never feeds it to the model.
+CLIENT_CONTEXT_KEY = "client_context"
 
 #: Provenance key recording that the turn's agent was not resolved at
 #: admission, and its one value.
@@ -292,6 +296,7 @@ class ChatRunAdmitter:
         known_task_types: Container[str] | None = None,
         actor_principal_id: str | None = None,
         authorization: RunAuthorization | None = None,
+        client_context: dict[str, Any] | None = None,
     ) -> Run:
         """Admit one chat turn as a Run over the trivial one-node Graph.
 
@@ -329,6 +334,8 @@ class ChatRunAdmitter:
             provenance[SESSION_ID_KEY] = session_id
         if request_id:
             provenance[REQUEST_ID_KEY] = request_id
+        if client_context:
+            provenance[CLIENT_CONTEXT_KEY] = dict(client_context)
         run = await admit_direct_work(
             self._runs,
             workspace_id=self._workspace_id,

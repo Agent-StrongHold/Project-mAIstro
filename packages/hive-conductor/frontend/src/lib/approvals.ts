@@ -1,5 +1,7 @@
 /** Approvals / HITL wire shapes (#2278). Under `lib/` for typed-client. */
 
+import type { DisplayTier } from "./actionTier";
+
 export type CapabilityApproval = {
   request_id: string;
   action: string;
@@ -7,6 +9,8 @@ export type CapabilityApproval = {
   tier: string;
   requester: string;
   rationale: string;
+  /** Server-computed display tier (D4); `tier` above is the producer's label. */
+  display_tier?: DisplayTier | null;
 };
 
 export type CapabilityApprovalsList = {

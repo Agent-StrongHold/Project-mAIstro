@@ -613,3 +613,8 @@ export function LoadingSpinner() {
     </div>
   );
 }
+
+/* Goal naming lives with the Goal components; re-exported here so pages whose
+   import lines are pinned by the typed-client baseline (file:line keys) can
+   pick it up without renumbering. */
+export { GoalLabel, GoalRef } from "./goals/GoalLabel";

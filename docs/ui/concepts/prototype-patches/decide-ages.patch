@@ -1,0 +1,800 @@
+diff --git a/docs/testing/inventory-notes/attention-wait-ages.md b/docs/testing/inventory-notes/attention-wait-ages.md
+new file mode 100644
+index 00000000..bfc3dfce
+--- /dev/null
++++ b/docs/testing/inventory-notes/attention-wait-ages.md
+@@ -0,0 +1,28 @@
++---
++inventory-delta:
++  packages/hive-conductor/backend/tests: +5
++---
++
++# attention-wait-ages
++
++## What moved
++
++`packages/hive-conductor/backend/tests/test_attention_projection.py`, five new
++tests (+5 node IDs, no parametrization):
++
++- `test_a_pause_carries_its_own_paused_at_and_deadline`
++- `test_a_pause_without_paused_at_reports_no_age_rather_than_inventing_one`
++- `test_each_source_names_the_field_its_wait_started_from`
++- `test_a_discovery_shows_its_expiry_without_reranking`
++- `test_a_stack_waits_since_its_earliest_member_pause`
++
++and the same file's helper `_paused_record` gained an optional `paused_at`.
++
++## Why
++
++Decide rows show a wait age and a due time. The Attention projection now
++returns `waiting_since` / `waiting_since_field` and `deadline` /
++`deadline_field` on every item, copied verbatim from the owning source
++(pause `paused_at`, failed Run `finished_at`, message/proposal `created_at`,
++pack request `requested_at`, discovery `surfaced_at` / `expires_at`, stacked
++decisions from their earliest member pause). Absent source fields stay `None`.
+diff --git a/packages/hive-conductor/backend/services/attention.py b/packages/hive-conductor/backend/services/attention.py
+index 7e95e7fa..fb8048be 100644
+--- a/packages/hive-conductor/backend/services/attention.py
++++ b/packages/hive-conductor/backend/services/attention.py
+@@ -18,6 +18,13 @@ every failed Run is queued. Unread critical messages are severity; unread
+ warnings are queued; unread info and pending optimizer proposals enter as
+ proactive (Waiting). Age is never evidence on its own, so an item that has
+ merely waited a long time keeps the class it had on day one.
++
++Every item also carries the timestamps a surface needs to show how long it
++has waited (``waiting_since``) and when it is due (``deadline``). Both are
++copied from the owning source's own field -- a pause's ``paused_at``, a
++failed Run's ``finished_at``, a message's ``created_at`` -- and are named in
++``waiting_since_field`` / ``deadline_field``. A source with no such field
++reports ``None``; nothing is substituted or estimated.
+ """
+ 
+ from __future__ import annotations
+@@ -127,6 +134,16 @@ class _Item:
+     evidence: dict[str, Any] = field(default_factory=dict)
+     answer_href: str | None = None
+     deadline: datetime | None = None
++    #: Canonical start of the wait, verbatim from the source (never derived).
++    waiting_since: str | None = None
++    #: The source field ``waiting_since`` was read from, e.g. ``paused_at``.
++    waiting_since_field: str | None = None
++    #: Canonical due time shown to the user, verbatim from the source. Kept
++    #: apart from ``deadline`` (which ranks) so showing a discovery's expiry
++    #: does not reorder the page.
++    due_at: str | None = None
++    #: The source field ``due_at`` was read from, e.g. ``expires_at``.
++    deadline_field: str | None = None
+ 
+     def sort_key(self) -> tuple[int, float, str]:
+         return (
+@@ -190,6 +207,26 @@ async def _paused_records(
+     return found, not scan.exhausted, False
+ 
+ 
++def _stamp(value: Any) -> str | None:
++    """A source timestamp as the string the source holds, or None when absent."""
++    if isinstance(value, datetime):
++        return value.isoformat()
++    if isinstance(value, str) and value.strip():
++        return value.strip()
++    return None
++
++
++def _parse_stamp(value: str | None) -> datetime | None:
++    """Parse an ISO stamp for comparison only; the wire keeps the source string."""
++    if not value:
++        return None
++    try:
++        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
++    except ValueError:
++        return None
++    return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=UTC)
++
++
+ def _deadline(record: Any, node_id: str) -> datetime | None:
+     try:
+         return hitl_deadline(record, node_id, require_pause=False)
+@@ -208,6 +245,7 @@ def _human_item(
+     else:
+         base = f"Run {pending.run_id} is waiting on your answer at node {pending.node_id}"
+     deadline = _deadline(record, pending.node_id)
++    paused_at = _stamp(pending.paused_at)
+     answer_href: str | None = f"/v1/hitl/{pending.run_id}/{pending.node_id}/answer"
+     time_sensitive = False
+     reason = base
+@@ -245,12 +283,17 @@ def _human_item(
+         evidence=evidence,
+         answer_href=answer_href,
+         deadline=deadline,
++        waiting_since=paused_at,
++        waiting_since_field="paused_at" if paused_at else None,
++        due_at=deadline.isoformat() if deadline is not None else None,
++        deadline_field="hitl_deadline" if deadline is not None else None,
+     )
+ 
+ 
+ def _failed_item(summary: dict[str, Any]) -> _Item:
+     run_id = str(summary.get("id") or "")
+     error = summary.get("error")
++    failed_at = _stamp(summary.get("finished_at"))
+     failed_node_keys = sorted(
+         str(node) for node, state in (summary.get("node_states") or {}).items() if state == "failed"
+     )
+@@ -266,6 +309,8 @@ def _failed_item(summary: dict[str, Any]) -> _Item:
+             "dag_id": summary.get("dag_id") or None,
+             "finished_at": summary.get("finished_at"),
+         },
++        waiting_since=failed_at,
++        waiting_since_field="finished_at" if failed_at else None,
+     )
+ 
+ 
+@@ -296,6 +341,7 @@ def _message_item(row: dict[str, Any], *, workspace_id: str) -> _Item | None:
+     subject = str(row.get("subject") or "(no subject)")
+     from_agent = str(row.get("from_agent") or "agent")
+     category = str(row.get("category") or "general")
++    created_at = _stamp(row.get("created_at"))
+     return _Item(
+         source_kind="agent_message",
+         source_id=msg_id,
+@@ -315,6 +361,8 @@ def _message_item(row: dict[str, Any], *, workspace_id: str) -> _Item | None:
+             "interruption": INTERRUPTION_FOR_CLASS[attention_class],
+         },
+         answer_href=None,
++        waiting_since=created_at,
++        waiting_since_field="created_at" if created_at else None,
+     )
+ 
+ 
+@@ -381,6 +429,7 @@ def _optimizer_item(row: dict[str, Any], *, workspace_id: str) -> _Item | None:
+             )
+             if key in topology
+         }
++    created_at = _stamp(row.get("created_at"))
+     return _Item(
+         source_kind="optimizer_proposal",
+         source_id=proposal_id,
+@@ -389,6 +438,8 @@ def _optimizer_item(row: dict[str, Any], *, workspace_id: str) -> _Item | None:
+         reason=reason,
+         evidence=evidence,
+         answer_href=None,
++        waiting_since=created_at,
++        waiting_since_field="created_at" if created_at else None,
+     )
+ 
+ 
+@@ -424,6 +475,7 @@ def _pack_promotion_item(request: Any, *, workspace_id: str) -> _Item | None:
+     trial_id = str(getattr(request, "trial_id", "") or "")
+     benchmark = str(getattr(request, "benchmark", "") or "")
+     eval_hash = str(getattr(request, "eval_hash", "") or "")
++    requested_at = _stamp(getattr(request, "requested_at", None))
+     return _Item(
+         source_kind="evolve_pack_promotion",
+         source_id=request_id,
+@@ -443,6 +495,8 @@ def _pack_promotion_item(request: Any, *, workspace_id: str) -> _Item | None:
+             "reject_href": f"/v1/evolution/pack-promotions/{request_id}/reject",
+         },
+         answer_href=None,
++        waiting_since=requested_at,
++        waiting_since_field="requested_at" if requested_at else None,
+     )
+ 
+ 
+@@ -497,6 +551,7 @@ def _discovery_item(
+         if deadline is not None and datetime.now(UTC) < deadline <= now + horizon
+         else "proactive"
+     )
++    surfaced_at = _stamp(row.get("surfaced_at"))
+     return _Item(
+         source_kind="discovery_item",
+         source_id=fingerprint,
+@@ -518,6 +573,10 @@ def _discovery_item(
+             "interruption": INTERRUPTION_FOR_CLASS[attention_class],
+         },
+         answer_href=None,
++        waiting_since=surfaced_at,
++        waiting_since_field="surfaced_at" if surfaced_at else None,
++        due_at=expires if deadline is not None else None,
++        deadline_field="expires_at" if deadline is not None else None,
+     )
+ 
+ 
+@@ -548,6 +607,19 @@ async def _discovery_items(
+     return items
+ 
+ 
++def _stack_waiting_since(run_ids: frozenset[str], paused_at: dict[str, str]) -> str | None:
++    """The earliest member pause's own ``paused_at``; None when no member records one."""
++    earliest: tuple[datetime, str] | None = None
++    for rid in run_ids:
++        raw = paused_at.get(rid)
++        stamp = _parse_stamp(raw)
++        if raw is None or stamp is None:
++            continue
++        if earliest is None or stamp < earliest[0]:
++            earliest = (stamp, raw)
++    return earliest[1] if earliest is not None else None
++
++
+ def _stack_urgency(
+     run_ids: frozenset[str],
+     hitl_deadlines: dict[str, tuple[str, datetime | None]],
+@@ -590,6 +662,11 @@ async def _stacked_run_items(
+         for item in existing_items
+         if item.source_kind == "hitl_node_run"
+     }
++    hitl_paused_at: dict[str, str] = {
++        item.source_id.split("/", 1)[0]: item.waiting_since
++        for item in existing_items
++        if item.source_kind == "hitl_node_run" and item.waiting_since
++    }
+ 
+     projected: list[_Item] = []
+     covered_run_ids: set[str] = set()
+@@ -597,6 +674,7 @@ async def _stacked_run_items(
+         covered_run_ids.update(stack.run_ids)
+         chain_label = " -> ".join(node.run_id for node in stack.nodes)
+         is_time_sensitive, earliest_deadline = _stack_urgency(stack.run_ids, hitl_deadlines)
++        waiting_since = _stack_waiting_since(stack.run_ids, hitl_paused_at)
+         if stack.has_pending:
+             attention_class = "time_sensitive" if is_time_sensitive else "queued"
+             reason = (
+@@ -616,6 +694,10 @@ async def _stacked_run_items(
+                 evidence=stack.to_evidence(),
+                 answer_href=None,
+                 deadline=earliest_deadline,
++                waiting_since=waiting_since,
++                waiting_since_field="paused_at" if waiting_since else None,
++                due_at=earliest_deadline.isoformat() if earliest_deadline else None,
++                deadline_field="hitl_deadline" if earliest_deadline else None,
+             )
+         )
+     return projected, covered_run_ids
+@@ -749,6 +831,11 @@ def _public(item: _Item, rank: int) -> dict[str, Any]:
+         "reason": item.reason,
+         "evidence": item.evidence,
+         "answer_href": item.answer_href,
++        # Wait-age grammar: canonical stamps only; None when the source has none.
++        "waiting_since": item.waiting_since,
++        "waiting_since_field": item.waiting_since_field,
++        "deadline": item.due_at,
++        "deadline_field": item.deadline_field,
+     }
+ 
+ 
+diff --git a/packages/hive-conductor/backend/tests/test_attention_projection.py b/packages/hive-conductor/backend/tests/test_attention_projection.py
+index e38a9d73..d05b0f45 100644
+--- a/packages/hive-conductor/backend/tests/test_attention_projection.py
++++ b/packages/hive-conductor/backend/tests/test_attention_projection.py
+@@ -39,6 +39,7 @@ def _paused_record(
+     deadline: datetime | None = None,
+     created_at: datetime | None = None,
+     extra_metadata: dict[str, Any] | None = None,
++    paused_at: datetime | None = None,
+ ) -> DurableRunRecord:
+     """A Run paused on one node, shaped as the durable executor persists it."""
+     graph = Graph(
+@@ -75,6 +76,7 @@ def _paused_record(
+                     "kind": kind,
+                     "metadata": metadata,
+                     "resume_at": deadline.isoformat() if deadline else None,
++                    **({"paused_at": paused_at.isoformat()} if paused_at else {}),
+                 }
+             },
+         },
+@@ -1261,3 +1263,165 @@ def test_an_unavailable_evolution_service_contributes_no_pack_promotion_items(
+ 
+     monkeypatch.setattr(evolution_module, "get_evolution_service", _not_started, raising=False)
+     assert attention_module._pack_promotion_items(workspace_id="ws-1") == []
++
++
++# --- wait-age grammar: canonical waiting_since / deadline on every item -------
++
++
++async def test_a_pause_carries_its_own_paused_at_and_deadline(run_store) -> None:
++    """The row's age and due time are the pause's persisted fields, verbatim."""
++    ws = await _workspace("admin", "Attention ages")
++    await run_store.create(
++        _paused_record(
++            "att-aged",
++            workspace_id=ws,
++            paused_at=_NOW - timedelta(hours=9),
++            deadline=_NOW + timedelta(minutes=20),
++        )
++    )
++
++    body = await list_attention("admin", ws, now=_NOW)
++
++    assert body is not None
++    (item,) = body["items"]
++    assert item["waiting_since"] == "2026-09-25T03:00:00+00:00"
++    assert item["waiting_since_field"] == "paused_at"
++    assert item["deadline"] == "2026-09-25T12:20:00+00:00"
++    assert item["deadline_field"] == "hitl_deadline"
++    # Nine hours of waiting is still not escalation evidence.
++    assert item["attention_class"] == "time_sensitive"
++
++
++async def test_a_pause_without_paused_at_reports_no_age_rather_than_inventing_one(
++    run_store,
++) -> None:
++    """The Run's created_at is not the pause time; absent stays absent."""
++    ws = await _workspace("admin", "Attention no age")
++    await run_store.create(
++        _paused_record("att-unstamped", workspace_id=ws, created_at=_NOW - timedelta(days=3))
++    )
++
++    body = await list_attention("admin", ws, now=_NOW)
++
++    assert body is not None
++    (item,) = body["items"]
++    assert item["waiting_since"] is None
++    assert item["waiting_since_field"] is None
++    assert item["deadline"] is None
++    assert item["deadline_field"] is None
++
++
++def test_each_source_names_the_field_its_wait_started_from() -> None:
++    """Failed Runs, messages, proposals and pack requests use their own stamps."""
++    from services.attention import (
++        _failed_item,
++        _message_item,
++        _optimizer_item,
++        _pack_promotion_item,
++        _public,
++    )
++
++    failed = _public(
++        _failed_item(
++            {
++                "id": "run-f",
++                "workspace_id": "ws",
++                "status": "failed",
++                "finished_at": "2026-09-25T10:00:00+00:00",
++            }
++        ),
++        1,
++    )
++    assert (failed["waiting_since"], failed["waiting_since_field"]) == (
++        "2026-09-25T10:00:00+00:00",
++        "finished_at",
++    )
++    assert failed["deadline"] is None
++
++    unfinished = _public(_failed_item({"id": "run-g", "status": "failed"}), 1)
++    assert unfinished["waiting_since"] is None
++    assert unfinished["waiting_since_field"] is None
++
++    message = _message_item(
++        {"id": "m-1", "priority": "warning", "created_at": "2026-09-25T11:00:00Z"},
++        workspace_id="ws",
++    )
++    assert message is not None
++    assert (message.waiting_since, message.waiting_since_field) == (
++        "2026-09-25T11:00:00Z",
++        "created_at",
++    )
++
++    proposal = _optimizer_item(
++        {
++            "id": "p-1",
++            "decision": "pending",
++            "workspace_id": "ws",
++            "created_at": "2026-09-25T09:30:00Z",
++        },
++        workspace_id="ws",
++    )
++    assert proposal is not None
++    assert proposal.waiting_since == "2026-09-25T09:30:00Z"
++    assert proposal.waiting_since_field == "created_at"
++
++    undated = _optimizer_item(
++        {"id": "p-2", "decision": "pending", "workspace_id": "ws"}, workspace_id="ws"
++    )
++    assert undated is not None
++    assert undated.waiting_since is None
++
++    pack = _pack_promotion_item(
++        SimpleNamespace(
++            request_id="pack-1",
++            trial_id="t",
++            benchmark="b",
++            eval_hash="h",
++            requested_at="2026-09-25T08:00:00+00:00",
++        ),
++        workspace_id="ws",
++    )
++    assert pack is not None
++    assert (pack.waiting_since, pack.waiting_since_field) == (
++        "2026-09-25T08:00:00+00:00",
++        "requested_at",
++    )
++
++
++def test_a_discovery_shows_its_expiry_without_reranking() -> None:
++    """The expiry is shown as the due time but does not become the ranking deadline."""
++    from services.attention import _discovery_item, _public
++
++    item = _discovery_item(
++        {
++            "fingerprint": "fp-1",
++            "title": "Sale",
++            "surfaced_at": "2026-09-25T07:00:00+00:00",
++            "expires_at": "2099-01-01T00:00:00+00:00",
++        },
++        workspace_id="ws",
++        now=_NOW,
++        horizon=timedelta(hours=24),
++    )
++    assert item is not None
++    assert item.deadline is None
++    public = _public(item, 1)
++    assert public["waiting_since"] == "2026-09-25T07:00:00+00:00"
++    assert public["waiting_since_field"] == "surfaced_at"
++    assert public["deadline"] == "2099-01-01T00:00:00+00:00"
++    assert public["deadline_field"] == "expires_at"
++
++
++def test_a_stack_waits_since_its_earliest_member_pause() -> None:
++    from services.attention import _stack_waiting_since
++
++    paused = {
++        "run-1": "2026-09-25T10:00:00+00:00",
++        "run-2": "2026-09-25T06:00:00Z",
++        "run-3": "not a time",
++    }
++    assert (
++        _stack_waiting_since(frozenset({"run-1", "run-2", "run-3"}), paused)
++        == "2026-09-25T06:00:00Z"
++    )
++    assert _stack_waiting_since(frozenset({"run-9"}), paused) is None
+diff --git a/packages/hive-conductor/frontend/src/components/WaitAge.tsx b/packages/hive-conductor/frontend/src/components/WaitAge.tsx
+new file mode 100644
+index 00000000..29e285af
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/components/WaitAge.tsx
+@@ -0,0 +1,76 @@
++// Wait-age line for Decide rows: "waiting 2h · due in 20m". Renders only the
++// canonical stamps it is handed (see lib/waitAge.ts); the parent owns the
++// clock so one timer drives every row on a page.
++
++import type { CSSProperties } from "react";
++import { dueStateOf, waitAgeOf } from "../lib/waitAge";
++
++const LINE_STYLE: CSSProperties = {
++  display: "inline-flex",
++  flexWrap: "wrap",
++  gap: 8,
++  alignItems: "baseline",
++  fontFamily: "var(--mono)",
++  fontSize: 12,
++  // Digits keep one width so a ticking label never shifts its neighbours.
++  fontVariantNumeric: "tabular-nums",
++  whiteSpace: "nowrap",
++};
++
++/** Room for the longest label ("waiting 23h 59m" / "expires in 9h 59m"). */
++const SLOT_STYLE: CSSProperties = { display: "inline-block", minWidth: "17ch" };
++
++export function WaitAge({
++  since,
++  deadline,
++  deadlineKind = "due",
++  now,
++  staleAfterMs,
++  testId,
++}: {
++  /** Canonical start of the wait (e.g. a pause's `paused_at`). */
++  since: string | null | undefined;
++  /** Canonical deadline/expiry, when the source persists one. */
++  deadline?: string | null;
++  deadlineKind?: "due" | "expires";
++  now: number;
++  staleAfterMs: number;
++  testId?: string;
++}) {
++  const age = waitAgeOf(since, now, staleAfterMs);
++  const due = dueStateOf(deadline, now, deadlineKind);
++  return (
++    <span style={LINE_STYLE} data-testid={testId}>
++      {age ? (
++        <time
++          dateTime={age.since}
++          title={`Waiting since ${age.since}`}
++          data-stale={age.stale ? "true" : "false"}
++          style={{
++            ...SLOT_STYLE,
++            color: age.stale ? "var(--age-stale)" : "var(--age-fresh)",
++          }}
++        >
++          {age.label}
++        </time>
++      ) : (
++        // The source recorded no start time: say so instead of guessing one.
++        <span style={{ ...SLOT_STYLE, color: "var(--age-fresh)" }}>age not recorded</span>
++      )}
++      {due ? (
++        <time
++          dateTime={due.at}
++          title={`${deadlineKind === "due" ? "Deadline" : "Expires"} ${due.at}`}
++          data-missed={due.missed ? "true" : "false"}
++          style={{
++            ...SLOT_STYLE,
++            color: due.missed ? "var(--age-stale)" : "var(--age-fresh)",
++            fontWeight: due.missed ? 600 : undefined,
++          }}
++        >
++          {due.label}
++        </time>
++      ) : null}
++    </span>
++  );
++}
+diff --git a/packages/hive-conductor/frontend/src/hooks/useNow.ts b/packages/hive-conductor/frontend/src/hooks/useNow.ts
+new file mode 100644
+index 00000000..fadcf97a
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/hooks/useNow.ts
+@@ -0,0 +1,11 @@
++import { useEffect, useState } from "react";
++
++/** Wall-clock epoch ms, refreshed every `ms`. Keeps `Date.now()` out of render. */
++export function useNow(ms: number): number {
++  const [now, setNow] = useState(() => Date.now());
++  useEffect(() => {
++    const id = window.setInterval(() => setNow(Date.now()), ms);
++    return () => window.clearInterval(id);
++  }, [ms]);
++  return now;
++}
+diff --git a/packages/hive-conductor/frontend/src/lib/attention.ts b/packages/hive-conductor/frontend/src/lib/attention.ts
+index 1ccbf8c6..27652fab 100644
+--- a/packages/hive-conductor/frontend/src/lib/attention.ts
++++ b/packages/hive-conductor/frontend/src/lib/attention.ts
+@@ -13,8 +13,21 @@ export type AttentionItem = {
+   reason: string;
+   evidence: Record<string, unknown>;
+   answer_href: string | null;
++  /** Canonical start of the wait, verbatim from the source; null when it has none. */
++  waiting_since?: string | null;
++  /** Source field `waiting_since` came from (paused_at, finished_at, created_at, …). */
++  waiting_since_field?: string | null;
++  /** Canonical due time (HITL deadline or source expiry); null when none persisted. */
++  deadline?: string | null;
++  /** Source field `deadline` came from: `hitl_deadline` or `expires_at`. */
++  deadline_field?: string | null;
+ };
+ 
++/** An expiry reads "expires in"/"expired"; an answer deadline "due in"/"missed". */
++export function deadlineKindOf(item: AttentionItem): "due" | "expires" {
++  return item.deadline_field === "expires_at" ? "expires" : "due";
++}
++
+ export type AttentionWaitingQuality = {
+   count: number;
+   valuable_source_ids: string[];
+diff --git a/packages/hive-conductor/frontend/src/lib/waitAge.ts b/packages/hive-conductor/frontend/src/lib/waitAge.ts
+new file mode 100644
+index 00000000..a7c80cbc
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/lib/waitAge.ts
+@@ -0,0 +1,110 @@
++/**
++ * Wait-age grammar for Decide rows: "waiting 2h", "due in 20m", "missed".
++ *
++ * Presentation only. Every input is a canonical timestamp the server
++ * returned (a pause's `paused_at`, a deadline the source persisted); nothing
++ * here invents a start time or a status. An absent or unparseable stamp
++ * renders nothing rather than a guess. Pure functions — `now` is passed in —
++ * so the logic is testable without a clock.
++ */
++
++/** Fallback for `--age-stale-after` (workspace-tokens.css): eight hours. */
++export const DEFAULT_STALE_AFTER_MS = 8 * 60 * 60 * 1000;
++
++/** How often visible ages re-render. Labels change at minute granularity. */
++export const AGE_TICK_MS = 30_000;
++
++/** Epoch ms for an ISO-8601 stamp, or null when absent / unparseable. */
++export function parseStamp(value: unknown): number | null {
++  if (typeof value !== "string" || !value.trim()) return null;
++  const ms = Date.parse(value);
++  return Number.isFinite(ms) ? ms : null;
++}
++
++/** Compact duration: "<1m", "45m", "2h", "2h 5m" (under 10h), "3d". */
++export function formatDuration(ms: number): string {
++  const totalMinutes = Math.floor(Math.max(0, ms) / 60_000);
++  if (totalMinutes < 1) return "<1m";
++  if (totalMinutes < 60) return `${totalMinutes}m`;
++  const hours = Math.floor(totalMinutes / 60);
++  const minutes = totalMinutes % 60;
++  if (hours < 10) return minutes ? `${hours}h ${minutes}m` : `${hours}h`;
++  if (hours < 48) return `${hours}h`;
++  return `${Math.floor(hours / 24)}d`;
++}
++
++/**
++ * Parse a CSS time token ("28800s", "500ms") into milliseconds. Falls back to
++ * the eight-hour default so a missing token never makes every wait stale.
++ */
++export function parseCssTime(value: string | null | undefined): number {
++  const raw = (value ?? "").trim();
++  const match = /^(\d+(?:\.\d+)?)(ms|s)$/.exec(raw);
++  if (!match) return DEFAULT_STALE_AFTER_MS;
++  const n = Number(match[1]);
++  if (!Number.isFinite(n) || n <= 0) return DEFAULT_STALE_AFTER_MS;
++  return match[2] === "ms" ? n : n * 1000;
++}
++
++/** The stale threshold from the `--age-stale-after` design token. */
++export function staleAfterMsFromTokens(): number {
++  if (typeof window === "undefined" || typeof document === "undefined") {
++    return DEFAULT_STALE_AFTER_MS;
++  }
++  return parseCssTime(
++    window.getComputedStyle(document.documentElement).getPropertyValue("--age-stale-after"),
++  );
++}
++
++export type WaitAge = {
++  /** "waiting 2h" */
++  label: string;
++  /** True once the wait is older than the stale threshold. */
++  stale: boolean;
++  /** The canonical stamp, for a title/tooltip. */
++  since: string;
++};
++
++/** How long an item has waited, or null when the source has no stamp. */
++export function waitAgeOf(
++  since: unknown,
++  now: number,
++  staleAfterMs: number = DEFAULT_STALE_AFTER_MS,
++): WaitAge | null {
++  const start = parseStamp(since);
++  if (start === null) return null;
++  const elapsed = Math.max(0, now - start);
++  return {
++    label: `waiting ${formatDuration(elapsed)}`,
++    stale: elapsed >= staleAfterMs,
++    since: since as string,
++  };
++}
++
++export type DueState = {
++  /** "due in 20m" | "missed" (or "expires in 3d" | "expired"). */
++  label: string;
++  missed: boolean;
++  /** The canonical stamp, for a title/tooltip. */
++  at: string;
++};
++
++/**
++ * Time left before a canonical deadline. `kind` picks the verb: an answer
++ * deadline is "due"/"missed"; a source expiry (e.g. a discovery's
++ * `expires_at`) is "expires"/"expired".
++ */
++export function dueStateOf(
++  deadline: unknown,
++  now: number,
++  kind: "due" | "expires" = "due",
++): DueState | null {
++  const at = parseStamp(deadline);
++  if (at === null) return null;
++  const left = at - now;
++  if (left <= 0) {
++    return { label: kind === "due" ? "missed" : "expired", missed: true, at: deadline as string };
++  }
++  const verb = kind === "due" ? "due in" : "expires in";
++  return { label: `${verb} ${formatDuration(left)}`, missed: false, at: deadline as string };
++}
+diff --git a/packages/hive-conductor/frontend/src/pages/Approvals.tsx b/packages/hive-conductor/frontend/src/pages/Approvals.tsx
+index 99c6e518..a639b34b 100644
+--- a/packages/hive-conductor/frontend/src/pages/Approvals.tsx
++++ b/packages/hive-conductor/frontend/src/pages/Approvals.tsx
+@@ -14,6 +14,9 @@ import {
+   hitlCancelPath,
+ } from "../lib/approvals";
+ import { EmptyState, LoadingSpinner, PageHeader, useToast } from "../components/shared";
++import { WaitAge } from "../components/WaitAge";
++import { useNow } from "../hooks/useNow";
++import { AGE_TICK_MS, staleAfterMsFromTokens } from "../lib/waitAge";
+ 
+ /**
+  * Minimal Workspace approvals projection (#2278 / Parity P-1).
+@@ -30,6 +33,8 @@ export default function ApprovalsPage() {
+   const [hitlError, setHitlError] = useState<string | null>(null);
+   const [busy, setBusy] = useState<string | null>(null);
+   const [answerDrafts, setAnswerDrafts] = useState<Record<string, string>>({});
++  const now = useNow(AGE_TICK_MS);
++  const [staleAfterMs] = useState(staleAfterMsFromTokens);
+ 
+   const loadCaps = useCallback(async () => {
+     setCapsError(null);
+@@ -206,7 +211,13 @@ export default function ApprovalsPage() {
+                     <Link to={`/dag-runs?run=${encodeURIComponent(item.run_id)}`}>Run {item.run_id}</Link>
+                     {" · "}
+                     node <code>{item.node_id}</code>
+-                    {item.paused_at ? ` · paused ${item.paused_at}` : ""}
++                    {" · "}
++                    <WaitAge
++                      since={item.paused_at}
++                      now={now}
++                      staleAfterMs={staleAfterMs}
++                      testId={`approvals-age-${key}`}
++                    />
+                   </div>
+                   {Object.keys(item.payload).length > 0 && (
+                     <pre
+diff --git a/packages/hive-conductor/frontend/src/pages/Attention.tsx b/packages/hive-conductor/frontend/src/pages/Attention.tsx
+index 8c4ff9b0..cc107529 100644
+--- a/packages/hive-conductor/frontend/src/pages/Attention.tsx
++++ b/packages/hive-conductor/frontend/src/pages/Attention.tsx
+@@ -17,6 +17,7 @@ import {
+   attentionClassLabel,
+   attentionPath,
+   canApprovePrefixTo,
++  deadlineKindOf,
+   decideOptimizerProposal,
+   decideStackedRuns,
+   dismissAttentionItem,
+@@ -36,6 +37,9 @@ import {
+   splitInteractionId,
+ } from "../lib/interactions";
+ import type { InteractionRecipient } from "../lib/interactions";
++import { WaitAge } from "../components/WaitAge";
++import { useNow } from "../hooks/useNow";
++import { AGE_TICK_MS, staleAfterMsFromTokens } from "../lib/waitAge";
+ 
+ function classVariant(name: string): "ok" | "danger" | "warn" | "muted" | "accent" | "" {
+   if (name === "time_sensitive" || name === "severity") return "danger";
+@@ -320,9 +324,14 @@ function AttentionRow({
+   mutationsEnabled,
+   onInspect,
+   onAnswered,
++  now,
++  staleAfterMs,
+ }: {
+   item: AttentionItem;
+   workspaceId: string;
++  /** Page clock (one timer for every row) and the `--age-stale-after` token. */
++  now: number;
++  staleAfterMs: number;
+   /** False when displayed items belong to a Workspace that is no longer active. */
+   mutationsEnabled: boolean;
+   onInspect: (href: string) => void;
+@@ -511,6 +520,14 @@ function AttentionRow({
+         <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }}>
+           #{item.rank} · {item.source_kind}
+         </span>
++        <WaitAge
++          since={item.waiting_since}
++          deadline={item.deadline}
++          deadlineKind={deadlineKindOf(item)}
++          now={now}
++          staleAfterMs={staleAfterMs}
++          testId={`attention-age-${item.rank}`}
++        />
+       </div>
+       <p style={{ margin: 0, fontSize: 14 }}>{item.reason}</p>
+       <PausePayload evidence={item.evidence ?? {}} />
+@@ -756,6 +773,9 @@ export default function Attention() {
+   const [payload, setPayload] = useState<AttentionPayload | null>(null);
+   const [loading, setLoading] = useState(true);
+   const [error, setError] = useState<string | null>(null);
++  // One clock for every row's wait age; the stale threshold is the design token.
++  const now = useNow(AGE_TICK_MS);
++  const [staleAfterMs] = useState(staleAfterMsFromTokens);
+   // Drop in-flight loads (incl. post-answer/dismiss refresh) after Workspace switch.
+   const loadGenerationRef = useRef(0);
+   const activeWorkspaceIdRef = useRef(activeWorkspaceId);
+@@ -916,6 +936,8 @@ export default function Attention() {
+                   item={item}
+                   workspaceId={activeWorkspaceId}
+                   mutationsEnabled={mutationsEnabled}
++                  now={now}
++                  staleAfterMs={staleAfterMs}
+                   onInspect={(href) => navigate(href)}
+                   onAnswered={() => {
+                     // Dismiss/answer may finish after a Workspace switch; do not

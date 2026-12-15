@@ -251,7 +251,17 @@ def test_compose_keeps_pinned_space_and_owns_the_unpinned_composition() -> None:
     ws, project = "ws-pin4", "proj-pin4"
     _partially_pinned(ws, project)
     record = project_composition.compose_adaptive(
-        ws, project, [_region("a-lens", "attention", module="attention-inbox", position=0)]
+        ws,
+        project,
+        [
+            _region(
+                "a-lens",
+                "attention",
+                module="attention-inbox",
+                position=0,
+                reason="test pick",
+            )
+        ],
     )
     by_id = {r.id: r for r in record.layout.regions}
     assert by_id["r-goals"].pinned is True

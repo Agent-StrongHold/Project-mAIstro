@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from maistro.capabilities.approval_store import (
+    ApprovalAlreadyConsumed,
     ApprovalPolicyViolation,
     ApprovalStatus,
     DurableApproval,
@@ -119,6 +120,7 @@ __all__ = [
     "IMAGE_GENERATE_CAPABILITY",
     "PREFERRED_CODEX_PROVIDER",
     "ActionGate",
+    "ApprovalAlreadyConsumed",
     "ApprovalAuthority",
     "ApprovalEvidence",
     "ApprovalPolicyViolation",

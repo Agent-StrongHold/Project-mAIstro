@@ -14,6 +14,7 @@ import { WorkspaceAgentPersonaControl } from "./WorkspaceAgentPersona";
 import { WorkspaceToolBindings } from "./WorkspaceToolBindings";
 import { PersonaWizard } from "./PersonaWizard";
 import { WorkspaceAgentDock } from "./WorkspaceAgentDock";
+import { UrgentAttentionPill } from "./UrgentAttentionPill";
 import {
   MessageCircle,
   Home,
@@ -35,6 +36,9 @@ import {
   Terminal,
   Container,
   ClipboardCheck,
+  Columns3,
+  History,
+  Library,
 } from "lucide-react";
 
 const fullNav = [
@@ -43,6 +47,12 @@ const fullNav = [
   { to: "/home", icon: Home, label: "Home" },
   { to: "/chat", icon: MessageCircle, label: "Chat" },
   { to: "/goals", icon: Flag, label: "Goals" },
+  // Concept step 7: Goals, To-do and Decide side by side, read-only. Its
+  // reads are the Goals, Backlog and Attention doors, so it carries no gate
+  // those entries do not.
+  { to: "/do", icon: Columns3, label: "Do" },
+  // D2: knowledge folders — saved sources with provenance, pinnable on Home.
+  { to: "/know", icon: Library, label: "Know" },
   // #1049: Attention projection. The API requires dags.write (HITL sensitivity);
   // the setup daily user holds that grant, so the entry is not scope-gated in
   // the shell the way Schedules/Containers are.
@@ -50,6 +60,9 @@ const fullNav = [
   // #2278: minimal approvals projection (capability inbox + HITL) — same
   // authority as API/CLI; not a parallel store.
   { to: "/approvals", icon: ClipboardCheck, label: "Approvals" },
+  // Undo v0: activity log over canonical events + approval decisions. Same
+  // dags.write read scope as Attention; Revoke is the only undo it offers.
+  { to: "/activity", icon: History, label: "Activity" },
   // #95: Design Studio is the parent creative-production surface, so it is a
   // first-class nav destination at its canonical route. Canvas is a tool it
   // consumes, not a sibling studio; the implementation-era /cli/canvas path is
@@ -205,6 +218,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
       >
         <div className="drawer-header">
           <span style={{ fontFamily: "var(--hand)", fontSize: 20, fontWeight: 700 }}>{shellTitle}</span>
+          <PrototypeMarker />
           <AppearanceToggle />
           <button className="drawer-close" onClick={() => setDrawerOpen(false)} aria-label="Close menu">&#x2715;</button>
         </div>
@@ -316,6 +330,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
         {/* #1050: non-blocking learned-landing proposal (preference-aware). */}
         <LandingSuggestionBanner />
         <div className="workspace-toolbar">
+          <PrototypeMarker />
           <WorkspaceTabs />
           {/* #2553: canonical Project tabs — the primary Project navigation,
               distinct from the Workspace selector above it. */}
@@ -324,15 +339,45 @@ export function AppShell({ children }: { children?: ReactNode }) {
           <WorkspaceAgentPersonaControl />
           <WorkspaceToolBindings />
           <PersonaWizard />
+          {/* D4: urgent-tier Attention items, from the server's tier summary. */}
+          <UrgentAttentionPill />
         </div>
         {/* #2549: the persistent Workspace Agent is a shell-level surface —
             mounted once here, so it is present on every page (Home, Chat,
-            Goals, Attention, Approvals, Design Studio, DAG Builder, DAG Runs,
+            Goals, Do, Attention, Approvals, Design Studio, DAG Builder, DAG Runs,
             Missions, Backlog, Capabilities, Quotas, Inner Temple, CLI,
             Credentials, Audit, Settings) rather than only inside Chat. */}
         <WorkspaceAgentDock />
         {children ?? <Outlet />}
       </main>
     </div>
+  );
+}
+
+/** Marks this build as a concept prototype (ui-design-exploration branch).
+ * Text, not colour alone, and not dismissible: anyone running the branch
+ * should always know some screens show features the agent cannot use yet. */
+function PrototypeMarker() {
+  return (
+    <span
+      data-testid="prototype-marker"
+      title="Concept build of a possible UI. Not for production. Some screens show features the agent cannot use yet, and say so."
+      style={{
+        alignSelf: "center",
+        flexShrink: 0,
+        fontFamily: "var(--mono)",
+        fontSize: 12,
+        fontWeight: 700,
+        lineHeight: 1.4,
+        padding: "0 6px",
+        borderRadius: 4,
+        border: "1px solid var(--warn)",
+        background: "var(--warn-soft)",
+        color: "var(--warn)",
+        whiteSpace: "nowrap",
+      }}
+    >
+      Prototype
+    </span>
   );
 }

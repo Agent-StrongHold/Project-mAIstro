@@ -317,6 +317,71 @@ def test_a_stale_revision_gets_409_carrying_the_stored_composition(admin_client)
     assert detail["revision"] == 1  # what the row actually is now
 
 
+# The unbound modules the Project host's Add control can offer (mirrors
+# `ADDABLE_MODULES` in frontend/src/lib/composition.ts, narrowed by the
+# catalog the composition read returns).
+_FRONTEND_ADDABLE = (
+    "goal-list",
+    "backlog-list",
+    "run-list",
+    "chat-sessions",
+    "design-surface",
+    "attention-inbox",
+    "note",
+)
+
+
+def test_the_project_host_add_list_is_offered_by_the_read_and_each_entry_adds(
+    admin_client, authed_client
+) -> None:
+    """The contract `components/ProjectComposition.tsx` is built on: the
+    composition read names the modules this host offers (with the build
+    version the renderer checks), each offered unbound module can be added
+    through the Project regions door, and a stale write's 409 carries the
+    stored revision and regions the conflict notice re-syncs from."""
+    ws = _create_workspace(admin_client, "Composition add list WS")
+    _add_member(admin_client, ws, "user", "editor")
+    project = _create_project(ws, "Add list project")
+
+    body = authed_client.get(_composition_path(ws, project)).json()
+    offered = {m["module_id"]: m for m in body["modules"]}
+    addable = [m for m in _FRONTEND_ADDABLE if m in offered]
+    # The host offers a real Add list, and only modules the catalog names.
+    assert "note" in addable and "goal-list" in addable
+    assert set(offered) <= {m["module_id"] for m in project_composition.PROJECT_MODULES.values()}
+    for module_id in addable:
+        assert offered[module_id]["version"] == "1.0.0"
+        assert "compact" in offered[module_id]["representations"]
+
+    revision = body["revision"]
+    for module_id in addable:
+        r = authed_client.post(
+            f"{_composition_path(ws, project)}/regions",
+            json={"module": module_id, "expectedRevision": revision},
+        )
+        assert r.status_code == 200, (module_id, r.text)
+        result = r.json()
+        assert result["revision"] == revision + 1
+        revision = result["revision"]
+        added = [reg for reg in result["regions"] if reg["module"] == module_id]
+        assert len(added) == 1
+        assert added[0]["module_version"] == "1.0.0"
+        assert added[0]["resource_type"] == "none"
+
+    stale = authed_client.post(
+        f"{_composition_path(ws, project)}/regions",
+        json={"module": "note", "expectedRevision": 0},
+    )
+    assert stale.status_code == 409
+    detail = stale.json()["detail"]
+    # Granular doors name it `message` (routes/home.py `_refuse`), the pin
+    # and full-save doors `error` (routes/project_widgets.py); the UI reads
+    # either and needs revision + regions from both.
+    assert isinstance(detail.get("message") or detail.get("error"), str)
+    assert detail["revision"] == revision
+    assert len(detail["regions"]) == len(addable)
+
+
 def test_out_of_contract_payloads_get_422(admin_client, authed_client) -> None:
     ws = _create_workspace(admin_client, "Composition hostile WS")
     _add_member(admin_client, ws, "user", "editor")

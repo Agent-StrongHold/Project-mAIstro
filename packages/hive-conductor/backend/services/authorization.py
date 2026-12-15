@@ -48,6 +48,9 @@ PROTECTED_OPS: dict[str, dict[str, str]] = {
         "/v1/dags": "dags.write",
         "/v1/optimizer": "dags.write",
         "/v1/hitl": "dags.write",
+        # Opting in to a standing approval delegates the caller's approval
+        # answers (D5); decline/revoke reduce authority and stay ungated.
+        "/v1/standing-approvals/grants": "dags.write",
         "/v1/schedules": "schedules.write",
         "/v1/workspaces": "workspaces.write",
         "/v1/evolution": "rsi.execute",
@@ -135,6 +138,11 @@ def _per_member_presentation_carveout(method: str, parts: list[str]) -> bool:
         return False
     if parts[2] != "workspaces":
         return False
+    # Publishing a worksurface baseline (#2806, D1) replaces what every other
+    # member sees, so it is not a per-member presentation write: it falls
+    # through to the workspaces.write gate (permission_policy UI_MUTATIONS).
+    if [part for part in parts if part][-2:] == ["views", "publish"]:
+        return False
     return parts[4] == "home" or (
         len(parts) >= 7 and parts[4] == "projects" and parts[6] == "composition"
     )
@@ -172,6 +180,25 @@ def _attention_dismiss_carveout(method: str, parts: list[str]) -> bool:
     )
 
 
+def _knowledge_folder_carveout(method: str, parts: list[str]) -> bool:
+    """Whether this write targets a Workspace knowledge folder (D2).
+
+    Saving a source, managing a folder and linking a Goal by reference are
+    per-member acts like a Home dismissal: `services.knowledge_folders`
+    re-checks live membership (non-member 404) and the viewer write line on
+    every call, and Warden-scans saved text. The app-level workspaces.write
+    gate would demand task-scoped elevation for saving a link, so the
+    `/knowledge/` sub-tree rides the same in-route posture as Home.
+    """
+    return (
+        method in {"POST", "PATCH", "DELETE"}
+        and len(parts) >= 6
+        and parts[1] == "v1"
+        and parts[2] == "workspaces"
+        and parts[4] == "knowledge"
+    )
+
+
 def _in_route_member_carveout(method: str, parts: list[str]) -> bool:
     """POST carve-outs whose route re-checks membership/authority itself.
 
@@ -183,7 +210,11 @@ def _in_route_member_carveout(method: str, parts: list[str]) -> bool:
     other interactions route does: settlement/reassign/cancel stay on their
     canonical doors.
     """
-    return _attention_dismiss_carveout(method, parts) or _interaction_remind_carveout(method, parts)
+    return (
+        _attention_dismiss_carveout(method, parts)
+        or _interaction_remind_carveout(method, parts)
+        or _knowledge_folder_carveout(method, parts)
+    )
 
 
 def required_permission(method: str, path: str) -> str | None:

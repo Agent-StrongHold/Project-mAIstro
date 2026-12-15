@@ -1062,3 +1062,131 @@ def test_admit_turn_records_client_turn_id(container: Container) -> None:
         return turn.client_turn_id
 
     assert _run(_turn()) == "client-turn-1"
+
+
+# --------------------------------------------------------------------------- #
+# Agent bar: typed client context (view, route, panels, selection) is
+# validated strictly, recorded on the Run, echoed as a `context` frame, and
+# never put in the model prompt.
+# --------------------------------------------------------------------------- #
+
+_CTX = {
+    "view": "home",
+    "route": "/home",
+    "visible_panels": ["attention", "goals", "attention"],
+    "selection": {"kind": "goal", "id": "g-1", "label": "Ship v1"},
+}
+
+
+def _stream_ctx(client: Any, **extra: Any) -> tuple[int, list[dict[str, Any]]]:
+    with client.stream(
+        "POST",
+        "/v1/chat/stream",
+        json={"messages": [{"role": "user", "content": "hi"}], "model": "m", **extra},
+    ) as r:
+        status = r.status_code
+        body = "".join(r.iter_text())
+    if status != 200:
+        return status, []
+    return status, [
+        json.loads(line[len("data: ") :]) for line in body.splitlines() if line.startswith("data: ")
+    ]
+
+
+@pytest.mark.contract("behavioral")
+def test_stream_records_context_on_the_run_echoes_it_and_keeps_it_out_of_the_prompt(
+    authed_client: Any, container: Container, gateway: _Gateway
+) -> None:
+    ws = _workspace()
+    status, events = _stream_ctx(authed_client, workspace_id=ws, client_context=_CTX)
+    assert status == 200
+
+    types = [e.get("type") for e in events]
+    assert types == ["context", "done"]  # echoed before the answer
+    ctx_frame, done = events
+    assert ctx_frame["run_id"] == done["run_id"]
+    assert ctx_frame["in_prompt"] is False
+    assert ctx_frame["context"] == {
+        "view": "home",
+        "route": "/home",
+        "visible_panels": ["attention", "goals"],
+        "selection": {"kind": "goal", "id": "g-1", "label": "Ship v1"},
+    }
+    # No authorized Project scope was recorded, so none is claimed.
+    assert "project_id" not in ctx_frame["context"]
+
+    run, _node_runs, _attempts = _evidence(container, done["run_id"])
+    assert run.provenance["client_context"]["view"] == "home"
+    assert run.provenance["client_context"]["visible_panels"] == ["attention", "goals"]
+
+    # Not injected into the model prompt: no request to the gateway mentions it.
+    sent = json.dumps(gateway.requests)
+    assert "client_context" not in sent
+    assert "Ship v1" not in sent and "visible_panels" not in sent
+
+
+@pytest.mark.contract("behavioral")
+def test_invalid_context_is_refused_with_field_names_not_values(
+    authed_client: Any, container: Container, gateway: _Gateway
+) -> None:
+    ws = _workspace()
+    r = authed_client.post(
+        "/v1/chat/stream",
+        json={
+            "messages": [{"role": "user", "content": "hi"}],
+            "model": "m",
+            "workspace_id": ws,
+            "client_context": {**_CTX, "secret_extra": "do-not-echo"},
+        },
+    )
+    assert r.status_code == 422
+    detail = r.json()["detail"]
+    assert detail["error"] == "invalid client_context"
+    assert detail["fields"] == ["secret_extra"]
+    assert "do-not-echo" not in r.text
+    assert gateway.requests == []  # refused before the model
+
+
+@pytest.mark.contract("behavioral")
+def test_turn_without_context_has_no_context_frame(
+    authed_client: Any, container: Container, gateway: _Gateway
+) -> None:
+    ws = _workspace()
+    status, events = _stream_ctx(authed_client, workspace_id=ws)
+    assert status == 200
+    assert [e.get("type") for e in events] == ["done"]
+    run, _n, _a = _evidence(container, events[0]["run_id"])
+    assert "client_context" not in run.provenance
+
+
+@pytest.mark.contract("behavioral")
+def test_context_echo_lists_the_project_only_when_its_scope_was_recorded(
+    authed_client: Any, container: Container, gateway: _Gateway
+) -> None:
+    ws = _workspace()
+    store = workspace_authority.canonical_store_for_tests().project_store
+
+    async def _root() -> str:
+        found = await store.root_for_workspace(ws)
+        return (found or await store.create_root(ws)).project_id
+
+    root = _run(_root())
+    sid = authed_client.post("/v1/chat/sessions", json={"title": "t", "workspace_id": ws}).json()[
+        "id"
+    ]
+
+    _status, events = _stream_ctx(
+        authed_client, workspace_id=ws, session_id=sid, project_id=root, client_context=_CTX
+    )
+    ctx_frame = next(e for e in events if e.get("type") == "context")
+    assert ctx_frame["context"]["project_id"] == root
+
+    _status, events = _stream_ctx(
+        authed_client,
+        workspace_id=ws,
+        session_id=sid,
+        project_id="no-such-project",
+        client_context=_CTX,
+    )
+    ctx_frame = next(e for e in events if e.get("type") == "context")
+    assert "project_id" not in ctx_frame["context"]

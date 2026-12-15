@@ -12,7 +12,7 @@
 //   browser storage is never the system of record for loop state.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PageHeader } from "../components/shared";
-import { ApiError, apiGet, apiPost } from "../lib/api";
+import { ApiError, apiGet, apiPost } from "../lib/api"; import { useWorkspaces } from "../context/WorkspaceContext";
 import DeckBuilder from "./DeckBuilder";
 import FixedPageEditor from "./FixedPageEditor";
 import FixedPageArtifactEditor, { type FixedPageMode } from "./FixedPageArtifactEditor";
@@ -186,6 +186,10 @@ export default function DesignStudio() {
   const [selectedSystemSlug, setSelectedSystemSlug] = useState("default");
   const [responses, setResponses] = useState<Record<string, string>>({});
   const [editor, setEditor] = useState<"fixed" | "deck" | null>(null);
+  // The Workspace an editor's versions are bound to, and the Design project
+  // its first save created (one project per editor session, not per save).
+  const { activeWorkspaceId } = useWorkspaces();
+  const [editorProjectId, setEditorProjectId] = useState<string | null>(null);
   const [status, setStatus] = useState("Choose an artifact type, describe the brief, and open its editor.");
   const [catalog, setCatalog] = useState<CatalogState>({ status: "loading", skills: [], systems: [], message: "Checking design resources..." });
   const [projectState, setProjectState] = useState<ProjectState>({
@@ -460,14 +464,17 @@ export default function DesignStudio() {
     setResponses(Object.fromEntries((next?.discovery_form ?? []).map((field) => [field.key, fieldValue(field)])));
   }
 
-  async function saveProject(): Promise<void> {
+  async function saveProject(): Promise<string> {
+    if (editorProjectId) return editorProjectId;
     if (!canSaveProject || !skill) throw new Error("Choose a design skill and system before saving.");
-    await apiPost("/v1/design/projects", {
+    const project = await apiPost<{ id: string }>("/v1/design/projects", {
       skill_slug: skill.slug,
       responses: { ...responses, brief: prompt },
       design_system_slug: systemSlug,
       trust_tier: "t3",
     });
+    setEditorProjectId(project.id);
+    return project.id;
   }
 
   function openEditor(): void {
@@ -479,8 +486,8 @@ export default function DesignStudio() {
     setStatus(`${mode.name} editor opened. This is an unsaved local draft until a project is saved.`);
   }
 
-  if (editor === "deck") return <DeckBuilder initialPrompt={prompt} onSave={canSaveProject ? saveProject : undefined} onExit={() => { setEditor(null); setStatus("Returned to the Design Studio brief."); }} />;
-  if (editor === "fixed") return <FixedPageEditor artifactName={mode.name} initialPrompt={prompt} onSave={canSaveProject ? saveProject : undefined} onExit={() => { setEditor(null); setStatus("Returned to the Design Studio brief."); }} />;
+  if (editor === "deck") return <DeckBuilder initialPrompt={prompt} workspaceId={activeWorkspaceId} designProjectId={editorProjectId} onSave={canSaveProject ? saveProject : undefined} onExit={() => { setEditor(null); setEditorProjectId(null); setStatus("Returned to the Design Studio brief."); }} />;
+  if (editor === "fixed") return <FixedPageEditor artifactName={mode.name} initialPrompt={prompt} workspaceId={activeWorkspaceId} designProjectId={editorProjectId} onSave={canSaveProject ? saveProject : undefined} onExit={() => { setEditor(null); setEditorProjectId(null); setStatus("Returned to the Design Studio brief."); }} />;
 
   return (
     <div aria-label="Design Studio">

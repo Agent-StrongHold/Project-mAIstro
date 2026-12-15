@@ -10,6 +10,7 @@ import { useWorkspaces } from "../context/WorkspaceContext";
 import { useAuthorization } from "../context/AuthorizationContext";
 import { useToast } from "../components/shared";
 import { useAuthorizedAction } from "../components/Elevation";
+import { WorksurfaceHost } from "../components/WorksurfaceHost";
 
 /** Canonical Project host (#2553).
 
@@ -210,6 +211,13 @@ export default function ProjectHost() {
         onOpenChild={(childId: string) => {
           navigate(`/w/${encodeURIComponent(workspaceId)}/p/${encodeURIComponent(childId)}`);
         }}
+      />
+      {/* Named worksurface views (#2806): keyed by the resolved host and the
+          context epoch, so one Project's views never leak into another's. */}
+      <WorksurfaceHost
+        key={`${workspaceId}:${project.project_id}:${contextEpoch}`}
+        scope={{ host: "project", workspaceId, projectId: project.project_id }}
+        testId="project-worksurfaces"
       />
     </div>
   );

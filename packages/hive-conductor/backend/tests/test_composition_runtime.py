@@ -514,7 +514,7 @@ def test_the_agent_cannot_move_resize_configure_remove_or_replace_a_pinned_insta
         ),
     )
     record = home_layouts.compose_adaptive_scope(
-        scope, [_region("agent-region", "backlog", position=9)]
+        scope, [_region("agent-region", "backlog", position=9, reason="test pick")]
     )
     ids = {r.id for r in record.layout.regions}
     assert "pinned-card" in ids and "agent-region" in ids and "users-region" not in ids
@@ -539,7 +539,7 @@ def test_pin_100_percent_refuses_and_pin_none_invites_compose_on_projects() -> N
         open_scope, HomeLayout(regions=[_region("only", "goals", pinned=False)])
     )
     record = home_layouts.compose_adaptive_scope(
-        open_scope, [_region("agent-free", "runs", position=0)]
+        open_scope, [_region("agent-free", "runs", position=0, reason="test pick")]
     )
     # Pin 0%: the whole surface is the Agent's to compose — including which
     # unpinned regions survive (#1048's contract, unchanged per host).
@@ -688,7 +688,7 @@ def test_a_stored_pre_module_record_still_loads_and_composes() -> None:
     assert record.revision == 2
     assert record.layout.regions[0].module is None
     composed = home_layouts.compose_adaptive_scope(
-        _home("ws-pre-module"), [_region("agent-new", "runs")]
+        _home("ws-pre-module"), [_region("agent-new", "runs", reason="test pick")]
     )
     # The unpinned space is the Agent's to compose — including dropping what
     # it replaces — so the payload's regions are what survives; the point

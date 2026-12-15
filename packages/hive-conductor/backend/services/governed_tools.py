@@ -167,6 +167,11 @@ def hive_tool_reversibility(name: str) -> ToolReversibility:
     return _registry().reversibility_of(name)
 
 
+def hive_tool_contract(name: str) -> ToolContract | None:
+    """The host-owned contract for ``name``, or None when it is not exposed."""
+    return _registry().get(name)
+
+
 def hive_tool_names() -> frozenset[str]:
     """The host-owned exposure: the only names this seam will admit."""
     return _registry().names()

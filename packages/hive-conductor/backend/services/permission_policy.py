@@ -60,6 +60,13 @@ PROTECTED_OPERATIONS: tuple[ProtectedOperation, ...] = (
     ProtectedOperation("POST", "/v1/hitl", "dags.write", "answer graph approvals"),
     ProtectedOperation("POST", "/v1/schedules", "schedules.write", "change schedules"),
     ProtectedOperation("POST", "/v1/workspaces", "workspaces.write", "change workspaces"),
+    # Opting in to a standing approval delegates the caller's own approval
+    # answers to the agent for one content-addressed action, so it takes the
+    # scope that answers them (/v1/hitl). Decline and revoke reduce authority
+    # and stay ungated beyond authentication + in-route ownership.
+    ProtectedOperation(
+        "POST", "/v1/standing-approvals/grants", "dags.write", "grant a standing approval"
+    ),
     ProtectedOperation("POST", "/v1/evolution", "rsi.execute", "run evolution"),
     # Chat workflow execution creates durable Run history and can invoke
     # mutating nodes. It uses the shared approval capability before the
@@ -158,6 +165,12 @@ UI_MUTATIONS: tuple[ProtectedOperation, ...] = (
         "POST", "/v1/schedules/{schedule_id}/run", "schedules.write", "run a schedule"
     ),
     ProtectedOperation(
+        "POST",
+        "/v1/standing-approvals/grants",
+        "dags.write",
+        "let the agent act on its own",
+    ),
+    ProtectedOperation(
         "PUT", "/v1/credentials/{provider_id}", "credentials.write", "store a credential"
     ),
     ProtectedOperation(
@@ -192,6 +205,36 @@ UI_MUTATIONS: tuple[ProtectedOperation, ...] = (
     ),
     ProtectedOperation(
         "DELETE", "/v1/workspaces/{workspace_id}", "workspaces.write", "delete a workspace"
+    ),
+    # D3: deciding an agent's goal proposal. Accepting opens the brief
+    # interview the commit boundary finishes; both decisions also pass the
+    # boundary's administer check in services.goal_proposals.
+    ProtectedOperation(
+        "POST",
+        "/v1/workspaces/{workspace_id}/goal-proposals/{proposal_id}/accept",
+        "workspaces.write",
+        "accept a goal proposal",
+    ),
+    ProtectedOperation(
+        "POST",
+        "/v1/workspaces/{workspace_id}/goal-proposals/{proposal_id}/reject",
+        "workspaces.write",
+        "reject a goal proposal",
+    ),
+    # Worksurface layouts are personal by default (D1); publishing replaces
+    # the shared baseline every member falls back to, so it is gated here
+    # (the per-member presentation carve-out excludes the publish suffix).
+    ProtectedOperation(
+        "POST",
+        "/v1/workspaces/{workspace_id}/home/views/publish",
+        "workspaces.write",
+        "publish the shared Home layout",
+    ),
+    ProtectedOperation(
+        "POST",
+        "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/views/publish",
+        "workspaces.write",
+        "publish a project baseline layout",
     ),
 )
 

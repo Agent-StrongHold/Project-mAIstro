@@ -138,6 +138,15 @@ class GovernedInvocationExecutionService:
         self._policy = policy_evaluator
         self._approvals = approval_store
 
+    @property
+    def policy_evaluator(self) -> PolicyEvaluator:
+        """The evaluator this service applies, so a consumer can decorate it.
+
+        Read-only: narrowing still goes through :meth:`with_policy_evaluator`,
+        which shares the same lifecycle, event and approval authorities.
+        """
+        return self._policy
+
     def with_policy_evaluator(
         self, policy_evaluator: PolicyEvaluator
     ) -> GovernedInvocationExecutionService:
@@ -676,6 +685,21 @@ class GovernedInvocationExecutionService:
                 approved_verdict.reason
                 or "approved capability invocation was not accepted by policy"
             )
+        if self._approvals is not None:
+            # Linearize against revoke: the claim and a withdrawal take the same
+            # store lock, so a revoke that landed after the gate above (while
+            # policy was re-asked) still stops the effect, and one that lands
+            # after this claim is refused instead of recorded as if it worked.
+            claimed = await self._approvals.consume(approval.request.request_id)
+            if claimed.revoked_at is not None:
+                raise InvocationDenied(
+                    f"approval {approval.request.request_id!r} was revoked by "
+                    f"{claimed.revoked_by!r}"
+                )
+            if claimed.status is not ApprovalStatus.APPROVED:
+                raise InvocationDenied(
+                    f"approval {approval.request.request_id!r} is no longer approved"
+                )
         await self._events.append(
             EventEnvelope(
                 type="capability.invocation.approval_satisfied",

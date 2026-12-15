@@ -1,0 +1,1055 @@
+diff --git a/packages/hive-conductor/backend/routes/capabilities.py b/packages/hive-conductor/backend/routes/capabilities.py
+index b65c0732..7490f17e 100644
+--- a/packages/hive-conductor/backend/routes/capabilities.py
++++ b/packages/hive-conductor/backend/routes/capabilities.py
+@@ -14,12 +14,14 @@ from __future__ import annotations
+ 
+ import logging
+ from dataclasses import replace
++from datetime import UTC, datetime
+ from typing import Any
+ 
+ from fastapi import APIRouter, HTTPException, Request
+ from middleware.auth import principal_has_permission
+ from models.schemas import CapabilitySetting
+ from pydantic import BaseModel, ConfigDict
++from services.action_tier import approval_display_tier
+ from services.engine import get_engine
+ from services.request_principal import request_principal
+ from starlette.concurrency import run_in_threadpool
+@@ -195,7 +197,7 @@ def _is_inbox(provider: Any) -> bool:
+     return provider is not None and hasattr(provider, "pending") and hasattr(provider, "resolve")
+ 
+ 
+-def _approval_view(req: Any) -> dict[str, Any]:
++def _approval_view(req: Any, *, now: datetime | None = None) -> dict[str, Any]:
+     return {
+         "request_id": req.request_id,
+         "action": req.action,
+@@ -203,6 +205,9 @@ def _approval_view(req: Any) -> dict[str, Any]:
+         "tier": req.tier,
+         "requester": req.requester,
+         "rationale": req.rationale,
++        # D4: server-computed display tier + its inputs; ``tier`` above is the
++        # producer's routing label and is never read to choose this.
++        "display_tier": approval_display_tier(req, now=now or datetime.now(UTC)),
+     }
+ 
+ 
+diff --git a/packages/hive-conductor/backend/services/action_tier.py b/packages/hive-conductor/backend/services/action_tier.py
+new file mode 100644
+index 00000000..e5cda53c
+--- /dev/null
++++ b/packages/hive-conductor/backend/services/action_tier.py
+@@ -0,0 +1,293 @@
++"""Server-computed display tier for actions awaiting (or not needing) a human (D4).
++
++One place decides the tier a row shows — *acts alone*, *needs approval*, or
++*urgent* — from canonical inputs only:
++
++- the capability policy verdict (:class:`maistro.policy.types.PolicyVerdict`
++  decision and ``approval_window_seconds``), or the canonical fact that an
++  owner is already blocked on a human (a HITL pause, a pending approval);
++- the host-owned tool reversibility label (``maistro.tools.reversibility``);
++- canonical deadlines (a persisted HITL deadline, a durable approval's
++  ``expires_at``, or the end of a verdict's approval window).
++
++The tier is a read-only projection. Nothing an agent writes can set it: no
++payload field named ``tier`` is read, and reversibility is resolved from the
++host tool registry by name rather than from a label riding in a request body.
++Every result carries the inputs that produced it so the UI can show
++"why this tier" without inferring anything client-side.
++
++Reversibility conflict. ``maistro.tools.reversibility.default_for_external``
++classifies an undeclared external effect as IRREVERSIBLE, while
++``maistro.extensions.tool_skill.contracts`` maps the ``external-side-effect``
++effect class to REVERSIBLE as a policy *floor*. For display we take the
++stricter of the two (IRREVERSIBLE): a tier that says "acts alone" is a promise
++the effect can be undone, and an outbound call to a system we do not own has
++no host-verified compensator. Over-stating risk costs a click; under-stating
++it hides an effect the user cannot take back.
++"""
++
++from __future__ import annotations
++
++import os
++from collections import Counter
++from collections.abc import Iterable, Mapping
++from datetime import datetime, timedelta
++from enum import StrEnum
++from typing import Any
++
++from maistro.policy.types import Decision
++from maistro.tools.reversibility import ToolReversibility, default_for_external
++
++ACTS_ALONE = "acts_alone"
++NEEDS_APPROVAL = "needs_approval"
++URGENT = "urgent"
++DISPLAY_TIERS: tuple[str, ...] = (ACTS_ALONE, NEEDS_APPROVAL, URGENT)
++
++#: Default window before a canonical deadline in which a pending approval is urgent.
++DEFAULT_URGENT_THRESHOLD = timedelta(hours=1)
++URGENT_THRESHOLD_ENV = "HIVE_TIER_URGENT_THRESHOLD_SECONDS"
++
++#: Effect classes (extension manifest vocabulary) that reach outside the host.
++_EXTERNAL_EFFECTS = frozenset({"external-side-effect", "external"})
++
++_REVERSIBILITY_RANK: dict[ToolReversibility, int] = {
++    ToolReversibility.INTERNAL: 0,
++    ToolReversibility.REVERSIBLE: 1,
++    ToolReversibility.IRREVERSIBLE: 2,
++}
++
++
++class DecisionSource(StrEnum):
++    """Which canonical owner supplied the policy decision."""
++
++    POLICY_VERDICT = "policy_verdict"
++    HITL_PAUSE = "hitl_pause"
++    PENDING_APPROVAL = "pending_approval"
++    PENDING_PROPOSAL = "pending_proposal"
++
++
++def urgent_threshold() -> timedelta:
++    """Configured urgency threshold; malformed or non-positive values use the default."""
++    raw = os.environ.get(URGENT_THRESHOLD_ENV, "").strip()
++    if not raw:
++        return DEFAULT_URGENT_THRESHOLD
++    try:
++        seconds = int(raw)
++    except ValueError:
++        return DEFAULT_URGENT_THRESHOLD
++    return timedelta(seconds=seconds) if seconds > 0 else DEFAULT_URGENT_THRESHOLD
++
++
++def stricter_reversibility(*labels: ToolReversibility | None) -> ToolReversibility | None:
++    """The harder-to-undo of the known labels, or None when none is known."""
++    known = [label for label in labels if label is not None]
++    if not known:
++        return None
++    return max(known, key=_REVERSIBILITY_RANK.__getitem__)
++
++
++def resolve_reversibility(
++    label: str | ToolReversibility | None,
++    *,
++    effect_class: str | None = None,
++) -> ToolReversibility | None:
++    """Normalize a host label, applying the stricter external-effect default.
++
++    An unknown label resolves to None (unknown), never to a lower tier.
++    """
++    parsed: ToolReversibility | None
++    try:
++        parsed = ToolReversibility(str(label)) if label is not None else None
++    except ValueError:
++        parsed = None
++    external = (
++        default_for_external()
++        if effect_class is not None and effect_class in _EXTERNAL_EFFECTS
++        else None
++    )
++    return stricter_reversibility(parsed, external)
++
++
++def _deadline_from_window(
++    window_seconds: int | None, window_started_at: datetime | None
++) -> datetime | None:
++    if window_seconds is None or window_started_at is None:
++        return None
++    return window_started_at + timedelta(seconds=int(window_seconds))
++
++
++def compute_display_tier(
++    *,
++    decision: Decision | str,
++    decision_source: DecisionSource | str,
++    now: datetime,
++    reversibility: ToolReversibility | None = None,
++    reversibility_source: str | None = None,
++    deadline: datetime | None = None,
++    deadline_source: str | None = None,
++    approval_window_seconds: int | None = None,
++    window_started_at: datetime | None = None,
++    threshold: timedelta | None = None,
++) -> dict[str, Any] | None:
++    """The display tier plus the inputs that produced it, or None when DENY.
++
++    - ``acts_alone``: the verdict allows without approval and the effect is
++      INTERNAL or REVERSIBLE.
++    - ``urgent``: approval is required and a canonical deadline (or the end of
++      the verdict's approval window) is still ahead but within ``threshold``.
++    - ``needs_approval``: approval is required otherwise, and also an allowed
++      effect that is IRREVERSIBLE or of unknown reversibility (the stricter
++      display: the row is never shown as safe to act alone without evidence).
++
++    A denied action has no display tier: nothing will run and nothing waits.
++    """
++    decision = Decision(str(decision))
++    if decision is Decision.DENY:
++        return None
++    limit = threshold if threshold is not None else urgent_threshold()
++    window_end = _deadline_from_window(approval_window_seconds, window_started_at)
++    effective_deadline = deadline
++    effective_deadline_source = deadline_source if deadline is not None else None
++    if window_end is not None and (effective_deadline is None or window_end < effective_deadline):
++        effective_deadline = window_end
++        effective_deadline_source = "approval_window"
++    reasons: list[str] = []
++    if decision is Decision.ALLOW:
++        if reversibility in (ToolReversibility.INTERNAL, ToolReversibility.REVERSIBLE):
++            tier = ACTS_ALONE
++            reasons.append(f"Policy allows without approval and the effect is {reversibility}.")
++        else:
++            tier = NEEDS_APPROVAL
++            described = reversibility.value if reversibility is not None else "of unknown"
++            reasons.append(
++                f"Policy allows, but the effect is {described} reversibility, so it is "
++                "not shown as acting alone."
++            )
++    else:
++        reasons.append(f"Approval is required ({decision_source}).")
++        if effective_deadline is not None and now < effective_deadline <= now + limit:
++            tier = URGENT
++            reasons.append(
++                f"{effective_deadline_source or 'deadline'} ends at "
++                f"{effective_deadline.isoformat()}, within {int(limit.total_seconds())}s."
++            )
++        else:
++            tier = NEEDS_APPROVAL
++            if effective_deadline is None:
++                reasons.append("No canonical deadline.")
++            elif effective_deadline <= now:
++                reasons.append(f"Deadline passed at {effective_deadline.isoformat()}.")
++            else:
++                reasons.append(
++                    f"Deadline {effective_deadline.isoformat()} is beyond the "
++                    f"{int(limit.total_seconds())}s urgency threshold."
++                )
++    return {
++        "tier": tier,
++        "inputs": {
++            "policy_decision": decision.value,
++            "decision_source": str(decision_source),
++            "reversibility": reversibility.value if reversibility is not None else None,
++            "reversibility_source": reversibility_source if reversibility is not None else None,
++            "deadline": effective_deadline.isoformat() if effective_deadline else None,
++            "deadline_source": effective_deadline_source,
++            "approval_window_seconds": approval_window_seconds,
++            "urgent_threshold_seconds": int(limit.total_seconds()),
++        },
++        "reasons": reasons,
++    }
++
++
++# --- Attention ---------------------------------------------------------------
++
++#: Attention sources whose canonical owner is blocked on a human decision.
++_HUMAN_DECISION_SOURCES: dict[str, DecisionSource] = {
++    "hitl_node_run": DecisionSource.HITL_PAUSE,
++    "optimizer_proposal": DecisionSource.PENDING_PROPOSAL,
++    "evolve_pack_promotion": DecisionSource.PENDING_PROPOSAL,
++}
++
++
++def attention_display_tier(
++    source_kind: str,
++    evidence: Mapping[str, Any],
++    deadline: datetime | None,
++    *,
++    now: datetime,
++    threshold: timedelta | None = None,
++) -> dict[str, Any] | None:
++    """Tier for one Attention item, or None when the item is not an action.
++
++    Failed Runs, messages, and discoveries carry no policy decision, so they
++    get no tier rather than an invented one. A stacked dependent-Run decision
++    has a tier only while a member decision is pending.
++    """
++    source: DecisionSource | None = _HUMAN_DECISION_SOURCES.get(source_kind)
++    if source_kind == "stacked_run_decision" and evidence.get("pending_count"):
++        source = DecisionSource.HITL_PAUSE
++    if source is None:
++        return None
++    return compute_display_tier(
++        decision=Decision.REQUIRE_APPROVAL,
++        decision_source=source,
++        now=now,
++        deadline=deadline,
++        deadline_source="hitl_deadline" if deadline is not None else None,
++        threshold=threshold,
++    )
++
++
++def tier_counts(tiers: Iterable[Mapping[str, Any] | None]) -> dict[str, int]:
++    """Count of each display tier (omitting zero and untiered items)."""
++    counts = Counter(str(t["tier"]) for t in tiers if t)
++    return {name: counts[name] for name in DISPLAY_TIERS if counts[name]}
++
++
++# --- Capability approval inbox -------------------------------------------------
++
++
++def _host_tool_reversibility(action: str, params: Mapping[str, Any]) -> ToolReversibility | None:
++    """Reversibility of a governed tool call, resolved from the host registry.
++
++    Only ``invoke:`` approvals are built by the host governed-invocation seam;
++    for any other action the request body is caller-shaped, so no label is
++    read from it. Even for ``invoke:``, the label is looked up by tool name in
++    the host registry rather than trusted from the payload.
++    """
++    if not action.startswith("invoke:"):
++        return None
++    request = params.get("request")
++    if not isinstance(request, Mapping):
++        return None
++    name = request.get("_tool_name")
++    if not isinstance(name, str) or not name:
++        return None
++    try:
++        from services.governed_tools import hive_tool_reversibility
++
++        return hive_tool_reversibility(name)
++    except Exception:
++        # Unregistered tool or registry unavailable: unknown, never downgraded.
++        return None
++
++
++def approval_display_tier(
++    req: Any,
++    *,
++    now: datetime,
++    expires_at: datetime | None = None,
++    threshold: timedelta | None = None,
++) -> dict[str, Any] | None:
++    """Tier for one pending capability approval (approval is required by definition)."""
++    params = req.params if isinstance(getattr(req, "params", None), Mapping) else {}
++    reversibility = _host_tool_reversibility(str(getattr(req, "action", "")), params)
++    return compute_display_tier(
++        decision=Decision.REQUIRE_APPROVAL,
++        decision_source=DecisionSource.PENDING_APPROVAL,
++        now=now,
++        reversibility=reversibility,
++        reversibility_source="host_tool_registry" if reversibility is not None else None,
++        deadline=expires_at,
++        deadline_source="approval_expires_at" if expires_at is not None else None,
++        threshold=threshold,
++    )
+diff --git a/packages/hive-conductor/backend/services/attention.py b/packages/hive-conductor/backend/services/attention.py
+index 7e95e7fa..72eb0ae4 100644
+--- a/packages/hive-conductor/backend/services/attention.py
++++ b/packages/hive-conductor/backend/services/attention.py
+@@ -42,6 +42,7 @@ from maistro.graph.durable_runs import (
+ )
+ from maistro.graph.durable_runs.hitl import hitl_deadline, settlement_time
+ from maistro.graph.nodes.base import PAUSE_AWAITING_HUMAN_APPROVAL, PAUSE_AWAITING_HUMAN_REVIEW
++from services.action_tier import attention_display_tier, tier_counts
+ from services.dag_run_inspection import list_visible_runs
+ from services.dag_run_store import MAX_RUNS
+ from services.interactions import _delivery_of, _delivery_status, _reviewer_binding
+@@ -738,7 +739,11 @@ def _summary(
+     }
+ 
+ 
+-def _public(item: _Item, rank: int) -> dict[str, Any]:
++def _display_tier(item: _Item, now: datetime) -> dict[str, Any] | None:
++    return attention_display_tier(item.source_kind, item.evidence, item.deadline, now=now)
++
++
++def _public(item: _Item, rank: int, *, now: datetime) -> dict[str, Any]:
+     return {
+         "source_kind": item.source_kind,
+         "source_id": item.source_id,
+@@ -749,6 +754,8 @@ def _public(item: _Item, rank: int) -> dict[str, Any]:
+         "reason": item.reason,
+         "evidence": item.evidence,
+         "answer_href": item.answer_href,
++        # Server-computed display tier (D4) + the inputs behind it; never agent-set.
++        "display_tier": _display_tier(item, now),
+     }
+ 
+ 
+@@ -818,11 +825,16 @@ async def list_attention(
+     truncated = scan_capped or len(items) > _MAX_ITEMS
+     return {
+         "workspace_id": workspace_id,
+-        "items": [_public(item, rank) for rank, item in enumerate(items[:_MAX_ITEMS], start=1)],
++        "items": [
++            _public(item, rank, now=now) for rank, item in enumerate(items[:_MAX_ITEMS], start=1)
++        ],
+         "summary": _summary(
+             items,
+             truncated=truncated,
+             hitl_unavailable=hitl_unavailable,
+             dismissed_count=dismissed_count,
+         ),
++        # D4 display-tier counts over everything scanned (separate from the
++        # class summary so tier stays a projection beside, not inside, ranking).
++        "tier_summary": {"counts_by_tier": tier_counts(_display_tier(item, now) for item in items)},
+     }
+diff --git a/packages/hive-conductor/backend/tests/test_action_tier.py b/packages/hive-conductor/backend/tests/test_action_tier.py
+new file mode 100644
+index 00000000..e913d466
+--- /dev/null
++++ b/packages/hive-conductor/backend/tests/test_action_tier.py
+@@ -0,0 +1,322 @@
++"""Server-computed display tier (D4): one function, canonical inputs, never agent-set."""
++
++from __future__ import annotations
++
++from datetime import UTC, datetime, timedelta
++
++import pytest
++from services.action_tier import (
++    ACTS_ALONE,
++    DEFAULT_URGENT_THRESHOLD,
++    NEEDS_APPROVAL,
++    URGENT,
++    URGENT_THRESHOLD_ENV,
++    approval_display_tier,
++    attention_display_tier,
++    compute_display_tier,
++    resolve_reversibility,
++    tier_counts,
++    urgent_threshold,
++)
++from services.attention import list_attention
++
++from maistro.capabilities.slots.approval import ApprovalRequest
++from maistro.graph.definitions import Graph, Node
++from maistro.graph.durable_runs.types import DurableRunRecord
++from maistro.graph.execution_state import GraphExecutionState
++from maistro.graph.nodes.base import PAUSE_AWAITING_HUMAN_APPROVAL
++from maistro.policy.types import Decision
++from maistro.runs.lifecycle import transition_node_run, transition_run
++from maistro.runs.model import GraphSnapshot, NodeRun, Run, RunStatus
++from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
++from maistro.tools.reversibility import ToolReversibility
++
++_NOW = datetime(2026, 9, 25, 12, 0, tzinfo=UTC)
++
++
++def _paused_record(
++    run_id: str, *, workspace_id: str, deadline: datetime | None = None
++) -> DurableRunRecord:
++    """A Run paused for approval on one node, as the durable executor persists it."""
++    graph = Graph(
++        workspace_id=workspace_id,
++        project_id="project-tier",
++        name="tier",
++        nodes=[Node(node_id="ask", node_type="human.ask_question")],
++    )
++    run = Run(
++        run_id=run_id,
++        workspace_id=workspace_id,
++        project_id=graph.project_id,
++        graph=GraphSnapshot.from_graph(graph),
++        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
++    )
++    node_run = NodeRun(run_id=run_id, node_id="ask", ordinal=1)
++    for status in (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.PAUSED):
++        run = transition_run(run, status)
++        node_run = transition_node_run(node_run, status)
++    state = GraphExecutionState(
++        run_id=run_id,
++        active_node_ids=("ask",),
++        blackboard_snapshot={},
++        metadata={
++            "initial_inputs": {},
++            "hitl_answers": {},
++            "pauses": {
++                "ask": {
++                    "kind": "hitl",
++                    "metadata": {"paused_reason": PAUSE_AWAITING_HUMAN_APPROVAL},
++                    "resume_at": deadline.isoformat() if deadline else None,
++                }
++            },
++        },
++    )
++    return DurableRunRecord(run=run, graph_state=state, node_runs=(node_run,), version=1)
++
++
++@pytest.fixture
++def run_store(monkeypatch: pytest.MonkeyPatch):
++    from services import dag_agents
++
++    from maistro.graph.durable_runs import InMemoryDurableRunStore
++
++    store = InMemoryDurableRunStore()
++    monkeypatch.setattr(dag_agents, "get_run_store", lambda: store)
++    return store
++
++
++# --- the one tier function ------------------------------------------------------
++
++
++@pytest.mark.parametrize("rev", [ToolReversibility.INTERNAL, ToolReversibility.REVERSIBLE])
++def test_allowed_internal_or_reversible_effect_acts_alone(rev: ToolReversibility) -> None:
++    out = compute_display_tier(
++        decision=Decision.ALLOW,
++        decision_source="policy_verdict",
++        now=_NOW,
++        reversibility=rev,
++        reversibility_source="host_tool_registry",
++    )
++    assert out is not None and out["tier"] == ACTS_ALONE
++    assert out["inputs"]["policy_decision"] == "allow"
++    assert out["inputs"]["reversibility"] == rev.value
++    assert out["reasons"]
++
++
++@pytest.mark.parametrize("rev", [ToolReversibility.IRREVERSIBLE, None])
++def test_allowed_irreversible_or_unknown_effect_never_acts_alone(
++    rev: ToolReversibility | None,
++) -> None:
++    out = compute_display_tier(
++        decision=Decision.ALLOW, decision_source="policy_verdict", now=_NOW, reversibility=rev
++    )
++    assert out is not None and out["tier"] == NEEDS_APPROVAL
++
++
++def test_denied_action_has_no_tier() -> None:
++    assert (
++        compute_display_tier(decision=Decision.DENY, decision_source="policy_verdict", now=_NOW)
++        is None
++    )
++
++
++def test_required_approval_without_deadline_needs_approval() -> None:
++    out = compute_display_tier(
++        decision=Decision.REQUIRE_APPROVAL, decision_source="pending_approval", now=_NOW
++    )
++    assert out is not None and out["tier"] == NEEDS_APPROVAL
++    assert out["inputs"]["deadline"] is None
++
++
++def test_required_approval_with_deadline_inside_threshold_is_urgent() -> None:
++    deadline = _NOW + timedelta(minutes=30)
++    out = compute_display_tier(
++        decision=Decision.REQUIRE_APPROVAL,
++        decision_source="hitl_pause",
++        now=_NOW,
++        deadline=deadline,
++        deadline_source="hitl_deadline",
++    )
++    assert out is not None and out["tier"] == URGENT
++    assert out["inputs"]["deadline"] == deadline.isoformat()
++    assert out["inputs"]["deadline_source"] == "hitl_deadline"
++    assert out["inputs"]["urgent_threshold_seconds"] == 3600
++
++
++@pytest.mark.parametrize("delta", [timedelta(hours=2), timedelta(seconds=0), -timedelta(hours=1)])
++def test_deadline_outside_threshold_or_passed_is_not_urgent(delta: timedelta) -> None:
++    out = compute_display_tier(
++        decision=Decision.REQUIRE_APPROVAL,
++        decision_source="hitl_pause",
++        now=_NOW,
++        deadline=_NOW + delta,
++    )
++    assert out is not None and out["tier"] == NEEDS_APPROVAL
++
++
++def test_approval_window_end_is_a_canonical_deadline() -> None:
++    out = compute_display_tier(
++        decision=Decision.REQUIRE_APPROVAL,
++        decision_source="policy_verdict",
++        now=_NOW,
++        approval_window_seconds=600,
++        window_started_at=_NOW,
++        deadline=_NOW + timedelta(hours=5),
++        deadline_source="hitl_deadline",
++    )
++    assert out is not None and out["tier"] == URGENT
++    assert out["inputs"]["deadline_source"] == "approval_window"
++    assert out["inputs"]["approval_window_seconds"] == 600
++
++
++def test_threshold_is_configurable_and_fails_safe(monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.setenv(URGENT_THRESHOLD_ENV, "7200")
++    assert urgent_threshold() == timedelta(hours=2)
++    out = compute_display_tier(
++        decision=Decision.REQUIRE_APPROVAL,
++        decision_source="hitl_pause",
++        now=_NOW,
++        deadline=_NOW + timedelta(minutes=90),
++    )
++    assert out is not None and out["tier"] == URGENT
++    for bad in ("nope", "0", "-5"):
++        monkeypatch.setenv(URGENT_THRESHOLD_ENV, bad)
++        assert urgent_threshold() == DEFAULT_URGENT_THRESHOLD
++
++
++def test_external_effect_takes_the_stricter_reversibility_default() -> None:
++    # extensions/tool_skill/contracts.py floors external-side-effect at
++    # REVERSIBLE; tools/reversibility.default_for_external says IRREVERSIBLE.
++    assert (
++        resolve_reversibility("reversible", effect_class="external-side-effect")
++        is ToolReversibility.IRREVERSIBLE
++    )
++    assert resolve_reversibility("reversible") is ToolReversibility.REVERSIBLE
++    assert resolve_reversibility("made-up") is None
++    assert resolve_reversibility(None) is None
++
++
++def test_tier_counts_skip_untiered() -> None:
++    assert tier_counts([{"tier": URGENT}, None, {"tier": URGENT}, {"tier": NEEDS_APPROVAL}]) == {
++        NEEDS_APPROVAL: 1,
++        URGENT: 2,
++    }
++
++
++# --- Attention ---------------------------------------------------------------------
++
++
++def test_non_action_attention_sources_get_no_tier() -> None:
++    for kind in ("failed_run", "agent_message", "discovery_item"):
++        assert attention_display_tier(kind, {}, None, now=_NOW) is None
++    assert (
++        attention_display_tier("stacked_run_decision", {"pending_count": 0}, None, now=_NOW) is None
++    )
++    stacked = attention_display_tier("stacked_run_decision", {"pending_count": 2}, None, now=_NOW)
++    assert stacked is not None and stacked["tier"] == NEEDS_APPROVAL
++
++
++def test_agent_supplied_tier_in_evidence_is_ignored() -> None:
++    out = attention_display_tier(
++        "hitl_node_run",
++        {"payload": {"tier": ACTS_ALONE, "display_tier": ACTS_ALONE}},
++        None,
++        now=_NOW,
++    )
++    assert out is not None and out["tier"] == NEEDS_APPROVAL
++
++
++async def test_attention_items_carry_server_tier_and_summary_counts(run_store) -> None:
++    from services.workspace_authority import create_workspace
++
++    workspace = await create_workspace(
++        creator_user_id="admin",
++        name="Attention tiers",
++        persona_template_id="default",
++        checklist=[],
++        theme_id="default",
++        voice_tone_override=None,
++    )
++    ws = workspace.id
++    await run_store.create(
++        _paused_record("tier-soon", workspace_id=ws, deadline=_NOW + timedelta(minutes=20))
++    )
++    await run_store.create(
++        _paused_record("tier-later", workspace_id=ws, deadline=_NOW + timedelta(hours=6))
++    )
++    await run_store.create(_paused_record("tier-none", workspace_id=ws))
++
++    body = await list_attention("admin", ws, now=_NOW)
++
++    assert body is not None
++    tiers = {item["source_id"]: item["display_tier"] for item in body["items"]}
++    assert tiers["tier-soon/ask"]["tier"] == URGENT
++    assert tiers["tier-soon/ask"]["inputs"]["decision_source"] == "hitl_pause"
++    assert tiers["tier-later/ask"]["tier"] == NEEDS_APPROVAL
++    assert tiers["tier-none/ask"]["tier"] == NEEDS_APPROVAL
++    assert body["tier_summary"]["counts_by_tier"] == {NEEDS_APPROVAL: 2, URGENT: 1}
++
++
++# --- capability approval inbox ------------------------------------------------------
++
++
++def test_governed_invoke_approval_resolves_reversibility_from_host_registry() -> None:
++    req = ApprovalRequest(
++        action="invoke:tool:browse_url",
++        params={
++            "request": {"_tool_name": "browse_url", "_tool_reversibility": "irreversible"},
++        },
++        tier="policy",
++        requester="node-run-1",
++    )
++    out = approval_display_tier(req, now=_NOW)
++    assert out is not None and out["tier"] == NEEDS_APPROVAL
++    # The host registry, not the payload label, supplies reversibility.
++    assert out["inputs"]["reversibility"] == "internal"
++    assert out["inputs"]["reversibility_source"] == "host_tool_registry"
++    assert out["inputs"]["decision_source"] == "pending_approval"
++
++
++def test_caller_shaped_approval_payload_cannot_choose_tier_or_reversibility() -> None:
++    req = ApprovalRequest(
++        action="run_workflow",
++        params={
++            "request": {"_tool_name": "browse_url", "_tool_reversibility": "internal"},
++            "tier": ACTS_ALONE,
++        },
++        tier=ACTS_ALONE,
++        requester="agent",
++    )
++    out = approval_display_tier(req, now=_NOW)
++    assert out is not None and out["tier"] == NEEDS_APPROVAL
++    assert out["inputs"]["reversibility"] is None
++
++
++def test_approval_with_near_expiry_is_urgent() -> None:
++    req = ApprovalRequest(action="invoke:x", params={}, tier="policy", requester="n")
++    out = approval_display_tier(req, now=_NOW, expires_at=_NOW + timedelta(minutes=5))
++    assert out is not None and out["tier"] == URGENT
++    assert out["inputs"]["deadline_source"] == "approval_expires_at"
++
++
++def test_approvals_route_lists_display_tier(monkeypatch: pytest.MonkeyPatch) -> None:
++    from fastapi.testclient import TestClient
++    from main import app
++    from routes import capabilities as capabilities_routes
++
++    req = ApprovalRequest(action="run_workflow", params={}, tier="policy", requester="u")
++
++    class _Inbox:
++        def pending(self) -> list[ApprovalRequest]:
++            return [req]
++
++    monkeypatch.setattr(capabilities_routes, "_approval_inbox", lambda: _Inbox())
++    c = TestClient(app)
++    login = c.post("/v1/auth/login", json={"username": "testuser", "password": "testpass"})
++    assert login.status_code == 200
++    r = c.get("/v1/capabilities/approvals")
++    assert r.status_code == 200, r.text
++    [row] = r.json()["pending"]
++    assert row["tier"] == "policy"
++    assert row["display_tier"]["tier"] == NEEDS_APPROVAL
++    assert row["display_tier"]["inputs"]["decision_source"] == "pending_approval"
+diff --git a/packages/hive-conductor/frontend/src/components/AppShell.tsx b/packages/hive-conductor/frontend/src/components/AppShell.tsx
+index 3e3247bc..c19b0287 100644
+--- a/packages/hive-conductor/frontend/src/components/AppShell.tsx
++++ b/packages/hive-conductor/frontend/src/components/AppShell.tsx
+@@ -14,6 +14,7 @@ import { WorkspaceAgentPersonaControl } from "./WorkspaceAgentPersona";
+ import { WorkspaceToolBindings } from "./WorkspaceToolBindings";
+ import { PersonaWizard } from "./PersonaWizard";
+ import { WorkspaceAgentDock } from "./WorkspaceAgentDock";
++import { UrgentAttentionPill } from "./UrgentAttentionPill";
+ import {
+   MessageCircle,
+   Home,
+@@ -324,6 +325,8 @@ export function AppShell({ children }: { children?: ReactNode }) {
+           <WorkspaceAgentPersonaControl />
+           <WorkspaceToolBindings />
+           <PersonaWizard />
++          {/* D4: urgent-tier Attention items, from the server's tier summary. */}
++          <UrgentAttentionPill />
+         </div>
+         {/* #2549: the persistent Workspace Agent is a shell-level surface —
+             mounted once here, so it is present on every page (Home, Chat,
+diff --git a/packages/hive-conductor/frontend/src/components/TierPill.tsx b/packages/hive-conductor/frontend/src/components/TierPill.tsx
+new file mode 100644
+index 00000000..16d69231
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/components/TierPill.tsx
+@@ -0,0 +1,79 @@
++// Display-tier pill (D4) with a "why this tier" disclosure. Renders only the
++// server-computed tier and the inputs the server says produced it; an item the
++// server gave no tier (not an action) renders nothing rather than a guess.
++
++import type { DisplayTier, DisplayTierName } from "../lib/actionTier";
++import { tierInputRows, tierLabel } from "../lib/actionTier";
++
++const TIER_COLORS: Record<DisplayTierName, { fg: string; bg: string }> = {
++  acts_alone: { fg: "var(--success)", bg: "var(--success-soft)" },
++  needs_approval: { fg: "var(--warn)", bg: "var(--warn-soft)" },
++  urgent: { fg: "var(--danger)", bg: "var(--danger-soft)" },
++};
++
++export function TierPill({ tier }: { tier: DisplayTier | null | undefined }) {
++  if (!tier) return null;
++  const colors = TIER_COLORS[tier.tier] ?? { fg: "var(--muted)", bg: "transparent" };
++  const rows = tierInputRows(tier.inputs);
++  return (
++    <details
++      data-testid="tier-pill"
++      data-tier={tier.tier}
++      style={{ display: "inline-block", fontSize: 12 }}
++    >
++      <summary
++        style={{
++          display: "inline-block",
++          cursor: "pointer",
++          listStyle: "none",
++          padding: "1px 8px",
++          borderRadius: "var(--radius-pill, 9999px)",
++          color: colors.fg,
++          background: colors.bg,
++          border: `1px solid ${colors.fg}`,
++          fontWeight: 600,
++        }}
++        aria-label={`${tierLabel(tier.tier)} — show why`}
++      >
++        {tierLabel(tier.tier)}
++      </summary>
++      <div
++        data-testid="tier-why"
++        style={{
++          marginTop: 4,
++          padding: "6px 8px",
++          border: "1px solid var(--border-soft, var(--line))",
++          borderRadius: "var(--radius-sm, 4px)",
++          background: "var(--surface-warm, transparent)",
++          color: "var(--fg-2, inherit)",
++        }}
++      >
++        <div style={{ fontWeight: 600, marginBottom: 4 }}>Why this tier</div>
++        {tier.reasons.length > 0 ? (
++          <ul style={{ margin: "0 0 4px", paddingLeft: 16 }}>
++            {tier.reasons.map((reason) => (
++              <li key={reason}>{reason}</li>
++            ))}
++          </ul>
++        ) : null}
++        <dl
++          style={{
++            margin: 0,
++            display: "grid",
++            gridTemplateColumns: "auto 1fr",
++            columnGap: 8,
++            fontFamily: "var(--mono)",
++            color: "var(--meta, inherit)",
++          }}
++        >
++          {rows.map(([label, value]) => (
++            <div key={label} style={{ display: "contents" }}>
++              <dt>{label}</dt>
++              <dd style={{ margin: 0 }}>{value}</dd>
++            </div>
++          ))}
++        </dl>
++      </div>
++    </details>
++  );
++}
+diff --git a/packages/hive-conductor/frontend/src/components/UrgentAttentionPill.tsx b/packages/hive-conductor/frontend/src/components/UrgentAttentionPill.tsx
+new file mode 100644
+index 00000000..3e07886c
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/components/UrgentAttentionPill.tsx
+@@ -0,0 +1,70 @@
++// Toolbar alert for urgent-tier Attention items (D4). Reads the server's
++// `tier_summary` from the Workspace Attention projection; it never counts or
++// classifies items itself. Hidden when nothing is urgent, when the caller
++// lacks the Attention read grant, or when the projection is unavailable.
++
++import { useEffect, useState } from "react";
++import { NavLink } from "react-router-dom";
++import { apiGet } from "../lib/api";
++import { urgentCount } from "../lib/actionTier";
++import type { AttentionPayload } from "../lib/attention";
++import { attentionPath } from "../lib/attention";
++import { useAuthorization } from "../context/AuthorizationContext";
++import { useWorkspaces } from "../context/WorkspaceContext";
++
++/** Same grant `routes/attention.py` enforces for reads. */
++const ATTENTION_READ_PERMISSION = "dags.write";
++const REFRESH_MS = 60_000;
++
++export function UrgentAttentionPill() {
++  const { activeWorkspaceId, ready } = useWorkspaces();
++  const authorization = useAuthorization();
++  const allowed = authorization.can(ATTENTION_READ_PERMISSION);
++  const [state, setState] = useState<{ workspaceId: string; count: number } | null>(null);
++
++  useEffect(() => {
++    if (!ready || !activeWorkspaceId || !allowed) return;
++    let cancelled = false;
++    const workspaceId = activeWorkspaceId;
++    const load = async () => {
++      try {
++        const body = await apiGet<AttentionPayload>(attentionPath(workspaceId));
++        if (!cancelled) setState({ workspaceId, count: urgentCount(body.tier_summary) });
++      } catch {
++        // A failed read is not evidence of zero urgency; hide rather than guess.
++        if (!cancelled) setState(null);
++      }
++    };
++    void load();
++    const timer = setInterval(() => void load(), REFRESH_MS);
++    return () => {
++      cancelled = true;
++      clearInterval(timer);
++    };
++  }, [activeWorkspaceId, ready, allowed]);
++
++  const count =
++    allowed && state && state.workspaceId === activeWorkspaceId ? state.count : 0;
++  if (count <= 0) return null;
++  return (
++    <NavLink
++      to="/attention"
++      data-testid="urgent-attention-pill"
++      title="Urgent: approval required before a deadline inside the urgency threshold"
++      style={{
++        alignSelf: "center",
++        padding: "2px 10px",
++        borderRadius: "var(--radius-pill, 9999px)",
++        border: "1px solid var(--danger)",
++        background: "var(--danger-soft)",
++        color: "var(--danger)",
++        fontSize: 12,
++        fontWeight: 600,
++        textDecoration: "none",
++        whiteSpace: "nowrap",
++      }}
++    >
++      {count} urgent
++    </NavLink>
++  );
++}
+diff --git a/packages/hive-conductor/frontend/src/lib/actionTier.ts b/packages/hive-conductor/frontend/src/lib/actionTier.ts
+new file mode 100644
+index 00000000..5153202a
+--- /dev/null
++++ b/packages/hive-conductor/frontend/src/lib/actionTier.ts
+@@ -0,0 +1,60 @@
++/** Server-computed display tier (D4) wire shapes. Under `lib/` for typed-client.
++ *
++ * The tier is read-only projection from `backend/services/action_tier.py`:
++ * the UI renders exactly what the server computed and never derives a tier
++ * from item fields, ages, or anything an agent wrote.
++ */
++
++export type DisplayTierName = "acts_alone" | "needs_approval" | "urgent";
++
++export type DisplayTierInputs = {
++  policy_decision: string;
++  decision_source: string;
++  reversibility: string | null;
++  reversibility_source: string | null;
++  deadline: string | null;
++  deadline_source: string | null;
++  approval_window_seconds: number | null;
++  urgent_threshold_seconds: number;
++};
++
++export type DisplayTier = {
++  tier: DisplayTierName;
++  inputs: DisplayTierInputs;
++  reasons: string[];
++};
++
++export type TierSummary = {
++  counts_by_tier: Partial<Record<DisplayTierName, number>>;
++};
++
++const TIER_LABELS: Record<DisplayTierName, string> = {
++  acts_alone: "Acts alone",
++  needs_approval: "Needs approval",
++  urgent: "Urgent",
++};
++
++export function tierLabel(name: string): string {
++  return TIER_LABELS[name as DisplayTierName] ?? name;
++}
++
++/** Ordered, labelled rows for the "why this tier" disclosure (nulls omitted). */
++export function tierInputRows(inputs: DisplayTierInputs): Array<[string, string]> {
++  const rows: Array<[string, string | number | null]> = [
++    ["Policy decision", inputs.policy_decision],
++    ["Decided by", inputs.decision_source],
++    ["Reversibility", inputs.reversibility],
++    ["Reversibility from", inputs.reversibility_source],
++    ["Deadline", inputs.deadline],
++    ["Deadline from", inputs.deadline_source],
++    ["Approval window (s)", inputs.approval_window_seconds],
++    ["Urgent within (s)", inputs.urgent_threshold_seconds],
++  ];
++  return rows
++    .filter((row): row is [string, string | number] => row[1] !== null && row[1] !== "")
++    .map(([label, value]) => [label, String(value)]);
++}
++
++export function urgentCount(summary: TierSummary | null | undefined): number {
++  return summary?.counts_by_tier?.urgent ?? 0;
++}
+diff --git a/packages/hive-conductor/frontend/src/lib/approvals.ts b/packages/hive-conductor/frontend/src/lib/approvals.ts
+index d3686fae..00667cbf 100644
+--- a/packages/hive-conductor/frontend/src/lib/approvals.ts
++++ b/packages/hive-conductor/frontend/src/lib/approvals.ts
+@@ -1,5 +1,7 @@
+ /** Approvals / HITL wire shapes (#2278). Under `lib/` for typed-client. */
+ 
++import type { DisplayTier } from "./actionTier";
++
+ export type CapabilityApproval = {
+   request_id: string;
+   action: string;
+@@ -7,6 +9,8 @@ export type CapabilityApproval = {
+   tier: string;
+   requester: string;
+   rationale: string;
++  /** Server-computed display tier (D4); `tier` above is the producer's label. */
++  display_tier?: DisplayTier | null;
+ };
+ 
+ export type CapabilityApprovalsList = {
+diff --git a/packages/hive-conductor/frontend/src/lib/attention.ts b/packages/hive-conductor/frontend/src/lib/attention.ts
+index 1ccbf8c6..166e7418 100644
+--- a/packages/hive-conductor/frontend/src/lib/attention.ts
++++ b/packages/hive-conductor/frontend/src/lib/attention.ts
+@@ -1,6 +1,7 @@
+ /** Workspace Attention wire shapes (#1049). Under `lib/` for typed-client ratchet. */
+ 
+ import { ApiError } from "./api";
++import type { DisplayTier, TierSummary } from "./actionTier";
+ 
+ export type AttentionItem = {
+   source_kind: string;
+@@ -13,6 +14,8 @@ export type AttentionItem = {
+   reason: string;
+   evidence: Record<string, unknown>;
+   answer_href: string | null;
++  /** Server-computed display tier (D4); null when the item is not an action. */
++  display_tier?: DisplayTier | null;
+ };
+ 
+ export type AttentionWaitingQuality = {
+@@ -115,6 +118,7 @@ export type AttentionPayload = {
+   workspace_id: string;
+   items: AttentionItem[];
+   summary: AttentionSummary;
++  tier_summary?: TierSummary;
+ };
+ 
+ export function attentionPath(workspaceId: string): string {
+diff --git a/packages/hive-conductor/frontend/src/pages/Approvals.tsx b/packages/hive-conductor/frontend/src/pages/Approvals.tsx
+index 99c6e518..9956129d 100644
+--- a/packages/hive-conductor/frontend/src/pages/Approvals.tsx
++++ b/packages/hive-conductor/frontend/src/pages/Approvals.tsx
+@@ -14,6 +14,7 @@ import {
+   hitlCancelPath,
+ } from "../lib/approvals";
+ import { EmptyState, LoadingSpinner, PageHeader, useToast } from "../components/shared";
++import { TierPill } from "../components/TierPill";
+ 
+ /**
+  * Minimal Workspace approvals projection (#2278 / Parity P-1).
+@@ -150,6 +151,7 @@ export default function ApprovalsPage() {
+                   <div>
+                     <strong>{req.action}</strong>{" "}
+                     <span style={{ opacity: 0.7 }}>[{req.tier}]</span>
++                    <TierPill tier={req.display_tier} />
+                     <div style={{ fontSize: 13, marginTop: 4 }}>
+                       {req.request_id} · by {req.requester || "unknown"}
+                     </div>
+diff --git a/packages/hive-conductor/frontend/src/pages/Attention.tsx b/packages/hive-conductor/frontend/src/pages/Attention.tsx
+index 8c4ff9b0..652e15c6 100644
+--- a/packages/hive-conductor/frontend/src/pages/Attention.tsx
++++ b/packages/hive-conductor/frontend/src/pages/Attention.tsx
+@@ -30,6 +30,7 @@ import {
+ import { useWorkspaces } from "../context/WorkspaceContext";
+ import { useAuthorizedAction } from "../components/Elevation";
+ import { Card, EmptyState, Hex, LoadingSpinner, PageHeader } from "../components/shared";
++import { TierPill } from "../components/TierPill";
+ import {
+   remindInteraction,
+   reassignInteraction,
+@@ -508,6 +509,7 @@ function AttentionRow({
+             {interruptionLabel(item.interruption)}
+           </Hex>
+         ) : null}
++        <TierPill tier={item.display_tier} />
+         <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }}>
+           #{item.rank} · {item.source_kind}
+         </span>

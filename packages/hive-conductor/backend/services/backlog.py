@@ -37,6 +37,7 @@ from models.backlog import (
     BACKLOG_STATUSES,
     RISK_LEVELS,
     BacklogItem,
+    BacklogOrigin,
     ProvenanceEntry,
 )
 from pydantic import ValidationError
@@ -152,6 +153,16 @@ class BacklogValidationError(BacklogError):
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def human_origin(actor: str) -> BacklogOrigin:
+    """Origin for an item an authenticated human session created (D3)."""
+    return BacklogOrigin(kind="human", principal_id=actor)
+
+
+def agent_origin(agent_id: str, *, on_behalf_of: str) -> BacklogOrigin:
+    """Origin for an item the Workspace Agent created in a human's turn (D3)."""
+    return BacklogOrigin(kind="agent", principal_id=agent_id, on_behalf_of=on_behalf_of)
 
 
 def _get(item_id: str) -> BacklogItem | None:
@@ -318,12 +329,18 @@ async def create_item(
     *,
     title: str,
     workspace_id: str | None = None,
+    origin: BacklogOrigin | None = None,
     **fields: Any,
 ) -> BacklogItem:
     """Create an item owned by ``actor``.
 
     A workspace-scoped item requires the actor to be an editing member
     (viewer-role members cannot create work either).
+
+    ``origin`` is supplied by server code only (the HTTP adapter stamps the
+    session's human, the agent tool stamps the Workspace Agent); it is not an
+    editable field, so ``**fields`` cannot carry it. Omitted, it is
+    ``unknown`` rather than a guess.
     """
     if not actor:
         raise BacklogNotAuthorizedError("an authenticated actor is required")
@@ -345,6 +362,7 @@ async def create_item(
             title=title,
             owner_id=actor,
             workspace_id=workspace_id or None,
+            origin=origin or BacklogOrigin(),
             created_at=_now(),
             updated_at=_now(),
             **fields,
@@ -353,7 +371,7 @@ async def create_item(
         raise BacklogValidationError(str(exc)) from exc
     if item.dependencies:
         _validate_dependencies(item, item.dependencies)
-    _record(item, actor, "created", {"title": item.title})
+    _record(item, actor, "created", {"title": item.title, "origin": item.origin.kind})
     stores.backlog_items[item.id] = item
     return item
 
@@ -509,6 +527,7 @@ async def decompose_item(
     *,
     expected_version: int,
     children: list[dict[str, Any]],
+    origin: BacklogOrigin | None = None,
 ) -> list[BacklogItem]:
     """Split an item into child items; the parent stays as the umbrella."""
     item = _get(item_id)
@@ -535,6 +554,7 @@ async def decompose_item(
             priority=item.priority,
             autonomy_mode=item.autonomy_mode,
             source=item.source,
+            origin=origin or BacklogOrigin(),
             created_at=_now(),
             updated_at=_now(),
         )

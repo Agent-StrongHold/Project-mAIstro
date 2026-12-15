@@ -190,7 +190,7 @@ You can filter by action type, severity, and date range.`,
     content: `Memory is how the AI remembers things across conversations. Without memory, every chat starts from scratch.
 
 The memory store contains:
-- **Learnings**: Things the AI has figured out over time (like "Blake prefers short answers")
+- **Learnings**: Things the AI has figured out over time (like "prefers short answers")
 - **Episodes**: Records of past interactions
 - **Knowledge**: Facts you've told the AI to remember
 

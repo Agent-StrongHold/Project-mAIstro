@@ -29,6 +29,7 @@ export const UI_STATE_KEYS = [
     key: "hive_landing_suggestion_suppressed",
     what: "Landing surfaces whose learned proposal was dismissed (#1050)",
   },
+  { key: "hive_do_pane_sizes", what: "Where you left the dividers on the Do page" },
 ] as const;
 
 /** localStorage key for the recent-return surface blob (JSON RecentSurface). */

@@ -1,6 +1,7 @@
 /** Workspace Attention wire shapes (#1049). Under `lib/` for typed-client ratchet. */
 
-import { ApiError } from "./api";
+import { ApiError, apiGet } from "./api";
+import type { DisplayTier, TierSummary } from "./actionTier";
 
 export type AttentionItem = {
   source_kind: string;
@@ -13,7 +14,22 @@ export type AttentionItem = {
   reason: string;
   evidence: Record<string, unknown>;
   answer_href: string | null;
+  /** Canonical start of the wait, verbatim from the source; null when it has none. */
+  waiting_since?: string | null;
+  /** Source field `waiting_since` came from (paused_at, finished_at, created_at, …). */
+  waiting_since_field?: string | null;
+  /** Canonical due time (HITL deadline or source expiry); null when none persisted. */
+  deadline?: string | null;
+  /** Source field `deadline` came from: `hitl_deadline` or `expires_at`. */
+  deadline_field?: string | null;
+  /** Server-computed display tier (D4); null when the item is not an action. */
+  display_tier?: DisplayTier | null;
 };
+
+/** An expiry reads "expires in"/"expired"; an answer deadline "due in"/"missed". */
+export function deadlineKindOf(item: AttentionItem): "due" | "expires" {
+  return item.deadline_field === "expires_at" ? "expires" : "due";
+}
 
 export type AttentionWaitingQuality = {
   count: number;
@@ -115,23 +131,52 @@ export type AttentionPayload = {
   workspace_id: string;
   items: AttentionItem[];
   summary: AttentionSummary;
+  tier_summary?: TierSummary;
 };
 
 export function attentionPath(workspaceId: string): string {
   return `/v1/workspaces/${encodeURIComponent(workspaceId)}/attention`;
 }
 
-/** Open the owning full surface for an Attention item (not the HITL API URL). */
-export function inspectionHref(item: AttentionItem): string {
-  if (item.source_kind === "failed_run") {
-    return `/dag-runs?run=${encodeURIComponent(item.source_id)}`;
+/** The Workspace Attention read (#1049) — the one Attention and Do share. */
+export function fetchAttention(workspaceId: string): Promise<AttentionPayload> {
+  return apiGet<AttentionPayload>(attentionPath(workspaceId));
+}
+
+/** The run an Attention item is about, when its source kind names one.
+ * Messages and optimizer proposals carry no run, so they return null. */
+export function attentionRunId(item: AttentionItem): string | null {
+  if (item.source_kind === "failed_run" || item.source_kind === "stacked_run_decision") {
+    return item.source_id || null;
   }
   if (item.source_kind === "hitl_node_run") {
-    const runId = item.source_id.split("/")[0] || item.source_id;
-    return `/dag-runs?run=${encodeURIComponent(runId)}`;
+    return item.source_id.split("/")[0] || item.source_id || null;
   }
-  if (item.source_kind === "stacked_run_decision") {
-    return `/dag-runs?run=${encodeURIComponent(item.source_id)}`;
+  return null;
+}
+
+/** When the wait began, read only from the timestamp the projection itself
+ * reports for this source kind (HITL pause, run finish, message creation).
+ * Null when the source reports none: an age is never guessed. */
+export function attentionWaitingSince(item: AttentionItem): string | null {
+  const key =
+    item.source_kind === "hitl_node_run"
+      ? "paused_at"
+      : item.source_kind === "failed_run"
+        ? "finished_at"
+        : item.source_kind === "agent_message"
+          ? "created_at"
+          : null;
+  if (!key) return null;
+  const value = item.evidence?.[key];
+  return typeof value === "string" && value ? value : null;
+}
+
+/** Open the owning full surface for an Attention item (not the HITL API URL). */
+export function inspectionHref(item: AttentionItem): string {
+  const runId = attentionRunId(item);
+  if (runId) {
+    return `/dag-runs?run=${encodeURIComponent(runId)}`;
   }
   // MessageBoard / OptimizationInbox MERGEd into Attention — stay here.
   if (item.source_kind === "agent_message" || item.source_kind === "optimizer_proposal") {
