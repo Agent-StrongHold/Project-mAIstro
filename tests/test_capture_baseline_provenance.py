@@ -234,6 +234,20 @@ def test_moved_input_requires_recapture_then_capture_resolves_it(repo, adapter):
     assert adapter.verify(repo, inventory, {"oracle.json": ledger_spec(adapter)}) == ["oracle.json"]
 
 
+# Both full-derivation tests below re-derive the entire committed production
+# inventory against the current tree (every locked oracle, baseline and
+# classification list), so their wall-clock cost is the derivation's, not a
+# characterization artifact: 14-17s untraced on a workstation, and 15-40s
+# under the coverage producer's `--source=scripts` tracing (measured
+# 2026-12-15: 40.7s and 15.5s). Against the producer's 30s pytest-timeout
+# default the margin is stated here rather than discovered when a slower or
+# loaded runner turns it into an intermittent red — which is how the coverage
+# gate failed on run 49481656886 (job 152326370148: "Timeout (>30.0s) from
+# pytest-timeout" on test_the_registered_production_inventory_verifies,
+# starving the coverage-gate job) while ci.yml's no-tracer `test` job passed
+# the same commit. Same pattern as
+# tests/test_credential_authority.py::test_reachable_credential_surfaces_...
+@pytest.mark.timeout(120)
 def test_the_registered_production_inventory_verifies(adapter):
     """The CI contract, in test form: the committed inventory is real.
 
@@ -246,6 +260,7 @@ def test_the_registered_production_inventory_verifies(adapter):
     )
 
 
+@pytest.mark.timeout(120)
 def test_cli_verify_mode_is_green_on_the_production_tree():
     result = subprocess.run(
         [sys.executable, str(SCRIPT), "--mode", "verify"], capture_output=True, text=True
