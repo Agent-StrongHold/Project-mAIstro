@@ -140,10 +140,12 @@ file per change, alongside the delta itself.
 | Suite | Runs in CI |
 |---|---|
 | `packages/maistro-core/tests` | `quality.yml` `coverage (no services)` (#654) |
+| `packages/maistro-core/tests/workspaces` | `quality.yml` (within `packages/maistro-core/tests`) |
 | `packages/maistro-registry/tests` | `registry.yml` |
 | `packages/maistro-evolve/tests` | `quality.yml` `coverage (no services)` (#654) |
 | `packages/maistro-rsi/tests` | `quality.yml` `coverage (no services)` (#654) |
 | `packages/maistro-server/tests` | `ci.yml` |
+| `packages/maistro-server/tests/api` | `ci.yml` (within `packages/maistro-server/tests`) |
 | `packages/maistro-turing/tests` | `ci.yml` |
 | `packages/maistro-design/tests` | `ci.yml` |
 | `packages/maistro-ext-sdk/tests` | `ci.yml` |

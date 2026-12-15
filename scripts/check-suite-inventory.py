@@ -135,10 +135,20 @@ _EVOLVE_RSI = ["packages/maistro-evolve/src", "packages/maistro-rsi/src"]
 #: recording a count for it would appear to be gated when it is not.
 RECIPES: dict[str, Recipe] = {
     "packages/maistro-core/tests": Recipe(args=[]),
+    # Sub-suite accounting: the workshop-agent delegation suite records its
+    # deltas against packages/maistro-core/tests/workspaces
+    # (inventory-notes/workshop-agent-grant-composition.md), so it needs its
+    # own recipe — otherwise those deltas are numbers nothing collects.
+    # Collected by the parent core invocation in quality.yml's coverage.
+    "packages/maistro-core/tests/workspaces": Recipe(args=[]),
     "packages/maistro-registry/tests": Recipe(args=[]),
     "packages/maistro-evolve/tests": Recipe(args=[], pythonpath=_EVOLVE_RSI),
     "packages/maistro-rsi/tests": Recipe(args=[], pythonpath=_EVOLVE_RSI),
     "packages/maistro-server/tests": Recipe(args=[]),
+    # Sub-suite accounting for the workshop-agent grant routes API suite
+    # (same note as workspaces above). Collected by the parent server
+    # invocation in ci.yml.
+    "packages/maistro-server/tests/api": Recipe(args=[]),
     "packages/maistro-turing/tests": Recipe(args=[]),
     "packages/maistro-design/tests": Recipe(args=[]),
     # The public extension SDK (#949): no maistro imports, no services, no DB —

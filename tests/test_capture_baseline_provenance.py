@@ -17,6 +17,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -52,7 +53,7 @@ def git(root: Path, *args: str) -> str:
 
 
 @pytest.fixture
-def repo(tmp_path: Path):
+def repo(tmp_path: Path) -> Path:
     """A tiny repo with one source input and one generated ledger artifact."""
     git(tmp_path, "init", "-q")
     git(tmp_path, "config", "user.email", "test@example.invalid")
@@ -79,8 +80,14 @@ def input_frontier(root: Path) -> str:
     return git(root, "log", "-1", "--format=%H", "--", "src/input.py")
 
 
-def ledger_spec(adapter: ModuleType) -> ModuleType.ArtifactSpec:
-    """A generated-ledger spec: capture rewrites bytes from the derivation."""
+def ledger_spec(adapter: ModuleType) -> Any:
+    """A generated-ledger spec: capture rewrites bytes from the derivation.
+
+    The return annotation is ``Any`` because the adapter is a module loaded
+    at runtime from ``scripts/capture-baseline-provenance.py`` via importlib:
+    static checkers cannot resolve its ``ArtifactSpec`` attribute, while the
+    runtime contract and the tests below verify it directly.
+    """
 
     def verify_content(root: Path) -> str | None:
         committed = json.loads((root / "oracle.json").read_text(encoding="utf-8"))
@@ -98,7 +105,7 @@ def ledger_spec(adapter: ModuleType) -> ModuleType.ArtifactSpec:
     )
 
 
-def bound_spec(adapter: ModuleType) -> ModuleType.ArtifactSpec:
+def bound_spec(adapter: ModuleType) -> Any:
     """A bound-bytes spec like the golden manifest: never rewritten by capture."""
 
     def verify_content(root: Path) -> str | None:
@@ -112,12 +119,12 @@ def bound_spec(adapter: ModuleType) -> ModuleType.ArtifactSpec:
     )
 
 
-def row_of(inventory: Path, artifact: str = "oracle.json") -> dict:
+def row_of(inventory: Path, artifact: str = "oracle.json") -> dict[str, Any]:
     document = json.loads(inventory.read_text(encoding="utf-8"))
     return next(row for row in document["artifacts"] if row["artifact"] == artifact)
 
 
-def replace_row(inventory: Path, row: dict) -> None:
+def replace_row(inventory: Path, row: dict[str, Any]) -> None:
     document = json.loads(inventory.read_text(encoding="utf-8"))
     document["artifacts"] = [row]
     inventory.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
@@ -132,7 +139,7 @@ def capture_and_commit(repo: Path, adapter: ModuleType) -> Path:
     return inventory
 
 
-def test_capture_records_what_the_derivation_produced(repo, adapter):
+def test_capture_records_what_the_derivation_produced(repo: Path, adapter: ModuleType) -> None:
     inventory = capture_and_commit(repo, adapter)
     assert adapter.capture(repo, inventory, {"oracle.json": ledger_spec(adapter)}) == [
         "oracle.json"
@@ -143,7 +150,9 @@ def test_capture_records_what_the_derivation_produced(repo, adapter):
     assert row["derivation_paths"] == ["src/input.py"]
 
 
-def test_capture_rewrites_generated_bytes_when_the_derivation_moves(repo, adapter):
+def test_capture_rewrites_generated_bytes_when_the_derivation_moves(
+    repo: Path, adapter: ModuleType
+) -> None:
     inventory = capture_and_commit(repo, adapter)
     (repo / "src/input.py").write_text("version = 2\n")
     git(repo, "add", "-A")
@@ -154,7 +163,9 @@ def test_capture_rewrites_generated_bytes_when_the_derivation_moves(repo, adapte
     assert row["derived_from_commit"] == input_frontier(repo)
 
 
-def test_capture_refuses_to_repin_bytes_that_are_not_the_derivation_output(repo, adapter):
+def test_capture_refuses_to_repin_bytes_that_are_not_the_derivation_output(
+    repo: Path, adapter: ModuleType
+) -> None:
     """A bound-bytes artifact (golden-manifest shape) cannot be re-pinned over."""
     capture_and_commit(repo, adapter)
     (repo / "oracle.json").write_bytes(b'{"source_digest": "fabricated"}\n')
@@ -166,12 +177,12 @@ def test_capture_refuses_to_repin_bytes_that_are_not_the_derivation_output(repo,
     )
 
 
-def test_verify_passes_on_honest_state(repo, adapter):
+def test_verify_passes_on_honest_state(repo: Path, adapter: ModuleType) -> None:
     inventory = capture_and_commit(repo, adapter)
     assert adapter.verify(repo, inventory, {"oracle.json": ledger_spec(adapter)}) == ["oracle.json"]
 
 
-def test_verify_refuses_a_hand_edited_artifact_byte(repo, adapter):
+def test_verify_refuses_a_hand_edited_artifact_byte(repo: Path, adapter: ModuleType) -> None:
     inventory = capture_and_commit(repo, adapter)
     # Keep a digest consistent with the derivation but move the bytes: the
     # digest can no longer match both the file and what the derivation
@@ -184,7 +195,7 @@ def test_verify_refuses_a_hand_edited_artifact_byte(repo, adapter):
         adapter.verify(repo, inventory, {"oracle.json": ledger_spec(adapter)})
 
 
-def test_verify_refuses_a_hand_edited_digest(repo, adapter):
+def test_verify_refuses_a_hand_edited_digest(repo: Path, adapter: ModuleType) -> None:
     inventory = capture_and_commit(repo, adapter)
     row = row_of(inventory)
     row["sha256"] = "0" * 64
@@ -193,7 +204,7 @@ def test_verify_refuses_a_hand_edited_digest(repo, adapter):
         adapter.verify(repo, inventory, {"oracle.json": ledger_spec(adapter)})
 
 
-def test_verify_refuses_a_hand_pinned_commit(repo, adapter):
+def test_verify_refuses_a_hand_pinned_commit(repo: Path, adapter: ModuleType) -> None:
     """Bumping derived_from_commit past the frontier is the staleness silencer."""
     inventory = capture_and_commit(repo, adapter)
     row = row_of(inventory)
@@ -204,7 +215,9 @@ def test_verify_refuses_a_hand_pinned_commit(repo, adapter):
         adapter.verify(repo, inventory, {"oracle.json": ledger_spec(adapter)})
 
 
-def test_verify_refuses_derivation_paths_that_differ_from_the_declared_inputs(repo, adapter):
+def test_verify_refuses_derivation_paths_that_differ_from_the_declared_inputs(
+    repo: Path, adapter: ModuleType
+) -> None:
     inventory = capture_and_commit(repo, adapter)
     row = row_of(inventory)
     row["derivation_paths"] = ["src"]
@@ -213,7 +226,9 @@ def test_verify_refuses_derivation_paths_that_differ_from_the_declared_inputs(re
         adapter.verify(repo, inventory, {"oracle.json": ledger_spec(adapter)})
 
 
-def test_verify_refuses_an_artifact_missing_from_the_inventory(repo, adapter):
+def test_verify_refuses_an_artifact_missing_from_the_inventory(
+    repo: Path, adapter: ModuleType
+) -> None:
     capture_and_commit(repo, adapter)
     empty = repo / "empty-inventory.json"
     empty.write_text(json.dumps({"schema_version": 1, "artifacts": []}))
@@ -221,7 +236,9 @@ def test_verify_refuses_an_artifact_missing_from_the_inventory(repo, adapter):
         adapter.verify(repo, empty, {"oracle.json": ledger_spec(adapter)})
 
 
-def test_moved_input_requires_recapture_then_capture_resolves_it(repo, adapter):
+def test_moved_input_requires_recapture_then_capture_resolves_it(
+    repo: Path, adapter: ModuleType
+) -> None:
     """The full AC-5-shaped loop on the capture side: stale row refuses, a
     real re-capture (not a hand re-pin) restores the verified state."""
     inventory = capture_and_commit(repo, adapter)
@@ -244,7 +261,7 @@ def test_moved_input_requires_recapture_then_capture_resolves_it(repo, adapter):
 # test_check_reachability.py::180 and test_check_execution_lifecycles.py::180.
 # The assertions are untouched — this widens only the latency bound.
 @pytest.mark.timeout(180)
-def test_the_registered_production_inventory_verifies(adapter):
+def test_the_registered_production_inventory_verifies(adapter: ModuleType) -> None:
     """The CI contract, in test form: the committed inventory is real.
 
     Every registered artifact reproduces its derivation against the current
@@ -257,7 +274,7 @@ def test_the_registered_production_inventory_verifies(adapter):
 
 
 @pytest.mark.timeout(180)
-def test_cli_verify_mode_is_green_on_the_production_tree():
+def test_cli_verify_mode_is_green_on_the_production_tree() -> None:
     result = subprocess.run(
         [sys.executable, str(SCRIPT), "--mode", "verify"], capture_output=True, text=True
     )
@@ -265,7 +282,7 @@ def test_cli_verify_mode_is_green_on_the_production_tree():
     assert "verified:" in result.stdout
 
 
-def test_cli_refuses_an_unknown_artifact(tmp_path):
+def test_cli_refuses_an_unknown_artifact(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
@@ -290,7 +307,7 @@ def test_cli_refuses_an_unknown_artifact(tmp_path):
 # the gate's changed lines are measured (scripts/ is a measured root).
 
 
-def committed_row(repo: Path, *, sha: str | None = None) -> dict:
+def committed_row(repo: Path, *, sha: str | None = None) -> dict[str, Any]:
     """A well-formed row over the repo's committed artifact and source."""
     write_artifact(repo, derived_bytes(repo))
     git(repo, "add", "-A")
@@ -303,7 +320,7 @@ def committed_row(repo: Path, *, sha: str | None = None) -> dict:
     }
 
 
-def test_gate_git_failure_is_refused(repo, gate):
+def test_gate_git_failure_is_refused(repo: Path, gate: ModuleType) -> None:
     with pytest.raises(gate.BaselineError, match="git cat-file"):
         gate.git(repo, "cat-file", "-e", "deadbeef".ljust(40, "0") + "^{commit}")
 
@@ -311,12 +328,12 @@ def test_gate_git_failure_is_refused(repo, gate):
 @pytest.mark.parametrize(
     "value", ["", 5, "back\\slash", "/absolute", "../up", ".", "a//b", "trail/"]
 )
-def test_gate_relative_path_rejects_malformed_values(gate, value):
+def test_gate_relative_path_rejects_malformed_values(gate: ModuleType, value: object) -> None:
     with pytest.raises(gate.BaselineError, match="invalid repository path"):
         gate.relative_path(value)
 
 
-def test_gate_check_artifact_rejects_malformed_rows(repo, gate):
+def test_gate_check_artifact_rejects_malformed_rows(repo: Path, gate: ModuleType) -> None:
     row = committed_row(repo)
     with pytest.raises(gate.BaselineError, match="must name artifact"):
         gate.check_artifact(repo, {**row, "extra": 1})
@@ -334,7 +351,7 @@ def test_gate_check_artifact_rejects_malformed_rows(repo, gate):
         gate.check_artifact(repo, {**row, "sha256": "0" * 64})
 
 
-def test_gate_check_inventory_rejects_malformed_documents(repo, gate):
+def test_gate_check_inventory_rejects_malformed_documents(repo: Path, gate: ModuleType) -> None:
     row = committed_row(repo)
     inventory = repo / "inventory.json"
     bad_documents = [
@@ -355,7 +372,12 @@ def test_gate_check_inventory_rejects_malformed_documents(repo, gate):
     assert gate.check_inventory(repo, inventory) == 1
 
 
-def test_gate_main_reports_success_and_failure(repo, gate, monkeypatch, capsys):
+def test_gate_main_reports_success_and_failure(
+    repo: Path,
+    gate: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     row = committed_row(repo)
     inventory = repo / "inventory.json"
     inventory.write_text(json.dumps({"schema_version": 1, "artifacts": [row]}))
@@ -378,7 +400,7 @@ def test_gate_main_reports_success_and_failure(repo, gate, monkeypatch, capsys):
 # tests above and the CI step.
 
 
-def test_adapter_load_refuses_a_module_that_raises(tmp_path, adapter):
+def test_adapter_load_refuses_a_module_that_raises(tmp_path: Path, adapter: ModuleType) -> None:
     broken = tmp_path / "broken.py"
     broken.write_text("raise RuntimeError('broken on purpose')\n")
     # The module's own failure propagates (after its cache entry is dropped);
@@ -387,12 +409,12 @@ def test_adapter_load_refuses_a_module_that_raises(tmp_path, adapter):
         adapter._load(broken, "_broken_capture_module")
 
 
-def test_adapter_git_failure_is_refused(tmp_path, adapter):
+def test_adapter_git_failure_is_refused(tmp_path: Path, adapter: ModuleType) -> None:
     with pytest.raises(adapter.CaptureError, match="git status"):
         adapter.git(tmp_path, "status")
 
 
-def manifest_root(tmp_path: Path, fixtures: list[dict]) -> Path:
+def manifest_root(tmp_path: Path, fixtures: list[dict[str, object]]) -> Path:
     root = tmp_path / "golden"
     (root / "tests" / "golden_baselines").mkdir(parents=True)
     (root / "tests" / "golden_baselines" / "manifest.json").write_text(
@@ -401,7 +423,9 @@ def manifest_root(tmp_path: Path, fixtures: list[dict]) -> Path:
     return root
 
 
-def test_adapter_golden_manifest_refuses_malformed_and_moved_fixtures(tmp_path, adapter):
+def test_adapter_golden_manifest_refuses_malformed_and_moved_fixtures(
+    tmp_path: Path, adapter: ModuleType
+) -> None:
     empty = manifest_root(tmp_path / "a", [])
     assert "records no fixtures" in adapter._verify_golden_manifest(empty)
     missing = manifest_root(tmp_path / "b", [{"path": "fixtures/v2/ghost.json", "sha256": "0"}])
@@ -418,7 +442,7 @@ def test_adapter_golden_manifest_refuses_malformed_and_moved_fixtures(tmp_path, 
     assert adapter._verify_golden_manifest(moved) is None
 
 
-def _patch_walk(monkeypatch, unreachable: list[str], total: int) -> None:
+def _patch_walk(monkeypatch: pytest.MonkeyPatch, unreachable: list[str], total: int) -> None:
     monkeypatch.setattr(
         "capture_baseline_provenance._walk_unreachable",
         lambda root: (sorted(unreachable), f"{total} production modules"),
@@ -442,7 +466,9 @@ def baseline_root(tmp_path: Path, unreachable: list[str], generated_from: str) -
     return root
 
 
-def test_adapter_reachability_verify_refuses_set_and_count_drift(tmp_path, adapter, monkeypatch):
+def test_adapter_reachability_verify_refuses_set_and_count_drift(
+    tmp_path: Path, adapter: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = baseline_root(tmp_path, ["maistro.committed"], "5 production modules")
     _patch_walk(monkeypatch, ["maistro.walk"], 5)
     failure = adapter._verify_reachability_baseline(root)
@@ -454,7 +480,9 @@ def test_adapter_reachability_verify_refuses_set_and_count_drift(tmp_path, adapt
     assert adapter._verify_reachability_baseline(root) is None
 
 
-def test_adapter_reachability_capture_rewrites_the_generated_half(tmp_path, adapter, monkeypatch):
+def test_adapter_reachability_capture_rewrites_the_generated_half(
+    tmp_path: Path, adapter: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = baseline_root(tmp_path, ["maistro.committed"], "5 production modules")
     _patch_walk(monkeypatch, ["maistro.walk"], 6)
     adapter._capture_reachability_baseline(root)
@@ -465,8 +493,8 @@ def test_adapter_reachability_capture_rewrites_the_generated_half(tmp_path, adap
 
 
 def test_adapter_capture_leaves_bytes_untouched_when_the_derivation_matches(
-    tmp_path, adapter, monkeypatch
-):
+    tmp_path: Path, adapter: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A matching re-derivation is not a rewrite: reviewed content keeps its bytes."""
     reach = baseline_root(tmp_path / "r", ["maistro.committed"], "5 production modules")
     before = (reach / "quality" / "reachability-baseline.json").read_bytes()
@@ -480,7 +508,7 @@ def test_adapter_capture_leaves_bytes_untouched_when_the_derivation_matches(
     assert (egress / "quality" / "model-egress.json").read_bytes() == before
 
 
-def _patch_egress_load(monkeypatch, found: set[str]) -> None:
+def _patch_egress_load(monkeypatch: pytest.MonkeyPatch, found: set[str]) -> None:
     monkeypatch.setattr(
         "capture_baseline_provenance._load",
         lambda path, name: SimpleNamespace(discover=lambda: set(found)),
@@ -500,7 +528,9 @@ def egress_root(tmp_path: Path, modules: list[str]) -> Path:
     return root
 
 
-def test_adapter_egress_verify_refuses_drift_and_capture_rewrites(tmp_path, adapter, monkeypatch):
+def test_adapter_egress_verify_refuses_drift_and_capture_rewrites(
+    tmp_path: Path, adapter: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = egress_root(tmp_path, ["maistro.committed"])
     _patch_egress_load(monkeypatch, {"maistro.scan"})
     failure = adapter._verify_model_egress(root)
@@ -512,13 +542,13 @@ def test_adapter_egress_verify_refuses_drift_and_capture_rewrites(tmp_path, adap
     assert adapter._verify_model_egress(root) is None
 
 
-def test_adapter_frontier_refuses_inputs_with_no_history(repo, adapter):
+def test_adapter_frontier_refuses_inputs_with_no_history(repo: Path, adapter: ModuleType) -> None:
     git(repo, "rev-parse", "HEAD")  # repo has commits, but not over this path
     with pytest.raises(adapter.CaptureError, match="no commit ever touched"):
         adapter._frontier(repo, ("never/committed.py",))
 
 
-def test_adapter_capture_refuses_a_missing_artifact(repo, adapter):
+def test_adapter_capture_refuses_a_missing_artifact(repo: Path, adapter: ModuleType) -> None:
     spec = adapter.ArtifactSpec(
         artifact="ghost.json",
         derivation_paths=("src/input.py",),
@@ -528,7 +558,7 @@ def test_adapter_capture_refuses_a_missing_artifact(repo, adapter):
         adapter.capture(repo, repo / "inventory.json", {"ghost.json": spec})
 
 
-def test_adapter_capture_refuses_a_malformed_inventory(repo, adapter):
+def test_adapter_capture_refuses_a_malformed_inventory(repo: Path, adapter: ModuleType) -> None:
     write_artifact(repo, derived_bytes(repo))
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "capture")
@@ -538,7 +568,9 @@ def test_adapter_capture_refuses_a_malformed_inventory(repo, adapter):
         adapter.capture(repo, malformed, {"oracle.json": ledger_spec(adapter)})
 
 
-def test_verify_refuses_bytes_that_are_not_the_output_even_with_a_consistent_digest(repo, adapter):
+def test_verify_refuses_bytes_that_are_not_the_output_even_with_a_consistent_digest(
+    repo: Path, adapter: ModuleType
+) -> None:
     """Editing the bytes AND the recorded digest together still fails: the
     digest only binds the file to itself, the content check binds both to the
     derivation."""
@@ -551,7 +583,12 @@ def test_verify_refuses_bytes_that_are_not_the_output_even_with_a_consistent_dig
         adapter.verify(repo, inventory, {"oracle.json": ledger_spec(adapter)})
 
 
-def test_adapter_main_capture_and_error_paths(repo, adapter, monkeypatch, capsys):
+def test_adapter_main_capture_and_error_paths(
+    repo: Path,
+    adapter: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     write_artifact(repo, derived_bytes(repo))
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "capture")
