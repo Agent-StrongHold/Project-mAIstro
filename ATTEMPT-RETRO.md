@@ -1,23 +1,22 @@
 ## What I tried
-- Frozen scope: issue #2810 only, assigned worktree, starting HEAD `671907ac51b01e7193984812588704604508daae`, develop base `330ca84812cf0ec04d6b28044772de45d4030ffd`; inspect supplied dispatch/logs and named vulture repair gate. No GitHub mutations or ref refresh.
-- Initial `git status --short` clean; read inherited retrospective (historical claims are not fresh validation).
-- Read repository instructions and ADR-082826-51b9 (Accepted containment), ADR-083026-5fab (Accepted turn identity), ADR-121226-9f2e (Proposed live mode). Inspected production transport, VoiceLiveControls dispatch/readback, and adjacent backend/transport tests. No runtime or ledger changes justified by executed gates; no new tests, so no inventory delta.
-- Scope completed as an evidence-only repair handoff: checked 1, done 0 graduation items, skipped 0, errors 0 validation commands; owner acceptance remains blocked.
+- Frozen scope to issue #2810 at starting HEAD `775935cff554e3b668b3cfd9c07739a7d770095c`; inspected supplied `check-0.log`–`check-4.log`, issue acceptance criteria in the captured dispatch, production voice transport/service, and `docs/adr/ADR-121226-9f2e-voice-live-native-audio-composer-mode.md`.
+- Ran focused backend tests, the frontend transport tests, named static gates, and exact CI vulture scan. Did not edit runtime code or ledgers: no relevant failure reproduced, and the ADR leaves real-world graduation evidence/owner ratification outstanding. No tests were added, so no inventory delta was needed.
+- The first Node test invocation omitted the frontend working directory; reran from `packages/hive-conductor/frontend` successfully.
 
 ## What worked
-- Assigned HEAD resolves exactly and worktree is clean at entry.
-- Fresh focused validation: `uv run pytest packages/hive-conductor/backend/tests/test_voice_live_sessions.py packages/hive-conductor/backend/tests/test_csp.py -x -q` -> 66 passed (5.60s); `node --test tests/voice-live-transport.test.mjs` from frontend -> 7 passed. These execute production routes/transport with provider/browser I/O doubles, not real-device acceptance.
-- Fresh `uv run python scripts/check_enumerations.py` -> no new gaps (1 tolerated); `check-frontend-typed-client.py` -> none new (14 fetch / 67 types); `check-security-inventory.py` -> OK (67 paths, 26 rows, 2 counted claims). Historical scanner findings are not reproduced.
-- Fresh exact CI vulture command: 1195 reviewed identities / 1195 findings, unclassified 0, never_allowlist 0; no ledger repair justified. Fresh `uv run ruff check .` and `uv run ruff format --check .` pass (8047 files).
+- Supplied driver logs report dependency sync, Ruff check/format, 66 backend tests, and suite inventory matching; independently reran backend tests: `uv run pytest packages/hive-conductor/backend/tests/test_voice_live_sessions.py packages/hive-conductor/backend/tests/test_csp.py -x -q` -> **66 passed**.
+- `cd packages/hive-conductor/frontend && node --test tests/voice-live-transport.test.mjs` -> **7 passed**, covering mute/end, barge-in, permission and worklet races, and headset removal.
+- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` -> **1195 reviewed identities / 1195 findings; unclassified 0; never_allowlist 0**.
+- Fresh `uv run python scripts/check_enumerations.py`, `check-frontend-typed-client.py`, and `check-security-inventory.py` all passed; no prior-reported enumeration, typing, or private-client defect reproduced.
+- ADR-121226-9f2e explicitly preserves canonical `/v1/chat/stream` admission and the sole Goal → Graph → Run → NodeRun → Attempt execution authority; it also records no provider commitment and a rollback by leaving provider configuration unset.
 
 ## What didn't
-- Supplied driver logs check-0..4 show dependency sync, ruff check/format passing, 66 backend tests passing, and inventory matching. Read logs directly; these do not prove real-provider acceptance.
-- Dispatch AC1–AC4 require real-provider walkthrough, paired device/browser reports, real audio privacy verification, and owner-reviewed graduation. ADR-121226-9f2e explicitly leaves these outstanding (status Proposed). No owner evidence is invented. All four full graduation criteria remain UNVERIFIED despite passing deterministic subsets.
-- Production concern remains concrete: VoiceLiveControls.tsx:145-149 feeds canonical text to speakReply; voiceLiveTransport.ts:205-214 says "You are a text-to-speech relay." Native provider-generated replies are cancelled at :234-240. Whether this transcript + canonical text/readback design satisfies native-duplex graduation needs an owner/architect decision, not a competing execution path.
-- Hosted Gate C completion is UNVERIFIED locally; supplied `in_progress` is not a demonstrated code defect. No scanner failure was reproduced.
+- The initial command `node --test tests/voice-live-transport.test.mjs` from repository root failed exactly: `Could not find 'tests/voice-live-transport.test.mjs'`; rerunning from the frontend directory passed.
+- AC1 real registered-provider walkthrough, AC2 paired device/browser task report, AC3 real-browser outgoing-audio/privacy verification, and AC4 owner-reviewed graduation/ratification are **UNVERIFIED**. Unit/e2e doubles and code inspection cannot establish device/provider behavior or owner approval. ADR status remains `Proposed` and itself says AC1–AC3 owner-run evidence remains required.
+- The implementation uses canonical transcript admission then asks the realtime provider to read back canonical assistant text (`voiceLiveTransport.ts`); the provider's own generated replies are cancelled. Whether this fulfills the product's “native duplex” graduation intent merits explicit owner/architect ratification. No competing execution path was introduced.
+- Hosted Gate C completion cannot be proven by local checks; the dispatch's `in_progress` report is not independently resolved here.
 
 ## What might work next
-- Owner/architect should ratify or amend native-duplex versus canonical readback semantics, preserving Goal -> Graph -> Run -> NodeRun -> Attempt and accepted containment.
-- With consented provider/device access, run AC1 walkthrough at the final SHA; collect AC2 paired browser/device task reports and AC3 real wire-level privacy/failure matrix. Attach reproducible redacted evidence and obtain AC4 owner review before graduation.
-- Confirm hosted Gate C result; no ledger amendment is needed for the currently passing 1195-identity vulture scan.
-- Read attempts at a guessed ADR filename and ChatPanel.tsx returned `ENOENT` / `Path not found`; resolved by filename/content search, not used as execution inputs.
+- Owner/architect: explicitly ratify or amend ADR-121226-9f2e's native-duplex versus canonical readback semantics while preserving the accepted canonical execution and containment model.
+- With consented real provider/device access, execute AC1 walkthrough on the candidate SHA, capture AC2 paired browser/device results and AC3 privacy/failure-matrix evidence, redacted and reproducible; obtain AC4 owner review before default availability.
+- Confirm hosted Gate C status. Do not amend quality ledgers absent reproduced scan evidence.
