@@ -1,4 +1,4 @@
-# ATTEMPT-RETRO — L2863 round 11 (develop-sync b186f8b8f5 merge resolution + re-verification @ merged head)
+# ATTEMPT-RETRO — L2863 round 11 (develop-sync b186f8b8f5 merge resolution + full re-verification @ c4b073f7d4)
 
 ## What I tried
 - Round 10 (head 358bcf4ea6, retro 5b2e8a1484): re-verified from source, not prior claims. Reproduced the
@@ -16,12 +16,31 @@
   conflicted paths: `ATTEMPT-RETRO.md` (resolved this lane primary, develop-side retros as historical
   appendices), `quality/reachability-baseline.json` + `quality/stale-baseline-inventory.json` (conflicting
   sha256/digest rows) re-derived via the sanctioned `capture-baseline-provenance.py --mode capture` (full,
-  never `--only`, never hand-edited).
-- Re-ran the gate battery with CI argv on the merged tree: ruff check + format; catalog pytest;
-  check-suite-inventory; vulture (CI argv, RATCHET_BASE_REV=origin/develop); check-reachability;
-  check-stale-baselines; capture verify; shipped-surface-truth; ratchet-provenance; formal-conformance job
-  steps locally (formal oracle independence, formal models on fresh pgvector/pg18, extension lifecycle
-  proof) plus the PR-only freeze check reproduced.
+  never `--only`, never hand-edited). Merge committed `dab74fc490`; quality/ numstat vs develop after =
+  `1 1 reachability-baseline.json`, `2 2 stale-baseline-inventory.json` (digest/count rows only, 0 rows lost).
+- Strengthened the widget capability test (prior finding "hollow, name claims canonical"):
+  `test_cli_widgets_expose_capability_refs` now pins the exact canonical ref set per widget
+  (product_form→catalog.product.configure, wizard_step→catalog.template.wizard_step,
+  catalog_picker→catalog.browse+catalog.select); count unchanged (45), inventory re-verified 22 suites.
+  Committed `c4b073f7d4`.
+- Full gate battery with CI argv on merged head `c4b073f7d4`:
+  ruff check + format clean (8046 files); catalog pytest 45 ✓; mypy maistro-catalog 5 files ✓;
+  check-suite-inventory ok 22 ✓; vulture CI argv (RATCHET_BASE_REV=origin/develop) 1195=1195 ✓;
+  check-reachability 1635/75 ✓; check-stale-baselines ok 3 ✓; capture `--mode verify` ok ✓;
+  shipped-surface-truth --require-clean ✓; promotion-surface ok ✓; ratchet-provenance OK 60 consumers ✓;
+  radon 124=124 ✓; xenon blocks 124=baseline 124, 0 module, 0 average ✓; interrogate catalog 76.7% ≥ 75 ✓;
+  doc-links ✓; test-duplicates ✓; backlog ✓; merge-markers ✓.
+- Formal-conformance job steps with CI's exact commands: check-formal-oracle-independence --base b186f8b8f5
+  ✓; fresh pgvector/pg18 (:54330) → alembic upgrade head → 076; `pytest formal/models/ -q --timeout=300
+  --hypothesis-seed=0` → **672 passed** (118s); extension_lifecycle_proof → PROVED 13/13 stages, 62/62
+  checks. Freeze PR-path reproduces exit 1 (GitHub-side); sanctioned pass path proven exit 0:
+  `--exception` + `M1_CONVERGENCE_EXCEPTION_PLAN` carrying the four required markers.
+- Develop-merge interaction tests: test_stacked_run_decisions.py 16 ✓; fleet_comms 90 ✓;
+  tests/test_capture_baseline_provenance.py 37 ✓ (baselines were re-derived this round).
+- DoD executed on merged tree: README Usage example verbatim → OK; `maistro-catalog template
+  dragons-new-friend` renders (6 vars, 4 wizard steps, version 1, compatible products); `--json widgets` →
+  3 widgets with the pinned canonical refs; non-book `jungle-coloring-adventure` renders via the same
+  package unchanged.
 
 ## What worked
 - Executing the README example verbatim caught a second latent bug the first fix missed (`trim_size_in` ctor arg).
@@ -39,6 +58,7 @@
 - Supervisor (GitHub-side, only remaining step): add label `m1-convergence-exception` to PR #2873 AND append
   the four markers to the PR body (`Architecture rationale:` / `Canonical owner:` / `Disposition owner:` /
   `Retirement/convergence path:`). Label alone never authorizes; `validate_exception_plan` fails closed.
+  Proven exit 0 locally with the exact sanctioned pass path this round.
 - Criteria 3/4 remain package-level only (manifest data structures + static refs, no model egress in package):
   the widget consumption pipeline and capability-ref governance resolution are owned by open #2861/#2862.
   Wiring catalog.* into the ext-sdk closed vocabulary is a cross-package contract change not attempted here.
@@ -47,6 +67,9 @@
 
 ---
 ## Historical appendices (full text preserved in git history)
+- **L2863 round 11** (dab74fc490 + c4b073f7d4): develop-sync b186f8b8f5 merge resolved (capture re-derivation,
+  1635 modules); full battery green incl. 672 formal models on fresh pg18, lifecycle 13/13, vulture 1195=1195,
+  xenon 124=124, freeze sanctioned-pass exit 0; widget capability refs pinned by test.
 - **L2863 round 10** (358bcf4ea6): executable README example + wizard-field fail-closed validation; all gates
   green at 5b2e8a1484 incl. 672 formal models on pg18, lifecycle 13/13, vulture 1195=1195, inventory 41683;
   freeze remains PR-side label+markers.
