@@ -1,19 +1,23 @@
+# ATTEMPT-RETRO — L2810 verifier/writer round at 8075c4aee1
+
 ## What I tried
-- Scoped work to #2810 at 82119fd4. Saved the incoming worktree and index diffs to `../incoming-2810*.patch`. Finished the existing merge of b186f8b8; `git fetch origin develop` confirmed the same SHA.
-- Reconciled the generated module count in `quality/reachability-baseline.json` and its digest in `quality/stale-baseline-inventory.json`; kept the merged shipped surfaces and upstream implementation. No debt identities, permissions, product code or tests changed in the resolution.
-- Checked issue ACs against the proposed ADR, the accepted session-turn ADR, Chat's canonical reply path, the transport tests, job check-0 through check-4 logs and Gate C's workflow/preconditions.
+- Read driver check-0..4.log (all RC=0): uv sync, ruff check, ruff format, pytest test_csp+test_voice_live_sessions (66 passed), suite inventory 5607 ok/0 dup.
+- Re-ran CI-exact gates: vulture (1195=1195, 0 unclassified), check_enumerations (0 new), check-security-inventory (OK), check-frontend-typed-client (0 new), pytest tests/test_http_client_sites.py tests/test_shipped_surface_truth.py (52 passed), node --test voice-live-transport.test.mjs (7 passed), check-reachability (1632/75), check-stale-baselines (ok 3), capture-baseline-provenance --mode verify (verified).
+- Ran check-ac-state.py --run-tests --ratchet at HEAD and at base b186f8b8 (git archive to /tmp/base2810): both reproduce design_coverage 41.5529 < floor 46.1598, FAIL.
+- Verified prior findings in code: voice_live.py:186 shared_client (#155) fixed; :661 per-user active count fixed; response.cancel + interrupt() call site :257 fixed; ADR-121226-9f2e still `status: Proposed` with walkthrough evidence tables.
 
 ## What worked
-- Requested vulture invocation: 1195 reviewed identities, 1195 findings, zero unclassified. No vulture ledger amendment warranted.
-- `uv run python scripts/check-reachability.py`: 1632 production modules, 75 unreachable. The CI stale-baseline drift gate passed for three artifacts; `capture-baseline-provenance.py --mode verify` reproduced all three.
-- `uv run ruff check .` and `uv run ruff format --check .` passed. Focused backend voice-live/CSP pytest: 66 passed. Node voice-live transport tests: 7 passed, including queued frames after mute/end, interruption timing and headset loss. Driver suite inventory matched 5607 backend tests.
-- Gate C installed-proof CLI prerequisite passed. No stack teardown attempted.
+- Every locally-reproducible failure from prior rounds is fixed and proven green at HEAD (commands and counts above).
+- Proved the acceptance-state ratchet failure is develop-wide: identical 41.5529/46.1598 FAIL at base, so the branch (adds only a `Proposed` ADR, excluded from DECISION_TAKEN per scripts/check_ac_state_impl.py:166) did not cause it. Banking the fall is a repo-level owner action (--bank), out of this lane's scope.
+- No tree edits: check-ac-state writes quality/ac-state.json (gitignored); worktree stayed clean until this retro.
 
 ## What didn't
-- Gate C needs a clean Docker daemon: `docker ps` shows `maistro-engine`, `maistro-postgres` and other live containers with the same fixed names as `docker-compose.yml`. Reusing or destroying those would not be a clean-install test.
-- ADR-121226-9f2e: “Real-provider walkthrough still required” and “Paired device/browser scenario reports not yet collected.” Passing doubles do not prove wire silence on a device, full lifecycle/scope behavior, or graduation. `speakReply` asks the realtime provider to read canonical assistant text; that is not evidence of an owner-approved native duplex decision.
-- A preliminary wrong script name returned “[Errno 2] No such file or directory”; reran the exact `.github/workflows/quality.yml` drift and provenance commands successfully.
+- AC1/AC2/AC3 real-provider + paired device/browser + real-browser privacy evidence: absent per ADR-121226-9f2e evidence table ("Real-provider walkthrough still required", "Paired device/browser scenario reports not yet collected", "Real-browser audio-privacy verification still required"). Not producible by a worker.
+- AC4: ADR is `status: Proposed`; owner ratification outstanding ("recommendation cannot be self-accepted").
+- Gate C at final head: UNVERIFIED locally — `docker ps` shows live shared maistro-engine/maistro-postgres/maistro-litellm/maistro-langfuse/maistro-hive-conductor with the exact fixed container_names (docker-compose.yml:7,204,245,293,317); teardown prohibited. Captured success exists only for old PR head 6ca72a8e65ed, not 8075c4aee1. PR #2817 captured mergeable_state=dirty (old head; push prohibited).
 
 ## What might work next
-- Run canonical Gate C on a disposable runner at the merged candidate. Keep Live opt-in. Owner: decide whether canonical-text readback meets the native requirement before ratifying/amending the ADR.
-- Collect a consented real-provider two-turn/barge-in/text/return/end trace and matched #2809 device/browser measurements. Verify wire silence, revoked membership, late completion and draft preservation; attach redacted evidence to the recommendation.
+- Owner: decide native-duplex vs canonical-text readback semantics; ratify/amend ADR-121226-9f2e (AC4).
+- Owner/consented user: real-provider two-turn/barge-in/text/return/end walkthrough + paired #2809 device/browser reports; wire-silence after mute/end (AC1–AC3).
+- CI/owner: bank the develop-wide design_coverage fall with `--bank` at develop level (identical FAIL at b186f8b8 proves it is not branch debt).
+- Run canonical Gate C on a disposable clean-Docker runner at 8075c4aee1; push the reconciled branch to clear PR dirty state.
