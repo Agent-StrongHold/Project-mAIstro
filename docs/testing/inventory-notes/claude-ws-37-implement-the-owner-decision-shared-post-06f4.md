@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +18
+  packages/core.host/backend/tests: +18
   packages/maistro-core/tests: +2
 ---
 # claude-ws-37-implement-the-owner-decision-shared-post-06f4

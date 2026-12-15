@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +98
-  packages/hive-conductor/backend/tests: +15
+  packages/core.host/backend/tests: +15
 ---
 
 # external-interaction-surface-2720

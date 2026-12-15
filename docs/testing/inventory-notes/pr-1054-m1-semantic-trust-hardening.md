@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +6
-  packages/hive-conductor/backend/tests: +3
+  packages/core.host/backend/tests: +3
 ---
 # pr-1054-m1-semantic-trust-hardening
 

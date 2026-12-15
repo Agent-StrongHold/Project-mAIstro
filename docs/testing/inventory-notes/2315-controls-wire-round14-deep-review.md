@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: 0
   packages/maistro-server/tests: 0
-  packages/hive-conductor/backend/tests: 0
+  packages/core.host/backend/tests: 0
 ---
 
 # #2315 — round 14: adversarial deep review at merge head `6ad54ed7d3dc`

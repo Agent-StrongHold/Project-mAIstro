@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +12
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
 ---
 # Issue #57: shared Agent schema admission
 

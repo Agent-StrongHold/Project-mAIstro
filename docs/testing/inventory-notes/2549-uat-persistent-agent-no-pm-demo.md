@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +7
+  packages/core.host/backend/tests: +7
 ---
 # 2549-uat-persistent-agent-no-pm-demo
 

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +30
+  packages/core.host/backend/tests: +30
 ---
 
 # issue-1199-projection-authority

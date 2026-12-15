@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +6
+  packages/core.host/backend/tests: +6
 ---
 
 # #87 M3-A5 — authenticated real-model canonical Graph execution E2E

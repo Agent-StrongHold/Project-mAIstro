@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: 0
   packages/maistro-canvas/tests: 0
-  packages/hive-conductor/backend/tests: 0
+  packages/core.host/backend/tests: 0
 ---
 
 # 2425-restack-p4a-c8b9151-recovered-writer-repositions

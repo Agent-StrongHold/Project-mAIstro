@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +6
+  packages/core.host/backend/tests: +6
   packages/maistro-core/tests: +8
 ---
 # claude-issue-430-malformed-mcp-url-500

@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +8
-  packages/hive-conductor/backend/tests: +6
+  packages/core.host/backend/tests: +6
 ---
 
 # M2 #846 — live capability admission

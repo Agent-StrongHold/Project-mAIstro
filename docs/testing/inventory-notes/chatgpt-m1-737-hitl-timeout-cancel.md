@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +17
-  packages/hive-conductor/backend/tests: +5
+  packages/core.host/backend/tests: +5
 ---
 # HITL timeout and cancellation inventory
 

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +3
+  packages/core.host/backend/tests: +3
 ---
 # auto-1083-egress-migration-container-proof
 

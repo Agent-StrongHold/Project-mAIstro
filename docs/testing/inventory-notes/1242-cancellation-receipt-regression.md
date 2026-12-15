@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +4
-  packages/hive-conductor/backend/tests: +0
+  packages/core.host/backend/tests: +0
 ---
 # Issue #1242 cancellation receipt regression
 

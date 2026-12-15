@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +15
+  packages/core.host/backend/tests: +15
 ---
 # Evolve startup wiring measured; PG store joins the PostgreSQL coverage producer (#1064)
 

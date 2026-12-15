@@ -2,7 +2,7 @@
 inventory-delta:
   tests/: 31
   packages/maistro-core/tests: 1
-  packages/hive-conductor/backend/tests: 1
+  packages/core.host/backend/tests: 1
 ---
 
 # #2671 — orchestra-theme cutover test additions

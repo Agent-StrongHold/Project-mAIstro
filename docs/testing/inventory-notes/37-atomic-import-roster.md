@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +15
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
 ---
 
 # #37: initial roster belongs to canonical creation

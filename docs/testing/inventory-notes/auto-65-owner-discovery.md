@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +11
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
 ---
 # #65 canonical discovery repair
 

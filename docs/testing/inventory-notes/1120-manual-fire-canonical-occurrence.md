@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +31
-  packages/hive-conductor/backend/tests: +12
+  packages/core.host/backend/tests: +12
 ---
 
 # #1120: manual schedule fire through the canonical admission spine

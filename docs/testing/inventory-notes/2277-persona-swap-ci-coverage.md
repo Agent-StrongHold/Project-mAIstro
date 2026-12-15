@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +3
+  packages/core.host/backend/tests: +3
 ---
 # 2277 persona swap CI coverage
 

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +21
+  packages/core.host/backend/tests: +21
   tests/: +7
 ---
 # fix-codeql-code-scanning-alerts-dd37

@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   tests/: +4
-  packages/hive-conductor/backend/tests: +1
+  packages/core.host/backend/tests: +1
 ---
 # GHAS CodeQL + DevSkim backlog batch (ace4)
 

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
 ---
 # 382-containers-build-canned-surface
 

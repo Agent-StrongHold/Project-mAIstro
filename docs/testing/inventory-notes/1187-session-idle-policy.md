@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +27
+  packages/core.host/backend/tests: +27
 ---
 
 # #1187 authenticated session idle policy

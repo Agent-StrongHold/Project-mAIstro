@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +8
+  packages/core.host/backend/tests: +8
 ---
 # claude-issue-440-voice-intent-actions-f882
 

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +51
+  packages/core.host/backend/tests: +51
 ---
 
 # Startup reconciliation converges the schedule projection on canonical truth (#2467)

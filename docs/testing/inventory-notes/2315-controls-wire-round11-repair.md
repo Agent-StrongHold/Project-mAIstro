@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: +6
   packages/maistro-server/tests: +7
-  packages/hive-conductor/backend/tests: +1
+  packages/core.host/backend/tests: +1
 ---
 
 # #2315 — round 11: the ambient cookie stops shadowing the bearer, and the parked controls get decisions

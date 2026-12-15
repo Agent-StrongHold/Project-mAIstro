@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +24
+  packages/core.host/backend/tests: +24
   tests/: +24
 ---
 # claude-issue-316-voice-auth-bypass-176f

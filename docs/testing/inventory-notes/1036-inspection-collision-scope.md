@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
 ---
 # #1036: consistent batch inspection for colliding projection IDs
 

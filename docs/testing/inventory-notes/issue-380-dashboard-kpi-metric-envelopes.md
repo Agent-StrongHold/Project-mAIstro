@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +24
+  packages/core.host/backend/tests: +24
 ---
 
 # issue-380-dashboard-kpi-metric-envelopes

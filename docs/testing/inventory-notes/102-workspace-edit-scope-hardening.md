@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +1
+  packages/core.host/backend/tests: +1
 ---
 
 # Backlog edit-scope hardening in the canonical service (#102 follow-up)

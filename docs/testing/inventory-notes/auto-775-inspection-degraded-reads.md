@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +3
+  packages/core.host/backend/tests: +3
 ---
 # auto-775-inspection-degraded-reads — degraded durable-read coverage (#775 repair)
 

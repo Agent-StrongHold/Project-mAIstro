@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +1
+  packages/core.host/backend/tests: +1
 ---
 
 The DAG Workspace-selection tests now seed and authorize through the canonical

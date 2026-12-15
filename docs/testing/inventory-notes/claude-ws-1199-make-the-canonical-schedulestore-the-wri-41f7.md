@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +36
+  packages/core.host/backend/tests: +36
 ---
 # claude-ws-1199-make-the-canonical-schedulestore-the-wri-41f7
 

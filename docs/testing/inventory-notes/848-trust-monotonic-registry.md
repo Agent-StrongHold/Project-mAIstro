@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +13
+  packages/core.host/backend/tests: +13
   packages/maistro-core/tests: +22
 ---
 # Issue 848: trust-monotonic registry boundaries

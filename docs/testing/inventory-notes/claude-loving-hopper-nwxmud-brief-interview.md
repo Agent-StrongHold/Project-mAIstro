@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +12
-  packages/hive-conductor/backend/tests: +6
+  packages/core.host/backend/tests: +6
 ---
 # Requirements interview before a Goal commit (SPEC-091726-7c2a, #774)
 

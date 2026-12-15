@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +38
+  packages/core.host/backend/tests: +38
 ---
 # claude-issue-698-honest-node-metrics-d933
 

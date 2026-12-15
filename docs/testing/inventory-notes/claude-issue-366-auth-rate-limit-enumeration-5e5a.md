@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +19
+  packages/core.host/backend/tests: +19
   packages/maistro-core/tests: +36
 ---
 # claude-issue-366-auth-rate-limit-enumeration-5e5a

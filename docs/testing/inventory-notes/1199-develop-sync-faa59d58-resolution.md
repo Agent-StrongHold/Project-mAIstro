@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: 0
+  packages/core.host/backend/tests: 0
 ---
 
 # #1199: develop-sync (origin/develop faa59d58d) conflict resolution and validation

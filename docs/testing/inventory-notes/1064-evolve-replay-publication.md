@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +13
+  packages/core.host/backend/tests: +13
   packages/maistro-evolve/tests: +7
 ---
 # 1064-evolve-replay-publication

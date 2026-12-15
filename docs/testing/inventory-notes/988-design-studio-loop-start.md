@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +3
-  packages/hive-conductor/tests/e2e: +0
+  packages/core.host/backend/tests: +3
+  packages/core.host/tests/e2e: +0
 ---
 # Design Studio loop start mints canonical objects (#988, M7-A12)
 

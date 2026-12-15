@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   tests/: +20
-  packages/hive-conductor/backend/tests: +18
+  packages/core.host/backend/tests: +18
 ---
 # claude-issue-413-close-gate-gaps
 

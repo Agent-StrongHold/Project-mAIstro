@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +11
+  packages/core.host/backend/tests: +11
 ---
 # 1064: finalize boundary fault injection and distinct-process PG recovery leg
 

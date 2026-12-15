@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +32
-  packages/hive-conductor/backend/tests: +9
+  packages/core.host/backend/tests: +9
 ---
 
 # pr-1320-coverage-floor

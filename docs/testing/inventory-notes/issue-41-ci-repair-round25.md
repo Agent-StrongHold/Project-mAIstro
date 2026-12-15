@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +3
-  packages/hive-conductor/backend/tests: +0
+  packages/core.host/backend/tests: +0
 ---
 
 # Issue #41 CI-repair round 25: coverage and startup-double repair

@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: +2
   packages/maistro-design/tests: +9
-  packages/hive-conductor/tests/e2e: +0
+  packages/core.host/tests/e2e: +0
 ---
 # 817-var-env-parity-and-production-editor-coverage
 

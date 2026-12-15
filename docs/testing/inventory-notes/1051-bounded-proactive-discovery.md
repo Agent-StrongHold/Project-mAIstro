@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +43
-  packages/hive-conductor/backend/tests: +21
+  packages/core.host/backend/tests: +21
 ---
 # Issue #1051 — Bounded proactive discovery (M3-E5)
 

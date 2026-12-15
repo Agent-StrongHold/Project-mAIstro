@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +4
+  packages/core.host/backend/tests: +4
   packages/maistro-core/tests: +69
 ---
 # claude-m1-issues-merge-plan-l7g9xz-95af

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +8
+  packages/core.host/backend/tests: +8
 ---
 # Inventory note — #1036/#2466 Conductor cancel-route mutation gate
 

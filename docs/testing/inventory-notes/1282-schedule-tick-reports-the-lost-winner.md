@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
 ---
 
 Covers the Hive tick's report of the winner the cursor never named (#1059), which the diff-coverage gate flagged: `services/scheduler.py` at 50% of 2 changed lines, uncovered 469.

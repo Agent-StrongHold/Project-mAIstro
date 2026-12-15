@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +16
-  packages/hive-conductor/backend/tests: +27
+  packages/core.host/backend/tests: +27
 ---
 # M2 #491 Entra identity specialization
 

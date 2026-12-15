@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-design/tests: +11
-  packages/hive-conductor/backend/tests: +4
+  packages/core.host/backend/tests: +4
 ---
 
 # 775-creative-graph-repair — issue #775 repair: shared-decision invalidation agreement + Conductor inspection wiring

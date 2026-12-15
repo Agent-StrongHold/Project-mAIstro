@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +25
+  packages/core.host/backend/tests: +25
 ---
 # M2 #491 Entra product wiring
 

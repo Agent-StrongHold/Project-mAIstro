@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +27
-  packages/hive-conductor/backend/tests: +3
+  packages/core.host/backend/tests: +3
 ---
 
 # Issue 1058 CI repair: gate-trueing simplification of the HITL evidence seam

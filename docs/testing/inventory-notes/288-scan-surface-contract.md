@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +12
+  packages/core.host/backend/tests: +12
 ---
 # 288-scan-surface-contract
 

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +17
+  packages/core.host/backend/tests: +17
 ---
 # 886 M8-A6: Workspace noninterference harness (+17)
 

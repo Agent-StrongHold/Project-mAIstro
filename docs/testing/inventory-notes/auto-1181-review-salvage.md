@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +6
+  packages/core.host/backend/tests: +6
 ---
 # auto-1181-review-salvage
 

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +23
+  packages/core.host/backend/tests: +23
 ---
 # 1826-design-db-url-normalization
 

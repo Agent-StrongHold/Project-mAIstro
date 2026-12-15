@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +8
-  packages/hive-conductor/backend/tests: +3
+  packages/core.host/backend/tests: +3
 ---
 
 # m1-62-converge-checkpoint-recovery

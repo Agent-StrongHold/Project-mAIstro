@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +11
+  packages/core.host/backend/tests: +11
   packages/maistro-core/tests: +9
 ---
 # aud12-registration-coverage

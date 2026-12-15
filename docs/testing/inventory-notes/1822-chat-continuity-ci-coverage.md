@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +4
+  packages/core.host/backend/tests: +4
 ---
 # 1822 chat continuity CI coverage
 

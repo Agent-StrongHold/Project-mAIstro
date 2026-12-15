@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
   packages/maistro-core/tests: +3
 ---
 # claude-m1-231-schedule-admitter-seam-781a

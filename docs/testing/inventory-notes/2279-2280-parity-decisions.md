@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +0
+  packages/core.host/backend/tests: +0
   packages/maistro-core/tests: +0
 ---
 # 2279 / 2280 parity decisions + #2274 delete map

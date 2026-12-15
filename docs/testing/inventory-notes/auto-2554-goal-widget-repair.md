@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +1
+  packages/core.host/backend/tests: +1
 ---
 # auto-2554-goal-widget-repair — real Goal/Run driven through the composition widget-data read (#2554)
 

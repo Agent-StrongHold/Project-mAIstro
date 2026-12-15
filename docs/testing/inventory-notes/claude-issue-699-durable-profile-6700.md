@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +73
+  packages/core.host/backend/tests: +73
 ---
 # claude-issue-699-durable-profile-6700
 

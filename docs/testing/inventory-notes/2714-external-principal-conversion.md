@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +25
+  packages/core.host/backend/tests: +25
 ---
 # 2714 — explicit progressive account conversion for external principals (M7/B1)
 

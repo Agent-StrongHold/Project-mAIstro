@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +18
+  packages/core.host/backend/tests: +18
 ---
 # 333-persistence-health-visibility
 

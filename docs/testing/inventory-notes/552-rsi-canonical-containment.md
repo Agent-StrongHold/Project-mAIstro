@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +9
-  packages/hive-conductor/backend/tests: +33
+  packages/core.host/backend/tests: +33
 ---
 
 # 552 slice `rsi-canonical-containment`: the ADR-093 floor on the dispatch path

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +16
+  packages/core.host/backend/tests: +16
 ---
 # 2885 stacked dependent-Run decisions in Attention (+16)
 

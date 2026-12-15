@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
   packages/maistro-core/tests: +8
 ---
 # auto-16-06fd (issue #16 verification round)

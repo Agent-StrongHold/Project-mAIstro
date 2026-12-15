@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: 0
   packages/maistro-server/tests: 0
-  packages/hive-conductor/backend/tests: 0
+  packages/core.host/backend/tests: 0
 ---
 
 # #2315 — round 13: recert at the develop-tip merge head `016fca694`

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +6
+  packages/core.host/backend/tests: +6
 ---
 # Issue 1125 — Airtable principal-scoped provider configuration
 

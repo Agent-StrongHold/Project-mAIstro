@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +28
+  packages/core.host/backend/tests: +28
 ---
 # Scan all caller-supplied chat history before model dispatch
 

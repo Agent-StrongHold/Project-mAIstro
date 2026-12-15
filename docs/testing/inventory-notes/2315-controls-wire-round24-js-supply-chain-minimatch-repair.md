@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: 0
   packages/maistro-server/tests: 0
-  packages/hive-conductor/backend/tests: 0
+  packages/core.host/backend/tests: 0
 ---
 
 # #2315 — round 24: JS supply-chain gate repaired at its evidence (CI repair lane)

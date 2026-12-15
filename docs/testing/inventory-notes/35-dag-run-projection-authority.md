@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +15
+  packages/core.host/backend/tests: +15
 ---
 # Issue #35: DAG-run projection cannot own terminal truth
 

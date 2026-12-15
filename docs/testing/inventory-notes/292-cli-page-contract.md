@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +16
+  packages/core.host/backend/tests: +16
 ---
 Issue #292 (Conductor CLI page contract): the `/cli` page's fixed command
 set is now backend-owned. The client-side mini console was replaced by a

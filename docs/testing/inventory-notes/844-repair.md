@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +1
-  packages/hive-conductor/backend/tests: +3
+  packages/core.host/backend/tests: +3
 ---
 # Issue #844 repair evidence
 

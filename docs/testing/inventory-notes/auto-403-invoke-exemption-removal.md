@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
   tests/: +3
 ---
 # `/invoke` elevation exemption removal (#403)

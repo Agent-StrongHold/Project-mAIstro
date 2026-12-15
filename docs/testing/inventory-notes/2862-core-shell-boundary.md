@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +5
+  packages/core.host/backend/tests: +5
 ---
 
 # #2862 — hive-conductor split: core.host / core.shell boundary and package contributions

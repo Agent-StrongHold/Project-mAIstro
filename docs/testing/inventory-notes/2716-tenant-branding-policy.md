@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +118
-  packages/hive-conductor/backend/tests: +33
+  packages/core.host/backend/tests: +33
 ---
 
 # #2716 — tenant branding and promotion policy tests

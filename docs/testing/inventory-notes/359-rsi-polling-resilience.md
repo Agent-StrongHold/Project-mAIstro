@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/tests/e2e: +0
+  packages/core.host/tests/e2e: +0
 ---
 # 359 — RSI polling resilience
 

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +22
+  packages/core.host/backend/tests: +22
 ---
 
 # impl-m3-entra-jit-7

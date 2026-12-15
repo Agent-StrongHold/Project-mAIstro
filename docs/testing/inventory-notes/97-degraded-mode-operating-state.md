@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +7
+  packages/core.host/backend/tests: +7
 ---
 
 # #97 Degraded mode as a user-facing operating state (M3-B7)

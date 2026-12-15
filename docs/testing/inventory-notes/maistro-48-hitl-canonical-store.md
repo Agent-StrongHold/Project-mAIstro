@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +3
+  packages/core.host/backend/tests: +3
   packages/maistro-core/tests: +8
 ---
 # maistro-48-hitl-canonical-store

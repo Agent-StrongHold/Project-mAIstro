@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
   packages/maistro-core/tests: +12
 ---
 # auto-2716-2716-govern-external-interaction-branding-and-abf1

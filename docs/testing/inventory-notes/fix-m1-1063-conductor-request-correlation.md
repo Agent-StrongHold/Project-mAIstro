@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +2
-  packages/hive-conductor/backend/tests: +9
+  packages/core.host/backend/tests: +9
 ---
 # fix-m1-1063-conductor-request-correlation
 

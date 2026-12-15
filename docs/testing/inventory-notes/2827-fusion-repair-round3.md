@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +9
-  packages/hive-conductor/backend/tests: +1
+  packages/core.host/backend/tests: +1
 ---
 # 2827-fusion-repair-round3
 

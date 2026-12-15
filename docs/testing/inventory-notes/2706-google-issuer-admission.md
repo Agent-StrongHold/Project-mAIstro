@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +16
-  packages/hive-conductor/backend/tests: +9
+  packages/core.host/backend/tests: +9
 ---
 
 # #2706 Google issuer admission in the cryptographic verification path

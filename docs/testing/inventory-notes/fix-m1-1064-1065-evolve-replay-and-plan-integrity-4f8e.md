@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +10
+  packages/core.host/backend/tests: +10
   packages/maistro-evolve/tests: +2
 ---
 # fix-m1-1064-1065-evolve-replay-and-plan-integrity-4f8e

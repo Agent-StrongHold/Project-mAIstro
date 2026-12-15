@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +25
+  packages/core.host/backend/tests: +25
   packages/maistro-core/tests: +2
 ---
 # #1113: require canonical authority for new Hive Graph work

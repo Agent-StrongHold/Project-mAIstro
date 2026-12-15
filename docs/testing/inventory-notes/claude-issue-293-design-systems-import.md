@@ -2,7 +2,7 @@
 inventory-delta:
   tests/: +40
   packages/maistro-design/tests: +12
-  packages/hive-conductor/backend/tests: +26
+  packages/core.host/backend/tests: +26
 ---
 # claude-issue-293-design-systems-import
 

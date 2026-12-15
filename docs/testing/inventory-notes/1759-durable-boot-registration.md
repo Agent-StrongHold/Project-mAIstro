@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +3
-  packages/hive-conductor/backend/tests: +4
+  packages/core.host/backend/tests: +4
 ---
 
 # Tests for durable boot registration (#1759)

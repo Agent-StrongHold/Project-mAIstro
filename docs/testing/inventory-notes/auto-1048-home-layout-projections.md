@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +64
+  packages/core.host/backend/tests: +64
 ---
 
 # auto-1048 — Workspace Home layout, projections and adaptive composition (#1048 backend slice)

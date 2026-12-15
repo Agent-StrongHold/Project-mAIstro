@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +35
+  packages/core.host/backend/tests: +35
 ---
 # m2-311-314-315 — the Conductor sanitization cluster
 

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
 ---
 # Issue #65 repair — Goal↔Run round trip on the seam, and HITL provenance
 

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +9
+  packages/core.host/backend/tests: +9
   packages/maistro-core/tests: +43
 ---
 # claude-issue-696-durable-feedback-e554

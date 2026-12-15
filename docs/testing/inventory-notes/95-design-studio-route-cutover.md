@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +0
-  packages/hive-conductor/tests/e2e: +0
+  packages/core.host/backend/tests: +0
+  packages/core.host/tests/e2e: +0
 ---
 # Design Studio route cutover (#95, M3-B5 product IA slice)
 

@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +13
-  packages/hive-conductor/tests/e2e: +5
+  packages/core.host/backend/tests: +13
+  packages/core.host/tests/e2e: +5
 ---
 # 290-scheduler-timezone-image
 

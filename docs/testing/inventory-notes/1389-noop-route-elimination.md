@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +19
+  packages/core.host/backend/tests: +19
 ---
 # #389 Inventory and eliminate success-shaped no-op API routes
 

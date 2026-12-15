@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +0
+  packages/core.host/backend/tests: +0
 
 Net suite delta is zero: one test was adapted in place (see below) and no test
 was added or removed.

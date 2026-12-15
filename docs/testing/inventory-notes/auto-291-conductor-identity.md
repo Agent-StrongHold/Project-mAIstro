@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +15
+  packages/core.host/backend/tests: +15
 ---
 # Auto 291 Conductor identity contract
 

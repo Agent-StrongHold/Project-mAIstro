@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +34
+  packages/core.host/backend/tests: +34
   packages/maistro-core/tests: +3
 ---
 # Recover governed DAG model tools from #1370 (#1085, partial)

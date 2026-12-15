@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +0
+  packages/core.host/backend/tests: +0
 ---
 
 # Issue 358 CI repair handoff — f262c0

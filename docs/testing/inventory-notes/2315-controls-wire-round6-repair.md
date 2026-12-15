@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: +1
   packages/maistro-server/tests: +11
-  packages/hive-conductor/backend/tests: +6
+  packages/core.host/backend/tests: +6
 ---
 
 # #2315 — repair round: CSRF gate on the cookie surface, admission gate in every backend shape

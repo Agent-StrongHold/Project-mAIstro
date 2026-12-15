@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: +6
   packages/maistro-server/tests: +2
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
 ---
 # #1165 review: the fail-closed table reaches the production paths
 

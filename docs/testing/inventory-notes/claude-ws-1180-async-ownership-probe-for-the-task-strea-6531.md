@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +7
+  packages/core.host/backend/tests: +7
 ---
 # claude-ws-1180-async-ownership-probe-for-the-task-strea-6531
 

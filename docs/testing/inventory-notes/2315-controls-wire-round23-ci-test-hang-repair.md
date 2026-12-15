@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: 0
   packages/maistro-server/tests: 0
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
 ---
 
 # #2315 — round 23: the `test` job hang repaired at its evidence (CI repair lane)

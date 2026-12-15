@@ -2,7 +2,7 @@
 inventory-delta:
   tests/: +1
   packages/maistro-core/tests: +0
-  packages/hive-conductor/backend/tests: +0
+  packages/core.host/backend/tests: +0
 ---
 
 # DevSkim scan-scope sweep parses its configuration once per process (#2304 CI repair)

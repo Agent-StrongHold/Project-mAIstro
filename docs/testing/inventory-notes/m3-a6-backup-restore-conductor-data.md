@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +14
+  packages/core.host/backend/tests: +14
   tests/: +1
 ---
 # m3-a6 — Prove backup/restore of authoritative converged state

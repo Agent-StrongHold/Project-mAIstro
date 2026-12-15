@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/tests/e2e: +0
+  packages/core.host/tests/e2e: +0
 ---
 
 # #1421 — structured skeleton screens for the bounded first-load surfaces

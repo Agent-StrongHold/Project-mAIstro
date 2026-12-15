@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +61
+  packages/core.host/backend/tests: +61
   tests/: +5
 ---
 # m1-835-converge-conductor-dag-runner

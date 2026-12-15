@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +2
-  packages/hive-conductor/backend/tests: +1
+  packages/core.host/backend/tests: +1
 ---
 # Issue #1084 — chat/voice Invocation carries the admitted Run's actor
 

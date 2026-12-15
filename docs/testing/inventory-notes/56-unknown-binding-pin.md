@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +3
+  packages/core.host/backend/tests: +3
   packages/maistro-core/tests: +7
 ---
 # #56: registered Binding pins, unregistered request aliases

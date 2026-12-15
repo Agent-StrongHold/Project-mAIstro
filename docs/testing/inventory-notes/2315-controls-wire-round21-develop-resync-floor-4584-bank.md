@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: 0
   packages/maistro-server/tests: 0
-  packages/hive-conductor/backend/tests: 0
+  packages/core.host/backend/tests: 0
 ---
 
 # #2315 — round 21: develop-tip resync (a8d0eb89c), conflict resolved, ac-state floor 45.8412 honored

@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +5
-  packages/hive-conductor/backend/tests: +1
+  packages/core.host/backend/tests: +1
 ---
 # Issue #358 — indexed ephemeral core audit pages
 

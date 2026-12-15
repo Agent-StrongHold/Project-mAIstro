@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +31
+  packages/core.host/backend/tests: +31
 ---
 
 # 1420 — RUM collector contract tests

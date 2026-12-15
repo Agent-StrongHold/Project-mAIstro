@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +11
-  packages/hive-conductor/tests/e2e: +0
+  packages/core.host/backend/tests: +11
+  packages/core.host/tests/e2e: +0
 ---
 
 # 1050 — Workspace landing + restore preferences (first slices)

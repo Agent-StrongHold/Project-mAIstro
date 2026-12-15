@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +25
+  packages/core.host/backend/tests: +25
   packages/maistro-core/tests: +15
 ---
 # fix-observability-payload-safety-f40d

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +10
+  packages/core.host/backend/tests: +10
 ---
 
 # PR #445 Conductor gateway policy coverage

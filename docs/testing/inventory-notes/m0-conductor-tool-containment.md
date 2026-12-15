@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +8
+  packages/core.host/backend/tests: +8
 ---
 
 # M0 Conductor tool and widget containment

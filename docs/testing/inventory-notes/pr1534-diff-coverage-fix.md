@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +8
+  packages/core.host/backend/tests: +8
 ---
 
 Closes the diff-coverage gap the Coverage gate flagged on PR #1534

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +42
+  packages/core.host/backend/tests: +42
 ---
 
 # 2713-interaction-invitations

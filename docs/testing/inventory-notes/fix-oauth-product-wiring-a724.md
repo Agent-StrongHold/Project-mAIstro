@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +82
+  packages/core.host/backend/tests: +82
   packages/maistro-core/tests: +7
 ---
 # fix-oauth-product-wiring-a724

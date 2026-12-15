@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +9
+  packages/core.host/backend/tests: +9
 ---
 # issue-766-ws-transport-parity
 

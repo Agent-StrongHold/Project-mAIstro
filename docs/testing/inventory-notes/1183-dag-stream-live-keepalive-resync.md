@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +13
+  packages/core.host/backend/tests: +13
 ---
 
 # 1183 — DAG streaming is live, keepalive-aware, and explicit about lost events

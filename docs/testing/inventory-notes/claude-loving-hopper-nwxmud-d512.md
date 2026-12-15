@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
   packages/maistro-design/tests: +14
 ---
 # Workspace design system bundle (ADR-091626-ba4f, #1046)

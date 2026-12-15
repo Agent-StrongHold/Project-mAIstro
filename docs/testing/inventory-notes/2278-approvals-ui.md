@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +4
-  packages/hive-conductor/tests/e2e: +0
+  packages/core.host/backend/tests: +4
+  packages/core.host/tests/e2e: +0
 ---
 # 2278 Approvals UI (Parity P-1)
 

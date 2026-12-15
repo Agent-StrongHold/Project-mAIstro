@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +20
-  packages/hive-conductor/backend/tests: +0
+  packages/core.host/backend/tests: +0
 ---
 # claude-issue-622-ranked-episodic-recall-9f21
 

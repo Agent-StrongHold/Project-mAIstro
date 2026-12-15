@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +9
-  packages/hive-conductor/backend/tests: +1
+  packages/core.host/backend/tests: +1
 ---
 
 Adds the recovery half of the duplicate-winner linkage residue (#1059 review, ported from the superseded #1282 branch onto develop's reactive design from #1269).

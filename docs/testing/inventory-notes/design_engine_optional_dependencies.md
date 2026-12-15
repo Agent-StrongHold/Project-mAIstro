@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-design/tests: +7
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
 ---
 
 > **STATUS: SUPERSEDED — provenance only, not current tree state.**

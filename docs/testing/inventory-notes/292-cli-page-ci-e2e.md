@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/tests/e2e: +0
+  packages/core.host/tests/e2e: +0
 ---
 Issue #292, repair round: the CLI-page e2e coverage was sitting in
 `frontend/e2e/` — a directory no CI job or script executes (ci.yml's

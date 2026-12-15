@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +8
-  packages/hive-conductor/backend/tests: +16
+  packages/core.host/backend/tests: +16
 ---
 # m1-b8-coverage-durable-hitl-helpers
 

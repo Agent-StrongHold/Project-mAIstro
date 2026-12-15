@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +22
-  packages/hive-conductor/backend/tests: +45
+  packages/core.host/backend/tests: +45
 ---
 
 # #2706 Google OIDC + non-member external principals

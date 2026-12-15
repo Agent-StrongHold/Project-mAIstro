@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: +0
   packages/maistro-server/tests: +0
-  packages/hive-conductor/backend/tests: +0
+  packages/core.host/backend/tests: +0
 ---
 
 # Issue #41 CI-repair round 32: coverage-failure revalidation

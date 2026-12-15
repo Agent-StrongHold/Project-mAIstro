@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +7
+  packages/core.host/backend/tests: +7
 ---
 # claude-ws-1048-make-the-agent-s-dashboard-widget-edit-r-2b52
 

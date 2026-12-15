@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +25
-  packages/hive-conductor/backend/tests: +4
+  packages/core.host/backend/tests: +4
 ---
 
 # auto-846 CI repair — fail-closed branch proofs for #846

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +17
+  packages/core.host/backend/tests: +17
 ---
 # claude-ws-1201-bind-schedule-owner-and-canonical-worksp-f743
 

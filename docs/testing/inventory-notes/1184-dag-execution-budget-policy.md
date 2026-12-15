@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +15
-  packages/hive-conductor/backend/tests: +8
+  packages/core.host/backend/tests: +8
 ---
 # Issue #1184 declared DAG execution budgets
 

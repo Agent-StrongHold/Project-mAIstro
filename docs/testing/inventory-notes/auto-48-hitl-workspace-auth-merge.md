@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +0
-  packages/hive-conductor/backend/tests: +0
+  packages/core.host/backend/tests: +0
 ---
 
 # auto-48-hitl-workspace-auth-merge

@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +7
-  packages/hive-conductor/backend/tests: +3
+  packages/core.host/backend/tests: +3
 ---
 
 # #1120 repair: cover the manual-fire paths the diff-coverage floor named

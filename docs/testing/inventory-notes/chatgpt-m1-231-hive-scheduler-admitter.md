@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +5
+  packages/core.host/backend/tests: +5
 ---
 
 # #231 live scheduler admission

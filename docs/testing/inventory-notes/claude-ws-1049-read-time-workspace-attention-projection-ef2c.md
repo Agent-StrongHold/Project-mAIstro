@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +11
+  packages/core.host/backend/tests: +11
 ---
 # claude-ws-1049-read-time-workspace-attention-projection-ef2c
 

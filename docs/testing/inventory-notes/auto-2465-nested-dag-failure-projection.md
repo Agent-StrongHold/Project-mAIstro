@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +21
+  packages/core.host/backend/tests: +21
 ---
 # auto-2465 — nested DAG failure results and Design exception responses projected at the public boundary (round 3)
 

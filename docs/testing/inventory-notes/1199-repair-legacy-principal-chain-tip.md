@@ -2,7 +2,7 @@
 inventory-delta:
   tests/: +0
   packages/maistro-core/tests: +0
-  packages/hive-conductor/backend/tests: +0
+  packages/core.host/backend/tests: +0
 ---
 
 # 1199-repair-legacy-principal-chain-tip

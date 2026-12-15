@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +32
-  packages/hive-conductor/tests/e2e: +0
+  packages/core.host/backend/tests: +32
+  packages/core.host/tests/e2e: +0
 ---
 
 # Fixem — Attention dismiss, #1036 writers, learned landing, chat continuity

@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +1
-  packages/hive-conductor/backend/tests: +1
+  packages/core.host/backend/tests: +1
 ---
 # Issue #844 Reachable Outcome Consumers
 

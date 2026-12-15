@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +14
+  packages/core.host/backend/tests: +14
 ---
 # Inventory note — #2469 optimizer target-gate refusal edges
 

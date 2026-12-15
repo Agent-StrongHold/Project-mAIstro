@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +0
+  packages/core.host/backend/tests: +0
 ---
 
 # L53 validation handoff — Conductor/Hive convergence onto Conduit + canonical Runs (#53)

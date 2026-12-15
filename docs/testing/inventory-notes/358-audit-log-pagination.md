@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +21
-  packages/hive-conductor/tests/e2e: +0
+  packages/core.host/backend/tests: +21
+  packages/core.host/tests/e2e: +0
 ---
 # Audit log pagination and virtualization inventory
 

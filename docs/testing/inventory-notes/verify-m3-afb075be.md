@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +0
-  packages/hive-conductor/backend/tests: +0
+  packages/core.host/backend/tests: +0
 ---
 
 # verify-m3-afb075be

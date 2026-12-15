@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +1
+  packages/core.host/backend/tests: +1
   tests/: -5
 ---
 # auto-465-merge-forward-reconciliation

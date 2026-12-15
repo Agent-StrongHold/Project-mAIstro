@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +19
+  packages/core.host/backend/tests: +19
 ---
 # 1181 — EngineService startup atomicity and health-visible failure
 

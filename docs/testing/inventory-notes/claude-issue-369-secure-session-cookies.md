@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: +32
   packages/maistro-server/tests: +2
-  packages/hive-conductor/backend/tests: +16
+  packages/core.host/backend/tests: +16
 ---
 # claude-issue-369-secure-session-cookies
 

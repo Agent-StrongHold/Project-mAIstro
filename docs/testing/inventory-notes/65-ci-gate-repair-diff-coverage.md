@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +2
-  packages/hive-conductor/backend/tests: +1
+  packages/core.host/backend/tests: +1
 ---
 # Issue #65 CI-gate repair — diff-coverage floor on the Goal inspection seams
 

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +13
+  packages/core.host/backend/tests: +13
 ---
 # M3 #492 Entra JIT entitlement-policy slice
 

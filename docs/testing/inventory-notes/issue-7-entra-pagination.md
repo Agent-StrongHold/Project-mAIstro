@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +17
+  packages/core.host/backend/tests: +17
 ---
 
 # Issue #7: bound Entra membership pagination before sending credentials

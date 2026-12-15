@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +41
+  packages/core.host/backend/tests: +41
 ---
 # claude-issue-334-durable-conductor-settings-d982
 

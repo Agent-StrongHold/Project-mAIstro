@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
   packages/maistro-core/tests: +63
 ---
 # fix-m1-1193-synth-dag-required-authorities-0036

@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-rsi/tests: +22
-  packages/hive-conductor/backend/tests: +8
+  packages/core.host/backend/tests: +8
 ---
 # Issue #110 (M4-A3): mechanical non-judgment promotion path vs judgment review
 

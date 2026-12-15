@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +10
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
 ---
 
 # #66 Cross-strategy and product re-entry equivalence E2E

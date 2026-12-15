@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +4
+  packages/core.host/backend/tests: +4
 ---
 
 # auto-65 repair: Goal inspection under the declared /v1/workspaces prefix

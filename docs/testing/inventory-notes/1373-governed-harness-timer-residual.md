@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +104
-  packages/hive-conductor/backend/tests: +2
+  packages/core.host/backend/tests: +2
 ---
 # Governed harness timer residual (#1192, selective replacement for #1373)
 

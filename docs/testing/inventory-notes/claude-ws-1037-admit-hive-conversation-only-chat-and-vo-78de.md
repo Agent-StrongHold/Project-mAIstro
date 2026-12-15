@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +20
+  packages/core.host/backend/tests: +20
 ---
 # claude-ws-1037-admit-hive-conversation-only-chat-and-vo-78de
 

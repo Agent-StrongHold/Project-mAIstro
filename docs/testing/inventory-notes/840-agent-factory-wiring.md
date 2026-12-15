@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +6
-  packages/hive-conductor/backend/tests: +1
+  packages/core.host/backend/tests: +1
 ---
 
 # #840 shipped Agent factory wiring

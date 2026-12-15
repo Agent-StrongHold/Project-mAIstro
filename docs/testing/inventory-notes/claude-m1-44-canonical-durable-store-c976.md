@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +1
+  packages/core.host/backend/tests: +1
   packages/maistro-core/tests: +33
 ---
 # claude-m1-44-canonical-durable-store

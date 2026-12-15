@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +12
+  packages/core.host/backend/tests: +12
 ---
 # auto-2554-diff-coverage-repair — the granular-control refusals and honest widget-data states, proven (#2554)
 

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +20
+  packages/core.host/backend/tests: +20
 ---
 # issue-766-dag-scope
 

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +39
+  packages/core.host/backend/tests: +39
   tests/: +2
 ---
 # claude-ws-1037-implement-the-owner-decisions-one-stable-0df7

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +9
+  packages/core.host/backend/tests: +9
 ---
 # Issue #399 — Stop seeding a fabricated CRITICAL vulnerability on fresh installs
 

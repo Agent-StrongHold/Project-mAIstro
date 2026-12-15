@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +37
-  packages/hive-conductor/backend/tests: +4
+  packages/core.host/backend/tests: +4
 ---
 
 # #37 Workspace/Membership authority fence (+37, +4)

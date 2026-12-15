@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +7
-  packages/hive-conductor/tests/e2e: +0
+  packages/core.host/backend/tests: +7
+  packages/core.host/tests/e2e: +0
 ---
 
 # Design Studio loop host projects canonical loop evidence only (#986, M7-A10)

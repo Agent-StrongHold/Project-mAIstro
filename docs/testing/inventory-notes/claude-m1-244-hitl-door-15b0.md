@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +11
+  packages/core.host/backend/tests: +11
 ---
 # claude-m1-244-hitl-door-15b0
 

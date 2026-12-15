@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-rsi/tests: +19
-  packages/hive-conductor/backend/tests: +29
+  packages/core.host/backend/tests: +29
 ---
 
 # 552 slice `rsi-activation-contract`: the activation gate and digest-bound quarantine evidence

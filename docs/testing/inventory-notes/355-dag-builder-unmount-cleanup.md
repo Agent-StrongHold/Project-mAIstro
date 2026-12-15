@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +1
-  packages/hive-conductor/tests/e2e: +0
+  packages/core.host/backend/tests: +1
+  packages/core.host/tests/e2e: +0
 ---
 
 # 355 — DAG Builder closes its Run socket and drops its handlers on unmount

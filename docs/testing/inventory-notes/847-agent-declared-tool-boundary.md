@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +6
-  packages/hive-conductor/backend/tests: +5
+  packages/core.host/backend/tests: +5
 ---
 
 # Agent declaration narrowing at the shared tool boundary (#847, partial)

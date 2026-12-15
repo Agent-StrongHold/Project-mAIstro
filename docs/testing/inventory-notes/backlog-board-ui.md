@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +32
+  packages/core.host/backend/tests: +32
 ---
 # Conductor backlog board/list/detail over the canonical service (#99)
 

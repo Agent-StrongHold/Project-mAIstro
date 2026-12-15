@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +3
+  packages/core.host/backend/tests: +3
 ---
 
 Closes the CI-repair coverage gap left by the #718 Evolve governed-egress

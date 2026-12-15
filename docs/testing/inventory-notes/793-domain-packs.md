@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-design/tests: +1
-  packages/hive-conductor/backend/tests: +1
+  packages/core.host/backend/tests: +1
 ---
 
 # #793 (M7-A4) — domain packs of one Run: pack contract tests

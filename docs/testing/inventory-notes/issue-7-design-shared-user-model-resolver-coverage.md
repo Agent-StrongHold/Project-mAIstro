@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +4
+  packages/core.host/backend/tests: +4
 ---
 
 # Issue #7 row 18 / AC-15: the resolver's unavailability and composition paths are proven

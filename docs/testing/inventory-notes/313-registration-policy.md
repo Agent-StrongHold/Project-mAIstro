@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +47
+  packages/core.host/backend/tests: +47
 ---
 # 313-registration-policy
 

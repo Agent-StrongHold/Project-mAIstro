@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: -1
+  packages/core.host/backend/tests: -1
 ---
 # cursor-workspace-retirement-dashboard-8aa9-99fa
 

@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: +0
   packages/maistro-design/tests: +0
-  packages/hive-conductor/backend/tests: +0
+  packages/core.host/backend/tests: +0
 ---
 # 817 repair: finish the ee98fab driver merge (conflict markers) and union the
 # Deck/Design sanitization hardening

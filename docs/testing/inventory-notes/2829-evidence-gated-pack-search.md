@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +68
+  packages/core.host/backend/tests: +68
 ---
 # 2829-evidence-gated-pack-search
 

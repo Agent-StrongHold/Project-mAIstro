@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +53
+  packages/core.host/backend/tests: +53
   packages/maistro-core/tests: +3
 ---
 # 1823-brief-commit-boundary

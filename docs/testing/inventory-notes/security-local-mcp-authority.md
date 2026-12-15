@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +14
+  packages/core.host/backend/tests: +14
 ---
 
 # Validate local MCP authorities

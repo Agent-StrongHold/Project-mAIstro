@@ -3,7 +3,7 @@ inventory-delta:
   packages/maistro-canvas/tests: +0
   packages/maistro-core/tests: +0
   packages/maistro-server/tests: +0
-  packages/hive-conductor/backend/tests: +0
+  packages/core.host/backend/tests: +0
   tests/: +0
 ---
 

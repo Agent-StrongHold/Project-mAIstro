@@ -80,7 +80,7 @@ Rationale in full in the script's module docstring.
 ### Narrowing a run with `--suite`
 
 `--suite <path>` checks one recipe exactly as named, or — when the path is a
-parent directory — every recipe beneath it: `--suite packages/hive-conductor/tests`
+parent directory — every recipe beneath it: `--suite packages/core.host/tests`
 reaches the nested `tests/e2e` suite (its backend suite is a sibling at
 `backend/tests`, not a child, so it is not included). An argument that matches
 no recipe, exactly or as a directory prefix, is an error rather than a silent
@@ -110,10 +110,10 @@ Regenerate a single suite by hand with:
 # Everything under the uv workspace:
 REQUIRE_AUTH=false MAISTRO_DRY_RUN=1 uv run pytest <suite> --collect-only -q | tail -3
 
-# hive-conductor is the exception — bare python, never uv. Its conftest
+# core-host is the exception — bare python, never uv. Its conftest
 # re-inserts the backend dir at sys.path[0] because the monorepo root has a
 # `services/` package that shadows its own (ci.yml:149 runs it this way).
-REQUIRE_AUTH=false MAISTRO_DRY_RUN=1 python3 -m pytest packages/hive-conductor/backend/tests --collect-only -q | tail -3
+REQUIRE_AUTH=false MAISTRO_DRY_RUN=1 python3 -m pytest packages/core.host/backend/tests --collect-only -q | tail -3
 
 # formal/ needs evolve + rsi on PYTHONPATH, not just core — omitting them is
 # a collection ImportError, not a test failure, and reads like a broken suite:
@@ -158,10 +158,10 @@ file per change, alongside the delta itself.
 | `extensions/reference-gallery/packages/gallery-renderer-pack/tests` | `ci.yml` (isolation fixture under the gallery's own policy, #980; collected from the root dev env) |
 | `packages/maistro-ext-harness/tests` | `ci.yml` (extension host harness, #974; collected from the root dev env) |
 | `formal/` | `formal-conformance.yml` + `quality.yml` Pillar 2 |
-| `packages/hive-conductor/backend/tests` | `ci.yml` (bare python) |
-| `packages/hive-conductor/tests/e2e` | `ci.yml` `hive-conductor-e2e` (docker-compose) |
+| `packages/core.host/backend/tests` | `ci.yml` (bare python) |
+| `packages/core.host/tests/e2e` | `ci.yml` `hive-conductor-e2e` (docker-compose) |
 
-## `packages/hive-conductor/tests/e2e` — read before "wiring it in"
+## `packages/core.host/tests/e2e` — read before "wiring it in"
 
 C1's context lists this directory as ~31 orphaned tests. That count does not
 survive contact with the files. It contains four `test_*.py` modules, and only
@@ -207,6 +207,6 @@ Two things the gate deliberately does **not** do:
   collected node IDs, which is the right denominator for "did this suite stop
   collecting". Whether a collected test then skips is the runtime suites' and
   the coverage gate's business (C2/#287), not this one's — the
-  `pytest.importorskip` guards on `packages/hive-conductor/tests/e2e` are
+  `pytest.importorskip` guards on `packages/core.host/tests/e2e` are
   exactly why: they keep the directory *collecting* 24 node IDs whether or not
   `browser_use` is installed, which is the property this gate wants to hold.

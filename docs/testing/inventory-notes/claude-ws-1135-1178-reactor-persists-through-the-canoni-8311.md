@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +4
+  packages/core.host/backend/tests: +4
   packages/maistro-core/tests: +8
 ---
 # claude-ws-1135-1178-reactor-persists-through-the-canoni-8311

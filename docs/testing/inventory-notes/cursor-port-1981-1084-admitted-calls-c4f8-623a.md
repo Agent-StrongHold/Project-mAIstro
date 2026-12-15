@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +23
+  packages/core.host/backend/tests: +23
   packages/maistro-core/tests: +32
 ---
 # cursor-port-1981-1084-admitted-calls-c4f8-623a

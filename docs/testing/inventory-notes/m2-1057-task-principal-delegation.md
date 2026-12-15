@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: +21
   packages/maistro-server/tests: +6
-  packages/hive-conductor/backend/tests: +25
+  packages/core.host/backend/tests: +25
   tests/: +1
 ---
 

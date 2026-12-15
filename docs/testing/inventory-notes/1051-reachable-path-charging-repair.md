@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +2
-  packages/hive-conductor/backend/tests: +3
+  packages/core.host/backend/tests: +3
 ---
 # Issue #1051 — repair: make per-Run budget charging reachable (and prove it)
 

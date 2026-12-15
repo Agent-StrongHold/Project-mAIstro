@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +13
+  packages/core.host/backend/tests: +13
 ---
 # issue-337-durable-dag-state
 

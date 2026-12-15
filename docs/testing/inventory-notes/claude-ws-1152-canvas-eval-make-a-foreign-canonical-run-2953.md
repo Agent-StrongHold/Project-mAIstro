@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +4
+  packages/core.host/backend/tests: +4
 ---
 # claude-ws-1152-canvas-eval-make-a-foreign-canonical-run-2953
 

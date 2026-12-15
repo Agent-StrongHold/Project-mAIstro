@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +7
+  packages/core.host/backend/tests: +7
 ---
 
 The authorization tests cover the live no-store capability contract for admin and zero-permission users, assigned/elevated/expired/revoked transitions, and the `HIVE_ELEVATION_TTL_SECONDS` clamp (an override may only shorten the 15-minute default, never extend it — the browser E2E drives a real grant to its server-side expiry through it).

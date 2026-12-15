@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +5
-  packages/hive-conductor/backend/tests: +17
+  packages/core.host/backend/tests: +17
   tests/: +4
 ---
 # #845 host-authorized delegation and execution tiers

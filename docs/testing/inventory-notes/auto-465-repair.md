@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   tests/: +4
-  packages/hive-conductor/backend/tests: -5
+  packages/core.host/backend/tests: -5
 ---
 # auto-465 repair
 

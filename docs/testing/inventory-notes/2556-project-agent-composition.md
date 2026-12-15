@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +76
+  packages/core.host/backend/tests: +76
 ---
 
 # 2556 Project composition — the persistent Agent composes Project widgets

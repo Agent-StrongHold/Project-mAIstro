@@ -2,7 +2,7 @@
 inventory-delta:
   packages/maistro-core/tests: +8
   packages/maistro-server/tests: +11
-  packages/hive-conductor/backend/tests: +3
+  packages/core.host/backend/tests: +3
 ---
 # Issue 1150: Workspace/Project authorization at the store boundary
 

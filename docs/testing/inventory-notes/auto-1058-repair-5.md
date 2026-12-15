@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +0
-  packages/hive-conductor/backend/tests: +0
+  packages/core.host/backend/tests: +0
 ---
 
 # Issue 1058 repair-lane re-validation at head e7efa32835dc

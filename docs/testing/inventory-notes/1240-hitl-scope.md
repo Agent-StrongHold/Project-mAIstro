@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +1
+  packages/core.host/backend/tests: +1
   packages/maistro-core/tests: +6
 ---
 # Issue 1240 — HITL workspace scoping

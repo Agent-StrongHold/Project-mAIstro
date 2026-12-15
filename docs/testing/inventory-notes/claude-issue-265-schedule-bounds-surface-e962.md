@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +23
+  packages/core.host/backend/tests: +23
 ---
 # claude-issue-265-schedule-bounds-surface-e962
 

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/tests/e2e: +0
+  packages/core.host/tests/e2e: +0
 ---
 
 # 1049 — Workspace Attention shell (read-only UI)

@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +73
-  packages/hive-conductor/backend/tests: +35
+  packages/core.host/backend/tests: +35
 ---
 # Restore boot Agent model-backed tool dispatch
 

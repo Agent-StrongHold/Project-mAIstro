@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +17
+  packages/core.host/backend/tests: +17
 ---
 # claude-issue-703-run-history-review-findings-8f3c
 

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +15
+  packages/core.host/backend/tests: +15
 ---
 # Conductor frontend on the Workspace design system (ADR-091626-ba4f, #1046)
 

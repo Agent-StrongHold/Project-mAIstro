@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +16
+  packages/core.host/backend/tests: +16
 ---
 # 1877 — projection publishes only canonical Run lifecycle truth
 

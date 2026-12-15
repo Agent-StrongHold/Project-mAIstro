@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +15
+  packages/core.host/backend/tests: +15
   packages/maistro-core/tests: +6
 ---
 # 1119-manual-fire-canonical-admission

@@ -1,8 +1,8 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: 3
+  packages/core.host/backend/tests: 3
   packages/maistro-core/tests: 12
-  packages/hive-conductor/tests/e2e: 0
+  packages/core.host/tests/e2e: 0
 ---
 
 # Issue 358 repair — d3c86c

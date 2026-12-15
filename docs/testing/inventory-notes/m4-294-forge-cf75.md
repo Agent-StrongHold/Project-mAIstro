@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +8
+  packages/core.host/backend/tests: +8
 ---
 # m4-294-forge-cf75 — #294: Agent Forge writes canonical, loadable agent artifacts
 

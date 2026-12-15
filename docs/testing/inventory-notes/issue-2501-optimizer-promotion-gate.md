@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +45
+  packages/core.host/backend/tests: +45
 ---
 
 # Issue #2501 — optimizer auto-promotion is gated on completed independent validation

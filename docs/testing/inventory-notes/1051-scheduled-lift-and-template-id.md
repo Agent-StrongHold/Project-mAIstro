@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +13
+  packages/core.host/backend/tests: +13
 ---
 # Scheduled-fire lift glue and canonical-only template identity (issue #1051)
 

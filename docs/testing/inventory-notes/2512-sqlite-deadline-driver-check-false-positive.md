@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: 0
-  packages/hive-conductor/backend/tests: 0
+  packages/core.host/backend/tests: 0
 ---
 
 # #2512 repair round at `c45b59c91b1d` — driver check-3 is a false positive

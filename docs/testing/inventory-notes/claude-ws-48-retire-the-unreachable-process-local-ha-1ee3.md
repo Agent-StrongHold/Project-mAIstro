@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +7
+  packages/core.host/backend/tests: +7
 ---
 # claude-ws-48-retire-the-unreachable-process-local-ha-1ee3
 

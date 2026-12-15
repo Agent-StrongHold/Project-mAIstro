@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +24
+  packages/core.host/backend/tests: +24
   tests/: +17
 ---
 # claude-issue-312-chat-session-ownership-661f

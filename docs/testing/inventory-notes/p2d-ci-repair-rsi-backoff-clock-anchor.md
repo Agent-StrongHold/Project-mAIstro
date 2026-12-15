@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/tests/e2e: +0
+  packages/core.host/tests/e2e: +0
 ---
 
 # P2d CI repair: the RSI backoff spec's fake-clock anchors are now measured, not assumed (#2370)

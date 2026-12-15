@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +58
+  packages/core.host/backend/tests: +58
 ---
 # 2723 Referral credit settlement exactly-once ledger (+58)
 

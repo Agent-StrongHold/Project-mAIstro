@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +20
-  packages/hive-conductor/backend/tests: +15
+  packages/core.host/backend/tests: +15
 ---
 
 # 1200-bounded-schedule-catchup

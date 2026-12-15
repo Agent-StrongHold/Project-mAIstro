@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +1
+  packages/core.host/backend/tests: +1
   packages/maistro-core/tests: +31
 ---
 # fix-m1-1199-schedule-due-persistence-7de6

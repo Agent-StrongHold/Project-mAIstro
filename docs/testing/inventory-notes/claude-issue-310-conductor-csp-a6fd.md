@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +23
+  packages/core.host/backend/tests: +23
   packages/maistro-core/tests: +20
 ---
 # claude-issue-310-conductor-csp-a6fd

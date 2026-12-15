@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +35
+  packages/core.host/backend/tests: +35
 ---
 # claude-issue-340-durable-dashboard-layouts-4740
 

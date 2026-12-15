@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +14
+  packages/core.host/backend/tests: +14
   packages/maistro-evolve/tests: +9
 ---
 # pr-1064-1065-evolve-replay-safety
