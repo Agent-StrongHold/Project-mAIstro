@@ -701,7 +701,11 @@ class TestCli:
             "catalog.wizard_step",
             "catalog.catalog_picker",
         }
-        assert all(r["capabilities"] for r in rows)
+        assert {r["widget_id"]: r["capabilities"] for r in rows} == {
+            "catalog.product_form": ["catalog.product.configure"],
+            "catalog.wizard_step": ["catalog.template.wizard_step"],
+            "catalog.catalog_picker": ["catalog.browse", "catalog.select"],
+        }
 
 
 if __name__ == "__main__":
