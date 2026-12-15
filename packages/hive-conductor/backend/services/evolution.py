@@ -1132,9 +1132,12 @@ class _EvolutionService:
         completed. The recent-runs page is the one canonical listing that is
         newest-first: scan it bounded, newest first, for the first Run that
         terminalized COMPLETED under the ``evolve`` admission source (both
-        cycle flavors stamp it, tournament and pack). A Run buried deeper
-        than the page, or a store failure, answers ``None`` — an availability
-        answer, never a fabricated head.
+        cycle flavors stamp it, tournament and pack). The scan paginates
+        ``list_recent_runs`` by offset (Codex review: ≥25 newer non-Evolution
+        Runs push the head past the first page) until a match is found or a
+        short page ends the history, so exhaustion is a real empty answer.
+        A store failure answers ``None`` — an availability answer, never a
+        fabricated head.
         """
         from services.evolution_graph import _admitted_by_evolve, canonical_execution_owner
 
@@ -1143,7 +1146,24 @@ class _EvolutionService:
             return None
         try:
             owner = canonical_execution_owner()
-            recent = await owner.run_store.list_recent_runs(workspace_id, limit=25)
+            recovered = None
+            offset = 0
+            page = 25
+            while True:
+                recent = await owner.run_store.list_recent_runs(
+                    workspace_id, limit=page, offset=offset
+                )
+                recovered = next(
+                    (
+                        run.run_id
+                        for run in recent
+                        if run.status is RunStatus.COMPLETED and _admitted_by_evolve(run)
+                    ),
+                    None,
+                )
+                if recovered is not None or len(recent) < page:
+                    break
+                offset += page
         except Exception as exc:
             logger.warning(
                 "evolve_generation_head_recovery_failed: %s",
@@ -1151,14 +1171,6 @@ class _EvolutionService:
                 exc_info=True,
             )
             return None
-        recovered = next(
-            (
-                run.run_id
-                for run in recent
-                if run.status is RunStatus.COMPLETED and _admitted_by_evolve(run)
-            ),
-            None,
-        )
         if recovered is None:
             return None
         # A rejected head must not be resurrected as the generation head:

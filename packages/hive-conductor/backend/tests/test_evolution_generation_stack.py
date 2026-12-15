@@ -544,6 +544,57 @@ async def test_pending_stack_survives_a_process_restart(stack_env):
     assert service.last_run_id == run2.run_id
 
 
+@pytest.mark.ac("ADR-113026-8c41/AC-19")
+async def test_generation_head_recovery_searches_past_the_first_recent_page(
+    stack_env,
+) -> None:
+    """Recovery paginates the newest-first scan, so a buried head still surfaces.
+
+    Codex review (#2870): ``list_recent_runs`` is read 25 rows at a time, so 25
+    newer non-Evolution Runs in the same Workspace push the outstanding
+    completed generation past the first page. A single-page scan answers
+    ``None`` there — an open cadence gate over a pending human decision that
+    Attention no longer shows. The recovery walk continues by offset until the
+    head is found or a short page ends the history.
+    """
+    env = stack_env
+    service: _EvolutionService = env.service
+    run1 = await _admit_generation(env, cycle_number=1, parent_run_id=None)
+    await env.runs.transition_run(run1.run_id, RunStatus.RUNNING)
+    await env.runs.transition_run(run1.run_id, RunStatus.COMPLETED)
+    # The flood must sort strictly newer than the head: one tick of slack makes
+    # the ``created_at`` ordering deterministic instead of machine-speed bound
+    # (Run ids are random, so same-microsecond rows would tie-break randomly).
+    await asyncio.sleep(0.002)
+    from services.evolution_graph import _build_graph
+
+    project = await env.owner.project_scope_store.root_for_workspace(WORKSPACE_ID)
+    graph = _build_graph(
+        workspace_id=WORKSPACE_ID,
+        project_id=project.project_id,
+        population=env.population,
+        config=EvolutionConfig(population_size=1, eval_batch_size=1),
+        membership_ids=[env.genome.id],
+    )
+    # The flood spread across four member principals stays inside the real
+    # per-principal (8) and per-Workspace (32) active root-Run ceilings — the
+    # scenario is ordinary Workspace traffic, not a limit-dodge.
+    for index in range(25):
+        await env.owner.run_store.create_run(
+            graph,
+            actor_principal_id=f"human-owner-{index % 4}",
+            provenance={"admission_source": "schedule", "product": "schedule"},
+        )
+    first_page = await env.owner.run_store.list_recent_runs(WORKSPACE_ID, limit=25)
+    assert run1.run_id not in {run.run_id for run in first_page}, (
+        "scenario precondition: 25 newer Runs bury the head past page one"
+    )
+    # The restart: the in-memory head is gone; the durable scan still finds the
+    # buried completed generation instead of answering an open gate.
+    service._last_run_id = None
+    assert await service._recover_generation_head() == run1.run_id
+
+
 @pytest.mark.ac("ADR-113026-8c41/AC-20")
 async def test_a_rejected_head_is_not_resurrected_after_a_restart(stack_env):
     """A denial ends the chain permanently, including across a restart.

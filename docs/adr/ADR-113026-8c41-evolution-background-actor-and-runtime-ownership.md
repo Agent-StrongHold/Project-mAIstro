@@ -40,6 +40,7 @@ tests:
   - packages/hive-conductor/backend/tests/test_evolution_generation_stack.py::test_cadence_holds_on_a_pending_stack_and_continues_after_approval
   - packages/hive-conductor/backend/tests/test_evolution_generation_stack.py::test_rejection_starts_a_fresh_approval_chain
   - packages/hive-conductor/backend/tests/test_evolution_generation_stack.py::test_pending_stack_survives_a_process_restart
+  - packages/hive-conductor/backend/tests/test_evolution_generation_stack.py::test_generation_head_recovery_searches_past_the_first_recent_page
   - packages/hive-conductor/backend/tests/test_evolution_generation_stack.py::test_a_rejected_head_is_not_resurrected_after_a_restart
   - packages/hive-conductor/backend/tests/test_evolution_generation_stack.py::test_rejection_correction_rides_the_next_generation_provenance
   - packages/hive-conductor/backend/tests/test_evolution_generation_stack.py::test_attention_surfaces_the_pending_stack_as_one_decision
@@ -305,8 +306,11 @@ the Attention presentation of the stack is #2885 under #2828, out of scope):
   (`test_rejection_starts_a_fresh_approval_chain`).
 - [x] **AC-19** A completed generation awaiting approval survives a process
   restart: the newest completed evolve Run is recovered as the generation head
-  from canonical state, so the stack still surfaces and still holds the gate
-  (`test_pending_stack_survives_a_process_restart`).
+  from canonical state, so the stack still surfaces and still holds the gate —
+  including when ≥25 newer non-Evolution Runs bury the head past the first
+  recent-runs page, which the recovery scan paginates by offset
+  (`test_pending_stack_survives_a_process_restart`,
+  `test_generation_head_recovery_searches_past_the_first_recent_page`).
 - [x] **AC-20** A rejected head is not resurrected after a restart; recovery
   answers `None` so the next cycle roots a fresh chain
   (`test_a_rejected_head_is_not_resurrected_after_a_restart`).
