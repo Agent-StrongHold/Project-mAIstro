@@ -23,6 +23,33 @@ from services.audit_query import AuditPage
 logger = logging.getLogger(__name__)
 
 _main_loop: asyncio.AbstractEventLoop | None = None
+_pending_audit_tasks: set[asyncio.Task[Any]] = set()
+
+
+def _on_audit_task_done(task: asyncio.Task[Any], boundary: str) -> None:
+    _pending_audit_tasks.discard(task)
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.error("core audit write failed for boundary=%s", boundary, exc_info=exc)
+
+
+def _schedule_audit_on_running_loop(
+    loop: asyncio.AbstractEventLoop, audit_log: Any, entry: CoreAuditEntry
+) -> None:
+    task = loop.create_task(audit_log.log(entry))
+    _pending_audit_tasks.add(task)
+    task.add_done_callback(
+        lambda done, boundary=entry.boundary: _on_audit_task_done(done, boundary)
+    )
+
+
+def _current_running_loop() -> asyncio.AbstractEventLoop | None:
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
 
 
 def bind_audit_event_loop(loop: asyncio.AbstractEventLoop | None) -> None:
@@ -129,12 +156,16 @@ def write_core_audit_sync(entry: CoreAuditEntry) -> None:
         if class_name == "InMemoryAuditLog":
             _sync_in_memory_audit_insert(audit_log, entry)
             return
-        loop = _main_loop
+        running_loop = _current_running_loop()
+        loop = _main_loop or running_loop
         if loop is None:
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                return
+            return
+        if running_loop is loop:
+            # Already on the event loop thread (e.g. an async FastAPI route writing
+            # to PgAuditLog): blocking on run_coroutine_threadsafe().result() would
+            # self-deadlock the loop for 10s and drop the audit row.
+            _schedule_audit_on_running_loop(loop, audit_log, entry)
+            return
         if loop.is_running():
             future = asyncio.run_coroutine_threadsafe(audit_log.log(entry), loop)
             future.result(timeout=10)
