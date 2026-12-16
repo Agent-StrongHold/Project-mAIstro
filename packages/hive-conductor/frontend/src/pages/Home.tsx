@@ -31,6 +31,7 @@ import { useWorkspaces } from "../context/WorkspaceContext";
 import { Card, EmptyState, LoadingSpinner, PageHeader, useToast } from "../components/shared";
 import { SetupChecklist } from "../components/SetupChecklist";
 import { CompositionRenderer } from "../components/CompositionRenderer";
+import { HomeEisenhowerMatrix } from "../components/HomeEisenhowerMatrix";
 
 function homeScope(workspaceId: string): CompositionScope {
   return { host: "home", workspaceId };
@@ -209,13 +210,23 @@ export default function Home() {
     else window.location.assign(href);
   };
 
+  const onRevoked = useCallback(() => {
+    setLayout(null);
+    setProjections(null);
+    setError("Access to this Workspace was revoked.");
+  }, []);
+
+  const onLayoutChanged = useCallback((result: HomeLayout & { ok?: boolean }) => {
+    setLayout((prev) => applyRegionUpdate(prev ?? { revision: 0, updatedAt: "", regions: [] }, result));
+  }, []);
+
   const scope = activeWorkspaceId ? homeScope(activeWorkspaceId) : null;
 
   return (
     <div style={{ padding: 16 }} data-testid="workspace-home">
       <PageHeader
         title="Home"
-        subtitle="Mission Control for this Workspace — compact projections over the same services the Agent and API use."
+        subtitle="Mission Control for this Workspace — personal Eisenhower priorities and compact projections over the same services the Agent and API use."
         helpHref="/docs#workspaces"
       />
 
@@ -243,6 +254,13 @@ export default function Home() {
         </Card>
       ) : (
         <>
+          <HomeEisenhowerMatrix
+            workspaceId={activeWorkspaceId}
+            layoutRevision={layout?.revision ?? null}
+            onLayoutChanged={onLayoutChanged}
+            onRevoked={onRevoked}
+            onNavigate={onOpen}
+          />
           <div
             style={{
               display: "flex",
