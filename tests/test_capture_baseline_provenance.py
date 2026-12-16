@@ -260,6 +260,25 @@ def test_the_registered_production_inventory_verifies(adapter):
     )
 
 
+def test_registered_derivation_paths_exclude_mutable_quality_ledgers(adapter):
+    """Derivation paths must name generator machinery, never mutable quality/*.json ledgers.
+
+    Data ledgers under quality/ are edited by feature/cleanup PRs (e.g. retiring
+    a direct-effect call site) and ratcheted by their own gates; listing one as
+    a derivation_path records a PR-internal commit SHA in
+    quality/stale-baseline-inventory.json that disappears under squash merge queue.
+    """
+    offending = [
+        (artifact, path)
+        for artifact, spec in adapter.SPECS.items()
+        for path in spec.derivation_paths
+        if path.startswith("quality/") and path.endswith(".json")
+    ]
+    assert offending == [], (
+        f"mutable quality ledgers must not appear in derivation_paths: {offending}"
+    )
+
+
 @pytest.mark.timeout(120)
 def test_cli_verify_mode_is_green_on_the_production_tree():
     result = subprocess.run(
