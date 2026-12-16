@@ -7202,6 +7202,12 @@ export interface components {
             created_at: string;
             /** Id */
             id: string;
+            /**
+             * Kind
+             * @default chat
+             * @enum {string}
+             */
+            kind: "chat" | "workspace_agent";
             /** Messages */
             messages?: components["schemas"]["ChatMessage"][];
             /** Title */
@@ -7223,6 +7229,12 @@ export interface components {
         ChatSessionSummary: {
             /** Id */
             id: string;
+            /**
+             * Kind
+             * @default chat
+             * @enum {string}
+             */
+            kind: "chat" | "workspace_agent";
             /** Message Count */
             message_count: number;
             /** Title */
@@ -7575,6 +7587,12 @@ export interface components {
         };
         /** CreateSessionBody */
         CreateSessionBody: {
+            /**
+             * Kind
+             * @default chat
+             * @enum {string}
+             */
+            kind: "chat" | "workspace_agent";
             /**
              * Title
              * @default New chat

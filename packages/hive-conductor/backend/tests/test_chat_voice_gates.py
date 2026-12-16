@@ -138,7 +138,11 @@ async def test_chat_stream_and_complete_share_one_boundary(
     response = await chat.stream_complete(benign, FakeRequest())
     await _stream_text(response)
 
-    assert [c["payload"] for c in calls] == [benign.messages, benign.messages]
+    # Both routes scan what the model receives: the server prompt plus the
+    # caller's turns, not the raw request.
+    scanned = chat._conversation_messages(benign, delimit=False)
+    assert scanned[0]["content"] == chat._CONVERSATION_SYSTEM_PROMPT
+    assert [c["payload"] for c in calls] == [scanned, scanned]
     assert {c["surface"] for c in calls} == {"chat_complete", "chat_stream"}
 
 
