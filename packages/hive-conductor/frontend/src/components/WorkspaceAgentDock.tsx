@@ -80,6 +80,8 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
   const [session, setSession] = useState<ChatSessionSummary | null>(null);
   const [turns, setTurns] = useState<Message[]>([]);
   const [input, setInput] = useState("");
+  const [pinnedText, setPinnedText] = useState("");
+  const invalidPin = pinnedText.length > 4096 || (pinnedText !== "" && !pinnedText.trim());
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -177,7 +179,7 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
     async (text: string) => {
       const trimmed = text.trim();
       if (
-        !trimmed ||
+        !trimmed || invalidPin ||
         busy ||
         sendInFlightRef.current ||
         !session ||
@@ -231,13 +233,17 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
           {
             model,
             messages: outbound,
+            ...(pinnedText ? { pinned_text: pinnedText } : {}),
             workspace_id: workspaceId,
             session_id: sessionId,
             turn_id: generateId(),
           },
           abort.signal,
         );
-        if (!res.ok || !res.body) throw new Error(fallbackMessage(res.status));
+        if (!res.ok || !res.body) {
+          if (res.status === 409 && pinnedText) throw new Error('This brief interview cannot use pinned context. Remove the pin to continue the interview.');
+          throw new Error(fallbackMessage(res.status));
+        }
 
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
@@ -294,6 +300,7 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
               });
             } else if (evt.type === "done") {
               gotContent = true;
+              setPinnedText("");
               patchAssistant((m) => ({
                 ...m,
                 status: undefined,
@@ -327,7 +334,7 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
         if (epochRef.current === epoch) setBusy(false);
       }
     },
-    [busy, model, session, turns, workspaceId],
+    [busy, invalidPin, model, pinnedText, session, turns, workspaceId],
   );
 
   const canCompose = Boolean(session && model && !loadError);
@@ -376,12 +383,25 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
                 {turn.content && (
                   <div className="agent-dock-bubble" style={{ whiteSpace: "pre-wrap" }}>
                     {turn.content}
+                    <button type="button" disabled={busy} onClick={() => {
+                      const selection = window.getSelection();
+                      const excerpt = selection?.toString();
+                      setPinnedText(excerpt && turn.content.includes(excerpt) ? excerpt : turn.content);
+                    }}>Pin passage for next request</button>
                   </div>
                 )}
               </div>
             ))}
             <div ref={listEndRef} />
           </div>
+          <details>
+            <summary>{pinnedText ? 'Pinned by you · next request' : 'Pin text to the next request'}</summary>
+            <label>Required passage (up to 4,096 characters)
+              <textarea value={pinnedText} disabled={busy} onChange={e => setPinnedText(e.target.value)} />
+            </label>
+            {invalidPin && <p role="alert">Enter a nonblank passage of at most 4,096 characters. Nothing will be truncated.</p>}
+            <button type="button" disabled={busy || !pinnedText} onClick={() => setPinnedText('')}>Remove pin</button>
+          </details>
           <form
             className="agent-dock-composer"
             onSubmit={(e) => {
@@ -407,7 +427,7 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
             <button
               type="submit"
               className="agent-dock-send"
-              disabled={!canCompose || busy || !input.trim()}
+              disabled={!canCompose || busy || invalidPin || !input.trim()}
               aria-label="Send to Workshop Agent"
             >
               →

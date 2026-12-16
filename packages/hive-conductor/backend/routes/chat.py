@@ -16,7 +16,7 @@ from models.schemas import (
 )
 from pydantic import BaseModel, ConfigDict
 from services import conversation_sessions
-from services.brief_chat import BriefTurn, brief_turn
+from services.brief_chat import BriefCannotConsumePin, BriefTurn, brief_turn
 from services.chat_completion import _execute_workflow_with_approval, build_llm_port
 from services.chat_completion import conversation_only as _conversation_only
 from services.chat_gate import (
@@ -250,6 +250,13 @@ async def _interview_turn(req: ChatCompletionRequest, request: Request):
     last_user = _last_user_content(req)
     if not isinstance(last_user, str):
         return None
+    if req.pinned_text is not None:
+        try:
+            return await brief_turn(
+                user_id_from_request(request), workspace_id, last_user, pinned=True
+            )
+        except BriefCannotConsumePin as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
     return await brief_turn(user_id_from_request(request), workspace_id, last_user)
 
 
@@ -382,6 +389,15 @@ def _conversation_messages(req: ChatCompletionRequest, *, delimit: bool = True) 
     """
     context: list[dict] = []
     conversation: list[dict] = []
+    if req.pinned_text is not None:
+        pin = _app_context_message(req.pinned_text, delimit=delimit)
+        if pin is None or any(
+            tag in req.pinned_text for tag in (_APP_CONTEXT_OPEN, _APP_CONTEXT_CLOSE)
+        ):
+            raise HTTPException(
+                status_code=422, detail="Cannot include this passage verbatim as context"
+            )
+        context.append(pin)
     for message in req.messages:
         role = _role(message)
         if role not in _CONVERSATION_ROLES:
