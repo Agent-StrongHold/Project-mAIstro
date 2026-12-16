@@ -1,5 +1,5 @@
 {
-  "$comment": "Workspace cutover retirement ledger (#1046; docs/architecture/WORKSPACE-CUTOVER-PLAN.md section 5). One entry per legacy Conductor page, router and backend/stores.py store, with a disposition (PROJECT: rewritten as a Workspace projection on the generated client; RETIRE: deleted; MERGE: folded into another surface; KEEP: outside the Workspace) and a delete-by milestone. The ledger only shrinks: a PR that proves an entry's replacement deletes its asset and the entry (or marks it deleted: true). Nothing new may import a listed module: `importers` records today's non-test consumers outside the ledger, a new one fails, and one that goes away must be pruned. Store delete_by follows the page that owns the same concept, defaulting to M3. /v1/confirms (#48) is omitted: no routes module for it exists in the tree. Enforced by scripts/check-workspace-retirement.py.",
+  "$comment": "Workspace cutover retirement ledger (#1046; docs/architecture/WORKSPACE-CUTOVER-PLAN.md section 5). One entry per legacy Conductor page, router and backend/stores.py store, with a disposition (PROJECT: rewritten as a Workspace projection on the generated client; RETIRE: deleted; MERGE: folded into another surface; KEEP: outside the Workspace) and a delete-by milestone. The ledger only shrinks: a PR that proves an entry's replacement deletes its asset and the entry (or marks it deleted: true). Nothing new may import a listed module: `importers` records today's non-test consumers outside the ledger, a new one fails, and one that goes away must be pruned. Store delete_by follows the page that owns the same concept, defaulting to M3. /v1/confirms (#48) is omitted: no routes module for it exists in the tree. Enforced by scripts/check-workspace-retirement.py. #2862 (2026-12-13): DesignStudio.tsx and DeckBuilder.tsx moved into the canvas package contribution (frontend/src/packages/canvas/) when hive-conductor split into core.host + core.shell; KEEP dispositions and owners unchanged \u2014 path entries updated to keep the ledger truthful to the tree.",
   "entries": [
     {
       "kind": "page",
@@ -258,7 +258,7 @@
     },
     {
       "kind": "page",
-      "path": "packages/hive-conductor/frontend/src/pages/DesignStudio.tsx",
+      "path": "packages/hive-conductor/frontend/src/packages/canvas/DesignStudio.tsx",
       "disposition": "KEEP",
       "replaced_by": null,
       "delete_by": null,
@@ -266,7 +266,7 @@
     },
     {
       "kind": "page",
-      "path": "packages/hive-conductor/frontend/src/pages/DeckBuilder.tsx",
+      "path": "packages/hive-conductor/frontend/src/packages/canvas/DeckBuilder.tsx",
       "disposition": "KEEP",
       "replaced_by": null,
       "delete_by": null,

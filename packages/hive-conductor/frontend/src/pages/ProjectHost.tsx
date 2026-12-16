@@ -197,9 +197,9 @@ export default function ProjectHost() {
         }
       }} />
       {/* #2806 / #2862: nested worksurface views & fixed/adaptive composition
-          runtime inside the canonical Project host (ADR-120326-b51e). Keyed by
-          resolved context so switching Projects or reloading a changed tree
-          remounts cleanly with zero cross-Project state leakage. */}
+          runtime inside the canonical Project host (ADR-120326-b51e decision 1).
+          Keyed by resolved context so switching Projects or reloading a changed
+          tree remounts cleanly with zero cross-Project state leakage. */}
       <ProjectComposition
         key={`${workspaceId}:${projectId}:${contextEpoch}`}
         workspaceId={workspaceId}
