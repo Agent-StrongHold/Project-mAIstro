@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -147,6 +148,55 @@ def validate_pytest_args(args: str) -> list[str]:
     return _validate_pytest_tokens(tokens)
 
 
+def _tool_read_file(sandbox: Any, inputs: dict[str, Any]) -> str:
+    return str(sandbox.read_file(inputs["path"]))
+
+
+def _tool_write_file(sandbox: Any, inputs: dict[str, Any]) -> str:
+    sandbox.write_file(inputs["path"], inputs["content"])
+    return f"wrote {inputs['path']}"
+
+
+def _tool_edit_file(sandbox: Any, inputs: dict[str, Any]) -> str:
+    return str(sandbox.edit_file(inputs["path"], inputs["old_string"], inputs["new_string"]))
+
+
+def _tool_run_tests(sandbox: Any, inputs: dict[str, Any]) -> str:
+    argv = ["python", "-m", "pytest", *validate_pytest_args(inputs.get("args") or "")]
+    return str(sandbox.run_argv(argv))
+
+
+def _tool_run_lint(sandbox: Any, inputs: dict[str, Any]) -> str:
+    del inputs
+    return str(sandbox.run_argv(["ruff", "check", "."]))
+
+
+def _tool_git_status(sandbox: Any, inputs: dict[str, Any]) -> str:
+    del inputs
+    return str(sandbox.run_argv(["git", "status"]))
+
+
+def _tool_git_diff(sandbox: Any, inputs: dict[str, Any]) -> str:
+    del inputs
+    return str(sandbox.diff())
+
+
+def _tool_search(sandbox: Any, inputs: dict[str, Any]) -> str:
+    return json.dumps(sandbox.search(inputs["pattern"], glob=inputs.get("glob", "**/*.py")))
+
+
+_SAFE_TOOL_HANDLERS: dict[str, Callable[[Any, dict[str, Any]], str]] = {
+    "read_file": _tool_read_file,
+    "write_file": _tool_write_file,
+    "edit_file": _tool_edit_file,
+    "run_tests": _tool_run_tests,
+    "run_lint": _tool_run_lint,
+    "git_status": _tool_git_status,
+    "git_diff": _tool_git_diff,
+    "search": _tool_search,
+}
+
+
 def dispatch_safe_tool(
     sandbox: Any,
     name: str,
@@ -157,26 +207,10 @@ def dispatch_safe_tool(
     blocked = gate_tool(name, ctx)
     if blocked is not None:
         return blocked
-    if name == "read_file":
-        return str(sandbox.read_file(inputs["path"]))
-    if name == "write_file":
-        sandbox.write_file(inputs["path"], inputs["content"])
-        return f"wrote {inputs['path']}"
-    if name == "edit_file":
-        return str(sandbox.edit_file(inputs["path"], inputs["old_string"], inputs["new_string"]))
-    if name == "run_tests":
-        argv = ["python", "-m", "pytest"]
-        argv += validate_pytest_args(inputs.get("args") or "")
-        return str(sandbox.run_argv(argv))
-    if name == "run_lint":
-        return str(sandbox.run_argv(["ruff", "check", "."]))
-    if name == "git_status":
-        return str(sandbox.run_argv(["git", "status"]))
-    if name == "git_diff":
-        return str(sandbox.diff())
-    if name == "search":
-        return json.dumps(sandbox.search(inputs["pattern"], glob=inputs.get("glob", "**/*.py")))
-    return None
+    handler = _SAFE_TOOL_HANDLERS.get(name)
+    if handler is None:
+        return None
+    return handler(sandbox, inputs)
 
 
 def run_command_argv_error(inputs: dict[str, Any]) -> str | None:

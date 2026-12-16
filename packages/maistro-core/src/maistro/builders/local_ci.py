@@ -92,25 +92,31 @@ def _resolve_confined_cwd(raw_cwd: object, *, repo_root: Path, check_name: str) 
     return resolved_cwd
 
 
+def _validate_argv_token(token: object, *, check_name: str) -> str:
+    if not isinstance(token, str) or not token.strip() or "\x00" in token:
+        raise LocalCiConfigError(
+            f"Check {check_name!r} cmd entries must be non-empty strings without NUL bytes"
+        )
+    return token
+
+
+def _validate_argv_sequence(raw_cmd: object, *, check_name: str) -> tuple[str, ...]:
+    if isinstance(raw_cmd, (str, bytes)) or not isinstance(raw_cmd, Sequence):
+        raise LocalCiConfigError(
+            f"Check {check_name!r} cmd must be an argv list of strings, not {type(raw_cmd).__name__}"
+        )
+    return tuple(_validate_argv_token(token, check_name=check_name) for token in raw_cmd)
+
+
 def _parse_argv(raw_cmd: object, *, blocked: bool, check_name: str) -> tuple[str, ...]:
     if raw_cmd is None:
         if blocked:
             return ()
         raise LocalCiConfigError(f"Check {check_name!r} requires a non-empty argv list")
-    if isinstance(raw_cmd, (str, bytes)) or not isinstance(raw_cmd, Sequence):
-        raise LocalCiConfigError(
-            f"Check {check_name!r} cmd must be an argv list of strings, not {type(raw_cmd).__name__}"
-        )
-    argv: list[str] = []
-    for token in raw_cmd:
-        if not isinstance(token, str) or not token.strip() or "\x00" in token:
-            raise LocalCiConfigError(
-                f"Check {check_name!r} cmd entries must be non-empty strings without NUL bytes"
-            )
-        argv.append(token)
+    argv = _validate_argv_sequence(raw_cmd, check_name=check_name)
     if not blocked and not argv:
         raise LocalCiConfigError(f"Check {check_name!r} cmd must be non-empty when not blocked")
-    return tuple(argv)
+    return argv
 
 
 def _parse_timeout(raw_timeout: object, *, check_name: str) -> float:

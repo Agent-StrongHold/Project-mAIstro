@@ -385,6 +385,25 @@ def _parse_int_or_unknown(value: Any) -> int | Literal["UNKNOWN"]:
     return value
 
 
+def _positive_result_tokens(result: Any) -> int | None:
+    if isinstance(result, BaseModel):
+        tokens_used = getattr(result, "tokens_used", None)
+    elif isinstance(result, Mapping):
+        tokens_used = result.get("tokens_used")
+    else:
+        return None
+    if isinstance(tokens_used, int) and not isinstance(tokens_used, bool) and tokens_used > 0:
+        return tokens_used
+    return None
+
+
+def _clean_optional_model(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
 def _extract_cost_evidence(
     attempt: Attempt,
     metadata: Mapping[str, Any],
@@ -394,17 +413,9 @@ def _extract_cost_evidence(
     raw_in = metrics.get("input_tokens", metadata.get("input_tokens"))
     raw_out = metrics.get("output_tokens", metadata.get("output_tokens"))
     raw_total = metrics.get("total_tokens", metadata.get("total_tokens"))
-    if raw_total is None and isinstance(attempt.result, BaseModel):
-        tokens_used = getattr(attempt.result, "tokens_used", None)
-        if isinstance(tokens_used, int) and not isinstance(tokens_used, bool) and tokens_used > 0:
-            raw_total = tokens_used
-    elif raw_total is None and isinstance(attempt.result, Mapping):
-        tokens_used = attempt.result.get("tokens_used")
-        if isinstance(tokens_used, int) and not isinstance(tokens_used, bool) and tokens_used > 0:
-            raw_total = tokens_used
-
-    raw_model = metrics.get("model", metadata.get("model"))
-    model = str(raw_model).strip() if isinstance(raw_model, str) and raw_model.strip() else None
+    if raw_total is None:
+        raw_total = _positive_result_tokens(attempt.result)
+    model = _clean_optional_model(metrics.get("model", metadata.get("model")))
     return AttemptCostEvidence(
         attempt_id=attempt.attempt_id,
         node_run_id=attempt.node_run_id,
@@ -429,6 +440,21 @@ def _aggregate_total_cost(
     return round(total, 6)
 
 
+def _missing_node_run_entries(
+    lineage: RunLineage,
+    declared_node_ids: set[str],
+) -> list[str]:
+    missing: list[str] = []
+    if not lineage.node_runs and lineage.status not in _PRE_EXECUTION_STATUSES:
+        missing.append("node_runs")
+    for nr in lineage.node_runs:
+        if not nr.attempts:
+            missing.append(f"node_run_attempts:{nr.node_run_id}")
+        if declared_node_ids and nr.node_id not in declared_node_ids:
+            missing.append(f"graph_node:{nr.node_id}")
+    return missing
+
+
 def _check_lineage_completeness(
     lineage: RunLineage,
     declared_node_ids: set[str],
@@ -439,16 +465,12 @@ def _check_lineage_completeness(
         lineage.graph_definition_json
     ):
         missing.append("graph_snapshot")
-    if not lineage.node_runs and lineage.status not in _PRE_EXECUTION_STATUSES:
-        missing.append("node_runs")
-    for nr in lineage.node_runs:
-        if not nr.attempts:
-            missing.append(f"node_run_attempts:{nr.node_run_id}")
-        if declared_node_ids and nr.node_id not in declared_node_ids:
-            missing.append(f"graph_node:{nr.node_id}")
-    for score in lineage.eval_scores:
-        if score.attempt_id not in known_attempt_ids:
-            missing.append(f"eval_score_attempt:{score.eval_id}")
+    missing.extend(_missing_node_run_entries(lineage, declared_node_ids))
+    missing.extend(
+        f"eval_score_attempt:{score.eval_id}"
+        for score in lineage.eval_scores
+        if score.attempt_id not in known_attempt_ids
+    )
     return (len(missing) == 0), tuple(missing)
 
 

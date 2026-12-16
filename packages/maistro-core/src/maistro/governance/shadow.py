@@ -12,7 +12,7 @@ import hashlib
 import json
 import logging
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -68,6 +68,33 @@ def _safe_json_loads(raw: str) -> Any:
         return json.loads(raw)
     except Exception:
         return raw
+
+
+def _normalize_utc(dt: datetime | None) -> datetime:
+    effective = dt if dt is not None else datetime.now(UTC)
+    if effective.tzinfo is None:
+        return effective.replace(tzinfo=UTC)
+    return effective
+
+
+def _tally_window_samples(
+    samples: Sequence[ShadowSample],
+    *,
+    cutoff: datetime,
+    effective_now: datetime,
+) -> tuple[int, int, int]:
+    total = 0
+    agree = 0
+    candidate_errors = 0
+    for sample in samples:
+        if not (cutoff <= sample.ts <= effective_now):
+            continue
+        total += 1
+        if sample.agree:
+            agree += 1
+        if sample.candidate_error is not None:
+            candidate_errors += 1
+    return total, agree, candidate_errors
 
 
 class ShadowRecorder:
@@ -276,17 +303,13 @@ class ShadowRecorder:
         now: datetime | None = None,
     ) -> ShadowAgreementStats:
         """Compute trailing agreement stats over *window_s* for cutover readiness."""
-        effective_now = now if now is not None else datetime.now(UTC)
-        if effective_now.tzinfo is None:
-            effective_now = effective_now.replace(tzinfo=UTC)
+        effective_now = _normalize_utc(now)
         cutoff = effective_now - timedelta(seconds=max(0.0, window_s))
-
-        in_window = [
-            sample for sample in self.samples(point) if cutoff <= sample.ts <= effective_now
-        ]
-        total = len(in_window)
-        agree = sum(1 for sample in in_window if sample.agree)
-        candidate_errors = sum(1 for sample in in_window if sample.candidate_error is not None)
+        total, agree, candidate_errors = _tally_window_samples(
+            self.samples(point),
+            cutoff=cutoff,
+            effective_now=effective_now,
+        )
         rate = (agree / total) if total > 0 else 0.0
         ready = total >= min_samples and candidate_errors == 0 and rate >= min_agreement_rate
         return ShadowAgreementStats(

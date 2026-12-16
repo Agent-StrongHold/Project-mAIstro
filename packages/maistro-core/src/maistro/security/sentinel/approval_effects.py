@@ -125,6 +125,31 @@ def _hitl_pause(
     )
 
 
+def _run_id_binding_mismatch(run_id: str | None, rec_run_id: str | None) -> str | None:
+    if run_id is None:
+        return None
+    expected_run = run_id.strip()
+    if not expected_run or rec_run_id != expected_run:
+        return "approval record run_id does not match the active run"
+    return None
+
+
+def _grant_digest_binding_mismatch(
+    grant_digest: str | None,
+    rec_digest: str | None,
+) -> str | None:
+    if grant_digest is None:
+        return None
+    expected_digest = grant_digest.strip()
+    if (
+        not expected_digest
+        or rec_digest is None
+        or not hmac.compare_digest(rec_digest, expected_digest)
+    ):
+        return "approval record grant_digest does not match the active delegation grant"
+    return None
+
+
 def _approval_binding_mismatch(
     *,
     normalized_effect: str,
@@ -145,19 +170,10 @@ def _approval_binding_mismatch(
         return "approval record must include non-empty approved_by and reason"
     if not rec_run_id and not rec_digest:
         return "approval record must bind to a non-empty run_id or grant_digest"
-    if run_id is not None:
-        expected_run = run_id.strip()
-        if not expected_run or rec_run_id != expected_run:
-            return "approval record run_id does not match the active run"
-    if grant_digest is not None:
-        expected_digest = grant_digest.strip()
-        if (
-            not expected_digest
-            or rec_digest is None
-            or not hmac.compare_digest(rec_digest, expected_digest)
-        ):
-            return "approval record grant_digest does not match the active delegation grant"
-    return None
+    run_mismatch = _run_id_binding_mismatch(run_id, rec_run_id)
+    if run_mismatch is not None:
+        return run_mismatch
+    return _grant_digest_binding_mismatch(grant_digest, rec_digest)
 
 
 def check_effect_approval_gate(

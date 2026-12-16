@@ -350,23 +350,8 @@ def _assert_within_worktree(root: Path, candidate: Path, rel_display: str) -> Pa
     return resolved
 
 
-def compute_tree_digest(worktree: Path) -> str:
-    """Compute a deterministic SHA-256 digest of all entries under *worktree*.
-
-    Excludes ``.git`` directories, sorts paths deterministically in POSIX form,
-    hashes both path names and file bytes with length prefixes, and fails
-    closed (:class:`WorktreePathEscapeError`) if any file or symlink resolves
-    outside *worktree*.
-    """
-    # SECURITY-REVIEW: Read-only filesystem walk with followlinks=False and
-    # strict realpath containment guarantees tamper detection cannot be bypassed
-    # or redirected to files outside the worktree.
-    if not worktree.exists() or not worktree.is_dir():
-        raise ValueError(f"Worktree does not exist or is not a directory: {worktree}")
-
-    root = Path(os.path.realpath(worktree))
+def _collect_worktree_entries(root: Path) -> list[tuple[str, Path, bool]]:
     entries: list[tuple[str, Path, bool]] = []
-
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         current_dir = Path(dirpath)
         kept_dirs: list[str] = []
@@ -389,35 +374,63 @@ def compute_tree_digest(worktree: Path) -> str:
             entries.append((rel_posix, file_entry, os.path.islink(file_entry)))
 
     entries.sort(key=lambda item: item[0])
-    hasher = hashlib.sha256()
-    for rel_posix, full_path, is_symlink in entries:
-        path_bytes = rel_posix.encode("utf-8")
-        if is_symlink:
-            target_bytes = os.readlink(full_path).encode("utf-8")
-            hasher.update(b"SYMLINK\0")
-            hasher.update(str(len(path_bytes)).encode("ascii"))
-            hasher.update(b":")
-            hasher.update(path_bytes)
-            hasher.update(b"\0")
-            hasher.update(str(len(target_bytes)).encode("ascii"))
-            hasher.update(b":")
-            hasher.update(target_bytes)
-            hasher.update(b"\n")
-            continue
+    return entries
 
-        file_size = full_path.stat().st_size
-        hasher.update(b"FILE\0")
+
+def _hash_worktree_entry(
+    hasher: Any,
+    rel_posix: str,
+    full_path: Path,
+    *,
+    is_symlink: bool,
+) -> None:
+    path_bytes = rel_posix.encode("utf-8")
+    if is_symlink:
+        target_bytes = os.readlink(full_path).encode("utf-8")
+        hasher.update(b"SYMLINK\0")
         hasher.update(str(len(path_bytes)).encode("ascii"))
         hasher.update(b":")
         hasher.update(path_bytes)
         hasher.update(b"\0")
-        hasher.update(str(file_size).encode("ascii"))
+        hasher.update(str(len(target_bytes)).encode("ascii"))
         hasher.update(b":")
-        with full_path.open("rb") as handle:
-            while chunk := handle.read(_HASH_CHUNK_BYTES):
-                hasher.update(chunk)
+        hasher.update(target_bytes)
         hasher.update(b"\n")
+        return
 
+    file_size = full_path.stat().st_size
+    hasher.update(b"FILE\0")
+    hasher.update(str(len(path_bytes)).encode("ascii"))
+    hasher.update(b":")
+    hasher.update(path_bytes)
+    hasher.update(b"\0")
+    hasher.update(str(file_size).encode("ascii"))
+    hasher.update(b":")
+    with full_path.open("rb") as handle:
+        while chunk := handle.read(_HASH_CHUNK_BYTES):
+            hasher.update(chunk)
+    hasher.update(b"\n")
+
+
+def compute_tree_digest(worktree: Path) -> str:
+    """Compute a deterministic SHA-256 digest of all entries under *worktree*.
+
+    Excludes ``.git`` directories, sorts paths deterministically in POSIX form,
+    hashes both path names and file bytes with length prefixes, and fails
+    closed (:class:`WorktreePathEscapeError`) if any file or symlink resolves
+    outside *worktree*.
+    """
+    # SECURITY-REVIEW: Read-only filesystem walk with followlinks=False and
+    # strict realpath containment guarantees tamper detection cannot be bypassed
+    # or redirected to files outside the worktree.
+    if not worktree.exists() or not worktree.is_dir():
+        raise ValueError(f"Worktree does not exist or is not a directory: {worktree}")
+
+    root = Path(os.path.realpath(worktree))
+    entries = _collect_worktree_entries(root)
+    hasher = hashlib.sha256()
+    for rel_posix, full_path, is_symlink in entries:
+        _hash_worktree_entry(hasher, rel_posix, full_path, is_symlink=is_symlink)
     return f"sha256:{hasher.hexdigest()}"
 
 

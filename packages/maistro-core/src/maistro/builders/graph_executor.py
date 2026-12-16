@@ -433,6 +433,25 @@ def _verdict_findings_from_context(context: Mapping[str, Any]) -> tuple[str, ...
     return ()
 
 
+def _event_tail_from_context(context: Mapping[str, Any]) -> Sequence[Mapping[str, Any]]:
+    raw_events = context.get("event_tail")
+    if isinstance(raw_events, Sequence) and not isinstance(raw_events, (str, bytes)):
+        return raw_events
+    return ()
+
+
+def _should_mine_stage_retro(run: Any, *, error: str | None, force_mine: bool) -> bool:
+    return bool(force_mine or error or run.context.get("capture_retros"))
+
+
+def _append_stage_retro(run: Any, retro: AttemptRetro | None) -> None:
+    if retro is None:
+        return
+    existing = run.context.setdefault("attempt_retros", [])
+    if isinstance(existing, list):
+        existing.append(retro)
+
+
 def _capture_stage_retro(
     run: Any,
     ctx: NodeContext,
@@ -454,26 +473,17 @@ def _capture_stage_retro(
         if output
         else None
     )
-    if retro is None and (force_mine or error or run.context.get("capture_retros")):
-        raw_events = run.context.get("event_tail")
-        events: Sequence[Mapping[str, Any]] = (
-            raw_events
-            if isinstance(raw_events, Sequence) and not isinstance(raw_events, (str, bytes))
-            else ()
-        )
+    if retro is None and _should_mine_stage_retro(run, error=error, force_mine=force_mine):
         retro = mine_attempt_retro(
             run_id=ctx.run_id,
             attempt_id=attempt_id,
             outcome=outcome,
             worktree=_worktree_from_context(run.context),
-            event_tail=events,
+            event_tail=_event_tail_from_context(run.context),
             error=error,
             verdict_findings=_verdict_findings_from_context(run.context),
         )
-    if retro is not None:
-        existing = run.context.setdefault("attempt_retros", [])
-        if isinstance(existing, list):
-            existing.append(retro)
+    _append_stage_retro(run, retro)
     return retro
 
 

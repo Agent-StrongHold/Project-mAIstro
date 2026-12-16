@@ -86,6 +86,34 @@ def _extract_advisories_from_lines(lines: Sequence[str], *, skip_pytest_lines: b
     return sorted(found)
 
 
+def _collect_headerless_advisories(
+    lines: Sequence[str],
+    *,
+    pip_advisories: set[str],
+    npm_advisories: set[str],
+) -> None:
+    for line in lines:
+        if _NPM_AUDIT_TEXT_RE.search(line):
+            tokens = _extract_advisories_from_lines([line], skip_pytest_lines=True)
+            npm_advisories.update(tokens or ["advisory"])
+        elif not _PYTEST_FAILED_RE.search(line):
+            pip_advisories.update(_extract_advisories_from_lines([line], skip_pytest_lines=True))
+
+
+def _collect_line_hits(
+    lines: Sequence[str],
+    *,
+    ledger_hits: set[str],
+    test_hits: set[str],
+) -> None:
+    for line in lines:
+        for ledger_match in _LEDGER_RE.finditer(line):
+            normalized = re.sub(r"\s+", "-", ledger_match.group("marker").strip().lower())
+            ledger_hits.add(normalized)
+        for test_match in _PYTEST_FAILED_RE.finditer(line):
+            test_hits.add(test_match.group("nodeid").rstrip(".,;"))
+
+
 def _collect_segment_signals(
     header: str | None,
     lines: Sequence[str],
@@ -106,21 +134,13 @@ def _collect_segment_signals(
     elif is_pip_audit_header:
         pip_advisories.update(_extract_advisories_from_lines(lines, skip_pytest_lines=False))
     elif header is None:
-        for line in lines:
-            if _NPM_AUDIT_TEXT_RE.search(line):
-                tokens = _extract_advisories_from_lines([line], skip_pytest_lines=True)
-                npm_advisories.update(tokens or ["advisory"])
-            elif not _PYTEST_FAILED_RE.search(line):
-                pip_advisories.update(
-                    _extract_advisories_from_lines([line], skip_pytest_lines=True)
-                )
+        _collect_headerless_advisories(
+            lines,
+            pip_advisories=pip_advisories,
+            npm_advisories=npm_advisories,
+        )
 
-    for line in lines:
-        for ledger_match in _LEDGER_RE.finditer(line):
-            normalized = re.sub(r"\s+", "-", ledger_match.group("marker").strip().lower())
-            ledger_hits.add(normalized)
-        for test_match in _PYTEST_FAILED_RE.finditer(line):
-            test_hits.add(test_match.group("nodeid").rstrip(".,;"))
+    _collect_line_hits(lines, ledger_hits=ledger_hits, test_hits=test_hits)
 
 
 def ci_failure_signature(findings: Sequence[str]) -> str | None:
@@ -190,33 +210,96 @@ class TrunkIncidentVerdict:
     stream_event: dict[str, Any] | None = None
 
 
+def _ensure_utc(dt: datetime) -> datetime:
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+
+
+def _clean_nonempty_str(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _parse_observed_timestamp(raw_ts: Any) -> datetime | None:
+    if isinstance(raw_ts, datetime):
+        return _ensure_utc(raw_ts)
+    if not isinstance(raw_ts, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw_ts.strip())
+    except ValueError:
+        return None
+    return _ensure_utc(parsed)
+
+
 def _coerce_failure(entry: ObservedCiFailure | Mapping[str, Any]) -> ObservedCiFailure | None:
     if isinstance(entry, ObservedCiFailure):
         return entry
-    raw_sig = entry.get("signature")
-    raw_run = entry.get("run_id") or entry.get("lane")
-    raw_ts = entry.get("observed_at")
-    if not isinstance(raw_sig, str) or not raw_sig.strip():
-        return None
-    if not isinstance(raw_run, str) or not raw_run.strip():
-        return None
-    if isinstance(raw_ts, datetime):
-        ts = raw_ts if raw_ts.tzinfo is not None else raw_ts.replace(tzinfo=UTC)
-    elif isinstance(raw_ts, str):
-        try:
-            parsed = datetime.fromisoformat(raw_ts.strip())
-        except ValueError:
-            return None
-        ts = parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
-    else:
+    signature = _clean_nonempty_str(entry.get("signature"))
+    run_id = _clean_nonempty_str(entry.get("run_id") or entry.get("lane"))
+    ts = _parse_observed_timestamp(entry.get("observed_at"))
+    if signature is None or run_id is None or ts is None:
         return None
     raw_lane = entry.get("lane")
     lane = raw_lane.strip() if isinstance(raw_lane, str) else ""
     return ObservedCiFailure(
-        run_id=raw_run.strip(),
-        signature=raw_sig.strip(),
+        run_id=run_id,
+        signature=signature,
         observed_at=ts,
         lane=lane,
+    )
+
+
+def _collect_matching_lanes(
+    recent_failures: Sequence[ObservedCiFailure | Mapping[str, Any]],
+    clean_sig: str,
+    *,
+    cutoff: datetime,
+    effective_now: datetime,
+) -> tuple[str, ...]:
+    matching_lanes: set[str] = set()
+    for raw_entry in recent_failures:
+        obs = _coerce_failure(raw_entry)
+        if obs is None or obs.signature != clean_sig:
+            continue
+        obs_ts = _ensure_utc(obs.observed_at)
+        if cutoff <= obs_ts <= effective_now:
+            matching_lanes.add(obs.lane or obs.run_id)
+    return tuple(sorted(matching_lanes))
+
+
+def _build_trunk_incident_verdict(
+    clean_sig: str,
+    affected: tuple[str, ...],
+    *,
+    is_advisory: bool,
+    lookback_s: float,
+    shared_lane_threshold: int,
+    effective_now: datetime,
+) -> TrunkIncidentVerdict:
+    reason = (
+        f"Verified dependency advisory signature '{clean_sig}' indicates trunk incident"
+        if is_advisory
+        else (
+            f"Signature '{clean_sig}' shared across {len(affected)} distinct lane(s) "
+            f"within {int(lookback_s)}s (threshold={shared_lane_threshold})"
+        )
+    )
+    return TrunkIncidentVerdict(
+        classification=CiFailureClass.TRUNK_INCIDENT,
+        signature=clean_sig,
+        affected_lanes=affected,
+        reason=reason,
+        stream_event={
+            "event": "ci.trunk_incident",
+            "signature": clean_sig,
+            "affected_lanes": list(affected),
+            "lane_count": len(affected),
+            "is_dependency_advisory": is_advisory,
+            "reason": reason,
+            "detected_at": effective_now.isoformat(),
+        },
     )
 
 
@@ -241,8 +324,8 @@ def classify_cross_lane_failure(
     if shared_lane_threshold < 1:
         raise ValueError("shared_lane_threshold must be >= 1")
 
-    clean_sig = signature.strip() if isinstance(signature, str) else ""
-    if not clean_sig:
+    clean_sig = _clean_nonempty_str(signature)
+    if clean_sig is None:
         return TrunkIncidentVerdict(
             classification=CiFailureClass.UNKNOWN,
             signature=None,
@@ -252,46 +335,22 @@ def classify_cross_lane_failure(
 
     effective_now = now if now is not None else datetime.now(UTC)
     cutoff = effective_now - timedelta(seconds=lookback_s)
-
-    matching_lanes: set[str] = set()
-    for raw_entry in recent_failures:
-        obs = _coerce_failure(raw_entry)
-        if obs is None or obs.signature != clean_sig:
-            continue
-        obs_ts = (
-            obs.observed_at
-            if obs.observed_at.tzinfo is not None
-            else obs.observed_at.replace(tzinfo=UTC)
-        )
-        if cutoff <= obs_ts <= effective_now:
-            matching_lanes.add(obs.lane or obs.run_id)
-
-    affected = tuple(sorted(matching_lanes))
+    affected = _collect_matching_lanes(
+        recent_failures,
+        clean_sig,
+        cutoff=cutoff,
+        effective_now=effective_now,
+    )
     is_advisory = clean_sig.startswith(("pip-audit:", "npm-audit:"))
 
     if is_advisory or len(affected) >= shared_lane_threshold:
-        reason = (
-            f"Verified dependency advisory signature '{clean_sig}' indicates trunk incident"
-            if is_advisory
-            else (
-                f"Signature '{clean_sig}' shared across {len(affected)} distinct lane(s) "
-                f"within {int(lookback_s)}s (threshold={shared_lane_threshold})"
-            )
-        )
-        return TrunkIncidentVerdict(
-            classification=CiFailureClass.TRUNK_INCIDENT,
-            signature=clean_sig,
-            affected_lanes=affected,
-            reason=reason,
-            stream_event={
-                "event": "ci.trunk_incident",
-                "signature": clean_sig,
-                "affected_lanes": list(affected),
-                "lane_count": len(affected),
-                "is_dependency_advisory": is_advisory,
-                "reason": reason,
-                "detected_at": effective_now.isoformat(),
-            },
+        return _build_trunk_incident_verdict(
+            clean_sig,
+            affected,
+            is_advisory=is_advisory,
+            lookback_s=lookback_s,
+            shared_lane_threshold=shared_lane_threshold,
+            effective_now=effective_now,
         )
 
     return TrunkIncidentVerdict(
