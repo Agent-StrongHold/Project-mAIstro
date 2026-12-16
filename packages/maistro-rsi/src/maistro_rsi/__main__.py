@@ -549,7 +549,7 @@ def _evolve(args: argparse.Namespace) -> int:
     # The sentinel can't drive the meta-LLM either; prefer a concrete allowed model.
     mutator_model = args.mutator_model or (allowed[0] if allowed else None)
     if mutator_model:
-        from maistro_bootstrap.builders.responses_callable import ResponsesAPICallable
+        from maistro.builders.responses_callable import ResponsesAPICallable
         from maistro_rsi.harvest_boundary import HarvestCorrelation, WardenHarvestBoundary
 
         callable_ = ResponsesAPICallable(model=mutator_model, timeout=300.0)

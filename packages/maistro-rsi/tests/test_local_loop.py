@@ -213,7 +213,7 @@ class _FakeResponsesCallable:
 async def test_apply_patch_cycle_model_used_when_factory_model_unset(tmp_path, monkeypatch):
     """ApplyPatchFn's third arg (the quota-burn scheduler's per-cycle pick)
     reaches the builders LLM wiring when no explicit factory model was given."""
-    import maistro_bootstrap.builders.responses_callable as rc
+    import maistro.builders.responses_callable as rc
 
     _FakeResponsesCallable.built_models = []
     monkeypatch.setattr(rc, "ResponsesAPICallable", _FakeResponsesCallable)
@@ -227,7 +227,7 @@ async def test_apply_patch_cycle_model_used_when_factory_model_unset(tmp_path, m
 @pytest.mark.asyncio
 async def test_apply_patch_factory_model_beats_cycle_model(tmp_path, monkeypatch):
     """An explicit factory model (e.g. the CLI's --model) is a hard override."""
-    import maistro_bootstrap.builders.responses_callable as rc
+    import maistro.builders.responses_callable as rc
 
     _FakeResponsesCallable.built_models = []
     monkeypatch.setattr(rc, "ResponsesAPICallable", _FakeResponsesCallable)
@@ -407,7 +407,16 @@ class _ToolHungryResponsesCallable:
         type(self).calls.append([dict(m) for m in messages])
         n = len(type(self).calls)
         return {
-            "content": [{"type": "tool_use", "id": f"t{n}", "name": "no_such_tool", "input": {}}],
+            "content": [
+                {
+                    "type": "tool_use",
+                    "id": f"t{n}",
+                    "name": "no_such_tool",
+                    # Distinct args each inner step so named-ops loop detection (AC-3)
+                    # does not abort before the inner budget is exhausted.
+                    "input": {"step": n},
+                }
+            ],
             "stop_reason": "tool_use",
         }
 
@@ -418,7 +427,7 @@ async def test_exhausted_tool_budget_resumes_with_transcript_not_sentinel(tmp_pa
     was echoed back as the agent's own words, so the model believed it had
     announced running out of turns and quit — every cycle logged "agent made
     no change". The next turn must instead RESUME from the real transcript."""
-    import maistro_bootstrap.builders.responses_callable as rc
+    import maistro.builders.responses_callable as rc
 
     _ToolHungryResponsesCallable.calls = []
     monkeypatch.setattr(rc, "ResponsesAPICallable", _ToolHungryResponsesCallable)
@@ -426,7 +435,7 @@ async def test_exhausted_tool_budget_resumes_with_transcript_not_sentinel(tmp_pa
     apply_fn = local_loop.make_builders_apply_patch("do a thing", max_agent_turns=2)
     await apply_fn(None, str(tmp_path), "some-model")
 
-    from maistro_bootstrap.builders.agent_loop import AgentLoopConfig
+    from maistro.builders.agent_loop import AgentLoopConfig
 
     calls = _ToolHungryResponsesCallable.calls
     # Two outer turns, each spending the full inner budget — the run kept
@@ -588,7 +597,7 @@ def _bare_loop(tmp_path: Path) -> LocalRsiLoop:
 
 
 def test_judge_regression_gateway_error_fails_closed(tmp_path, monkeypatch) -> None:
-    import maistro_bootstrap.builders.responses_callable as responses_callable
+    import maistro.builders.responses_callable as responses_callable
 
     class RaisingCallable:
         def __init__(self, *a, **k) -> None: ...
@@ -604,7 +613,7 @@ def test_judge_regression_gateway_error_fails_closed(tmp_path, monkeypatch) -> N
 
 
 def test_judge_regression_construction_failure_fails_closed(tmp_path, monkeypatch) -> None:
-    import maistro_bootstrap.builders.responses_callable as responses_callable
+    import maistro.builders.responses_callable as responses_callable
 
     class ExplodingCallable:
         def __init__(self, *a, **k) -> None:
@@ -618,7 +627,7 @@ def test_judge_regression_construction_failure_fails_closed(tmp_path, monkeypatc
 
 
 def test_judge_regression_ruling_passes_through(tmp_path, monkeypatch) -> None:
-    import maistro_bootstrap.builders.responses_callable as responses_callable
+    import maistro.builders.responses_callable as responses_callable
 
     class StubCallable:
         def __init__(self, *a, **k) -> None: ...
@@ -950,7 +959,7 @@ async def test_hostile_builder_system_prompt_is_refused_before_the_model(tmp_pat
     """#1138: the genome's evolvable strategy prompt is candidate-controlled
     generated metadata. A prompt-injection payload in it is refused by the
     canonical Warden before any builders model call runs."""
-    import maistro_bootstrap.builders.responses_callable as rc
+    import maistro.builders.responses_callable as rc
 
     invoked: list[object] = []
 

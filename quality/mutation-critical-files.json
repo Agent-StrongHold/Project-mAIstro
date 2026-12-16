@@ -9,7 +9,14 @@
     "router-scorer-magnitudes",
     "memory-decay-consolidation",
     "pii-bands",
-    "rubric-thresholds"
+    "rubric-thresholds",
+    "auth-providers",
+    "trust-and-gates",
+    "rate-and-strike-guards",
+    "quota-accounting",
+    "hive-security-and-egress",
+    "redaction-and-secrets",
+    "transport-and-network"
   ],
   "entries": [
     {
@@ -59,6 +66,162 @@
       "domain": "rubric-thresholds",
       "reason": "Persona rubric thresholds decide pass/fail scoring boundaries; a nudged comparison operator or magnitude changes acceptance verdicts invisibly.",
       "evidence": ["#330"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/security/auth_static.py",
+      "domain": "auth-providers",
+      "reason": "Static API key authentication enforces constant-time comparison and rejects empty configured keys and empty bearer credentials.",
+      "evidence": ["#330"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/security/auth_cookie.py",
+      "domain": "auth-providers",
+      "reason": "BFF session-cookie authentication extracts HttpOnly tokens and fails closed on malformed or empty recognized cookies.",
+      "evidence": ["#330"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/security/passwords.py",
+      "domain": "auth-providers",
+      "reason": "Password hashing enforces OWASP Argon2id work factors and equal-cost decoy verification to close account-enumeration timing oracles.",
+      "evidence": ["#330", "#366", "#667"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/security/auth_jwt.py",
+      "domain": "auth-providers",
+      "reason": "OIDC JWT authentication enforces claim extraction, JWKS cache TTLs, bounded stale fallback, and test-seam isolation.",
+      "evidence": ["#330"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/auth/checker.py",
+      "domain": "auth-providers",
+      "reason": "Scoped B2B permission checker governs tool and resource authorization decisions.",
+      "evidence": ["#330"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/auth/middleware.py",
+      "domain": "auth-providers",
+      "reason": "Core auth middleware enforces service-key authentication and scoped permission boundaries.",
+      "evidence": ["#330"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/security/trust_boundary.py",
+      "domain": "trust-and-gates",
+      "reason": "Trust-boundary permission grants default-deny execution, enforce path-traversal and size limits, and verify expiry and action dispatch.",
+      "evidence": ["#330"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/security/gate.py",
+      "domain": "trust-and-gates",
+      "reason": "Input Gate enforces strike lockout short-circuiting, Warden blocking, and persistent/supervised request sufficiency modes.",
+      "evidence": ["#330"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/security/rate_limiter.py",
+      "domain": "rate-and-strike-guards",
+      "reason": "Sliding-window rate limiter enforces RPM, burst ceilings, reset-header calculations, and bounded stale-key eviction.",
+      "evidence": ["#330"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/security/strikes.py",
+      "domain": "rate-and-strike-guards",
+      "reason": "Strike tracker enforces the 1/2/3 violation escalation ladder (elevated scrutiny, 8-hour lockout, permanent account disable).",
+      "evidence": ["#330"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/quota/tracker.py",
+      "domain": "quota-accounting",
+      "reason": "Quota tracker enforces idempotent event accounting, unreported-usage visibility, and incomplete-cycle unknown-ratio semantics.",
+      "evidence": ["#330", "#718", "#1205"]
+    },
+    {
+      "source": "packages/hive-conductor/backend/middleware/security_headers.py",
+      "domain": "hive-security-and-egress",
+      "reason": "Outermost hive-conductor middleware enforces CSP, HSTS behind trusted proxies only, and browser hardening headers.",
+      "evidence": ["#310", "#330", "#369"]
+    },
+    {
+      "source": "packages/hive-conductor/backend/services/human_auth_mode.py",
+      "domain": "hive-security-and-egress",
+      "reason": "Human-login mode policy enforces local/entra/hybrid front-door boundaries and prevents silent password fallback in Entra-only mode.",
+      "evidence": ["#330", "#491"]
+    },
+    {
+      "source": "packages/hive-conductor/backend/services/canvas_model_egress.py",
+      "domain": "hive-security-and-egress",
+      "reason": "Canvas governed model egress enforces canonical Run/NodeRun/Attempt chain integrity, scope checks, and failure settlement.",
+      "evidence": ["#330", "#846", "#1079"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/security/auth_composite.py",
+      "domain": "auth-providers",
+      "reason": "Composite auth provider dispatches CredentialNotApplicable fallback without masking AuthError or infrastructure exceptions.",
+      "evidence": ["#330", "#1190"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/security/auth_throttle.py",
+      "domain": "rate-and-strike-guards",
+      "reason": "Anonymous authentication throttle enforces per-client, per-account, and global failure windows, bounded key eviction, and progressive Argon2id DoS backoff.",
+      "evidence": ["#330", "#366"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/security/log_redaction.py",
+      "domain": "redaction-and-secrets",
+      "reason": "Logging redaction filter and formatter scrub credentials across log messages, arguments, and tracebacks before emission.",
+      "evidence": ["#330"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/capabilities/credential_routing.py",
+      "domain": "redaction-and-secrets",
+      "reason": "Capability credential routing pins immutable binding specs and prevents secret leaks across capability invocation boundaries.",
+      "evidence": ["#330"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/vault.py",
+      "domain": "redaction-and-secrets",
+      "reason": "Age-encrypted secrets vault enforces key initialization, fail-closed subprocess checks, and lossless secret parsing/serialization.",
+      "evidence": ["#330"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/security/secret_policy.py",
+      "domain": "redaction-and-secrets",
+      "reason": "Canonical secret field-name classification and credential assignment shapes shared across log redaction, Sentinel PII filtering, and approvals.",
+      "evidence": ["#330", "#1159"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/security/redact.py",
+      "domain": "redaction-and-secrets",
+      "reason": "Span-merging secret redactor and nested structure scrubber enforce idempotent credential removal and high-entropy fallback detection.",
+      "evidence": ["#330", "#1159"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/security/content_security_policy.py",
+      "domain": "transport-and-network",
+      "reason": "Content Security Policy builder enforces directive composition and report-only vs enforcing header selection.",
+      "evidence": ["#310", "#330"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/security/ssrf.py",
+      "domain": "transport-and-network",
+      "reason": "Outbound URL SSRF guard rejects unparseable URLs, disallowed schemes, and private/loopback/reserved DNS resolutions.",
+      "evidence": ["#330"]
+    },
+    {
+      "source": "packages/maistro-core/src/maistro/security/transport.py",
+      "domain": "transport-and-network",
+      "reason": "TLS transport verification trusts X-Forwarded-Proto only from configured proxy CIDRs and blocks plaintext session startup.",
+      "evidence": ["#330", "#369"]
+    },
+    {
+      "source": "packages/hive-conductor/backend/middleware/auth.py",
+      "domain": "hive-security-and-egress",
+      "reason": "Hive AuthMiddleware enforces public prefix boundaries, OAuth/pre-setup allowlists, admin chat separation, persona feedback gating, voice-prefix isolation, and session activity refresh.",
+      "evidence": ["#330", "#287", "#373", "#403", "#1420"]
+    },
+    {
+      "source": "packages/hive-conductor/backend/services/workspace_authority.py",
+      "domain": "hive-security-and-egress",
+      "reason": "Workspace authority enforces canonical WorkspaceStore identity, durable migration quarantine, fail-closed presentation composition, and transactional rollback.",
+      "evidence": ["#330", "#37"]
     }
   ]
 }

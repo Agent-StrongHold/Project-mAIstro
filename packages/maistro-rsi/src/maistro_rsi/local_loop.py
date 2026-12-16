@@ -6,7 +6,7 @@ benchmarks, and can open PRs. That is the eventual shape. This module is the
 first, deliberately small increment underneath it:
 
   - **Native provider.** The patch is produced by the *native* builders agent
-    loop (`maistro_bootstrap.builders` — the same engine behind `maistro
+    loop (`maistro.builders` — the same engine behind `maistro
     builders`), wrapped as an `ApplyPatchFn`. No external Codex dependency.
   - **Safe + local.** Everything happens in throwaway git worktrees under a
     work root. The user's real checkout and its branches are never touched, and
@@ -809,8 +809,8 @@ def make_builders_apply_patch(
     async def _run_turns(
         session: object, cycle_model: str | None = None, *, workspace: str
     ) -> None:
-        from maistro_bootstrap.builders.agent_loop import AgentLoopConfig, TurnRunner
-        from maistro_bootstrap.builders.responses_callable import ResponsesAPICallable
+        from maistro.builders.agent_loop import AgentLoopConfig, TurnRunner
+        from maistro.builders.responses_callable import ResponsesAPICallable
 
         # Factory `model` is an explicit operator choice and wins; otherwise the
         # per-cycle model (the quota-burn scheduler's pick, threaded through
@@ -877,11 +877,11 @@ def make_builders_apply_patch(
     ) -> None:
         # Imported lazily so the package stays importable without the builders
         # extras installed (mirrors _builders_tui.py's own lazy import).
-        from maistro_bootstrap.builders.session import BuilderSession
+        from maistro.builders.session import BuilderSession
 
         work_path = Path(workspace)
         if isolation == "container":
-            from maistro_bootstrap.builders.container_sandbox import ContainerBuilderSandbox
+            from maistro.builders.container_sandbox import ContainerBuilderSandbox
 
             with ContainerBuilderSandbox(work_path, image=image) as csbx:
                 await _run_turns(BuilderSession(sandbox=csbx), cycle_model, workspace=workspace)
@@ -889,7 +889,7 @@ def make_builders_apply_patch(
                 # host worktree so the loop can stage/commit/test them.
                 csbx.sync_to_host()
         else:
-            from maistro_bootstrap.builders.sandbox import LocalWorktreeSandbox
+            from maistro.builders.sandbox import LocalWorktreeSandbox
 
             await _run_turns(
                 BuilderSession(sandbox=LocalWorktreeSandbox(work_path)),
@@ -1424,7 +1424,7 @@ class LocalRsiLoop:
             yield (None, None)
             return
         try:
-            from maistro_bootstrap.builders.container_sandbox import (
+            from maistro.builders.container_sandbox import (
                 ContainerBuilderSandbox,
             )
         except ImportError as exc:  # pragma: no cover - exercised by the import test
@@ -1616,7 +1616,7 @@ class LocalRsiLoop:
             tests = (self._baseline / _guess_test_path(target)).read_text(encoding="utf-8")
         except OSError:
             tests = ""
-        from maistro_bootstrap.builders.responses_callable import ResponsesAPICallable
+        from maistro.builders.responses_callable import ResponsesAPICallable
         from maistro_rsi.scout import scout_shortlist
 
         fallback_order = self._next_scout_order()
@@ -2471,7 +2471,7 @@ class LocalRsiLoop:
     def _hyper_propose(self, top: Any) -> None:
         """Ask the hyper-mutator for one guided child of ``top``; it joins the
         population UNVERIFIED and earns its scores in the next real cycle."""
-        from maistro_bootstrap.builders.responses_callable import ResponsesAPICallable
+        from maistro.builders.responses_callable import ResponsesAPICallable
         from maistro_evolve.hyper_mutator import (
             entry_node,
             propose_fixer_candidates,
@@ -2687,7 +2687,7 @@ class LocalRsiLoop:
         logged at warning level; the diff text never reaches the logs.
         """
         try:
-            from maistro_bootstrap.builders.responses_callable import ResponsesAPICallable
+            from maistro.builders.responses_callable import ResponsesAPICallable
 
             llm = ResponsesAPICallable(model=self._config.scout_model or self._config.model)
             verdict = judge_regression_verdict(

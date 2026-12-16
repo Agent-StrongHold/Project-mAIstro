@@ -74,7 +74,7 @@ class TestTheOmissionsThatMotivatedTheSplit:
             "packages/maistro-rsi/src/maistro_rsi/code_fixer.py",
             "packages/maistro-rsi/src/maistro_rsi/promotion_review.py",
             "packages/maistro-evolve/src/maistro_evolve/population.py",
-            "packages/maistro-bootstrap/src/maistro_bootstrap/builders/sandbox.py",
+            "packages/maistro-core/src/maistro/builders/sandbox.py",
             "packages/maistro-core/src/maistro/tools/git/github.py",
         ],
     )

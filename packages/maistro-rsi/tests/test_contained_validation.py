@@ -44,7 +44,7 @@ class _Sandbox:
 
 @pytest.fixture
 def sandbox(monkeypatch: pytest.MonkeyPatch) -> type[_Sandbox]:
-    module = pytest.importorskip("maistro_bootstrap.builders.container_sandbox")
+    module = pytest.importorskip("maistro.builders.container_sandbox")
     monkeypatch.setattr(module, "ContainerBuilderSandbox", _Sandbox)
     return _Sandbox
 

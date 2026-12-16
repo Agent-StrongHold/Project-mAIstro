@@ -20,6 +20,7 @@ from maistro.builders.graph_executor import (
     CanonicalGraphPipelineExecutor,
     DispatchResult,
 )
+from maistro.builders.named_ops import journal_attempt_evidence
 from maistro.builders.pipeline import PipelineRun, PipelineStage
 from maistro.config.database import resolve_database_url, to_asyncpg_dsn
 from maistro.graph.durable_runs import CanonicalDurableRunStore
@@ -106,8 +107,11 @@ class _ReActDispatcher:
         agent_name: str,
         prompt: str,
         context: dict[str, Any],
+        attempt_id: str = "",
     ) -> DispatchResult:
         del run_id, node_name, agent_name, prompt, context
+        if attempt_id and hasattr(self._runner, "bind_canonical_attempt"):
+            self._runner.bind_canonical_attempt(attempt_id)
         try:
             # TurnRunner remains the ReAct domain strategy. The caller is the
             # canonical graph adapter, so this call is physical node work and
@@ -134,7 +138,10 @@ class _ReActDispatcher:
                 error=str(result.get("error") or f"interactive turn truncated: {stop_reason}"),
             )
         self.output = _join_content(result.get("content", ""))
-        return DispatchResult(ok=True, output=self.output)
+        evidence: dict[str, Any] = {}
+        if hasattr(self._runner, "op_journal"):
+            evidence = journal_attempt_evidence(self._runner.op_journal)
+        return DispatchResult(ok=True, output=self.output, attempt_evidence=evidence)
 
 
 class CanonicalInteractiveTurnExecutor:

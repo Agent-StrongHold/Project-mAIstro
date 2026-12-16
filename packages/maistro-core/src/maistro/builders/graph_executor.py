@@ -106,6 +106,7 @@ class DispatchResult:
     ok: bool
     output: str = ""
     error: str = ""
+    attempt_evidence: dict[str, Any] = field(default_factory=dict)
 
 
 class PipelineDispatcher(Protocol):
@@ -123,6 +124,7 @@ class PipelineDispatcher(Protocol):
         agent_name: str,
         prompt: str,
         context: RunContext,
+        attempt_id: str = "",
     ) -> DispatchResult:
         """Execute one node and return its outcome."""
         ...
@@ -370,6 +372,7 @@ async def _dispatch_stage(
                 agent_name=node.agent_name,
                 prompt=prompt,
                 context=run.context,
+                attempt_id=ctx.attempt_id,
             )
     except TimeoutError as exc:
         error = f"Stage timed out after {node.timeout_seconds:.0f}s"
@@ -473,6 +476,8 @@ class _StageNode(BaseNode[_StageInput, _StageOutput]):
 
         _reserve_iteration(self._run, self._budget)
         result = await _dispatch_stage(self._node, self._run, self._dispatcher, ctx)
+        if result.attempt_evidence:
+            ctx.result_metadata.update(result.attempt_evidence)
         await _commit_stage_result(self._node, self._run, result)
         return _route_stage_result(self._graph, self._node, self._run, result, self._ledger)
 

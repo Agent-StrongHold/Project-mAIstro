@@ -73,7 +73,7 @@ SENSITIVE_ROOTS = (
     "packages/maistro-rsi/tests/",
     "packages/maistro-evolve/tests/",
     # The builders agent the loop drives, which executes candidate code.
-    "packages/maistro-bootstrap/src/maistro_bootstrap/builders/",
+    "packages/maistro-core/src/maistro/builders/",
     # Opening a pull request is how a candidate leaves the sandbox.
     "packages/maistro-core/src/maistro/tools/git/",
     # The measurement surface: task corpora, graders, and the train/holdout

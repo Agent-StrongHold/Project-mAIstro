@@ -44,6 +44,33 @@ EXTERNAL_TEST_ROOTS = {
 }
 
 
+def _direct_test_mirror(test_root: Path, rel: Path, *, allow_flat: bool) -> Path | None:
+    """Return an exact, stem-subdirectory, or flat mirror test path if one exists."""
+    mirror = test_root / rel.parent / f"test_{rel.stem}.py"
+    if (REPO / mirror).is_file():
+        return mirror
+
+    if rel.stem != "__init__":
+        sub_mirror = test_root / rel.parent / rel.stem / f"test_{rel.stem}.py"
+        if (REPO / sub_mirror).is_file():
+            return sub_mirror
+        sub_dir = test_root / rel.parent / rel.stem
+        if (REPO / sub_dir).is_dir():
+            return sub_dir
+
+    if allow_flat and rel.parent != Path(".") and not (REPO / test_root / rel.parent).is_dir():
+        parent_name = rel.parent.name
+        candidates = [f"test_{rel.stem}.py", f"test_{rel.stem}_{parent_name}.py"]
+        if parent_name.endswith("s"):
+            candidates.append(f"test_{rel.stem}_{parent_name[:-1]}.py")
+        for name in candidates:
+            flat = test_root / name
+            if (REPO / flat).is_file():
+                return flat
+
+    return None
+
+
 def resolve_tests(src: str) -> Path | None:
     """Return the most specific existing test path for ``src``, or None."""
     path = Path(src)
@@ -55,9 +82,9 @@ def resolve_tests(src: str) -> Path | None:
     if not (REPO / path).is_file():
         return None
 
-    mirror = CORE_TESTS / rel.parent / f"test_{rel.stem}.py"
-    if (REPO / mirror).is_file():
-        return mirror
+    direct = _direct_test_mirror(CORE_TESTS, rel, allow_flat=False)
+    if direct is not None:
+        return direct
 
     parent = rel.parent
     while parent != Path("."):
@@ -102,9 +129,9 @@ def resolve_package_tests(src: str) -> Path | None:
         return None
 
     rel = path.relative_to(_source_root(path, package))
-    mirror = test_root / rel.parent / f"test_{rel.stem}.py"
-    if (REPO / mirror).is_file():
-        return mirror
+    direct = _direct_test_mirror(test_root, rel, allow_flat=True)
+    if direct is not None:
+        return direct
 
     return _nearest_test_scope(test_root, rel)
 
@@ -187,11 +214,16 @@ def sources_for_test(test_path: str) -> list[str]:
             return [str(mirror)]
 
     src_dir = CORE_SRC / (rel.parent if path.suffix else rel)
-    if not (REPO / src_dir).is_dir():
-        return []
-    return sorted(
-        str(src_dir / p.name) for p in (REPO / src_dir).glob("*.py") if p.name != "__init__.py"
-    )
+    if (REPO / src_dir).is_dir():
+        return sorted(
+            str(src_dir / p.name) for p in (REPO / src_dir).glob("*.py") if p.name != "__init__.py"
+        )
+    # A module at `src/maistro/<name>.py` tested under `tests/<name>/` (e.g.
+    # `privilege.py` <-> `tests/privilege/test_privilege.py`).
+    module_sibling = src_dir.with_suffix(".py")
+    if (REPO / module_sibling).is_file():
+        return [str(module_sibling)]
+    return []
 
 
 def _is_test_path(path: str) -> bool:
