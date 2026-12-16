@@ -1615,6 +1615,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dag-runs/{run_id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Run Evidence
+         * @description Export a lock-free read-only evidence bundle for one visible Run (Slice 1C).
+         *
+         *     Authorized strictly via ``visible_run_detail`` at the caller's canonical
+         *     Workspace boundary (404 outside membership, 503 if canonical ``RunStore``
+         *     is unavailable). Never acquires write locks or coerces missing cost to 0.0.
+         */
+        get: operations["get_run_evidence_v1_dag_runs__run_id__evidence_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/dag-runs/{run_id}/feedback": {
         parameters: {
             query?: never;
@@ -6362,6 +6386,26 @@ export interface paths {
          * @description Root-first ancestry for the Project host's context breadcrumb.
          */
         get: operations["get_project_lineage_v1_workspaces__workspace_id__projects__project_id__lineage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Subscribe Workspace Runs
+         * @description Unified CodeSaber-class SSE stream of canonical Workshop run/gate events.
+         */
+        get: operations["subscribe_workspace_runs_v1_workspaces__workspace_id__stream_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -12551,6 +12595,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_evidence_v1_dag_runs__run_id__evidence_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -21181,6 +21258,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Project"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    subscribe_workspace_runs_v1_workspaces__workspace_id__stream_get: {
+        parameters: {
+            query?: {
+                /** @description Emit initial snapshot + events and close */
+                once?: boolean;
+                /** @description Poll interval in milliseconds for live stream updates */
+                poll_interval_ms?: number;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

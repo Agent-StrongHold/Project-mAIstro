@@ -8,7 +8,8 @@
     "build": "node scripts/check-shell-boundary.mjs && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit && vite build",
     "preview": "vite preview",
     "lint": "node ../../../scripts/lint-frontend.mjs && node scripts/check-shell-boundary.mjs && npm run check:keyboard",
-    "test:unit": "node --test tests/workshopLayers.test.ts",
+    "test": "npm run test:unit",
+    "test:unit": "node --import ./tests/tsx-hook.mjs --test tests/workshopLayers.test.ts tests/workshopStream.test.ts tests/workshopModules.test.ts",
     "check:keyboard": "node scripts/check-keyboard-controls.mjs",
     "gen:api": "openapi-typescript openapi.json -o src/api/types.gen.ts"
   },

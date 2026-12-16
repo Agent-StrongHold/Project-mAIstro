@@ -64,6 +64,10 @@ export const ALLOWLISTED_BINDINGS = [
   "note_doc",
   "hitl_pause",
   "capability_approval",
+  "run_stream",
+  "verification_verdict",
+  "attempt_retro",
+  "quota_pace",
 ] as const;
 
 export type CanonicalBinding = (typeof ALLOWLISTED_BINDINGS)[number];

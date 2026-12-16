@@ -1388,6 +1388,336 @@ body {
   gap: 12px;
 }
 
+/* ── Composable Workshop Phase 1 Modules (Slice 1D) ──────────────────────── */
+
+.ws-mod-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ws-gap);
+  min-width: 0;
+  width: 100%;
+}
+
+.ws-mod-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.ws-mod-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.ws-mod-title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.25;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.ws-mod-subtitle {
+  margin: 0;
+  font-size: var(--ws-meta-size);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.ws-mod-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: var(--ws-gap);
+  min-width: 0;
+}
+
+.ws-mod-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ws-gap);
+  min-width: 0;
+}
+
+.ws-mod-card {
+  min-width: 0;
+}
+
+.ws-mod-card-selected {
+  border-color: var(--accent);
+  background: var(--ws-accent-tint);
+}
+
+.ws-mod-card-stale {
+  border-left: 4px solid var(--warn);
+}
+
+.ws-mod-card-tampered {
+  border: 2px solid var(--danger);
+  background: var(--danger-soft);
+}
+
+.ws-mod-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.ws-mod-card-title {
+  margin: 0;
+  font-size: var(--ws-body-size);
+  line-height: 1.3;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.ws-mod-section-heading {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.ws-mod-body-copy {
+  margin: 0;
+  font-size: var(--ws-body-size);
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+
+.ws-mod-empty-copy {
+  margin: 0;
+  font-size: var(--ws-body-size);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.ws-mod-mono {
+  font-family: var(--font-mono);
+  font-size: var(--ws-meta-size);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.ws-mod-origin {
+  border: 1px solid var(--ws-border-strong);
+  background: var(--ws-surface-muted);
+  color: var(--fg-2);
+}
+
+.ws-mod-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: var(--ws-meta-size);
+  font-weight: 700;
+  line-height: 1.4;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.ws-mod-pill-neutral {
+  background: var(--ws-surface-muted);
+  color: var(--fg-2);
+  border: 1px solid var(--ws-border);
+}
+
+.ws-mod-pill-accent {
+  background: var(--ws-accent-tint);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+
+.ws-mod-pill-ok {
+  background: var(--success-soft);
+  color: var(--success);
+  border: 1px solid var(--success);
+}
+
+.ws-mod-pill-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border: 1px solid var(--warn);
+}
+
+.ws-mod-pill-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid var(--danger);
+}
+
+.ws-mod-alert {
+  padding: 10px 12px;
+  border-radius: var(--ws-radius);
+  font-size: 14px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ws-mod-alert-ok {
+  background: var(--success-soft);
+  color: var(--success);
+  border: 1px solid var(--success);
+}
+
+.ws-mod-alert-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border: 1px solid var(--warn);
+}
+
+.ws-mod-alert-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 2px solid var(--danger);
+}
+
+.ws-mod-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ws-mod-op-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ws-mod-op-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--ws-surface-muted);
+  min-width: 0;
+}
+
+.ws-mod-op-name {
+  font-size: 14px;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.ws-mod-retro-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: var(--ws-border-width) solid var(--ws-border);
+  border-radius: var(--ws-radius);
+  background: var(--ws-surface-muted);
+  min-width: 0;
+}
+
+.ws-mod-retro-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.ws-mod-retro-label {
+  display: block;
+  font-size: var(--ws-meta-size);
+  font-weight: 700;
+  color: var(--fg);
+  margin-bottom: 4px;
+}
+
+.ws-mod-bullet-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+
+.ws-mod-file-chip {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--ws-border);
+}
+
+.ws-mod-steer-form {
+  gap: 8px;
+}
+
+.ws-mod-steer-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.ws-mod-lane-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ws-mod-lane-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--ws-surface-muted);
+}
+
+.ws-mod-hunk-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: var(--ws-border-width) solid var(--ws-border);
+  border-radius: var(--ws-radius);
+  background: var(--ws-surface-muted);
+  min-width: 0;
+}
+
+.ws-mod-diff-pre {
+  margin: 0;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--ws-border);
+  font-family: var(--font-mono);
+  font-size: var(--ws-meta-size);
+  color: var(--fg);
+  overflow-x: auto;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .ws-mod-retro-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
