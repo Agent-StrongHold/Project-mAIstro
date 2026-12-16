@@ -24,6 +24,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from maistro.builders.worktree_resume import WORKTREE_RESUME_EVIDENCE_KEY
 from maistro.runs.lineage import UNKNOWN_COST, export_run_evidence_bundle
 from maistro.runs.model import AttemptStatus
 from maistro.runs.store import RunNotFound
@@ -35,6 +36,11 @@ from services.attention import (
 )
 from services.dag_run_inspection import list_visible_runs, visible_run_detail
 from services.dag_run_store import MAX_RUNS
+from services.workshop_events import (
+    collect_workspace_quota_pace,
+    default_workshop_event_bus,
+    serialize_local_ci_checks,
+)
 from services.workspace_authority import is_member
 
 ALLOWED_STREAM_EVENT_TYPES: frozenset[str] = frozenset(
@@ -48,6 +54,9 @@ ALLOWED_STREAM_EVENT_TYPES: frozenset[str] = frozenset(
         "gate.queued",
         "gate.resolved",
         "run.stale",
+        "ci.trunk_incident",
+        "quota.pace",
+        "worktree.salvaged",
     }
 )
 
@@ -86,6 +95,7 @@ _GATE_ATTENTION_KINDS: frozenset[str] = frozenset(
         "stacked_dependent_runs",
         "builders_repair_exhausted",
         "evolve_pack_promotion",
+        "mandatory_effect_approval",
     }
 )
 
@@ -230,6 +240,58 @@ async def _canonical_events_for_run(
                     },
                 )
             )
+            # Extract worktree salvage/resume provenance attached on canonical Attempts.
+            att_model = await run_store.get_attempt(attempt_id) if attempt_id else None
+            att_result = getattr(att_model, "result", None) if att_model is not None else None
+            att_meta = att_result.get("metadata") if isinstance(att_result, Mapping) else None
+            wt_evidence = (
+                att_meta.get(WORKTREE_RESUME_EVIDENCE_KEY)
+                if isinstance(att_meta, Mapping)
+                else None
+            )
+            if isinstance(wt_evidence, Mapping):
+                salvaged_at = str(
+                    wt_evidence.get("resumed_at")
+                    or wt_evidence.get("salvaged_at")
+                    or att.get("finished_at")
+                    or now_iso
+                )
+                branch = str(wt_evidence.get("branch") or "")
+                digest = str(
+                    wt_evidence.get("tree_digest_after")
+                    or wt_evidence.get("salvage_tree_digest")
+                    or wt_evidence.get("tree_digest")
+                    or ""
+                )
+                emitted.append(
+                    (
+                        f"worktree.salvaged:{run_id}:{attempt_id}:{digest or branch}",
+                        {
+                            "event_type": "worktree.salvaged",
+                            "run_id": run_id,
+                            "node_run_id": node_run_id,
+                            "attempt_id": attempt_id,
+                            "timestamp": salvaged_at,
+                            "actor": "System",
+                            "tier": "info",
+                            "wait_age": _wait_age_seconds(salvaged_at, now=now),
+                            "origin": "builders.worktree_resume",
+                            "payload": {
+                                "branch": branch,
+                                "source": str(wt_evidence.get("source") or "worktree_resume"),
+                                "tree_digest": digest,
+                                "patch_applied": bool(wt_evidence.get("patch_applied", False)),
+                                "conflicts": list(wt_evidence.get("conflicts") or ()),
+                                "files_salvaged": list(
+                                    wt_evidence.get("files_salvaged")
+                                    or wt_evidence.get("untracked_restored")
+                                    or ()
+                                ),
+                                "warning": str(wt_evidence.get("warning") or ""),
+                            },
+                        },
+                    )
+                )
             issued_at = att.get("lease_issued_at")
             expires_at = att.get("lease_expires_at")
             if status == AttemptStatus.RUNNING.value and issued_at:
@@ -319,6 +381,7 @@ async def _canonical_events_for_run(
                         "tree_digest_before": str(report.get("tree_digest_before") or ""),
                         "tree_digest_after": str(report.get("tree_digest_after") or ""),
                         "secondary_lanes": list(report.get("secondary_lanes") or ()),
+                        "local_ci_checks": serialize_local_ci_checks(report.get("local_ci_checks")),
                         "summary": str(report.get("summary") or ""),
                     },
                 },
@@ -447,8 +510,57 @@ def _attention_stream_events(
             )
             continue
 
+        if kind == "ci_trunk_incident":
+            signature = str(ev_map.get("signature") or source_id)
+            affected_run_ids = [str(r) for r in (ev_map.get("affected_run_ids") or ())]
+            emitted.append(
+                (
+                    f"ci.trunk_incident:{signature}:{','.join(sorted(affected_run_ids))}",
+                    {
+                        "event_type": "ci.trunk_incident",
+                        "run_id": affected_run_ids[0] if affected_run_ids else None,
+                        "node_run_id": None,
+                        "attempt_id": None,
+                        "timestamp": now_iso,
+                        "actor": "System",
+                        "tier": "blocking",
+                        "wait_age": 0,
+                        "origin": "builders.ci_triage",
+                        "payload": {
+                            "signature": signature,
+                            "affected_run_ids": affected_run_ids,
+                            "affected_lanes": list(
+                                ev_map.get("affected_lanes") or affected_run_ids
+                            ),
+                            "lane_count": int(ev_map.get("lane_count") or len(affected_run_ids)),
+                            "classification": str(ev_map.get("classification") or "trunk_incident"),
+                            "is_dependency_advisory": bool(
+                                ev_map.get("is_dependency_advisory", False)
+                            ),
+                            "why": str(ev_map.get("why") or reason),
+                            "actions": list(
+                                ev_map.get("actions") or ["pause_affected", "resume_when_green"]
+                            ),
+                        },
+                    },
+                )
+            )
+            continue
+
         if kind in _GATE_ATTENTION_KINDS:
             pending_gates += 1
+            gate_payload: dict[str, Any] = {
+                "source_kind": kind,
+                "source_id": source_id,
+                "attention_class": att_class,
+                "reason": reason,
+                "answer_href": item.get("answer_href"),
+                "actions": list(ev_map.get("actions") or ()),
+            }
+            if kind == "mandatory_effect_approval":
+                gate_payload["effect_class"] = ev_map.get("effect_class")
+                gate_payload["mandatory_approval"] = True
+                gate_payload["autonomy_mode"] = ev_map.get("autonomy_mode")
             emitted.append(
                 (
                     f"gate.queued:{kind}:{source_id}:{att_class}",
@@ -462,14 +574,7 @@ def _attention_stream_events(
                         "tier": tier,
                         "wait_age": 0,
                         "origin": "attention",
-                        "payload": {
-                            "source_kind": kind,
-                            "source_id": source_id,
-                            "attention_class": att_class,
-                            "reason": reason,
-                            "answer_href": item.get("answer_href"),
-                            "actions": list(ev_map.get("actions") or ()),
-                        },
+                        "payload": gate_payload,
                     },
                 )
             )
@@ -536,6 +641,69 @@ async def collect_workspace_stream_batch(
         attention_body, now=moment
     )
     events.extend(attention_events)
+
+    # Advisory quota pacing & shadow-price snapshots (strictly UNKNOWN != 0%).
+    now_iso = moment.isoformat()
+    for pace in collect_workspace_quota_pace(workspace_id, now=moment):
+        provider = str(pace.get("provider") or "workspace-default")
+        window = str(pace.get("window") or "hourly")
+        status = str(pace.get("status") or "unknown")
+        tier = (
+            "blocking"
+            if status == "exhausted"
+            else "queued"
+            if status in {"hot", "unknown"}
+            else "info"
+        )
+        events.append(
+            (
+                f"quota.pace:{provider}:{window}:{status}",
+                {
+                    "event_type": "quota.pace",
+                    "run_id": None,
+                    "node_run_id": None,
+                    "attempt_id": None,
+                    "timestamp": now_iso,
+                    "actor": "System",
+                    "tier": tier,
+                    "wait_age": 0,
+                    "origin": "quota.pacing",
+                    "payload": pace,
+                },
+            )
+        )
+
+    # Emit worktree.salvaged events recorded via Workshop Event Bus receipts.
+    for receipt in default_workshop_event_bus.list_receipts(workspace_id, limit=50):
+        artifact = receipt.salvage_artifact
+        if receipt.action_taken != "salvage_worktree" or not isinstance(artifact, Mapping):
+            continue
+        salvaged_at = str(artifact.get("salvaged_at") or receipt.recorded_at or now_iso)
+        events.append(
+            (
+                f"worktree.salvaged:receipt:{receipt.receipt_id}",
+                {
+                    "event_type": "worktree.salvaged",
+                    "run_id": receipt.run_id,
+                    "node_run_id": None,
+                    "attempt_id": None,
+                    "timestamp": salvaged_at,
+                    "actor": "System",
+                    "tier": "info",
+                    "wait_age": _wait_age_seconds(salvaged_at, now=moment),
+                    "origin": "builders.worktree_resume",
+                    "payload": {
+                        "branch": str(artifact.get("branch") or ""),
+                        "source": str(artifact.get("source") or "quarantine_salvage"),
+                        "tree_digest": str(artifact.get("tree_digest") or ""),
+                        "patch_applied": False,
+                        "conflicts": list(artifact.get("conflicts") or ()),
+                        "files_salvaged": list(artifact.get("files_salvaged") or ()),
+                        "warning": str(artifact.get("warning") or ""),
+                    },
+                },
+            )
+        )
 
     att_summary = attention_body.get("summary")
     snapshot_payload = {

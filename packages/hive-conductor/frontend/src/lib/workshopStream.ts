@@ -16,7 +16,7 @@
  *     Workspace regardless of how many Workshop modules subscribe simultaneously.
  */
 
-import { apiGet, apiPost } from "./api.ts";
+import { apiGet, apiPost, apiPut } from "./api.ts";
 import { parseHitlAnswerHref, submitHitlAnswer } from "./attention.ts";
 import type { ApprovalTier, CanonicalActor } from "./viewTemplates.ts";
 
@@ -32,6 +32,9 @@ export const ALLOWED_WORKSHOP_STREAM_EVENT_TYPES = [
   "gate.queued",
   "gate.resolved",
   "run.stale",
+  "ci.trunk_incident",
+  "quota.pace",
+  "worktree.salvaged",
 ] as const;
 
 export type WorkshopStreamEventType = (typeof ALLOWED_WORKSHOP_STREAM_EVENT_TYPES)[number];
@@ -141,6 +144,17 @@ export type DiffReviewHunk = {
   decision?: "pending" | "accepted" | "rejected" | "edited";
 };
 
+export type LocalCiCheckStatus = "pass" | "fail" | "blocked" | "timeout" | "skip";
+
+export type LocalCiCheckRow = {
+  name: string;
+  status: LocalCiCheckStatus | string;
+  duration_s?: number;
+  returncode?: number | null;
+  message?: string;
+  reason?: string;
+};
+
 export type VerificationVerdictPayload = {
   verdict: VerificationVerdictValue | string;
   tampered: boolean;
@@ -153,6 +167,7 @@ export type VerificationVerdictPayload = {
   secondary_lanes: Array<SecondaryVerifyLane | Record<string, unknown>>;
   summary: string;
   hunks?: DiffReviewHunk[];
+  local_ci_checks?: LocalCiCheckRow[];
 };
 
 export type GateQueuedPayload = {
@@ -164,6 +179,9 @@ export type GateQueuedPayload = {
   cancel_href?: string | null;
   actions: string[];
   evidence?: Record<string, unknown>;
+  effect_class?: string | null;
+  mandatory_approval?: boolean;
+  autonomy_mode?: string | null;
 };
 
 export type GateResolvedPayload = {
@@ -185,6 +203,57 @@ export type RunStalePayload = {
   threshold_s: number | null;
   attention_class: string;
   reason: string;
+};
+
+export type CiTrunkIncidentPayload = {
+  signature: string;
+  affected_run_ids: string[];
+  affected_lanes?: string[];
+  lane_count?: number;
+  classification: string;
+  is_dependency_advisory?: boolean;
+  why: string;
+  actions: string[];
+};
+
+export type QuotaPaceStatus =
+  | "ok"
+  | "hot"
+  | "exhausted"
+  | "expired"
+  | "not_started"
+  | "unlimited"
+  | "zero_elapsed"
+  | "unknown";
+
+export type QuotaPacePayload = {
+  provider: string;
+  window: string;
+  unit?: string;
+  source?: string;
+  status: QuotaPaceStatus | string;
+  remaining: number | null;
+  cap: number | null;
+  used: number | null;
+  hours_left: number | null;
+  per_hour_budget: number | null;
+  burn_ratio: number | null;
+  variance_pct: number | null;
+  pressure_multiplier: number | null;
+  advisory_only?: boolean;
+  eligible_for_dispatch?: boolean;
+  shadow_price?: number | null;
+  paygo_anchor?: number | null;
+};
+
+export type WorktreeSalvagedPayload = {
+  branch: string;
+  source: string;
+  tree_digest: string;
+  patch_applied?: boolean;
+  conflicts?: string[];
+  files_salvaged?: string[];
+  warning?: string;
 };
 
 export type WorkshopStreamEnvelope<
@@ -214,7 +283,10 @@ export type WorkshopStreamEvent =
   | WorkshopStreamEnvelope<"verification.verdict", VerificationVerdictPayload>
   | WorkshopStreamEnvelope<"gate.queued", GateQueuedPayload>
   | WorkshopStreamEnvelope<"gate.resolved", GateResolvedPayload>
-  | WorkshopStreamEnvelope<"run.stale", RunStalePayload>;
+  | WorkshopStreamEnvelope<"run.stale", RunStalePayload>
+  | WorkshopStreamEnvelope<"ci.trunk_incident", CiTrunkIncidentPayload>
+  | WorkshopStreamEnvelope<"quota.pace", QuotaPacePayload>
+  | WorkshopStreamEnvelope<"worktree.salvaged", WorktreeSalvagedPayload>;
 
 export type AttemptCostEvidenceRecord = {
   attempt_id: string;
@@ -310,6 +382,17 @@ export type WorkshopStaleRecord = RunStalePayload &
     attempt_id: string | null;
   };
 
+export type WorkshopTrunkIncidentRecord = CiTrunkIncidentPayload & TrustStamp;
+
+export type WorkshopQuotaPaceRecord = QuotaPacePayload & TrustStamp;
+
+export type WorkshopWorktreeRecord = WorktreeSalvagedPayload &
+  TrustStamp & {
+    run_id: string | null;
+    node_run_id: string | null;
+    attempt_id: string | null;
+  };
+
 export type WorkshopStreamState = {
   workspaceId: string | null;
   runsById: Record<string, WorkshopRunRecord>;
@@ -320,6 +403,9 @@ export type WorkshopStreamState = {
   verdictsByRunId: Record<string, WorkshopVerdictRecord[]>;
   gatesById: Record<string, WorkshopGateRecord>;
   staleByRunId: Record<string, WorkshopStaleRecord>;
+  trunkIncidentsBySignature: Record<string, WorkshopTrunkIncidentRecord>;
+  quotaPaceByProvider: Record<string, WorkshopQuotaPaceRecord>;
+  worktreeEventsByRunId: Record<string, WorkshopWorktreeRecord[]>;
   attentionSummary: Record<string, unknown>;
   pendingGatesCount: number;
   staleRunsCount: number;
@@ -416,6 +502,9 @@ export function createInitialWorkshopStreamState(
     verdictsByRunId: {},
     gatesById: {},
     staleByRunId: {},
+    trunkIncidentsBySignature: {},
+    quotaPaceByProvider: {},
+    worktreeEventsByRunId: {},
     attentionSummary: {},
     pendingGatesCount: 0,
     staleRunsCount: 0,
@@ -758,6 +847,80 @@ export function applyWorkshopStreamEvent(
         workspaceId: event.workspace_id,
         staleByRunId: nextStale,
         staleRunsCount: Object.keys(nextStale).length,
+        lastSeq: nextSeq,
+        connected: true,
+        error: null,
+      };
+    }
+
+    case "ci.trunk_incident": {
+      const signature = event.payload.signature?.trim() ?? "";
+      if (!signature) return { ...state, lastSeq: nextSeq, connected: true, error: null };
+      const nextIncidents: Record<string, WorkshopTrunkIncidentRecord> = {
+        ...state.trunkIncidentsBySignature,
+        [signature]: {
+          ...event.payload,
+          signature,
+          affected_run_ids: [...(event.payload.affected_run_ids ?? [])],
+          affected_lanes: [...(event.payload.affected_lanes ?? event.payload.affected_run_ids ?? [])],
+          actions: [...(event.payload.actions ?? ["pause_affected", "resume_when_green"])],
+          ...trust,
+        },
+      };
+      return {
+        ...state,
+        workspaceId: event.workspace_id,
+        trunkIncidentsBySignature: nextIncidents,
+        lastSeq: nextSeq,
+        connected: true,
+        error: null,
+      };
+    }
+
+    case "quota.pace": {
+      const provider = event.payload.provider?.trim() ?? "";
+      if (!provider) return { ...state, lastSeq: nextSeq, connected: true, error: null };
+      const normalizedStatus = event.payload.status || "unknown";
+      const nextPace: Record<string, WorkshopQuotaPaceRecord> = {
+        ...state.quotaPaceByProvider,
+        [provider]: {
+          ...event.payload,
+          provider,
+          status: normalizedStatus,
+          advisory_only: event.payload.advisory_only ?? true,
+          ...trust,
+        },
+      };
+      return {
+        ...state,
+        workspaceId: event.workspace_id,
+        quotaPaceByProvider: nextPace,
+        lastSeq: nextSeq,
+        connected: true,
+        error: null,
+      };
+    }
+
+    case "worktree.salvaged": {
+      const runKey = event.run_id || event.payload.branch || "workspace";
+      const existing = state.worktreeEventsByRunId[runKey] ?? [];
+      const record: WorkshopWorktreeRecord = {
+        ...event.payload,
+        conflicts: [...(event.payload.conflicts ?? [])],
+        files_salvaged: [...(event.payload.files_salvaged ?? [])],
+        ...trust,
+        run_id: event.run_id,
+        node_run_id: event.node_run_id,
+        attempt_id: event.attempt_id,
+      };
+      const nextWorktrees: Record<string, WorkshopWorktreeRecord[]> = {
+        ...state.worktreeEventsByRunId,
+        [runKey]: [record, ...existing],
+      };
+      return {
+        ...state,
+        workspaceId: event.workspace_id,
+        worktreeEventsByRunId: nextWorktrees,
         lastSeq: nextSeq,
         connected: true,
         error: null,
@@ -1147,5 +1310,153 @@ export async function settleWorkshopGate(
 
   throw new Error(
     "Cannot settle Workshop gate: no canonical HITL answer_href or cancel_href provided.",
+  );
+}
+
+/* ── Workshop Event Bus & Library Governance Client Helpers (Slice 2G) ──── */
+
+export type WorkshopAutoActionRule = {
+  rule_id: string;
+  trigger: "backlog_status_changed" | "gate_resolved" | "run_paused";
+  enabled: boolean;
+  source_column?: string | null;
+  target_column?: string | null;
+  action: "spawn_builders_dag" | "salvage_worktree" | "wake_workspace_agent";
+  dag_template?: string;
+  pack_id?: string | null;
+  description?: string;
+};
+
+export type WorkshopEventReceiptRecord = {
+  receipt_id: string;
+  workspace_id: string;
+  trigger: string;
+  actor: string;
+  item_id: string | null;
+  run_id: string | null;
+  matched_rule_ids: string[];
+  action_taken: string;
+  holds: Array<{ kind: string; reason: string; blocking_refs: string[] }>;
+  wake_agent: boolean;
+  salvage_artifact: Record<string, unknown> | null;
+  gate_event: Record<string, unknown> | null;
+  recorded_at: string;
+};
+
+export type WorkshopAutoActionsResponse = {
+  workspace_id: string;
+  auto_actions: WorkshopAutoActionRule[];
+  recent_receipts: WorkshopEventReceiptRecord[];
+};
+
+export type WorkshopEventEmitRequest = {
+  trigger: "backlog_status_changed" | "gate_resolved" | "run_paused";
+  item_id?: string | null;
+  source_column?: string | null;
+  target_column?: string | null;
+  run_id?: string | null;
+  issue_number?: number | null;
+  declared_dependencies?: number[];
+  closed_issue_numbers?: number[];
+  declared_surfaces?: string[];
+  open_prs?: Record<string, unknown>[];
+  autonomy_mode?: string;
+  effect_class?: string | null;
+  approval_record?: Record<string, unknown> | null;
+  grant_digest?: string | null;
+  branch?: string | null;
+};
+
+export type WorkshopEventEmitResponse = {
+  action_taken: string;
+  holds: Array<{ kind: string; reason: string; blocking_refs: string[] }>;
+  run_id: string | null;
+  wake_agent: boolean;
+  gate_event: Record<string, unknown> | null;
+  salvage_artifact: Record<string, unknown> | null;
+  receipt: WorkshopEventReceiptRecord;
+};
+
+export type ModelPackTrustStatus = {
+  pack_id: string;
+  name: string;
+  trust_tier: "verified" | "inferred";
+  source: string;
+  updated_at: string;
+};
+
+export type ShadowAgreementRecord = {
+  point: string;
+  total: number;
+  agree: number;
+  rate: number;
+  agreement_pct: number;
+  candidate_errors: number;
+  ready_for_cutover: boolean;
+};
+
+export type PromotionActivationStatusLabel =
+  | "not-declared"
+  | "criteria-pending"
+  | "activated-unproven"
+  | "verified";
+
+export type PromotionActivationRecord = {
+  record_id: string;
+  scope: string;
+  subject: string;
+  new_version: number;
+  activation_criteria: string[];
+  activation_status: PromotionActivationStatusLabel;
+  raw_activation_status: string;
+  receipts_count: number;
+  promoted_at: string;
+};
+
+export type WorkshopLibraryStatusResponse = {
+  workspace_id: string;
+  model_packs: ModelPackTrustStatus[];
+  shadow_agreement: ShadowAgreementRecord[];
+  promotions: PromotionActivationRecord[];
+  computed_at: string;
+};
+
+export async function fetchWorkshopAutoActions(
+  workspaceId: string,
+  fetcher: <T>(path: string) => Promise<T> = apiGet,
+): Promise<WorkshopAutoActionsResponse> {
+  return fetcher<WorkshopAutoActionsResponse>(
+    `/v1/workspaces/${encodeURIComponent(workspaceId)}/workshop/auto-actions`,
+  );
+}
+
+export async function updateWorkshopAutoActions(
+  workspaceId: string,
+  autoActions: readonly WorkshopAutoActionRule[],
+  putter: <T>(path: string, body?: unknown) => Promise<T> = apiPut,
+): Promise<{ workspace_id: string; auto_actions: WorkshopAutoActionRule[] }> {
+  return putter<{ workspace_id: string; auto_actions: WorkshopAutoActionRule[] }>(
+    `/v1/workspaces/${encodeURIComponent(workspaceId)}/workshop/auto-actions`,
+    { auto_actions: [...autoActions] },
+  );
+}
+
+export async function triggerWorkshopEvent(
+  workspaceId: string,
+  body: WorkshopEventEmitRequest,
+  poster: <T>(path: string, payload?: unknown) => Promise<T> = apiPost,
+): Promise<WorkshopEventEmitResponse> {
+  return poster<WorkshopEventEmitResponse>(
+    `/v1/workspaces/${encodeURIComponent(workspaceId)}/workshop/events`,
+    body,
+  );
+}
+
+export async function fetchWorkshopLibraryStatus(
+  workspaceId: string,
+  fetcher: <T>(path: string) => Promise<T> = apiGet,
+): Promise<WorkshopLibraryStatusResponse> {
+  return fetcher<WorkshopLibraryStatusResponse>(
+    `/v1/workspaces/${encodeURIComponent(workspaceId)}/workshop/library-status`,
   );
 }

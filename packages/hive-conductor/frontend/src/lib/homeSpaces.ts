@@ -14,9 +14,9 @@
 import {
   getDefaultViewForSpaceKind,
   isViewTemplateId,
-  type SpaceKind,
-  type ViewTemplateId,
 } from "./viewTemplates.ts";
+import type { SpaceKind, ViewTemplateId } from "./viewTemplates.ts";
+import type { WorkshopModuleId } from "./workshopModules.ts";
 
 export const HOME_SPACES_STORAGE_KEY = "hive_workshop_home_spaces";
 export const OVERVIEW_MODE_STORAGE_KEY = "hive_workshop_overview_mode";
@@ -49,13 +49,41 @@ export type TemplatePackSpaceSpec = {
   viewTemplateId: ViewTemplateId;
 };
 
+export type TemplatePackAutoActionHint = {
+  ruleId: string;
+  trigger: "backlog_status_changed" | "gate_resolved" | "run_paused";
+  targetColumn?: string;
+  action: "spawn_builders_dag" | "salvage_worktree" | "wake_workspace_agent";
+  description: string;
+};
+
 export type TemplatePackDefinition = {
   id: string;
   name: string;
   category: string;
   description: string;
   spaces: readonly TemplatePackSpaceSpec[];
+  /** Optional specialist agent roster materialized when installed. */
+  agents?: readonly string[];
+  /** Optional tested graph templates attached to this pack. */
+  graphTemplates?: readonly string[];
+  /** Optional composable Workshop modules arranged by this pack. */
+  modules?: readonly WorkshopModuleId[];
+  /** Core widgets used when zero optional domain modules are mounted. */
+  coreWidgets?: readonly string[];
+  /** Optional board automatic actions (explicit opt-in; never auto-enabled). */
+  optionalAutoActions?: readonly TemplatePackAutoActionHint[];
+  /** Colour-only Look hook (ADR-091626-ba4f §3; never overrides typography/density/actor colours). */
+  recommendedLookId?: string;
 };
+
+export const STARTER_PERSONA_PACK_IDS = [
+  "engineering",
+  "ops-reliability",
+  "minimal",
+] as const;
+
+export type StarterPersonaPackId = (typeof STARTER_PERSONA_PACK_IDS)[number];
 
 export type ConnectorAddonDefinition = {
   id: string;
@@ -83,6 +111,67 @@ export const ADDABLE_STARTER_SPACES: readonly HomeSpace[] = [
 /** Opt-in domain Template Packs — all disabled until explicitly installed. */
 export const TEMPLATE_PACKS: readonly TemplatePackDefinition[] = [
   {
+    id: "engineering",
+    name: "Engineering",
+    category: "Software",
+    description:
+      "Builders specialists, verify-and-revise & wide-scout graphs, Kanban auto-actions, Fleet Board, Lane Panel, Gate Queue, and Diff Review.",
+    spaces: [
+      { id: "pack-eng-home", name: "Engineering Home", kind: "home", viewTemplateId: "front-page" },
+      { id: "pack-eng-build", name: "Do · Build Queue", kind: "build", viewTemplateId: "stage-board" },
+      { id: "pack-eng-make", name: "Make · Spec & Code", kind: "make", viewTemplateId: "focused-editor" },
+    ],
+    agents: ["Archi", "Tessa", "Mason", "Verifier", "Adversarial", "Refuter"],
+    graphTemplates: ["builders-verify-and-revise", "builders-wide-scout"],
+    modules: ["kanban", "fleet-board", "lane-panel", "gate-queue", "diff-review"],
+    optionalAutoActions: [
+      {
+        ruleId: "eng-in-progress-spawn",
+        trigger: "backlog_status_changed",
+        targetColumn: "in_progress",
+        action: "spawn_builders_dag",
+        description: "Moving a card to In Progress checks holds then admits BuildersDAG.",
+      },
+      {
+        ruleId: "eng-pause-salvage",
+        trigger: "run_paused",
+        action: "salvage_worktree",
+        description: "Pausing or archiving a card triggers worktree quarantine salvage.",
+      },
+    ],
+    recommendedLookId: "studio-paper",
+  },
+  {
+    id: "ops-reliability",
+    name: "Ops / Reliability",
+    category: "Reliability",
+    description:
+      "Fleet Board, Attention Inbox, Graph Canvas, Trunk Incident grouping, advisory quota pacing, and pre-approved read-only scout pattern.",
+    spaces: [
+      { id: "pack-ops-home", name: "Ops Home", kind: "home", viewTemplateId: "front-page" },
+      { id: "pack-ops-do", name: "Do · Incident Queue", kind: "do", viewTemplateId: "decision-stack" },
+    ],
+    agents: ["Read-Only Scout", "Incident Triage"],
+    graphTemplates: ["read-only-wide-scout"],
+    modules: ["fleet-board", "attention-inbox", "graph-canvas"],
+    recommendedLookId: "calm-slate",
+  },
+  {
+    id: "minimal",
+    name: "Minimal",
+    category: "Focused",
+    description:
+      "Home-only calm surface with Agent Bar, Chat Dock, and Goal Strip — zero hard dependency on Kanban, Fleet Board, or Diff Review.",
+    spaces: [
+      { id: "pack-minimal-home", name: "Minimal Home", kind: "home", viewTemplateId: "front-page" },
+    ],
+    agents: ["Workspace Agent"],
+    graphTemplates: [],
+    modules: [],
+    coreWidgets: ["agent-bar", "chat-dock", "goal-strip"],
+    recommendedLookId: "calm-daylight",
+  },
+  {
     id: "socials",
     name: "Socials",
     category: "Publishing",
@@ -100,16 +189,6 @@ export const TEMPLATE_PACKS: readonly TemplatePackDefinition[] = [
     spaces: [
       { id: "pack-artist-commissions", name: "Commissions", kind: "do", viewTemplateId: "stage-board" },
       { id: "pack-artist-references", name: "References", kind: "know", viewTemplateId: "knowledge-grid" },
-    ],
-  },
-  {
-    id: "engineering",
-    name: "Engineering",
-    category: "Software",
-    description: "Build queue board and architecture research notes.",
-    spaces: [
-      { id: "pack-eng-build", name: "Build Queue", kind: "build", viewTemplateId: "stage-board" },
-      { id: "pack-eng-notes", name: "Architecture Notes", kind: "know", viewTemplateId: "knowledge-grid" },
     ],
   },
   {
@@ -133,6 +212,10 @@ export const TEMPLATE_PACKS: readonly TemplatePackDefinition[] = [
     ],
   },
 ];
+
+export function getTemplatePack(packId: string): TemplatePackDefinition | null {
+  return TEMPLATE_PACKS.find((p) => p.id === packId) ?? null;
+}
 
 /** Opt-in external Connectors — all OFF by default until user enables them. */
 export const CONNECTOR_ADDONS: readonly ConnectorAddonDefinition[] = [

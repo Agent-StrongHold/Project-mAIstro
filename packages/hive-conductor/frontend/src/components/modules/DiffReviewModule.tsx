@@ -312,6 +312,46 @@ export function DiffReviewModule({
                   </div>
                 )}
 
+                {/* Local ci-check-map rows (including explicit blocked reasons) */}
+                {(verdict.local_ci_checks?.length ?? 0) > 0 && (
+                  <div className="ws-mod-subblock" data-testid="diff-review-local-ci">
+                    <h3 className="ws-mod-section-heading">Local CI Check-Map</h3>
+                    <div className="ws-mod-lane-list">
+                      {(verdict.local_ci_checks ?? []).map((row) => {
+                        const statusNorm = row.status.toLowerCase();
+                        const pillTone =
+                          statusNorm === "pass"
+                            ? "ws-mod-pill-ok"
+                            : statusNorm === "skip"
+                              ? "ws-mod-pill-neutral"
+                              : statusNorm === "blocked"
+                                ? "ws-mod-pill-warn"
+                                : "ws-mod-pill-danger";
+                        const blockedDetail = row.reason || row.message || "";
+                        return (
+                          <div
+                            key={row.name}
+                            className="ws-mod-lane-row"
+                            data-ci-status={statusNorm}
+                            data-testid={`local-ci-row-${row.name}`}
+                          >
+                            <span className="ws-mod-mono">{row.name}</span>
+                            <span className={`ws-mod-pill ${pillTone}`}>{statusNorm}</span>
+                            {typeof row.duration_s === "number" && (
+                              <span className="ws-mod-subtitle">{row.duration_s.toFixed(1)}s</span>
+                            )}
+                            {blockedDetail && (
+                              <span className="ws-mod-subtitle">
+                                {statusNorm === "blocked" ? `Blocked: ${blockedDetail}` : blockedDetail}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Hunk-level review seam */}
                 <div className="ws-mod-subblock" data-testid="diff-review-hunk-seam">
                   <h3 className="ws-mod-section-heading">Per-Hunk Review</h3>

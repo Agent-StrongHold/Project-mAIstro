@@ -43,12 +43,14 @@ from maistro.graph.durable_runs import (
 from maistro.graph.durable_runs.hitl import hitl_deadline, settlement_time
 from maistro.graph.nodes.base import PAUSE_AWAITING_HUMAN_APPROVAL, PAUSE_AWAITING_HUMAN_REVIEW
 from maistro.runs.model import AttemptStatus
+from maistro.security.sentinel.approval_effects import requires_human_approval
 from services import engine as engine_service
 from services.dag_run_inspection import list_visible_runs
 from services.dag_run_store import MAX_RUNS
 from services.interactions import _delivery_of, _delivery_status, _reviewer_binding
 from services.model_store import JsonStore
 from services.optimizer import DECISION_PENDING, list_proposals
+from services.workshop_events import detect_workspace_trunk_incidents
 from services.workspace_authority import hitl_membership_mutation_lock, is_member
 
 DISMISSALS_STORE = "attention_dismissals"
@@ -248,6 +250,37 @@ def _human_item(
     if delivery is not None:
         evidence["delivery"] = delivery
         evidence["delivery_status"] = _delivery_status(delivery)
+
+    # Mandatory APPROVAL_REQUIRED_EFFECTS gate projection (SPEC-121626-52fd @AC-10):
+    # non-bypassable effects elevate to blocking mandatory_effect_approval items
+    # carrying the effect class and canonical HITL answer_href.
+    raw_effect = str(
+        pending.payload.get("effect_class") or pending.payload.get("mandatory_effect") or ""
+    ).strip()
+    if raw_effect and requires_human_approval(raw_effect):
+        effect_class = raw_effect.lower()
+        autonomy_mode = str(pending.payload.get("autonomy_mode") or "autonomous")
+        evidence["actor"] = "gate"
+        evidence["run_id"] = pending.run_id
+        evidence["effect_class"] = effect_class
+        evidence["mandatory_approval"] = True
+        evidence["autonomy_mode"] = autonomy_mode
+        evidence["actions"] = ["approve", "deny"]
+        evidence["interruption"] = "blocking"
+        return _Item(
+            source_kind="mandatory_effect_approval",
+            source_id=f"{pending.run_id}/{pending.node_id}",
+            workspace_id=record.run.workspace_id,
+            attention_class="blocking",
+            reason=(
+                f"Mandatory human approval required for effect '{effect_class}' "
+                f"on run {pending.run_id} at node {pending.node_id}"
+            ),
+            evidence=evidence,
+            answer_href=answer_href,
+            deadline=deadline,
+        )
+
     return _Item(
         source_kind="hitl_node_run",
         source_id=f"{pending.run_id}/{pending.node_id}",
@@ -537,6 +570,54 @@ def _failed_item(summary: dict[str, Any]) -> _Item:
     )
 
 
+async def _trunk_incident_items(
+    user_id: str,
+    workspace_id: str,
+    *,
+    now: datetime,
+) -> list[_Item]:
+    """Collapse cross-lane CI failures / verified advisories into grouped Trunk Incident cards."""
+    runs = [
+        summary
+        for summary in await list_visible_runs(user_id, limit=MAX_RUNS)
+        if summary.get("workspace_id") == workspace_id
+    ]
+    if not runs:
+        return []
+    try:
+        run_store = getattr(engine_service.get_engine(), "run_store", None)
+    except RuntimeError:
+        run_store = None
+    incidents = await detect_workspace_trunk_incidents(runs, run_store=run_store, now=now)
+    items: list[_Item] = []
+    for inc in incidents:
+        signature = str(inc["signature"])
+        affected_run_ids = list(inc["affected_run_ids"])
+        items.append(
+            _Item(
+                source_kind="ci_trunk_incident",
+                source_id=signature,
+                workspace_id=workspace_id,
+                attention_class="severity",
+                reason=str(inc["why"]),
+                evidence={
+                    "actor": "system",
+                    "signature": signature,
+                    "affected_run_ids": affected_run_ids,
+                    "affected_lanes": list(inc["affected_lanes"]),
+                    "lane_count": int(inc["lane_count"]),
+                    "classification": str(inc["classification"]),
+                    "is_dependency_advisory": bool(inc["is_dependency_advisory"]),
+                    "why": str(inc["why"]),
+                    "actions": list(inc["actions"]),
+                    "interruption": "blocking",
+                },
+                answer_href=None,
+            )
+        )
+    return items
+
+
 async def _run_health_items(
     user_id: str,
     workspace_id: str,
@@ -550,6 +631,32 @@ async def _run_health_items(
         if summary.get("workspace_id") != workspace_id:
             continue
         status = str(summary.get("status") or "")
+        pending_effect = str(summary.get("pending_effect_class") or "").strip()
+        if pending_effect and requires_human_approval(pending_effect):
+            run_id = str(summary.get("id") or "")
+            node_id = str(summary.get("paused_node_id") or "approval_gate")
+            items.append(
+                _Item(
+                    source_kind="mandatory_effect_approval",
+                    source_id=f"{run_id}/{node_id}",
+                    workspace_id=workspace_id,
+                    attention_class="blocking",
+                    reason=(
+                        f"Mandatory human approval required for effect '{pending_effect.lower()}' "
+                        f"on run {run_id}"
+                    ),
+                    evidence={
+                        "actor": "gate",
+                        "run_id": run_id,
+                        "effect_class": pending_effect.lower(),
+                        "mandatory_approval": True,
+                        "autonomy_mode": str(summary.get("autonomy_mode") or "autonomous"),
+                        "actions": ["approve", "deny"],
+                        "interruption": "blocking",
+                    },
+                    answer_href=f"/v1/hitl/{run_id}/{node_id}/answer",
+                )
+            )
         if status == "failed":
             if _is_repair_budget_exhausted(summary):
                 items.append(_repair_exhausted_item(summary))
@@ -1070,6 +1177,18 @@ async def list_attention(
             stale_heartbeat_threshold=stale_heartbeat_threshold,
         )
     )
+    items.extend(await _trunk_incident_items(user_id, workspace_id, now=now))
+    # Deduplicate mandatory_effect_approval when both a durable HITL pause and
+    # a run-summary projection surface the exact same run/node gate.
+    seen_mandatory: set[str] = set()
+    deduped_items: list[_Item] = []
+    for item in items:
+        if item.source_kind == "mandatory_effect_approval":
+            if item.source_id in seen_mandatory:
+                continue
+            seen_mandatory.add(item.source_id)
+        deduped_items.append(item)
+    items = deduped_items
     # MessageBoard + OptimizationInbox MERGE (#1049): same projection, no
     # second lifecycle store. Proactive/optimizer suggestions default to Waiting.
     items.extend(_message_items(workspace_id=workspace_id))

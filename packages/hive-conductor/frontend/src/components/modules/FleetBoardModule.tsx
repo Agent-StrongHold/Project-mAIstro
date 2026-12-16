@@ -20,11 +20,34 @@ import {
 } from "../../lib/workshopStream";
 import type {
   WorkshopHeartbeatRecord,
+  WorkshopQuotaPaceRecord,
   WorkshopRunRecord,
 } from "../../lib/workshopStream";
 import { useAssist } from "../../hooks/useWorkshopLayers";
 import { useWorkshopStream } from "../../hooks/useWorkshopStream";
 import { ActorBadge, TierBadge, WaitAge } from "../views/PresentationPrimitives";
+
+function quotaPaceTone(status: string): string {
+  const normalized = status.toLowerCase();
+  if (normalized === "ok" || normalized === "unlimited" || normalized === "zero_elapsed") {
+    return "ws-mod-pill-ok";
+  }
+  if (normalized === "exhausted" || normalized === "expired") {
+    return "ws-mod-pill-danger";
+  }
+  // UNKNOWN, hot, and not_started NEVER render green!
+  return "ws-mod-pill-warn";
+}
+
+function formatQuotaPaceMetric(row: WorkshopQuotaPaceRecord): string {
+  const status = row.status.toLowerCase();
+  if (status === "unknown" || row.used === null || row.cap === null) {
+    return "UNKNOWN";
+  }
+  if (row.cap <= 0) return "0/0";
+  const pct = Math.round((row.used / row.cap) * 100);
+  return `${pct}% used`;
+}
 
 function findLatestHeartbeatForRun(
   runId: string,
@@ -72,6 +95,7 @@ export function FleetBoardModule({
   streamState,
   selectedRunId = null,
   onSelectRun,
+  onTrunkIncidentAction,
   mountedModules,
 }: FleetBoardModuleProps) {
   const hookAssist = useAssist();
@@ -80,6 +104,8 @@ export function FleetBoardModule({
   const stream = streamState ?? liveStream;
 
   const runs = Object.values(stream.runsById);
+  const trunkIncidents = Object.values(stream.trunkIncidentsBySignature);
+  const quotaPaceRows = Object.values(stream.quotaPaceByProvider);
   const softDeps = evaluateSoftDependencies("fleet-board", mountedModules ?? []);
 
   return (
@@ -98,6 +124,7 @@ export function FleetBoardModule({
           <p className="ws-mod-subtitle">
             {runs.length} {runs.length === 1 ? "run" : "runs"} · {stream.staleRunsCount} stale ·{" "}
             {stream.pendingGatesCount} waiting {stream.pendingGatesCount === 1 ? "gate" : "gates"}
+            {trunkIncidents.length > 0 ? ` · ${trunkIncidents.length} trunk incident` : ""}
           </p>
         </div>
         <div className="ws-meta-row">
@@ -113,6 +140,90 @@ export function FleetBoardModule({
       {stream.error && (
         <div className="ws-mod-alert ws-mod-alert-warn" role="status">
           {stream.error}
+        </div>
+      )}
+
+      {/* Grouped Trunk Incident Banner */}
+      {trunkIncidents.length > 0 && (
+        <div className="ws-mod-stack" data-testid="fleet-trunk-incidents">
+          {trunkIncidents.map((inc) => (
+            <article
+              key={inc.signature}
+              className="ws-card ws-mod-card ws-mod-card-tampered"
+              data-trunk-signature={inc.signature}
+              data-testid="fleet-trunk-incident-card"
+            >
+              <div className="ws-meta-row" style={{ justifyContent: "space-between" }}>
+                <div className="ws-meta-row">
+                  <ActorBadge actor={normalizeStreamActor(inc.actor || "System")} assist={resolvedAssist} />
+                  <TierBadge tier={normalizeStreamTier(inc.tier || "blocking")} assist={resolvedAssist} />
+                </div>
+                <WaitAge sinceIso={inc.timestamp || null} />
+              </div>
+              <div className="ws-meta-row">
+                <span className="ws-origin-stamp ws-mod-origin" data-origin={inc.origin}>
+                  {inc.origin}
+                </span>
+                <span className="ws-mod-pill ws-mod-pill-danger">Trunk Incident</span>
+                <span className="ws-mod-mono">{inc.signature}</span>
+                <span className="ws-mod-pill ws-mod-pill-warn">
+                  {inc.affected_run_ids.length} affected {inc.affected_run_ids.length === 1 ? "run" : "runs"}
+                </span>
+              </div>
+              <p className="ws-mod-body-copy">{inc.why}</p>
+              <div className="ws-actions-row">
+                <button
+                  type="button"
+                  className="ws-btn ws-btn-danger"
+                  onClick={() =>
+                    void onTrunkIncidentAction?.(inc.signature, "pause_affected", inc.affected_run_ids)
+                  }
+                >
+                  Pause affected
+                </button>
+                <button
+                  type="button"
+                  className="ws-btn"
+                  onClick={() =>
+                    void onTrunkIncidentAction?.(inc.signature, "resume_when_green", inc.affected_run_ids)
+                  }
+                >
+                  Resume when green
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      {/* Advisory Quota Pacing & Shadow-Price Strip (UNKNOWN != 0%) */}
+      {quotaPaceRows.length > 0 && (
+        <div className="ws-card ws-mod-card" data-testid="fleet-quota-pace-strip">
+          <div className="ws-meta-row" style={{ justifyContent: "space-between" }}>
+            <strong className="ws-mod-section-heading">Quota Pacing &amp; Shadow Price (Advisory)</strong>
+            <span className="ws-origin-stamp ws-mod-origin" data-origin="quota.pacing">
+              quota.pacing
+            </span>
+          </div>
+          <div className="ws-meta-row">
+            {quotaPaceRows.map((row) => {
+              const isUnknown = row.status.toLowerCase() === "unknown" || row.used === null;
+              return (
+                <span
+                  key={`${row.provider}:${row.window}`}
+                  className={`ws-mod-pill ${quotaPaceTone(row.status)}`}
+                  data-quota-status={row.status.toLowerCase()}
+                  data-quota-unknown={isUnknown ? "true" : "false"}
+                  data-testid={`fleet-quota-${row.provider}`}
+                >
+                  {row.provider}: {isUnknown ? "UNKNOWN" : `${row.status.toUpperCase()} (${formatQuotaPaceMetric(row)})`}
+                  {typeof row.shadow_price === "number" && Number.isFinite(row.shadow_price)
+                    ? ` · shadow ${formatCostUsd(row.shadow_price)}`
+                    : ""}
+                </span>
+              );
+            })}
+          </div>
         </div>
       )}
 

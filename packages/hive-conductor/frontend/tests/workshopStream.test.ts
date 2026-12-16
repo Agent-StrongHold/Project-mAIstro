@@ -99,7 +99,7 @@ describe("workshopStream — exhaustive SSE reducer over all 9 event types", () 
   });
 
   it("handles every allowlisted SSE event_type cleanly and updates normalized maps", () => {
-    assert.equal(ALLOWED_WORKSHOP_STREAM_EVENT_TYPES.length, 9);
+    assert.equal(ALLOWED_WORKSHOP_STREAM_EVENT_TYPES.length, 12);
 
     // 1. snapshot (including explicit UNKNOWN cost preservation!)
     state = applyWorkshopStreamEvent(

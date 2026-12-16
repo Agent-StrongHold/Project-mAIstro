@@ -613,7 +613,7 @@ describe("Slice 1D — Phase 1 Composable Modules standalone SSR rendering & tru
     assert.ok(html.includes("Cost: UNKNOWN"));
   });
 
-  it("WorkshopModuleSlot renders honest Phase 2 placeholders carrying all 4 trust fields", () => {
+  it("WorkshopModuleSlot renders all 4 Phase 2 modules cleanly carrying all 4 trust fields", () => {
     const empty = createInitialWorkshopStreamState("ws-1");
     for (const phase2Id of ["kanban", "command-thread", "graph-canvas", "library"] as const) {
       const html = renderToStaticMarkup(
@@ -625,7 +625,7 @@ describe("Slice 1D — Phase 1 Composable Modules standalone SSR rendering & tru
         }),
       );
       assert.ok(html.includes(`data-module-id="${phase2Id}"`));
-      assert.ok(html.includes('data-module-status="unmounted-phase2"'));
+      assert.ok(html.includes(`data-testid="module-${phase2Id}"`));
       assert.ok(html.includes("data-actor="));
       assert.ok(html.includes("data-tier="));
       assert.ok(html.includes("data-origin="));

@@ -3,7 +3,7 @@ id: SPEC-121626-52fd
 title: "Builders verification, retrospectives, lock-free evidence export, and Workshop run stream"
 repo: maistro-engine
 kind: spec
-status: In Progress
+status: Tests Passing
 created: 2026-12-16
 accepted: 2026-12-16
 history:
@@ -19,6 +19,9 @@ history:
   - status: In Progress
     date: 2026-12-16
     reason: Wave 1 (Slices 1A, 1B, 1C) implementation started on isolated worktree
+  - status: Tests Passing
+    date: 2026-12-16
+    reason: Slices 1A through 2G implemented and verified across core, backend, and frontend suites (AC-1 through AC-16 proven)
 substrate:
   - maistro-engine#ADR-121626-c306
   - maistro-engine#ADR-121326-2861
@@ -44,7 +47,19 @@ tests:
   - packages/maistro-core/tests/builders/test_independent_verifier.py
   - packages/maistro-core/tests/builders/test_attempt_retro.py
   - packages/maistro-core/tests/runs/test_evidence_export.py
+  - packages/maistro-core/tests/builders/test_delegation_grants.py
+  - packages/maistro-core/tests/builders/test_worktree_resume.py
+  - packages/maistro-core/tests/builders/test_dispatch_context.py
+  - packages/maistro-core/tests/builders/test_local_ci.py
+  - packages/maistro-core/tests/builders/test_ci_triage.py
+  - packages/maistro-core/tests/router/test_shadow_pricing.py
+  - packages/maistro-core/tests/quota/test_pacing.py
+  - packages/maistro-core/tests/governance/test_shadow_and_activation.py
   - packages/hive-conductor/backend/tests/test_workshop_stream_and_evidence.py
+  - packages/hive-conductor/backend/tests/test_workshop_phase2_integration.py
+  - packages/hive-conductor/frontend/tests/workshopStream.test.ts
+  - packages/hive-conductor/frontend/tests/workshopModules.test.ts
+  - packages/hive-conductor/frontend/tests/workshopPhase2.test.ts
 ac-modules:
   AC-1: maistro.builders.verifier
   AC-2: maistro.builders.verifier
@@ -54,6 +69,12 @@ ac-modules:
   AC-6: maistro.builders.retro
   AC-7: maistro.runs.lineage
   AC-8: maistro.runs.lineage
+  AC-10: maistro.builders.grants
+  AC-11: maistro.builders.worktree_resume
+  AC-12: maistro.builders.context
+  AC-13: maistro.builders.ci_triage
+  AC-14: maistro.quota.pacing
+  AC-15: maistro.governance.shadow
 layer: Orchestration
 owners:
   - '@BlakeMatthews-dev'
@@ -232,22 +253,22 @@ Feature: Fleet and Factory integration across Maistro Builders and Composable Wo
     And Minimal persona deployments operate cleanly with zero engineering modules installed
 ```
 
-<!-- ac-state: unproven AC-1 - implemented and verified in Slice 1A -->
-<!-- ac-state: unproven AC-2 - implemented and verified in Slice 1A -->
-<!-- ac-state: unproven AC-3 - implemented and verified in Slice 1A -->
-<!-- ac-state: unproven AC-4 - implemented and verified in Slice 1A -->
-<!-- ac-state: unproven AC-5 - implemented and verified in Slice 1B -->
-<!-- ac-state: unproven AC-6 - implemented and verified in Slice 1B -->
-<!-- ac-state: unproven AC-7 - implemented and verified in Slice 1C -->
-<!-- ac-state: unproven AC-8 - implemented and verified in Slice 1C -->
-<!-- ac-state: unproven AC-9 - deferred to Wave 2 Slice 1D -->
-<!-- ac-state: unproven AC-10 - deferred to Phase 2 Slice 2A -->
-<!-- ac-state: unproven AC-11 - deferred to Phase 2 Slice 2B -->
-<!-- ac-state: unproven AC-12 - deferred to Phase 2 Slice 2C -->
-<!-- ac-state: unproven AC-13 - deferred to Phase 2 Slice 2D -->
-<!-- ac-state: unproven AC-14 - deferred to Phase 2 Slice 2E -->
-<!-- ac-state: unproven AC-15 - deferred to Phase 2 Slice 2F -->
-<!-- ac-state: unproven AC-16 - deferred to Phase 2 Slice 2G -->
+<!-- ac-state: proven AC-1 - verified in packages/maistro-core/tests/builders/test_independent_verifier.py -->
+<!-- ac-state: proven AC-2 - verified in packages/maistro-core/tests/builders/test_independent_verifier.py -->
+<!-- ac-state: proven AC-3 - verified in packages/maistro-core/tests/builders/test_independent_verifier.py -->
+<!-- ac-state: proven AC-4 - verified in packages/maistro-core/tests/builders/test_independent_verifier.py -->
+<!-- ac-state: proven AC-5 - verified in packages/maistro-core/tests/builders/test_attempt_retro.py -->
+<!-- ac-state: proven AC-6 - verified in packages/maistro-core/tests/builders/test_attempt_retro.py -->
+<!-- ac-state: proven AC-7 - verified in packages/maistro-core/tests/runs/test_evidence_export.py -->
+<!-- ac-state: proven AC-8 - verified in packages/hive-conductor/backend/tests/test_workshop_stream_and_evidence.py -->
+<!-- ac-state: proven AC-9 - verified in packages/hive-conductor/frontend/tests/workshopModules.test.ts and workshopStream.test.ts -->
+<!-- ac-state: proven AC-10 - verified in packages/maistro-core/tests/builders/test_delegation_grants.py and test_workshop_phase2_integration.py -->
+<!-- ac-state: proven AC-11 - verified in packages/maistro-core/tests/builders/test_worktree_resume.py and test_workshop_phase2_integration.py -->
+<!-- ac-state: proven AC-12 - verified in packages/maistro-core/tests/builders/test_dispatch_context.py and test_workshop_phase2_integration.py -->
+<!-- ac-state: proven AC-13 - verified in packages/maistro-core/tests/builders/test_local_ci.py, test_ci_triage.py, and test_workshop_phase2_integration.py -->
+<!-- ac-state: proven AC-14 - verified in packages/maistro-core/tests/router/test_shadow_pricing.py, packages/maistro-core/tests/quota/test_pacing.py, and test_workshop_phase2_integration.py -->
+<!-- ac-state: proven AC-15 - verified in packages/maistro-core/tests/governance/test_shadow_and_activation.py and test_workshop_phase2_integration.py -->
+<!-- ac-state: proven AC-16 - verified in packages/hive-conductor/backend/tests/test_workshop_phase2_integration.py and packages/hive-conductor/frontend/tests/workshopPhase2.test.ts -->
 
 ## Testing
 

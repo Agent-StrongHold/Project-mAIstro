@@ -1,22 +1,22 @@
 /** Declarative Workshop Module Slot Renderer (`WorkshopModuleSlot`).
  *
- * Resolves any allowlisted `WorkshopModuleId` via an exhaustive TypeScript
- * `switch` with a `never` guard. Phase 1 modules render live; Phase 2 module
- * IDs render an honest unavailable placeholder carrying all 4 required trust
- * fields so unmounted optional modules never crash or silently drop.
+ * Resolves every allowlisted `WorkshopModuleId` (Phase 1 & Phase 2) via an
+ * exhaustive TypeScript `switch` with a `never` guard. Every module renders
+ * completely standalone with all 4 required Workshop trust fields.
  */
 
 import type { AssistPreferences } from "../../lib/assist";
-import { assistText } from "../../lib/assist";
-import { getWorkshopModuleContract } from "../../lib/workshopModules";
 import type { WorkshopModuleSlotProps } from "../../lib/workshopModules";
 import { useAssist } from "../../hooks/useWorkshopLayers";
-import { ActorBadge, TierBadge, WaitAge } from "../views/PresentationPrimitives";
 import { AttentionInboxModule } from "./AttentionInboxModule";
+import { CommandThreadModule } from "./CommandThreadModule";
 import { DiffReviewModule } from "./DiffReviewModule";
 import { FleetBoardModule } from "./FleetBoardModule";
 import { GateQueueModule } from "./GateQueueModule";
+import { GraphCanvasModule } from "./GraphCanvasModule";
+import { KanbanModule } from "./KanbanModule";
 import { LanePanelModule } from "./LanePanelModule";
+import { LibraryModule } from "./LibraryModule";
 
 function assertNeverModule(value: never): never {
   throw new Error(`Unhandled WorkshopModuleId: ${String(value)}`);
@@ -35,6 +35,25 @@ export function WorkshopModuleSlot({
   onExportEvidence,
   onHunkDecision,
   onSettleGate,
+  onTrunkIncidentAction,
+  kanbanItems,
+  wipLimits,
+  autoActions,
+  discoveryProposals,
+  campaign,
+  onTransitionItem,
+  onPinProposal,
+  onDismissProposal,
+  commandDecisions,
+  onSendMessage,
+  graphTitle,
+  graphNodes,
+  graphEdges,
+  onSelectNode,
+  libraryStatus,
+  installedPackIds,
+  onInstallPack,
+  onUninstallPack,
 }: WorkshopModuleSlotProps) {
   const hookAssist = useAssist();
   const resolvedAssist: AssistPreferences = assist ?? hookAssist;
@@ -48,6 +67,7 @@ export function WorkshopModuleSlot({
           streamState={streamState}
           selectedRunId={runId}
           onSelectRun={onSelectRun}
+          onTrunkIncidentAction={onTrunkIncidentAction}
           mountedModules={mountedModules}
         />
       );
@@ -98,42 +118,69 @@ export function WorkshopModuleSlot({
           attentionItems={attentionItems}
           onSelectRun={onSelectRun}
           onSettleGate={onSettleGate}
+          onTrunkIncidentAction={onTrunkIncidentAction}
           mountedModules={mountedModules}
         />
       );
 
     case "kanban":
-    case "command-thread":
-    case "graph-canvas":
-    case "library": {
-      const contract = getWorkshopModuleContract(moduleId);
-      const label = contract
-        ? assistText(contract.name, contract.plainName, resolvedAssist)
-        : moduleId;
       return (
-        <section
-          className="ws-card"
-          aria-label={label}
-          data-module-id={moduleId}
-          data-module-status="unmounted-phase2"
-          data-testid={`module-placeholder-${moduleId}`}
-        >
-          <div className="ws-meta-row">
-            <ActorBadge actor="system" assist={resolvedAssist} />
-            <TierBadge tier="acts_alone" assist={resolvedAssist} />
-            <WaitAge sinceIso={null} />
-            <span className="ws-origin-stamp ws-mod-origin" data-origin="workshop.registry">
-              workshop.registry
-            </span>
-          </div>
-          <h2 className="ws-mod-title">{label}</h2>
-          <p className="ws-mod-empty-copy">
-            Optional module &ldquo;{moduleId}&rdquo; is registered in the Workshop catalog and
-            ships in Phase 2 (Slice 2G). Execution and gate settlement remain unaffected without it.
-          </p>
-        </section>
+        <KanbanModule
+          workspaceId={workspaceId}
+          assist={resolvedAssist}
+          streamState={streamState}
+          items={kanbanItems}
+          wipLimits={wipLimits}
+          autoActions={autoActions}
+          discoveryProposals={discoveryProposals}
+          campaign={campaign}
+          onTransitionItem={onTransitionItem}
+          onPinProposal={onPinProposal}
+          onDismissProposal={onDismissProposal}
+          mountedModules={mountedModules}
+        />
       );
-    }
+
+    case "command-thread":
+      return (
+        <CommandThreadModule
+          workspaceId={workspaceId}
+          assist={resolvedAssist}
+          streamState={streamState}
+          decisions={commandDecisions}
+          onSendMessage={onSendMessage}
+          mountedModules={mountedModules}
+        />
+      );
+
+    case "graph-canvas":
+      return (
+        <GraphCanvasModule
+          workspaceId={workspaceId}
+          runId={runId}
+          assist={resolvedAssist}
+          streamState={streamState}
+          graphTitle={graphTitle}
+          nodes={graphNodes}
+          edges={graphEdges}
+          onSelectNode={onSelectNode}
+          mountedModules={mountedModules}
+        />
+      );
+
+    case "library":
+      return (
+        <LibraryModule
+          workspaceId={workspaceId}
+          assist={resolvedAssist}
+          streamState={streamState}
+          libraryStatus={libraryStatus}
+          installedPackIds={installedPackIds}
+          onInstallPack={onInstallPack}
+          onUninstallPack={onUninstallPack}
+          mountedModules={mountedModules}
+        />
+      );
 
     default:
       return assertNeverModule(moduleId);

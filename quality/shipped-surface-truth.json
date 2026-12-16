@@ -974,6 +974,26 @@
       "effect_owner": "services.stacked_run_decisions (SqliteDecisionStreamStore + CanonicalEventPublisher)"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/workshop_stream.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/workshop/auto-actions",
+      "handler": "put_workshop_auto_actions",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "configures opt-in per-Workspace Workshop Event Bus automatic action rules (404 outside membership, 403 viewer on write; Slice 2G / ADR-121626-c306)",
+      "effect_owner": "services.workshop_events.auto_actions_store + audit log"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/workshop_stream.py",
+      "method": "POST",
+      "route": "/{workspace_id}/workshop/events",
+      "handler": "post_workshop_event",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "evaluates Workshop Event Bus triggers through Sentinel APPROVAL_REQUIRED_EFFECTS, DelegationGrant validation, and check_admission_holds before admitting canonical Runs via RunStore or invoking worktree quarantine salvage (Slice 2G / ADR-121626-c306)",
+      "effect_owner": "services.workshop_events.WorkshopEventBus -> engine.run_store + audit log"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/home.py",
       "method": "POST",
       "route": "/{workspace_id}/home/adaptive/compose",

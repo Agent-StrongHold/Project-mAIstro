@@ -23,10 +23,72 @@ import {
   normalizeStreamTier,
   UNKNOWN_COST,
 } from "../../lib/workshopStream";
-import type { WorkshopStaleRecord } from "../../lib/workshopStream";
+import type {
+  WorkshopQuotaPaceRecord,
+  WorkshopStaleRecord,
+  WorkshopTrunkIncidentRecord,
+} from "../../lib/workshopStream";
 import { useAssist } from "../../hooks/useWorkshopLayers";
 import { useWorkshopStream } from "../../hooks/useWorkshopStream";
 import { ActorBadge, TierBadge, WaitAge } from "../views/PresentationPrimitives";
+
+function collectTrunkIncidents(
+  streamIncidents: Record<string, WorkshopTrunkIncidentRecord>,
+  attentionItems: readonly AttentionItem[],
+): WorkshopTrunkIncidentRecord[] {
+  const bySig = new Map<string, WorkshopTrunkIncidentRecord>();
+  for (const inc of Object.values(streamIncidents)) {
+    bySig.set(inc.signature, inc);
+  }
+  for (const item of attentionItems) {
+    if (item.source_kind !== "ci_trunk_incident") continue;
+    const ev = item.evidence ?? {};
+    const signature =
+      typeof ev.signature === "string" && ev.signature ? ev.signature : item.source_id;
+    if (bySig.has(signature)) continue;
+    const affected = Array.isArray(ev.affected_run_ids)
+      ? ev.affected_run_ids.filter((r): r is string => typeof r === "string")
+      : [];
+    const actions = Array.isArray(ev.actions)
+      ? ev.actions.filter((a): a is string => typeof a === "string")
+      : ["pause_affected", "resume_when_green"];
+    bySig.set(signature, {
+      signature,
+      affected_run_ids: affected,
+      affected_lanes: affected,
+      lane_count: affected.length,
+      classification: typeof ev.classification === "string" ? ev.classification : "trunk_incident",
+      is_dependency_advisory: Boolean(ev.is_dependency_advisory),
+      why: typeof ev.why === "string" && ev.why ? ev.why : item.reason,
+      actions,
+      actor: "System",
+      tier: "blocking",
+      wait_age: 0,
+      origin: "builders.ci_triage",
+      timestamp: "",
+    });
+  }
+  return [...bySig.values()];
+}
+
+function inboxQuotaTone(status: string): string {
+  const normalized = status.toLowerCase();
+  if (normalized === "ok" || normalized === "unlimited" || normalized === "zero_elapsed") {
+    return "ws-mod-pill-ok";
+  }
+  if (normalized === "exhausted" || normalized === "expired") {
+    return "ws-mod-pill-danger";
+  }
+  return "ws-mod-pill-warn";
+}
+
+function inboxQuotaUsage(row: WorkshopQuotaPaceRecord): string {
+  if (row.status.toLowerCase() === "unknown" || row.used === null || row.cap === null) {
+    return "UNKNOWN";
+  }
+  if (row.cap <= 0) return "0/0";
+  return `${Math.round((row.used / row.cap) * 100)}% used`;
+}
 
 function extractDeadlineIso(item: AttentionItem): string | null {
   const ev = item.evidence ?? {};
@@ -76,6 +138,7 @@ export function AttentionInboxModule({
   attentionItems = [],
   onSelectRun,
   onSettleGate,
+  onTrunkIncidentAction,
   mountedModules,
 }: AttentionInboxModuleProps) {
   const hookAssist = useAssist();
@@ -90,9 +153,13 @@ export function AttentionInboxModule({
     .filter((row): row is { item: AttentionItem; deadlineIso: string } => row.deadlineIso !== null)
     .sort((a, b) => Date.parse(a.deadlineIso) - Date.parse(b.deadlineIso));
   const staleAlerts = collectStaleAlerts(stream.staleByRunId, attentionItems);
+  const trunkIncidents = collectTrunkIncidents(stream.trunkIncidentsBySignature, attentionItems);
+  const quotaPaceRows = Object.values(stream.quotaPaceByProvider);
   const activeRuns = Object.values(stream.runsById);
 
   const hasAnything =
+    trunkIncidents.length > 0 ||
+    quotaPaceRows.length > 0 ||
     pendingGates.length > 0 ||
     deadlineItems.length > 0 ||
     staleAlerts.length > 0 ||
@@ -112,6 +179,7 @@ export function AttentionInboxModule({
             {assistText("Attention Inbox", "Important Updates", resolvedAssist)}
           </h2>
           <p className="ws-mod-subtitle">
+            {trunkIncidents.length > 0 ? `${trunkIncidents.length} trunk incident · ` : ""}
             {pendingGates.length} urgent gates · {staleAlerts.length} stale workers ·{" "}
             {activeRuns.length} runs
           </p>
@@ -139,6 +207,94 @@ export function AttentionInboxModule({
         </article>
       ) : (
         <div className="ws-mod-stack">
+          {/* 0. Grouped Trunk Incidents */}
+          {trunkIncidents.length > 0 && (
+            <div className="ws-mod-subblock" data-testid="inbox-trunk-incidents">
+              <h3 className="ws-mod-section-heading">Trunk Incidents ({trunkIncidents.length})</h3>
+              <div className="ws-mod-stack">
+                {trunkIncidents.map((inc) => (
+                  <article
+                    key={`trunk:${inc.signature}`}
+                    className="ws-card ws-mod-card ws-mod-card-tampered"
+                    data-trunk-signature={inc.signature}
+                  >
+                    <div className="ws-meta-row" style={{ justifyContent: "space-between" }}>
+                      <div className="ws-meta-row">
+                        <ActorBadge actor="system" assist={resolvedAssist} />
+                        <TierBadge tier="urgent" assist={resolvedAssist} />
+                      </div>
+                      <WaitAge sinceIso={inc.timestamp || null} />
+                    </div>
+                    <div className="ws-meta-row">
+                      <span className="ws-origin-stamp ws-mod-origin" data-origin={inc.origin}>
+                        {inc.origin}
+                      </span>
+                      <span className="ws-mod-pill ws-mod-pill-danger">Trunk Incident</span>
+                      <span className="ws-mod-mono">{inc.signature}</span>
+                      <span className="ws-mod-pill ws-mod-pill-warn">
+                        {inc.affected_run_ids.length} affected
+                      </span>
+                    </div>
+                    <p className="ws-mod-body-copy">{inc.why}</p>
+                    <div className="ws-actions-row">
+                      <button
+                        type="button"
+                        className="ws-btn ws-btn-danger"
+                        onClick={() =>
+                          void onTrunkIncidentAction?.(inc.signature, "pause_affected", inc.affected_run_ids)
+                        }
+                      >
+                        Pause affected
+                      </button>
+                      <button
+                        type="button"
+                        className="ws-btn"
+                        onClick={() =>
+                          void onTrunkIncidentAction?.(inc.signature, "resume_when_green", inc.affected_run_ids)
+                        }
+                      >
+                        Resume
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 0b. Advisory Quota Pacing & Shadow-Price Strip */}
+          {quotaPaceRows.length > 0 && (
+            <div className="ws-mod-subblock" data-testid="inbox-quota-pace">
+              <h3 className="ws-mod-section-heading">Quota Pacing &amp; Shadow Price</h3>
+              <div className="ws-card ws-mod-card">
+                <div className="ws-meta-row">
+                  <ActorBadge actor="system" assist={resolvedAssist} />
+                  <TierBadge tier="acts_alone" assist={resolvedAssist} />
+                  <WaitAge sinceIso={quotaPaceRows[0]?.timestamp || null} />
+                  <span className="ws-origin-stamp ws-mod-origin" data-origin="quota.pacing">
+                    quota.pacing
+                  </span>
+                </div>
+                <div className="ws-meta-row">
+                  {quotaPaceRows.map((row) => {
+                    const isUnknown = row.status.toLowerCase() === "unknown" || row.used === null;
+                    return (
+                      <span
+                        key={`${row.provider}:${row.window}`}
+                        className={`ws-mod-pill ${inboxQuotaTone(row.status)}`}
+                        data-quota-unknown={isUnknown ? "true" : "false"}
+                      >
+                        {row.provider}: {isUnknown ? "UNKNOWN" : `${row.status.toUpperCase()} (${inboxQuotaUsage(row)})`}
+                        {typeof row.shadow_price === "number" && Number.isFinite(row.shadow_price)
+                          ? ` · shadow ${formatCostUsd(row.shadow_price)}`
+                          : ""}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
           {/* 1. Urgent Gates */}
           {pendingGates.length > 0 && (
             <div className="ws-mod-subblock" data-testid="inbox-urgent-gates">

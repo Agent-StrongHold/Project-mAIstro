@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "lint": "node ../../../scripts/lint-frontend.mjs && node scripts/check-shell-boundary.mjs && npm run check:keyboard",
     "test": "npm run test:unit",
-    "test:unit": "node --import ./tests/tsx-hook.mjs --test tests/workshopLayers.test.ts tests/workshopStream.test.ts tests/workshopModules.test.ts",
+    "test:unit": "node --import ./tests/tsx-hook.mjs --test tests/workshopLayers.test.ts tests/workshopStream.test.ts tests/workshopModules.test.ts tests/workshopPhase2.test.ts",
     "check:keyboard": "node scripts/check-keyboard-controls.mjs",
     "gen:api": "openapi-typescript openapi.json -o src/api/types.gen.ts"
   },

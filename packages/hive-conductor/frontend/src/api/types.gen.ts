@@ -6431,6 +6431,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/workshop/auto-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workshop Auto Actions
+         * @description List opt-in Workshop automatic action rules and recent bounded receipts.
+         */
+        get: operations["get_workshop_auto_actions_v1_workspaces__workspace_id__workshop_auto_actions_get"];
+        /**
+         * Put Workshop Auto Actions
+         * @description Configure opt-in board automatic actions for one Workspace.
+         */
+        put: operations["put_workshop_auto_actions_v1_workspaces__workspace_id__workshop_auto_actions_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/workshop/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Workshop Event
+         * @description Emit a Workshop Event Bus trigger (checking Sentinel gates & admission holds first).
+         */
+        post: operations["post_workshop_event_v1_workspaces__workspace_id__workshop_events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/workshop/library-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workshop Library Status
+         * @description Read-only ModelPack trust tiers, PackRefinery shadow agreement, and activation proof.
+         */
+        get: operations["get_workshop_library_status_v1_workspaces__workspace_id__workshop_library_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -7788,6 +7852,49 @@ export interface components {
             /** Task Id */
             task_id: string;
         };
+        /** EmitWorkshopEventBody */
+        EmitWorkshopEventBody: {
+            /** Approval Record */
+            approval_record?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Autonomy Mode
+             * @default human-review-required
+             */
+            autonomy_mode: string;
+            /** Branch */
+            branch?: string | null;
+            /** Closed Issue Numbers */
+            closed_issue_numbers?: number[];
+            /** Declared Dependencies */
+            declared_dependencies?: number[];
+            /** Declared Surfaces */
+            declared_surfaces?: string[];
+            /** Effect Class */
+            effect_class?: string | null;
+            /** Grant Digest */
+            grant_digest?: string | null;
+            /** Issue Number */
+            issue_number?: number | null;
+            /** Item Id */
+            item_id?: string | null;
+            /** Open Prs */
+            open_prs?: {
+                [key: string]: unknown;
+            }[];
+            /** Run Id */
+            run_id?: string | null;
+            /** Source Column */
+            source_column?: string | null;
+            /** Target Column */
+            target_column?: string | null;
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "backlog_status_changed" | "gate_resolved" | "run_paused";
+        };
         /**
          * EvidenceItem
          * @description A piece of source truth the project was given — not generated.
@@ -8681,6 +8788,11 @@ export interface components {
              */
             max_actions: number;
         };
+        /** PutAutoActionsBody */
+        PutAutoActionsBody: {
+            /** Auto Actions */
+            auto_actions?: components["schemas"]["WorkshopAutoAction"][];
+        };
         /** PutEntryBody */
         PutEntryBody: {
             /** Key */
@@ -9502,6 +9614,45 @@ export interface components {
             title: string;
             /** Type */
             type: string;
+        };
+        /**
+         * WorkshopAutoAction
+         * @description Declarative opt-in rule binding a Workshop event to a governed action.
+         */
+        WorkshopAutoAction: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "spawn_builders_dag" | "salvage_worktree" | "wake_workspace_agent";
+            /**
+             * Dag Template
+             * @default builders-verify-and-revise
+             */
+            dag_template: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /** Pack Id */
+            pack_id?: string | null;
+            /** Rule Id */
+            rule_id: string;
+            /** Source Column */
+            source_column?: string | null;
+            /** Target Column */
+            target_column?: string | null;
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "backlog_status_changed" | "gate_resolved" | "run_paused";
         };
         /**
          * Workspace
@@ -21329,6 +21480,146 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Workspace"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workshop_auto_actions_v1_workspaces__workspace_id__workshop_auto_actions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_workshop_auto_actions_v1_workspaces__workspace_id__workshop_auto_actions_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutAutoActionsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_workshop_event_v1_workspaces__workspace_id__workshop_events_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmitWorkshopEventBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workshop_library_status_v1_workspaces__workspace_id__workshop_library_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

@@ -1712,6 +1712,30 @@ body {
   overflow-wrap: anywhere;
 }
 
+.ws-mod-meter-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--ws-surface-muted);
+  border: 1px solid var(--ws-border);
+  overflow: hidden;
+}
+
+.ws-mod-meter-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.ws-mod-svg-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--ws-border);
+  border-radius: var(--ws-radius);
+  background: var(--ws-surface-muted);
+  padding: 8px;
+}
+
 @media (max-width: 720px) {
   .ws-mod-retro-grid {
     grid-template-columns: minmax(0, 1fr);

@@ -19,10 +19,8 @@ import {
   toggleConnector,
   uninstallTemplatePack,
 } from "../lib/homeSpaces";
-import {
-  BUILTIN_VIEW_TEMPLATES,
-  type ViewTemplateId,
-} from "../lib/viewTemplates";
+import { BUILTIN_VIEW_TEMPLATES } from "../lib/viewTemplates";
+import type { ViewTemplateId } from "../lib/viewTemplates";
 import { useHomeSpaces } from "../hooks/useWorkshopLayers";
 
 export function TemplateLibraryModal({
@@ -163,6 +161,26 @@ export function TemplateLibraryModal({
                     <span style={{ fontSize: 12, color: "var(--muted)" }}>
                       Adds: {pack.spaces.map((s) => s.name).join(" · ")}
                     </span>
+                    {(pack.modules?.length ?? 0) > 0 && (
+                      <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                        Modules: {(pack.modules ?? []).join(" · ")}
+                      </span>
+                    )}
+                    {(pack.coreWidgets?.length ?? 0) > 0 && (
+                      <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                        Core widgets: {(pack.coreWidgets ?? []).join(" · ")} (zero engineering module deps)
+                      </span>
+                    )}
+                    {(pack.agents?.length ?? 0) > 0 && (
+                      <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                        Agents: {(pack.agents ?? []).join(", ")}
+                      </span>
+                    )}
+                    {pack.recommendedLookId && (
+                      <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                        Colour Look hook: {pack.recommendedLookId}
+                      </span>
+                    )}
                     <div className="ws-actions-row">
                       {installed ? (
                         <button

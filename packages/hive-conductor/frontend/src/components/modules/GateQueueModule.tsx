@@ -46,6 +46,7 @@ const GATE_SOURCE_KINDS = new Set([
   "stacked_run_decision",
   "stacked_dependent_runs",
   "evolve_pack_promotion",
+  "mandatory_effect_approval",
 ]);
 
 function extractStackedEvidence(
@@ -245,6 +246,13 @@ export function GateQueueModule({
             const tier = normalizeStreamTier(gate.tier || gate.attention_class);
             const isBusy = busyKey === gate.gateKey;
             const isRepairExhausted = gate.source_kind === "builders_repair_exhausted";
+            const isMandatoryEffect =
+              gate.source_kind === "mandatory_effect_approval" || Boolean(gate.mandatory_approval);
+            const effectClass =
+              gate.effect_class ??
+              (typeof gate.evidence?.effect_class === "string"
+                ? gate.evidence.effect_class
+                : null);
             const isStacked =
               gate.source_kind === "stacked_run_decision" ||
               gate.source_kind === "stacked_dependent_runs";
@@ -259,6 +267,7 @@ export function GateQueueModule({
                 key={gate.gateKey}
                 className="ws-card ws-mod-card"
                 data-gate-kind={gate.source_kind}
+                data-mandatory-effect={effectClass ?? undefined}
                 data-testid={`gate-card-${gate.source_kind}`}
               >
                 <div className="ws-meta-row" style={{ justifyContent: "space-between" }}>
@@ -274,6 +283,14 @@ export function GateQueueModule({
                     {gate.origin}
                   </span>
                   <span className="ws-mod-pill ws-mod-pill-warn">{gate.source_kind}</span>
+                  {isMandatoryEffect && (
+                    <span
+                      className="ws-mod-pill ws-mod-pill-danger"
+                      data-testid="gate-mandatory-effect-badge"
+                    >
+                      APPROVAL REQUIRED: {effectClass ?? "mandatory_effect"}
+                    </span>
+                  )}
                   {gate.run_id && <span className="ws-mod-mono">{gate.run_id}</span>}
                 </div>
 
@@ -498,31 +515,33 @@ export function GateQueueModule({
                     >
                       Deny
                     </button>
-                    <button
-                      type="button"
-                      className="ws-btn"
-                      disabled={isBusy || (!gate.answer_href && !onSettleGate)}
-                      onClick={() =>
-                        requestSettlement(
-                          gate.gateKey,
-                          `Always allow this gate class for "${gate.source_id}"?`,
-                          "Always allow",
-                          {
-                            sourceKind: gate.source_kind,
-                            sourceId: gate.source_id,
-                            runId: gate.run_id,
-                            action: "always",
-                            answerHref: gate.answer_href,
-                            body: {
-                              ...hitlAnswerBody(pausedReason, "approve", gate.evidence),
-                              scope: "always",
+                    {!isMandatoryEffect && (
+                      <button
+                        type="button"
+                        className="ws-btn"
+                        disabled={isBusy || (!gate.answer_href && !onSettleGate)}
+                        onClick={() =>
+                          requestSettlement(
+                            gate.gateKey,
+                            `Always allow this gate class for "${gate.source_id}"?`,
+                            "Always allow",
+                            {
+                              sourceKind: gate.source_kind,
+                              sourceId: gate.source_id,
+                              runId: gate.run_id,
+                              action: "always",
+                              answerHref: gate.answer_href,
+                              body: {
+                                ...hitlAnswerBody(pausedReason, "approve", gate.evidence),
+                                scope: "always",
+                              },
                             },
-                          },
-                        )
-                      }
-                    >
-                      Always
-                    </button>
+                          )
+                        }
+                      >
+                        Always
+                      </button>
+                    )}
                   </div>
                 )}
               </article>

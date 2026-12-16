@@ -21,6 +21,7 @@ from services.backlog import (
     VersionConflictError,
 )
 from services.request_principal import require_actor_id
+from services.workshop_events import default_workshop_event_bus
 
 from routes.audit import log_audit
 
@@ -163,6 +164,13 @@ async def update_backlog_item(
     item_id: str, body: BacklogUpdate, request: Request
 ) -> dict[str, Any]:
     actor = _actor(request)
+    previous_status: str | None = None
+    if "status" in body.changes:
+        try:
+            prior_detail = await backlog_svc.get_detail(actor, item_id)
+            previous_status = str(prior_detail.get("item", {}).get("status") or "") or None
+        except BacklogError:
+            previous_status = None
     try:
         item = await backlog_svc.update_item(
             actor, item_id, expected_version=body.expected_version, changes=body.changes
@@ -175,6 +183,16 @@ async def update_backlog_item(
         target=item_id,
         detail={"version": item.version, "fields": sorted(body.changes)},
     )
+    if item.workspace_id and "status" in body.changes and item.status != previous_status:
+        await default_workshop_event_bus.emit(
+            item.workspace_id,
+            trigger="backlog_status_changed",
+            actor=actor,
+            item_id=item.id,
+            source_column=previous_status,
+            target_column=item.status,
+            autonomy_mode=item.autonomy_mode,
+        )
     return item.model_dump(mode="json")
 
 
@@ -244,6 +262,16 @@ def _flag_endpoint(flag: str, action: str, value: bool):
         except BacklogError as exc:
             raise _http_error(exc) from exc
         log_audit(f"backlog.item.{action}", actor, target=item_id)
+        if item.workspace_id and value and flag in ("paused", "archived"):
+            await default_workshop_event_bus.emit(
+                item.workspace_id,
+                trigger="run_paused",
+                actor=actor,
+                item_id=item.id,
+                source_column=item.status,
+                target_column=flag,
+                autonomy_mode=item.autonomy_mode,
+            )
         return item.model_dump(mode="json")
 
     return _endpoint

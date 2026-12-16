@@ -17,13 +17,18 @@
 import {
   ALLOWLISTED_BINDINGS,
   REQUIRED_TRUST_FIELDS,
-  type CanonicalBinding,
-  type RequiredTrustField,
+} from "./viewTemplates.ts";
+import type {
+  CanonicalBacklogStatus,
+  CanonicalBinding,
+  RequiredTrustField,
 } from "./viewTemplates.ts";
 import type { AssistPreferences } from "./assist.ts";
 import type { AttentionItem } from "./attention.ts";
 import type {
   RunEvidenceBundle,
+  WorkshopAutoActionRule,
+  WorkshopLibraryStatusResponse,
   WorkshopRetroRecord,
   WorkshopStreamState,
 } from "./workshopStream.ts";
@@ -507,9 +512,11 @@ export function deriveRetroConsensus(retros: readonly WorkshopRetroRecord[]): st
   return repeated;
 }
 
-/* ── Shared Phase 1 Module Prop Types (kept in src/lib/ for typed-client ratchet) ── */
+/* ── Shared Phase 1 & Phase 2 Module Prop Types (kept in src/lib/ for typed-client ratchet) ── */
 
 export type HunkDecisionKind = "accepted" | "rejected" | "edited";
+
+export type TrunkIncidentActionKind = "pause_affected" | "resume_when_green";
 
 export type FleetBoardModuleProps = {
   workspaceId: string | null;
@@ -517,6 +524,11 @@ export type FleetBoardModuleProps = {
   streamState?: WorkshopStreamState;
   selectedRunId?: string | null;
   onSelectRun?: (runId: string) => void;
+  onTrunkIncidentAction?: (
+    signature: string,
+    action: TrunkIncidentActionKind,
+    affectedRunIds: readonly string[],
+  ) => Promise<void> | void;
   mountedModules?: readonly WorkshopModuleId[];
 };
 
@@ -572,6 +584,198 @@ export type AttentionInboxModuleProps = {
   attentionItems?: readonly AttentionItem[];
   onSelectRun?: (runId: string) => void;
   onSettleGate?: (req: GateSettlementRequest) => Promise<void> | void;
+  onTrunkIncidentAction?: (
+    signature: string,
+    action: TrunkIncidentActionKind,
+    affectedRunIds: readonly string[],
+  ) => Promise<void> | void;
+  mountedModules?: readonly WorkshopModuleId[];
+};
+
+/* ── Phase 2 Module Prop & Helper Types (Slice 2G) ─────────────────────── */
+
+export type KanbanHoldKind = "dependency_blocked" | "external_pr_overlap" | "surface_overlap";
+
+export type KanbanHoldRecord = {
+  kind: KanbanHoldKind;
+  reason: string;
+  blocking_refs?: readonly string[];
+};
+
+export type KanbanDiscoveryProposal = {
+  id: string;
+  title: string;
+  reason: string;
+  suggestedStatus?: CanonicalBacklogStatus;
+  source?: string;
+};
+
+export type WorkCampaignFilter = {
+  name?: string;
+  milestone?: string;
+  tags?: readonly string[];
+  budgetCapUsd?: number | null;
+  budgetSpentUsd?: number | null;
+  protectedAreas?: readonly string[];
+};
+
+export type KanbanCardItem = {
+  id: string;
+  title: string;
+  status: CanonicalBacklogStatus;
+  priority?: number;
+  source?: string;
+  risk?: string;
+  autonomy_mode?: string;
+  pinned?: boolean;
+  paused?: boolean;
+  blocked_reason?: string | null;
+  due_at?: string | null;
+  completed_at?: string | null;
+  updated_at?: string | null;
+  created_at?: string | null;
+  milestone?: string | null;
+  tags?: readonly string[];
+  holds?: readonly KanbanHoldRecord[];
+};
+
+export type SevenDayVelocitySummary = {
+  completedLast7d: number;
+  remainingCount: number;
+  ratePerDay: number | null;
+  etaDays: number | null;
+  etaLabel: string;
+};
+
+/** Honest 7-day velocity & ETA from real completion timestamps only (never fabricated). */
+export function computeSevenDayVelocity(
+  items: readonly KanbanCardItem[],
+  nowMs: number = Date.now(),
+): SevenDayVelocitySummary {
+  const windowStartMs = nowMs - 7 * 24 * 60 * 60 * 1000;
+  let completedLast7d = 0;
+  let remainingCount = 0;
+
+  for (const item of items) {
+    if (item.status === "done") {
+      const stamp = item.completed_at ? Date.parse(item.completed_at) : Number.NaN;
+      if (!Number.isNaN(stamp) && stamp >= windowStartMs && stamp <= nowMs) {
+        completedLast7d += 1;
+      }
+    } else {
+      remainingCount += 1;
+    }
+  }
+
+  if (completedLast7d === 0) {
+    return {
+      completedLast7d: 0,
+      remainingCount,
+      ratePerDay: null,
+      etaDays: null,
+      etaLabel:
+        remainingCount === 0
+          ? "All visible items finished"
+          : "ETA unknown (0 completions in last 7d)",
+    };
+  }
+
+  const ratePerDay = completedLast7d / 7;
+  const etaDays = remainingCount === 0 ? 0 : Math.ceil(remainingCount / ratePerDay);
+  return {
+    completedLast7d,
+    remainingCount,
+    ratePerDay,
+    etaDays,
+    etaLabel:
+      remainingCount === 0
+        ? "All visible items finished"
+        : `~${etaDays}d at ${ratePerDay.toFixed(1)}/day (${completedLast7d} done in 7d)`,
+  };
+}
+
+export type KanbanModuleProps = {
+  workspaceId: string | null;
+  assist?: AssistPreferences;
+  streamState?: WorkshopStreamState;
+  items?: readonly KanbanCardItem[];
+  wipLimits?: Partial<Record<CanonicalBacklogStatus, number>>;
+  autoActions?: readonly WorkshopAutoActionRule[];
+  discoveryProposals?: readonly KanbanDiscoveryProposal[];
+  campaign?: WorkCampaignFilter | null;
+  nowMs?: number;
+  onTransitionItem?: (
+    item: KanbanCardItem,
+    nextStatus: CanonicalBacklogStatus,
+  ) => Promise<void> | void;
+  onPinProposal?: (proposal: KanbanDiscoveryProposal) => Promise<void> | void;
+  onDismissProposal?: (proposalId: string) => Promise<void> | void;
+  mountedModules?: readonly WorkshopModuleId[];
+};
+
+export type CommandThreadDecision = {
+  id: string;
+  timestamp: string;
+  summary: string;
+  actor?: string;
+  selectedModelPack?: string | null;
+  modelPackTrust?: "verified" | "inferred" | string;
+  provider?: string | null;
+  shadowPriceUsd?: number | null;
+  pressureMultiplier?: number | null;
+  graphTemplate?: string | null;
+  executionPattern?: string | null;
+  promptChars?: number;
+  retroBudgetChars?: number;
+  maxContextChars?: number;
+};
+
+export type CommandThreadModuleProps = {
+  workspaceId: string | null;
+  assist?: AssistPreferences;
+  streamState?: WorkshopStreamState;
+  decisions?: readonly CommandThreadDecision[];
+  promptChars?: number;
+  retroBudgetChars?: number;
+  maxContextChars?: number;
+  onSendMessage?: (message: string) => Promise<void> | void;
+  mountedModules?: readonly WorkshopModuleId[];
+};
+
+export type GraphCanvasNodeSpec = {
+  nodeId: string;
+  label: string;
+  kind?: string;
+  status?: string;
+  lane?: string;
+};
+
+export type GraphCanvasEdgeSpec = {
+  from: string;
+  to: string;
+  label?: string;
+};
+
+export type GraphCanvasModuleProps = {
+  workspaceId: string | null;
+  runId?: string | null;
+  assist?: AssistPreferences;
+  streamState?: WorkshopStreamState;
+  graphTitle?: string;
+  nodes?: readonly GraphCanvasNodeSpec[];
+  edges?: readonly GraphCanvasEdgeSpec[];
+  onSelectNode?: (nodeId: string) => void;
+  mountedModules?: readonly WorkshopModuleId[];
+};
+
+export type LibraryModuleProps = {
+  workspaceId: string | null;
+  assist?: AssistPreferences;
+  streamState?: WorkshopStreamState;
+  libraryStatus?: WorkshopLibraryStatusResponse | null;
+  installedPackIds?: readonly string[];
+  onInstallPack?: (packId: string) => void;
+  onUninstallPack?: (packId: string) => void;
   mountedModules?: readonly WorkshopModuleId[];
 };
 
@@ -593,4 +797,30 @@ export type WorkshopModuleSlotProps = {
     editedDiff?: string,
   ) => Promise<void> | void;
   onSettleGate?: (req: GateSettlementRequest) => Promise<void> | void;
+  onTrunkIncidentAction?: (
+    signature: string,
+    action: TrunkIncidentActionKind,
+    affectedRunIds: readonly string[],
+  ) => Promise<void> | void;
+  kanbanItems?: readonly KanbanCardItem[];
+  wipLimits?: Partial<Record<CanonicalBacklogStatus, number>>;
+  autoActions?: readonly WorkshopAutoActionRule[];
+  discoveryProposals?: readonly KanbanDiscoveryProposal[];
+  campaign?: WorkCampaignFilter | null;
+  onTransitionItem?: (
+    item: KanbanCardItem,
+    nextStatus: CanonicalBacklogStatus,
+  ) => Promise<void> | void;
+  onPinProposal?: (proposal: KanbanDiscoveryProposal) => Promise<void> | void;
+  onDismissProposal?: (proposalId: string) => Promise<void> | void;
+  commandDecisions?: readonly CommandThreadDecision[];
+  onSendMessage?: (message: string) => Promise<void> | void;
+  graphTitle?: string;
+  graphNodes?: readonly GraphCanvasNodeSpec[];
+  graphEdges?: readonly GraphCanvasEdgeSpec[];
+  onSelectNode?: (nodeId: string) => void;
+  libraryStatus?: WorkshopLibraryStatusResponse | null;
+  installedPackIds?: readonly string[];
+  onInstallPack?: (packId: string) => void;
+  onUninstallPack?: (packId: string) => void;
 };
