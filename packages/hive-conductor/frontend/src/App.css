@@ -386,11 +386,31 @@
   margin: 4px 0;
 }
 
+.chrome-ws-popover[hidden] {
+  display: none !important;
+}
+
 .chrome-ws-extras-row {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   padding: 2px 4px;
+}
+
+.chrome-ws-extras .workspace-share,
+.chrome-ws-extras .workspace-tool-bindings {
+  position: static;
+}
+
+.chrome-ws-extras .workspace-share-panel,
+.chrome-ws-extras .workspace-tool-bindings-panel {
+  left: 0;
+  right: auto;
+  top: calc(100% + 6px);
+  width: 100%;
+  min-width: 0;
+  max-width: min(340px, calc(100vw - 24px));
+  box-sizing: border-box;
 }
 
 .chrome-ws-extras-row .workspace-tab {
@@ -717,6 +737,7 @@
 .home-canvas {
   max-width: var(--container-max, 1240px);
   margin: 0 auto;
+  padding-bottom: 64px;
   display: flex;
   flex-direction: column;
   gap: 24px;
@@ -735,6 +756,16 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.home-eyebrow {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
 .home-greeting {
@@ -2112,11 +2143,37 @@
 
 @media (max-width: 900px) {
   .chrome-tab-bar {
-    gap: 6px;
-    padding: 0 8px;
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 46px;
+    align-items: center;
+    row-gap: 2px;
+    column-gap: 6px;
+    padding: 6px 8px 0;
+  }
+  .chrome-bar-left {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-bottom: 4px;
+  }
+  .chrome-utilities {
+    flex-shrink: 0;
+    padding-bottom: 4px;
+  }
+  .chrome-tab-strip {
+    order: 3;
+    flex: 1 0 100%;
+    width: 100%;
+    height: 36px;
+    padding-top: 2px;
+    border-top: 1px solid color-mix(in srgb, var(--hair) 60%, transparent);
+  }
+  .chrome-ws-pill {
+    max-width: 150px;
+    min-width: 0;
   }
   .chrome-ws-pill-text {
-    max-width: 96px;
+    max-width: 112px;
   }
   .chrome-mobile-menu-btn {
     display: inline-flex;
@@ -2134,8 +2191,11 @@
 }
 
 @media (max-width: 640px) {
-  .chrome-ws-pill {
+  .chrome-util-drawer-dup {
     display: none;
+  }
+  .chrome-ws-pill {
+    max-width: 140px;
   }
   .composition-grid {
     grid-template-columns: 1fr;

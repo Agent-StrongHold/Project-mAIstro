@@ -54,6 +54,7 @@ test("a toast is announced as a status message", async () => {
 
 test("a refused workspace invite is announced as an alert", async () => {
   await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.getByTestId("workspace-switcher-btn").click();
   await page.getByRole("button", { name: /^Share \(/ }).click();
   await page.getByLabel("Invite user id", { exact: true }).fill("nobody-of-that-name");
   // Adding a member used to be refused to the daily user by the permission
@@ -80,6 +81,7 @@ test("a refused workspace invite is announced as an alert", async () => {
 
 test("persona wizard fields are named by their visible labels", async () => {
   await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.getByTestId("workspace-switcher-btn").click();
   await page.getByRole("button", { name: "New persona", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Create a new persona" });
   await expect(dialog).toBeVisible();

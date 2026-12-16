@@ -228,7 +228,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
           <button
             ref={menuButtonRef}
             type="button"
-            className="chrome-mobile-menu-btn"
+            className="chrome-mobile-menu-btn hamburger"
             onClick={() => setDrawerOpen(true)}
             aria-label="Open menu"
             aria-expanded={drawerOpen}
@@ -268,7 +268,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
         <div className="chrome-utilities">
           <button
             type="button"
-            className="chrome-util-btn"
+            className="chrome-util-btn chrome-util-drawer-dup"
             data-testid="open-addon-library"
             onClick={() => setLibraryOpen(true)}
             title="Browse opt-in Template Packs & Connectors"
@@ -280,7 +280,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
           {isAdmin && (
             <NavLink
               to="/credentials"
-              className={({ isActive }) => `chrome-util-btn${isActive ? " active" : ""}`}
+              className={({ isActive }) => `chrome-util-btn chrome-util-drawer-dup${isActive ? " active" : ""}`}
               title="Credentials & LLM Providers"
             >
               <KeyRound size={14} strokeWidth={1.7} aria-hidden="true" />
@@ -290,7 +290,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
 
           <NavLink
             to="/settings"
-            className={({ isActive }) => `chrome-util-btn${isActive ? " active" : ""}`}
+            className={({ isActive }) => `chrome-util-btn chrome-util-drawer-dup${isActive ? " active" : ""}`}
             title="Settings"
           >
             <Settings size={14} strokeWidth={1.7} aria-hidden="true" />

@@ -60,7 +60,7 @@ export default function Home() {
   const [configuringId, setConfiguringId] = useState<string | null>(null);
   const [prompt, setPrompt] = useState("");
   const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const [showEmptyAdaptive, setShowEmptyAdaptive] = useState(false);
+  const [showEmptyAdaptive, setShowEmptyAdaptive] = useState(true);
   const addMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -118,6 +118,11 @@ export default function Home() {
   }, [layout]);
 
   const sections = useMemo(() => projections?.sections ?? [], [projections]);
+
+  const emptyAdaptiveCount = useMemo(
+    () => allRegions.filter((region) => !regionHasVisibleContent(region, sections, configuringId)).length,
+    [allRegions, sections, configuringId],
+  );
 
   const visibleRegions = useMemo(() => {
     if (showEmptyAdaptive) return allRegions;
@@ -198,7 +203,12 @@ export default function Home() {
     );
   };
 
-  const onMove = (region: HomeRegion, position: number) => {
+  const onMove = (region: HomeRegion, visibleTargetPosition: number) => {
+    const targetRegion = visibleRegions[visibleTargetPosition];
+    const fullPosition = targetRegion
+      ? allRegions.findIndex((candidate) => candidate.id === targetRegion.id)
+      : visibleTargetPosition;
+    const position = fullPosition >= 0 ? fullPosition : visibleTargetPosition;
     void control("move the widget", region.id, () =>
       apiPost<HomeLayout & { ok: boolean }>(
         regionControlPath(homeScope(activeWorkspaceId ?? ""), region.id, "move"),
@@ -282,9 +292,10 @@ export default function Home() {
     <div className="home-canvas" data-testid="workspace-home">
       <section className="home-hero" aria-label="Workspace Home">
         <div className="home-hero-heading">
-          <h1 className="home-greeting">
+          <h1 className="home-eyebrow">Home</h1>
+          <p className="home-greeting">
             {activeWorkspace ? activeWorkspace.name : "mAIstro's Workshop"}
-          </h1>
+          </p>
           <p className="home-subtitle">
             Start with a question, open a Project tab above, or add surfaces as you need them.
           </p>
@@ -366,7 +377,7 @@ export default function Home() {
               Show {hiddenEmptyCount} empty adaptive {hiddenEmptyCount === 1 ? "slot" : "slots"}
             </button>
           )}
-          {showEmptyAdaptive && allRegions.length > 0 && (
+          {showEmptyAdaptive && emptyAdaptiveCount > 0 && (
             <button
               type="button"
               className="home-chip home-chip-subtle"

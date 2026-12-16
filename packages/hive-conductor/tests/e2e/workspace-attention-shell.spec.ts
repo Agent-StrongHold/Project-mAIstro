@@ -33,13 +33,16 @@ async function seedActiveWorkspace(p: Page): Promise<WorkspaceRow> {
   return { id: body.id, name: body.name ?? name, active: true };
 }
 
-/** Drive React selection through the tab strip — localStorage alone has raced
+/** Drive React selection through the workspace switcher — localStorage alone has raced
  * past WorkspaceProvider's first paint in CI. */
 async function selectSeededWorkspaceTab(p: Page, name: string, workspaceId: string): Promise<void> {
-  const tab = p.getByRole("tab", { name }).first();
+  const switcher = p.getByTestId("workspace-switcher-btn");
+  await expect(switcher).toBeVisible({ timeout: 15000 });
+  await switcher.click();
+  const tab = p.getByRole("tablist", { name: "Workspaces" }).getByRole("tab", { name }).first();
   await expect(tab).toBeVisible({ timeout: 15000 });
   await tab.click();
-  await expect(tab).toHaveAttribute("aria-selected", "true");
+  await expect(switcher).toContainText(name);
   await p.evaluate((id) => {
     window.localStorage.setItem("hive_active_workspace_id", id);
   }, workspaceId);

@@ -48,6 +48,8 @@ export function WorkspaceTabs({ menuExtras }: { menuExtras?: ReactNode }) {
   useEffect(() => {
     if (!open) return;
     const onDocClick = (event: MouseEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest?.(".persona-wizard-overlay")) return;
       if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
         setOpen(false);
         setCreating(false);
@@ -55,6 +57,7 @@ export function WorkspaceTabs({ menuExtras }: { menuExtras?: ReactNode }) {
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (document.querySelector(".persona-wizard-overlay")) return;
         setOpen(false);
         setCreating(false);
       }
@@ -106,7 +109,7 @@ export function WorkspaceTabs({ menuExtras }: { menuExtras?: ReactNode }) {
   if (!ready) {
     return (
       <div className="chrome-ws-wrap" data-testid="workspace-tabs-skeleton" role="status" aria-busy="true" aria-label="Loading workspaces">
-        <div aria-hidden="true" className="skeleton" style={{ width: 132, height: 28, borderRadius: 999 }} />
+        <div aria-hidden="true" className="skeleton workspace-tab-skeleton" style={{ width: 132, height: 28, borderRadius: 999 }} />
       </div>
     );
   }
@@ -115,7 +118,7 @@ export function WorkspaceTabs({ menuExtras }: { menuExtras?: ReactNode }) {
     return (
       <div className="chrome-ws-wrap">
         <span role="alert" className="workspace-tab-error">
-          Workspaces unavailable
+          Couldn&#39;t load your workspaces.
           <button type="button" onClick={() => void refresh()}>
             Retry
           </button>
@@ -184,20 +187,25 @@ export function WorkspaceTabs({ menuExtras }: { menuExtras?: ReactNode }) {
         <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
       </button>
 
-      {open && (
-        <div className="chrome-ws-popover" role="region" aria-label="Workspaces">
-          <div className="chrome-ws-section-label">Workspaces</div>
-          {live.length === 0 && !creating ? (
-            <div className="chrome-ws-empty">
-              <p>
-                No workspaces yet. A workspace holds its own projects, agent context, and appearance.
-              </p>
-              <button type="button" className="chrome-ws-create-btn" onClick={openCreate}>
-                <Plus size={14} strokeWidth={1.8} aria-hidden="true" />
-                <span>Create workspace</span>
-              </button>
-            </div>
-          ) : (
+      <div
+        className="chrome-ws-popover"
+        role="region"
+        aria-label="Workspaces"
+        hidden={!open}
+      >
+        <div className="chrome-ws-section-label">Workspaces</div>
+        {live.length === 0 && !creating ? (
+          <div className="chrome-ws-empty workspace-empty" role="status">
+            <p>
+              No workspaces yet — a workspace is one persona with its own projects, agent context,
+              and appearance.
+            </p>
+            <button type="button" className="chrome-ws-create-btn workspace-empty-create" onClick={openCreate}>
+              <Plus size={14} strokeWidth={1.8} aria-hidden="true" />
+              <span>Create workspace</span>
+            </button>
+          </div>
+        ) : (
             <div className="chrome-ws-list" role="tablist" aria-label="Workspaces">
               {live.map((w) => {
                 const selected = w.id === activeWorkspaceId;
@@ -340,8 +348,7 @@ export function WorkspaceTabs({ menuExtras }: { menuExtras?: ReactNode }) {
               {error}
             </div>
           )}
-        </div>
-      )}
+      </div>
     </div>
   );
 }

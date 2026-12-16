@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
 import { MessageCircle, X } from "lucide-react";
 import { AGENT_PROMPT_EVENT } from "../lib/addonLibrary";
 import { ApiError, apiGet, apiPost, fallbackMessage } from "../lib/api";
@@ -69,6 +68,7 @@ function WorkspaceAgentConversation({
   onPromptConsumed?: () => void;
 }) {
   const [model, setModel] = useState("");
+  const [modelsLoaded, setModelsLoaded] = useState(false);
   const [session, setSession] = useState<ChatSessionSummary | null>(null);
   const [turns, setTurns] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -83,9 +83,11 @@ function WorkspaceAgentConversation({
 
   // Model catalog: first entry, same resolution as the Chat page.
   useEffect(() => {
+    let cancelled = false;
     fetchModelsCatalog()
       .then((res) => res.json())
       .then((data) => {
+        if (cancelled) return;
         const arr = Array.isArray(data) ? data : data.models || data.data || [];
         const list = arr
           .map((m: { id?: string; name?: string } | string) =>
@@ -94,7 +96,13 @@ function WorkspaceAgentConversation({
           .filter(Boolean);
         if (list.length > 0) setModel(list[0]);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setModelsLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -334,13 +342,13 @@ function WorkspaceAgentConversation({
       if (canCompose && !busy) {
         onPromptConsumed?.();
         void send(initialPrompt);
-      } else if (session && !model) {
+      } else if (session && modelsLoaded && !model) {
         setInput(initialPrompt);
         onPromptConsumed?.();
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [initialPrompt, canCompose, busy, session, model, send, onPromptConsumed]);
+  }, [initialPrompt, canCompose, busy, session, modelsLoaded, model, send, onPromptConsumed]);
 
   return (
     <div
@@ -431,7 +439,6 @@ function WorkspaceAgentConversation({
 
 export function WorkspaceAgentDock() {
   const { activeWorkspaceId } = useWorkspaces();
-  const location = useLocation();
   const [open, setOpen] = useState(false);
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
@@ -469,10 +476,6 @@ export function WorkspaceAgentDock() {
 
   const clearPendingPrompt = useCallback(() => setPendingPrompt(null), []);
 
-  // Home mounts the prominent centered Agent command bar; hide the redundant
-  // floating green FAB on Home while closed so it never overlaps cards.
-  const hideFloatingLauncher = !open && location.pathname === "/home";
-
   return (
     <div className="agent-dock" data-testid="workspace-agent-dock-root" onKeyDown={onKeyDown}>
       {open && (
@@ -504,31 +507,29 @@ export function WorkspaceAgentDock() {
           )}
         </WorkspaceAgentDockPanel>
       )}
-      {!hideFloatingLauncher && (
-        <button
-          ref={launcherRef}
-          type="button"
-          className="agent-dock-launcher"
-          data-testid="workspace-agent-launcher"
-          aria-expanded={open}
-          aria-controls="workspace-agent-panel"
-          onClick={() => {
-            const next = !open;
-            setOpen(next);
-            if (next) {
-              setTimeout(() => {
-                document
-                  .querySelector<HTMLTextAreaElement>(".agent-dock-composer textarea")
-                  ?.focus();
-              }, 0);
-            }
-          }}
-          title="Workshop Agent"
-        >
-          <MessageCircle size={16} strokeWidth={1.5} aria-hidden />
-          <span>Agent</span>
-        </button>
-      )}
+      <button
+        ref={launcherRef}
+        type="button"
+        className="agent-dock-launcher"
+        data-testid="workspace-agent-launcher"
+        aria-expanded={open}
+        aria-controls="workspace-agent-panel"
+        onClick={() => {
+          const next = !open;
+          setOpen(next);
+          if (next) {
+            setTimeout(() => {
+              document
+                .querySelector<HTMLTextAreaElement>(".agent-dock-composer textarea")
+                ?.focus();
+            }, 0);
+          }
+        }}
+        title="Workshop Agent"
+      >
+        <MessageCircle size={16} strokeWidth={1.5} aria-hidden />
+        <span>Agent</span>
+      </button>
     </div>
   );
 }
