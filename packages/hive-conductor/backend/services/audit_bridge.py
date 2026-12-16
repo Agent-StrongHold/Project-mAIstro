@@ -23,12 +23,43 @@ from services.audit_query import AuditPage
 logger = logging.getLogger(__name__)
 
 _main_loop: asyncio.AbstractEventLoop | None = None
+_pending_audit_tasks: set[asyncio.Task[None]] = set()
 
 
 def bind_audit_event_loop(loop: asyncio.AbstractEventLoop | None) -> None:
     """Remember the ASGI loop so sync routes on worker threads can reach the core store."""
     global _main_loop
     _main_loop = loop
+
+
+def _running_loop_or_none() -> asyncio.AbstractEventLoop | None:
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+
+
+def _target_audit_loop(
+    running_loop: asyncio.AbstractEventLoop | None,
+) -> asyncio.AbstractEventLoop | None:
+    if _main_loop is not None and not _main_loop.is_closed():
+        return _main_loop
+    return running_loop
+
+
+async def _write_core_audit_task(audit_log: Any, entry: CoreAuditEntry) -> None:
+    try:
+        await audit_log.log(entry)
+    except Exception:
+        logger.exception("core audit write failed for boundary=%s", entry.boundary)
+
+
+async def write_core_audit(entry: CoreAuditEntry) -> None:
+    """Persist one row to the core audit store directly from async callers."""
+    audit_log = core_audit_log()
+    if audit_log is None:
+        return
+    await _write_core_audit_task(audit_log, entry)
 
 
 def _engine_container() -> Any | None:
@@ -129,12 +160,18 @@ def write_core_audit_sync(entry: CoreAuditEntry) -> None:
         if class_name == "InMemoryAuditLog":
             _sync_in_memory_audit_insert(audit_log, entry)
             return
-        loop = _main_loop
+        running_loop = _running_loop_or_none()
+        loop = _target_audit_loop(running_loop)
         if loop is None:
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                return
+            return
+        if running_loop is loop:
+            # Already on the target event loop thread: calling future.result()
+            # here would deadlock this loop until timeout because the scheduled
+            # coroutine cannot run until the current frame yields.
+            task = loop.create_task(_write_core_audit_task(audit_log, entry))
+            _pending_audit_tasks.add(task)
+            task.add_done_callback(_pending_audit_tasks.discard)
+            return
         if loop.is_running():
             future = asyncio.run_coroutine_threadsafe(audit_log.log(entry), loop)
             future.result(timeout=10)
