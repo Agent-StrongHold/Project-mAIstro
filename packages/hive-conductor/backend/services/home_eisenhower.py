@@ -53,6 +53,7 @@ from services import (
     backlog as backlog_service,
 )
 from services import (
+    dag_agents,
     goal_inspection,
     home_projections,
     project_authority,
@@ -252,7 +253,7 @@ class SourceFreshness(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source: str
-    status: Literal["ok", "unavailable"]
+    status: Literal["ok", "partial", "unavailable"]
     synced_at: str | None = None
     reason: str | None = None
 
@@ -791,6 +792,7 @@ def _hitl_actions(entry: dict[str, Any], ev: dict[str, Any]) -> list[str]:
 
 def _attention_permitted_actions(entry: dict[str, Any], *, can_pin: bool) -> list[str]:
     kind = str(entry.get("source_kind") or "")
+    sid = str(entry.get("source_id") or "")
     ev = _evidence_dict(entry)
     actions = ["open", "move", "snooze"]
     if kind == "hitl_node_run":
@@ -804,7 +806,8 @@ def _attention_permitted_actions(entry: dict[str, Any], *, can_pin: bool) -> lis
         actions.append("dismiss_suggestion")
     else:
         actions.append("delegate")
-    if can_pin:
+    resource_type, _ = _attention_resource(kind, sid)
+    if can_pin and resource_type in _BINDABLE_SUGGESTION_TYPES:
         actions.append("pin_to_home")
     return actions
 
@@ -1274,8 +1277,18 @@ async def _read_attention_source(
     if body is None:
         raise WorkspaceNotVisible(workspace_id)
     _record_sync(workspace_id, "attention", now_iso)
-    sources = [SourceFreshness(source="attention", status="ok", synced_at=now_iso)]
     summary = body.get("summary") if isinstance(body.get("summary"), dict) else {}
+    if summary.get("truncated"):
+        sources = [
+            SourceFreshness(
+                source="attention",
+                status="partial",
+                synced_at=now_iso,
+                reason="canonical Attention output was truncated at its scan/page limit; additional items may remain beyond this window",
+            )
+        ]
+    else:
+        sources = [SourceFreshness(source="attention", status="ok", synced_at=now_iso)]
     if summary.get("hitl_unavailable"):
         sources.append(
             SourceFreshness(
@@ -1435,20 +1448,111 @@ def _one_suggestion(
     )
 
 
-def _build_suggestions(
+async def _lookup_run_project_id(rid: str, run_project_by_id: dict[str, str]) -> str | None:
+    if rid in run_project_by_id:
+        return run_project_by_id[rid]
+    try:
+        record = await dag_agents.get_canonical_run_store().get(rid)
+    except Exception:
+        return None
+    if record is None:
+        return None
+    run = getattr(record, "run", record)
+    return _nonempty_str(getattr(run, "project_id", None))
+
+
+def _lookup_backlog_project_id(
+    rid: str, backlog_by_id: dict[str, Any], goals_by_id: dict[str, dict[str, Any]]
+) -> str | None:
+    bkl = backlog_by_id.get(rid)
+    if bkl is None:
+        return None
+    direct_pid = _nonempty_str(getattr(bkl, "project_id", None))
+    if direct_pid is not None:
+        return direct_pid
+    goal_id = _nonempty_str(getattr(bkl, "goal_id", None))
+    return _nonempty_str(goals_by_id[goal_id].get("project_id")) if goal_id in goals_by_id else None
+
+
+async def _resolve_suggestion_project_id(
+    row: dict[str, Any],
+    *,
+    backlog_by_id: dict[str, Any],
+    goals_by_id: dict[str, dict[str, Any]],
+    run_project_by_id: dict[str, str],
+) -> str | None:
+    direct = _nonempty_str(row.get("project_id"))
+    if direct is not None:
+        return direct
+    item_type = _nonempty_str(row.get("item_type"))
+    rid = _nonempty_str(row.get("resource_id"))
+    if not item_type or not rid:
+        return None
+    if item_type == "backlog_item":
+        return _lookup_backlog_project_id(rid, backlog_by_id, goals_by_id)
+    if item_type == "goal":
+        goal = goals_by_id.get(rid)
+        return _nonempty_str(goal.get("project_id")) if goal is not None else None
+    if item_type == "run":
+        return await _lookup_run_project_id(rid, run_project_by_id)
+    return None
+
+
+def _index_run_projects(
+    attention_rows: list[dict[str, Any]], goal_views: list[dict[str, Any]]
+) -> dict[str, str]:
+    run_project_by_id: dict[str, str] = {}
+    for entry in attention_rows:
+        if entry.get("source_kind") in ("failed_run", "stacked_run_decision"):
+            sid = _nonempty_str(entry.get("source_id"))
+            pid = _extract_attention_project_id(_evidence_dict(entry))
+            if sid and pid:
+                run_project_by_id[sid] = pid
+    for view in goal_views:
+        gpid = _nonempty_str(view.get("project_id"))
+        if not gpid:
+            continue
+        for run in view.get("runs") or []:
+            if isinstance(run, dict):
+                rid = _nonempty_str(run.get("id") or run.get("run_id"))
+                if rid and rid not in run_project_by_id:
+                    run_project_by_id[rid] = gpid
+    return run_project_by_id
+
+
+async def _build_suggestions(
     candidates: list[dict[str, Any]],
     *,
-    root: Project | None,
+    user_id: str,
     workspace_id: str,
+    authorized: dict[str, Project],
+    root: Project | None,
     project_filter: str | None,
+    backlog_items: list[Any],
+    goal_views: list[dict[str, Any]],
+    attention_rows: list[dict[str, Any]],
 ) -> list[AgentSuggestionItem]:
-    if root is None or (project_filter and project_filter != root.project_id):
-        return []
-    proj_ref = AuthorizedProjectRef(
-        project_id=root.project_id, project_name=root.name, workspace_id=workspace_id
-    )
-    items = (_one_suggestion(row, proj_ref) for row in candidates)
-    return [item for item in items if item is not None]
+    backlog_by_id = {str(getattr(i, "id", "")): i for i in backlog_items if getattr(i, "id", None)}
+    goals_by_id = {str(v["goal_id"]): v for v in goal_views if v.get("goal_id")}
+    run_project_by_id = _index_run_projects(attention_rows, goal_views)
+
+    out: list[AgentSuggestionItem] = []
+    for row in candidates:
+        cand_pid = await _resolve_suggestion_project_id(
+            row,
+            backlog_by_id=backlog_by_id,
+            goals_by_id=goals_by_id,
+            run_project_by_id=run_project_by_id,
+        )
+        proj_ref = await _resolve_item_project(user_id, workspace_id, cand_pid, authorized, root)
+        if proj_ref is None:
+            continue
+        if project_filter and proj_ref.project_id != project_filter:
+            continue
+        item = _one_suggestion(row, proj_ref)
+        if item is not None:
+            out.append(item)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1652,7 +1756,7 @@ def _projection_state(
     projects_source = next((s for s in sources if s.source == "projects"), None)
     if projects_source is not None and projects_source.status == "ok" and not authorized:
         return "no_authorized_projects"
-    if any(s.status == "unavailable" for s in sources):
+    if any(s.status in ("unavailable", "partial") for s in sources):
         return "degraded"
     if not items:
         return "empty"
@@ -1721,11 +1825,14 @@ async def list_eisenhower_priorities(
     now: datetime | None = None,
     project_id: str | None = None,
     include_snoozed: bool = False,
+    can_read_attention: bool = False,
 ) -> HomeEisenhowerPayload:
     """Compute the personal Eisenhower projection for one caller in one Workspace.
 
     Rechecks Workspace membership and Project scope on every call before any
-    aggregation, ranking, summarizing, or counting.
+    aggregation, ranking, summarizing, or counting. Canonical Attention evidence
+    (including HITL question payloads) is disclosed only when ``can_read_attention``
+    is explicitly verified (``dags.write``, matching ``routes/attention.py``).
     """
     if await workspace_authority.visible_view(user_id, workspace_id) is None:
         raise WorkspaceNotVisible(workspace_id)
@@ -1741,13 +1848,28 @@ async def list_eisenhower_priorities(
     if project_id is not None and project_id not in authorized:
         raise ProjectNotAuthorizedError(project_id)
 
+    async def _attention_or_gated() -> tuple[list[dict[str, Any]], list[SourceFreshness]]:
+        if not can_read_attention:
+            return (
+                [],
+                [
+                    SourceFreshness(
+                        source="attention",
+                        status="unavailable",
+                        synced_at=None,
+                        reason="Permission 'dags.write' required to read canonical Attention evidence.",
+                    )
+                ],
+            )
+        return await _read_attention_source(user_id, workspace_id, clock, now_iso)
+
     (
         (attention_rows, attention_srcs),
         (goal_views, goals_src),
         (backlog_items, backlog_src),
         (suggestion_rows, suggestions_src),
     ) = await asyncio.gather(
-        _read_attention_source(user_id, workspace_id, clock, now_iso),
+        _attention_or_gated(),
         _read_goals_source(user_id, workspace_id, now_iso),
         _read_backlog_source(user_id, workspace_id, now_iso),
         _read_suggestions_source(user_id, workspace_id, now_iso),
@@ -1786,8 +1908,16 @@ async def list_eisenhower_priorities(
         root=root,
         project_filter=project_id,
     )
-    agent_suggestions = _build_suggestions(
-        suggestion_rows, root=root, workspace_id=workspace_id, project_filter=project_id
+    agent_suggestions = await _build_suggestions(
+        suggestion_rows,
+        user_id=user_id,
+        workspace_id=workspace_id,
+        authorized=authorized,
+        root=root,
+        project_filter=project_id,
+        backlog_items=backlog_items,
+        goal_views=goal_views,
+        attention_rows=attention_rows,
     )
 
     return HomeEisenhowerPayload(
@@ -1821,8 +1951,15 @@ async def _find_live_item(
     *,
     expected_revision: str | None,
     now: datetime,
+    can_read_attention: bool = False,
 ) -> EisenhowerItem:
-    payload = await list_eisenhower_priorities(user_id, workspace_id, now=now, include_snoozed=True)
+    payload = await list_eisenhower_priorities(
+        user_id,
+        workspace_id,
+        now=now,
+        include_snoozed=True,
+        can_read_attention=can_read_attention,
+    )
     live = next((i for i in payload.items if i.item_id == item_id), None)
     if live is None:
         raise EisenhowerConflictError(
@@ -1848,6 +1985,7 @@ async def record_priority_override(
     reason: str = "",
     expected_revision: str | None = None,
     now: datetime | None = None,
+    can_read_attention: bool = False,
 ) -> dict[str, Any]:
     """Record a personal Eisenhower quadrant override (item-only or preference rule).
 
@@ -1856,7 +1994,12 @@ async def record_priority_override(
     """
     clock = now.astimezone(UTC) if now is not None else datetime.now(UTC)
     live = await _find_live_item(
-        user_id, workspace_id, item_id, expected_revision=expected_revision, now=clock
+        user_id,
+        workspace_id,
+        item_id,
+        expected_revision=expected_revision,
+        now=clock,
+        can_read_attention=can_read_attention,
     )
     entry = {
         "quadrant": quadrant,
@@ -1888,10 +2031,19 @@ async def record_priority_override(
 
 
 async def _resolve_live_rule_key(
-    user_id: str, workspace_id: str, item_id: str, clock: datetime
+    user_id: str,
+    workspace_id: str,
+    item_id: str,
+    clock: datetime,
+    *,
+    can_read_attention: bool = False,
 ) -> str | None:
     payload = await list_eisenhower_priorities(
-        user_id, workspace_id, now=clock, include_snoozed=True
+        user_id,
+        workspace_id,
+        now=clock,
+        include_snoozed=True,
+        can_read_attention=can_read_attention,
     )
     live = next((i for i in payload.items if i.item_id == item_id), None)
     if live is None:
@@ -1906,13 +2058,20 @@ async def reset_priority_override(
     item_id: str,
     scope: Literal["item", "preference", "all"] = "all",
     now: datetime | None = None,
+    can_read_attention: bool = False,
 ) -> dict[str, Any]:
     """Reset a caller's personal quadrant override back to computed ordering."""
     if await workspace_authority.visible_view(user_id, workspace_id) is None:
         raise WorkspaceNotVisible(workspace_id)
     clock = now.astimezone(UTC) if now is not None else datetime.now(UTC)
     live_rule_key = (
-        await _resolve_live_rule_key(user_id, workspace_id, item_id, clock)
+        await _resolve_live_rule_key(
+            user_id,
+            workspace_id,
+            item_id,
+            clock,
+            can_read_attention=can_read_attention,
+        )
         if scope in ("preference", "all")
         else None
     )
@@ -1939,11 +2098,17 @@ async def record_priority_snooze(
     duration_minutes: int = 240,
     expected_revision: str | None = None,
     now: datetime | None = None,
+    can_read_attention: bool = False,
 ) -> dict[str, Any]:
     """Record a personal snooze preference. Snooze != answer: never settles HITL."""
     clock = now.astimezone(UTC) if now is not None else datetime.now(UTC)
     live = await _find_live_item(
-        user_id, workspace_id, item_id, expected_revision=expected_revision, now=clock
+        user_id,
+        workspace_id,
+        item_id,
+        expected_revision=expected_revision,
+        now=clock,
+        can_read_attention=can_read_attention,
     )
     until = clock + timedelta(minutes=max(5, min(duration_minutes, 10080)))
     record = {

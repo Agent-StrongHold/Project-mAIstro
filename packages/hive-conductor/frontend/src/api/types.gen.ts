@@ -9506,7 +9506,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "ok" | "unavailable";
+            status: "ok" | "partial" | "unavailable";
             /** Synced At */
             synced_at?: string | null;
         };

@@ -717,11 +717,15 @@ export function HomeEisenhowerMatrix({
     onRevoked();
   }, [onRevoked]);
 
+  const requestSeqRef = useRef(0);
+
   const loadPriorities = useCallback(
     async (opts?: { projectId?: string | null; forceApply?: boolean }) => {
       const targetProject = opts && "projectId" in opts ? opts.projectId : projectFilter;
+      const seq = ++requestSeqRef.current;
       try {
         const next = await fetchHomePriorities(workspaceId, targetProject);
+        if (seq !== requestSeqRef.current) return;
         setLoadError(null);
         setActionError(null);
         setWidgetHidden(next.preferences.widget_hidden);
@@ -741,6 +745,7 @@ export function HomeEisenhowerMatrix({
         setPayload(next);
         setPendingRefresh(null);
       } catch (err) {
+        if (seq !== requestSeqRef.current) return;
         if (isRevocationFailure(err)) {
           clearAllOnRevocation();
           return;
@@ -753,7 +758,9 @@ export function HomeEisenhowerMatrix({
         setLoadError(message);
         setAnnouncement(message);
       } finally {
-        setLoading(false);
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [workspaceId, projectFilter, interacting, payload, clearAllOnRevocation],
@@ -789,7 +796,25 @@ export function HomeEisenhowerMatrix({
   const handleActionError = useCallback(
     async (err: unknown, actionLabel: string) => {
       if (isRevocationFailure(err)) {
-        clearAllOnRevocation();
+        // Distinguish item-level permission refusal / gone item (403/404) from
+        // actual Workspace revocation by rechecking Workspace visibility first.
+        const seq = ++requestSeqRef.current;
+        try {
+          const refreshed = await fetchHomePriorities(workspaceId, projectFilter);
+          if (seq === requestSeqRef.current) {
+            setPayload(refreshed);
+            setPendingRefresh(null);
+          }
+        } catch (recheckErr) {
+          if (seq === requestSeqRef.current && isRevocationFailure(recheckErr)) {
+            clearAllOnRevocation();
+            return;
+          }
+        }
+        const msg = err instanceof ApiError ? err.message : `Couldn't ${actionLabel}.`;
+        setActionError(msg);
+        setAnnouncement(msg);
+        toast(msg, "error");
         return;
       }
       if (isOfflineFailure(err)) {
@@ -813,7 +838,7 @@ export function HomeEisenhowerMatrix({
       setAnnouncement(msg);
       toast(msg, "error");
     },
-    [clearAllOnRevocation, loadPriorities, toast],
+    [workspaceId, projectFilter, clearAllOnRevocation, loadPriorities, toast],
   );
 
   const onMoveSubmit = async (
@@ -1087,7 +1112,8 @@ export function HomeEisenhowerMatrix({
   );
 
   const unavailableSources = useMemo(
-    () => (payload?.sources ?? []).filter((s) => s.status === "unavailable"),
+    () =>
+      (payload?.sources ?? []).filter((s) => s.status === "unavailable" || s.status === "partial"),
     [payload],
   );
   const criticalItems = payload?.critical_items ?? [];
@@ -1645,16 +1671,19 @@ export function HomeEisenhowerMatrix({
                         >
                           Dismiss
                         </button>
-                        {payload.viewer_can_pin && (
-                          <button
-                            type="button"
-                            style={smallBtn}
-                            disabled={busyItemId === s.key}
-                            onClick={() => void onPinAdaptiveSuggestion(s)}
-                          >
-                            Pin to Home
-                          </button>
-                        )}
+                        {payload.viewer_can_pin &&
+                          (s.resource_type === "goal" ||
+                            s.resource_type === "backlog_item" ||
+                            s.resource_type === "run") && (
+                            <button
+                              type="button"
+                              style={smallBtn}
+                              disabled={busyItemId === s.key}
+                              onClick={() => void onPinAdaptiveSuggestion(s)}
+                            >
+                              Pin to Home
+                            </button>
+                          )}
                       </div>
                     </li>
                   ))}

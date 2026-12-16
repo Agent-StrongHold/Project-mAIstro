@@ -111,6 +111,22 @@ def _remove_member(admin_client: TestClient, ws: str, user_id: str) -> None:
     assert r.status_code == 200, r.text
 
 
+def _dags_user_client(username: str = "eisenhower_dags_user") -> TestClient:
+    """Create a non-admin Workspace member elevated ONLY for ``dags.write`` (no workspaces.write)."""
+    stores.users[username] = stores.users["user"].model_copy(
+        update={"id": username, "username": username, "permissions": ["dags.write"]}
+    )
+    client = TestClient(app)
+    login = client.post("/v1/auth/login", json={"username": username, "password": "testpass"})
+    assert login.status_code == 200, login.text
+    elev = client.post(
+        "/v1/auth/elevate",
+        json={"password": "testpass", "permissions": ["dags.write"], "task_id": f"{username}-t"},
+    )
+    assert elev.status_code == 200, elev.text
+    return client
+
+
 def _create_child_project(admin_client: TestClient, ws: str, name: str) -> dict[str, Any]:
     root_r = admin_client.get(f"/v1/workspaces/{ws}/projects/root")
     assert root_r.status_code == 200, root_r.text
@@ -207,13 +223,51 @@ def test_fail_closed_authorization_and_revocation_clears_projection(
     assert authed_client.get(f"/v1/workspaces/{ws}/home/priorities").status_code == 404
     assert authed_client.get("/v1/workspaces/ws-ghost/home/priorities").status_code == 404
 
-    # Add member -> sees canonical projection.
+    # Add member WITHOUT dags.write -> cannot read canonical Attention/HITL evidence (P1).
     _add_member(admin_client, ws, "user", "editor")
     root_id = admin_client.get(f"/v1/workspaces/{ws}/projects/root").json()["project_id"]
     asyncio.run(run_store.create(_paused_record("run-auth", workspace_id=ws, project_id=root_id)))
-    ok = authed_client.get(f"/v1/workspaces/{ws}/home/priorities")
-    assert ok.status_code == 200, ok.text
-    assert ok.json()["counts"]["total"] == 1
+    unscoped = authed_client.get(f"/v1/workspaces/{ws}/home/priorities")
+    assert unscoped.status_code == 200, unscoped.text
+    unscoped_body = unscoped.json()
+    assert unscoped_body["counts"]["total"] == 0
+    att_src = next(s for s in unscoped_body["sources"] if s["source"] == "attention")
+    assert att_src["status"] == "unavailable"
+    assert "dags.write" in (att_src.get("reason") or "")
+
+    # Member WITH dags.write (and NO workspaces.write) sees the canonical Attention item
+    # AND can create + DELETE personal override and snooze preferences without workspaces.write.
+    dags_user = _dags_user_client("eisenhower_auth_user")
+    try:
+        _add_member(admin_client, ws, "eisenhower_auth_user", "editor")
+        ok = dags_user.get(f"/v1/workspaces/{ws}/home/priorities")
+        assert ok.status_code == 200, ok.text
+        assert ok.json()["counts"]["total"] == 1
+        item_id = ok.json()["items"][0]["item_id"]
+        assert (
+            dags_user.post(
+                f"/v1/workspaces/{ws}/home/priorities/override",
+                json={"itemId": item_id, "quadrant": "defer", "scope": "item"},
+            ).status_code
+            == 200
+        )
+        del_ov = dags_user.delete(
+            f"/v1/workspaces/{ws}/home/priorities/override", params={"itemId": item_id}
+        )
+        assert del_ov.status_code == 200 and del_ov.json()["cleared"] is True
+        assert (
+            dags_user.post(
+                f"/v1/workspaces/{ws}/home/priorities/snooze",
+                json={"itemId": item_id, "durationMinutes": 60},
+            ).status_code
+            == 200
+        )
+        del_sn = dags_user.delete(
+            f"/v1/workspaces/{ws}/home/priorities/snooze", params={"itemId": item_id}
+        )
+        assert del_sn.status_code == 200 and del_sn.json()["cleared"] is True
+    finally:
+        stores.users.pop("eisenhower_auth_user", None)
 
     # Revoke membership -> immediate 404 on every endpoint (no stale preview/counts).
     _remove_member(admin_client, ws, "user")
@@ -239,10 +293,23 @@ def test_fail_closed_authorization_and_revocation_clears_projection(
 
 
 def test_two_projects_two_users_shared_object_conflicting_preferences(
-    admin_client: TestClient, authed_client: TestClient, run_store: InMemoryDurableRunStore
+    admin_client: TestClient, run_store: InMemoryDurableRunStore
 ) -> None:
     ws = _create_workspace(admin_client, "Two Projects WS")
-    _add_member(admin_client, ws, "user", "editor")
+    dags_client = _dags_user_client("eisenhower_two_user")
+    _add_member(admin_client, ws, "eisenhower_two_user", "editor")
+    try:
+        _run_two_projects_two_users(admin_client, dags_client, ws, run_store)
+    finally:
+        stores.users.pop("eisenhower_two_user", None)
+
+
+def _run_two_projects_two_users(
+    admin_client: TestClient,
+    authed_client: TestClient,
+    ws: str,
+    run_store: InMemoryDurableRunStore,
+) -> None:
     proj_a = _create_child_project(admin_client, ws, "Project Alpha")
     proj_b = _create_child_project(admin_client, ws, "Project Beta")
 
@@ -358,12 +425,25 @@ def test_two_projects_two_users_shared_object_conflicting_preferences(
 
 def test_critical_attention_stays_above_matrix_after_override_and_when_hidden(
     admin_client: TestClient,
-    authed_client: TestClient,
     run_store: InMemoryDurableRunStore,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ws = _create_workspace(admin_client, "Critical Band WS")
-    _add_member(admin_client, ws, "user", "editor")
+    authed_client = _dags_user_client("eisenhower_crit_user")
+    _add_member(admin_client, ws, "eisenhower_crit_user", "editor")
+    try:
+        _run_critical_attention_test(admin_client, authed_client, ws, run_store, monkeypatch)
+    finally:
+        stores.users.pop("eisenhower_crit_user", None)
+
+
+def _run_critical_attention_test(
+    admin_client: TestClient,
+    authed_client: TestClient,
+    ws: str,
+    run_store: InMemoryDurableRunStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root_id = admin_client.get(f"/v1/workspaces/{ws}/projects/root").json()["project_id"]
 
     # Seed one severity message + one near-deadline HITL + one low-priority backlog item.
@@ -460,7 +540,9 @@ def test_deadline_crossing_with_controlled_clock_promotes_to_decide_now(
         )
     )
 
-    early = asyncio.run(home_eisenhower.list_eisenhower_priorities("admin", ws, now=_T0))
+    early = asyncio.run(
+        home_eisenhower.list_eisenhower_priorities("admin", ws, now=_T0, can_read_attention=True)
+    )
     early_dl = next(i for i in early.items if i.source_id == "run-deadline/gate")
     early_unk = next(i for i in early.items if i.source_id == "run-unknown/gate")
 
@@ -475,7 +557,9 @@ def test_deadline_crossing_with_controlled_clock_promotes_to_decide_now(
 
     # Advance controlled clock across the 24h deadline horizon (now 20h before deadline).
     crossed = asyncio.run(
-        home_eisenhower.list_eisenhower_priorities("admin", ws, now=_T0 + timedelta(hours=10))
+        home_eisenhower.list_eisenhower_priorities(
+            "admin", ws, now=_T0 + timedelta(hours=10), can_read_attention=True
+        )
     )
     crossed_dl = next(i for i in crossed.items if i.source_id == "run-deadline/gate")
     assert crossed_dl.priority_class == "time_sensitive"
@@ -518,6 +602,7 @@ def test_personal_overrides_survive_restart_with_persisted_store(
             scope="item",
             reason="Survives restart",
             now=_T0,
+            can_read_attention=True,
         )
     )
     asyncio.run(home_eisenhower.save_ui_preferences("admin", ws, view_mode="list"))
@@ -532,7 +617,11 @@ def test_personal_overrides_survive_restart_with_persisted_store(
     second_store.initialize()
     monkeypatch.setattr(home_eisenhower, "_store", lambda: second_store)
     try:
-        reloaded = asyncio.run(home_eisenhower.list_eisenhower_priorities("admin", ws, now=_T0))
+        reloaded = asyncio.run(
+            home_eisenhower.list_eisenhower_priorities(
+                "admin", ws, now=_T0, can_read_attention=True
+            )
+        )
         item = next(i for i in reloaded.items if i.source_id == "run-persist/gate")
         assert item.quadrant == "defer"
         assert item.override_provenance is not None
@@ -621,16 +710,28 @@ def test_snooze_is_not_answer_and_severity_escalates_through_snooze(
     # Snooze both while they are queued.
     asyncio.run(
         home_eisenhower.record_priority_snooze(
-            "admin", ws, item_id="hitl_node_run:run-snooze/gate", duration_minutes=2000, now=_T0
+            "admin",
+            ws,
+            item_id="hitl_node_run:run-snooze/gate",
+            duration_minutes=2000,
+            now=_T0,
+            can_read_attention=True,
         )
     )
     asyncio.run(
         home_eisenhower.record_priority_snooze(
-            "admin", ws, item_id="agent_message:msg-escalate", duration_minutes=2000, now=_T0
+            "admin",
+            ws,
+            item_id="agent_message:msg-escalate",
+            duration_minutes=2000,
+            now=_T0,
+            can_read_attention=True,
         )
     )
 
-    hidden = asyncio.run(home_eisenhower.list_eisenhower_priorities("admin", ws, now=_T0))
+    hidden = asyncio.run(
+        home_eisenhower.list_eisenhower_priorities("admin", ws, now=_T0, can_read_attention=True)
+    )
     assert hidden.counts.snoozed == 2
     assert hidden.items == []
 
@@ -642,7 +743,9 @@ def test_snooze_is_not_answer_and_severity_escalates_through_snooze(
     # Escalate message to critical (severity) AND advance clock into HITL 24h window.
     msg_row["priority"] = "critical"
     escalated = asyncio.run(
-        home_eisenhower.list_eisenhower_priorities("admin", ws, now=_T0 + timedelta(hours=10))
+        home_eisenhower.list_eisenhower_priorities(
+            "admin", ws, now=_T0 + timedelta(hours=10), can_read_attention=True
+        )
     )
     by_id = {i.item_id: i for i in escalated.items}
     assert "agent_message:msg-escalate" in by_id
@@ -768,6 +871,18 @@ def test_source_outage_reports_unavailable_with_last_synced_and_distinct_empty_s
     assert backlog_healthy["status"] == "ok"
     assert backlog_healthy["synced_at"] is not None
 
+    # 1b. Canonical Attention truncation -> "degraded" with status="partial" (NEVER claims "empty"!).
+    async def _truncated_att(*_a: Any, **_k: Any) -> dict[str, Any]:
+        return {"items": [], "summary": {"truncated": True, "hitl_unavailable": False}}
+
+    monkeypatch.setattr(attention_service, "list_attention", _truncated_att)
+    truncated_view = admin_client.get(f"/v1/workspaces/{ws}/home/priorities").json()
+    assert truncated_view["state"] == "degraded"
+    att_partial = next(s for s in truncated_view["sources"] if s["source"] == "attention")
+    assert att_partial["status"] == "partial"
+    assert "truncated" in (att_partial["reason"] or "").lower()
+    backlog_last_ok = next(s for s in truncated_view["sources"] if s["source"] == "backlog")
+
     # 2. Inject backlog outage -> "degraded" with status="unavailable" + previous synced_at (not zero!).
     async def _boom(*_a: Any, **_k: Any) -> list[Any]:
         raise RuntimeError("backlog db down")
@@ -777,7 +892,7 @@ def test_source_outage_reports_unavailable_with_last_synced_and_distinct_empty_s
     assert degraded["state"] == "degraded"
     backlog_down = next(s for s in degraded["sources"] if s["source"] == "backlog")
     assert backlog_down["status"] == "unavailable"
-    assert backlog_down["synced_at"] == backlog_healthy["synced_at"]
+    assert backlog_down["synced_at"] == backlog_last_ok["synced_at"]
     assert "RuntimeError" in (backlog_down["reason"] or "")
 
     # 3. No authorized projects -> distinct "no_authorized_projects" state.
@@ -896,6 +1011,71 @@ def test_goal_outcomes_dependencies_and_restricted_project_exclusion(
     assert b_item["importance"]["level"] == "high"
     assert any(ref["kind"] == "goal" for ref in b_item["importance"]["evidence_refs"])
     assert b_item["computed_quadrant"] == "decide_now"
+
+    # Adaptive suggestions resolve their canonical Project (child Project failed Run,
+    # Backlog item, and Goal) before Project filtering, and exclude restricted Projects!
+    asyncio.run(
+        run_store.create(
+            _paused_record("run-child-fail", workspace_id=ws, project_id=proj_pub["project_id"])
+        )
+    )
+    asyncio.run(
+        run_store.create(
+            _paused_record("run-secret-fail", workspace_id=ws, project_id=proj_secret["project_id"])
+        )
+    )
+
+    async def _adaptive_candidates(*_a: Any, **_k: Any) -> dict[str, Any]:
+        return {
+            "candidates": [
+                {
+                    "key": "run:run-child-fail",
+                    "item_type": "run",
+                    "resource_id": "run-child-fail",
+                    "title": "Failed child run",
+                    "explain": "run failed",
+                    "href": "/dag-runs?run=run-child-fail",
+                },
+                {
+                    "key": "run:run-secret-fail",
+                    "item_type": "run",
+                    "resource_id": "run-secret-fail",
+                    "title": "Failed secret run",
+                    "explain": "run failed",
+                    "href": "/dag-runs?run=run-secret-fail",
+                },
+                {
+                    "key": f"backlog_item:{parent_b['id']}",
+                    "item_type": "backlog_item",
+                    "resource_id": parent_b["id"],
+                    "title": "Parent task",
+                    "explain": "priority 1",
+                    "href": f"/backlog?item={parent_b['id']}",
+                },
+                {
+                    "key": "goal:goal-pub",
+                    "item_type": "goal",
+                    "resource_id": "goal-pub",
+                    "title": "Ship release",
+                    "explain": "active goal",
+                    "href": "/goals?goal=goal-pub",
+                },
+            ]
+        }
+
+    monkeypatch.setattr(home_projections, "adaptive_items", _adaptive_candidates)
+    scoped_pub = authed_client.get(
+        f"/v1/workspaces/{ws}/home/priorities?project_id={proj_pub['project_id']}"
+    ).json()
+    sug_keys = {s["key"] for s in scoped_pub["agent_suggestions"]}
+    assert "run:run-child-fail" in sug_keys
+    assert f"backlog_item:{parent_b['id']}" in sug_keys
+    assert "goal:goal-pub" in sug_keys
+    assert "run:run-secret-fail" not in sug_keys
+    assert all(
+        s["project_ref"]["project_id"] == proj_pub["project_id"]
+        for s in scoped_pub["agent_suggestions"]
+    )
 
 
 def test_http_snooze_stale_conflict_overdue_deadline_and_multi_source_degradation(
@@ -1145,12 +1325,23 @@ def test_route_not_visible_404_attention_goal_evidence_and_scoring_branches(
         {"source_kind": "hitl_node_run", "answer_href": None, "evidence": {}},
         can_pin=False,
     )
-    assert "answer" in home_eisenhower._attention_permitted_actions(
+    hitl_actions = home_eisenhower._attention_permitted_actions(
         {
             "source_kind": "hitl_node_run",
+            "source_id": "r1/gate",
             "answer_href": "/dag-runs?run=r1",
             "evidence": {"paused_reason": PAUSE_AWAITING_HUMAN_ANSWER},
         },
+        can_pin=True,
+    )
+    assert "answer" in hitl_actions
+    assert "pin_to_home" not in hitl_actions  # attention_item is unsupported by _WIDGET_READERS
+    assert "pin_to_home" in home_eisenhower._attention_permitted_actions(
+        {"source_kind": "failed_run", "source_id": "run-1", "evidence": {}},
+        can_pin=True,
+    )
+    assert "pin_to_home" not in home_eisenhower._attention_permitted_actions(
+        {"source_kind": "optimizer_proposal", "source_id": "opt-1", "evidence": {}},
         can_pin=True,
     )
     assert "dismiss_suggestion" in home_eisenhower._attention_permitted_actions(

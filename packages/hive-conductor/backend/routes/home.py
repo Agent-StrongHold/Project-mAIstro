@@ -39,11 +39,14 @@ from services.home_layouts import (
     LayoutPersistenceError,
     PinnedRegionWriteError,
 )
-from services.request_principal import require_actor_id
+from services.request_principal import require_actor_id, require_principal
 from services.workspace_authority import member_role, visible_view
 
 router = APIRouter(tags=["home"])
 logger = logging.getLogger("hive.home")
+
+#: Canonical read permission matching ``routes/attention.py`` and ``GET /v1/hitl``.
+_ATTENTION_READ_SCOPE = "dags.write"
 
 
 async def _require_member(request: Request, workspace_id: str) -> str:
@@ -338,12 +341,14 @@ async def get_home_priorities(
 ) -> HomeEisenhowerPayload:
     """Personal Eisenhower priority matrix projection over canonical Workspace sources (#2807)."""
     user_id = await _require_member(request, workspace_id)
+    can_read_attention = require_principal(request).has_permission(_ATTENTION_READ_SCOPE)
     try:
         return await home_eisenhower.list_eisenhower_priorities(
             user_id,
             workspace_id,
             project_id=project_id,
             include_snoozed=include_snoozed,
+            can_read_attention=can_read_attention,
         )
     except (home_projections.WorkspaceNotVisible, ProjectNotAuthorizedError):
         raise HTTPException(status_code=404, detail="workspace or project not found") from None
@@ -355,6 +360,7 @@ async def set_home_priority_override(
 ) -> dict[str, Any]:
     """Record a personal Eisenhower quadrant override (item-only or preference rule)."""
     user_id = await _require_member(request, workspace_id)
+    can_read_attention = require_principal(request).has_permission(_ATTENTION_READ_SCOPE)
     try:
         return await home_eisenhower.record_priority_override(
             user_id,
@@ -364,6 +370,7 @@ async def set_home_priority_override(
             scope=body.scope,
             reason=body.reason,
             expected_revision=body.expectedRevision,
+            can_read_attention=can_read_attention,
         )
     except home_projections.WorkspaceNotVisible:
         raise HTTPException(status_code=404, detail="workspace not found") from None
@@ -380,9 +387,14 @@ async def reset_home_priority_override(
 ) -> dict[str, Any]:
     """Reset a personal Eisenhower quadrant override back to computed ordering."""
     user_id = await _require_member(request, workspace_id)
+    can_read_attention = require_principal(request).has_permission(_ATTENTION_READ_SCOPE)
     try:
         return await home_eisenhower.reset_priority_override(
-            user_id, workspace_id, item_id=itemId, scope=scope
+            user_id,
+            workspace_id,
+            item_id=itemId,
+            scope=scope,
+            can_read_attention=can_read_attention,
         )
     except home_projections.WorkspaceNotVisible:
         raise HTTPException(status_code=404, detail="workspace not found") from None
@@ -394,6 +406,7 @@ async def snooze_home_priority(
 ) -> dict[str, Any]:
     """Record a personal snooze preference. Snooze != answer; severity escalation breaks through."""
     user_id = await _require_member(request, workspace_id)
+    can_read_attention = require_principal(request).has_permission(_ATTENTION_READ_SCOPE)
     try:
         return await home_eisenhower.record_priority_snooze(
             user_id,
@@ -402,6 +415,7 @@ async def snooze_home_priority(
             reason=body.reason,
             duration_minutes=body.durationMinutes,
             expected_revision=body.expectedRevision,
+            can_read_attention=can_read_attention,
         )
     except home_projections.WorkspaceNotVisible:
         raise HTTPException(status_code=404, detail="workspace not found") from None
