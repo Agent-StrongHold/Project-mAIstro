@@ -333,7 +333,7 @@ def create_app() -> FastAPI:
     # #2671: the OpenAPI title is the product's self-declared name (served at
     # /openapi.json and baked into the frontend's generated client) — it ships
     # the owner-ratified orchestra vocabulary, not the retired bee branding.
-    app = FastAPI(title="Maistro Conductor", version="0.9.0", lifespan=lifespan, docs_url=None)
+    app = FastAPI(title="mAIstro's Workshop", version="0.9.0", lifespan=lifespan, docs_url=None)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=get_settings().cors_origins,

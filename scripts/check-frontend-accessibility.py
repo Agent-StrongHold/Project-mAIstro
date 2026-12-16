@@ -51,8 +51,9 @@ def check_frontend(frontend: Path) -> list[str]:
     # The one reviewed HTML sink: the #768 trust boundary. Every sink form in
     # this module sanitizes through sanitizeVisualArtifactMarkup and documents
     # trust; visual-artifact-boundary.spec.ts fails any second boundary, and
-    # this gate fails any sink outside the boundary.
-    allowed_raw_html = frontend / "src/lib/visualArtifactRenderer.tsx"
+    # this gate fails any sink outside the boundary. (#2862: the boundary
+    # module moved into the canvas package contribution.)
+    allowed_raw_html = frontend / "src/packages/canvas/lib/visualArtifactRenderer.tsx"
     for path in (frontend / "src").rglob("*"):
         if path.suffix not in SOURCE_SUFFIXES:
             continue

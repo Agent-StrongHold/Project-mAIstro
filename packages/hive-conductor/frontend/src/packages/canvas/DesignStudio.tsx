@@ -11,8 +11,8 @@
 //   Goal/Rubric/Run state through lib/api; it is not a second product and
 //   browser storage is never the system of record for loop state.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { PageHeader } from "../components/shared";
-import { ApiError, apiGet, apiPost } from "../lib/api";
+import { PageHeader } from "../../components/shared";
+import { ApiError, apiGet, apiPost } from "../../lib/api";
 import DeckBuilder from "./DeckBuilder";
 import FixedPageEditor from "./FixedPageEditor";
 import FixedPageArtifactEditor, { type FixedPageMode } from "./FixedPageArtifactEditor";
@@ -20,7 +20,7 @@ import {
   recommendVisualArtifactTrust,
   sanitizeVisualArtifactMarkup,
   type VisualArtifactTrustRecommendation,
-} from "../lib/visualArtifactRenderer";
+} from "./lib/visualArtifactRenderer";
 
 type ArtifactModeId = "deck" | FixedPageMode;
 
@@ -55,7 +55,7 @@ type ProjectState = {
   message: string;
 };
 
-import { DEFAULT_WIDTH, EXPLORATION_POLICIES, PACK_IDS, WIDTH_MAX, WIDTH_MIN, type BriefRecord, type ExplorationPolicy, type GoalRecord, type LoopRunRecord, type LoopSurface, type LoopSurfaces, type OpenLoop, type PackSummary } from "../lib/designLoop";
+import { DEFAULT_WIDTH, EXPLORATION_POLICIES, PACK_IDS, WIDTH_MAX, WIDTH_MIN, type BriefRecord, type ExplorationPolicy, type GoalRecord, type LoopRunRecord, type LoopSurface, type LoopSurfaces, type OpenLoop, type PackSummary } from "./lib/designLoop";
 
 const ARTIFACT_MODES: ArtifactMode[] = [
   { id: "deck", name: "Presentation / Deck", description: "Multi-page presentations with slide navigation, presentation mode, and deck export." },
@@ -92,8 +92,8 @@ type PersistedFixedPageArtifact = {
 // boundary component is imported separately from the #768 module so the
 // reviewed sink stays the only one.
 import { useSearchParams } from "react-router-dom";
-import { SanitizedVisualArtifact } from "../lib/visualArtifactRenderer";
-import { deriveFenceBar, deriveLineage, deriveRubricPanel, deriveScoreboard, deriveSpine, deriveTimeTravelRows, deriveWaves, extractJudgedArtifact, fenceAnswerPayload, fenceForRun, forkReasonPayload, packArtifactView, parseTimeTravelInspection, parseTimeTravelTimeline, SPINE_PHASES, type FencePause, type LoopRunEvidence, type TimeTravelInspection, type TimeTravelTimeline } from "../lib/designLoopHost";
+import { SanitizedVisualArtifact } from "./lib/visualArtifactRenderer";
+import { deriveFenceBar, deriveLineage, deriveRubricPanel, deriveScoreboard, deriveSpine, deriveTimeTravelRows, deriveWaves, extractJudgedArtifact, fenceAnswerPayload, fenceForRun, forkReasonPayload, packArtifactView, parseTimeTravelInspection, parseTimeTravelTimeline, SPINE_PHASES, type FencePause, type LoopRunEvidence, type TimeTravelInspection, type TimeTravelTimeline } from "./lib/designLoopHost";
 
 function isPersistedArtifact(value: unknown): value is PersistedFixedPageArtifact {
   return (

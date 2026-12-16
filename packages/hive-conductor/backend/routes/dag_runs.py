@@ -40,6 +40,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from services.dag_run_inspection import (
+    CanonicalReaderUnavailable,
     can_inspect_run,
     close_event_subscription,
     event_subscription,
@@ -60,8 +61,34 @@ from maistro.graph.durable_runs.time_travel import (
     StateHistoryIntegrityError,
     UnknownGraphRunError,
 )
+from routes.audit import log_audit
 
 router = APIRouter(tags=["dag-runs"])
+
+
+class CancelAttemptReceipt(BaseModel):
+    """Per-attempt cancellation evidence from the canonical execution spine (#1242)."""
+
+    attempt_id: str
+    node_run_id: str
+    status: str
+    disposition: str
+    owner: str | None = None
+    runtime_id: str | None = None
+    diagnosis: str
+
+
+class CancelRunResponse(BaseModel):
+    """Typed receipt for canonical Run cancellation (#1036, #1242)."""
+
+    run_id: str
+    status: str
+    cancelled: bool
+    stop_confirmed: bool
+    disposition: str
+    cause: str
+    diagnosis: str
+    attempts: list[CancelAttemptReceipt] = Field(default_factory=list)
 
 
 def _user_id(request: Request) -> str:
@@ -103,7 +130,22 @@ def retention() -> dict[str, Any]:
     return retention_bounds()
 
 
-@router.post("/{run_id}/cancel")
+async def _resolve_visible_detail(uid: str, run_id: str) -> dict[str, Any]:
+    """Resolve one visible Run or map seam refusals to 404 / sanitized 503 (#1036)."""
+    try:
+        detail = await visible_run_detail(uid, run_id)
+    except CanonicalReaderUnavailable:
+        raise HTTPException(
+            status_code=503, detail="canonical execution spine unavailable"
+        ) from None
+    if detail is None:
+        # Same answer for "no such run" and "not in your Workspace universe":
+        # a scoped refusal must not confirm that an out-of-scope run exists.
+        raise HTTPException(status_code=404, detail="run not found")
+    return detail
+
+
+@router.post("/{run_id}/cancel", response_model=CancelRunResponse)
 async def cancel_run(run_id: str, request: Request) -> dict[str, Any]:
     """Cancel through the canonical Run/Attempt execution seam.
 
@@ -133,9 +175,7 @@ async def cancel_run(run_id: str, request: Request) -> dict[str, Any]:
     reports truthfully about what the fence did and did not stop.
     """
     uid = _user_id(request)
-    detail = await visible_run_detail(uid, run_id)
-    if detail is None:
-        raise HTTPException(status_code=404, detail="run not found")
+    detail = await _resolve_visible_detail(uid, run_id)
 
     from services.engine import get_engine
     from services.workspace_authority import EmbeddedRuntimeUnavailable, canonical_workspace_store
@@ -204,6 +244,20 @@ async def cancel_run(run_id: str, request: Request) -> dict[str, Any]:
         ).cancel_run_receipt(run.run_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="run not found") from exc
+    log_audit(
+        "dag_run_cancel",
+        uid,
+        target=cancellation.run_id,
+        detail={
+            "requested_run_id": run_id,
+            "workspace_id": run.workspace_id,
+            "status": cancellation.run_status.value,
+            "cancelled": cancellation.fenced,
+            "stop_confirmed": cancellation.stop_confirmed,
+            "disposition": cancellation.disposition.value,
+            "cause": cancellation.cause.value,
+        },
+    )
     return {
         "run_id": cancellation.run_id,
         "status": cancellation.run_status.value,
@@ -219,12 +273,7 @@ async def cancel_run(run_id: str, request: Request) -> dict[str, Any]:
 @router.get("/{run_id}")
 async def get_run(run_id: str, request: Request) -> dict[str, Any]:
     uid = _user_id(request)
-    detail = await visible_run_detail(uid, run_id)
-    if detail is None:
-        # Same answer for "no such run" and "not in your Workspace universe":
-        # a scoped refusal must not confirm that an out-of-scope run exists.
-        raise HTTPException(status_code=404, detail="run not found")
-    return detail
+    return await _resolve_visible_detail(uid, run_id)
 
 
 class TimeTravelForkRequest(BaseModel):
@@ -348,6 +397,14 @@ def _resync_frame(run_id: str, last_seq: int, current_seq: int) -> str:
     return f"event: pm_resync\ndata: {json.dumps(payload)}\n\n"
 
 
+async def _is_stream_authorized(uid: str, run_id: str) -> bool:
+    """Re-check stream membership; fail closed if canonical lookup errors."""
+    try:
+        return await can_inspect_run(uid, run_id)
+    except CanonicalReaderUnavailable:
+        return False
+
+
 async def _next_authorized_event(uid: str, run_id: str, q: asyncio.Queue[Any]) -> tuple[bool, Any]:
     """One wait cycle: (stream_alive, event_or_none).
 
@@ -359,17 +416,17 @@ async def _next_authorized_event(uid: str, run_id: str, q: asyncio.Queue[Any]) -
     # Membership can be revoked while q.get() is waiting. Check before
     # waiting so a queued event is not exposed after the last successful
     # authorization check.
-    if not await can_inspect_run(uid, run_id):
+    if not await _is_stream_authorized(uid, run_id):
         return False, None
     try:
         ev = await asyncio.wait_for(q.get(), timeout=15.0)
     except TimeoutError:
-        if not await can_inspect_run(uid, run_id):
+        if not await _is_stream_authorized(uid, run_id):
             return False, None
         return True, None
     # Do not yield an event that was queued before membership was revoked
     # while this connection was waiting for it.
-    if not await can_inspect_run(uid, run_id):
+    if not await _is_stream_authorized(uid, run_id):
         return False, None
     return True, ev
 
@@ -436,7 +493,13 @@ async def stream_run_events(run_id: str, request: Request) -> StreamingResponse:
     # out-of-scope id gets the same 404 a missing run gets. The generator
     # re-checks when it actually subscribes, so the queue can outlive neither
     # the admission decision nor a membership revocation in between.
-    if not await can_inspect_run(uid, run_id):
+    try:
+        allowed = await can_inspect_run(uid, run_id)
+    except CanonicalReaderUnavailable:
+        raise HTTPException(
+            status_code=503, detail="canonical execution spine unavailable"
+        ) from None
+    if not allowed:
         raise HTTPException(status_code=404, detail="run not found")
 
     return StreamingResponse(

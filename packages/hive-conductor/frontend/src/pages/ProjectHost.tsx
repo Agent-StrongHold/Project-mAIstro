@@ -10,6 +10,7 @@ import { useWorkspaces } from "../context/WorkspaceContext";
 import { useAuthorization } from "../context/AuthorizationContext";
 import { useToast } from "../components/shared";
 import { useAuthorizedAction } from "../components/Elevation";
+import { ProjectComposition } from "../components/ProjectComposition";
 import { ProjectCompositionSurface } from "../components/ProjectCompositionSurface";
 
 /** Canonical Project host (#2553).
@@ -196,6 +197,18 @@ export default function ProjectHost() {
           toast(err instanceof Error ? err.message : "Delete failed", "error");
         }
       }} />
+      {/* #2862: the composition runtime is the Project host's working
+          surface — the contextual entry through which module capabilities
+          (goals, runs, backlog, attention, chat, design, notes) are reached
+          inside this Project (ADR-120326-b51e decision 1). Keyed by the
+          resolved context: a tree change that remounts the host's resolved
+          state remounts the composition with it, so a stale draft from the
+          old (workspace, project, epoch) cannot survive into the new one. */}
+      <ProjectComposition
+        key={`${workspaceId}:${projectId}:${contextEpoch}`}
+        workspaceId={workspaceId}
+        projectId={projectId}
+      />
       <ProjectBody
         workspaceId={workspaceId}
         project={project}
