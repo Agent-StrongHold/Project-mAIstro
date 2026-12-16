@@ -37,23 +37,21 @@
       "kind": "page",
       "path": "packages/hive-conductor/frontend/src/pages/Missions.tsx",
       "disposition": "MERGE",
-      "replaced_by": "Workspace backlog (#82)",
+      "replaced_by": "Workspace backlog (#82); /missions redirects to /backlog (#2274)",
       "delete_by": "M3-C",
       "owner": "#82",
-      "importers": [
-        "packages/hive-conductor/frontend/src/App.tsx"
-      ]
+      "importers": [],
+      "deleted": true
     },
     {
       "kind": "page",
       "path": "packages/hive-conductor/frontend/src/pages/WorkItems.tsx",
       "disposition": "MERGE",
-      "replaced_by": "Workspace backlog (#82)",
+      "replaced_by": "Workspace backlog (#82); /work-items redirects to /backlog (#2274)",
       "delete_by": "M3-C",
       "owner": "#82",
-      "importers": [
-        "packages/hive-conductor/frontend/src/App.tsx"
-      ]
+      "importers": [],
+      "deleted": true
     },
     {
       "kind": "page",
@@ -81,12 +79,11 @@
       "kind": "page",
       "path": "packages/hive-conductor/frontend/src/pages/KnowledgeBase.tsx",
       "disposition": "PROJECT",
-      "replaced_by": "user model / Workspace memory (#776/#1047)",
+      "replaced_by": "user model / Workspace memory (#776/#1047) & Profile (#1050); /knowledge redirects to /profile (#2274)",
       "delete_by": "M3-E",
       "owner": "#1047",
-      "importers": [
-        "packages/hive-conductor/frontend/src/App.tsx"
-      ]
+      "importers": [],
+      "deleted": true
     },
     {
       "kind": "page",
@@ -279,9 +276,8 @@
       "replaced_by": null,
       "delete_by": "M3",
       "owner": "#1046",
-      "importers": [
-        "packages/hive-conductor/frontend/src/App.tsx"
-      ]
+      "importers": [],
+      "deleted": true
     },
     {
       "kind": "page",

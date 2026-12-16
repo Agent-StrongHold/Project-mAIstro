@@ -141,37 +141,6 @@ class TestWebhookAction:
         assert _seen[0]["headers"]["Authorization"] == "Bearer explicit"
 
 
-class TestConductorChatAction:
-    @pytest.mark.asyncio
-    async def test_without_message_template_builds_default_message(self) -> None:
-        trigger = _trigger(action_config={})
-        await handlers.conductor_chat_action(trigger, _event())
-        content = _seen[0]["json"]["messages"][0]["content"]
-        assert "my-trigger" in content
-        assert "agent.fitness_low" in content
-
-    @pytest.mark.asyncio
-    async def test_with_message_template_renders_payload(self) -> None:
-        trigger = _trigger(action_config={"message": "Agent {agent_id} fired"})
-        await handlers.conductor_chat_action(trigger, _event())
-        content = _seen[0]["json"]["messages"][0]["content"]
-        assert content == "Agent abc fired"
-
-    @pytest.mark.asyncio
-    async def test_with_api_key_sets_authorization(self) -> None:
-        trigger = _trigger(action_config={"api_key": "secret"})
-        await handlers.conductor_chat_action(trigger, _event())
-        assert _seen[0]["headers"]["Authorization"] == "Bearer secret"
-
-    @pytest.mark.asyncio
-    async def test_with_service_client(self) -> None:
-        client = _FakeServiceClient()
-        handlers.set_service_client(client)
-        trigger = _trigger(action_config={"conductor_url": "http://conductor:8100"})
-        await handlers.conductor_chat_action(trigger, _event())
-        assert client.calls[0]["url"] == "http://conductor:8100/v1/chat/completions"
-
-
 class TestCoinswarmAction:
     @pytest.mark.asyncio
     async def test_renders_string_params_and_passes_through_others(self) -> None:
@@ -361,7 +330,6 @@ class TestBuiltinHandlers:
     def test_all_handlers_registered(self) -> None:
         assert set(handlers.BUILTIN_HANDLERS) == {
             "webhook",
-            "conductor_chat",
             "coinswarm",
             "ha",
             "ntfy",

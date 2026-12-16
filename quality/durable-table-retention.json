@@ -1785,7 +1785,7 @@
       "deletion_path": "maistro.workspaces.sqlite_store:SqliteWorkspaceStore.delete",
       "issue": "#2882",
       "parent": "canonical_workspaces",
-      "notes": "Workspace-scoped Workshop Agent delegation grants (#2882). Created by alembic 078 on PostgreSQL and by SqliteWorkshopAgentGrantStore.ensure_schema on SQLite. Historical revoked grants stay durable as security evidence and cascade-delete with their owning Workspace (ON DELETE CASCADE on canonical_workspaces)."
+      "notes": "Workspace-scoped Workshop Agent delegation grants (#2882). Created by alembic 079 on PostgreSQL and by SqliteWorkshopAgentGrantStore.ensure_schema on SQLite. Historical revoked grants stay durable as security evidence and cascade-delete with their owning Workspace (ON DELETE CASCADE on canonical_workspaces)."
     }
   ]
 }

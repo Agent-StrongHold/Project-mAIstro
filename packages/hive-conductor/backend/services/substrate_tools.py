@@ -5,6 +5,7 @@ Always available in chat regardless of domain. Operates on the graph substrate.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
@@ -101,12 +102,10 @@ async def tool_create_workflow(
 
 
 async def tool_evaluate_run(
-    args: dict[str, Any], user_id: str, jira_pat: str | None = None
+    args: dict[str, Any], user_id: str, jira_pat: str | None = None, *, diagnostic: bool = False
 ) -> dict[str, Any]:
-    """Score output against DAG's rubric using LLM-as-judge."""
+    """Score inside an admitted DAG; raw transport is operator-diagnostic only."""
     from stores import dags as dag_store
-
-    from services.graph_runner import _build_llm_call
 
     dag_id = args.get("dag_id", "")
     output = args.get("output", "")
@@ -121,17 +120,51 @@ async def tool_evaluate_run(
         for c in rubric["criteria"]
     )
     prompt = f'Score this output against the rubric. Return JSON only: {{"scores": {{"name": 0-100}}, "total": weighted_avg, "critique": "actionable feedback"}}\n\nRUBRIC:\n{criteria_text}\n\nOUTPUT:\n{output[:4000]}'
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": "Strict evaluator. JSON only."},
+        {"role": "user", "content": prompt},
+    ]
     try:
-        resp = await _build_llm_call()(
-            [
-                {"role": "system", "content": "Strict evaluator. JSON only."},
-                {"role": "user", "content": prompt},
-            ],
-            model=rubric.get("judge_model", "gemini-3.5-flash"),
-        )
-        return {"dag_id": dag_id, "eval": json.loads(resp)}
+        resp = await _evaluate_model(messages, dag_id=dag_id, diagnostic=diagnostic)
+        result = {"dag_id": dag_id, "eval": json.loads(resp)}
+        if diagnostic:
+            result["diagnostic"] = "substrate-evaluate-run"
+        return result
     except Exception as e:
         return {"error": f"Eval failed: {e}"}
+
+
+async def _evaluate_model(messages: list[dict[str, Any]], *, dag_id: str, diagnostic: bool) -> str:
+    from maistro.capabilities.providers.llm_gateway import ModelChatRequest
+    from maistro.observability.correlation import current_execution_context
+    from services.engine import get_engine
+
+    context = current_execution_context()
+    if diagnostic:
+        if context.run_id or context.node_run_id or context.attempt_id:
+            raise ValueError("substrate diagnostic cannot run inside an execution")
+        from services.legacy_dag_node import _build_llm_call
+
+        logger.warning("substrate_evaluate_run_operator_diagnostic")
+        return await _build_llm_call()(messages)
+    if not all((context.run_id, context.node_run_id, context.attempt_id)):
+        raise ValueError("evaluate_run requires an admitted Run/NodeRun/Attempt context")
+    calls = getattr(get_engine().agent_port, "admitted_calls", None)
+    if calls is None:
+        raise RuntimeError("evaluate_run has no admitted model authority")
+    digest = hashlib.sha256(json.dumps(messages, sort_keys=True).encode()).hexdigest()
+    result = await calls.complete(
+        request=ModelChatRequest(model="", messages=messages),
+        effect_key=f"substrate-evaluate:{dag_id}:{digest}",
+        identity=(context.run_id, context.node_run_id, context.attempt_id),
+    )
+    try:
+        content = result.body["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise RuntimeError("evaluate_run model returned no content") from exc
+    if not isinstance(content, str):
+        raise RuntimeError("evaluate_run model returned non-text content")
+    return content
 
 
 async def tool_update_eval(
@@ -271,11 +304,11 @@ async def tool_list_workflows(
         "workflows": [
             {
                 "id": d,
-                "name": dag_store[d].get("name", ""),
-                "nodes": len(dag_store[d].get("nodes", [])),
-                "has_rubric": bool(dag_store[d].get("eval_rubric", {}).get("criteria")),
+                "name": dag.get("name", ""),
+                "nodes": len(dag.get("nodes", [])),
+                "has_rubric": bool(dag.get("eval_rubric", {}).get("criteria")),
             }
-            for d in dag_store
+            for d, dag in dag_store.items()
         ]
     }
 

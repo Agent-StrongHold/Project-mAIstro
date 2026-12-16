@@ -1,7 +1,7 @@
 """Persist Workspace-scoped Workshop Agent delegation grants (#2882).
 
-Revision ID: 078
-Revises: 077
+Revision ID: 079
+Revises: 078
 
 Adds ``canonical_workshop_agent_grants`` to PostgreSQL deployments. SQLite
 deployments create the identical table via
@@ -20,8 +20,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "078"
-down_revision = "077"
+revision = "079"
+down_revision = "078"
 branch_labels = None
 depends_on = None
 

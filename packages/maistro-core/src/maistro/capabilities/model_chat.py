@@ -23,9 +23,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterator
-from contextlib import aclosing, contextmanager, suppress
+from contextlib import aclosing, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
@@ -50,7 +50,11 @@ from maistro.capabilities.providers.llm_gateway import (
     execute_model_chat,
 )
 from maistro.capabilities.types import Unavailable
-from maistro.observability.correlation import current_execution_context
+from maistro.observability.correlation import (
+    bind_run_scoped,
+    current_execution_context,
+    is_run_scoped_effect,
+)
 from maistro.providers.errors import ModelNotFoundError, NoEligibleModelError
 from maistro.providers.types import (
     ModelMetadata,
@@ -517,6 +521,27 @@ class ModelCallResult(BaseModel):
     usage: InvocationUsage | None = None
 
 
+def _model_effect_scope(
+    binding: Binding, run_id: str, node_run_id: str | None, attempt_id: str | None, actor_id: str
+) -> tuple[Literal["node", "run"], str]:
+    if is_run_scoped_effect():
+        context = current_execution_context()
+        if node_run_id is not None or attempt_id is not None:
+            raise ValueError("run-scoped model call cannot carry node_run_id or attempt_id")
+        if (run_id, binding.workspace_id, binding.project_id) != (
+            context.run_id,
+            context.workspace_id,
+            context.project_id,
+        ):
+            raise ValueError("run-scoped model call does not match the bound scope")
+        if actor_id and actor_id != context.actor_id:
+            raise ValueError("run-scoped model actor does not match the bound actor")
+        return "run", context.actor_id
+    if not node_run_id or not attempt_id:
+        raise ValueError("node-scoped model call requires node_run_id and attempt_id")
+    return "node", actor_id
+
+
 class ModelChatEgress:
     """Cross the one governed model boundary on behalf of an effect consumer.
 
@@ -545,8 +570,8 @@ class ModelChatEgress:
         *,
         binding: Binding,
         run_id: str,
-        node_run_id: str,
-        attempt_id: str,
+        node_run_id: str | None = None,
+        attempt_id: str | None = None,
         effect_key: str,
         request: ModelChatRequest,
         setup: Callable[[], Awaitable[None]] | None = None,
@@ -568,6 +593,9 @@ class ModelChatEgress:
         dedup, policy, usage, and terminalization are untouched — so a stream
         consumer cannot end up with effects the ledger does not own.
         """
+        scope_kind, actor_id = _model_effect_scope(
+            binding, run_id, node_run_id, attempt_id, actor_id
+        )
         resolver = resolve_model_chat_provider(
             self._registry,
             self._router,
@@ -607,18 +635,30 @@ class ModelChatEgress:
                 return None
             return _gateway_usage(selected[0], body)
 
-        invocation: Invocation = await self._effects.invocations.invoke(
-            binding=binding,
-            run_id=run_id,
-            node_run_id=node_run_id,
-            attempt_id=attempt_id,
-            effect_key=effect_key,
-            request=request,
-            resolver=routed_resolver,
-            executor=routed_executor,
-            usage_from=usage_from,
-            actor_id=actor_id,
+        scope_cm = (
+            bind_run_scoped(
+                run_id=run_id,
+                workspace_id=binding.workspace_id,
+                project_id=binding.project_id,
+                actor_id=actor_id,
+            )
+            if scope_kind == "run"
+            else nullcontext()
         )
+        with scope_cm:
+            invocation: Invocation = await self._effects.invocations.invoke(
+                binding=binding,
+                run_id=run_id,
+                node_run_id=node_run_id,
+                attempt_id=attempt_id,
+                effect_key=effect_key,
+                request=request,
+                resolver=routed_resolver,
+                executor=routed_executor,
+                usage_from=usage_from,
+                actor_id=actor_id,
+                scope_kind=scope_kind,
+            )
         body = invocation.result if isinstance(invocation.result, dict) else {}
         return ModelCallResult(
             invocation_id=invocation.invocation_id,

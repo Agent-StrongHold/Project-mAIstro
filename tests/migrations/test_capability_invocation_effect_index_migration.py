@@ -226,15 +226,20 @@ def test_effect_claim_revision_follows_the_chain_tip() -> None:
     # mark its projector reads appends past that as `075`, the referral
     # attribution ledger (#2717, M7-B5) appends past that as `076`, and the
     # task-scoped elevation grant revision (#1239) appends past that as `077`,
-    # and Workspace-scoped Workshop Agent delegation grants (#2882, M1-C3)
-    # append past that as `078`.
-    assert directory.get_heads() == ["078"]
-    assert directory.get_revision("078").down_revision == "077"
+    # and the discriminated invocation scope migration (#56) appends past that
+    # as `078`, and Workspace-scoped Workshop Agent delegation grants (#2882,
+    # M1-C3) append past that as `079`.
+    assert directory.get_heads() == ["079"]
+    assert directory.get_revision("079").down_revision == "078"
     assert (
-        Path(directory.get_revision("078").path).name == "078_workshop_agent_delegation_grants.py"
+        Path(directory.get_revision("079").path).name == "079_workshop_agent_delegation_grants.py"
     )
+    assert directory.get_revision("078").down_revision == "077"
+    assert Path(directory.get_revision("078").path).name == "078_invocation_scope.py"
     assert directory.get_revision("077").down_revision == "076"
     assert Path(directory.get_revision("077").path).name == "077_elevation_grant_task_id.py"
+    assert directory.get_revision("078").down_revision == "077"
+    assert Path(directory.get_revision("078").path).name == "078_invocation_scope.py"
     assert directory.get_revision("064").down_revision == "063"
     assert directory.get_revision("065").down_revision == "064"
     assert directory.get_revision("066").down_revision == "065"

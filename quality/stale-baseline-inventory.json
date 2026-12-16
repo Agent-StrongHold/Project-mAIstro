@@ -8,7 +8,7 @@
         "scripts/check-model-egress.py",
         "scripts/check_direct_effects.py"
       ],
-      "sha256": "d9a989547ba60e19dfc136340889ae2923905e70bd9e0921f835805a8c45f22c"
+      "sha256": "d5d8d2f08bb3685905e99fd27e1cdc1e6880c0f9fc9ec3d87b794b13f3e26a80"
     },
     {
       "artifact": "quality/reachability-baseline.json",
@@ -16,7 +16,7 @@
       "derivation_paths": [
         "scripts/check-reachability.py"
       ],
-      "sha256": "c2f7daa1f4620d98c51ed3c77435938afd07766563f50e1b56b5912d9e7885c4"
+      "sha256": "67d559a95d89594cb1e80dcf89b8df86e1da0c18d4f6a6d2408e374bc216fdf0"
     },
     {
       "artifact": "tests/golden_baselines/manifest.json",

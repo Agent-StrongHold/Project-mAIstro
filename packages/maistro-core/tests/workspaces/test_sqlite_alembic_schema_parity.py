@@ -186,7 +186,7 @@ def _spec() -> dict[str, TableSpec]:
             primary_key=("workspace_id",),
         ),
         "canonical_workshop_agent_grants": TableSpec(
-            # #2882: Workspace-scoped Workshop Agent delegation grants (078 on
+            # #2882: Workspace-scoped Workshop Agent delegation grants (079 on
             # PostgreSQL, SqliteWorkshopAgentGrantStore.ensure_schema on SQLite).
             columns={
                 "grant_id": ColumnSpec(nullable=False),
