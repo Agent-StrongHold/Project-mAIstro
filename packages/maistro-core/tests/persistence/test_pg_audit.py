@@ -391,6 +391,7 @@ async def test_get_entries_defaults_to_system_scope(log: PgAuditLog, conn: FakeC
     await log.get_entries()
     call = conn.calls[0]
     assert "WHERE org_id = $1" in call.query
+    assert "SELECT *" not in call.query
     assert call.args == ("", 100)
 
 

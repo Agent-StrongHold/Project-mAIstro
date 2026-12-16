@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+from pathlib import Path
 
 import asyncpg
 
@@ -59,11 +61,27 @@ async def _register_json_codecs(conn: asyncpg.Connection) -> None:
         )
 
 
+def _env_pool_int(name: str, default: int) -> int:
+    """Parse a non-negative integer pool setting from the environment."""
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        logger.warning("Ignoring invalid integer for %s=%r; using default %d", name, raw, default)
+        return default
+    if value < 0:
+        logger.warning("Ignoring negative value for %s=%d; using default %d", name, value, default)
+        return default
+    return value
+
+
 async def get_pool(
     database_url: str,
     *,
-    min_size: int = DEFAULT_DB_POOL_MIN_SIZE,
-    max_size: int = DEFAULT_DB_POOL_MAX_SIZE,
+    min_size: int | None = None,
+    max_size: int | None = None,
     command_timeout: int = DEFAULT_DB_COMMAND_TIMEOUT_S,
 ) -> asyncpg.Pool:
     """Get or create the connection pool for `database_url`.
@@ -73,7 +91,9 @@ async def get_pool(
     back connections to the one that happened to be opened first.
 
     Sizing applies only to the first call *for that DSN* — later calls return the
-    existing pool and their arguments are ignored.
+    existing pool and their arguments are ignored. When ``min_size`` / ``max_size``
+    are omitted, ``MAISTRO_DB_POOL_MIN_SIZE`` and ``MAISTRO_DB_POOL_MAX_SIZE``
+    override the defaults.
 
     Each call registers a **user**. The registry owns the pool; a caller that
     finishes with it calls `release_pool`, and the pool closes when the last
@@ -86,12 +106,22 @@ async def get_pool(
     if existing is not None:
         _users[database_url] += 1
         return existing
-    if min_size > max_size:
-        raise ValueError(f"min_size ({min_size}) exceeds max_size ({max_size})")
+    resolved_min = (
+        _env_pool_int("MAISTRO_DB_POOL_MIN_SIZE", DEFAULT_DB_POOL_MIN_SIZE)
+        if min_size is None
+        else min_size
+    )
+    resolved_max = (
+        _env_pool_int("MAISTRO_DB_POOL_MAX_SIZE", DEFAULT_DB_POOL_MAX_SIZE)
+        if max_size is None
+        else max_size
+    )
+    if resolved_min > resolved_max:
+        raise ValueError(f"min_size ({resolved_min}) exceeds max_size ({resolved_max})")
     pool = await asyncpg.create_pool(
         database_url,
-        min_size=min_size,
-        max_size=max_size,
+        min_size=resolved_min,
+        max_size=resolved_max,
         command_timeout=command_timeout,
         init=_register_json_codecs,
     )
@@ -103,8 +133,8 @@ async def get_pool(
     logger.info(
         "PostgreSQL pool created: %s (min_size=%d, max_size=%d)",
         database_url.split("@")[-1],
-        min_size,
-        max_size,
+        resolved_min,
+        resolved_max,
     )
     return pool
 
@@ -201,7 +231,6 @@ async def close_pool(database_url: str | None = None) -> None:
 
 async def run_migrations(pool: asyncpg.Pool, migrations_dir: str = "") -> None:
     """Run pending SQL migrations."""
-    from pathlib import Path
 
     if not migrations_dir:
         candidates = [

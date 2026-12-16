@@ -194,11 +194,36 @@ async def test_append_messages_locks_and_inserts_one_atomic_batch(
     # the messages it admitted, or a purged turn could never be appended again
     # (SPEC-083026-5fab AC-5).
     assert [_purged_table(c.query) for c in purge_calls] == ["sessions", "session_turns"]
-    assert len(insert_calls) == 2
-    assert insert_calls[0].args == ("s1", 3, "user", "hi")
-    assert insert_calls[1].args == ("s1", 4, "assistant", "hello")
+    assert len(insert_calls) == 1
+    assert "UNNEST" in insert_calls[0].query
+    assert insert_calls[0].args == ("s1", [3, 4], ["user", "assistant"], ["hi", "hello"])
     assert conn.calls.index(lock_calls[0]) < next(
         index for index, call in enumerate(conn.calls) if call.method == "fetchrow"
+    )
+
+
+@pytest.mark.asyncio
+async def test_append_messages_batches_many_messages_into_single_unnest_round_trip(
+    store: PgSessionStore, conn: FakeConnection
+) -> None:
+    conn.queue_fetchrow({"next_seq": 10})
+    batch = [
+        {"role": "user", "content": "u1"},
+        {"role": "system", "content": "ignored"},
+        {"role": "assistant", "content": "a1"},
+        {"role": "user", "content": "u2"},
+        {"role": "assistant", "content": "a2"},
+    ]
+    await store.append_messages("s-batch", batch)
+
+    insert_calls = [c for c in conn.calls if c.method == "execute" and "INSERT" in c.query]
+    assert len(insert_calls) == 1
+    assert "UNNEST" in insert_calls[0].query
+    assert insert_calls[0].args == (
+        "s-batch",
+        [10, 11, 12, 13],
+        ["user", "assistant", "user", "assistant"],
+        ["u1", "a1", "u2", "a2"],
     )
 
 

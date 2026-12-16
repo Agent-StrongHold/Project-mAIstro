@@ -3,19 +3,15 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/AppShell";
 import { DefaultLandingRedirect } from "./components/DefaultLandingRedirect";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { ElevationProvider } from "./components/Elevation";
 import { PermissionBoundary } from "./components/Authorization";
 import { AuthorizationProvider } from "./context/AuthorizationContext";
-import { ProjectProvider } from "./context/ProjectContext";
+import { EventStreamProvider } from "./context/EventStreamContext";
 import { Onboarding } from "./components/Onboarding";
 import { ToastProvider } from "./components/shared";
 import { claimUiState } from "./lib/uiState";
 // #1420: the startup probes' explicit instrumentation (see lib/rum.ts).
 import { instrumentedGet } from "./lib/rum";
 import { WorkspaceProvider } from "./context/WorkspaceContext";
-import { AppShellSkeleton } from "./components/AppShellSkeleton";
-import { PackageMountGate } from "./components/RequiresPackage";
-import { contributions, type PackageContribution, type PackageRoute } from "./packageRegistry";
 import Login from "./pages/Login";
 import Setup from "./pages/Setup";
 
@@ -24,6 +20,7 @@ import Setup from "./pages/Setup";
 // Setup and Login (above) stay eager -- one of them is needed for the very
 // first paint of every session, so splitting them would only add a round
 // trip with nothing to show meanwhile.
+const Agents = lazy(() => import("./pages/Agents"));
 const Approvals = lazy(() => import("./pages/Approvals"));
 const Attention = lazy(() => import("./pages/Attention"));
 const AuditLog = lazy(() => import("./pages/AuditLog"));
@@ -34,18 +31,29 @@ const CLI = lazy(() => import("./pages/CLI"));
 const Containers = lazy(() => import("./pages/Containers"));
 const DagBuilder = lazy(() => import("./pages/DagBuilder"));
 const DagRuns = lazy(() => import("./pages/DagRuns"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const WorkspaceHome = lazy(() => import("./pages/WorkspaceHome"));
+const WorkshopMake = lazy(() => import("./pages/WorkshopMake"));
+const DesignStudio = lazy(() => import("./pages/DesignStudio"));
+const DeckBuilder = lazy(() => import("./pages/DeckBuilder"));
+const Docs = lazy(() => import("./pages/Docs"));
 const Goals = lazy(() => import("./pages/Goals"));
 const Home = lazy(() => import("./pages/Home"));
 const RSI = lazy(() => import("./pages/RSI"));
+const MCP = lazy(() => import("./pages/MCP"));
 const Memory = lazy(() => import("./pages/Memory"));
+const MessageBoard = lazy(() => import("./pages/MessageBoard"));
+const Missions = lazy(() => import("./pages/Missions"));
+const OptimizationInbox = lazy(() => import("./pages/OptimizationInbox"));
 const Quotas = lazy(() => import("./pages/Quotas"));
 const Schedules = lazy(() => import("./pages/Schedules"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Profile = lazy(() => import("./pages/Profile"));
 const Credentials = lazy(() => import("./pages/Credentials"));
-// #2553: the canonical Project host — deep links /w/:workspaceId/p/:projectId
-// resolve against the canonical Project store or refuse.
-const ProjectHost = lazy(() => import("./pages/ProjectHost"));
+const Skills = lazy(() => import("./pages/Skills"));
+const Topology = lazy(() => import("./pages/Topology"));
+const WorkItems = lazy(() => import("./pages/WorkItems"));
+const KnowledgeBase = lazy(() => import("./pages/KnowledgeBase"));
 
 type UserInfo = {
   id: string;
@@ -60,28 +68,25 @@ type UserInfo = {
 const UserCtx = createContext<UserInfo | null>(null);
 export const useUser = () => useContext(UserCtx);
 
-// #2862: package-contributed surfaces (Design Studio, Deck Builder, canvas UI)
-// render from src/packageRegistry.ts, never from shell-owned page imports.
-// Each route mounts the package only when the host's optional-router report
-// says every required router is up; otherwise the honest "requires package"
-// state renders instead of the page.
-function PackageRouteElement({
-  contribution,
-  route,
-}: {
-  contribution: PackageContribution;
-  route: PackageRoute;
-}) {
+/** Application chrome, painted before the setup/whoami round trip resolves
+ * (#1408): the same sidebar-plus-content grid the real shell uses, standing
+ * in for what is about to render rather than a sentence on a blank screen.
+ * Nothing here is interactive -- it carries no nav labels or real counts,
+ * so it never claims to be data the fetch hasn't answered yet. */
+function AppShellSkeleton() {
   return (
-    <PackageMountGate
-      packageId={contribution.id}
-      packageLabel={contribution.label}
-      requiresRouters={contribution.requires_routers}
-    >
-      <Suspense fallback={<AppShellSkeleton />}>
-        <route.component />
-      </Suspense>
-    </PackageMountGate>
+    <div className="app-shell" aria-busy="true" aria-label="Loading mAIstro's Workshop">
+      <div className="icon-sidebar">
+        {Array.from({ length: 6 }, (_, i) => (
+          <div key={i} className="skeleton-nav-icon" />
+        ))}
+      </div>
+      <main className="main-content">
+        <div className="skeleton-block" style={{ width: "40%", height: 22, marginBottom: 18 }} />
+        <div className="skeleton-block" style={{ width: "100%", height: 120, marginBottom: 12 }} />
+        <div className="skeleton-block" style={{ width: "70%", height: 16 }} />
+      </main>
+    </div>
   );
 }
 
@@ -157,17 +162,14 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
 
   return (
     <UserCtx.Provider value={user}>
-      <AuthorizationProvider>
-        <WorkspaceProvider>
-          {/* #2553: canonical Project tabs. The tree belongs to the active
-              Workspace, so it mounts inside the Workspace context and is
-              never a second Workspace selector. */}
-          <ProjectProvider>
+      <EventStreamProvider enabled={Boolean(user)}>
+        <AuthorizationProvider>
+          <WorkspaceProvider>
             <OnboardingGate />
             {children}
-          </ProjectProvider>
-        </WorkspaceProvider>
-      </AuthorizationProvider>
+          </WorkspaceProvider>
+        </AuthorizationProvider>
+      </EventStreamProvider>
     </UserCtx.Provider>
   );
 }
@@ -195,18 +197,17 @@ function AppRoutes() {
                 <Route path="/" element={<AppShell />}>
                   {/* #1048 / #1050: default landing is Workspace Home unless
                       the user set preferences.workspace_default_landing on
-                      the canonical profile. #2274: legacy Dashboard page is
-                      deleted — /dashboard redirects to Home. */}
+                      the canonical profile. Dashboard stays registered until
+                      retirement burn-down (#2274) deletes it. */}
                   <Route index element={<DefaultLandingRedirect />} />
-                  <Route path="home" element={<Home />} />
-                  <Route path="dashboard" element={<Navigate to="/home" replace />} />
+                  <Route path="home" element={<WorkspaceHome />} />
+                  <Route path="workshop/make" element={<WorkshopMake />} />
+                  <Route path="dashboard" element={<Dashboard />} />
                   <Route path="chat" element={<Chat />} />
                   {/* #1049: Attention is the Workspace orchestration inbox
                       (read-only projection). Home links default here. */}
                   <Route path="attention" element={<Attention />} />
-                  {/* #2274 / #82: Missions + WorkItems merged into canonical
-                      Backlog; old URLs redirect without reviving deleted modules. */}
-                  <Route path="missions" element={<Navigate to="/backlog" replace />} />
+                  <Route path="missions" element={<Missions />} />
                   <Route path="backlog" element={<Backlog />} />
                   {/* #2278 / Parity P-1: approvals projection over the same
                       /v1/capabilities/approvals and /v1/hitl/* doors as CLI. */}
@@ -215,48 +216,43 @@ function AppRoutes() {
                   <Route path="dag-runs" element={<DagRuns />} />
                   <Route path="goals" element={<Goals />} />
                   <Route path="schedules" element={<Schedules />} />
-                  {/* #2273: Capabilities is the only product surface for slots /
-                      providers. Legacy /agents /mcp /skills /topology deep
-                      links redirect here — they must not revive the deleted
-                      page modules. */}
+                  {/* #2273: Capabilities is the primary product surface; Agents /
+                      MCP / Skills / Topology stay registered for deep links
+                      until the retirement slice deletes them. */}
                   <Route path="capabilities" element={<Capabilities />} />
-                  <Route path="agents" element={<Navigate to="/capabilities" replace />} />
-                  <Route path="skills" element={<Navigate to="/capabilities" replace />} />
-                  <Route path="mcp" element={<Navigate to="/capabilities" replace />} />
-                  <Route path="topology" element={<Navigate to="/capabilities" replace />} />
-                  <Route path="work-items" element={<Navigate to="/backlog" replace />} />
-                  {/* #2274 / #776 / #1047: KnowledgeBase ("Inner Temple") deleted;
-                      old /knowledge URL redirects to canonical Profile. */}
-                  <Route path="knowledge" element={<Navigate to="/profile" replace />} />
-                  {/* #1049 MERGE: MessageBoard + OptimizationInbox fold into
-                      Attention. Old URLs redirect so bookmarks do not revive
-                      the deleted modules. */}
-                  <Route path="optimizer" element={<Navigate to="/attention" replace />} />
-                  <Route path="optimization-inbox" element={<Navigate to="/attention" replace />} />
-                  <Route path="messages" element={<Navigate to="/attention" replace />} />
+                  <Route path="agents" element={<Agents />} />
+                  <Route path="work-items" element={<WorkItems />} />
+                  <Route path="knowledge" element={<KnowledgeBase />} />
+                  {/* #311 M0 containment lifted: the M2 Deck sanitizer
+                      (lib/deckSanitizer.ts, #752/#873) now sanitizes every
+                      render sink, so the keyboard-complete Deck editor (#769)
+                      is reachable at /decks and from Design Studio. */}
+                  <Route path="decks" element={<DeckBuilder />} />
+                  <Route path="skills" element={<Skills />} />
+                  <Route path="mcp" element={<MCP />} />
+                  <Route path="topology" element={<Topology />} />
+                  <Route path="optimizer" element={<OptimizationInbox />} />
+                  {/* #1417: /optimization-inbox is an alias, not a second
+                      surface -- it redirects to the canonical /optimizer so
+                      a direct hit lands on the one nav-linked destination
+                      instead of rendering the same page with no active nav
+                      entry. */}
+                  <Route path="optimization-inbox" element={<Navigate to="/optimizer" replace />} />
+                  <Route path="messages" element={<MessageBoard />} />
                   <Route path="quotas" element={<Quotas />} />
                   <Route path="audit" element={<AuditLog />} />
                   <Route path="cli" element={<CLI />} />
-                  {/* #2862: package-contributed routes resolve through the
-                      registry, not shell-owned page imports. Design Studio
-                      and Deck Builder belong to the canvas package (its lib
-                      owns the deck sanitizer boundary, #752/#873); when its
-                      routers are not mounted, the shell renders the honest
-                      "requires package" state instead of the page. The Route
-                      elements are produced inline — a component child of
-                      <Routes> is rejected by react-router. */}
-                  {contributions.flatMap((contribution) =>
-                    contribution.routes.map((route) => (
-                      <Route
-                        key={`${contribution.id}:${route.path}`}
-                        path={route.path}
-                        element={<PackageRouteElement contribution={contribution} route={route} />}
-                      />
-                    )),
-                  )}
+                  {/* #95: Design Studio is the product, so its deep link is the
+                      product's name. Capability APIs keep their /v1/canvas and
+                      /v1/design namespaces; the UI route namespace is product
+                      identity and does not borrow the Canvas tool's name. The
+                      implementation-era /cli/canvas path survives only as a
+                      compatibility redirect, asserted by
+                      design-studio-truthfulness.spec.ts. */}
+                  <Route path="design-studio" element={<DesignStudio />} />
                   <Route path="cli/canvas" element={<Navigate to="/design-studio" replace />} />
                   <Route path="containers" element={<Containers />} />
-                  {/* #2274: legacy SPA Docs.tsx retired; FastAPI serves /docs API reference. */}
+                  <Route path="docs" element={<Docs />} />
                   {/* #2275 / conductor-411: Evolution is HIDE for v1.0 — no
                       shipped route, no stub claiming availability. The page
                       module stays in-tree for v1.2 restore (#51). Direct
@@ -270,11 +266,6 @@ function AppRoutes() {
                   <Route path="settings" element={<Settings />} />
                   <Route path="profile" element={<Profile />} />
                   <Route path="credentials" element={<Credentials />} />
-                  {/* #2553: canonical Project deep link. The host resolves
-                      the (workspace, project) pair against the canonical
-                      store before rendering, and refuses honestly when the
-                      pair is unknown, foreign, or revoked. */}
-                  <Route path="w/:workspaceId/p/:projectId" element={<ProjectHost />} />
                 </Route>
               </Routes>
             </Suspense>
@@ -289,9 +280,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <ToastProvider>
-        <ElevationProvider>
-          <AppRoutes />
-        </ElevationProvider>
+        <AppRoutes />
       </ToastProvider>
     </ErrorBoundary>
   );

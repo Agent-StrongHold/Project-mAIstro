@@ -15,6 +15,40 @@ from maistro.types.memory import Outcome
 if TYPE_CHECKING:
     import asyncpg
 
+_OUTCOME_COLUMNS: tuple[str, ...] = (
+    "id",
+    "request_id",
+    "session_id",
+    "task_type",
+    "model_used",
+    "provider",
+    "tool_calls",
+    "success",
+    "error_type",
+    "response_time_ms",
+    "org_id",
+    "team_id",
+    "user_id",
+    "agent_id",
+    "input_tokens",
+    "output_tokens",
+    "charged_microchips",
+    "usage_reported_calls",
+    "pricing_version",
+    "created_at",
+    "project_id",
+    "dag_id",
+    "dag_run_id",
+    "node_id",
+    "run_id",
+    "node_run_id",
+    "attempt_id",
+    "thumb",
+    "thumb_comment",
+    "eval_judge_score",
+)
+_OUTCOME_SELECT = f"SELECT {', '.join(_OUTCOME_COLUMNS)} FROM outcomes"
+
 
 def _scoped(query: str, params: list[Any], org_id: str = "", project_id: str = "") -> str:
     """Append the scope predicates every read here accepted and none applied.
@@ -176,7 +210,7 @@ class PgOutcomeStore:
         """Get completion rate stats."""
         cutoff = datetime.now(UTC) - timedelta(days=days)
         async with self._pool.acquire() as conn:
-            query = "SELECT * FROM outcomes WHERE created_at >= $1"
+            query = "SELECT success, model_used FROM outcomes WHERE created_at >= $1"
             params: list[Any] = [cutoff]
             if task_type:
                 params.append(task_type)
@@ -356,7 +390,7 @@ class PgOutcomeStore:
 
         cutoff = datetime.now(UTC) - timedelta(days=7)
         params: list[Any] = [task_type, cutoff]
-        query = """SELECT * FROM outcomes
+        query = f"""{_OUTCOME_SELECT}
                    WHERE task_type = $1 AND created_at >= $2"""
         query += _scope_clause(params, org_id, project_id)
         if tool_name:
@@ -406,7 +440,7 @@ class PgOutcomeStore:
         """List recent outcomes."""
         cutoff = datetime.now(UTC) - timedelta(days=days)
         async with self._pool.acquire() as conn:
-            query = "SELECT * FROM outcomes WHERE created_at >= $1"
+            query = f"{_OUTCOME_SELECT} WHERE created_at >= $1"
             params: list[Any] = [cutoff]
             if task_type:
                 params.append(task_type)
@@ -438,7 +472,7 @@ class PgOutcomeStore:
         """
         cutoff = datetime.now(UTC) - timedelta(days=days)
         params: list[Any] = [cutoff]
-        query = "SELECT * FROM outcomes WHERE created_at >= $1 AND thumb <> ''"
+        query = f"{_OUTCOME_SELECT} WHERE created_at >= $1 AND thumb <> ''"
         if dag_id:
             params.append(dag_id)
             query += f" AND (dag_id = ${len(params)} OR dag_id = '')"

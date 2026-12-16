@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import time
+from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -31,6 +34,22 @@ _LOCK_NAMESPACE = 0x70726D74  # "prmt"
 _DEFAULT_LABEL = "latest"
 _PRODUCTION_LABEL = "production"
 
+DEFAULT_PROMPT_CACHE_TTL_SECONDS = 30.0
+DEFAULT_PROMPT_CACHE_MAX_ENTRIES = 512
+
+
+def _resolve_cache_ttl(cache_ttl_seconds: float | None) -> float:
+    """Resolve effective prompt cache TTL from explicit arg or env var."""
+    if cache_ttl_seconds is not None:
+        return max(0.0, float(cache_ttl_seconds))
+    raw = os.getenv("MAISTRO_PROMPT_CACHE_TTL_SECONDS")
+    if raw is None or not raw.strip():
+        return DEFAULT_PROMPT_CACHE_TTL_SECONDS
+    try:
+        return max(0.0, float(raw.strip()))
+    except ValueError:
+        return DEFAULT_PROMPT_CACHE_TTL_SECONDS
+
 
 def _lock_key(name: str) -> int:
     """A signed 32-bit key for one prompt name.
@@ -45,10 +64,55 @@ def _lock_key(name: str) -> int:
 
 
 class PgPromptManager:
-    """PostgreSQL-backed versioned prompt store."""
+    """PostgreSQL-backed versioned prompt store with bounded short-TTL cache."""
 
-    def __init__(self, pool: asyncpg.Pool) -> None:
+    def __init__(
+        self,
+        pool: asyncpg.Pool,
+        *,
+        cache_ttl_seconds: float | None = None,
+        max_cache_entries: int = DEFAULT_PROMPT_CACHE_MAX_ENTRIES,
+    ) -> None:
         self._pool = pool
+        self._cache_ttl_seconds = _resolve_cache_ttl(cache_ttl_seconds)
+        self._max_cache_entries = max(0, int(max_cache_entries))
+        self._cache: OrderedDict[tuple[str, str], tuple[float, str, dict[str, Any]]] = OrderedDict()
+
+    def invalidate(self, name: str | None = None) -> None:
+        """Invalidate cached prompts for ``name``, or the entire cache if ``None``."""
+        if name is None:
+            self._cache.clear()
+            return
+        for key in [k for k in self._cache if k[0] == name]:
+            self._cache.pop(key, None)
+
+    def _cache_enabled(self) -> bool:
+        return self._cache_ttl_seconds > 0.0 and self._max_cache_entries > 0
+
+    def _cache_get(self, key: tuple[str, str]) -> tuple[str, dict[str, Any]] | None:
+        if not self._cache_enabled():
+            return None
+        entry = self._cache.get(key)
+        if entry is None:
+            return None
+        expires_at, content, config = entry
+        if time.monotonic() >= expires_at:
+            self._cache.pop(key, None)
+            return None
+        self._cache.move_to_end(key)
+        return content, dict(config)
+
+    def _cache_put(self, key: tuple[str, str], content: str, config: dict[str, Any]) -> None:
+        if not self._cache_enabled():
+            return
+        self._cache[key] = (
+            time.monotonic() + self._cache_ttl_seconds,
+            content,
+            dict(config),
+        )
+        self._cache.move_to_end(key)
+        while len(self._cache) > self._max_cache_entries:
+            self._cache.popitem(last=False)
 
     async def get(self, name: str, *, label: str = _PRODUCTION_LABEL) -> str:
         """Fetch prompt content by name and label."""
@@ -67,6 +131,13 @@ class PgPromptManager:
         is the behaviour every caller has always had: an agent whose prompt was
         never promoted still gets its prompt rather than an empty string.
         """
+        cache_key = (name, label)
+        cached = self._cache_get(cache_key)
+        if cached is not None:
+            return cached
+
+        content = ""
+        config: dict[str, Any] = {}
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
                 """SELECT p.content, p.config
@@ -83,8 +154,10 @@ class PgPromptManager:
                     name,
                 )
             if row is not None:
-                return str(row["content"]), _parse_config(row["config"])
-        return "", {}
+                content, config = str(row["content"]), _parse_config(row["config"])
+
+        self._cache_put(cache_key, content, config)
+        return content, config
 
     async def upsert(
         self,
@@ -105,39 +178,42 @@ class PgPromptManager:
         config_json = json.dumps(config or {})
         effective_label = label or _DEFAULT_LABEL
 
-        async with self._pool.acquire() as conn, conn.transaction():
-            await conn.execute(
-                "SELECT pg_advisory_xact_lock($1, $2)", _LOCK_NAMESPACE, _lock_key(name)
-            )
+        try:
+            async with self._pool.acquire() as conn, conn.transaction():
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock($1, $2)", _LOCK_NAMESPACE, _lock_key(name)
+                )
 
-            version = await self._version_for(conn, name, content, config_json)
+                version = await self._version_for(conn, name, content, config_json)
 
-            # `latest` always follows the write. The requested label follows it
-            # too, and when it *is* `latest` the second upsert is the same row
-            # written twice rather than a conflict -- harmless, and cheaper than
-            # branching around it.
-            for moving in {_DEFAULT_LABEL, effective_label}:
+                # `latest` always follows the write. The requested label follows it
+                # too, and when it *is* `latest` the second upsert is the same row
+                # written twice rather than a conflict -- harmless, and cheaper than
+                # branching around it.
+                for moving in {_DEFAULT_LABEL, effective_label}:
+                    await conn.execute(
+                        """INSERT INTO prompt_labels (name, label, version)
+                           VALUES ($1, $2, $3)
+                           ON CONFLICT (name, label) DO UPDATE SET version = EXCLUDED.version""",
+                        name,
+                        moving,
+                        version,
+                    )
+
+                # A prompt nobody has promoted still has to be readable at the read
+                # default. Only the first version claims it, and only if it is not
+                # already claimed -- `DO NOTHING`, so a later write cannot silently
+                # roll production back to itself.
                 await conn.execute(
                     """INSERT INTO prompt_labels (name, label, version)
                        VALUES ($1, $2, $3)
-                       ON CONFLICT (name, label) DO UPDATE SET version = EXCLUDED.version""",
+                       ON CONFLICT (name, label) DO NOTHING""",
                     name,
-                    moving,
+                    _PRODUCTION_LABEL,
                     version,
                 )
-
-            # A prompt nobody has promoted still has to be readable at the read
-            # default. Only the first version claims it, and only if it is not
-            # already claimed -- `DO NOTHING`, so a later write cannot silently
-            # roll production back to itself.
-            await conn.execute(
-                """INSERT INTO prompt_labels (name, label, version)
-                   VALUES ($1, $2, $3)
-                   ON CONFLICT (name, label) DO NOTHING""",
-                name,
-                _PRODUCTION_LABEL,
-                version,
-            )
+        finally:
+            self.invalidate(name)
 
     async def _version_for(
         self,

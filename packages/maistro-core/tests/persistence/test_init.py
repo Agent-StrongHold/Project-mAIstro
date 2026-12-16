@@ -97,6 +97,27 @@ class TestGetPool:
         assert first is second
         mock_create.assert_awaited_once()
 
+    @pytest.mark.asyncio
+    async def test_reads_pool_sizing_env_vars_and_honors_explicit_overrides(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("MAISTRO_DB_POOL_MIN_SIZE", "4")
+        monkeypatch.setenv("MAISTRO_DB_POOL_MAX_SIZE", "16")
+        fake_pool = FakePool(FakeConnection())
+        with patch(
+            "maistro.persistence.asyncpg.create_pool",
+            new=AsyncMock(return_value=fake_pool),
+        ) as mock_create:
+            await get_pool("postgres://user:pass@host/env_db")
+            _, kwargs = mock_create.call_args
+            assert kwargs["min_size"] == 4
+            assert kwargs["max_size"] == 16
+
+            await get_pool("postgres://user:pass@host/override_db", min_size=1, max_size=7)
+            _, override_kwargs = mock_create.call_args
+            assert override_kwargs["min_size"] == 1
+            assert override_kwargs["max_size"] == 7
+
 
 class TestClosePool:
     @pytest.mark.asyncio

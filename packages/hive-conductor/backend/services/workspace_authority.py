@@ -19,10 +19,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Final, cast
+from typing import Final, TypeVar, cast
 
 import stores
 from models.workspace import (
@@ -33,15 +33,8 @@ from models.workspace import (
     WorkspaceRole,
 )
 
-from maistro.branding.policy import TenantBrandingDeclaration
 from maistro.config.database import resolve_database_url
-from maistro.workspaces.model import (
-    WorkspaceDeleted,
-    WorkspaceNotFound,
-)
-from maistro.workspaces.model import (
-    WorkspaceRole as CanonicalWorkspaceRole,
-)
+from maistro.workspaces.model import WorkspaceRole as CanonicalWorkspaceRole
 from maistro.workspaces.store import InMemoryWorkspaceStore, WorkspaceStore
 from services.model_store import JsonStore, ModelStore
 
@@ -343,27 +336,13 @@ async def _migrate_one(
     if canonical is None:
         owner = _validate_import_source(legacy)
         _write_journal(legacy.id, status="importing", mode="legacy_import")
-        try:
-            canonical = await store.create(
-                creator_user_id=owner.user_id,
-                name=legacy.name,
-                workspace_id=legacy.id,
-                created_at=legacy.created_at,
-                updated_at=legacy.updated_at,
-                initial_memberships={
-                    member.user_id: _canonical_role(member.role) for member in legacy.members
-                },
-            )
-        except WorkspaceDeleted as exc:
-            # The canonical store tombstones deleted ids (#37): this id was a
-            # Workspace once, its delete committed, and no journal state can
-            # change that — not a lost journal, not a corrupt one, not one a
-            # concurrent client deleted the Workspace through. Quarantine the
-            # source for the recovery owner instead of minting authority.
-            raise LegacyWorkspaceQuarantined(
-                "canonical store refuses a deleted Workspace id; "
-                "legacy source is held out rather than resurrecting deleted authority"
-            ) from exc
+        canonical = await store.create(
+            creator_user_id=owner.user_id,
+            name=legacy.name,
+            workspace_id=legacy.id,
+            created_at=legacy.created_at,
+            updated_at=legacy.updated_at,
+        )
         managed_import = True
         created = True
     elif managed_import:
@@ -372,20 +351,8 @@ async def _migrate_one(
     # Only an import started by this adapter owns the right to replay source
     # membership. A canonical Workspace that pre-dated the migration remains
     # authoritative and stale legacy membership is ignored.
-    if managed_import and not created:
-        # Only ephemeral interrupted imports resume. Fresh imports committed
-        # the complete roster with identity/Root; replaying even one upsert
-        # after that commit could undo another client's canonical revocation.
-        try:
-            await _copy_import_roster(store, legacy)
-        except WorkspaceNotFound as exc:
-            # The Workspace was deleted by another client while this import
-            # was in flight. The canonical deletion outranks this journal;
-            # replaying the roster would revive revoked membership against a
-            # Workspace that no longer exists (#37).
-            raise LegacyWorkspaceQuarantined(
-                "canonical Workspace vanished during import; deletion outranks the journal"
-            ) from exc
+    if managed_import:
+        await _copy_import_roster(store, legacy)
 
     if legacy.id not in _presentations:
         _presentations[legacy.id] = _presentation_from_legacy(legacy)
@@ -411,10 +378,20 @@ async def _migrate_one(
     )
 
 
+_T = TypeVar("_T")
+
+
+async def _run_sync_store(fn: Callable[[], _T]) -> _T:
+    """Offload sync ModelStore/JsonStore calls when backed by multi-pod Postgres."""
+    if getattr(stores._persisted, "bypass_local_cache", False):
+        return await asyncio.to_thread(fn)
+    return fn()
+
+
 async def _ensure_ready() -> WorkspaceStore:
     global _migrated_store_identity
     store = _engine_workspace_store()
-    _initialize_adapter_stores()
+    await _run_sync_store(_initialize_adapter_stores)
     identity = id(store)
     if _migrated_store_identity == identity:
         return store
@@ -423,8 +400,11 @@ async def _ensure_ready() -> WorkspaceStore:
         if _migrated_store_identity == identity:
             return store
         durable = _is_durable_store(store)
-        for source_key, legacy in list(stores.workspaces.items()):
-            if durable and _imported_into_durable_store(legacy.id):
+        legacy_items = await _run_sync_store(lambda: list(stores.workspaces.items()))
+        for source_key, legacy in legacy_items:
+            if durable and await _run_sync_store(
+                lambda lid=legacy.id: _imported_into_durable_store(lid)
+            ):
                 continue
             try:
                 await _migrate_one(
@@ -434,7 +414,9 @@ async def _ensure_ready() -> WorkspaceStore:
                     durable=durable,
                 )
             except LegacyWorkspaceQuarantined as exc:
-                _quarantine_source(source_key, legacy, exc)
+                await _run_sync_store(
+                    lambda sk=source_key, leg=legacy, e=exc: _quarantine_source(sk, leg, e)
+                )
                 continue
         _migrated_store_identity = identity
     return store
@@ -474,7 +456,7 @@ async def member_role(user_id: str, workspace_id: str) -> WorkspaceRole | None:
 async def get_view(workspace_id: str) -> Workspace | None:
     store = await _ensure_ready()
     canonical = await store.get(workspace_id)
-    presentation = _presentations.get(workspace_id)
+    presentation = await _run_sync_store(lambda: _presentations.get(workspace_id))
     if canonical is None or presentation is None:
         return None
     memberships = await store.list_memberships(workspace_id)
@@ -504,7 +486,7 @@ async def list_views_for_user(user_id: str) -> list[Workspace]:
     canonical_workspaces = await store.list_for_user(user_id)
     views: list[Workspace] = []
     for canonical in canonical_workspaces:
-        if canonical.workspace_id not in _presentations:
+        if not await _run_sync_store(lambda wid=canonical.workspace_id: wid in _presentations):
             continue
         view = await get_view(canonical.workspace_id)
         if view is not None:
@@ -543,17 +525,26 @@ async def create_workspace(
         updated_at=_now(),
     )
     try:
-        _presentations[canonical.workspace_id] = presentation
+        await _run_sync_store(
+            lambda: _presentations.__setitem__(canonical.workspace_id, presentation)
+        )
         await _sync_fallback_recovery_evidence(store, canonical.workspace_id)
-        _write_journal(
-            canonical.workspace_id,
-            status="complete",
-            mode="fallback_recovery" if not _is_durable_store(store) else "canonical_create",
+        journal_mode = "fallback_recovery" if not _is_durable_store(store) else "canonical_create"
+        await _run_sync_store(
+            lambda: _write_journal(
+                canonical.workspace_id,
+                status="complete",
+                mode=journal_mode,
+            )
         )
     except BaseException:
-        if not _is_durable_store(store) and canonical.workspace_id in stores.workspaces:
-            stores.workspaces.retire_record(canonical.workspace_id, None)
-        _presentations.pop(canonical.workspace_id, None)
+
+        def _rollback_local() -> None:
+            if not _is_durable_store(store) and canonical.workspace_id in stores.workspaces:
+                stores.workspaces.retire_record(canonical.workspace_id, None)
+            _presentations.pop(canonical.workspace_id, None)
+
+        await _run_sync_store(_rollback_local)
         await store.delete(canonical.workspace_id)
         raise
     view = await get_view(canonical.workspace_id)
@@ -602,19 +593,9 @@ async def update_presentation(
     *,
     active: bool | None = None,
     tool_bindings: list[AgentToolBinding] | None = None,
-    branding: TenantBrandingDeclaration | None = None,
 ) -> Workspace:
-    """Persist Hive presentation choices for one canonical Workspace.
-
-    ``branding`` is the tenant's outward branding declaration (#2716). It is
-    written here and nowhere else: the presentation record already owns theme
-    and tone choices, and a second branding document would be a second
-    settings authority. ``None`` means "leave the stored declaration alone"
-    -- this seam can set a posture but not erase one, which is deliberate: an
-    erasure is a policy change and belongs behind its own reviewed door.
-    """
     store = await _ensure_ready()
-    presentation = _presentations.get(workspace_id)
+    presentation = await _run_sync_store(lambda: _presentations.get(workspace_id))
     if presentation is None:
         raise KeyError(workspace_id)
     updates: dict[str, object] = {"updated_at": _now()}
@@ -622,9 +603,8 @@ async def update_presentation(
         updates["active"] = active
     if tool_bindings is not None:
         updates["tool_bindings"] = list(tool_bindings)
-    if branding is not None:
-        updates["branding"] = branding
-    _presentations[workspace_id] = presentation.model_copy(update=updates)
+    updated = presentation.model_copy(update=updates)
+    await _run_sync_store(lambda: _presentations.__setitem__(workspace_id, updated))
     await _sync_fallback_recovery_evidence(store, workspace_id)
     view = await get_view(workspace_id)
     if view is None:
@@ -636,15 +616,19 @@ async def delete_workspace(workspace_id: str, *, principal_id: str | None = None
     async with hold_hitl_membership_mutation():
         store = await _ensure_ready()
         await store.delete(workspace_id, principal_id=principal_id)
-        _presentations.pop(workspace_id, None)
+        await _run_sync_store(lambda: _presentations.pop(workspace_id, None))
         if _is_durable_store(store):
             # The journal entry is what keeps a legacy mirror row for this id from
             # being imported again; the mirror itself is not an authority to edit.
             return
-        _migration_journal.pop(workspace_id, None)
-        if workspace_id in stores.workspaces:
-            # This is a real logical deletion, so the normal pop lifecycle applies.
-            stores.workspaces.pop(workspace_id, None)
+
+        def _cleanup_fallback() -> None:
+            _migration_journal.pop(workspace_id, None)
+            if workspace_id in stores.workspaces:
+                # This is a real logical deletion, so the normal pop lifecycle applies.
+                stores.workspaces.pop(workspace_id, None)
+
+        await _run_sync_store(_cleanup_fallback)
 
 
 def reset_for_tests() -> None:

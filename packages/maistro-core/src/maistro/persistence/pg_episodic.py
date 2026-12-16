@@ -21,6 +21,7 @@ reads each row's own `decay_rate` and `last_accessed_at`.
 from __future__ import annotations
 
 import itertools
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -157,6 +158,39 @@ class PgEpisodicStore:
         async with self._pool.acquire() as conn:
             await conn.execute(_UPSERT, *to_row(memory, text_timestamps=False))
         return memory.memory_id
+
+    async def store_batch(
+        self,
+        memories: Sequence[EpisodicMemory],
+        *,
+        actor: Actor = Actor.SYSTEM,
+    ) -> list[str]:
+        """Batch-upsert memories in a single transaction, enforcing ADR-057 authority.
+
+        Uses ``executemany(_UPSERT, ...)`` inside one transaction so close-time
+        working-set consolidation pays a single DB transaction instead of N
+        round-trips. Write authority is checked before the empty-batch early
+        return so denied callers fail consistently even on an empty batch.
+        """
+        require_write_authority(self._exposure_mode, "write", actor, subject=type(self).__name__)
+        if not memories:
+            return []
+        rows: list[tuple[Any, ...]] = []
+        memory_ids: list[str] = []
+        for memory in memories:
+            provenance = observed_provenance(
+                run_id=memory.run_id,
+                node_run_id=memory.node_run_id,
+                attempt_id=memory.attempt_id,
+            )
+            memory.run_id = provenance.run_id
+            memory.node_run_id = provenance.node_run_id
+            memory.attempt_id = provenance.attempt_id
+            rows.append(to_row(memory, text_timestamps=False))
+            memory_ids.append(memory.memory_id)
+        async with self._pool.acquire() as conn, conn.transaction():
+            await conn.executemany(_UPSERT, rows)
+        return memory_ids
 
     async def retrieve(
         self,

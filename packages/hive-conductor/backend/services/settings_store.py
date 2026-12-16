@@ -170,6 +170,10 @@ class PersistedSettingsRecordStore:
     def durable(self) -> bool:
         return True
 
+    @property
+    def bypass_local_cache(self) -> bool:
+        return bool(getattr(self._persisted, "bypass_local_cache", False))
+
     def read(self) -> str | None:
         document = self._persisted.get_raw(STORE_NAME, RECORD_KEY)
         return str(document) if document is not None else None
@@ -292,8 +296,8 @@ def load() -> SettingsRecord:
 
 
 def record() -> SettingsRecord:
-    """The current record, loading it on first use."""
-    if _cache is None:
+    """The current record, loading it on first use (or directly when cache is bypassed)."""
+    if getattr(_store, "bypass_local_cache", False) or _cache is None:
         return load()
     return _cache
 

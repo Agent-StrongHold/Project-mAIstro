@@ -11,9 +11,18 @@ same client pattern).
 
 from __future__ import annotations
 
+import asyncio
+from typing import Any
+
 import pytest
 from fastapi.testclient import TestClient
+from starlette.applications import Starlette
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import StreamingResponse
+from starlette.routing import Route
 
+from maistro_server.api.middleware import SecurityHeadersMiddleware
 from maistro_server.main import app
 
 
@@ -101,3 +110,55 @@ class TestSecurityHeadersPresence:
         response = _proxied_client("10.1.2.3").get("/health", headers={"X-Forwarded-Proto": "http"})
 
         assert "Strict-Transport-Security" not in response.headers
+
+
+class TestSecurityHeadersPureASGI:
+    def test_is_pure_asgi_middleware(self) -> None:
+        assert not issubclass(SecurityHeadersMiddleware, BaseHTTPMiddleware)
+
+    async def test_streaming_chunks_pass_through_unbuffered(self) -> None:
+        first_delivered = asyncio.Event()
+
+        async def stream(request: Request) -> StreamingResponse:
+            async def gen() -> Any:
+                yield b"data: one\n\n"
+                await asyncio.wait_for(first_delivered.wait(), timeout=2.0)
+                yield b"data: two\n\n"
+
+            return StreamingResponse(gen(), media_type="text/event-stream")
+
+        stream_app = Starlette(routes=[Route("/sse", stream)])
+        stream_app.add_middleware(SecurityHeadersMiddleware)
+        sent: list[dict[str, Any]] = []
+
+        async def _receive() -> dict[str, Any]:
+            await asyncio.Event().wait()
+            return {"type": "http.disconnect"}
+
+        async def _send(message: dict[str, Any]) -> None:
+            sent.append(message)
+            if message["type"] == "http.response.body" and message.get("body") == b"data: one\n\n":
+                first_delivered.set()
+
+        await stream_app(
+            {
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "GET",
+                "scheme": "http",
+                "path": "/sse",
+                "raw_path": b"/sse",
+                "query_string": b"",
+                "headers": [],
+                "client": ("127.0.0.1", 12345),
+                "server": ("testserver", 80),
+            },
+            _receive,
+            _send,
+        )
+
+        start = next(m for m in sent if m["type"] == "http.response.start")
+        headers = {k.lower(): v for k, v in start["headers"]}
+        assert headers[b"x-frame-options"] == b"DENY"
+        assert headers[b"x-content-type-options"] == b"nosniff"

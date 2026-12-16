@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from logging_setup import configure_logging
 from middleware.auth import AuthMiddleware
+from middleware.compression import NonSSEGZipMiddleware
 from middleware.privilege import PrivilegeMiddleware
 from middleware.request_log import RequestLogMiddleware
 from middleware.security_headers import SecurityHeadersMiddleware
@@ -29,35 +30,29 @@ from routes import (
     capabilities,
     chat,
     cli,
-    composition,
     containers,
     credentials,
     dag_runs,
     dags,
     dashboard_layout,
-    discovery,
     eval_judge,
+    events_stream,
     feedback,
-    github_worksurface,
     goals,
     harness,
     health,
     hitl,
     home,
     install,
-    interaction_access,
-    interactions,
     mcp,
     memory,
     messages,
     missions,
     profile,
     program,
-    project_widgets,
     projects,
     providers,
     quotas,
-    referrals,
     rum,
     schedules,
     setup,
@@ -67,7 +62,7 @@ from routes import (
     voice,
     widgets,
     work_items,
-    workspace_projects,
+    workshop,
     workspaces,
     ws,
 )
@@ -184,6 +179,10 @@ async def _shutdown_background_services() -> None:
         await close_oauth_login_service()
     except Exception as exc:
         _log.warning("oauth_login_stop_failed: %s", exc)
+    try:
+        await containers.aclose_docker_client()
+    except Exception as exc:
+        _log.warning("docker_client_stop_failed: %s", exc)
 
 
 @asynccontextmanager
@@ -225,7 +224,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # registration policy. A startup failure must stop the API rather than
     # rebinding those security-critical surfaces to a fresh in-memory registry.
     await foundation_service.start_foundation(get_settings())
-    apply_default_settings_if_needed()
+    await asyncio.to_thread(apply_default_settings_if_needed)
     try:
         await engine_service.start_engine(get_settings())
     except Exception as exc:
@@ -260,22 +259,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         start_scheduler()
     except Exception as exc:
         _lifespan_log.warning("scheduler_start_failed: %s", exc, exc_info=True)
-    try:
-        # #1823: a crash between the Goal and brief writes (or after the
-        # durable commit but before its response) leaves a resumable commit
-        # record behind. Recovery is deterministic — the record carries the
-        # pre-minted identities — so startup completes each interrupted pair
-        # instead of leaving a half-complete intake behind.
-        from services.brief_commit import recover_pending_commits
-
-        recovered = await recover_pending_commits()
-        if recovered:
-            _lifespan_log.info(
-                "brief_commit_recovery: %d interrupted commit(s) resumed",
-                len(recovered),
-            )
-    except Exception as exc:
-        _lifespan_log.warning("brief_commit_recovery_failed: %s", exc, exc_info=True)
     try:
         # SPEC-080126-9e42: the episodic decay cadence. A process-lifetime task,
         # not a /v1/schedules record — decay is a system cadence and should live
@@ -330,9 +313,6 @@ def create_app() -> FastAPI:
     # enforced CSP, leaving a blank page full of violations (#1425).
     # routes/api_docs serves the reference from vendored first-party assets
     # under the unchanged policy instead; `/redoc` keeps FastAPI's default.
-    # #2671: the OpenAPI title is the product's self-declared name (served at
-    # /openapi.json and baked into the frontend's generated client) — it ships
-    # the owner-ratified orchestra vocabulary, not the retired bee branding.
     app = FastAPI(title="mAIstro's Workshop", version="0.9.0", lifespan=lifespan, docs_url=None)
     app.add_middleware(
         CORSMiddleware,
@@ -379,6 +359,12 @@ def create_app() -> FastAPI:
         skip_prefixes=("/health", "/docs", "/redoc", "/openapi.json"),
     )
 
+    # Non-SSE gzip compression — pure ASGI, skips text/event-stream so SSE
+    # frames stream unbuffered while large JSON/static responses shrink over
+    # the wire. Sits inside SecurityHeadersMiddleware so security headers still
+    # wrap every response.
+    app.add_middleware(NonSSEGZipMiddleware)
+
     # Security headers — the true outermost middleware (added last), so
     # headers land on every response, including early rejections from the
     # middlewares added above (e.g. 401s from AuthMiddleware).
@@ -410,16 +396,6 @@ def create_app() -> FastAPI:
     app.include_router(providers.router, prefix="/v1/providers")
     app.include_router(chat.router, prefix="/v1/chat")
     app.include_router(hitl.router, prefix="/v1/hitl")
-    # The invitee's own door onto an external interaction invitation (#2713).
-    # Authenticated like every other /v1/ route; the invitation token is a
-    # header/body credential, never a URL segment. Mounted under the
-    # already-reviewed /v1/auth identity surface rather than its own top-level
-    # prefix: a new authenticated-only /v1/{segment} mount needs an exemption
-    # whose grant must land before the prefix ships (#53 AC-P2), and the door
-    # is exactly the verified-identity, no-elevation class /v1/auth already
-    # carries (invitees hold no platform permission by design). Its POST is
-    # named by its own scripts/check_enumerations.ROUTE_EXEMPT entry.
-    app.include_router(interaction_access.router, prefix="/v1/auth/interaction-access")
     app.include_router(missions.router, prefix="/v1/tasks")
     app.include_router(schedules.router, prefix="/v1/schedules")
     app.include_router(skills.router, prefix="/v1/skills")
@@ -432,39 +408,18 @@ def create_app() -> FastAPI:
     app.include_router(work_items.router, prefix="/v1/work-items")
     app.include_router(backlog.router)
     app.include_router(workspaces.router, prefix="/v1/workspaces")
-    # Canonical Project tabs (#2553): the same /v1/workspaces prefix keeps the
-    # route-permissions ledger row (workspaces.write mutations) authoritative;
-    # router declares the rest of the path itself.
-    app.include_router(workspace_projects.router)
     app.include_router(attention.router, prefix="/v1/workspaces")
-    # Interaction management (#2722 A9): the same /v1/workspaces prefix as
-    # Attention, so no new route-permissions prefix is introduced. Reads are
-    # the HITL walk's authorization; the only mutation here is an idempotent
-    # reminder request — settlement/reassign/cancel stay on their canonical
-    # doors.
-    app.include_router(interactions.router, prefix="/v1/workspaces")
-    app.include_router(discovery.router, prefix="/v1/workspaces")
     # Workspace Home (#1048): same /v1/workspaces prefix as Attention, so the
     # route-permissions registry's existing entry covers it — no new prefix,
     # no new exemption.
     app.include_router(home.router, prefix="/v1/workspaces")
-    # Shared composition runtime (#2554): Home granular controls and Project
-    # host compositions. Same /v1/workspaces prefix and membership gates as
-    # the Home router — no new prefix, no new exemption. Both routers write
-    # through the ONE `services.home_layouts` authority: project_widgets
-    # (#2556) owns the Project composition GET/PUT/pin and the Agent's
-    # /adaptive + preferences doors, while this router adds the granular
-    # Project controls (add/configure/move/resize/remove/widget-data), the
-    # Home granular controls and the /adaptive/compose alias. Neither router
-    # registers a path the other does.
-    app.include_router(project_widgets.router, prefix="/v1/workspaces")
-    app.include_router(composition.router, prefix="/v1/workspaces")
-    app.include_router(github_worksurface.router, prefix="/v1/workspaces")
+    app.include_router(workshop.router, prefix="/v1/workspaces")
     app.include_router(mcp.router, prefix="/v1/mcp")
     app.include_router(cli.router, prefix="/v1/cli")
     app.include_router(containers.router, prefix="/v1/containers")
     app.include_router(memory.router, prefix="/v1/memory")
     app.include_router(profile.router, prefix="/v1/profile")
+    app.include_router(events_stream.router, prefix="/v1/events")
     app.include_router(settings_r.router, prefix="/v1/settings")
     app.include_router(capabilities.router, prefix="/v1/capabilities")
     app.include_router(harness.router, prefix="/v1/harness")
@@ -500,17 +455,8 @@ def create_app() -> FastAPI:
     # Phase 7 — topology variant comparison.
     app.include_router(topology.router, prefix="/v1/topology")
     app.include_router(messages.router, prefix="/v1/messages")
-    # #1049 MERGE: Attention projects unread messages without gaining a
-    # retirement-ledger importer edge on routes.messages / stores.messages —
-    # main already imports both; wire the list door here.
-    from services import attention as attention_service
-
-    attention_service.set_message_rows_provider(messages.list_messages)
     app.include_router(audit.router, prefix="/v1/audit")
     app.include_router(quotas.router, prefix="/v1/quotas")
-    # Referral credit settlement — authoritative commercial ledger (#2723).
-    # Distinct from the provider quota panel; kept outside core graph runtime.
-    app.include_router(referrals.router, prefix="/v1/referrals")
     # Perceived-load telemetry collector (#1420). The route exists even when
     # ingest is disabled so an enabled client gets a bounded 202 instead of a
     # 404 churn loop; services/rum_store.py decides whether anything is kept.
@@ -562,8 +508,16 @@ def create_app() -> FastAPI:
             if candidate.startswith(root_text + os.sep):
                 fp = Path(candidate).resolve()
                 if fp.is_relative_to(static_root) and fp.is_file():
-                    return FileResponse(fp)
-            return FileResponse(static_root / "index.html")
+                    assets_root = static_root / "assets"
+                    headers = (
+                        {"Cache-Control": "public, max-age=31536000, immutable"}
+                        if fp.is_relative_to(assets_root)
+                        else {"Cache-Control": "no-cache"}
+                        if fp == static_root / "index.html"
+                        else None
+                    )
+                    return FileResponse(fp, headers=headers)
+            return FileResponse(static_root / "index.html", headers={"Cache-Control": "no-cache"})
 
     return app
 

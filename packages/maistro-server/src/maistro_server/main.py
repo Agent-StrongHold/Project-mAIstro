@@ -77,7 +77,11 @@ from maistro_server.api.auth import (
     invalid_api_key_entries,
 )
 from maistro_server.api.chat_completions import RUN_ID_HEADER
-from maistro_server.api.middleware import PayloadSizeLimitMiddleware, SecurityHeadersMiddleware
+from maistro_server.api.middleware import (
+    NonSSEGZipMiddleware,
+    PayloadSizeLimitMiddleware,
+    SecurityHeadersMiddleware,
+)
 from maistro_server.api.rate_limit import RateLimitMiddleware
 from maistro_server.api.schemas import ErrorDetail, ErrorResponse
 from maistro_server.conductor_agent import CONDUCTOR_AGENT_NAME, ConductorAgent
@@ -1054,6 +1058,10 @@ app.add_middleware(
         "/a2a",
     ),
 )
+
+# Non-SSE gzip compression — compresses JSON/text responses >= 1 KB while
+# strictly passing `text/event-stream` and already-encoded payloads untouched.
+app.add_middleware(NonSSEGZipMiddleware)
 
 # Security headers — the true outermost middleware (added last), so headers
 # land on every response, including early rejections from the middlewares

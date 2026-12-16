@@ -17,12 +17,17 @@ env vars — following the `_make_app` pattern in tests/api/test_auth.py.
 
 from __future__ import annotations
 
+import asyncio
 import json
+from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from maistro.config.settings import get_settings
 from maistro.observability.metrics import (
@@ -30,10 +35,10 @@ from maistro.observability.metrics import (
     http_requests_total,
     maistro_request_duration_seconds,
 )
+from maistro.security.rate_limiter import InMemoryRateLimiter
 from maistro.tasks.http_contract import DELEGATION_HEADER, sign_delegation_context
-from maistro_server.api import auth as auth_module
-from maistro_server.api.auth import build_auth_providers
-from maistro_server.api.rate_limit import RateLimitMiddleware
+from maistro_server.api import rate_limit as rate_limit_mod
+from maistro_server.api.rate_limit import RateLimitMiddleware, _match_route_template
 
 
 def _make_app() -> FastAPI:
@@ -718,75 +723,198 @@ class TestAdminOnlyDeployment:
         assert client.get("/thing", headers=valid).status_code == 200
 
 
-class TestSessionCookieIdentityKeying:
-    """#2315: cookie-only requests resolve through the same provider chain
-    the endpoint dependency uses, so an authenticated BFF user gets their
-    principal's quota instead of sharing the pre-auth ``ip:`` bucket with
-    every other user behind the same proxy."""
+class TestRateLimitExactContracts:
+    def test_scheme_whitespace_and_delegation_service_principal_exact_match(
+        self, tight_limits: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        configure_api_keys(monkeypatch, "conductor:rl-key")
+        monkeypatch.setenv("TASK_DELEGATION_KEY", "delegation-key")
+        client = TestClient(_make_app())
 
-    @pytest.fixture(autouse=True)
-    def _reset_providers(self) -> None:
-        # The auth provider chain is cached per settings in module-private
-        # state; clear it so each test rebuilds the chain from its own env.
-        auth_module._PROVIDER_CHAINS.clear()
+        # Exhaust principal:conductor bucket
+        assert client.get("/thing", headers={"Authorization": "Bearer rl-key"}).status_code == 200
+        assert client.get("/thing", headers={"Authorization": "Bearer rl-key"}).status_code == 200
+        assert client.get("/thing", headers={"Authorization": "Bearer rl-key"}).status_code == 429
 
-    @pytest.fixture()
-    def cookie_carol(self, tight_limits: None, monkeypatch: pytest.MonkeyPatch) -> TestClient:
-        """BFF-style deployment: JWT issuer + session cookie, key index also
-        configured. The issuer's decode is stubbed to a fixed carol claims
-        set — this test concerns bucket identity, not JWT verification."""
-        monkeypatch.setenv("API_KEYS", json.dumps(["ops:index-secret"]))
-        monkeypatch.setenv("AUTH_JWKS_URL", "https://idp.example/jwks")
-        monkeypatch.setenv("AUTH_JWT_ISSUER", "https://idp.example")
-        monkeypatch.setenv("AUTH_JWT_AUDIENCE", "maistro-api")
-        monkeypatch.setenv("AUTH_SESSION_COOKIE", "maistro_session")
+        # Non-bearer schemes both lexicographically > "bearer" and < "bearer" + empty token fall back to ip:
+        assert client.get("/thing", headers={"Authorization": "Custom rl-key"}).status_code == 200
+        assert client.get("/thing", headers={"Authorization": "Basic rl-key"}).status_code == 200
+        assert client.get("/thing", headers={"Authorization": "Bearer   "}).status_code == 429
+
+        # Delegation with mismatched service_principal (< "conductor" and > "conductor") stays on conductor's exhausted bucket
+        for other_svc in ("aaa-svc", "zzz-svc"):
+            env = sign_delegation_context(
+                service_principal=other_svc,
+                originating_principal="alice",
+                key="delegation-key",
+            )
+            assert (
+                client.get(
+                    "/thing",
+                    headers={"Authorization": "Bearer rl-key", DELEGATION_HEADER: env},
+                ).status_code
+                == 429
+            )
+
+    def test_exact_monotonic_duration_499_outcome_and_match_error_fallback(
+        self, tight_limits: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        app = FastAPI()
+
+        @app.get("/exact-dur")
+        def exact_dur() -> dict[str, str]:
+            return {"ok": "1"}
+
+        @app.get("/client-closed")
+        def client_closed() -> Response:
+            return Response(status_code=499)
+
+        app.add_middleware(RateLimitMiddleware)
+        client = TestClient(app)
+
+        # 499 // 100 == 4 ("4xx"), whereas 499 // 99 == 5 ("5xx")
+        assert client.get("/client-closed").status_code == 499
+        outcomes_499 = {
+            s["labels"]["outcome"]
+            for s in maistro_request_duration_seconds.collect()
+            if s["labels"]["route"] == "/client-closed"
+        }
+        assert "4xx" in outcomes_499
+        assert "5xx" not in outcomes_499
+
+        # Exact duration = end - start (12.0 - 5.0 = 7.0; distinguishes -, +, *, /, //, %)
+        def _sum_for(route: str, outcome: str) -> float:
+            return sum(
+                s["sum"]
+                for s in maistro_request_duration_seconds.collect()
+                if s["labels"] == {"route": route, "outcome": outcome}
+            )
+
+        before_200 = _sum_for("/exact-dur", "2xx")
+        ticks_200 = iter([5.0, 12.0])
+        monkeypatch.setattr(
+            rate_limit_mod, "time", SimpleNamespace(monotonic=lambda: next(ticks_200))
+        )
+        assert client.get("/exact-dur").status_code == 200
+        assert _sum_for("/exact-dur", "2xx") - before_200 == pytest.approx(7.0)
+
+        # Next call trips 429 (client-closed + exact-dur = 2 calls in pre-auth ip bucket)
+        before_429 = _sum_for("/exact-dur", "4xx")
+        ticks_429 = iter([5.0, 12.0])
+        monkeypatch.setattr(
+            rate_limit_mod, "time", SimpleNamespace(monotonic=lambda: next(ticks_429))
+        )
+        assert client.get("/exact-dur").status_code == 429
+        assert _sum_for("/exact-dur", "4xx") - before_429 == pytest.approx(7.0)
+
+        # _match_route_template catches unexpected errors and returns "unrouted"
+        class _BrokenApp:
+            @property
+            def routes(self) -> list[object]:
+                raise RuntimeError("broken route table")
+
+        broken_req = SimpleNamespace(app=_BrokenApp(), scope={})
+        assert _match_route_template(broken_req) == "unrouted"  # type: ignore[arg-type]
+
+
+class TestRateLimitPureASGIStreaming:
+    def test_is_pure_asgi_middleware(self) -> None:
+        assert not issubclass(RateLimitMiddleware, BaseHTTPMiddleware)
+
+    async def test_streaming_response_delivers_chunks_without_buffering(self) -> None:
+        first_delivered = asyncio.Event()
+        app = FastAPI()
+
+        @app.get("/sse")
+        async def sse() -> StreamingResponse:
+            async def gen() -> Any:
+                yield b"data: 1\n\n"
+                await asyncio.wait_for(first_delivered.wait(), timeout=2.0)
+                yield b"data: 2\n\n"
+
+            return StreamingResponse(gen(), media_type="text/event-stream")
+
+        app.add_middleware(RateLimitMiddleware)
+        sent: list[dict[str, Any]] = []
+
+        async def _receive() -> dict[str, Any]:
+            await asyncio.Event().wait()
+            return {"type": "http.disconnect"}
+
+        async def _send(message: dict[str, Any]) -> None:
+            sent.append(message)
+            if message["type"] == "http.response.body" and message.get("body") == b"data: 1\n\n":
+                first_delivered.set()
+
+        await app(
+            {
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "GET",
+                "scheme": "http",
+                "path": "/sse",
+                "raw_path": b"/sse",
+                "query_string": b"",
+                "headers": [],
+                "client": ("127.0.0.1", 12345),
+                "server": ("testserver", 80),
+            },
+            _receive,
+            _send,
+        )
+
+        body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+        assert body == b"data: 1\n\ndata: 2\n\n"
+
+
+class TestInjectedRateLimiterBackend:
+    def test_two_apps_sharing_one_backend_enforce_cluster_wide_quota(
+        self, tight_limits: None
+    ) -> None:
+
+        shared_backend = InMemoryRateLimiter()
+
+        def _app_with_shared() -> FastAPI:
+            app = FastAPI()
+
+            @app.get("/thing")
+            def thing() -> dict[str, str]:
+                return {"status": "ok"}
+
+            app.add_middleware(RateLimitMiddleware, backend=shared_backend)
+            return app
+
+        pod_a = TestClient(_app_with_shared())
+        pod_b = TestClient(_app_with_shared())
+
+        assert pod_a.get("/thing").status_code == 200
+        assert pod_b.get("/thing").status_code == 200
+        denied = pod_a.get("/thing")
+        assert denied.status_code == 429
+        assert denied.headers["X-RateLimit-Limit"] == "2"
+        assert denied.headers["X-RateLimit-Remaining"] == "0"
+        assert "X-RateLimit-Reset" in denied.headers
+        assert "Retry-After" in denied.headers
+        assert denied.json()["error"]["type"] == "rate_limited"
+
+    def test_injected_backend_enforces_burst_limit(self, monkeypatch: pytest.MonkeyPatch) -> None:
+
+        monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "100")
+        monkeypatch.setenv("RATE_LIMIT_BURST", "1")
         get_settings.cache_clear()
-        settings = get_settings()
-        _cookie_provider, jwt_provider = build_auth_providers(settings)
-        assert jwt_provider is not None
 
-        async def decode(token: str) -> dict[str, object]:
-            return {"sub": "carol", "realm_access": {"roles": []}}
+        shared_backend = InMemoryRateLimiter()
+        app = FastAPI()
 
-        jwt_provider._decode_token = decode  # type: ignore[method-assign]
-        return TestClient(_make_app())
+        @app.get("/thing")
+        def thing() -> dict[str, str]:
+            return {"status": "ok"}
 
-    def test_cookie_only_requests_key_the_principal_bucket(self, cookie_carol: TestClient) -> None:
-        cookie = {"Cookie": "maistro_session=cookie-jwt"}
-        # Two cookie-only requests fill carol's principal bucket (limit 2).
-        assert cookie_carol.get("/thing", headers=cookie).status_code == 200
-        assert cookie_carol.get("/thing", headers=cookie).status_code == 200
-        assert cookie_carol.get("/thing", headers=cookie).status_code == 429
+        app.add_middleware(RateLimitMiddleware, backend=shared_backend)
+        client = TestClient(app)
 
-    def test_exhausted_cookie_user_does_not_drain_the_ip_bucket(
-        self, cookie_carol: TestClient
-    ) -> None:
-        """Regression gate: cookie users behind a shared proxy keep their own
-        quota — exhausting carol's principal bucket leaves the connecting
-        address's pre-auth bucket untouched."""
-        cookie = {"Cookie": "maistro_session=cookie-jwt"}
-        assert cookie_carol.get("/thing", headers=cookie).status_code == 200
-        assert cookie_carol.get("/thing", headers=cookie).status_code == 200
-        assert cookie_carol.get("/thing", headers=cookie).status_code == 429
-        # Same TestClient address as carol's requests — still 200 because the
-        # anonymous traffic keys to the ip: bucket carol never drew from.
-        assert cookie_carol.get("/thing").status_code == 200
-
-    def test_cookie_and_bearer_share_one_bucket_per_principal(
-        self, cookie_carol: TestClient
-    ) -> None:
-        """The same principal is one bucket regardless of credential form —
-        switching between cookie-only and bearer requests cannot mint a
-        second, separate quota."""
-        cookie = {"Cookie": "maistro_session=cookie-jwt"}
-        bearer = {"Authorization": "Bearer cookie-jwt"}
-        assert cookie_carol.get("/thing", headers=cookie).status_code == 200
-        # The same issuer identity, presented as a bearer — same bucket.
-        assert cookie_carol.get("/thing", headers=bearer).status_code == 200
-        # Third request as the same principal, whichever form, is denied:
-        # the two credential forms never summed into two fresh quotas.
-        assert cookie_carol.get("/thing", headers=cookie).status_code == 429
-        assert cookie_carol.get("/thing", headers=bearer).status_code == 429
-        # The anonymous bucket stayed fresh: recognized credentials never
-        # drew from it.
-        assert cookie_carol.get("/thing").status_code == 200
+        assert client.get("/thing").status_code == 200
+        burst_denied = client.get("/thing")
+        assert burst_denied.status_code == 429
+        assert burst_denied.headers["X-RateLimit-Remaining"] == "0"

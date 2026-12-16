@@ -6,13 +6,19 @@ test_pg_learnings.py, recording exact SQL + params and returning canned rows.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import inspect
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
 from maistro.memory.exposure import MemoryExposureMode
-from maistro.persistence.pg_outcomes import PgOutcomeStore
+from maistro.persistence.pg_outcomes import (
+    _OUTCOME_SELECT,
+    PgOutcomeStore,
+    _load_tool_calls,
+    _row_to_outcome,
+)
 from maistro.types.memory import Outcome
 
 
@@ -481,7 +487,8 @@ async def test_get_experience_context_formats_failure_lines(
     result = await store.get_experience_context("coding", tool_name="bash", limit=2)
 
     call = conn.calls[0]
-    assert call.query.strip().startswith("SELECT * FROM outcomes")
+    assert call.query.strip().startswith(_OUTCOME_SELECT)
+    assert "SELECT *" not in call.query
     assert "success = false" in call.query
     assert call.args[0] == "coding"
     # `tool_name` is a JSONB containment predicate, not a string match, so a
@@ -554,7 +561,9 @@ async def test_list_outcomes_without_task_type_uses_limit_placeholder_2(
     await store.list_outcomes(days=3, limit=10)
 
     call = conn.calls[0]
-    assert "task_type" not in call.query
+    where_clause = call.query.split("WHERE", 1)[1]
+    assert "task_type" not in where_clause
+    assert "SELECT *" not in call.query
     assert "LIMIT $2" in call.query
     assert call.args[1] == 10
 
@@ -661,3 +670,113 @@ async def test_an_ambiguous_scope_fails_closed(
     args = ("chat",) if read == "get_experience_context" else ()
     with pytest.raises(ValueError, match="ambiguous"):
         await method(*args, **scope_kwargs)
+
+
+async def test_pg_outcomes_mutation_contracts(store: PgOutcomeStore, conn: FakeConnection) -> None:
+    # L68/L172/L213/L274/L331/L401/L402/L423 keyword-only params & exact defaults
+    assert (
+        inspect.signature(PgOutcomeStore.record).parameters["actor"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(PgOutcomeStore.list_thumbs).parameters["dag_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(PgOutcomeStore.get_task_completion_rate).parameters["days"].default == 7
+    )
+    assert inspect.signature(PgOutcomeStore.get_usage_breakdown).parameters["days"].default == 7
+    assert inspect.signature(PgOutcomeStore.get_daily_timeseries).parameters["days"].default == 7
+    assert inspect.signature(PgOutcomeStore.get_experience_context).parameters["limit"].default == 5
+    assert inspect.signature(PgOutcomeStore.list_outcomes).parameters["days"].default == 7
+    assert inspect.signature(PgOutcomeStore.list_outcomes).parameters["limit"].default == 50
+
+    now = datetime.now(UTC)
+
+    # L177/L203 get_task_completion_rate cutoff is now - 7d AND failed = total - succeeded (2 - 1 = 1 != 2 ^ 1 = 3)
+    conn.queue_fetch(
+        [
+            {"model_used": "m1", "success": True},
+            {"model_used": "m1", "success": False},
+        ]
+    )
+    rate = await store.get_task_completion_rate()
+    assert rate["failed"] == 1
+    cutoff_rate = conn.calls[-1].args[0]
+    assert abs((now - timedelta(days=7) - cutoff_rate).total_seconds()) < 10
+
+    # L233/L234/L249 get_usage_breakdown: days=1 uses cutoff (kills >1 & Sub->Add);
+    # days=-1 uses all-time branch (kills !=0); days=0 with BOTH org+project has exactly 1 WHERE (kills replace(..., 2))
+    conn.queue_fetch([])
+    await store.get_usage_breakdown(days=1)
+    assert "WHERE created_at >= $1" in conn.calls[-1].query
+    assert abs((now - timedelta(days=1) - conn.calls[-1].args[0]).total_seconds()) < 10
+
+    conn.queue_fetch([])
+    await store.get_usage_breakdown(days=-1, org_id="o1", project_id="p1")
+    q_neg = conn.calls[-1].query
+    assert q_neg.count(" WHERE ") == 1 and "AND project_id = $2" in q_neg
+
+    # L281 get_daily_timeseries cutoff is now - 7d
+    conn.queue_fetch([])
+    await store.get_daily_timeseries()
+    assert abs((now - timedelta(days=7) - conn.calls[-1].args[0]).total_seconds()) < 10
+
+    # L357 get_experience_context cutoff is exactly now - 7d (kills 8, 6, +)
+    conn.queue_fetch([])
+    conn.queue_fetch([])
+    await store.get_experience_context("chat")
+    assert abs((now - timedelta(days=7) - conn.calls[-1].args[1]).total_seconds()) < 10
+
+    # L407 list_outcomes cutoff is now - 7d
+    conn.queue_fetch([])
+    await store.list_outcomes()
+    assert abs((now - timedelta(days=7) - conn.calls[-1].args[0]).total_seconds()) < 10
+
+    # L439/L442 list_thumbs cutoff is now - days AND dag_id filter applied iff truthy
+    conn.queue_fetch([])
+    await store.list_thumbs(days=7, dag_id="")
+    assert "dag_id =" not in conn.calls[-1].query
+    assert abs((now - timedelta(days=7) - conn.calls[-1].args[0]).total_seconds()) < 10
+
+    conn.queue_fetch([])
+    await store.list_thumbs(days=7, dag_id="dag-1")
+    assert "dag_id =" in conn.calls[-1].query
+
+    # L470/477/482/483/484/492/493/494 _row_to_outcome exact 0 defaults and non-empty string preservation
+    o_min = _row_to_outcome(FakeRecord({"id": 1, "success": True}))
+    assert o_min.response_time_ms == 0
+    assert o_min.input_tokens == 0
+    assert o_min.output_tokens == 0
+    assert o_min.charged_microchips == 0
+    assert (o_min.session_id, o_min.run_id, o_min.node_run_id, o_min.attempt_id) == ("", "", "", "")
+
+    o_full = _row_to_outcome(
+        FakeRecord(
+            {
+                "id": 2,
+                "success": True,
+                "session_id": "s1",
+                "run_id": "r1",
+                "node_run_id": "nr1",
+                "attempt_id": "a1",
+            }
+        )
+    )
+    assert (o_full.session_id, o_full.run_id, o_full.node_run_id, o_full.attempt_id) == (
+        "s1",
+        "r1",
+        "nr1",
+        "a1",
+    )
+
+    # L509-L518 _load_tool_calls: None, list, str, bytes, bytearray, invalid JSON (ValueError),
+    # non-list JSON, and non-text object
+    assert _load_tool_calls(None) == []
+    assert _load_tool_calls([{"name": "a"}, "skip"]) == [{"name": "a"}]
+    assert _load_tool_calls('[{"name": "s"}, 1]') == [{"name": "s"}]
+    assert _load_tool_calls(b'[{"name": "b"}]') == [{"name": "b"}]
+    assert _load_tool_calls(bytearray(b'[{"name": "ba"}]')) == [{"name": "ba"}]
+    assert _load_tool_calls("{invalid") == []
+    assert _load_tool_calls('{"not": "list"}') == []
+    assert _load_tool_calls(12345) == []

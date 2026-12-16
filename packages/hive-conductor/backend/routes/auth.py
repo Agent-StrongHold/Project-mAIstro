@@ -7,33 +7,30 @@ when the task completes, fails, or is cancelled.
 from __future__ import annotations
 
 import asyncio
-import hmac
+import logging
 import os
 import re
 import threading
-import time as _time
-from collections.abc import Callable, Mapping
+import weakref
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal, TypeGuard
+from typing import Any, Literal, TypeGuard, TypeVar, cast
 from uuid import uuid4
 
 import stores
-from config import get_settings
+from config import get_settings, is_valid_oauth_provider_name
 from fastapi import APIRouter, Cookie, HTTPException, Request, Response
-from models.schemas import HiveAccount
+from models.schemas import HiveUser
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from services import authorization, registration_policy, username_registry
-from services.engine import get_engine
+from services.event_fanout import publish_user_event, publish_user_event_async
 from services.human_auth_mode import HumanAuthModePolicy
 from services.oauth_login import (
-    OAUTH_CONVERSION_TICKET_MAX_LENGTH,
-    OAUTH_CONVERSION_TTL_SECONDS,
     OAUTH_MAX_PENDING_STATES,
     OAUTH_STATE_MAX_LENGTH,
     OAUTH_STATE_TTL_SECONDS,
     OAuthLoginDenied,
     get_oauth_login_service,
-    oauth_conversion_cookie_name,
     oauth_state_cookie_name,
 )
 from starlette.responses import JSONResponse, RedirectResponse
@@ -51,13 +48,16 @@ from maistro.security.passwords import (  # pyright: ignore[reportMissingImports
 from maistro.security.passwords import (  # pyright: ignore[reportMissingImports]
     validate_password as validate_canonical_password,
 )
+from maistro.security.rate_limiter import RateLimiterBackend
 from maistro.security.transport import (  # pyright: ignore[reportMissingImports]
     is_trusted_proxy,
     parse_trusted_proxies,
 )
 from routes.audit import log_audit
 
+logger = logging.getLogger("hive.auth")
 router = APIRouter(tags=["auth"])
+_R = TypeVar("_R")
 
 # One throttle per endpoint class, because their budgets differ and sharing
 # state would let cheap registration attempts consume a login budget (#366).
@@ -80,10 +80,83 @@ _OAUTH_START_THROTTLE = AuthThrottle(_OAUTH_START_LIMITS)
 _OAUTH_CALLBACK_THROTTLE = AuthThrottle(_OAUTH_START_LIMITS)
 _OAUTH_START_ACCOUNT = "oauth-start"
 _OAUTH_CALLBACK_ACCOUNT = "oauth-callback"
-#: Explicit conversion attempts share the callback budget class: both are
-#: anonymous authentication boundaries whose only cost is a bounded lookup —
-#: the expensive part (an account) needs a ticket a real provider login minted.
-_OAUTH_CONVERT_ACCOUNT = "oauth-convert"
+
+# Optional shared cluster-wide rate-limiter backend (Postgres or Redis) wired at
+# startup when running multi-pod. None preserves single-node in-process AuthThrottle.
+_AUTH_RATE_LIMITER: RateLimiterBackend | None = None
+
+
+def configure_auth_rate_limiter(backend: RateLimiterBackend | None) -> None:
+    """Install or clear the shared ``RateLimiterBackend`` used by auth routes."""
+    global _AUTH_RATE_LIMITER
+    _AUTH_RATE_LIMITER = backend
+
+
+def get_auth_rate_limiter() -> RateLimiterBackend | None:
+    """Return the active shared ``RateLimiterBackend``, or ``None`` for local-only."""
+    return _AUTH_RATE_LIMITER
+
+
+async def _run_store_op(fn: Callable[[], _R]) -> _R:
+    """Run sync store work on a worker thread when backed by Postgres (zero event-loop blocking)."""
+    if getattr(stores.persistence_backend(), "bypass_local_cache", False):
+        return await asyncio.to_thread(fn)
+    return fn()
+
+
+def _shared_scope_keys(action: str, client_key: str, account: str) -> tuple[str, str, str]:
+    normalized_account = account.strip().casefold()
+    return (
+        f"auth:{action}:c:{client_key}",
+        f"auth:{action}:a:{normalized_account}",
+        f"auth:{action}:global",
+    )
+
+
+async def _check_shared_rate_limit(
+    action: str,
+    *,
+    client_key: str,
+    account: str,
+    limits: AuthLimits,
+) -> tuple[bool, int]:
+    """Enforce shared multi-pod auth budgets; degrade safely to local throttle on error."""
+    backend = _AUTH_RATE_LIMITER
+    if backend is None:
+        return True, 60
+    client_bucket, account_bucket, global_bucket = _shared_scope_keys(action, client_key, account)
+    try:
+        for bucket, limit in (
+            (global_bucket, limits.global_failures),
+            (client_bucket, limits.per_client),
+            (account_bucket, limits.per_account),
+        ):
+            decision = await backend.check_and_increment(
+                bucket,
+                limit=limit,
+                window_seconds=limits.window_seconds,
+            )
+            if not decision.allowed:
+                retry_after = max(1, int(decision.retry_after_seconds or 60))
+                return False, retry_after
+    except Exception as exc:
+        # Fail safe (maistro.security.auth_throttle): degrade to in-process
+        # limiter rather than failing completely open or taking down all logins.
+        logger.warning("shared auth rate-limiter unavailable (%s); using local throttle", exc)
+    return True, 60
+
+
+async def _reset_shared_rate_limit(action: str, *, client_key: str, account: str) -> None:
+    """Clear per-client and per-account shared counters after a verified success."""
+    backend = _AUTH_RATE_LIMITER
+    if backend is None:
+        return
+    client_bucket, account_bucket, _global_bucket = _shared_scope_keys(action, client_key, account)
+    try:
+        await backend.reset(client_bucket)
+        await backend.reset(account_bucket)
+    except Exception as exc:
+        logger.warning("shared auth rate-limiter reset failed (%s)", exc)
 
 
 def _client_key(request: Request) -> str:
@@ -109,7 +182,47 @@ def _client_key(request: Request) -> str:
     return forwarded.split(",")[0].strip() or peer
 
 
-def _enforce(throttle: AuthThrottle, request: Request, account: str, action: str) -> None:
+_PASSWORD_HASH_SEMAPHORES: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, asyncio.Semaphore
+] = weakref.WeakKeyDictionary()
+
+
+def _password_hash_concurrency() -> int:
+    """Bounded worker concurrency for CPU-heavy Argon2id operations."""
+    raw = os.getenv("HIVE_PASSWORD_HASH_CONCURRENCY", "").strip()
+    if raw:
+        try:
+            parsed = int(raw)
+            if parsed >= 1:
+                return parsed
+        except ValueError:
+            pass
+    return max(4, (os.cpu_count() or 2) * 2)
+
+
+def _password_hash_semaphore() -> asyncio.Semaphore:
+    """Return the per-event-loop semaphore bounding concurrent password hashes."""
+    loop = asyncio.get_running_loop()
+    sem = _PASSWORD_HASH_SEMAPHORES.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(_password_hash_concurrency())
+        _PASSWORD_HASH_SEMAPHORES[loop] = sem
+    return sem
+
+
+async def _hash_password_offloaded(password: str) -> str:
+    """Run Argon2id hashing off the event loop under a bounded concurrency cap."""
+    async with _password_hash_semaphore():
+        return await asyncio.to_thread(hash_password, password)
+
+
+async def _equal_cost_verify_offloaded(password: str, stored_hash: str | None) -> bool:
+    """Run equal-cost Argon2id verification off the event loop under a concurrency cap."""
+    async with _password_hash_semaphore():
+        return await asyncio.to_thread(equal_cost_verify, password, stored_hash)
+
+
+async def _enforce(throttle: AuthThrottle, request: Request, account: str, action: str) -> None:
     """Charge an attempt, or refuse it. Always pays the progressive delay.
 
     The delay is applied whether or not the attempt is allowed, so how long an
@@ -121,9 +234,10 @@ def _enforce(throttle: AuthThrottle, request: Request, account: str, action: str
     this endpoint is being hardened against. The reason goes to the audit log,
     where a defender can read it and an attacker cannot.
     """
-    decision = throttle.check(client_key=_client_key(request), account=account)
+    client_key = _client_key(request)
+    decision = throttle.check(client_key=client_key, account=account)
     if decision.delay_seconds:
-        _time.sleep(decision.delay_seconds)
+        await asyncio.sleep(decision.delay_seconds)
     if not decision.allowed:
         log_audit(f"{action}_throttled", account, severity="warning")
         raise HTTPException(
@@ -131,6 +245,20 @@ def _enforce(throttle: AuthThrottle, request: Request, account: str, action: str
             detail="Too many attempts. Wait a few minutes and try again.",
             headers={"Retry-After": "60"},
         )
+    if _AUTH_RATE_LIMITER is not None and hasattr(throttle, "_limits"):
+        shared_allowed, retry_after = await _check_shared_rate_limit(
+            action,
+            client_key=client_key,
+            account=account,
+            limits=throttle._limits,
+        )
+        if not shared_allowed:
+            log_audit(f"{action}_throttled", account, severity="warning")
+            raise HTTPException(
+                status_code=429,
+                detail="Too many attempts. Wait a few minutes and try again.",
+                headers={"Retry-After": str(retry_after)},
+            )
 
 
 _SESSION_COOKIE = "hive_session"
@@ -141,51 +269,12 @@ _COOKIE_MAX_AGE = 60 * 60 * 24 * 7
 _ELEVATION_TTL_SECONDS = 15 * 60
 _SESSION_IDLE_TIMEOUT = 60 * 30
 _SESSION_ABSOLUTE_TTL = _COOKIE_MAX_AGE
-_SESSION_ACTIVITY_EXCLUDED_PATHS = frozenset({"/v1/auth/whoami"})
+# Throttle durable last_activity_at writes so frequent authenticated GETs do not
+# amplify writes on PostgreSQL or SQLite while preserving idle-timeout accuracy.
+_SESSION_ACTIVITY_WRITE_INTERVAL_S = 60.0
+_SESSION_ACTIVITY_EXCLUDED_PATHS = frozenset({"/v1/auth/whoami", "/v1/events/stream"})
 _SESSION_LOCK = threading.RLock()
 _USERNAME_RE = re.compile(r"^[a-zA-Z0-9_-]{3,32}$")
-_TASK_ID_RE = re.compile(r"^[A-Za-z0-9._:@/-]{1,128}$")
-_TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "cancelled", "canceled", "deleted"})
-
-# Registered task-authority callbacks (e.g. routes/missions.py registers its
-# mission lookup here so auth enforces canonical ownership and terminal
-# lifecycle without importing a retiring router or store). Each callback returns
-# (owner_user_id, status) when it knows `task_id`, or None otherwise.
-_TaskAuthorityLookup = Callable[[str], tuple[str | None, str | None] | None]
-_TASK_AUTHORITY_LOOKUPS: list[_TaskAuthorityLookup] = []
-
-
-def register_task_authority(lookup: _TaskAuthorityLookup) -> None:
-    """Register a canonical task-state lookup consulted for task elevation."""
-    if lookup not in _TASK_AUTHORITY_LOOKUPS:
-        _TASK_AUTHORITY_LOOKUPS.append(lookup)
-
-
-def _lookup_canonical_task(task_id: str) -> tuple[bool, str | None, str | None]:
-    """Return ``(exists, owner_user_id, status)`` from canonical task authorities."""
-    try:
-        engine = get_engine()
-        if getattr(engine, "_backend", None) is not None:
-            record = engine.get_task(task_id)
-            if record is not None:
-                raw_owner = getattr(record, "user_id", None)
-                owner = str(raw_owner) if isinstance(raw_owner, str) and raw_owner else None
-                raw_status = getattr(record, "mission_status", None) or getattr(
-                    record, "status", None
-                )
-                status = str(raw_status).lower() if raw_status is not None else None
-                return True, owner, status
-    except Exception:
-        pass
-    for lookup in _TASK_AUTHORITY_LOOKUPS:
-        try:
-            found = lookup(task_id)
-        except Exception:
-            continue
-        if found is not None:
-            owner, status = found
-            return True, owner, status.lower() if status is not None else None
-    return False, None, None
 
 
 def _elevation_ttl_seconds() -> int:
@@ -276,14 +365,6 @@ class ElevateBody(BaseModel):
     permissions: list[str] = Field(default_factory=list)
     task_id: str
 
-    @field_validator("task_id")
-    @classmethod
-    def validate_task_id(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned or not _TASK_ID_RE.match(cleaned):
-            raise ValueError("task_id must be 1-128 safe identifier characters.")
-        return cleaned
-
 
 def _session_now() -> datetime:
     """Return the server clock used for every session decision."""
@@ -372,91 +453,39 @@ def _resolve_session(
             previous = _session_timestamp(sess.get("last_activity_at"))
             # A wall-clock correction must not move activity backwards. The
             # absolute expiry remains anchored to the original creation time.
-            if previous is None or current > previous:
-                stores.sessions[session_id] = {**sess, "last_activity_at": current.isoformat()}
-        return stores.sessions.get(session_id)
+            # Persist at most once per _SESSION_ACTIVITY_WRITE_INTERVAL_S so
+            # authenticated GETs do not cause write amplification on Postgres/SQLite.
+            if (
+                previous is None
+                or (current - previous).total_seconds() >= _SESSION_ACTIVITY_WRITE_INTERVAL_S
+            ):
+                updated = {**sess, "last_activity_at": current.isoformat()}
+                stores.sessions[session_id] = updated
+                return updated
+        return sess
 
 
-def _grant_meta(sess: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    raw = sess.get("elevated_grant_meta", {})
-    if not isinstance(raw, dict):
-        return {}
-    return {
-        str(task_id): dict(meta)
-        for task_id, meta in raw.items()
-        if isinstance(task_id, str) and isinstance(meta, dict)
-    }
-
-
-def _grant_is_unexpired(expiries: object, task_id: str, now: datetime) -> bool:
-    """Return True only when ``task_id`` has a valid future ISO expiry."""
-    raw_expiry = expiries.get(task_id) if isinstance(expiries, dict) else None
-    if not raw_expiry:
-        # Missing expiry fails closed — never grant indefinite elevation.
-        return False
-    try:
-        expiry = datetime.fromisoformat(str(raw_expiry))
-    except ValueError:
-        # A malformed expiry fails closed instead of extending a grant.
-        return False
-    if expiry.tzinfo is None:
-        expiry = expiry.replace(tzinfo=UTC)
-    return expiry > now
-
-
-def _resolve_active_task_meta(
-    task_id: str,
-    meta: dict[str, Any],
-    *,
-    user_id: str | None,
-    is_admin: bool,
-) -> dict[str, Any] | None:
-    """Verify canonical task existence, ownership, and lifecycle for a grant."""
-    task_bound = bool(meta.get("task_bound", False))
-    exists, owner, status = _lookup_canonical_task(task_id)
-    if task_bound and not exists:
-        return None
-    if exists:
-        if status in _TERMINAL_TASK_STATUSES:
-            return None
-        if not is_admin and user_id is not None and owner != user_id:
-            return None
-        meta["task_bound"] = True
-    return meta
-
-
-def _active_grants(
-    sess: dict[str, Any],
-    *,
-    user_id: str | None = None,
-    is_admin: bool = False,
-) -> tuple[dict[str, list[str]], dict[str, dict[str, Any]]]:
-    """Return active, unexpired, non-terminal elevation grants and their metadata.
-
-    # SECURITY-REVIEW: Fail closed on missing/malformed expiry, expired TTL,
-    # terminal or deleted canonical tasks, and ownership mismatches (#1239).
-    """
+def _active_grants(sess: dict[str, Any]) -> dict[str, list[str]]:
     grants = sess.get("elevated_grants", {})
     expiries = sess.get("elevated_grant_expires", {})
-    meta_map = _grant_meta(sess)
-    now = _session_now()
+    now = datetime.now(UTC)
     active: dict[str, list[str]] = {}
-    active_meta: dict[str, dict[str, Any]] = {}
-    if not isinstance(grants, dict):
-        return active, active_meta
     for task_id, permissions in grants.items():
-        if not isinstance(task_id, str) or not _TASK_ID_RE.match(task_id):
+        if not isinstance(permissions, list):
             continue
-        if not isinstance(permissions, list) or not _grant_is_unexpired(expiries, task_id, now):
-            continue
-        resolved = _resolve_active_task_meta(
-            task_id, dict(meta_map.get(task_id, {})), user_id=user_id, is_admin=is_admin
-        )
-        if resolved is None:
-            continue
-        active[task_id] = list(permissions)
-        active_meta[task_id] = resolved
-    return active, active_meta
+        raw_expiry = expiries.get(task_id) if isinstance(expiries, dict) else None
+        if raw_expiry:
+            try:
+                expiry = datetime.fromisoformat(str(raw_expiry))
+                if expiry.tzinfo is None:
+                    expiry = expiry.replace(tzinfo=UTC)
+                if expiry <= now:
+                    continue
+            except ValueError:
+                # A malformed expiry fails closed instead of extending a grant.
+                continue
+        active[task_id] = permissions
+    return active
 
 
 def _grant_expiries(sess: dict[str, Any]) -> dict[str, str]:
@@ -466,42 +495,6 @@ def _grant_expiries(sess: dict[str, Any]) -> dict[str, str]:
         if isinstance(expiries, dict)
         else {}
     )
-
-
-def verify_task_elevation(
-    user: Mapping[str, Any],
-    task_id: str,
-    permission: str,
-) -> tuple[bool, str]:
-    """Verify host-authorized task-scoped elevation and canonical task ownership.
-
-    # SECURITY-REVIEW: Enforces #1239 at the HTTP consumption boundary: a
-    # client-supplied task_id is never authorization proof by itself; it must
-    # match an active, unexpired grant bound to that exact task_id, and any
-    # canonical task must be live (non-terminal) and owned by the caller.
-    """
-    normalized = task_id.strip()
-    if not normalized or not _TASK_ID_RE.match(normalized):
-        return False, "invalid_task_id"
-    if user.get("role") == "admin":
-        return True, "admin"
-    if permission not in user.get("permissions", []):
-        return False, "permission_not_assigned"
-    task_grants = user.get("elevated_task_grants", {})
-    if not isinstance(task_grants, Mapping) or normalized not in task_grants:
-        return False, "task_not_elevated"
-    granted_perms = task_grants.get(normalized, ())
-    if permission not in granted_perms:
-        return False, "permission_not_in_task_grant"
-    exists, owner, status = _lookup_canonical_task(normalized)
-    if exists:
-        if status in _TERMINAL_TASK_STATUSES:
-            return False, "terminal_task"
-        if owner != user.get("id"):
-            return False, "foreign_task"
-    elif normalized in user.get("elevated_task_bound", ()):
-        return False, "task_missing"
-    return True, "granted"
 
 
 def refresh_session_activity(session_id: str | None) -> bool:
@@ -523,20 +516,9 @@ def get_current_user(
     user = stores.users.get(sess["user_id"])
     if user is None or not user.is_active:
         return None
-    grants, grant_meta = _active_grants(
-        sess,
-        user_id=user.id,
-        is_admin=(user.role == "admin"),
-    )
-    # SECURITY-REVIEW: Canonical task-bound grants are NEVER flattened into
-    # session-wide `elevated_permissions` (#1239). They are only consumable
-    # when the request explicitly names that task_id and passes ownership/TTL
-    # checks. Non-task operational UI grants still expire by TTL and are
-    # rejected whenever a request specifies a different task_id.
+    grants = _active_grants(sess)
     all_elevated: list[str] = []
-    for task_id, perms in grants.items():
-        if grant_meta.get(task_id, {}).get("task_bound", False):
-            continue
+    for perms in grants.values():
         for p in perms:
             if p not in all_elevated:
                 all_elevated.append(p)
@@ -552,10 +534,6 @@ def get_current_user(
         "did": user.did,
         "elevated_permissions": all_elevated,
         "elevated_tasks": list(grants.keys()),
-        "elevated_task_grants": {task_id: list(perms) for task_id, perms in grants.items()},
-        "elevated_task_bound": sorted(
-            task_id for task_id, meta in grant_meta.items() if meta.get("task_bound", False)
-        ),
         "elevated_task_expiries": {
             task_id: expiry
             for task_id, expiry in _grant_expiries(sess).items()
@@ -606,6 +584,10 @@ def _human_auth_policy() -> HumanAuthModePolicy:
     return HumanAuthModePolicy(mode=get_settings().human_auth_mode)
 
 
+def _users() -> list[HiveUser]:
+    return cast(list[HiveUser], list(stores.users.values()))
+
+
 def _username_taken(username: str) -> bool:
     # This is an indexed lookup, retained as the policy-facing availability
     # helper. It is only advisory: the atomic account allocation below is the
@@ -626,7 +608,6 @@ def _issue_session(user: Any, response: Response) -> dict[str, Any]:
             "permissions": user.permissions,
             "elevated_grants": {},
             "elevated_grant_expires": {},
-            "elevated_grant_meta": {},
             "created_at": issued_at.isoformat(),
             "last_activity_at": issued_at.isoformat(),
         }
@@ -652,63 +633,34 @@ def _issue_session(user: Any, response: Response) -> dict[str, Any]:
 
 
 def revoke_task_elevation(session_id: str, task_id: str) -> None:
+    owner_id: str | None = None
     with _SESSION_LOCK:
         if session_id not in stores.sessions:
             return
         sess = stores.sessions[session_id]
-        if not _is_session_record(sess):
-            return
-        raw_grants = sess.get("elevated_grants", {})
-        grants = dict(raw_grants) if isinstance(raw_grants, dict) else {}
-        expiries = _grant_expiries(sess)
-        meta = _grant_meta(sess)
-        changed = False
+        grants = sess.get("elevated_grants", {})
         if task_id in grants:
             del grants[task_id]
-            changed = True
-        if task_id in expiries:
+            expiries = _grant_expiries(sess)
             expiries.pop(task_id, None)
-            changed = True
-        if task_id in meta:
-            meta.pop(task_id, None)
-            changed = True
-        if changed:
             stores.sessions[session_id] = {
                 **sess,
                 "elevated_grants": grants,
                 "elevated_grant_expires": expiries,
-                "elevated_grant_meta": meta,
             }
-
-
-def revoke_task_elevation_for_task(task_id: str) -> int:
-    """Revoke elevation for ``task_id`` across every active session (#1239)."""
-    revoked = 0
-    with _SESSION_LOCK:
-        for session_id in list(stores.sessions.keys()):
-            sess = stores.sessions.get(session_id)
-            if not _is_session_record(sess):
-                continue
-            raw_grants = sess.get("elevated_grants", {})
-            if isinstance(raw_grants, dict) and task_id in raw_grants:
-                revoke_task_elevation(session_id, task_id)
-                revoked += 1
-    return revoked
+            raw_owner = sess.get("user_id")
+            if isinstance(raw_owner, str) and raw_owner:
+                owner_id = raw_owner
+    if owner_id:
+        publish_user_event(
+            "permissions.changed",
+            owner_id,
+            detail={"action": "elevation_revoked", "task_id": task_id[:64]},
+        )
 
 
 def _normalized_oauth_provider(provider: str) -> str:
-    # SECURITY-REVIEW: the provider path segment is untrusted. The returned
-    # value is a configured provider key or the literal "unknown" — never the
-    # request bytes. Cookie names and audit targets are built from it, so no
-    # attacker-chosen string can reach a Set-Cookie name (CodeQL
-    # py/cookie-injection #4560) or an audit record. Configured keys are
-    # lowercase URL-safe slugs by the settings validator, and the middleware
-    # enforces the same configured-provider allowlist before an anonymous
-    # request reaches these routes.
-    for configured in get_settings().oauth_providers:
-        if configured == provider:
-            return configured
-    return "unknown"
+    return provider if is_valid_oauth_provider_name(provider) else "unknown"
 
 
 def _oauth_link_cookie_name(provider: str) -> str:
@@ -731,6 +683,18 @@ async def _charge_oauth_start(request: Request) -> None:
             status_code=429,
             detail="Too many attempts. Wait a few minutes and try again.",
             headers={"Retry-After": "60"},
+        )
+    shared_allowed, retry_after = await _check_shared_rate_limit(
+        "oauth_start",
+        client_key=client_key,
+        account=_OAUTH_START_ACCOUNT,
+        limits=_OAUTH_START_LIMITS,
+    )
+    if not shared_allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many attempts. Wait a few minutes and try again.",
+            headers={"Retry-After": str(retry_after)},
         )
     # AuthThrottle calls this a failure because password routes charge only
     # failed credentials. A start is itself the bounded resource spend, so
@@ -758,34 +722,21 @@ async def _charge_oauth_callback(request: Request) -> None:
             detail="Too many attempts. Wait a few minutes and try again.",
             headers={"Retry-After": "60"},
         )
-    _OAUTH_CALLBACK_THROTTLE.record_failure(
+    shared_allowed, retry_after = await _check_shared_rate_limit(
+        "oauth_callback",
         client_key=client_key,
         account=_OAUTH_CALLBACK_ACCOUNT,
+        limits=_OAUTH_START_LIMITS,
     )
-
-
-async def _charge_oauth_convert(request: Request) -> None:
-    """Count each explicit conversion attempt before any ticket or state work."""
-    # SECURITY-REVIEW: Anonymous authentication boundary; charges the canonical
-    # proxy-aware client key before the ticket lookup so an unbounded stream of
-    # attempts cannot use it as an amplifier. The ticket itself is a bearer
-    # proof and is never written to the audit log.
-    client_key = _client_key(request)
-    decision = _OAUTH_CALLBACK_THROTTLE.check(
-        client_key=client_key,
-        account=_OAUTH_CONVERT_ACCOUNT,
-    )
-    if decision.delay_seconds:
-        await asyncio.sleep(decision.delay_seconds)
-    if not decision.allowed:
+    if not shared_allowed:
         raise HTTPException(
             status_code=429,
             detail="Too many attempts. Wait a few minutes and try again.",
-            headers={"Retry-After": "60"},
+            headers={"Retry-After": str(retry_after)},
         )
     _OAUTH_CALLBACK_THROTTLE.record_failure(
         client_key=client_key,
-        account=_OAUTH_CONVERT_ACCOUNT,
+        account=_OAUTH_CALLBACK_ACCOUNT,
     )
 
 
@@ -843,50 +794,9 @@ def _clear_oauth_link_cookie(response: Response, provider: str) -> None:
     )
 
 
-def _clear_oauth_conversion_cookie(response: Response, provider: str) -> None:
-    safe_provider = _normalized_oauth_provider(provider)
-    response.set_cookie(
-        key=oauth_conversion_cookie_name(safe_provider),
-        value="",
-        max_age=0,
-        expires=0,
-        path="/",
-        httponly=True,
-        secure=True,
-        samesite="lax",
-    )
-
-
 def _oauth_failure_response(provider: str, failure: OAuthLoginDenied) -> Response:
     _audit_oauth_failure(provider, failure)
-    content: dict[str, object] = {"detail": _OAUTH_FAILURE_DETAIL}
-    # M7/B1 #2714: a verified-but-unlinked identity may be offered explicit
-    # conversion. Only an opaque ticket handle reaches the browser — here and
-    # in an HttpOnly `__Host-` cookie carrying the same value — never the
-    # subject; the identity is read back server-side when the ticket is
-    # presented. The two copies are compared at conversion time, so a handle
-    # lifted from a response body alone converts nothing.
-    ticket = (
-        failure.conversion_ticket
-        if failure.reason == "unlinked_identity" and failure.conversion_ticket is not None
-        else None
-    )
-    if ticket is not None:
-        content["conversion_ticket"] = ticket
-        content["conversion_expires_in"] = OAUTH_CONVERSION_TTL_SECONDS
-    response = JSONResponse(status_code=401, content=content)
-    if ticket is not None:
-        response.set_cookie(
-            key=oauth_conversion_cookie_name(_normalized_oauth_provider(provider)),
-            value=ticket,
-            max_age=OAUTH_CONVERSION_TTL_SECONDS,
-            httponly=True,
-            secure=True,
-            samesite="lax",
-            path="/",
-        )
-    else:
-        _clear_oauth_conversion_cookie(response, provider)
+    response = JSONResponse(status_code=401, content={"detail": _OAUTH_FAILURE_DETAIL})
     _clear_oauth_state_cookie(response, provider)
     _clear_oauth_link_cookie(response, provider)
     return _oauth_response_headers(response)
@@ -941,7 +851,7 @@ async def oauth_link_start(
 ) -> Response:
     """Start an explicit provider-link flow for the authenticated Hive user."""
     await _charge_oauth_start(request)
-    current = get_current_user(hive_session)
+    current = await _run_store_op(lambda: get_current_user(hive_session))
     if current is None:
         raise HTTPException(status_code=401, detail="Authentication required")
     if not _human_auth_policy().oauth_provider_enabled(provider):
@@ -1051,7 +961,9 @@ async def oauth_callback(provider: str, request: Request) -> Response:
     try:
         service = get_oauth_login_service()
         if link_requested:
-            current = get_current_user(request.cookies.get(_SESSION_COOKIE))
+            current = await _run_store_op(
+                lambda: get_current_user(request.cookies.get(_SESSION_COOKIE))
+            )
             if current is None:
                 raise OAuthLoginDenied(stage="identity", reason="unknown_user")
             result = await service.link_authenticated_user(
@@ -1091,7 +1003,7 @@ async def oauth_callback(provider: str, request: Request) -> Response:
             },
         )
     else:
-        _issue_session(result.user, response)
+        await _run_store_op(lambda: _issue_session(result.user, response))
         log_audit(
             "auth.oauth.login",
             result.user.id,
@@ -1109,123 +1021,8 @@ async def oauth_callback(provider: str, request: Request) -> Response:
     return _oauth_response_headers(response)
 
 
-def _audit_conversion_failure(provider: str, failure: OAuthLoginDenied) -> None:
-    normalized_provider = _normalized_oauth_provider(provider)
-    detail: dict[str, object] = {
-        "provider": normalized_provider,
-        "stage": failure.stage,
-        "reason": failure.reason,
-    }
-    if failure.subject is not None:
-        detail["subject"] = failure.subject
-    log_audit(
-        "auth.external.convert.failed",
-        failure.subject or "convert",
-        target=normalized_provider,
-        detail=detail,
-        severity="warning",
-    )
-
-
-def _conversion_http_failure(failure: OAuthLoginDenied, invitation: bool) -> HTTPException:
-    # Reasons mirror `/register`: the policy answer is uniform (an enumeration
-    # oracle #366 closed), and the machine-readable reason stays in the audit.
-    if failure.stage == "state":
-        # Unknown, expired, replayed, or other-provider ticket.
-        return HTTPException(status_code=401, detail="Conversion failed")
-    if failure.reason == "registration_refused":
-        if invitation:
-            return HTTPException(status_code=403, detail="Invalid or expired invitation.")
-        return HTTPException(status_code=403, detail="Registration is closed on this hive.")
-    if failure.reason in ("link_conflict", "username_allocation_failed"):
-        return HTTPException(status_code=409, detail=f"Conversion failed: {failure.reason}")
-    if failure.reason == "workspace_creation_failed":
-        return HTTPException(status_code=503, detail="Conversion could not complete; please retry.")
-    return HTTPException(status_code=400, detail=f"Conversion failed: {failure.reason}")
-
-
-class ConvertExternalPrincipalBody(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    # The opaque handle from the unlinked-identity callback response. The
-    # verified identity is held server-side; no identity field is accepted.
-    ticket: str = Field(min_length=1, max_length=OAUTH_CONVERSION_TICKET_MAX_LENGTH)
-    # Presented to the durable registration policy exactly as on `/register`.
-    invitation_token: str | None = Field(default=None, max_length=128)
-
-
-@router.post("/oauth/{provider}/convert")
-async def convert_external_principal(
-    provider: str,
-    body: ConvertExternalPrincipalBody,
-    request: Request,
-    response: Response,
-) -> dict[str, Any]:
-    """Explicit progressive account conversion for an external principal.
-
-    Consents to a new isolated account for the identity a callback verified
-    and held server-side (M7/B1 #2714). The request proves both halves of the
-    browser binding — the ticket in the body and the same value in the HttpOnly
-    cookie the callback set — and admission is the durable registration
-    policy. On success the account is ``role="user"`` with no permissions, the
-    identity is linked to it, it owns one isolated personal default Workspace,
-    and an ordinary ``hive_session`` is issued. Declining (never calling this)
-    leaves the callback's refusal in place and nothing else.
-    """
-    await _charge_oauth_convert(request)
-    if not _human_auth_policy().oauth_provider_enabled(provider):
-        raise HTTPException(status_code=403, detail="OAuth provider not enabled")
-
-    # SECURITY-REVIEW: the ticket is an untrusted bearer value. It is bounded
-    # by the model, compared in constant time against the browser-bound copy,
-    # and never logged.
-    browser_ticket = request.cookies.get(
-        oauth_conversion_cookie_name(_normalized_oauth_provider(provider))
-    )
-    if browser_ticket is None or not hmac.compare_digest(
-        browser_ticket.encode("utf-8"), body.ticket.encode("utf-8")
-    ):
-        failure = OAuthLoginDenied(stage="state", reason="invalid")
-        _audit_conversion_failure(provider, failure)
-        raise _conversion_http_failure(failure, bool(body.invitation_token)) from None
-
-    try:
-        service = get_oauth_login_service()
-        result = await service.convert_external_principal(
-            provider=provider,
-            ticket=body.ticket,
-            invitation_token=body.invitation_token,
-        )
-    except OAuthLoginDenied as failure:
-        _audit_conversion_failure(provider, failure)
-        raise _conversion_http_failure(failure, bool(body.invitation_token)) from failure
-    except Exception:
-        log_audit(
-            "auth.external.convert.failed",
-            "convert",
-            target=_normalized_oauth_provider(provider),
-            detail={"provider": _normalized_oauth_provider(provider), "reason": "internal_error"},
-            severity="warning",
-        )
-        raise HTTPException(status_code=500, detail="Conversion failed") from None
-
-    session_result = _issue_session(result.user, response)
-    _clear_oauth_conversion_cookie(response, provider)
-    _oauth_response_headers(response)
-    # ``workspace_id`` is set only when this call created the account and its
-    # personal default Workspace; an identity that was already linked is simply
-    # signed into its existing account, whose default follows the ordinary
-    # create-on-first-need lifecycle.
-    return {
-        "ok": True,
-        "user": session_result["user"],
-        "workspace_created": result.workspace_id is not None,
-        "workspace_id": result.workspace_id,
-    }
-
-
 @router.post("/register")
-def register(body: RegisterBody, request: Request, response: Response) -> dict[str, Any]:
+async def register(body: RegisterBody, request: Request, response: Response) -> dict[str, Any]:
     # SECURITY-REVIEW: public signup creates role=user only; passwords hashed with Argon2id.
     #
     # Throttled before the availability check and before hashing (#366).
@@ -1233,7 +1030,7 @@ def register(body: RegisterBody, request: Request, response: Response) -> dict[s
     # same 64 MiB primitive as login, reachable by the same anonymous caller —
     # and it also creates rows, so an unbounded stream is a storage attack as
     # well as a memory one.
-    _enforce(_REGISTER_THROTTLE, request, body.username, "register")
+    await _enforce(_REGISTER_THROTTLE, request, body.username, "register")
     # #313: the durable policy decides, and it fails closed — no record,
     # unreadable record, or an instance still mid-bootstrap all read as
     # "closed". The old gate here was `len(stores.users) > 0`, which meant
@@ -1241,7 +1038,9 @@ def register(body: RegisterBody, request: Request, response: Response) -> dict[s
     # of that. Reasons stay uniform in the response (an enumeration oracle
     # #366 closed for login); the machine-readable reason goes to the audit
     # log, where a defender can read it and an attacker cannot.
-    decision = registration_policy.evaluate_registration(body.invitation_token)
+    decision = await _run_store_op(
+        lambda: registration_policy.evaluate_registration(body.invitation_token)
+    )
     if not decision.allowed:
         log_audit(
             "register_blocked",
@@ -1257,7 +1056,11 @@ def register(body: RegisterBody, request: Request, response: Response) -> dict[s
     if (
         body.invitation_token is not None
         and decision.reason == "invitation"
-        and not registration_policy.redeem_invitation(body.invitation_token, username=body.username)
+        and not await _run_store_op(
+            lambda: registration_policy.redeem_invitation(
+                body.invitation_token or "", username=body.username
+            )
+        )
     ):
         log_audit(
             "register_blocked",
@@ -1268,9 +1071,9 @@ def register(body: RegisterBody, request: Request, response: Response) -> dict[s
         raise HTTPException(status_code=403, detail="Invalid or expired invitation.")
     # Allocate username and create user atomically.
     user_id = str(uuid4())
-    password_hash = hash_password(body.password)
+    password_hash = await _hash_password_offloaded(body.password)
     now_ts = datetime.now(UTC)
-    user = HiveAccount(
+    user = HiveUser(
         id=user_id,
         username=body.username,
         password_hash=password_hash,
@@ -1281,7 +1084,7 @@ def register(body: RegisterBody, request: Request, response: Response) -> dict[s
         created_at=now_ts,
     )
     try:
-        username_registry.create_users([user])
+        await _run_store_op(lambda: username_registry.create_users([user]))
     except username_registry.UsernameTakenError as exc:
         _REGISTER_THROTTLE.record_failure(client_key=_client_key(request), account=body.username)
         raise HTTPException(status_code=409, detail="Username is already taken.") from exc
@@ -1298,13 +1101,13 @@ def register(body: RegisterBody, request: Request, response: Response) -> dict[s
             detail={"invitation_id": decision.invitation_id},
         )
     log_audit("user_register", body.username, target=user_id)
-    result = _issue_session(user, response)
+    result = await _run_store_op(lambda: _issue_session(user, response))
     return result
 
 
 @router.post("/login")
-def login(body: LoginBody, request: Request, response: Response) -> dict[str, Any]:
-    _enforce(_LOGIN_THROTTLE, request, body.username, "login")
+async def login(body: LoginBody, request: Request, response: Response) -> dict[str, Any]:
+    await _enforce(_LOGIN_THROTTLE, request, body.username, "login")
     policy = _human_auth_policy()
     if not policy.ordinary_password_login_enabled:
         log_audit(
@@ -1328,8 +1131,10 @@ def login(body: LoginBody, request: Request, response: Response) -> dict[str, An
     # Username identity is resolved through the canonical claim index. A
     # quarantined historical duplicate therefore fails closed rather than
     # selecting whichever user a storage iteration happens to return.
-    match = username_registry.resolve(body.username)
-    verified = equal_cost_verify(body.password, match.password_hash if match else None)
+    match = await _run_store_op(lambda: username_registry.resolve(body.username))
+    verified = await _equal_cost_verify_offloaded(
+        body.password, match.password_hash if match else None
+    )
 
     if match is not None and verified:
         if not match.is_active:
@@ -1339,13 +1144,19 @@ def login(body: LoginBody, request: Request, response: Response) -> dict[str, An
             log_audit("login_disabled", match.username, severity="warning")
             raise HTTPException(status_code=403, detail="Account disabled")
         if needs_rehash(match.password_hash):
-            stores.users[match.id] = match.model_copy(
-                update={"password_hash": hash_password(body.password)}
-            )
-            match = stores.users[match.id]
-        _LOGIN_THROTTLE.record_success(client_key=_client_key(request), account=body.username)
+            rehashed = await _hash_password_offloaded(body.password)
+
+            def _update_rehash(user_obj: HiveUser = match, new_hash: str = rehashed) -> HiveUser:
+                updated_user = user_obj.model_copy(update={"password_hash": new_hash})
+                stores.users[user_obj.id] = updated_user
+                return updated_user
+
+            match = await _run_store_op(_update_rehash)
+        client_key = _client_key(request)
+        _LOGIN_THROTTLE.record_success(client_key=client_key, account=body.username)
+        await _reset_shared_rate_limit("login", client_key=client_key, account=body.username)
         log_audit("login", match.username)
-        return _issue_session(match, response)
+        return await _run_store_op(lambda: _issue_session(match, response))
 
     _LOGIN_THROTTLE.record_failure(client_key=_client_key(request), account=body.username)
     log_audit("login_failed", body.username, severity="warning")
@@ -1354,6 +1165,7 @@ def login(body: LoginBody, request: Request, response: Response) -> dict[str, An
 
 @router.post("/logout")
 def logout(response: Response, hive_session: str | None = Cookie(None)) -> dict[str, Any]:
+    invalidated_user_id: str | None = None
     if hive_session:
         with _SESSION_LOCK:
             user_info = _resolve_session(hive_session)
@@ -1367,7 +1179,16 @@ def logout(response: Response, hive_session: str | None = Cookie(None)) -> dict[
             # invalidated here exactly as before.
             if user_info is not None:
                 stores.sessions.pop(hive_session, None)
+                raw_uid = user_info.get("user_id")
+                if isinstance(raw_uid, str) and raw_uid:
+                    invalidated_user_id = raw_uid
         log_audit("logout", actor)
+        if invalidated_user_id:
+            publish_user_event(
+                "session.invalidated",
+                invalidated_user_id,
+                detail={"reason": "logout"},
+            )
     # A cookie is only cleared when the delete matches the attributes it was set
     # with. Dropping path/secure/samesite here left the original cookie in place
     # on any deployment where they differed, so `logout` returned ok:true while
@@ -1411,15 +1232,15 @@ def capabilities(response: Response, hive_session: str | None = Cookie(None)) ->
 
 
 @router.post("/elevate")
-def elevate(
+async def elevate(
     body: ElevateBody, request: Request, hive_session: str | None = Cookie(None)
 ) -> dict[str, Any]:
     if not hive_session:
         raise HTTPException(status_code=401, detail="No session")
-    sess = _resolve_session(hive_session)
+    sess = await _run_store_op(lambda: _resolve_session(hive_session))
     if sess is None:
         raise HTTPException(status_code=401, detail="No session")
-    user = stores.users.get(sess["user_id"])
+    user = await _run_store_op(lambda: stores.users.get(sess["user_id"]))
 
     # Bounded separately and far more tightly than login (#366). This is only
     # reachable with a valid session, so the budget is not about anonymous
@@ -1430,15 +1251,20 @@ def elevate(
     # Keyed on the session rather than the username: two people are not
     # sharing a session, and keying on the account would let one compromised
     # session lock out the real owner's other ones.
-    _enforce(_ELEVATE_THROTTLE, request, hive_session, "elevate")
+    await _enforce(_ELEVATE_THROTTLE, request, hive_session, "elevate")
 
-    if user is None or not equal_cost_verify(body.password, user.password_hash if user else None):
+    verified = await _equal_cost_verify_offloaded(
+        body.password, user.password_hash if user else None
+    )
+    client_key = _client_key(request)
+    if user is None or not verified:
         # Equal cost here too: a session whose user row has been deleted must
         # not answer faster than one whose password is merely wrong.
-        _ELEVATE_THROTTLE.record_failure(client_key=_client_key(request), account=hive_session)
+        _ELEVATE_THROTTLE.record_failure(client_key=client_key, account=hive_session)
         log_audit("elevate_failed", sess.get("username", "unknown"), severity="warning")
         raise HTTPException(status_code=401, detail="Invalid password")
-    _ELEVATE_THROTTLE.record_success(client_key=_client_key(request), account=hive_session)
+    _ELEVATE_THROTTLE.record_success(client_key=client_key, account=hive_session)
+    await _reset_shared_rate_limit("elevate", client_key=client_key, account=hive_session)
 
     requested = body.permissions if body.permissions else list(user.permissions)
     granted = [p for p in requested if user.has_permission(p)]
@@ -1448,70 +1274,44 @@ def elevate(
             detail="None of the requested permissions are assigned to your account",
         )
 
-    # SECURITY-REVIEW: Validate canonical task ownership and non-terminal
-    # lifecycle before issuing a task elevation grant (#1239).
-    exists, owner, status = _lookup_canonical_task(body.task_id)
-    if exists:
-        if user.role != "admin" and owner != user.id:
-            log_audit(
-                "elevate_denied",
-                user.username,
-                target=body.task_id,
-                detail={"reason": "foreign_task"},
-                severity="warning",
-            )
-            raise HTTPException(status_code=403, detail="Task elevation denied.")
-        if status in _TERMINAL_TASK_STATUSES:
-            log_audit(
-                "elevate_denied",
-                user.username,
-                target=body.task_id,
-                detail={"reason": "terminal_task"},
-                severity="warning",
-            )
-            raise HTTPException(
-                status_code=403,
-                detail="Cannot elevate permissions for a completed or terminated task.",
-            )
-
+    grants: dict[str, list[str]] = sess.get("elevated_grants", {})
+    grants[body.task_id] = granted
+    expiries = _grant_expiries(sess)
     ttl_seconds = _elevation_ttl_seconds()
-    expiry_iso = (_session_now() + timedelta(seconds=ttl_seconds)).isoformat()
-    with _SESSION_LOCK:
-        # Re-read under the same lock as expiry/revocation so an elevation
-        # cannot overwrite a concurrent logout, revocation, or other task grant.
-        current = _resolve_session(hive_session)
-        if current is None:
-            raise HTTPException(status_code=401, detail="No session")
-        raw_grants = current.get("elevated_grants", {})
-        grants: dict[str, list[str]] = (
-            {str(k): list(v) for k, v in raw_grants.items() if isinstance(v, list)}
-            if isinstance(raw_grants, dict)
-            else {}
-        )
-        grants[body.task_id] = granted
-        expiries = _grant_expiries(current)
-        expiries[body.task_id] = expiry_iso
-        meta = _grant_meta(current)
-        meta[body.task_id] = {"task_bound": exists, "owner_id": user.id}
-        stores.sessions[hive_session] = {
-            **current,
-            "elevated_grants": grants,
-            "elevated_grant_expires": expiries,
-            "elevated_grant_meta": meta,
-        }
+    expiry = datetime.now(UTC).timestamp() + ttl_seconds
+    expiries[body.task_id] = datetime.fromtimestamp(expiry, UTC).isoformat()
+
+    def _persist_elevation() -> None:
+        with _SESSION_LOCK:
+            # Re-read under the same lock as expiry/revocation so an elevation
+            # cannot overwrite a concurrent logout or session purge.
+            current = _resolve_session(hive_session)
+            if current is None:
+                raise HTTPException(status_code=401, detail="No session")
+            stores.sessions[hive_session] = {
+                **current,
+                "elevated_grants": grants,
+                "elevated_grant_expires": expiries,
+            }
+
+    await _run_store_op(_persist_elevation)
+    await publish_user_event_async(
+        "permissions.changed",
+        user.id,
+        detail={"action": "elevated", "task_id": body.task_id[:64]},
+    )
     log_audit(
         "elevate",
         user.username,
         target=body.task_id,
-        detail={"permissions": granted, "task_bound": exists},
+        detail={"permissions": granted},
         severity="warning",
     )
     return {
         "ok": True,
         "task_id": body.task_id,
         "elevated_permissions": granted,
-        "elevated_until": expiry_iso,
-        "task_bound": exists,
+        "elevated_until": expiries[body.task_id],
         "message": f"Permissions elevated for this task. {_elevation_ttl_message(ttl_seconds)}",
     }
 
@@ -1547,6 +1347,11 @@ def set_user_permissions(
 
     updated = target.model_copy(update={"permissions": sorted(set(body.permissions))})
     stores.users[user_id] = updated
+    publish_user_event(
+        "permissions.changed",
+        user_id,
+        detail={"action": "permissions_assigned"},
+    )
     log_audit(
         "permissions_assigned",
         actor["username"],

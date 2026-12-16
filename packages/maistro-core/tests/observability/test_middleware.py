@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
+from typing import Any
 
 import pytest
 from starlette.applications import Starlette
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import PlainTextResponse
+from starlette.responses import PlainTextResponse, StreamingResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
@@ -68,23 +71,39 @@ def test_one_character_request_id_is_preserved() -> None:
 
 
 async def _dispatch_with_raw_request_ids(*raw_request_ids: bytes) -> PlainTextResponse:
-    request = Request(
-        {
-            "type": "http",
-            "headers": [(b"x-request-id", value) for value in raw_request_ids],
-            "method": "GET",
-            "path": "/",
-        }
-    )
-    middleware = RequestIDMiddleware(Starlette())
+    scope: dict[str, Any] = {
+        "type": "http",
+        "headers": [(b"x-request-id", value) for value in raw_request_ids],
+        "method": "GET",
+        "path": "/",
+    }
 
-    async def downstream(inner_request: Request) -> PlainTextResponse:
+    async def downstream_app(inner_scope: dict[str, Any], receive: Any, send: Any) -> None:
+        inner_request = Request(inner_scope, receive)
         context_id = current_execution_context().request_id
-        return PlainTextResponse(f"{context_id}|{inner_request.state.request_id}")
+        response = PlainTextResponse(f"{context_id}|{inner_request.state.request_id}")
+        await response(inner_scope, receive, send)
 
-    response = await middleware.dispatch(request, downstream)
-    assert isinstance(response, PlainTextResponse)
-    return response
+    middleware = RequestIDMiddleware(downstream_app)
+    sent_headers: list[tuple[bytes, bytes]] = []
+    body_chunks: list[bytes] = []
+    status_code = 200
+
+    async def _receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def _send(message: dict[str, Any]) -> None:
+        nonlocal status_code, sent_headers
+        if message["type"] == "http.response.start":
+            status_code = int(message["status"])
+            sent_headers = list(message.get("headers", []))
+        elif message["type"] == "http.response.body":
+            body_chunks.append(message.get("body", b""))
+
+    await middleware(scope, _receive, _send)
+    result = PlainTextResponse(b"".join(body_chunks), status_code=status_code)
+    result.raw_headers = sent_headers
+    return result
 
 
 def _assert_generated_and_propagated(response: PlainTextResponse) -> str:
@@ -218,3 +237,75 @@ def test_a_binding_made_outside_the_request_survives_it() -> None:
         client = TestClient(_context_app())
         assert client.get("/", headers={"X-Request-ID": "req-abc"}).text == "req-abc|req-abc"
         assert current_execution_context().workspace_id == "ws-1"
+
+
+def test_request_id_middleware_is_pure_asgi() -> None:
+    assert not issubclass(RequestIDMiddleware, BaseHTTPMiddleware)
+
+
+@pytest.mark.parametrize("scope_type", ["websocket", "lifespan"])
+async def test_non_http_scopes_pass_through_untouched(scope_type: str) -> None:
+    seen: list[dict[str, Any]] = []
+
+    async def downstream(scope: dict[str, Any], receive: Any, send: Any) -> None:
+        seen.append(scope)
+
+    middleware = RequestIDMiddleware(downstream)
+    scope: dict[str, Any] = {"type": scope_type}
+    await middleware(scope, None, None)
+
+    assert seen == [scope]
+    assert "state" not in scope
+
+
+async def test_streaming_chunks_are_not_buffered_and_keep_execution_context() -> None:
+    first_chunk_delivered = asyncio.Event()
+    observed_context_ids: list[str] = []
+
+    async def stream_handler(request: Request) -> StreamingResponse:
+        async def gen() -> Any:
+            observed_context_ids.append(current_execution_context().request_id)
+            yield b"chunk-1\n"
+            await asyncio.wait_for(first_chunk_delivered.wait(), timeout=2.0)
+            observed_context_ids.append(current_execution_context().request_id)
+            yield b"chunk-2\n"
+
+        return StreamingResponse(gen(), media_type="text/event-stream")
+
+    app = Starlette(routes=[Route("/stream", stream_handler)])
+    app.add_middleware(RequestIDMiddleware)
+
+    received: list[dict[str, Any]] = []
+
+    async def _receive() -> dict[str, Any]:
+        await asyncio.Event().wait()
+        return {"type": "http.disconnect"}
+
+    async def _send(message: dict[str, Any]) -> None:
+        received.append(message)
+        if message["type"] == "http.response.body" and message.get("body") == b"chunk-1\n":
+            first_chunk_delivered.set()
+
+    await app(
+        {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/stream",
+            "raw_path": b"/stream",
+            "query_string": b"",
+            "headers": [(b"x-request-id", b"req-stream-1")],
+            "client": ("127.0.0.1", 12345),
+            "server": ("testserver", 80),
+        },
+        _receive,
+        _send,
+    )
+
+    assert observed_context_ids == ["req-stream-1", "req-stream-1"]
+    assert current_execution_context().request_id == ""
+    start = next(m for m in received if m["type"] == "http.response.start")
+    headers = {k.lower(): v for k, v in start["headers"]}
+    assert headers[b"x-request-id"] == b"req-stream-1"

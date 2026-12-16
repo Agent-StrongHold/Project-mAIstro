@@ -10,6 +10,7 @@ Four layers (cheap to expensive, short-circuit on detection):
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -419,6 +420,62 @@ def _scan_reject_patterns(scan_content: str) -> list[str]:
     return flags
 
 
+# Threshold above which synchronous CPU scanning (Unicode folding + multi-view
+# regex + heuristic + semantic scan) is offloaded to a worker thread so large
+# untrusted payloads never block the asyncio event loop.
+_OFFLOAD_THRESHOLD_CHARS = 4096
+
+
+def _scan_sync_layers(scan_input: str) -> WardenVerdict | None:
+    """Run synchronous CPU detection layers (L1 reject, L2 heuristic, L2.5 semantic).
+
+    Pure CPU helper safe to invoke inline for small inputs or via
+    ``asyncio.to_thread`` for large inputs. Returns a ``WardenVerdict`` when any
+    layer flags the content, or ``None`` when all synchronous layers pass.
+    """
+    # Full fold (Unicode, zero-width, homoglyph, and bounded leetspeak)
+    # runs before every detector. The compact structural view handles
+    # single-character runs while the primary view preserves ordinary
+    # prose; the literal views catch separators placed inside words or
+    # substituted for the spaces between them, including a mid-word turn
+    # boundary.
+    content_views = _detection_views(normalize_for_detection(scan_input))
+
+    reject_flags = _scan_reject_views((*content_views.structural, *content_views.literal))
+    if reject_flags:
+        return WardenVerdict(
+            clean=False,
+            blocked=True,
+            flags=tuple(reject_flags),
+            confidence=0.9,
+        )
+
+    heuristic_flags = _scan_heuristic_views(content_views.structural)
+    if heuristic_flags:
+        deduped_flags: list[str] = []
+        deduped_flags.extend(flag for flag in heuristic_flags if flag not in deduped_flags)
+        return WardenVerdict(
+            clean=False,
+            blocked=False,
+            flags=tuple(deduped_flags),
+            confidence=0.6,
+        )
+
+    # Semantic analysis operates on the canonical primary view. It sees
+    # untrusted context but never trusted system/developer instructions.
+    content_norm = content_views.structural[0]
+    poisoned, semantic_flags = semantic_tool_poisoning_scan(content_norm)
+    if poisoned:
+        return WardenVerdict(
+            clean=False,
+            blocked=False,
+            flags=tuple(semantic_flags),
+            confidence=0.7,
+        )
+
+    return None
+
+
 class Warden:
     """Threat detector used by every wired trust boundary.
 
@@ -456,52 +513,18 @@ class Warden:
         joined to the attacker-controlled analysis text. The context window is
         capped by turns and bytes before normalization or pattern matching.
         """
-        flags: list[str] = []
         prior_context = _bounded_untrusted_context(context)
         scan_input = "\n".join((*prior_context, content))
 
-        # Full fold (Unicode, zero-width, homoglyph, and bounded leetspeak)
-        # runs before every detector. The compact structural view handles
-        # single-character runs while the primary view preserves ordinary
-        # prose; the literal views catch separators placed inside words or
-        # substituted for the spaces between them, including a mid-word turn
-        # boundary.
-        content_views = _detection_views(normalize_for_detection(scan_input))
-
-        reject_flags = _scan_reject_views((*content_views.structural, *content_views.literal))
-        if reject_flags:
-            return WardenVerdict(
-                clean=False,
-                blocked=True,
-                flags=tuple(reject_flags),
-                confidence=0.9,
-            )
-
-        heuristic_flags = _scan_heuristic_views(content_views.structural)
-        if heuristic_flags:
-            flags.extend(flag for flag in heuristic_flags if flag not in flags)
-            return WardenVerdict(
-                clean=False,
-                blocked=False,
-                flags=tuple(flags),
-                confidence=0.6,
-            )
-
-        # Semantic analysis operates on the canonical primary view. It sees
-        # untrusted context but never trusted system/developer instructions.
-        content_norm = content_views.structural[0]
-        poisoned, semantic_flags = semantic_tool_poisoning_scan(content_norm)
-        if poisoned:
-            flags.extend(semantic_flags)
-            return WardenVerdict(
-                clean=False,
-                blocked=False,
-                flags=tuple(flags),
-                confidence=0.7,
-            )
+        if len(scan_input) >= _OFFLOAD_THRESHOLD_CHARS:
+            sync_verdict = await asyncio.to_thread(_scan_sync_layers, scan_input)
+        else:
+            sync_verdict = _scan_sync_layers(scan_input)
+        if sync_verdict is not None:
+            return sync_verdict
 
         if boundary == "tool_result" and self._llm is not None:
-            llm_verdict = await self._scan_llm_classification(content, flags)
+            llm_verdict = await self._scan_llm_classification(content, [])
             if llm_verdict is not None:
                 return llm_verdict
 
