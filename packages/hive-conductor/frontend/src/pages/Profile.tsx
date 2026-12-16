@@ -21,7 +21,12 @@ import {
   summarizeMemoriesFromContext,
 } from "../lib/profile";
 import type { ProfileUser } from "../lib/profile";
-import { claimUiState, clearUiState, storedUiState } from "../lib/uiState";
+import {
+  claimUiState,
+  clearUiState,
+  notifyLandingUiStateChanged,
+  storedUiState,
+} from "../lib/uiState";
 
 export default function Profile() {
   const [user, setUser] = useState<ProfileUser | null>(null);
@@ -140,6 +145,7 @@ export default function Profile() {
                 // PATCH one field — same path as chat profile_set; avoids
                 // PUT replacing the whole preferences document.
                 await apiPatch("/v1/profile", { field: LANDING_PREF_KEY, value: next });
+                notifyLandingUiStateChanged();
                 toast(`Default landing set to ${LANDING_OPTIONS.find((o) => o.path === next)?.label ?? next}`, "ok");
               } catch {
                 // Roll back the optimistic value so the select shows the last

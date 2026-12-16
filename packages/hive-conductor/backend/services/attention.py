@@ -229,6 +229,12 @@ def _human_item(
         "paused_at": pending.paused_at,
         "payload": pending.payload,
     }
+    run_project_id = getattr(record.run, "project_id", None)
+    if run_project_id:
+        evidence["project_id"] = str(run_project_id)
+    run_goal_id = getattr(record.run, "goal_id", None)
+    if run_goal_id:
+        evidence["goal_id"] = str(run_goal_id)
     recipient = _reviewer_binding(pending.payload)
     if recipient is not None:
         evidence["recipient"] = recipient
@@ -264,6 +270,7 @@ def _failed_item(summary: dict[str, Any]) -> _Item:
             "error": error,
             "failed_node_keys": failed_node_keys,
             "dag_id": summary.get("dag_id") or None,
+            "project_id": summary.get("project_id") or None,
             "finished_at": summary.get("finished_at"),
         },
     )

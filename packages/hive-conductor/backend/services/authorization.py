@@ -121,7 +121,7 @@ SURFACE_POLICY: dict[str, dict[str, str | None]] = {
 
 
 def _per_member_presentation_carveout(method: str, parts: list[str]) -> bool:
-    """Whether this PUT/POST targets a per-member presentation surface.
+    """Whether this request targets a per-member presentation surface.
 
     Home (#1048) and Project composition (#2556) are presentation surfaces
     whose routes re-resolve membership, the viewer write line and (for
@@ -129,11 +129,20 @@ def _per_member_presentation_carveout(method: str, parts: list[str]) -> bool:
     gate would refuse sessions that can already compose these surfaces and
     would let an app-level permission override the member boundary the
     services enforce, so both are carved out here — Attention dismiss (#1049)
-    for the same posture.
+    for the same posture. Personal Eisenhower preference resets (DELETE on
+    ``/home/priorities/override`` and ``/home/priorities/snooze``) share the
+    exact same per-member authority as creating those preferences (#2807).
     """
-    if method not in {"PUT", "POST"} or len(parts) < 5 or parts[1] != "v1":
+    if len(parts) < 5 or parts[1] != "v1" or parts[2] != "workspaces":
         return False
-    if parts[2] != "workspaces":
+    if method == "DELETE":
+        return (
+            len(parts) == 7
+            and parts[4] == "home"
+            and parts[5] == "priorities"
+            and parts[6] in {"override", "snooze"}
+        )
+    if method not in {"PUT", "POST"}:
         return False
     return parts[4] == "home" or (
         len(parts) >= 7 and parts[4] == "projects" and parts[6] == "composition"

@@ -20,7 +20,7 @@ import { useNavigate } from "react-router-dom";
 import { ApiError, apiDelete, apiGet, apiPost } from "../lib/api";
 import type { HomeLayout, HomeProjections, HomeRegion } from "../lib/home";
 import { layoutPath, pinPath, projectionsPath } from "../lib/home";
-import type { CompositionScope } from "../lib/composition";
+import type { CompositionScope, WidgetRepresentation } from "../lib/composition";
 import {
   ADDABLE_MODULES,
   addRegionPath,
@@ -31,6 +31,7 @@ import { useWorkspaces } from "../context/WorkspaceContext";
 import { Card, EmptyState, LoadingSpinner, PageHeader, useToast } from "../components/shared";
 import { SetupChecklist } from "../components/SetupChecklist";
 import { CompositionRenderer } from "../components/CompositionRenderer";
+import { HomeEisenhowerMatrix } from "../components/HomeEisenhowerMatrix";
 
 function homeScope(workspaceId: string): CompositionScope {
   return { host: "home", workspaceId };
@@ -152,6 +153,22 @@ export default function Home() {
     );
   };
 
+  const onPersistRepresentation = (
+    region: HomeRegion,
+    representation: WidgetRepresentation,
+  ) => {
+    void control("save the widget mode", region.id, () =>
+      apiPost<HomeLayout & { ok: boolean }>(
+        regionControlPath(homeScope(activeWorkspaceId ?? ""), region.id, "configure"),
+        {
+          config: region.config ?? {},
+          representation,
+          expectedRevision: layout?.revision,
+        },
+      ),
+    );
+  };
+
   const onMove = (region: HomeRegion, position: number) => {
     void control("move the widget", region.id, () =>
       apiPost<HomeLayout & { ok: boolean }>(
@@ -193,13 +210,23 @@ export default function Home() {
     else window.location.assign(href);
   };
 
+  const onRevoked = useCallback(() => {
+    setLayout(null);
+    setProjections(null);
+    setError("Access to this Workspace was revoked.");
+  }, []);
+
+  const onLayoutChanged = useCallback((result: HomeLayout & { ok?: boolean }) => {
+    setLayout((prev) => applyRegionUpdate(prev ?? { revision: 0, updatedAt: "", regions: [] }, result));
+  }, []);
+
   const scope = activeWorkspaceId ? homeScope(activeWorkspaceId) : null;
 
   return (
     <div style={{ padding: 16 }} data-testid="workspace-home">
       <PageHeader
         title="Home"
-        subtitle="Mission Control for this Workspace — compact projections over the same services the Agent and API use."
+        subtitle="Mission Control for this Workspace — personal Eisenhower priorities and compact projections over the same services the Agent and API use."
       />
 
       {/* Setup checklist moved here from the retired Dashboard page (#2274):
@@ -226,6 +253,13 @@ export default function Home() {
         </Card>
       ) : (
         <>
+          <HomeEisenhowerMatrix
+            workspaceId={activeWorkspaceId}
+            layoutRevision={layout?.revision ?? null}
+            onLayoutChanged={onLayoutChanged}
+            onRevoked={onRevoked}
+            onNavigate={onOpen}
+          />
           <div
             style={{
               display: "flex",
@@ -286,6 +320,7 @@ export default function Home() {
             onResize={onResize}
             onRemove={onRemove}
             onOpen={onOpen}
+            onPersistRepresentation={onPersistRepresentation}
           />
           {regions.length === 0 && (
             <EmptyState
