@@ -39,10 +39,10 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 #: What a composition host may ask a module to render. M3 ships the compact
-#: miniature; the contextual modes (expanded/inspector/dialog/editor) are
-#: #2555's extraction slice and are not declared by any module yet, so a
-#: caller asking for one fails closed instead of silently rendering compact.
-REPRESENTATIONS: tuple[str, ...] = ("compact",)
+#: miniature alongside contextual expanded and inspector modes (#2555). Any
+#: representation not declared here (such as dialog or editor) still fails
+#: closed instead of silently degrading to compact.
+REPRESENTATIONS: tuple[str, ...] = ("compact", "expanded", "inspector")
 
 DEFAULT_REPRESENTATION = "compact"
 
