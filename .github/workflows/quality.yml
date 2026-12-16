@@ -1855,7 +1855,10 @@ jobs:
           # entries for a module that no longer exists fail the radon checker.
           # The xenon re-run reports 124 block identities matching the ledger
           # one-for-one, rank for rank; module and average axes clean.
-          XENON_BASELINE: 124
+          # 124 -> 123 (#2808): extracted `_authenticate_github_webhook` from
+          # `packages/maistro-server/src/maistro_server/api/webhooks.py::github_webhook`,
+          # dropping it below rank C and pruning its row from quality/radon-baseline.json.
+          XENON_BASELINE: 123
 
           # Module rank was never gated at all. The old count matched only
           # '^ERROR:xenon:block', so a whole module drifting to C passed in
