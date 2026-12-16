@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useVisibilityInterval } from "../hooks/useVisibilityInterval";
 import { apiGet, apiPost } from "../lib/api";
-import { useEventStreamSubscription } from "./EventStreamContext";
+import { useEventStreamConnected, useEventStreamSubscription } from "./EventStreamContext";
 
 export type Capability = {
   assigned: boolean;
@@ -77,7 +77,8 @@ export function AuthorizationProvider({ children }: { children: ReactNode }) {
     };
   }, [refresh]);
 
-  useVisibilityInterval(() => void refresh(), 30_000);
+  const eventStreamConnected = useEventStreamConnected();
+  useVisibilityInterval(() => void refresh(), 30_000, { enabled: !eventStreamConnected });
 
   useEventStreamSubscription("permissions.changed", () => {
     void refresh();

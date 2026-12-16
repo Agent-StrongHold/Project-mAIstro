@@ -40,6 +40,8 @@ export function fallbackMessage(status: number): string {
 // fetch() with their own longer budgets, not this client.
 const DEFAULT_TIMEOUT_MS = 30_000;
 
+const inFlightGets = new Map<string, Promise<unknown>>();
+
 async function request<T>(
   path: string,
   init: RequestInit,
@@ -133,8 +135,22 @@ async function request<T>(
 }
 
 export async function apiGet<T>(path: string): Promise<T> {
-  const { data } = await request<T>(path, { method: "GET" });
-  return data;
+  const existing = inFlightGets.get(path);
+  if (existing) {
+    return (await existing) as T;
+  }
+  const pending = (async () => {
+    const { data } = await request<T>(path, { method: "GET" });
+    return data;
+  })();
+  inFlightGets.set(path, pending);
+  try {
+    return await pending;
+  } finally {
+    if (inFlightGets.get(path) === pending) {
+      inFlightGets.delete(path);
+    }
+  }
 }
 
 export async function apiPost<T>(path: string, body?: unknown): Promise<T> {

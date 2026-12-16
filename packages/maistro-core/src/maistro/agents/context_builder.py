@@ -371,22 +371,71 @@ def _assemble_messages(
     *,
     enable_cache_breakpoints: bool,
 ) -> list[dict[str, Any]]:
-    """Prepend the assembled system context to ``messages`` (merging into an
-    existing system message if present) and optionally inject cache breakpoints."""
-    assembled = "\n\n".join(system_parts)
-    result_messages = list(messages)
+    """Assemble stable soul prefix, conversation history, then dynamic learnings.
 
-    if assembled:
-        if result_messages and result_messages[0].get("role") == "system":
-            result_messages[0] = {
-                "role": "system",
-                "content": assembled + "\n\n" + result_messages[0]["content"],
-            }
-        else:
-            result_messages.insert(0, {"role": "system", "content": assembled})
+      Prefix-ordered assembly keeps provider prompt-cache breakpoints on stable
+    soul + history while per-turn learnings stay suffix-dynamic.
+    """
+    conversation = list(messages)
+    soul = system_parts[0] if system_parts else ""
+    if conversation and conversation[0].get("role") == "system":
+        existing_system = str(conversation[0].get("content", ""))
+        if existing_system:
+            soul = "\n\n".join(part for part in (soul, existing_system) if part)
+        conversation = conversation[1:]
+    dynamic_system = "\n\n".join(system_parts[1:]) if len(system_parts) > 1 else ""
+
+    last_user_idx = -1
+    for index, message in enumerate(conversation):
+        if message.get("role") == "user":
+            last_user_idx = index
+
+    if last_user_idx >= 0:
+        history = conversation[:last_user_idx]
+        last_user = conversation[last_user_idx]
+        tail = conversation[last_user_idx + 1 :]
+    else:
+        history = conversation
+        last_user = None
+        tail = []
+
+    if not history and dynamic_system:
+        soul = "\n\n".join(part for part in (soul, dynamic_system) if part)
+        dynamic_system = ""
+
+    result_messages: list[dict[str, Any]] = []
+    if soul:
+        result_messages.append({"role": "system", "content": soul})
+    result_messages.extend(history)
+    if dynamic_system:
+        result_messages.append({"role": "system", "content": dynamic_system})
+    if last_user is not None:
+        result_messages.append(last_user)
+    result_messages.extend(tail)
 
     if enable_cache_breakpoints:
         result_messages = inject_cache_breakpoints(result_messages)
+        if len(result_messages) > 1:
+            history_end = len(result_messages) - 1
+            while history_end > 0 and result_messages[history_end].get("role") == "system":
+                history_end -= 1
+            if history_end > 0:
+                cached = dict(result_messages[history_end])
+                content = cached.get("content")
+                if isinstance(content, str):
+                    cached["content"] = [
+                        {
+                            "type": "text",
+                            "text": content,
+                            "cache_control": {"type": "ephemeral"},
+                        }
+                    ]
+                elif isinstance(content, list) and content:
+                    blocks = [dict(block) for block in content]
+                    if "cache_control" not in blocks[-1]:
+                        blocks[-1]["cache_control"] = {"type": "ephemeral"}
+                    cached["content"] = blocks
+                result_messages[history_end] = cached
 
     return result_messages
 

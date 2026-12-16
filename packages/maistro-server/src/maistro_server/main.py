@@ -738,6 +738,16 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # rather than leaving a run_id that silently stops resolving to be
     # discovered.
     spine_pool = await _run_store_pool()
+    if spine_pool is not None:
+        from maistro.security.rate_limiter import create_rate_limiter_backend
+        from maistro_server.api.rate_limit import configure_shared_rate_limit_backend
+
+        configure_shared_rate_limit_backend(
+            create_rate_limiter_backend(
+                pool=spine_pool,
+                redis_url=settings.redis_url or None,
+            )
+        )
     # One Container, and the spine comes *from* it (ADR-082426-2192, #142).
     # `create_container` wires `wire_execution_spine` and `wire_chat_admission`
     # itself, so calling either here as well would give this process two

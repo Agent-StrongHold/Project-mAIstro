@@ -7,7 +7,6 @@ Protected ops require elevation bound to a task — permissions die with the tas
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
@@ -124,6 +123,23 @@ def resolve_principal(
         return None
 
 
+async def resolve_principal_async(
+    cookies: Mapping[str, str],
+    authorization: str | None,
+    *,
+    refresh_activity: bool = False,
+) -> dict[str, Any] | None:
+    session_id = _session_id(cookies, authorization)
+    if not session_id:
+        return None
+    try:
+        return await auth_routes.get_current_user_async(
+            session_id, refresh_activity=refresh_activity
+        )
+    except Exception:
+        return None
+
+
 principal_has_permission = authorization.principal_has_permission
 
 
@@ -177,7 +193,7 @@ class AuthMiddleware:
         # session/role/elevation check before reaching any /v1/ handler.
         request = Request(scope)
         if getattr(stores._persisted, "bypass_local_cache", False):
-            rejection = await asyncio.to_thread(self._authorize_request, request)
+            rejection = await self._authorize_request_async(request)
         else:
             rejection = self._authorize_request(request)
         if rejection is not None:
@@ -196,6 +212,75 @@ class AuthMiddleware:
         if rejection is not None:
             return rejection
         return await call_next(request)
+
+    async def _authorize_request_async(self, request: Request) -> Response | None:
+        path = request.url.path
+
+        if (
+            path in _PUBLIC_EXACT
+            or _is_public_oauth_get(request.method, path)
+            or any(_matches_public_prefix(path, p) for p in _PUBLIC_PREFIXES)
+            or any(path.startswith(p) for p in _PUBLIC_PREFIXES_LOOSE)
+        ):
+            return None
+
+        if _public_pre_setup_route(request.method, path) and not self._setup_complete():
+            return None
+
+        if request.method == "OPTIONS":
+            return None
+
+        if path.startswith("/v1/"):
+            user = await self._get_user_async(request)
+            if user is None:
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Authentication required"},
+                )
+
+            principal = Principal.from_legacy_dict(user)
+            request.state.principal = principal
+
+            if principal.is_admin and self._is_chat(path):
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "detail": "Admin account cannot use chat. Use your daily user account."
+                    },
+                )
+
+            if (
+                request.method == "GET"
+                and path.startswith("/v1/workspaces/persona-templates/")
+                and path.endswith("/feedback")
+                and not principal.is_admin
+            ):
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Admin permission required for persona-wide feedback"},
+                )
+
+            required_perm = self._required_permission(request)
+            if required_perm and not self._check_permission(principal, required_perm):
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "detail": f"Permission '{required_perm}' required. Elevate to proceed."
+                    },
+                )
+
+            session_id = getattr(request.state, "session_id", None)
+            if (
+                self._is_eligible_activity(request)
+                and session_id is not None
+                and not await auth_routes.refresh_session_activity_async(session_id)
+            ):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Authentication required"},
+                )
+
+        return None
 
     def _authorize_request(self, request: Request) -> Response | None:
         path = request.url.path
@@ -286,6 +371,24 @@ class AuthMiddleware:
         except Exception:
             # Fail closed: if setup state can't be read, require auth.
             return True
+
+    async def _get_user_async(
+        self, request: Request, *, refresh_activity: bool = False
+    ) -> dict[str, Any] | None:
+        authorization = request.headers.get("Authorization")
+        session_id = _session_id(request.cookies, authorization)
+        user = await resolve_principal_async(
+            request.cookies,
+            authorization,
+            refresh_activity=refresh_activity,
+        )
+        if user is not None:
+            request.state.session_id = session_id
+            return user
+        request.state.session_id = None
+        if _matches_public_prefix(request.url.path, _VOICE_PREFIX):
+            return voice_identity.principal_for(authorization)
+        return None
 
     def _get_user(
         self, request: Request, *, refresh_activity: bool = False

@@ -137,6 +137,9 @@ class Foundation:
             await fanout.start()
         self.event_fanout = fanout
         set_event_fanout(fanout)
+        from services.session_principal_cache import wire_session_principal_cache
+
+        wire_session_principal_cache()
         logger.info("Event fanout started (%s)", type(fanout).__name__)
 
     def _wire_record_stores(self, persisted: Any) -> None:

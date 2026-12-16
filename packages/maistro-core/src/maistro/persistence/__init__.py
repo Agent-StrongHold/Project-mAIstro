@@ -118,11 +118,13 @@ async def get_pool(
     )
     if resolved_min > resolved_max:
         raise ValueError(f"min_size ({resolved_min}) exceeds max_size ({resolved_max})")
+    statement_cache_size = _env_pool_int("MAISTRO_DB_STATEMENT_CACHE_SIZE", 100)
     pool = await asyncpg.create_pool(
         database_url,
         min_size=resolved_min,
         max_size=resolved_max,
         command_timeout=command_timeout,
+        statement_cache_size=statement_cache_size,
         init=_register_json_codecs,
     )
     # Registered after the await, not before: two coroutines racing on the same

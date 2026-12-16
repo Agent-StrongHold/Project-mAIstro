@@ -31,6 +31,43 @@ from maistro.types.tool import ToolCall
 # fragment is scanned together with the bounded prefix of prior ones.
 _TOOL_CONTEXT_MAX_TURNS = 8
 
+_POST_TURN_SEMAPHORE = asyncio.Semaphore(8)
+_BACKGROUND_TASKS: set[asyncio.Task[None]] = set()
+_POST_TURN_TASK_LIMIT = 256
+
+
+async def drain_background_tasks(*, timeout: float | None = 30.0) -> None:
+    """Await in-flight deferred post-turn work (shutdown and deterministic tests)."""
+    pending = [task for task in list(_BACKGROUND_TASKS) if not task.done()]
+    if not pending:
+        return
+    if timeout is None:
+        await asyncio.gather(*pending, return_exceptions=True)
+        return
+    async with asyncio.timeout(timeout):
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
+def _schedule_post_turn(coro: Coroutine[Any, Any, Any]) -> None:
+    if len(_BACKGROUND_TASKS) >= _POST_TURN_TASK_LIMIT:
+        _logging.getLogger("maistro.agent").warning(
+            "post_turn_task_limit_reached count=%d", len(_BACKGROUND_TASKS)
+        )
+
+    async def _runner() -> None:
+        async with _POST_TURN_SEMAPHORE:
+            await coro
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        _logging.getLogger("maistro.agent").warning("post_turn_schedule_without_loop")
+        return
+    task = loop.create_task(_runner())
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+
+
 _TOOL_SCHEMAS: dict[str, dict[str, object]] = {
     "read_file": {
         "description": "Read the contents of a file. Returns the file content as a string.",
@@ -280,6 +317,8 @@ class Agent:
         self._tracer = tracer
         # Resolves a sub-agent name -> Agent for delegation. Callable or mapping.
         self._agent_resolver = agent_resolver
+        self.defer_post_turn = True
+        self.enable_cache_breakpoints = True
         # Canonical audit trail for refusals that happen before Sentinel
         # pre_call (#847): the strategy gate and this boundary's own denials.
         self._audit_log = audit_log
@@ -486,31 +525,50 @@ class Agent:
                 for h in result.tool_history
             )
         )
-        if tool_had_failures:
-            await self._extract_rca(result, user_text, user_id, org_id, team_id, trace)
-
-        await self._extract_learnings(result, user_text, user_id, org_id, team_id, trace)
-
-        await self._persist_run(
+        await self._persist_session_messages(
             result,
-            auth=auth,
             user_text=user_text,
-            model=model,
             session_id=session_id,
-            org_id=org_id,
-            team_id=team_id,
-            tool_had_failures=tool_had_failures,
-            injected_learning_ids=injected_learning_ids,
             turn_id=turn_id,
         )
 
-        # Promote only after the current Run's outcome is recorded:
-        # `_persist_run` -> `mark_outcome` updates the confidence counters this
-        # turn just paid for, and checking first would promote on the previous
-        # turn's evidence (e.g. promoting 3/4=0.75 at a 0.7 floor even though
-        # this turn's failure should have dropped it to 3/5).
-        if self._learning_promoter and injected_learning_ids:
-            await self._learning_promoter.check_and_promote(org_id=org_id)
+        defer_post_turn = bool(getattr(self, "defer_post_turn", True))
+        if defer_post_turn:
+
+            async def _post_turn() -> None:
+                if tool_had_failures:
+                    await self._extract_rca(result, user_text, user_id, org_id, team_id, trace)
+                await self._extract_learnings(result, user_text, user_id, org_id, team_id, trace)
+                await self._persist_run_outcomes(
+                    result,
+                    auth=auth,
+                    model=model,
+                    session_id=session_id,
+                    org_id=org_id,
+                    team_id=team_id,
+                    tool_had_failures=tool_had_failures,
+                    injected_learning_ids=injected_learning_ids,
+                )
+                if self._learning_promoter and injected_learning_ids:
+                    await self._learning_promoter.check_and_promote(org_id=org_id)
+
+            _schedule_post_turn(_post_turn())
+        else:
+            if tool_had_failures:
+                await self._extract_rca(result, user_text, user_id, org_id, team_id, trace)
+            await self._extract_learnings(result, user_text, user_id, org_id, team_id, trace)
+            await self._persist_run_outcomes(
+                result,
+                auth=auth,
+                model=model,
+                session_id=session_id,
+                org_id=org_id,
+                team_id=team_id,
+                tool_had_failures=tool_had_failures,
+                injected_learning_ids=injected_learning_ids,
+            )
+            if self._learning_promoter and injected_learning_ids:
+                await self._learning_promoter.check_and_promote(org_id=org_id)
 
         self._finalize_trace_if_present(
             trace, result, model, session_history_count, injected_learning_ids
@@ -581,37 +639,37 @@ class Agent:
         if trace:
             self._finalize_trace(trace, result, model, session_history_count, injected_learning_ids)
 
-    async def _persist_run(
+    async def _persist_session_messages(
+        self,
+        result: Any,
+        *,
+        user_text: str,
+        session_id: str | None,
+        turn_id: str | None,
+    ) -> None:
+        """Append the user/assistant pair synchronously so the next turn sees history."""
+        if not (session_id and self._session_store and result.response):
+            return
+        save_msgs: list[dict[str, str]] = []
+        if user_text:
+            save_msgs.append({"role": "user", "content": user_text})
+        save_msgs.append({"role": "assistant", "content": result.response})
+        await self._session_store.append_messages(session_id, save_msgs, turn_id)
+
+    async def _persist_run_outcomes(
         self,
         result: Any,
         *,
         auth: Any,
-        user_text: str,
         model: str,
         session_id: str | None,
         org_id: str,
         team_id: str,
         tool_had_failures: bool,
         injected_learning_ids: list[int],
-        turn_id: str | None = None,
     ) -> None:
-        """Persist session history, the outcome record, and learning feedback.
-
-        `turn_id` names the turn to the session store, so a second Attempt
-        under the same Run appends nothing rather than recording the user's
-        message twice (#327, ADR-083026-5fab). This is the only writer, and a
-        delegating turn reaches it exactly once: `_handle_traced` returns the
-        delegate's response before persisting anything of its own, so the
-        identity is not spent twice on one turn.
-        """
+        """Persist outcome records and learning feedback (may run off the reply path)."""
         writes: list[Coroutine[Any, Any, Any]] = []
-        if session_id and self._session_store and result.response:
-            save_msgs: list[dict[str, str]] = []
-            if user_text:
-                save_msgs.append({"role": "user", "content": user_text})
-            save_msgs.append({"role": "assistant", "content": result.response})
-            writes.append(self._session_store.append_messages(session_id, save_msgs, turn_id))
-
         if self._outcome_store:
             writes.append(
                 self._record_outcome(
@@ -755,6 +813,7 @@ class Agent:
             "team_id": team_id,
             "project_id": project_id,
             "session_id": session_id or "",
+            "enable_cache_breakpoints": bool(getattr(self, "enable_cache_breakpoints", True)),
         }
         if not trace:
             return await self._context_builder.build(messages, self.identity, **build_kwargs)
