@@ -3563,7 +3563,7 @@ PROFILE_TOOLS = [
             "description": (
                 "Set a profile field. Use when user shares info about themselves, "
                 "their preferences, or corrections. Workspace product prefs: "
-                "workspace_default_landing (path: /home|/chat|/goals|/backlog|/work-items); "
+                "workspace_default_landing (path: /home|/chat|/goals|/backlog); "
                 "workspace_restore_aggressiveness (off|brief|balanced|generous — "
                 "how long to restore the prior surface after absence). "
                 "Phrase 'hold onto my sessions longer' / 'take me back when I come back' "

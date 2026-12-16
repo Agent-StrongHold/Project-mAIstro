@@ -34,19 +34,15 @@ const CLI = lazy(() => import("./pages/CLI"));
 const Containers = lazy(() => import("./pages/Containers"));
 const DagBuilder = lazy(() => import("./pages/DagBuilder"));
 const DagRuns = lazy(() => import("./pages/DagRuns"));
-const Docs = lazy(() => import("./pages/Docs"));
 const Goals = lazy(() => import("./pages/Goals"));
 const Home = lazy(() => import("./pages/Home"));
 const RSI = lazy(() => import("./pages/RSI"));
 const Memory = lazy(() => import("./pages/Memory"));
-const Missions = lazy(() => import("./pages/Missions"));
 const Quotas = lazy(() => import("./pages/Quotas"));
 const Schedules = lazy(() => import("./pages/Schedules"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Profile = lazy(() => import("./pages/Profile"));
 const Credentials = lazy(() => import("./pages/Credentials"));
-const WorkItems = lazy(() => import("./pages/WorkItems"));
-const KnowledgeBase = lazy(() => import("./pages/KnowledgeBase"));
 // #2553: the canonical Project host — deep links /w/:workspaceId/p/:projectId
 // resolve against the canonical Project store or refuse.
 const ProjectHost = lazy(() => import("./pages/ProjectHost"));
@@ -208,7 +204,9 @@ function AppRoutes() {
                   {/* #1049: Attention is the Workspace orchestration inbox
                       (read-only projection). Home links default here. */}
                   <Route path="attention" element={<Attention />} />
-                  <Route path="missions" element={<Missions />} />
+                  {/* #2274 / #82: Missions + WorkItems merged into canonical
+                      Backlog; old URLs redirect without reviving deleted modules. */}
+                  <Route path="missions" element={<Navigate to="/backlog" replace />} />
                   <Route path="backlog" element={<Backlog />} />
                   {/* #2278 / Parity P-1: approvals projection over the same
                       /v1/capabilities/approvals and /v1/hitl/* doors as CLI. */}
@@ -226,8 +224,10 @@ function AppRoutes() {
                   <Route path="skills" element={<Navigate to="/capabilities" replace />} />
                   <Route path="mcp" element={<Navigate to="/capabilities" replace />} />
                   <Route path="topology" element={<Navigate to="/capabilities" replace />} />
-                  <Route path="work-items" element={<WorkItems />} />
-                  <Route path="knowledge" element={<KnowledgeBase />} />
+                  <Route path="work-items" element={<Navigate to="/backlog" replace />} />
+                  {/* #2274 / #776 / #1047: KnowledgeBase ("Inner Temple") deleted;
+                      old /knowledge URL redirects to canonical Profile. */}
+                  <Route path="knowledge" element={<Navigate to="/profile" replace />} />
                   {/* #1049 MERGE: MessageBoard + OptimizationInbox fold into
                       Attention. Old URLs redirect so bookmarks do not revive
                       the deleted modules. */}
@@ -256,7 +256,7 @@ function AppRoutes() {
                   )}
                   <Route path="cli/canvas" element={<Navigate to="/design-studio" replace />} />
                   <Route path="containers" element={<Containers />} />
-                  <Route path="docs" element={<Docs />} />
+                  {/* #2274: legacy SPA Docs.tsx retired; FastAPI serves /docs API reference. */}
                   {/* #2275 / conductor-411: Evolution is HIDE for v1.0 — no
                       shipped route, no stub claiming availability. The page
                       module stays in-tree for v1.2 restore (#51). Direct

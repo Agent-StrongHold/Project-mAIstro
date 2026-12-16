@@ -3226,56 +3226,6 @@
       "effect_owner": "routes/evolution.py seed_population"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/pages/KnowledgeBase.tsx",
-      "signal": "mutating-api-call",
-      "method": "DELETE",
-      "route": "/v1/memory/entries/${id}",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "deletes an entry through the real backend route",
-      "effect_owner": "routes/memory.py delete_entry"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/pages/KnowledgeBase.tsx",
-      "signal": "mutating-api-call",
-      "method": "PATCH",
-      "route": "/v1/profile",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "updates the profile through the real backend route",
-      "effect_owner": "routes/profile.py patch_profile"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/pages/KnowledgeBase.tsx",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/chat/stream",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "streams a completion through the real backend route",
-      "effect_owner": "routes/chat.py stream_complete (LLM port)"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/pages/KnowledgeBase.tsx",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/memory/entries",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "creates an entry through the real backend route",
-      "effect_owner": "routes/memory.py create_entry"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/pages/KnowledgeBase.tsx",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/memory/entries/${id}/reinforce",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "reinforces an entry through the real backend route",
-      "effect_owner": "routes/memory.py reinforce_entry"
-    },
-    {
       "source": "packages/hive-conductor/frontend/src/pages/Login.tsx",
       "signal": "mutating-api-call",
       "method": "POST",

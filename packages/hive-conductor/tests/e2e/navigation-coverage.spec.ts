@@ -67,7 +67,6 @@ const NAV_ENTRIES: Array<{ label: string; path: string; probe: (p: Page) => Loca
  * retirement row burns. Each must still render its surface (walked under
  * the daily user) and never appear in the rail. */
 const URL_ONLY_ENTRIES: Array<{ path: string; navLabel: string; probe: (p: Page) => Locator }> = [
-  { path: "/work-items", navLabel: "Work Items", probe: (p) => p.getByRole("heading", { name: "Jira drafts", exact: true }) },
   { path: "/memory", navLabel: "Memory", probe: (p) => p.getByRole("heading", { name: "Memory", exact: true }) },
   { path: "/chat", navLabel: "Chat", probe: (p) => p.getByLabel("Chat messages") },
   // #65: the Goal-centric inspection surface; its contextual entry is the
@@ -79,11 +78,9 @@ const URL_ONLY_ENTRIES: Array<{ path: string; navLabel: string; probe: (p: Page)
   { path: "/design-studio", navLabel: "Design Studio", probe: (p) => p.getByRole("heading", { name: "Design Studio", exact: true }) },
   { path: "/dags", navLabel: "DAG Builder", probe: (p) => p.getByRole("heading", { name: "DAG Builder", exact: true }) },
   { path: "/dag-runs", navLabel: "DAG Runs", probe: (p) => p.getByRole("heading", { name: "Runs", exact: true }) },
-  { path: "/missions", navLabel: "Missions", probe: (p) => p.getByRole("heading", { name: "Missions", exact: true }) },
   { path: "/backlog", navLabel: "Backlog", probe: (p) => p.getByRole("heading", { name: "Backlog", exact: true }) },
   { path: "/capabilities", navLabel: "Capabilities", probe: (p) => p.getByRole("heading", { name: "Capabilities", exact: true }) },
   { path: "/quotas", navLabel: "Quotas", probe: (p) => p.getByRole("heading", { name: "Quotas & Stats", exact: true }) },
-  { path: "/knowledge", navLabel: "Inner Temple", probe: (p) => p.getByRole("heading", { name: "Inner Temple", exact: true }) },
   { path: "/cli", navLabel: "CLI", probe: (p) => p.getByRole("heading", { name: "CLI", exact: true }) },
   { path: "/audit", navLabel: "Audit", probe: (p) => p.getByRole("heading", { name: "Audit Log", exact: true }) },
 ];
@@ -379,6 +376,33 @@ test("retired capability URLs redirect to Capabilities without reviving legacy m
     await expectNoActiveRailEntry(page);
     await expect(rail.getByRole("link", { name: entry.navLabel, exact: true })).toHaveCount(0);
   }
+});
+
+test("retired /missions and /work-items redirect to Backlog without reviving deleted modules (#2274)", async () => {
+  const rail = page.locator(".icon-sidebar");
+  for (const entry of [
+    { path: "/missions", navLabel: "Missions" },
+    { path: "/work-items", navLabel: "Work Items" },
+  ] as const) {
+    await page.goto(entry.path);
+    await page.waitForURL("**/backlog");
+    await expect(page.getByRole("heading", { name: "Backlog", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Missions", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Jira drafts", exact: true })).toHaveCount(0);
+    await expectNoActiveRailEntry(page);
+    await expect(rail.getByRole("link", { name: entry.navLabel, exact: true })).toHaveCount(0);
+  }
+});
+
+test("retired /knowledge redirects to Profile without reviving Inner Temple (#2274)", async () => {
+  await page.goto("/knowledge");
+  await page.waitForURL("**/profile");
+  await expect(page.getByTestId("workspace-default-landing")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Inner Temple", exact: true })).toHaveCount(0);
+  await expectNoActiveRailEntry(page);
+  await expect(
+    page.locator(".icon-sidebar").getByRole("link", { name: "Inner Temple", exact: true }),
+  ).toHaveCount(0);
 });
 
 test("Evolution is hidden for v1.0 — no nav entry and no shipped surface (#2275)", async () => {
