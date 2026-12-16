@@ -79,7 +79,6 @@ export default function Settings() {
       <PageHeader
         title="Settings"
         subtitle="System configuration — some changes require admin elevation"
-        helpHref="/docs#dashboard"
       />
 
       {/* Kept unconditionally rather than deleted with the flag (#190). The

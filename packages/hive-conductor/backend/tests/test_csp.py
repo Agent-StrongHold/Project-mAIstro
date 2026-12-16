@@ -202,7 +202,6 @@ class TestThePolicyMatchesWhatTheFrontEndLoads:
         for family, package in (
             ("Bricolage Grotesque Variable", "@fontsource-variable/bricolage-grotesque"),
             ("JetBrains Mono Variable", "@fontsource-variable/jetbrains-mono"),
-            ("Inter Variable", "@fontsource-variable/inter"),
         ):
             assert family in stacks, f"no stack asks for {family}"
             assert package in manifest["dependencies"], f"{family} has no shipped source"

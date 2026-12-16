@@ -12,6 +12,7 @@ import { useAuthorization } from "../context/AuthorizationContext";
 import { useToast } from "../components/shared";
 import { useAuthorizedAction } from "../components/Elevation";
 import { ProjectComposition } from "../components/ProjectComposition";
+import { ProjectCompositionSurface } from "../components/ProjectCompositionSurface";
 
 /** Canonical Project host (#2553).
  * Resolves /w/:workspaceId/p/:projectId against the canonical store, mounts
@@ -30,6 +31,9 @@ export default function ProjectHost() {
   const [resolved, setResolved] = useState<ResolvedHost | null>(null);
   const [refusal, setRefusal] = useState<HostRefusal | null>(null);
   const [loading, setLoading] = useState(true);
+  const [compositionEpoch, setCompositionEpoch] = useState(0);
+  // Rapid-switch and revocation isolation: only the newest resolve may
+  // commit, and a stale answer never clears a newer one's refusal.
   const resolveSeq = useRef(0);
 
   const canManage =
@@ -179,9 +183,15 @@ export default function ProjectHost() {
         }}
       />
       <ProjectComposition
-        key={`${workspaceId}:${projectId}:${contextEpoch}`}
+        key={`${workspaceId}:${projectId}:${contextEpoch}:${compositionEpoch}`}
         workspaceId={workspaceId}
         projectId={projectId}
+      />
+      <ProjectCompositionSurface
+        workspaceId={workspaceId}
+        projectId={project.project_id}
+        canManage={canManage}
+        onCompositionUpdated={() => setCompositionEpoch((n) => n + 1)}
       />
     </div>
   );

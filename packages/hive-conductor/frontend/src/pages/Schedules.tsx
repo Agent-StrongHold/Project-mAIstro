@@ -108,7 +108,6 @@ export default function Schedules() {
       <PageHeader
         title="Schedules"
         subtitle={`${schedules.filter((s) => s.enabled).length}/${schedules.length} active — run tasks automatically on a timer`}
-        helpHref="/docs#schedules"
         actions={<button className="btn btn-accent" style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => setCreating(true)}>+ new</button>}
       />
       <TabList label="Schedule views" idPrefix="schedules" tabs={TABS} selected={tab} onSelect={setTab} style={{ marginBottom: -8 }} />

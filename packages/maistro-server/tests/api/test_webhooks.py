@@ -5,12 +5,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 
 from maistro.config.settings import Settings, get_settings
 from maistro.tasks.queue import get_task_queue
+from maistro_server.api import webhooks as webhooks_mod
 from maistro_server.main import app
 
 
@@ -103,6 +105,55 @@ class TestGitHubWebhookSignature:
             },
         )
         assert response.status_code == 200
+
+    def test_duplicate_delivery_id_is_ignored(self, app_with_webhook_secret: str) -> None:
+        client = _client()
+        payload = json.dumps({"action": "opened"}).encode()
+        sig = _make_signature(payload, app_with_webhook_secret)
+        headers = {
+            "Content-Type": "application/json",
+            "X-GitHub-Event": "push",
+            "X-GitHub-Delivery": "delivery-dedup-2808-1",
+            "X-Hub-Signature-256": sig,
+        }
+        first = client.post("/webhooks/github", content=payload, headers=headers)
+        second = client.post("/webhooks/github", content=payload, headers=headers)
+        assert first.status_code == 200
+        assert second.status_code == 200
+        assert second.json()["status"] == "duplicate_delivery"
+
+        # If task submission fails, the delivery reservation MUST be released so redelivery succeeds.
+
+        pr_payload = json.dumps(
+            {
+                "action": "opened",
+                "pull_request": {"number": 55, "title": "Fix retry"},
+                "repository": {"full_name": "org/repo"},
+            }
+        ).encode()
+        pr_sig = _make_signature(pr_payload, app_with_webhook_secret)
+        retry_headers = {
+            "Content-Type": "application/json",
+            "X-GitHub-Event": "pull_request",
+            "X-GitHub-Delivery": "delivery-retry-after-failure-1",
+            "X-Hub-Signature-256": pr_sig,
+        }
+        with patch.object(
+            webhooks_mod, "_submit_or_403", new=AsyncMock(side_effect=RuntimeError("queue down"))
+        ):
+            failed_resp = TestClient(app, raise_server_exceptions=False).post(
+                "/webhooks/github", content=pr_payload, headers=retry_headers
+            )
+            assert failed_resp.status_code == 500
+        assert "delivery-retry-after-failure-1" not in webhooks_mod._in_flight_github_deliveries
+        assert "delivery-retry-after-failure-1" not in webhooks_mod._seen_github_deliveries
+
+        retried = client.post("/webhooks/github", content=pr_payload, headers=retry_headers)
+        assert retried.status_code == 200
+        assert retried.json()["action"] == "pr_review_queued"
+        replayed = client.post("/webhooks/github", content=pr_payload, headers=retry_headers)
+        assert replayed.status_code == 200
+        assert replayed.json()["status"] == "duplicate_delivery"
 
 
 class TestCIWebhookAuth:

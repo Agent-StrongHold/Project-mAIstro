@@ -397,6 +397,9 @@ export function AppShell({ children }: { children?: ReactNode }) {
       <main id="main-content" className="main-content" tabIndex={-1}>
         <DegradedBanner />
         <LandingSuggestionBanner />
+        {/* #2549: the persistent Workshop Agent is a shell-level surface —
+            mounted once here, so it is present on every page rather than only
+            inside Chat. */}
         <WorkspaceAgentDock />
         {children ?? <Outlet />}
       </main>

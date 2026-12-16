@@ -33,6 +33,8 @@ import type {
   WidgetOverlayState,
 } from "../lib/widgetModes";
 import { GoalRunInspector } from "./goals/GoalInspector";
+import { isGitHubWorksurfaceModule } from "../lib/githubWorksurface";
+import { GitHubWorksurfaceWidget } from "./GitHubWorksurfaceWidget";
 import { Card } from "./shared";
 import { WidgetConfigForm, WidgetModeHost } from "./WidgetModeHost";
 import "../styles/widget-modes.css";
@@ -328,6 +330,8 @@ export function CompositionRenderer({
         {regions.map((region, index) => {
           const hosted = checkHostedInstance(region);
           const known = hosted.hosted;
+          const resolvedModule = moduleForRegion(region);
+          const isGitHubWidget = isGitHubWorksurfaceModule(resolvedModule);
           const title = regionTitle(region);
           const section = sectionFor(sections, region.kind);
           const status = section?.status ?? "empty";
@@ -485,7 +489,15 @@ export function CompositionRenderer({
                   </p>
                 )}
 
-                {known && bound && (
+                {known && isGitHubWidget && configuringId !== region.id && (
+                  <GitHubWorksurfaceWidget
+                    scope={scope}
+                    region={region}
+                    moduleId={resolvedModule}
+                  />
+                )}
+
+                {known && !isGitHubWidget && bound && (
                   <BoundInstanceBody
                     scope={scope}
                     region={region}
@@ -496,7 +508,7 @@ export function CompositionRenderer({
                   />
                 )}
 
-                {known && !bound && configuringId === region.id && (
+                {known && (!bound || isGitHubWidget) && configuringId === region.id && (
                   <WidgetConfigForm
                     instanceId={region.id}
                     region={region}
@@ -510,7 +522,7 @@ export function CompositionRenderer({
                   />
                 )}
 
-                {known && !bound && configuringId !== region.id && (
+                {known && !isGitHubWidget && !bound && configuringId !== region.id && (
                   <>
                     {moduleForRegion(region) === "note" &&
                       (typeof region.config?.text === "string" && region.config.text.trim() ? (
@@ -589,7 +601,7 @@ export function CompositionRenderer({
                   </>
                 )}
 
-                {configuringId === region.id && bound && (
+                {configuringId === region.id && bound && !isGitHubWidget && (
                   <WidgetConfigForm
                     instanceId={region.id}
                     region={region}
