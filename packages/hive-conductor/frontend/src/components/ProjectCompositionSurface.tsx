@@ -1,21 +1,15 @@
-// Project composition host surface (#2808).
+// Project GitHub source & adaptive worksurface controls (#2808).
 //
-// Mounts the shared CompositionRenderer inside ProjectHost alongside:
+// Sits alongside the canonical ProjectComposition runtime inside ProjectHost:
 // - the Project's authorized GitHub repository binding control (never a raw URL
-//   passed from a widget config),
-// - the manual Add Widget picker (including GitHub Issues, Change Inspector,
-//   and Checks), and
+//   passed from a widget config), and
 // - the typed read-only adaptive request bar ("Bring up the PRs linked to this
 //   issue", "Show the failing checks for this head") that reuses matching
 //   adaptive regions and leaves prior regions visible.
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
-import { ApiError, apiDelete, apiPost } from "../lib/api";
-import { type CompositionScope, ADDABLE_MODULES, addRegionPath, regionControlPath, removeRegionPath } from "../lib/composition";
-import { type ProjectGitHubBinding, bindProjectGitHubRepo, fetchProjectComposition, fetchProjectGitHubBinding, projectPinPath, revokeProjectGitHubBinding, submitAdaptiveGitHubRequest } from "../lib/githubWorksurface";
-import type { HomeLayout, HomeRegion } from "../lib/home";
-import { CompositionRenderer } from "./CompositionRenderer";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { ApiError } from "../lib/api";
+import { type ProjectGitHubBinding, bindProjectGitHubRepo, fetchProjectGitHubBinding, revokeProjectGitHubBinding, submitAdaptiveGitHubRequest } from "../lib/githubWorksurface";
 import { Card, useToast } from "./shared";
 
 const inputStyle = {
@@ -26,10 +20,6 @@ const inputStyle = {
   color: "var(--fg)",
   fontSize: "var(--text-sm, 13px)",
 } as const;
-
-const PROJECT_ADDABLE_MODULES = ADDABLE_MODULES.filter(
-  (mod) => mod.module_id.startsWith("github-") || mod.module_id === "note",
-);
 
 const actionButtonStyle = {
   padding: "6px 12px",
@@ -45,52 +35,31 @@ export function ProjectCompositionSurface({
   workspaceId,
   projectId,
   canManage,
+  onCompositionUpdated,
 }: {
   workspaceId: string;
   projectId: string;
   canManage: boolean;
+  onCompositionUpdated?: () => void;
 }) {
-  const navigate = useNavigate();
   const toast = useToast();
-  const scope = useMemo<CompositionScope>(
-    () => ({ host: "project", workspaceId, projectId }),
-    [workspaceId, projectId],
-  );
 
-  const [layout, setLayout] = useState<HomeLayout | null>(null);
   const [binding, setBinding] = useState<ProjectGitHubBinding | null>(null);
   const [repoInput, setRepoInput] = useState("");
   const [promptInput, setPromptInput] = useState("");
-  const [addModule, setAddModule] = useState<string>("github-issues");
-  const [loading, setLoading] = useState(true);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [configuringId, setConfiguringId] = useState<string | null>(null);
   const [bindingBusy, setBindingBusy] = useState(false);
   const [promptBusy, setPromptBusy] = useState(false);
   const [promptNotice, setPromptNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
-      const [comp, bindRes] = await Promise.all([
-        fetchProjectComposition(workspaceId, projectId),
-        fetchProjectGitHubBinding(workspaceId, projectId),
-      ]);
-      setLayout({
-        revision: comp.revision,
-        updatedAt: comp.updatedAt,
-        regions: comp.regions,
-      });
+      const bindRes = await fetchProjectGitHubBinding(workspaceId, projectId);
       setBinding(bindRes.binding);
       if (bindRes.binding) {
         setRepoInput(bindRes.binding.repo_full_name);
       }
-      setError(null);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not load Project worksurface.");
-    } finally {
-      setLoading(false);
+    } catch {
+      // Non-fatal: binding read may be absent when GitHub integration is unconfigured.
     }
   }, [workspaceId, projectId]);
 
@@ -98,32 +67,6 @@ export function ProjectCompositionSurface({
     const timer = setTimeout(() => void load(), 0);
     return () => clearTimeout(timer);
   }, [load]);
-
-  const regions = useMemo(() => {
-    const list = layout?.regions ?? [];
-    return [...list].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
-  }, [layout]);
-
-  const runControl = useCallback(
-    async (label: string, regionId: string, send: () => Promise<HomeLayout & { ok?: boolean }>) => {
-      if (!layout) return;
-      setBusyId(regionId);
-      try {
-        const result = await send();
-        setLayout({
-          revision: result.revision,
-          updatedAt: result.updatedAt,
-          regions: result.regions,
-        });
-      } catch (err) {
-        toast(err instanceof ApiError ? err.message : `Couldn't ${label}.`, "error");
-        await load();
-      } finally {
-        setBusyId(null);
-      }
-    },
-    [layout, toast, load],
-  );
 
   async function handleBindRepo(e: FormEvent) {
     e.preventDefault();
@@ -134,6 +77,7 @@ export function ProjectCompositionSurface({
       const res = await bindProjectGitHubRepo(workspaceId, projectId, trimmed, false);
       setBinding(res.binding);
       toast(`Bound ${res.binding.repo_full_name}`, "ok");
+      onCompositionUpdated?.();
     } catch (err) {
       toast(err instanceof ApiError ? err.message : "Could not bind repository.", "error");
     } finally {
@@ -149,26 +93,12 @@ export function ProjectCompositionSurface({
       setBinding(null);
       setRepoInput("");
       toast("Revoked GitHub repository binding", "ok");
+      onCompositionUpdated?.();
     } catch (err) {
       toast(err instanceof ApiError ? err.message : "Could not revoke binding.", "error");
     } finally {
       setBindingBusy(false);
     }
-  }
-
-  async function handleAddWidget() {
-    if (!layout) return;
-    const isGitHub = addModule.startsWith("github-");
-    const resourceType = isGitHub && binding ? "github_repo" : "none";
-    const resourceId = isGitHub && binding ? binding.repo_full_name : null;
-    await runControl("add widget", "add", () =>
-      apiPost<HomeLayout & { ok: boolean }>(addRegionPath(scope), {
-        module: addModule,
-        resourceType,
-        resourceId,
-        expectedRevision: layout.revision,
-      }),
-    );
   }
 
   async function handleAdaptivePrompt(e: FormEvent) {
@@ -179,17 +109,13 @@ export function ProjectCompositionSurface({
     setPromptNotice(null);
     try {
       const res = await submitAdaptiveGitHubRequest(workspaceId, projectId, { prompt: trimmed });
-      setLayout((prev) => ({
-        revision: res.revision,
-        updatedAt: prev?.updatedAt ?? new Date().toISOString(),
-        regions: res.regions,
-      }));
       setPromptNotice(
         res.reused
           ? `Reused ${res.module} (${res.audit_ref}).`
           : `Added ${res.module} (${res.audit_ref}).`,
       );
       setPromptInput("");
+      onCompositionUpdated?.();
     } catch (err) {
       setPromptNotice(
         err instanceof ApiError ? err.message : "Could not process worksurface request.",
@@ -199,39 +125,9 @@ export function ProjectCompositionSurface({
     }
   }
 
-  const onTogglePin = (region: HomeRegion) => {
-    if (!layout) return;
-    setBusyId(region.id);
-    apiPost<{ ok: boolean; revision: number; region: HomeRegion | null }>(
-      projectPinPath(workspaceId, projectId, region.id),
-      { pinned: !region.pinned, expectedRevision: layout.revision },
-    )
-      .then((res) => {
-        setLayout((prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
-            revision: res.revision,
-            regions: prev.regions.map((r) =>
-              r.id === region.id && res.region
-                ? { ...r, ...res.region }
-                : r.id === region.id
-                  ? { ...r, pinned: !region.pinned }
-                  : r,
-            ),
-          };
-        });
-      })
-      .catch(async (err) => {
-        toast(err instanceof ApiError ? err.message : "Couldn't update pin.", "error");
-        await load();
-      })
-      .finally(() => setBusyId(null));
-  };
-
   return (
     <section
-      aria-label="Project worksurface"
+      aria-label="Project GitHub source"
       data-testid="project-composition-surface"
       style={{ display: "grid", gap: 12, marginTop: 16 }}
     >
@@ -270,26 +166,6 @@ export function ProjectCompositionSurface({
           </div>
 
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
-            {canManage && (
-              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                <select
-                  aria-label="Add widget module"
-                  value={addModule}
-                  onChange={(e) => setAddModule(e.target.value)}
-                  style={inputStyle}
-                >
-                  {PROJECT_ADDABLE_MODULES.map((mod) => (
-                    <option key={mod.module_id} value={mod.module_id}>
-                      {mod.label}
-                    </option>
-                  ))}
-                </select>
-                <button type="button" onClick={() => void handleAddWidget()} disabled={busyId !== null} style={actionButtonStyle}>
-                  Add widget
-                </button>
-              </div>
-            )}
-
             <form onSubmit={(e) => void handleAdaptivePrompt(e)} style={{ display: "flex", gap: 6, flex: 1, minWidth: 260 }}>
               <input
                 value={promptInput}
@@ -319,67 +195,6 @@ export function ProjectCompositionSurface({
           )}
         </div>
       </Card>
-
-      {loading && (
-        <p style={{ margin: 0, fontSize: "var(--text-sm, 13px)", color: "var(--muted)" }}>
-          Loading Project widgets…
-        </p>
-      )}
-      {error && (
-        <p role="alert" style={{ margin: 0, fontSize: "var(--text-sm, 13px)", color: "var(--face-error-fg)" }}>
-          {error}
-        </p>
-      )}
-      {!loading && !error && regions.length === 0 && (
-        <p style={{ margin: 0, fontSize: "var(--text-sm, 13px)", color: "var(--muted)" }}>
-          No widgets on this Project yet — add one above or ask the worksurface to open GitHub issues, linked PRs, or checks.
-        </p>
-      )}
-      {!loading && !error && regions.length > 0 && (
-        <CompositionRenderer
-          scope={scope}
-          regions={regions}
-          sections={[]}
-          busyId={busyId}
-          configuringId={configuringId}
-          onTogglePin={onTogglePin}
-          onConfigure={(region) => setConfiguringId(region.id)}
-          onConfigureSave={(region, config) => {
-            setConfiguringId(null);
-            void runControl("save configuration", region.id, () =>
-              apiPost<HomeLayout & { ok: boolean }>(
-                regionControlPath(scope, region.id, "configure"),
-                { config, expectedRevision: layout?.revision },
-              ),
-            );
-          }}
-          onConfigureCancel={() => setConfiguringId(null)}
-          onMove={(region, position) =>
-            void runControl("move widget", region.id, () =>
-              apiPost<HomeLayout & { ok: boolean }>(regionControlPath(scope, region.id, "move"), {
-                position,
-                expectedRevision: layout?.revision,
-              }),
-            )
-          }
-          onResize={(region, size) =>
-            void runControl("resize widget", region.id, () =>
-              apiPost<HomeLayout & { ok: boolean }>(regionControlPath(scope, region.id, "resize"), {
-                size,
-                expectedRevision: layout?.revision,
-              }),
-            )
-          }
-          onRemove={(region) =>
-            void runControl("remove widget", region.id, () =>
-              apiDelete<HomeLayout & { ok: boolean }>(
-                `${removeRegionPath(scope, region.id)}?expectedRevision=${layout?.revision ?? 0}`,
-              ),
-            )
-          }
-          onOpen={(href) => navigate(href)}
-        />
-      )}
     </section>
   );
 }
