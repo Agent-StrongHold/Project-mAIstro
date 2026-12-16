@@ -291,6 +291,12 @@ def _gate_decision(
     ledger: _RevisionLedger,
 ) -> _GateDecision:
     """Apply Builders gate domain semantics without owning canonical lifecycle."""
+    if run.context.get("awaiting_human_review"):
+        reason = str(run.context.get("awaiting_human_review_reason") or "awaiting human review")
+        error = f"Gate failed (awaiting_human_review): {reason}"
+        run.failed_stage_error = error
+        return _GateDecision(route="proceed", halt_error=error)
+
     used = int(run.revisions.get(node.name, 0))
     if used >= node.max_revisions:
         if node.gate_exhausted == "continue":
