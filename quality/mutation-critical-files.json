@@ -3492,24 +3492,6 @@
       "evidence": "250/256 killed (100% of killable; 6 equiv: L317 b,c>=0 => total>=0 & 0<=b/total<=1 clamping invariants, L185/L187 GateState Enum is->== & lexicographic-max UNAVAILABLE >=)"
     },
     {
-      "source": "packages/maistro-evolve/src/maistro_evolve/tdd_gate.py",
-      "domain": "maistro-evolve",
-      "reason": "TDD red->green gate verification, git diff parsing & subprocess test execution",
-      "evidence": "112/112 killed (100.0%, 0 alive)"
-    },
-    {
-      "source": "packages/maistro-evolve/src/maistro_evolve/architecture_fit.py",
-      "domain": "maistro-evolve",
-      "reason": "ADR/SPEC front-matter parsing & architectural alignment scoring",
-      "evidence": "65/66 killed (100% of killable; 1 equiv: L59 split('---', 2) yields len(parts)<=3 so <3 <-> !=3)"
-    },
-    {
-      "source": "packages/maistro-evolve/src/maistro_evolve/coverage_gate.py",
-      "domain": "maistro-evolve",
-      "reason": "Diff-scoped new-line coverage parsing & uncovered-line veto gate",
-      "evidence": "57/60 killed (100% of killable; 3 equiv: L168 int('+N')==int('N') on m.group(0) vs group(1), L175 trailing loop-body continue no-op)"
-    },
-    {
       "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
       "domain": "maistro-server/api",
       "reason": "Backlog REST CRUD, status transitions & cross-workspace error mapping",
@@ -3586,6 +3568,54 @@
       "domain": "conductor",
       "reason": "Hive Conductor Sentinel-backed execution mode resolution (sync/async/sandbox/blocked).",
       "evidence": "26/29 killed (100% of killable mutants; 3 equivalent: L49 Tier.BLOCKED Enum singleton identity, L89 interned literal async which is also lexicographic minimum of {async, sandbox, sync})."
+    },
+    {
+      "source": "packages/hive-conductor/backend/services/persona_authoring.py",
+      "domain": "conductor",
+      "reason": "Hive Conductor persona authoring validation and profile normalization service.",
+      "evidence": "29/29 killed (100.0%, 0 alive)."
+    },
+    {
+      "source": "packages/hive-conductor/backend/services/identity_health.py",
+      "domain": "conductor",
+      "reason": "Hive Conductor identity and principal health diagnostic service.",
+      "evidence": "45/45 killed (100.0%, 0 alive)."
+    },
+    {
+      "source": "packages/hive-conductor/backend/services/memory_decay.py",
+      "domain": "conductor",
+      "reason": "Hive Conductor memory decay scheduler and service bridge.",
+      "evidence": "33/34 killed (100% of killable mutants; 1 equivalent L24 if TYPE_CHECKING guard)."
+    },
+    {
+      "source": "packages/hive-conductor/backend/services/secrets.py",
+      "domain": "conductor",
+      "reason": "Hive Conductor secret resolution and vault delegation service.",
+      "evidence": "27/28 killed (100% of killable mutants; 1 equivalent L15 if TYPE_CHECKING guard)."
+    },
+    {
+      "source": "packages/hive-conductor/backend/services/program_hyperagent.py",
+      "domain": "conductor",
+      "reason": "Hive Conductor program hyperagent coordination service.",
+      "evidence": "30/30 killed (100.0%, 0 alive)."
+    },
+    {
+      "source": "packages/maistro-design/src/maistro_design/packs/lifecycle.py",
+      "domain": "design",
+      "reason": "Design pack lifecycle transitions (install, activate, deactivate, rollback).",
+      "evidence": "92/92 killed (100.0%, 0 alive)."
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/catalog.py",
+      "domain": "server",
+      "reason": "Maistro Server catalog API endpoint.",
+      "evidence": "9/9 killed (100.0%, 0 alive)."
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/delegation.py",
+      "domain": "server",
+      "reason": "Maistro Server A2A delegation API endpoint.",
+      "evidence": "17/17 killed (100.0%, 0 alive)."
     }
   ]
 }
