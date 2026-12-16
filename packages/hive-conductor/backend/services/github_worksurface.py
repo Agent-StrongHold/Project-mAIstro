@@ -51,7 +51,7 @@ from maistro.tools.git.github_worksurface import (
     fetch_repository,
     parse_repo_full_name,
 )
-from services import home_layouts, project_composition
+from services import home_layouts, project_composition, registration_policy
 from services import user_credentials as cred_svc
 from services.home_layouts import HomeRegion
 from services.model_store import JsonStore
@@ -178,8 +178,7 @@ def _single_user_github_env_enabled(user_id: str) -> bool:
     """Gate process-wide `GITHUB_TOKEN` env fallback to explicit single-user dev mode."""
     if os.environ.get("GITHUB_SINGLE_USER_MODE", "").strip().lower() not in {"1", "true", "yes"}:
         return False
-    principals = tuple(stores.users.keys())
-    return len(principals) <= 1 and (not principals or user_id in principals)
+    return registration_policy.is_single_registered_user(user_id)
 
 
 def _resolve_user_github_token(user_id: str) -> str | None:

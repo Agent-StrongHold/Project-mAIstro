@@ -162,6 +162,31 @@ def _repo_workspace(repository: str) -> str:
     return f"/repos/{repository}"
 
 
+async def _authenticate_github_webhook(
+    body: bytes, signature: str | None, secret: str | None
+) -> None:
+    """Validate the configured GitHub HMAC-SHA256 webhook signature."""
+    if not secret:
+        await logger.aerror(
+            "github_webhook_rejected_no_secret",
+            msg="GITHUB_WEBHOOK_SECRET not set — refusing to process an unauthenticated webhook",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Webhook receiver not configured (GITHUB_WEBHOOK_SECRET unset)",
+        )
+    if not signature:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing X-Hub-Signature-256 header",
+        )
+    if not _verify_github_signature(body, signature, secret):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid webhook signature",
+        )
+
+
 @router.post("/github")
 async def github_webhook(
     request: Request,
@@ -174,28 +199,7 @@ async def github_webhook(
     _check_body_size(request, settings)
     body = await request.body()
     _check_actual_body_size(body, settings)
-
-    # Verify GitHub webhook signature
-    if settings.github_webhook_secret:
-        if not x_hub_signature_256:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Missing X-Hub-Signature-256 header",
-            )
-        if not _verify_github_signature(body, x_hub_signature_256, settings.github_webhook_secret):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Invalid webhook signature",
-            )
-    else:
-        await logger.aerror(
-            "github_webhook_rejected_no_secret",
-            msg="GITHUB_WEBHOOK_SECRET not set — refusing to process an unauthenticated webhook",
-        )
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Webhook receiver not configured (GITHUB_WEBHOOK_SECRET unset)",
-        )
+    await _authenticate_github_webhook(body, x_hub_signature_256, settings.github_webhook_secret)
 
     payload = json.loads(body)
     event = _resolve_github_event(x_github_event)

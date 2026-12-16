@@ -528,6 +528,18 @@ def _is_pending_run(run: GitHubCheckRun) -> bool:
     return run.status in {"queued", "in_progress", "pending"} or run.conclusion is None
 
 
+def _terminal_checks_state(
+    total: int, *, passed: int, cancelled: int, skipped: int
+) -> ChecksOverallState:
+    if cancelled > 0:
+        return "cancelled"
+    if passed == 0 and skipped > 0:
+        return "skipped"
+    if passed > 0 and passed + skipped == total:
+        return "passing"
+    return "degraded"
+
+
 def _overall_checks_state(
     total: int,
     *,
@@ -546,13 +558,7 @@ def _overall_checks_state(
         return "pending"
     if incomplete:
         return "degraded"
-    if cancelled > 0:
-        return "cancelled"
-    if passed == 0 and skipped > 0:
-        return "skipped"
-    if passed > 0 and passed + skipped == total:
-        return "passing"
-    return "degraded"
+    return _terminal_checks_state(total, passed=passed, cancelled=cancelled, skipped=skipped)
 
 
 def _count_check_outcomes(runs: list[GitHubCheckRun]) -> tuple[int, int, int, int, int]:
@@ -672,25 +678,42 @@ async def fetch_issues(
     return issues, _extract_next_page_cursor(headers)
 
 
+def _repo_from_api_url(raw_url: Any) -> str | None:
+    if not isinstance(raw_url, str) or not raw_url:
+        return None
+    parts = [p for p in urlsplit(raw_url).path.split("/") if p]
+    if len(parts) >= 3 and parts[0] == "repos":
+        return f"{parts[1]}/{parts[2]}"
+    return None
+
+
+def _repo_from_html_url(raw_url: Any) -> str | None:
+    if not isinstance(raw_url, str) or not raw_url:
+        return None
+    parts = [p for p in urlsplit(raw_url).path.split("/") if p]
+    if len(parts) >= 4 and parts[2] in {"pull", "issues"}:
+        return f"{parts[0]}/{parts[1]}"
+    return None
+
+
 def _extract_timeline_source_repo(issue_obj: dict[str, Any]) -> str | None:
     """Extract `owner/name` repository identity from a timeline cross-reference source issue."""
     repo_obj = issue_obj.get("repository")
-    if isinstance(repo_obj, dict):
-        full_name = repo_obj.get("full_name")
-        if isinstance(full_name, str) and "/" in full_name.strip():
-            return full_name.strip()
-    for url_key in ("repository_url", "url"):
-        raw_url = issue_obj.get(url_key)
-        if isinstance(raw_url, str) and raw_url:
-            parts = [p for p in urlsplit(raw_url).path.split("/") if p]
-            if len(parts) >= 3 and parts[0] == "repos":
-                return f"{parts[1]}/{parts[2]}"
-    html_url = issue_obj.get("html_url")
-    if isinstance(html_url, str) and html_url:
-        parts = [p for p in urlsplit(html_url).path.split("/") if p]
-        if len(parts) >= 4 and parts[2] in {"pull", "issues"}:
-            return f"{parts[0]}/{parts[1]}"
-    return None
+    full_name = repo_obj.get("full_name") if isinstance(repo_obj, dict) else None
+    if isinstance(full_name, str) and "/" in full_name.strip():
+        return full_name.strip()
+    return (
+        _repo_from_api_url(issue_obj.get("repository_url"))
+        or _repo_from_api_url(issue_obj.get("url"))
+        or _repo_from_html_url(issue_obj.get("html_url"))
+    )
+
+
+def _timeline_source_matches_repo(issue_obj: dict[str, Any], expected_repo: str | None) -> bool:
+    if expected_repo is None:
+        return True
+    source_repo = _extract_timeline_source_repo(issue_obj)
+    return source_repo is None or source_repo.lower() == expected_repo.strip().lower()
 
 
 def _timeline_event_pr_link(
@@ -701,18 +724,13 @@ def _timeline_event_pr_link(
     ev_type = str(event.get("event") or "")
     if ev_type not in {"cross-referenced", "connected"}:
         return None
-    source = _dict_or_empty(event.get("source"))
-    issue_obj = source.get("issue")
+    issue_obj = _dict_or_empty(event.get("source")).get("issue")
     if not isinstance(issue_obj, dict) or "pull_request" not in issue_obj:
         return None
-    if expected_repo is not None:
-        source_repo = _extract_timeline_source_repo(issue_obj)
-        if source_repo is not None and source_repo.lower() != expected_repo.strip().lower():
-            return None
+    if not _timeline_source_matches_repo(issue_obj, expected_repo):
+        return None
     pr_num = issue_obj.get("number")
-    if isinstance(pr_num, int) and pr_num > 0:
-        return pr_num, f"timeline:{ev_type}"
-    return None
+    return (pr_num, f"timeline:{ev_type}") if isinstance(pr_num, int) and pr_num > 0 else None
 
 
 def _timeline_linked_pr_numbers(events: Any, *, expected_repo: str | None = None) -> dict[int, str]:
@@ -972,6 +990,27 @@ def _next_check_runs_page(
     return current_page + 1, False
 
 
+def _validate_check_run_head(head_sha: str, expected_head_sha: str | None) -> str:
+    cleaned_sha = head_sha.strip()
+    if not _SHA_RE.fullmatch(cleaned_sha):
+        raise ValueError("head_sha must be a 7-64 character hexadecimal commit SHA")
+    if expected_head_sha and expected_head_sha.strip().lower() != cleaned_sha.lower():
+        raise GitHubWorksurfaceReadError(
+            "stale_head_quarantined",
+            f"Quarantined check results for head {cleaned_sha[:8]} because active head is {expected_head_sha[:8]}.",
+        )
+    return cleaned_sha
+
+
+def _extract_check_runs_page(raw: Any) -> tuple[list[dict[str, Any]], int | None]:
+    if not isinstance(raw, dict) or not isinstance(raw.get("check_runs"), list):
+        raise GitHubWorksurfaceReadError("network_error", "Unexpected check-runs payload shape.")
+    raw_total = raw.get("total_count")
+    reported_total = raw_total if isinstance(raw_total, int) and raw_total >= 0 else None
+    page_items = [item for item in raw["check_runs"] if isinstance(item, dict)]
+    return page_items, reported_total
+
+
 async def fetch_pr_checks(
     repo: str,
     head_sha: str,
@@ -984,14 +1023,7 @@ async def fetch_pr_checks(
 ) -> GitHubChecksSummary:
     """Read all check-run pages for an exact commit `head_sha`, quarantining stale heads."""
     owner, name = parse_repo_full_name(repo)
-    cleaned_sha = head_sha.strip()
-    if not _SHA_RE.fullmatch(cleaned_sha):
-        raise ValueError("head_sha must be a 7-64 character hexadecimal commit SHA")
-    if expected_head_sha and expected_head_sha.strip().lower() != cleaned_sha.lower():
-        raise GitHubWorksurfaceReadError(
-            "stale_head_quarantined",
-            f"Quarantined check results for head {cleaned_sha[:8]} because active head is {expected_head_sha[:8]}.",
-        )
+    cleaned_sha = _validate_check_run_head(head_sha, expected_head_sha)
 
     runs: list[GitHubCheckRun] = []
     page: int | None = 1
@@ -1006,14 +1038,9 @@ async def fetch_pr_checks(
             api_base=api_base,
             client=client,
         )
-        if not isinstance(raw, dict) or not isinstance(raw.get("check_runs"), list):
-            raise GitHubWorksurfaceReadError(
-                "network_error", "Unexpected check-runs payload shape."
-            )
-        raw_total = raw.get("total_count")
-        if isinstance(raw_total, int) and raw_total >= 0:
-            reported_total = raw_total
-        page_items = [item for item in raw["check_runs"] if isinstance(item, dict)]
+        page_items, page_total = _extract_check_runs_page(raw)
+        if page_total is not None:
+            reported_total = page_total
         runs.extend(
             _project_check_run(
                 item,
