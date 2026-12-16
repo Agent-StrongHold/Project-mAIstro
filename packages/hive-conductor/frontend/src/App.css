@@ -2189,8 +2189,10 @@
   .chrome-ws-pill-text {
     max-width: 112px;
   }
-  .chrome-mobile-menu-btn {
+  .chrome-mobile-menu-btn,
+  .chrome-mobile-menu-btn.hamburger {
     display: inline-flex;
+    position: static;
   }
   .chrome-util-label,
   .chrome-user-name {
