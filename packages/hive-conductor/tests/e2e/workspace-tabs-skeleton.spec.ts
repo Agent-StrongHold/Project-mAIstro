@@ -334,6 +334,10 @@ test("a stale superseded refresh cannot replace the newer list", async () => {
     { status: 200, payload: [workspace("ws-a", "Alpha"), workspace("ws-b", "Beta"), workspace("ws-c", "Gamma")] },
   );
   armWorkspacesHold();
+  // Close the switcher before clicking the external harness refresh buttons so
+  // the popover's mousedown dismissal cannot shift #refresh-held between
+  // mousedown and mouseup in the unstyled harness.
+  await page.keyboard.press("Escape");
   await page.locator("#refresh-held").click();
   await page.locator("#refresh-quick").click();
   await ensureSwitcherOpen();
