@@ -11,6 +11,11 @@ const basePath = process.env.VITE_BASE_PATH || "/";
 export default defineConfig({
   base: basePath,
   plugins: [react()],
+  build: {
+    // Keep self-hosted @fontsource .woff2 subsets as same-origin files rather
+    // than data: URIs so strict `font-src 'self'` CSP headers never reject them.
+    assetsInlineLimit: 0,
+  },
   server: {
     proxy: {
       "/v1": {

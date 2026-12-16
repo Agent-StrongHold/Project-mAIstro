@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { apiDelete, apiGet, apiPatch, apiPost } from "../lib/api";
 import { applyAppearance } from "../lib/appearance";
+import { applyLook } from "../lib/looks";
 
 export type WorkspaceRole = "owner" | "editor" | "viewer";
 
@@ -181,6 +182,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       delete document.documentElement.dataset.theme;
     }
     applyAppearance();
+    applyLook();
   }, [activeWorkspace?.theme_id]);
 
   async function createWorkspace(input: CreateWorkspaceInput): Promise<Workspace> {

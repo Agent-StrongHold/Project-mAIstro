@@ -20,16 +20,22 @@ import "@fontsource-variable/bricolage-grotesque/opsz.css";
 import "./themes/workspace-tokens.css";
 import "./themes/workspace-bridge.css";
 import "./index.css";
+import "./styles/looks.css";
 import { applyAppearance } from "./lib/appearance";
+import { applyLook } from "./lib/looks";
+import { applyFrame } from "./lib/frames";
+import { applyAssist } from "./lib/assist";
 // #1420: production perceived-load telemetry. A no-op unless the build set
 // VITE_RUM_ENABLED=true; see lib/rum.ts and docs/RUM.md for the contract.
 import { initRum } from "./lib/rum";
 import App from "./App";
 
-// Apply the stored (or OS-preferred) light/dark scheme before first paint so
-// a dark-mode user never sees a white flash. A workspace's persona template
-// is a separate attribute WorkspaceContext sets once it loads.
+// Apply the stored (or OS-preferred) light/dark scheme plus the 4-layer
+// Workshop presentation settings (Look, Frame, Assist) before first paint.
 applyAppearance();
+applyLook();
+applyFrame();
+applyAssist();
 
 // Start the RUM reporter before the first fetch so the initial page load's
 // API probes are measured like every later one.

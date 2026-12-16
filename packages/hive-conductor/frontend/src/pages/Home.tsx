@@ -1,25 +1,21 @@
-// Workspace Home (#1048, composed through the shared runtime #2554) —
-// Mission-Control composition over canonical services.
+// Workspace Home (#1048, composed through the shared runtime #2554 +
+// 4-layer themable/templateable Workshop UX: Look / Frame / View / Assist).
 //
-// This page is a projection layer only: layout, module identity and pin state
-// come from `/v1/workspaces/{id}/home/layout` and the composition controls
-// (`services.home_layouts` through `routes/composition.py`); compact sections
-// come from `/…/home/projections`. It owns no Goals, chat, backlog, runs, or
-// adaptive authority. Selecting a compact item navigates to that resource's
-// full surface via the projection's own `href` — the same resource id the
-// backend returned.
+// Q1 (`home_only_seeded`): Home, Know, Do, Make are seeded, editable,
+// reorderable, user-deletable starter spaces inside Home ONLY. Projects NEVER
+// receive forced starter bundles.
 //
-// The instance grid is the shared renderer (`components/CompositionRenderer`),
-// which hosts every instance — two instances of one module bound to different
-// resources each render their own binding and config. Responsive rearrangement
-// is CSS and ephemeral; only explicit control writes (add, pin, configure,
-// move, resize, remove) reach the durable, revision-checked layout.
+// Each Home space independently picks its declarative View template (`Front Page`,
+// `Today List`, `Stage Board`, `Timeline River`, `Decision Stack`, `Knowledge Grid`,
+// `Focused Editor`), and the user can zoom out to Overview (`Canvas | Tabs`)
+// and click any space to lock right back into an ordinary page.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { ApiError, apiDelete, apiGet, apiPost } from "../lib/api";
-import type { HomeLayout, HomeProjections, HomeRegion } from "../lib/home";
-import { layoutPath, pinPath, projectionsPath } from "../lib/home";
+import { ArrowLeft, ArrowRight, Pencil, Plus, Trash2 } from "lucide-react";
+import { ApiError, apiDelete, apiPost } from "../lib/api";
+import type { HomeLayout, HomeRegion } from "../lib/home";
+import { pinPath } from "../lib/home";
 import type { CompositionScope } from "../lib/composition";
 import {
   ADDABLE_MODULES,
@@ -27,127 +23,115 @@ import {
   regionControlPath,
   removeRegionPath,
 } from "../lib/composition";
+import {
+  deleteHomeSpace,
+  renameHomeSpace,
+  reorderHomeSpace,
+  resetHomeSpaces,
+  setActiveHomeSpaceId,
+  setHomeSpaceView,
+  setOverviewMode,
+} from "../lib/homeSpaces";
+import {
+  getSelectableTemplatesForSpaceKind,
+  getViewTemplate,
+  type ViewTemplateId,
+} from "../lib/viewTemplates";
+import { assistText, requiresStepConfirmation } from "../lib/assist";
 import { useWorkspaces } from "../context/WorkspaceContext";
-import { Card, EmptyState, LoadingSpinner, PageHeader, useToast } from "../components/shared";
+import { useAssist, useHomeSpaces } from "../hooks/useWorkshopLayers";
+import { useWorkshopData } from "../hooks/useWorkshopData";
+import { Card, EmptyState, LoadingSpinner, useToast } from "../components/shared";
 import { SetupChecklist } from "../components/SetupChecklist";
 import { CompositionRenderer } from "../components/CompositionRenderer";
+import { TemplateLibraryModal } from "../components/TemplateLibraryModal";
+import { FrontPageView } from "../components/views/FrontPageView";
+import { TodayListView } from "../components/views/TodayListView";
+import { StageBoardView } from "../components/views/StageBoardView";
+import { TimelineRiverView } from "../components/views/TimelineRiverView";
+import { DecisionStackView } from "../components/views/DecisionStackView";
+import { KnowledgeGridView } from "../components/views/KnowledgeGridView";
+import { FocusedEditorView } from "../components/views/FocusedEditorView";
+import { SpacesOverviewMap } from "../components/views/SpacesOverviewMap";
+import { InlineConfirmBar } from "../components/views/PresentationPrimitives";
 
 function homeScope(workspaceId: string): CompositionScope {
   return { host: "home", workspaceId };
-}
-
-function applyRegionUpdate(prev: HomeLayout, result: HomeLayout & { ok?: boolean }): HomeLayout {
-  void prev;
-  return { revision: result.revision, updatedAt: result.updatedAt, regions: result.regions };
 }
 
 export default function Home() {
   const { activeWorkspaceId, ready: workspacesReady } = useWorkspaces();
   const toast = useToast();
   const navigate = useNavigate();
-  const [layout, setLayout] = useState<HomeLayout | null>(null);
-  const [projections, setProjections] = useState<HomeProjections | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const assist = useAssist();
+  const spacesState = useHomeSpaces();
+  const data = useWorkshopData(workspacesReady ? activeWorkspaceId : null);
+
   const [busyId, setBusyId] = useState<string | null>(null);
   const [configuringId, setConfiguringId] = useState<string | null>(null);
   const [addModule, setAddModule] = useState<string>("note");
+  const [showWidgets, setShowWidgets] = useState(false);
+  const [showSetupChecklist, setShowSetupChecklist] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [renamingSpaceId, setRenamingSpaceId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    if (!activeWorkspaceId) {
-      setLayout(null);
-      setProjections(null);
-      setError(null);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    try {
-      const [nextLayout, nextProjections] = await Promise.all([
-        apiGet<HomeLayout>(layoutPath(activeWorkspaceId)),
-        apiGet<HomeProjections>(projectionsPath(activeWorkspaceId)),
-      ]);
-      setLayout(nextLayout);
-      setProjections(nextProjections);
-      setError(null);
-    } catch (e) {
-      const message = e instanceof ApiError ? e.message : "Couldn't load Workspace Home.";
-      setError(message);
-    } finally {
-      setLoading(false);
-    }
-  }, [activeWorkspaceId]);
+  const activeSpace =
+    spacesState.spaces.find((s) => s.id === spacesState.activeSpaceId) ??
+    spacesState.spaces[0] ??
+    null;
+  const activeSpaceIdx = activeSpace
+    ? spacesState.spaces.findIndex((s) => s.id === activeSpace.id)
+    : -1;
 
-  useEffect(() => {
-    // Defer the first fetch to a timer tick (same pattern as Goals.tsx): a
-    // synchronous load in the effect body cascades a render on mount.
-    if (!workspacesReady) return;
-    const first = setTimeout(() => void load(), 0);
-    return () => clearTimeout(first);
-  }, [load, workspacesReady]);
-
-  // Display order: dense by position, tie-broken by id — the same order the
-  // durable store keeps, re-derived defensively so the renderer's move
-  // controls always speak the visible order.
   const regions = useMemo(() => {
-    const list = layout?.regions ?? [];
+    const list = data.layout?.regions ?? [];
     return [...list].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
-  }, [layout]);
+  }, [data.layout]);
 
-  /** One control write: send it revision-checked, adopt the returned durable
-   * layout, and on any refusal say what happened and re-sync. */
   const control = useCallback(
-    async (label: string, regionId: string, send: () => Promise<HomeLayout & { ok?: boolean }>) => {
-      if (!activeWorkspaceId || layout == null) return;
+    async (
+      label: string,
+      regionId: string,
+      send: () => Promise<HomeLayout & { ok?: boolean }>,
+    ) => {
+      if (!activeWorkspaceId || data.layout == null) return;
       setBusyId(regionId);
       try {
-        const result = await send();
-        setLayout(applyRegionUpdate(layout, result));
+        await send();
+        await data.refresh();
       } catch (e) {
         toast(e instanceof ApiError ? e.message : `Couldn't ${label}.`, "error");
-        await load();
+        await data.refresh();
       } finally {
         setBusyId(null);
       }
     },
-    [activeWorkspaceId, layout, toast, load]
+    [activeWorkspaceId, data, toast],
   );
 
   const onTogglePin = (region: HomeRegion) => {
-    if (!activeWorkspaceId || layout == null) return;
+    if (!activeWorkspaceId || data.layout == null) return;
     setBusyId(region.id);
     apiPost<{ ok: boolean; revision: number; region: HomeRegion | null }>(
       pinPath(activeWorkspaceId, region.id),
-      { pinned: !region.pinned, expectedRevision: layout.revision },
+      { pinned: !region.pinned, expectedRevision: data.layout.revision },
     )
-      .then((result) => {
-        setLayout((prev) => {
-          if (!prev) return prev;
-          const nextRegions = prev.regions.map((r) =>
-            r.id === region.id && result.region
-              ? { ...r, ...result.region }
-              : r.id === region.id
-                ? { ...r, pinned: !region.pinned }
-                : r,
-          );
-          return { ...prev, revision: result.revision, regions: nextRegions };
-        });
-      })
+      .then(() => data.refresh())
       .catch(async (e) => {
         toast(e instanceof ApiError ? e.message : "Couldn't update pin.", "error");
-        await load();
+        await data.refresh();
       })
       .finally(() => setBusyId(null));
   };
 
-  const onConfigure = (region: HomeRegion) => setConfiguringId(region.id);
-  const onConfigureCancel = () => setConfiguringId(null);
   const onConfigureSave = (region: HomeRegion, config: Record<string, unknown>) => {
     setConfiguringId(null);
     void control("save the configuration", region.id, () =>
       apiPost<HomeLayout & { ok: boolean }>(
         regionControlPath(homeScope(activeWorkspaceId ?? ""), region.id, "configure"),
-        { config, expectedRevision: layout?.revision },
+        { config, expectedRevision: data.layout?.revision },
       ),
     );
   };
@@ -156,7 +140,7 @@ export default function Home() {
     void control("move the widget", region.id, () =>
       apiPost<HomeLayout & { ok: boolean }>(
         regionControlPath(homeScope(activeWorkspaceId ?? ""), region.id, "move"),
-        { position, expectedRevision: layout?.revision },
+        { position, expectedRevision: data.layout?.revision },
       ),
     );
   };
@@ -165,7 +149,7 @@ export default function Home() {
     void control("resize the widget", region.id, () =>
       apiPost<HomeLayout & { ok: boolean }>(
         regionControlPath(homeScope(activeWorkspaceId ?? ""), region.id, "resize"),
-        { size, expectedRevision: layout?.revision },
+        { size, expectedRevision: data.layout?.revision },
       ),
     );
   };
@@ -173,17 +157,18 @@ export default function Home() {
   const onRemove = (region: HomeRegion) => {
     void control("remove the widget", region.id, () =>
       apiDelete<HomeLayout & { ok: boolean }>(
-        `${removeRegionPath(homeScope(activeWorkspaceId ?? ""), region.id)}?expectedRevision=${layout?.revision ?? 0}`,
+        `${removeRegionPath(homeScope(activeWorkspaceId ?? ""), region.id)}?expectedRevision=${data.layout?.revision ?? 0}`,
       ),
     );
   };
 
   const onAdd = () => {
-    if (!activeWorkspaceId || layout == null) return;
+    const currentLayout = data.layout;
+    if (!activeWorkspaceId || currentLayout == null) return;
     void control("add the widget", "new", () =>
       apiPost<HomeLayout & { ok: boolean }>(addRegionPath(homeScope(activeWorkspaceId)), {
         module: addModule,
-        expectedRevision: layout.revision,
+        expectedRevision: currentLayout.revision,
       }),
     );
   };
@@ -193,109 +178,379 @@ export default function Home() {
     else window.location.assign(href);
   };
 
+  function handleRenameSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (renamingSpaceId && renameDraft.trim()) {
+      renameHomeSpace(renamingSpaceId, renameDraft.trim());
+    }
+    setRenamingSpaceId(null);
+    setRenameDraft("");
+  }
+
+  function requestDeleteSpace(spaceId: string) {
+    if (requiresStepConfirmation(assist)) {
+      setConfirmDeleteId(spaceId);
+      return;
+    }
+    deleteHomeSpace(spaceId);
+    toast("Removed space from Home", "ok");
+  }
+
   const scope = activeWorkspaceId ? homeScope(activeWorkspaceId) : null;
+  const activeTemplate = activeSpace ? getViewTemplate(activeSpace.viewTemplateId) : null;
+  const selectableTemplates = activeSpace
+    ? getSelectableTemplatesForSpaceKind(activeSpace.kind)
+    : [];
 
   return (
-    <div style={{ padding: 16 }} data-testid="workspace-home">
-      <PageHeader
-        title="Home"
-        subtitle="Mission Control for this Workspace — compact projections over the same services the Agent and API use."
-        helpHref="/docs#workspaces"
-      />
-
-      {/* Setup checklist moved here from the retired Dashboard page (#2274):
-          renders null while loading or when every step is done/dismissed. */}
-      <SetupChecklist />
-
-      {!workspacesReady || loading ? (
+    <div className="ws-page" data-testid="workspace-home">
+      {!workspacesReady || data.loading ? (
         <div data-testid="home-loading" aria-busy="true" aria-label="Loading Workspace Home">
           <LoadingSpinner />
         </div>
       ) : !activeWorkspaceId || !scope ? (
         <EmptyState
           title="No Workspace selected"
-          action="Open a Workspace tab to load Home"
+          action="Open the Workspace menu above to select or create a Workspace"
         />
-      ) : error ? (
+      ) : data.error ? (
         <Card>
-          <p style={{ margin: 0, color: "#c4452a" }} data-testid="home-error">
-            {error}
+          <p style={{ margin: 0, color: "var(--danger)" }} data-testid="home-error">
+            {data.error}
           </p>
-          <button type="button" onClick={() => void load()} style={{ marginTop: 8 }}>
+          <button type="button" className="ws-btn" onClick={() => void data.refresh()} style={{ marginTop: 8 }}>
             Retry
           </button>
         </Card>
+      ) : spacesState.spaces.length === 0 ? (
+        <div className="ws-card" data-testid="home-no-spaces">
+          <h1 style={{ margin: 0, fontSize: 24 }}>Your Home has no spaces yet</h1>
+          <p style={{ margin: 0, color: "var(--muted)" }}>
+            Starter spaces are optional and user-deletable. Add a custom space, open the Template Pack Library, or restore the starter spaces (Home, Know, Do, Make).
+          </p>
+          <div className="ws-actions-row">
+            <button
+              type="button"
+              className="ws-btn ws-btn-primary"
+              onClick={() => setLibraryOpen(true)}
+            >
+              + Add Space or Pack
+            </button>
+            <button
+              type="button"
+              className="ws-btn"
+              onClick={() => resetHomeSpaces()}
+            >
+              Restore Home / Know / Do / Make
+            </button>
+          </div>
+        </div>
       ) : (
         <>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 12,
-              margin: "0 0 12px",
-              flexWrap: "wrap",
-            }}
-          >
-            <p style={{ margin: 0, fontSize: 13, color: "var(--pencil)" }}>
-              Pinning changes presentation only — live domain state still comes
-              from the surfaces each region links to.
-            </p>
-            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-              <label
-                htmlFor="home-add-module"
-                style={{ fontSize: 12, fontFamily: "var(--mono)", display: "flex", gap: 6, alignItems: "center" }}
-              >
-                Add widget
-                <select
-                  id="home-add-module"
-                  aria-label="Add widget module"
-                  value={addModule}
-                  onChange={(e) => setAddModule(e.target.value)}
-                  style={{ fontFamily: "var(--mono)", fontSize: 12 }}
+          {/* Space Header: editable/reorderable/deletable space + View template switcher + Tabs|Canvas */}
+          <header className="ws-space-header">
+            <div className="ws-space-title-group">
+              {activeSpace && renamingSpaceId === activeSpace.id ? (
+                <form onSubmit={handleRenameSubmit} className="ws-space-title-row">
+                  <input
+                    id="ws-rename-space"
+                    aria-label="Rename space"
+                    className="ws-input"
+                    value={renameDraft}
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                  />
+                  <button type="submit" className="ws-btn ws-btn-primary">
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    className="ws-btn"
+                    onClick={() => setRenamingSpaceId(null)}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              ) : (
+                <div className="ws-space-title-row">
+                  <h1 className="ws-space-title">
+                    {spacesState.overviewMode === "canvas"
+                      ? assistText("Spaces Overview", "All Home Spaces", assist)
+                      : activeSpace?.name ?? "Home"}
+                  </h1>
+                  {spacesState.overviewMode === "tabs" && activeSpace && (
+                    <div className="ws-meta-row">
+                      <button
+                        type="button"
+                        className="ws-btn ws-btn-ghost"
+                        aria-label={`Rename ${activeSpace.name}`}
+                        title="Rename space"
+                        onClick={() => {
+                          setRenamingSpaceId(activeSpace.id);
+                          setRenameDraft(activeSpace.name);
+                        }}
+                      >
+                        <Pencil size={15} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        className="ws-btn ws-btn-ghost"
+                        aria-label={`Move ${activeSpace.name} left`}
+                        title="Move tab left"
+                        disabled={activeSpaceIdx <= 0}
+                        onClick={() => reorderHomeSpace(activeSpace.id, "left")}
+                      >
+                        <ArrowLeft size={15} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        className="ws-btn ws-btn-ghost"
+                        aria-label={`Move ${activeSpace.name} right`}
+                        title="Move tab right"
+                        disabled={activeSpaceIdx === -1 || activeSpaceIdx >= spacesState.spaces.length - 1}
+                        onClick={() => reorderHomeSpace(activeSpace.id, "right")}
+                      >
+                        <ArrowRight size={15} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        className="ws-btn ws-btn-ghost"
+                        aria-label={`Delete ${activeSpace.name} space`}
+                        title="Delete space from Home"
+                        onClick={() => requestDeleteSpace(activeSpace.id)}
+                      >
+                        <Trash2 size={15} aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+              <p className="ws-space-subtitle">
+                {spacesState.overviewMode === "canvas"
+                  ? "Zoomed-out map of your Home spaces — pick any space to return to an ordinary page."
+                  : activeTemplate?.shortDescription ??
+                    "Canonical projection over your active Workspace services."}
+              </p>
+            </div>
+
+            <div className="ws-space-controls">
+              {spacesState.overviewMode === "tabs" && activeSpace && (
+                <label
+                  htmlFor="ws-space-view-switcher"
+                  style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13, fontWeight: 600 }}
                 >
-                  {ADDABLE_MODULES.map((m) => (
-                    <option key={m.module_id} value={m.module_id}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  <span style={{ color: "var(--muted)" }}>View</span>
+                  <select
+                    id="ws-space-view-switcher"
+                    className="ws-select"
+                    data-testid="space-view-switcher"
+                    value={activeSpace.viewTemplateId}
+                    onChange={(e) =>
+                      setHomeSpaceView(activeSpace.id, e.target.value as ViewTemplateId)
+                    }
+                  >
+                    {selectableTemplates.map((tpl) => (
+                      <option key={tpl.id} value={tpl.id}>
+                        {assistText(tpl.name, tpl.plainName, assist)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              <div className="ws-segmented" role="group" aria-label="Overview mode">
+                <button
+                  type="button"
+                  aria-pressed={spacesState.overviewMode === "tabs"}
+                  data-testid="overview-mode-tabs"
+                  onClick={() => setOverviewMode("tabs")}
+                >
+                  Tabs
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={spacesState.overviewMode === "canvas"}
+                  data-testid="overview-mode-canvas"
+                  onClick={() => setOverviewMode("canvas")}
+                >
+                  Canvas
+                </button>
+              </div>
+
               <button
                 type="button"
-                style={{ fontFamily: "var(--mono)", fontSize: 12 }}
-                disabled={busyId !== null}
-                data-testid="home-add-widget"
-                aria-label="Add widget"
-                onClick={onAdd}
+                className="ws-btn"
+                data-testid="open-library-btn"
+                onClick={() => setLibraryOpen(true)}
               >
-                Add
+                <Plus size={15} aria-hidden="true" />
+                <span>Add / Packs</span>
               </button>
             </div>
-          </div>
-          <CompositionRenderer
-            scope={scope}
-            regions={regions}
-            sections={projections?.sections ?? []}
-            busyId={busyId}
-            configuringId={configuringId}
-            onTogglePin={onTogglePin}
-            onConfigure={onConfigure}
-            onConfigureSave={onConfigureSave}
-            onConfigureCancel={onConfigureCancel}
-            onMove={onMove}
-            onResize={onResize}
-            onRemove={onRemove}
-            onOpen={onOpen}
-          />
-          {regions.length === 0 && (
-            <EmptyState
-              title="An empty Home"
-              action="Add a widget above, or let the Agent compose this space."
+          </header>
+
+          {confirmDeleteId && (
+            <InlineConfirmBar
+              prompt={`Remove the "${spacesState.spaces.find((s) => s.id === confirmDeleteId)?.name ?? "selected"}" space from Home? You can always add it back later.`}
+              confirmLabel="Remove space"
+              onConfirm={() => {
+                deleteHomeSpace(confirmDeleteId);
+                setConfirmDeleteId(null);
+                toast("Removed space from Home", "ok");
+              }}
+              onCancel={() => setConfirmDeleteId(null)}
             />
           )}
+
+          {/* Active Space Content OR Zoomable Overview Map */}
+          {spacesState.overviewMode === "canvas" ? (
+            <SpacesOverviewMap
+              spaces={spacesState.spaces}
+              activeSpaceId={activeSpace?.id ?? null}
+              data={data}
+              assist={assist}
+              onSelectSpace={(spaceId) => {
+                setActiveHomeSpaceId(spaceId);
+                setOverviewMode("tabs");
+              }}
+              onAddSpace={() => setLibraryOpen(true)}
+            />
+          ) : (
+            activeSpace && (
+              <>
+                {activeSpace.viewTemplateId === "front-page" && (
+                  <FrontPageView
+                    data={data}
+                    slotState={spacesState.frontPageSlots}
+                    assist={assist}
+                    onOpenSpace={(spaceId) => {
+                      setActiveHomeSpaceId(spaceId);
+                      setOverviewMode("tabs");
+                    }}
+                  />
+                )}
+                {activeSpace.viewTemplateId === "today-list" && (
+                  <TodayListView data={data} assist={assist} />
+                )}
+                {activeSpace.viewTemplateId === "stage-board" && (
+                  <StageBoardView data={data} assist={assist} />
+                )}
+                {activeSpace.viewTemplateId === "timeline-river" && (
+                  <TimelineRiverView
+                    data={data}
+                    timelineDates={spacesState.timelineDates}
+                    assist={assist}
+                  />
+                )}
+                {activeSpace.viewTemplateId === "decision-stack" && (
+                  <DecisionStackView data={data} assist={assist} />
+                )}
+                {activeSpace.viewTemplateId === "knowledge-grid" && (
+                  <KnowledgeGridView data={data} assist={assist} />
+                )}
+                {activeSpace.viewTemplateId === "focused-editor" && (
+                  <FocusedEditorView
+                    spaceId={activeSpace.id}
+                    spaceName={activeSpace.name}
+                    data={data}
+                    assist={assist}
+                  />
+                )}
+              </>
+            )
+          )}
+
+          {/* Canonical Home Widget Composition & Optional Setup Checklist */}
+          <section
+            aria-label="Canonical Home widgets"
+            style={{
+              marginTop: 8,
+              paddingTop: 14,
+              borderTop: "var(--ws-border-width) solid var(--ws-border)",
+            }}
+          >
+            <div className="ws-meta-row" style={{ justifyContent: "space-between", marginBottom: showWidgets || showSetupChecklist ? 12 : 0 }}>
+              <div className="ws-meta-row">
+                <button
+                  type="button"
+                  className="ws-btn ws-btn-ghost"
+                  aria-expanded={showWidgets}
+                  onClick={() => setShowWidgets((v) => !v)}
+                >
+                  {showWidgets
+                    ? `Hide workspace widgets (${regions.length})`
+                    : `Show workspace widgets (${regions.length})`}
+                </button>
+                <button
+                  type="button"
+                  className="ws-btn ws-btn-ghost"
+                  aria-expanded={showSetupChecklist}
+                  onClick={() => setShowSetupChecklist((v) => !v)}
+                >
+                  {showSetupChecklist ? "Hide setup checklist" : "Setup checklist"}
+                </button>
+              </div>
+              {showWidgets && (
+                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                  <label
+                    htmlFor="home-add-module"
+                    style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center" }}
+                  >
+                    Add widget
+                    <select
+                      id="home-add-module"
+                      aria-label="Add widget module"
+                      className="ws-select"
+                      value={addModule}
+                      onChange={(e) => setAddModule(e.target.value)}
+                    >
+                      {ADDABLE_MODULES.map((m) => (
+                        <option key={m.module_id} value={m.module_id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="ws-btn"
+                    disabled={busyId !== null}
+                    data-testid="home-add-widget"
+                    aria-label="Add widget"
+                    onClick={onAdd}
+                  >
+                    Add
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {showWidgets && (
+              <CompositionRenderer
+                scope={scope}
+                regions={regions}
+                sections={data.projections?.sections ?? []}
+                busyId={busyId}
+                configuringId={configuringId}
+                onTogglePin={onTogglePin}
+                onConfigure={(region) => setConfiguringId(region.id)}
+                onConfigureSave={onConfigureSave}
+                onConfigureCancel={() => setConfiguringId(null)}
+                onMove={onMove}
+                onResize={onResize}
+                onRemove={onRemove}
+                onOpen={onOpen}
+              />
+            )}
+            {showSetupChecklist && (
+              <div style={{ marginTop: 12 }}>
+                <SetupChecklist />
+              </div>
+            )}
+          </section>
         </>
       )}
+
+      <TemplateLibraryModal open={libraryOpen} onClose={() => setLibraryOpen(false)} />
     </div>
   );
 }
