@@ -49,6 +49,11 @@ services:
       service: postgres
       file: ../../docker-compose.yml
 
+  postgres-init:
+    extends:
+      service: postgres-init
+      file: ../../docker-compose.yml
+
   litellm:
     extends:
       service: litellm
@@ -72,6 +77,8 @@ services:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
+      postgres-init:
+        condition: service_completed_successfully
       litellm:
         condition: service_started
       # The engine's entrypoint migrates under an advisory lock before it
