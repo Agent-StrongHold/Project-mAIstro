@@ -85,7 +85,7 @@ class TestTheStoreStatesItsReachAndItsTable:
             for path in sorted(_MIGRATIONS.glob("*.py"))
             if "capability_invocations" in path.read_text()
         ]
-        assert touching == ["035_capability_invocations.py", "077_invocation_scope.py"]
+        assert touching == ["035_capability_invocations.py", "078_invocation_scope.py"]
 
     def test_the_migration_scan_has_a_corpus(self) -> None:
         assert len(list(_MIGRATIONS.glob("*.py"))) > 10

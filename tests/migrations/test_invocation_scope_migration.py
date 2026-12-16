@@ -20,7 +20,7 @@ def test_invocation_scope_migration(backend: str, monkeypatch: pytest.MonkeyPatc
         pytest.skip("MAISTRO_TEST_DATABASE_URL is unset")
     if backend == "postgresql":
         url = url.replace("postgresql://", "postgresql+psycopg://", 1)
-    path = Path(__file__).resolve().parents[2] / "alembic/versions/077_invocation_scope.py"
+    path = Path(__file__).resolve().parents[2] / "alembic/versions/078_invocation_scope.py"
     spec = importlib.util.spec_from_file_location("invocation_scope_migration", path)
     assert spec and spec.loader
     migration = importlib.util.module_from_spec(spec)
