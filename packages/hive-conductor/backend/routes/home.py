@@ -19,11 +19,19 @@ there is no second write path for the Agent tool to bypass.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
-from services import home_layouts, home_projections
+from services import home_eisenhower, home_layouts, home_projections
+from services.home_eisenhower import (
+    EisenhowerConflictError,
+    HomeEisenhowerPayload,
+    OverrideScope,
+    ProjectNotAuthorizedError,
+    Quadrant,
+    ViewMode,
+)
 from services.home_layouts import (
     HomeLayout,
     LayoutConflictError,
@@ -31,11 +39,14 @@ from services.home_layouts import (
     LayoutPersistenceError,
     PinnedRegionWriteError,
 )
-from services.request_principal import require_actor_id
+from services.request_principal import require_actor_id, require_principal
 from services.workspace_authority import member_role, visible_view
 
 router = APIRouter(tags=["home"])
 logger = logging.getLogger("hive.home")
+
+#: Canonical read permission matching ``routes/attention.py`` and ``GET /v1/hitl``.
+_ATTENTION_READ_SCOPE = "dags.write"
 
 
 async def _require_member(request: Request, workspace_id: str) -> str:
@@ -111,6 +122,38 @@ class AdaptiveDismissBody(BaseModel):
 
     itemType: str = Field(min_length=1, max_length=64)
     itemId: str = Field(min_length=1, max_length=256)
+
+
+class PriorityOverrideBody(BaseModel):
+    """Personal Eisenhower quadrant override (#2807). Default scope is item-only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    itemId: str = Field(min_length=1, max_length=320)
+    quadrant: Quadrant
+    scope: OverrideScope = "item"
+    reason: str = Field(default="", max_length=280)
+    expectedRevision: str | None = None
+
+
+class PrioritySnoozeBody(BaseModel):
+    """Personal snooze preference (#2807). Snooze != answer: never settles HITL."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    itemId: str = Field(min_length=1, max_length=320)
+    reason: str = Field(default="", max_length=280)
+    durationMinutes: int = Field(default=240, ge=5, le=10080)
+    expectedRevision: str | None = None
+
+
+class PriorityPreferencesBody(BaseModel):
+    """Personal Home Eisenhower presentation preferences (#2807)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    widgetHidden: bool | None = None
+    viewMode: ViewMode | None = None
 
 
 def _layout_dict(record: home_layouts.HomeLayoutRecord) -> dict[str, Any]:
@@ -271,3 +314,140 @@ async def compose_home_adaptive(
     ) as exc:
         raise _refuse(exc, "adaptive composition") from exc
     return _layout_dict(record)
+
+
+# ---------------------------------------------------------------------------
+# Personal Eisenhower priorities projection on Home (#2807)
+# ---------------------------------------------------------------------------
+
+
+def _refuse_eisenhower(exc: EisenhowerConflictError) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={
+            "code": exc.code,
+            "message": exc.message,
+            "current_revision": exc.current_revision,
+        },
+    )
+
+
+@router.get("/{workspace_id}/home/priorities", response_model=HomeEisenhowerPayload)
+async def get_home_priorities(
+    workspace_id: str,
+    request: Request,
+    project_id: str | None = None,
+    include_snoozed: bool = False,
+) -> HomeEisenhowerPayload:
+    """Personal Eisenhower priority matrix projection over canonical Workspace sources (#2807)."""
+    user_id = await _require_member(request, workspace_id)
+    can_read_attention = require_principal(request).has_permission(_ATTENTION_READ_SCOPE)
+    try:
+        return await home_eisenhower.list_eisenhower_priorities(
+            user_id,
+            workspace_id,
+            project_id=project_id,
+            include_snoozed=include_snoozed,
+            can_read_attention=can_read_attention,
+        )
+    except (home_projections.WorkspaceNotVisible, ProjectNotAuthorizedError):
+        raise HTTPException(status_code=404, detail="workspace or project not found") from None
+
+
+@router.post("/{workspace_id}/home/priorities/override")
+async def set_home_priority_override(
+    workspace_id: str, body: PriorityOverrideBody, request: Request
+) -> dict[str, Any]:
+    """Record a personal Eisenhower quadrant override (item-only or preference rule)."""
+    user_id = await _require_member(request, workspace_id)
+    can_read_attention = require_principal(request).has_permission(_ATTENTION_READ_SCOPE)
+    try:
+        return await home_eisenhower.record_priority_override(
+            user_id,
+            workspace_id,
+            item_id=body.itemId,
+            quadrant=body.quadrant,
+            scope=body.scope,
+            reason=body.reason,
+            expected_revision=body.expectedRevision,
+            can_read_attention=can_read_attention,
+        )
+    except home_projections.WorkspaceNotVisible:
+        raise HTTPException(status_code=404, detail="workspace not found") from None
+    except EisenhowerConflictError as exc:
+        raise _refuse_eisenhower(exc) from exc
+
+
+@router.delete("/{workspace_id}/home/priorities/override")
+async def reset_home_priority_override(
+    workspace_id: str,
+    request: Request,
+    itemId: str,
+    scope: Literal["item", "preference", "all"] = "all",
+) -> dict[str, Any]:
+    """Reset a personal Eisenhower quadrant override back to computed ordering."""
+    user_id = await _require_member(request, workspace_id)
+    can_read_attention = require_principal(request).has_permission(_ATTENTION_READ_SCOPE)
+    try:
+        return await home_eisenhower.reset_priority_override(
+            user_id,
+            workspace_id,
+            item_id=itemId,
+            scope=scope,
+            can_read_attention=can_read_attention,
+        )
+    except home_projections.WorkspaceNotVisible:
+        raise HTTPException(status_code=404, detail="workspace not found") from None
+
+
+@router.post("/{workspace_id}/home/priorities/snooze")
+async def snooze_home_priority(
+    workspace_id: str, body: PrioritySnoozeBody, request: Request
+) -> dict[str, Any]:
+    """Record a personal snooze preference. Snooze != answer; severity escalation breaks through."""
+    user_id = await _require_member(request, workspace_id)
+    can_read_attention = require_principal(request).has_permission(_ATTENTION_READ_SCOPE)
+    try:
+        return await home_eisenhower.record_priority_snooze(
+            user_id,
+            workspace_id,
+            item_id=body.itemId,
+            reason=body.reason,
+            duration_minutes=body.durationMinutes,
+            expected_revision=body.expectedRevision,
+            can_read_attention=can_read_attention,
+        )
+    except home_projections.WorkspaceNotVisible:
+        raise HTTPException(status_code=404, detail="workspace not found") from None
+    except EisenhowerConflictError as exc:
+        raise _refuse_eisenhower(exc) from exc
+
+
+@router.delete("/{workspace_id}/home/priorities/snooze")
+async def unsnooze_home_priority(
+    workspace_id: str, request: Request, itemId: str
+) -> dict[str, Any]:
+    """Clear a personal snooze so the item resurfaces immediately."""
+    user_id = await _require_member(request, workspace_id)
+    try:
+        return await home_eisenhower.clear_priority_snooze(user_id, workspace_id, item_id=itemId)
+    except home_projections.WorkspaceNotVisible:
+        raise HTTPException(status_code=404, detail="workspace not found") from None
+
+
+@router.put("/{workspace_id}/home/priorities/preferences")
+async def update_home_priority_preferences(
+    workspace_id: str, body: PriorityPreferencesBody, request: Request
+) -> dict[str, Any]:
+    """Persist personal Home Eisenhower widget visibility and matrix/list view mode."""
+    user_id = await _require_member(request, workspace_id)
+    try:
+        prefs = await home_eisenhower.save_ui_preferences(
+            user_id,
+            workspace_id,
+            widget_hidden=body.widgetHidden,
+            view_mode=body.viewMode,
+        )
+    except home_projections.WorkspaceNotVisible:
+        raise HTTPException(status_code=404, detail="workspace not found") from None
+    return {"ok": True, "preferences": prefs.model_dump(mode="json")}
