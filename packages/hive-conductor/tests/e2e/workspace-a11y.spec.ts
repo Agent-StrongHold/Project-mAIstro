@@ -42,14 +42,21 @@ test.afterAll(async () => {
 });
 
 test("a toast is announced as a status message", async () => {
-  // Refuse the missions request so the Missions page raises its error toast;
-  // the toast's text is the page's, the region's role is what is under test.
-  // (Agents page was deleted in #2273; Missions still toast-on-load-failure.)
-  await page.route("**/v1/tasks*", (route) => route.abort());
-  await page.goto("/missions", { waitUntil: "domcontentloaded" });
-  const toast = page.getByRole("status").filter({ hasText: "Failed to load missions" });
+  // Refuse the profile preference PATCH so the Profile page raises its error
+  // toast; the toast's text is the page's, the region's role is what is under
+  // test. (Agents deleted in #2273; Missions deleted in #2274.)
+  await page.route("**/v1/profile", (route) => {
+    if (route.request().method() === "PATCH") return route.abort();
+    return route.continue();
+  });
+  await page.goto("/profile", { waitUntil: "domcontentloaded" });
+  const select = page.getByLabel("Workspace default landing");
+  await expect(select).toBeVisible({ timeout: 15000 });
+  const next = (await select.inputValue()) === "/goals" ? "/chat" : "/goals";
+  await select.selectOption(next);
+  const toast = page.getByRole("status").filter({ hasText: "Couldn't save default landing" });
   await expect(toast).toBeVisible({ timeout: 15000 });
-  await page.unroute("**/v1/tasks*");
+  await page.unroute("**/v1/profile");
 });
 
 test("a refused workspace invite is announced as an alert", async () => {

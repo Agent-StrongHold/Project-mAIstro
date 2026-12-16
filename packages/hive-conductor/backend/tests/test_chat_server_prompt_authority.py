@@ -446,9 +446,13 @@ def test_dock_adopts_its_session_by_kind_not_title() -> None:
 
 
 def test_memory_assistant_prompt_names_no_person() -> None:
-    source = (_FRONTEND / "pages" / "KnowledgeBase.tsx").read_text()
-    prompt = source[source.index("const MEMORY_SYSTEM") : source.index("const chatAsk")]
-    assert prompt.startswith("const MEMORY_SYSTEM = `You are the user's memory assistant.")
-    # Structural, so no person's name has to live in the repo to guard it:
-    # no "You are <Name>'s ..." framing anywhere on the page.
-    assert re.search(r"You are [A-Z][a-z]+'s", source) is None
+    # #2274 retired KnowledgeBase.tsx (which previously carried MEMORY_SYSTEM);
+    # keep the structural guard across every surviving frontend source file so
+    # no "You are <Name>'s ..." prompt framing can reappear anywhere.
+    assert not (_FRONTEND / "pages" / "KnowledgeBase.tsx").exists()
+    offenders = [
+        path.relative_to(_FRONTEND).as_posix()
+        for path in sorted(_FRONTEND.rglob("*.ts*"))
+        if re.search(r"You are [A-Z][a-z]+'s", path.read_text()) is not None
+    ]
+    assert offenders == [], f"Personal name framing found in frontend prompt(s): {offenders}"

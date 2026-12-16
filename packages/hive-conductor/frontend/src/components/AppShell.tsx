@@ -28,7 +28,7 @@ import {
 // the account utilities whose scope-correct surface sits outside a Project
 // (the module migration inventory's utility carve-out). Every subsystem
 // destination (Chat, Goals, Attention, Approvals, DAG Builder, DAG Runs,
-// Schedules, Missions, Backlog, Capabilities, Quotas, Inner Temple, RSI,
+// Schedules, Backlog, Capabilities, Quotas, RSI,
 // Containers, CLI, Audit, Design Studio) keeps its deep-link route until
 // its #2274 retirement row burns (decision 7: deletion-last, never a route
 // purge), but holds no permanent nav row: its contextual entry is the
@@ -295,7 +295,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
         {/* #2549: the persistent Workshop Agent is a shell-level surface —
             mounted once here, so it is present on every page (Home, Chat,
             Goals, Attention, Approvals, Design Studio, DAG Builder, DAG Runs,
-            Missions, Backlog, Capabilities, Quotas, Inner Temple, CLI,
+            Backlog, Capabilities, Quotas, CLI,
             Credentials, Audit, Settings) rather than only inside Chat. */}
         <WorkspaceAgentDock />
         {children ?? <Outlet />}

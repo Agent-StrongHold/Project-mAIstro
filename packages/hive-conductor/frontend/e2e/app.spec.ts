@@ -60,11 +60,21 @@ test.describe("Capabilities Page", () => {
   });
 });
 
-test.describe("Missions Page", () => {
-  test("loads missions from API", async ({ page }) => {
-    await page.goto("/missions");
-    const response = await page.waitForResponse("**/v1/tasks", { timeout: 10000 }).catch(() => null);
-    if (response) expect(response.status()).toBe(200);
+test.describe("Retired Backlog & Knowledge deep links (#2274)", () => {
+  test("/missions and /work-items redirect to Backlog", async ({ page }) => {
+    for (const path of ["/missions", "/work-items"]) {
+      await page.goto(path);
+      await page.waitForURL("**/backlog");
+      await expect(page.getByRole("heading", { name: "Backlog", exact: true })).toBeVisible({
+        timeout: 10000,
+      });
+    }
+  });
+
+  test("/knowledge redirects to Profile", async ({ page }) => {
+    await page.goto("/knowledge");
+    await page.waitForURL("**/profile");
+    await expect(page.getByTestId("workspace-default-landing")).toBeVisible({ timeout: 10000 });
   });
 });
 
