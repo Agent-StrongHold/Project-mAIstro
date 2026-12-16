@@ -24,8 +24,8 @@
     },
     {
       "issue": 382,
-      "disposition": "unresolved",
-      "scope": "container image build facade"
+      "disposition": "resolved",
+      "scope": "Containers build/suggest canned-success surfaces removed: routes return truthful 501 (PR #1887; packages/hive-conductor/backend/routes/containers.py, packages/hive-conductor/backend/tests/test_containers_routes.py)"
     }
   ],
   "product_status_checks": [
@@ -982,6 +982,56 @@
       "production_enabled": true,
       "reason": "persists the Agent's composition of the unpinned space; the service refuses pinned writes to Agent and API alike",
       "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/priorities/override",
+      "handler": "set_home_priority_override",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records a per-principal Eisenhower quadrant override (item-only or preference rule, revision-checked); never mutates canonical Attention/HITL/Backlog/Goal authority (#2807)",
+      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/home/priorities/override",
+      "handler": "reset_home_priority_override",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "resets a per-principal Eisenhower quadrant override back to canonical computed ordering (#2807)",
+      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/priorities/snooze",
+      "handler": "snooze_home_priority",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records a per-principal snooze preference on Home priorities without answering or settling HITL; severity escalation breaks through snooze (#2807)",
+      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/home/priorities/snooze",
+      "handler": "unsnooze_home_priority",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "clears a per-principal snooze preference on Home priorities (#2807)",
+      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/home/priorities/preferences",
+      "handler": "update_home_priority_preferences",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "persists per-principal Home Eisenhower widget visibility and matrix/list view mode without disabling critical Attention escalation (#2807)",
+      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
     },
     {
       "source": "packages/hive-conductor/backend/routes/composition.py",
@@ -3116,16 +3166,6 @@
       "effect_owner": "routes/chat.py stream_complete (LLM port)"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/pages/DeckBuilder.tsx",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/chat/complete",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "requests a completion through the real backend route",
-      "effect_owner": "routes/chat.py complete (LLM port)"
-    },
-    {
       "source": "packages/hive-conductor/frontend/src/lib/evolution.ts",
       "signal": "mutating-api-call",
       "method": "POST",
@@ -3274,16 +3314,6 @@
       "production_enabled": true,
       "reason": "interactions Remind CTA posts to the idempotent reminder door (#2722); repeated requests stay one logical reminder server-side",
       "effect_owner": "routes/interactions.py remind_workspace_interaction (interaction_reminders evidence)"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/lib/dagRuns.ts",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/dag-runs/${runId}/cancel",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "DagRuns Cancel control posts through the #1036 inspection cancel door",
-      "effect_owner": "routes/dag_runs.py cancel_run -> RunExecutionService.cancel_run"
     },
     {
       "source": "packages/hive-conductor/frontend/src/lib/profile.ts",

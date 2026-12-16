@@ -33,7 +33,7 @@ export async function setupIfNeeded(page: Page) {
   // the selectors below are label- and type-based, so nothing else moved.)
   // Wait for the first wizard control so a slow cold render cannot race the
   // setup flow after the backend has already told us setup is required.
-  const conductorName = page.getByLabel("Conductor name", { exact: true });
+  const conductorName = page.getByLabel("Workshop name", { exact: true });
   await conductorName.waitFor({ state: "visible", timeout: 15000 });
 
   // 1/5 — Workspace

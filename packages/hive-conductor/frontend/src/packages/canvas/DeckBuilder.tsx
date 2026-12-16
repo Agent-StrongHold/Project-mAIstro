@@ -18,13 +18,16 @@ import {
   sanitizeDeckMarkup,
   SanitizedVisualArtifact,
   writeSanitizedVisualArtifact,
-} from "../lib/deckSanitizer";
-import { DECK_TEMPLATES } from "../lib/deckTemplates";
-import { randomId } from "../lib/ids";
+} from "./lib/deckSanitizer";
+import { DECK_TEMPLATES } from "./lib/deckTemplates";
+import { randomId } from "../../lib/ids";
+import { ApiError, apiPost } from "../../lib/api";
 
 const C = { bg: "#0a0914", card: "#11101e", border: "rgba(196,166,97,0.14)", gold: "#c4a661", ink: "#f3f0fb", muted: "#b5adc9", dim: "#80789d", acc: "#a78bfa", danger: "#e87c7c" };
 interface Slide { id: string; html: string; notes: string; }
 type DeckBuilderProps = { initialPrompt?: string; onExit?: () => void; onSave?: () => Promise<void> };
+/** Loose shape of /v1/chat/complete's reply; only the assistant text is read. */
+type DeckAssistantResponse = { choices?: { message?: { content?: string } }[]; content?: string };
 
 function uid() { return randomId(); }
 
@@ -65,8 +68,13 @@ function DeckChat({ slides, onUpdateSlides, activeIdx }: { slides: Slide[]; onUp
     setLoading(true);
     setStatus("Generating a response...");
     try {
-      const r = await fetch("/v1/chat/complete", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: [{ role: "user", content: `[DECK CONTEXT: ${slides.length} slides, active=#${activeIdx + 1}]\n\n${userMsg}` }] }) });
-      const data = await r.json();
+      // #2862: through the shared HTTP helper (src/lib/api.ts), not a bare
+      // fetch — same-origin credentials are fetch's default and apiPost sets
+      // the JSON headers; the helper also carries the #1420 RUM request
+      // instrumentation and turns non-2xx into ApiError with server detail.
+      const data = await apiPost<DeckAssistantResponse>("/v1/chat/complete", {
+        messages: [{ role: "user", content: `[DECK CONTEXT: ${slides.length} slides, active=#${activeIdx + 1}]\n\n${userMsg}` }],
+      });
       const reply = data?.choices?.[0]?.message?.content || data?.content || "No response";
       setMsgs((current) => [...current, { role: "assistant", content: reply }]);
       const slideMatches = [...reply.matchAll(/<slide(?:\s+index="(\d+)")?>([\s\S]*?)<\/slide>/gi)];
@@ -81,7 +89,7 @@ function DeckChat({ slides, onUpdateSlides, activeIdx }: { slides: Slide[]; onUp
         onUpdateSlides(next.map(safeSlide));
         setStatus("Slide changes applied safely.");
       } else setStatus("Response received; no slide markup was applied.");
-    } catch { setMsgs((current) => [...current, { role: "assistant", content: "Connection error - check that the backend is running." }]); setStatus("Generation failed; the draft is unchanged."); }
+    } catch (error) { setMsgs((current) => [...current, { role: "assistant", content: error instanceof ApiError ? `Assistant error: ${error.message}` : "Connection error - check that the backend is running." }]); setStatus("Generation failed; the draft is unchanged."); }
     setLoading(false);
   };
 

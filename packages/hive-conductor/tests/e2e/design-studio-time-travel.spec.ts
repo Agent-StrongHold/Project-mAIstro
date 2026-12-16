@@ -265,7 +265,7 @@ async function startHarness(): Promise<void> {
     `import React from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import DesignStudio from ${JSON.stringify(`${SRC_ROOT}/frontend/src/pages/DesignStudio.tsx`)};
+import DesignStudio from ${JSON.stringify(`${SRC_ROOT}/frontend/src/packages/canvas/DesignStudio.tsx`)};
 
 // The page reads its loop identity from the ?run= param (react-router's
 // useSearchParams); the ephemeral page carries it on its own query string.

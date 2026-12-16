@@ -300,6 +300,7 @@ class Sentinel:
         within_budget: bool = True,
         args: dict[str, Any] | None = None,
         rlphd_features: dict[str, float] | None = None,
+        task_id: str | None = None,
     ) -> AuthzDecision:
         """ADR-068 steps 1-4, with a signed ``policy.decision`` record."""
         tier = self.resolve_tier(action, principal, reversibility=reversibility)
@@ -322,7 +323,7 @@ class Sentinel:
                 reason=denial_reason,
             )
             return await self._record_authorization(
-                action, principal, decision, policy_snapshot, inputs_hash
+                action, principal, decision, policy_snapshot, inputs_hash, task_id=task_id
             )
 
         if not within_budget:
@@ -336,7 +337,7 @@ class Sentinel:
                 reason="over budget",
             )
             return await self._record_authorization(
-                action, principal, decision, policy_snapshot, inputs_hash
+                action, principal, decision, policy_snapshot, inputs_hash, task_id=task_id
             )
 
         if tier == Tier.BLOCKED:
@@ -350,15 +351,17 @@ class Sentinel:
                 reason="action is blocked",
             )
             return await self._record_authorization(
-                action, principal, decision, policy_snapshot, inputs_hash
+                action, principal, decision, policy_snapshot, inputs_hash, task_id=task_id
             )
 
         needs = self._resolve_needs(tier, principal)
         if tier == Tier.SELF_ELEVATION:
-            cleared = await self._check_elevation_grant(action, principal, needs, args)
+            cleared = await self._check_elevation_grant(
+                action, principal, needs, args, task_id=task_id
+            )
             if cleared is not None:
                 return await self._record_authorization(
-                    action, principal, cleared, policy_snapshot, inputs_hash
+                    action, principal, cleared, policy_snapshot, inputs_hash, task_id=task_id
                 )
 
         approver_scope: str | None = None
@@ -373,7 +376,12 @@ class Sentinel:
             )
             if auto_acted_decision is not None:
                 return await self._record_authorization(
-                    action, principal, auto_acted_decision, policy_snapshot, inputs_hash
+                    action,
+                    principal,
+                    auto_acted_decision,
+                    policy_snapshot,
+                    inputs_hash,
+                    task_id=task_id,
                 )
 
         decision = AuthzDecision(
@@ -386,7 +394,7 @@ class Sentinel:
             reason="",
         )
         return await self._record_authorization(
-            action, principal, decision, policy_snapshot, inputs_hash
+            action, principal, decision, policy_snapshot, inputs_hash, task_id=task_id
         )
 
     async def _record_authorization(
@@ -396,10 +404,24 @@ class Sentinel:
         decision: AuthzDecision,
         policy_snapshot: str,
         inputs_hash: str = "",
+        *,
+        task_id: str | None = None,
     ) -> AuthzDecision:
         verdict = "allowed" if decision.authorized else "denied"
         if decision.needs != "none" and decision.authorized:
             verdict = "elevate"
+        payload_data: dict[str, Any] = {
+            "tier": decision.tier.value,
+            "authorized": decision.authorized,
+            "needs": decision.needs,
+            "approver_scope": decision.approver_scope,
+            "within_budget": decision.within_budget,
+            "reason": decision.reason,
+            "rlphd": asdict(decision.rlphd) if decision.rlphd is not None else None,
+            "principal": asdict(principal),
+        }
+        if task_id is not None:
+            payload_data["task_id"] = task_id
         entry = await self._log_audit(
             boundary="policy.decision",
             user_id=principal.id,
@@ -411,16 +433,7 @@ class Sentinel:
             detail=decision.reason,
             policy_snapshot=policy_snapshot,
             payload=json.dumps(
-                {
-                    "tier": decision.tier.value,
-                    "authorized": decision.authorized,
-                    "needs": decision.needs,
-                    "approver_scope": decision.approver_scope,
-                    "within_budget": decision.within_budget,
-                    "reason": decision.reason,
-                    "rlphd": asdict(decision.rlphd) if decision.rlphd is not None else None,
-                    "principal": asdict(principal),
-                },
+                payload_data,
                 sort_keys=True,
                 separators=(",", ":"),
             ),
@@ -445,12 +458,16 @@ class Sentinel:
         principal: Principal,
         needs: Literal["none", "self_elevation", "scoped_2fa", "delegated", "admin"],
         args: dict[str, Any] | None,
+        *,
+        task_id: str | None = None,
     ) -> AuthzDecision | None:
         """Return a cleared AuthzDecision if a prior elevation grant covers this call, else None."""
         if self._elevation_store is None:
             return None
         args_hash = hash_args(args) if needs == "scoped_2fa" and args else None
-        grant = await self._elevation_store.find_valid(principal.id, action, args_hash)
+        grant = await self._elevation_store.find_valid(
+            principal.id, action, args_hash, task_id=task_id
+        )
         if grant is None:
             return None
         return AuthzDecision(

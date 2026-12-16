@@ -40,6 +40,12 @@ export default tseslint.config(
       "react/no-unknown-property": "error",
       "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
 
+      // ── core.shell boundary (issue #2862) ────────────────────────────────
+      // Package UI lives under src/packages/**; the shell consumes it only
+      // through src/packageRegistry.ts (the one sanctioned seam). This rule
+      // makes a shell import of package UI an ESLint error; the build fails
+      // on it via scripts/check-shell-boundary.mjs too.
+
       // ── Ratcheted, not suppressed ────────────────────────────────────────
       // These remain visible warnings in the checked-in per-file baseline;
       // lint-frontend.mjs makes the baseline ratchet down and rejects growth.
@@ -71,6 +77,24 @@ export default tseslint.config(
       "react-hooks/set-state-in-effect": "warn",
       "react-hooks/purity": "warn",
       "react-hooks/immutability": "warn",
+    },
+  },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/packageRegistry.ts", "src/packages/**"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["**/packages/**", "packages/**", "./packages/**", "../packages/**"],
+              message:
+                "core.shell must not import package UI (src/packages/**). Package surfaces reach the shell only through src/packageRegistry.ts (issue #2862).",
+            },
+          ],
+        },
+      ],
     },
   },
 );

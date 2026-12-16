@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { apiPatch } from "../lib/api";
 import {
   LANDING_PREF_KEY,
+  LEARNED_STREAK_MIN,
   SUGGESTION_COOLDOWN_PREF_KEY,
   decideLandingSuggestion,
   landingLabel,
@@ -22,6 +23,8 @@ import {
 import { loadProfile } from "../lib/profile";
 import {
   LANDING_NAV_PATTERN_KEY,
+  LANDING_SUGGESTION_SUPPRESSED_KEY,
+  LANDING_UI_STATE_EVENT,
   readLandingNavPattern,
   readSuppressedLandingSuggestions,
   suppressLandingSuggestion,
@@ -31,9 +34,9 @@ export function LandingSuggestionBanner() {
   const [path, setPath] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Interval/storage refresh closes over a stable callback; read live busy/error
-  // so a failed dismiss is not wiped by the next poll. Refs sync after commit —
-  // react-hooks/refs forbids ref writes during render.
+  // Event-driven refresh closes over a stable callback; read live busy/error
+  // so a failed dismiss is not wiped by a subsequent storage/local event.
+  // Refs sync after commit — react-hooks/refs forbids ref writes during render.
   const busyRef = useRef(busy);
   const errorRef = useRef(error);
   useEffect(() => {
@@ -42,15 +45,24 @@ export function LandingSuggestionBanner() {
   }, [busy, error]);
 
   const refresh = async () => {
-    // Keep a failed dismiss/accept visible — do not let the poll clear the
+    // Keep a failed dismiss/accept visible — do not let a refresh clear the
     // retry path while the user still needs to re-save the cooldown.
     if (busyRef.current || errorRef.current) return;
+    const pattern = readLandingNavPattern();
+    const suppressedPaths = readSuppressedLandingSuggestions();
+    // Gate the network call on local eligibility: without an active, unsuppressed
+    // streak, decideLandingSuggestion can never propose a surface, so skip
+    // GET /v1/profile entirely.
+    if (!pattern || pattern.streak < LEARNED_STREAK_MIN || suppressedPaths.has(pattern.path)) {
+      setPath(null);
+      return;
+    }
     try {
       const profile = await loadProfile();
       const decision = decideLandingSuggestion({
-        pattern: readLandingNavPattern(),
+        pattern,
         explicitDefault: resolveLandingPath(profile.preferences?.[LANDING_PREF_KEY]),
-        suppressedPaths: readSuppressedLandingSuggestions(),
+        suppressedPaths,
         cooldownUntilByPath: resolveSuggestionCooldown(
           profile.preferences?.[SUGGESTION_COOLDOWN_PREF_KEY],
         ),
@@ -67,19 +79,23 @@ export function LandingSuggestionBanner() {
     const boot = window.setTimeout(() => void refresh(), 0);
     const onStorage = (e: StorageEvent) => {
       if (
-        e.key === "hive_landing_nav_pattern" ||
-        e.key === "hive_landing_suggestion_suppressed"
+        e.key === LANDING_NAV_PATTERN_KEY ||
+        e.key === LANDING_SUGGESTION_SUPPRESSED_KEY
       ) {
         void refresh();
       }
     };
+    // Same-tab updates: uiState writers dispatch LANDING_UI_STATE_EVENT so we
+    // react immediately without polling GET /v1/profile on an interval.
+    const onLocalChange = () => {
+      void refresh();
+    };
     window.addEventListener("storage", onStorage);
-    // Same-tab updates: LastSurfaceTracker writes without a StorageEvent.
-    const tick = window.setInterval(() => void refresh(), 2000);
+    window.addEventListener(LANDING_UI_STATE_EVENT, onLocalChange);
     return () => {
       window.clearTimeout(boot);
       window.removeEventListener("storage", onStorage);
-      window.clearInterval(tick);
+      window.removeEventListener(LANDING_UI_STATE_EVENT, onLocalChange);
     };
   }, []);
 

@@ -18,7 +18,7 @@ async function acknowledgeUnverifiedModels(page: Page) {
 
 async function reachModulesStep(page: Page) {
   await page.goto("/");
-  await page.locator('input[placeholder="Maistro Conductor"]').fill("Test Workspace");
+  await page.locator("input[placeholder='mAIstro's Workshop']").fill("Test Workspace");
   await acknowledgeUnverifiedModels(page);
   await page.locator("button", { hasText: "next" }).click();
   await page.getByText("Beast", { exact: true }).click();
@@ -33,7 +33,7 @@ async function reachModulesStep(page: Page) {
 test.describe("Setup Wizard", () => {
   test("shows setup wizard on first boot", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByText("🎼 Maistro Conductor")).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("🎼 mAIstro's Workshop")).toBeVisible({ timeout: 10000 });
     await expect(page.getByText(/First boot/)).toBeVisible();
   });
 
@@ -50,7 +50,7 @@ test.describe("Setup Wizard", () => {
 
   test("can type conductor name and proceed", async ({ page }) => {
     await page.goto("/");
-    const input = page.locator('input[placeholder="Maistro Conductor"]');
+    const input = page.locator("input[placeholder='mAIstro's Workshop']");
     await expect(input).toBeVisible();
     await input.fill("Test Workspace");
     await acknowledgeUnverifiedModels(page);
@@ -60,7 +60,7 @@ test.describe("Setup Wizard", () => {
 
   test("can select hardware preset", async ({ page }) => {
     await page.goto("/");
-    await page.locator('input[placeholder="Maistro Conductor"]').fill("Test Workspace");
+    await page.locator("input[placeholder='mAIstro's Workshop']").fill("Test Workspace");
     await acknowledgeUnverifiedModels(page);
     await page.locator("button", { hasText: "next" }).click();
     await page.getByText("Beast", { exact: true }).click();
