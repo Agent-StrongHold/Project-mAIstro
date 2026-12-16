@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Maistro Workspaces · Concept 10 · Team board</title>
+<style>
+:root{
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --bg:#eceef1;--lane:#e2e5e9;--panel:#ffffff;--ink:#1d2228;--muted:#56606b;--line:#cfd4da;--line2:#e3e6ea;
+  --accent:#a84b24;--accent-ink:#ffffff;--accent-soft:#f6e9e2;--needs:#f8efe9;
+  --you:#36475c;--sorrel:#a84b24;--gate:#7f6300;--sys:#7d8793;
+  --focus:#1d5fd1;--ok:#2f6b3a;--danger:#a0261b;
+  --shadow:0 1px 0 rgba(20,26,34,.06),0 1px 2px rgba(20,26,34,.08);
+  --lift:0 8px 22px rgba(20,26,34,.18);
+}
+
+:root[data-theme="dark"]{
+  --bg:#16181b;--lane:#1d2024;--panel:#23272c;--ink:#e7e9ec;--muted:#a3abb5;--line:#3a3f46;--line2:#2e3238;
+  --accent:#e07b50;--accent-ink:#1a0e08;--accent-soft:#3a271f;--needs:#2d2420;
+  --you:#9fb0c6;--sorrel:#e07b50;--gate:#d6aa3a;--sys:#7a838e;--focus:#7aa7ff;--ok:#7fc08a;--danger:#ff8a7e;
+  --shadow:0 1px 0 rgba(0,0,0,.3);--lift:0 8px 24px rgba(0,0,0,.5);
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font:13px/1.45 var(--font);color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased;overflow-x:hidden}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+h1,h2,h3,h4{margin:0;font-weight:650;letter-spacing:-.005em}
+p{margin:0}
+/* buttons: square, plain */
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:4px 10px;border:1px solid var(--line);background:var(--panel);border-radius:3px;white-space:nowrap}
+.btn:hover{border-color:var(--muted)}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+.btn.primary:hover{filter:brightness(1.06)}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--muted)}
+.btn.ghost:hover{border-color:var(--line);color:var(--ink)}
+.btn.small{min-height:26px;padding:2px 8px;font-size:12px}
+.btn[aria-pressed="true"]{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.btn:disabled{opacity:.5;cursor:default}
+kbd{font:12px var(--mono);border:1px solid var(--line);border-bottom-width:2px;padding:0 4px;border-radius:2px;background:var(--panel)}
+
+/* actor marks: shape + word, never colour alone */
+.who{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);font-weight:600;min-width:0}
+.mk{flex:none;display:inline-block;width:9px;height:9px}
+.mk.you{background:var(--you)}
+.mk.gate{background:var(--gate);transform:rotate(45deg) scale(.85)}
+.mk.system{background:var(--sys);clip-path:polygon(50% 0,100% 100%,0 100%)}
+.mk.sorrel{width:18px;height:18px;border-radius:50%;background:var(--sorrel);color:var(--accent-ink);font:700 9px/18px var(--font);text-align:center;letter-spacing:.02em}
+.mk.sorrel::before{content:"SO"}
+
+/* ---------- top bar ---------- */
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.logo{flex:none;width:30px;height:30px;background:var(--ink);color:var(--panel);font-weight:700;display:grid;place-items:center;font-size:12px}
+.brand b{display:block;font-size:14px}
+.brand small{display:block;color:var(--muted);font-size:12px}
+.modes{display:flex;gap:2px;flex-wrap:wrap}
+.modes button{border:0;background:none;padding:8px 10px;font-weight:600;color:var(--muted);border-bottom:2px solid transparent;border-radius:0}
+.modes button:hover{color:var(--ink)}
+.modes button[aria-current="page"]{color:var(--ink);border-bottom-color:var(--accent)}
+.modes .n{font-weight:600;font-size:12px;margin-left:4px;padding:0 5px;background:var(--accent-soft);color:var(--accent)}
+.tools{margin-left:auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.clock{font:12px var(--mono);color:var(--muted);padding:0 6px;white-space:nowrap}
+.concept{font-size:12px;color:var(--muted);border:1px dashed var(--line);padding:2px 6px;white-space:nowrap}
+
+main{padding:16px;max-width:1600px;margin:0 auto}
+.ph{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 16px;margin-bottom:12px}
+.ph h1{font-size:20px}
+.ph .sub{color:var(--muted);max-width:76ch}
+.ph>div:first-child{flex:1 1 420px;min-width:0}
+.activity li .mk{vertical-align:-1px;margin-right:2px}
+.activity li .mk.sorrel{vertical-align:middle}
+.activity .more{color:var(--muted);font-size:12px}
+.ph .right{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:3px;overflow:hidden;background:var(--panel)}
+.seg .lbl{padding:4px 8px;color:var(--muted);font-size:12px;align-self:center;border-right:1px solid var(--line)}
+.seg button{border:0;border-right:1px solid var(--line);background:none;padding:4px 10px;min-height:30px}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--panel)}
+
+/* activity strip (inline, never floating) */
+.activity{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--sorrel);padding:6px 10px;margin-bottom:10px;min-height:38px}
+.activity .t{font:12px var(--mono);color:var(--muted)}
+.activity ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px;flex:1 1 300px;min-width:0}
+.activity li{overflow-wrap:anywhere}
+.offer{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;background:var(--accent-soft);border:1px solid var(--accent);padding:10px 12px;margin-bottom:10px}
+.offer p{flex:1 1 320px;min-width:0}
+
+/* ---------- board ---------- */
+.board{display:flex;flex-direction:column;gap:10px}
+.grid5{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.colhead{display:flex;align-items:baseline;gap:6px;padding:4px 8px;font-weight:650;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);border-bottom:2px solid var(--line)}
+.colhead.needs{color:var(--accent);border-bottom-color:var(--accent)}
+.colhead .c{font:12px var(--mono);text-transform:none}
+.colhead small{display:block;text-transform:none;letter-spacing:0;font-weight:400;font-size:12px}
+.lane{background:var(--lane);border:1px solid var(--line2);padding:8px}
+.lanehead{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-bottom:8px;min-width:0}
+.lanehead h2{font-size:14px;min-width:0;overflow-wrap:anywhere}
+.lanehead .meta{color:var(--muted);font-size:12px}
+.lanehead .acts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.lane.proposed{background:transparent;border:2px dashed var(--sorrel)}
+.lane.proposed .tag{font-size:12px;font-weight:600;color:var(--sorrel);border:1px solid var(--sorrel);padding:0 6px}
+.cell{min-height:64px;padding:4px;display:flex;flex-direction:column;gap:6px;border:1px dashed transparent;min-width:0}
+.cell.needs{background:var(--needs);border-color:color-mix(in srgb,var(--accent) 35%,transparent)}
+.cell.over{border-color:var(--focus);background:color-mix(in srgb,var(--focus) 8%,transparent)}
+.cell .empty{color:var(--muted);font-size:12px;padding:8px 4px;text-align:center;opacity:.8}
+.cell .hold{font-size:12px;color:var(--muted);padding:6px 4px}
+
+.card{position:relative;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--you);box-shadow:var(--shadow);padding:7px 8px 7px 9px;display:flex;flex-direction:column;gap:5px;min-width:0;cursor:grab}
+.card:hover{border-color:var(--muted);border-left-color:inherit}
+.card.a-you{border-left:4px solid var(--you)}
+.card.a-sorrel{border-left:5px double var(--sorrel)}
+.card.a-gate{border-left:4px dashed var(--gate)}
+.card.a-system{border-left:4px dotted var(--sys)}
+.card.dragging{opacity:.45}
+.card.just{outline:2px solid var(--accent);outline-offset:1px}
+.card .row1{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0}
+.card h3{font-size:13px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.card .row2{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:12px;color:var(--muted)}
+.card .row2 .sp{margin-left:auto;display:flex;gap:4px}
+.card.declined h3{text-decoration:line-through;color:var(--muted)}
+.tier{font-size:12px;border:1px solid currentColor;padding:0 5px;line-height:18px;white-space:nowrap}
+.tier.alone{color:var(--muted)}
+.tier.approval{color:var(--ink)}
+.tier.urgent{color:var(--danger);font-weight:650}
+.age{font-family:var(--mono);font-size:12px}
+.age.old{color:var(--danger)}
+.flag{font-size:12px;font-weight:600}
+
+/* overview: a real zoomable canvas of goal tiles (semantic zoom) */
+.cvbar{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-bottom:8px}
+.cvbar .pct{font:12px var(--mono);color:var(--muted);min-width:5ch;text-align:right}
+.cvbar .hint{color:var(--muted);font-size:12px;flex:1 1 280px;min-width:0}
+.canvas{position:relative;height:max(380px,calc(100vh - 300px));overflow:hidden;border:1px solid var(--line);background-color:var(--bg);background-image:radial-gradient(color-mix(in srgb,var(--muted) 30%,transparent) 1px,transparent 1.2px);touch-action:none;cursor:grab;user-select:none}
+.canvas.panning{cursor:grabbing}
+.world{position:absolute;left:0;top:0;transform-origin:0 0;display:grid;grid-template-columns:repeat(2,1040px);gap:72px;padding:56px;width:max-content;align-items:start}
+.world.anim{transition:transform .45s cubic-bezier(.2,.75,.2,1)}
+.tile{background:var(--lane);border:1px solid var(--line);padding:14px;cursor:zoom-in;box-shadow:var(--shadow)}
+.tile.proposed{background:var(--panel);border:2px dashed var(--sorrel)}
+.tile .card{cursor:zoom-in}
+.tile .colheads{margin-bottom:6px}
+.tile .cnt{display:none}
+.canvas.far .tile .lanehead h2{font-size:30px}
+.canvas.far .tile .lanehead .who,.canvas.far .tile .lanehead .meta,.canvas.far .tile .lanehead .tag{font-size:20px}
+.canvas.far .tile .lanehead .btn{font-size:20px;min-height:44px;padding:4px 14px}
+.canvas.far .tile .colhead{font-size:18px}
+.canvas.far .tile .colhead small{display:none}
+.canvas.far .tile .card .row1,.canvas.far .tile .card .row2{display:none}
+.canvas.far .tile .card h3{font-size:21px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.canvas.far .tile .cell .empty,.canvas.far .tile .cell .hold{font-size:18px}
+.canvas.vfar .tile .lanehead h2{font-size:46px}
+.canvas.vfar .tile .lanehead .meta{display:none}
+.canvas.vfar .tile .lanehead .who,.canvas.vfar .tile .lanehead .tag{font-size:28px}
+.canvas.vfar .tile .lanehead .btn{font-size:28px;min-height:60px;padding:6px 18px}
+.canvas.vfar .tile .colhead{font-size:30px}
+.canvas.vfar .tile .colhead .c{display:none}
+.canvas.vfar .tile .card,.canvas.vfar .tile .cell .empty,.canvas.vfar .tile .cell .hold{display:none}
+.canvas.vfar .tile .cnt{display:block;font:700 64px/1 var(--font);color:var(--muted);text-align:center;padding:16px 0}
+.canvas.vfar .tile .cell.needs .cnt{color:var(--accent)}
+.zoomin{animation:zin .28s ease-out}
+@keyframes zin{from{transform:scale(.97);opacity:.4}to{transform:none;opacity:1}}
+.crumbs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--muted);margin-bottom:8px}
+.crumbs button{border:0;background:none;padding:0;color:var(--focus);text-decoration:underline}
+.goalinfo{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin-bottom:10px}
+.goalinfo div{background:var(--panel);border:1px solid var(--line);padding:8px 10px}
+.goalinfo dt{font-size:12px;color:var(--muted)}
+.goalinfo dd{margin:2px 0 0;font-weight:600;overflow-wrap:anywhere}
+
+/* mobile column picker */
+.mpick{display:none}
+@media (max-width:900px){
+  .board .colheads{display:none}
+  .mpick{display:flex;flex-wrap:wrap;gap:4px}
+  .mpick button{flex:1 1 auto;border:1px solid var(--line);background:var(--panel);padding:6px 8px;border-radius:3px;font-weight:600;font-size:12px}
+  .mpick button[aria-selected="true"]{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+  .board .grid5.cells{grid-template-columns:minmax(0,1fr)}
+  .board[data-mcol="ideas"] .cell:not([data-col="ideas"]),
+  .board[data-mcol="todo"] .cell:not([data-col="todo"]),
+  .board[data-mcol="doing"] .cell:not([data-col="doing"]),
+  .board[data-mcol="needs"] .cell:not([data-col="needs"]),
+  .board[data-mcol="done"] .cell:not([data-col="done"]){display:none}
+}
+
+/* tabs view (plain) */
+.tabs{display:flex;flex-wrap:wrap;gap:0;border-bottom:1px solid var(--line);margin-bottom:8px}
+.tabs button{border:0;background:none;padding:8px 12px;font-weight:600;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
+.list{background:var(--panel);border:1px solid var(--line)}
+.lrow{display:grid;grid-template-columns:110px minmax(0,2.4fr) minmax(0,1.3fr) 150px 110px auto;gap:6px 12px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line2);border-left:4px solid var(--you)}
+.lrow.a-sorrel{border-left:5px double var(--sorrel)}
+.lrow.a-gate{border-left:4px dashed var(--gate)}
+.lrow.a-system{border-left:4px dotted var(--sys)}
+.lrow.head{font-size:12px;color:var(--muted);font-weight:600;border-left-color:transparent;background:var(--lane)}
+.lrow .t{font-weight:600;overflow-wrap:anywhere}
+.lrow .g{color:var(--muted);overflow-wrap:anywhere}
+.lrow .tier{white-space:normal}
+.lrow .a{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+@media (max-width:900px){
+  .lrow{grid-template-columns:minmax(0,1fr) auto}
+  .lrow.head{display:none}
+  .lrow .t{grid-column:1/-1;order:-1}
+  .lrow .g{grid-column:1/-1}
+}
+
+/* ---------- home ---------- */
+.slots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+@media (max-width:1100px){.slots{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:620px){.slots{grid-template-columns:minmax(0,1fr)}}
+.slot{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--you);padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-height:170px;min-width:0}
+.slot.picked{border:1px dashed color-mix(in srgb,var(--sorrel) 55%,var(--line));border-left:5px double var(--sorrel)}
+.slot.pinned{border-top:3px solid var(--you)}
+.slot.openslot{border:2px dashed var(--line);background:transparent;justify-content:center;align-items:flex-start}
+.slot .sh{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-size:12px;color:var(--muted)}
+.slot .sh .num{font:12px var(--mono)}
+.slot .sh .lab{font-weight:700;color:var(--ink)}
+.slot.picked .sh .lab{color:var(--sorrel)}
+.slot h3{font-size:15px;overflow-wrap:anywhere}
+.slot .d{color:var(--muted);overflow-wrap:anywhere}
+.slot .why{font-size:12px;border-top:1px solid var(--line2);padding-top:6px;overflow-wrap:anywhere}
+.slot .why b{color:var(--sorrel)}
+.slot .acts{margin-top:auto;display:flex;gap:6px;flex-wrap:wrap}
+.slot.fresh{animation:fresh .9s ease-out}
+@keyframes fresh{0%{background:var(--accent-soft);transform:translateY(4px)}100%{transform:none}}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:var(--muted);margin:10px 0 0}
+.homeintro{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;background:var(--panel);border:1px solid var(--line);padding:8px 12px;margin-bottom:10px}
+.homeintro p{flex:1 1 300px}
+
+/* ---------- know / make / log ---------- */
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:12px}
+@media (max-width:900px){.two{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--panel);border:1px solid var(--line);padding:12px;min-width:0}
+.panel>h2{font-size:14px;margin-bottom:8px}
+.item{border-left:4px solid var(--you);padding:8px 10px;border-top:1px solid var(--line2);display:flex;flex-direction:column;gap:4px;min-width:0}
+.item.a-sorrel{border-left:5px double var(--sorrel)}
+.item h3{font-size:13px;overflow-wrap:anywhere}
+.item .d{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.item q{font-style:italic;color:var(--ink)}
+.prov{font-size:12px;font-family:var(--mono);color:var(--muted);overflow-wrap:anywhere}
+.askrow{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.askrow input{flex:1 1 180px;min-width:0;border:1px solid var(--line);background:var(--panel);padding:5px 8px;border-radius:3px;min-height:30px}
+.makes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+@media (max-width:1000px){.makes{grid-template-columns:minmax(0,1fr)}}
+.thumb{height:110px;border:1px solid var(--line2);background:var(--bg);position:relative;overflow:hidden}
+.thumb i{position:absolute;left:12px;right:30%;height:7px;background:var(--line)}
+.thumb.deck i{right:12px}
+.thumb .play{position:absolute;inset:0;display:grid;place-items:center;font-size:12px;color:var(--muted)}
+.logt{background:var(--panel);border:1px solid var(--line)}
+.lg{display:grid;grid-template-columns:120px minmax(0,2.6fr) 140px 140px 80px;gap:6px 12px;padding:7px 10px;border-bottom:1px solid var(--line2);align-items:center}
+.lg.head{font-size:12px;color:var(--muted);font-weight:600;background:var(--lane)}
+.lg .w{font:12px var(--mono);color:var(--muted)}
+.lg .x{overflow-wrap:anywhere}
+.lg.undone .x{text-decoration:line-through;color:var(--muted)}
+@media (max-width:760px){.lg{grid-template-columns:minmax(0,1fr) auto}.lg.head{display:none}.lg .x{grid-column:1/-1;order:-1}}
+
+/* ---------- drawer / dialogs ---------- */
+.scrim{position:fixed;inset:0;background:rgba(15,18,22,.35);z-index:20}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(460px,100vw);background:var(--panel);border-left:1px solid var(--line);box-shadow:var(--lift);z-index:21;display:flex;flex-direction:column}
+.drawer header{display:flex;gap:8px;align-items:flex-start;padding:12px 14px;border-bottom:1px solid var(--line)}
+.drawer header h2{font-size:16px;flex:1;min-width:0;overflow-wrap:anywhere}
+.drawer .body{padding:12px 14px;overflow:auto;display:flex;flex-direction:column;gap:14px;flex:1}
+.facts{display:grid;grid-template-columns:110px minmax(0,1fr);gap:4px 10px;margin:0}
+.facts dt{color:var(--muted);font-size:12px;padding-top:1px}
+.facts dd{margin:0;overflow-wrap:anywhere}
+.sec h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:6px}
+.thread{display:flex;flex-direction:column;gap:8px}
+.msg{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;align-items:start}
+.msg .bub{border:1px solid var(--line);padding:6px 8px;overflow-wrap:anywhere}
+.msg.you .bub{background:var(--lane)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.decide{display:flex;gap:8px;flex-wrap:wrap;padding:12px 14px;border-top:1px solid var(--line);align-items:center}
+.decide.confirm{background:var(--accent-soft)}
+.decide .q{flex:1 1 100%;min-width:0;overflow-wrap:anywhere}
+.movegrid{display:flex;flex-wrap:wrap;gap:6px}
+.dlg{position:fixed;z-index:31;left:50%;top:50%;transform:translate(-50%,-50%);width:min(620px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:var(--panel);border:1px solid var(--line);box-shadow:var(--lift);padding:18px}
+.dlg h2{font-size:18px;margin-bottom:8px}
+.dlg h3{font-size:13px;margin:14px 0 4px}
+.dlg p,.dlg li{color:var(--ink)}
+.dlg ul{padding-left:18px;margin:4px 0}
+.dlg .foot{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;align-items:center}
+.dlg .foot .sp{margin-left:auto}
+.dlg .step{font:12px var(--mono);color:var(--muted)}
+.scrim.top{z-index:30}
+.keys{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px}
+.menu{position:fixed;z-index:40;background:var(--panel);border:1px solid var(--line);box-shadow:var(--lift);padding:4px;display:flex;flex-direction:column;min-width:170px}
+.menu .mh{font-size:12px;color:var(--muted);padding:4px 8px}
+.menu button{text-align:left;border:0;background:none;padding:6px 8px}
+.menu button:hover,.menu button:focus-visible{background:var(--lane)}
+.menu button:disabled{color:var(--muted)}
+footer.about{margin:18px 0 6px;color:var(--muted);font-size:12px;display:flex;flex-wrap:wrap;gap:6px 14px}
+[hidden]{display:none!important}
+@media (max-width:620px){
+  main{padding:10px}
+  .top{padding:8px 10px}
+  .tools{margin-left:0;width:100%}
+  .modes{width:100%;justify-content:space-between}
+  .modes button{padding:8px 6px}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<a class="sr" href="#main">Skip to content</a>
+<header class="top">
+  <div class="brand"><span class="logo" aria-hidden="true">RC</span><div><b>Rooted Craft Co</b><small>Workspace with Sorrel</small></div></div>
+  <nav class="modes" aria-label="Modes" id="modes"></nav>
+  <div class="tools">
+    <span class="clock" id="clock" title="Demo clock. Use +1 hour on the board to move it forward."></span>
+    <span class="concept">Concept variant 10 · Team board</span>
+    <button class="btn small" id="helpBtn" title="Help, shortcuts and intro (?)">Help</button>
+    <button class="btn small" id="aboutBtn">About this direction</button>
+    <button class="btn small" id="themeBtn" aria-pressed="false">Dark</button>
+  </div>
+</header>
+<main id="main" tabindex="-1"></main>
+<div id="live" class="sr" aria-live="polite"></div>
+<div id="layer"></div>
+
+<script>
+(function(){
+'use strict';
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const qs=new URLSearchParams(location.search);
+const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+const BASE=new Date(2026,11,15,9,0);
+const DAYS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const at=m=>new Date(BASE.getTime()+m*60000);
+const fmtT=m=>{const d=at(m);return DAYS[d.getDay()]+' '+d.getDate()+' '+MON[d.getMonth()]+', '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+const fmtHM=m=>{const d=at(m);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+const fmtDate=iso=>{const [y,mo,da]=iso.split('-').map(Number);const d=new Date(y,mo-1,da);return DAYS[d.getDay()]+' '+da+' '+MON[mo-1]};
+const age=mins=>{if(mins<60)return '<1 h';const d=Math.floor(mins/1440),h=Math.floor(mins%1440/60);return d?(d+' d'+(h?' '+h+' h':'')):h+' h'};
+const ACT={you:'You',sorrel:'Sorrel',gate:'Policy gate',system:'System'};
+const mk=a=>`<span class="mk ${a}" aria-hidden="true"></span>`;
+const who=a=>`<span class="who">${mk(a)}${ACT[a]}</span>`;
+const COLS=[{id:'ideas',n:'Ideas',h:'Not started, anyone can add'},{id:'todo',n:'To do',h:'Agreed work'},{id:'doing',n:'Sorrel doing',h:'Sorrel is on it'},{id:'needs',n:'Needs you',h:'Sorrel stops here'},{id:'done',n:'Done',h:'Logged'}];
+const colName=id=>COLS.find(c=>c.id===id).n;
+const TIER={alone:'Acts alone · logged',approval:'Needs approval',urgent:'Urgent'};
+const TIERWHY={alone:'Policy lets Sorrel do this without asking. Every run is logged and can be undone.',approval:'Policy says a person signs off before this happens. Sorrel prepares it, then waits in Needs you.',urgent:'Needs approval and has a real deadline, so it is raised above everything else.'};
+const KIND={'etsy-reply':'Etsy customer replies','social-post':'social posts','purchase':'supply purchases','price':'price changes','restock':'restock lists','tagging':'listing tags'};
+const TRUSTABLE={'etsy-reply':1,'social-post':1};
+
+/* ---------------- state ---------------- */
+function fresh(){return{
+  now:0, mode:'do', view:store.get('rc10-view')||'board', lockLane:null, mcol:'needs', tab:'needs',
+  lanes:[
+    {id:'g1',title:'Sell out at Saturday market',by:'you',status:'yours',date:'2026-12-19',why:'Booth C1. Last market you sold 31 of 40 pots.',measure:'40 pots, 12 mugs sold'},
+    {id:'g2',title:'Grow Etsy repeat buyers',by:'you',status:'yours',date:null,why:'Repeat buyers are 18% of orders; you want 25%.',measure:'25% repeat orders'},
+    {id:'g3',title:'Holiday gift bundles (Etsy and stall)',by:'sorrel',status:'proposed',date:null,why:'Etsy searches for "succulent gift set" doubled this month (3 saved sources). Nothing in this row starts until you accept.',measure:'15 bundles sold'},
+    {id:'g0',title:'No goal yet',by:'system',status:'loose',date:null,why:'Cards not tied to a goal.',measure:'None'}
+  ],
+  cards:[
+    {id:'c1',lane:'g1',col:'todo',a:'sorrel',tier:'alone',kind:'restock',t:'Draft a restock list from the last 4 markets',since:-180,
+      why:'Your last four market sales sheets show the 3" pots sell out by 11:00. A list stops you guessing on Friday night.',wait:'Nothing breaks. You would pack from memory again.'},
+    {id:'c2',lane:'g1',col:'todo',a:'sorrel',tier:'approval',kind:'social-post',t:'Post a Saturday stall preview on Instagram',since:-120,
+      why:'Posts on Thursday before a market brought 2x the stall visits in your last 6 markets.',wait:'If it is not out by Thursday evening it loses most of its effect.'},
+    {id:'c3',lane:'g1',col:'needs',a:'gate',tier:'urgent',kind:'purchase',due:'2026-12-17',t:'Order 40 kraft gift boxes for $86 (over the $50 spend limit)',since:-1560,
+      why:'You have 6 boxes left and sold 31 pots last market. The supplier cut-off for Friday delivery is Thursday 17 Dec.',wait:'After Thursday the boxes arrive after the market. You could still wrap in tissue.'},
+    {id:'c4',lane:'g1',col:'todo',a:'you',tier:null,kind:null,due:'2026-12-16',t:'Glaze-fire 12 mugs (kiln booked Wednesday)',since:-1440},
+    {id:'c5',lane:'g1',col:'done',a:'sorrel',tier:'alone',kind:'restock',t:'Set a reminder to load the van Friday 18 Dec, 17:00',since:-2000},
+    {id:'c6',lane:'g2',col:'needs',a:'sorrel',tier:'approval',kind:'etsy-reply',t:'Reply to Etsy question: "Is the speckled planter frost-safe?"',since:-3000,
+      draft:'Hi Maya, the speckled planter is stoneware fired to cone 6, so it is fine outdoors down to about -5 C if it drains. I would bring it in for hard frosts. Thanks for asking!',
+      why:'Questions answered within a day convert about twice as often in your shop. This one has waited 2 days.',wait:'The buyer may order elsewhere. Etsy also counts reply time in your shop stats.'},
+    {id:'c7',lane:'g2',col:'todo',a:'sorrel',tier:'approval',kind:'etsy-reply',t:'Reply to Etsy question: "Do you ship to Canada?"',since:-90,
+      draft:'Hi Jon, yes. Shipping to Canada is $14 and takes 6 to 9 days. Pots ship wrapped in recycled paper.',
+      why:'You ship to Canada already; the answer is in your shop policies.',wait:'Low cost to wait a few hours.'},
+    {id:'c8',lane:'g2',col:'todo',a:'sorrel',tier:'alone',kind:'tagging',t:'Add "gift" keywords to 14 listings',since:-60,
+      why:'Saved source: Etsy search guide says tags matching search phrases rank first.',wait:'Fewer people find the listings during gift season.'},
+    {id:'c9',lane:'g2',col:'ideas',a:'sorrel',tier:null,kind:null,t:'Idea: tuck a care-tips card into every order',since:-4000},
+    {id:'c10',lane:'g2',col:'done',a:'system',tier:null,kind:null,t:'Etsy sync timed out, retried, 2 orders imported',since:-300},
+    {id:'c14',lane:'g2',col:'todo',a:'sorrel',tier:'approval',kind:'etsy-reply',t:'Reply to Etsy question: "Can I collect at the Saturday market?"',since:-30,
+      draft:'Hi Priya, yes, choose "local pickup" at checkout and collect at booth C1 on Saturday 19 Dec, 8:00 to 13:00.',
+      why:'Pickup saves the buyer shipping and brings them to the stall.',wait:'They may not order in time for Saturday.'},
+    {id:'c11',lane:'g3',col:'ideas',a:'sorrel',tier:null,kind:null,t:'Bundle: mini succulent, 3" pot and a care card',since:-200},
+    {id:'c12',lane:'g3',col:'todo',a:'sorrel',tier:'approval',kind:'price',t:'Set bundle price at $28 (cost $11.40)',since:-200,
+      why:'Similar bundles on Etsy sell for $24 to $34.',wait:'No effect until the goal is accepted.'},
+    {id:'c13',lane:'g0',col:'ideas',a:'you',tier:null,kind:null,t:'Run a winter wreath workshop at the studio?',since:-5000}
+  ],
+  log:[
+    {id:'l0',t:-1500,text:'You approved Sorrel\'s Etsy reply about pot sizes',a:'sorrel',by:'You',undo:null},
+    {id:'l1',t:-300,text:'System retried the Etsy sync; 2 orders imported',a:'system',by:'System (automatic)',undo:null},
+    {id:'l2',t:-120,text:'Policy gate set "Order 40 kraft gift boxes" to Urgent: over $50 and a real supplier cut-off',a:'gate',by:'Policy',undo:null}
+  ],
+  approvals:{'etsy-reply':1}, trust:{}, offered:{}, offerOpen:null,
+  last:[], ideaAdded:false, seq:20,
+  home:{pins:{0:'h-market',3:'h-etsy'},rejected:[],prev:{}},
+  research:[
+    {id:'r1',t:'Which pot sizes sell best at winter markets?',a:'sorrel',status:'Done · 3 sources',d:'3" and 4" pots outsell 6" by about 3 to 1 in December across your sales sheets.'},
+    {id:'r2',t:'Are gift bundles worth it on Etsy?',a:'sorrel',status:'Done · 3 sources',d:'Searches for "succulent gift set" doubled since November.'},
+    {id:'r3',t:'Frost tolerance of cone 6 stoneware',a:'you',status:'Your notes',d:'From your glaze supplier call on 2 Dec.'}
+  ],
+  sources:[
+    {id:'s1',t:'Etsy Seller Handbook: tagging for search',from:'etsy.com/seller-handbook',saved:'Sorrel, 12 Dec 2026',q:'tags that match how buyers search',used:'Add "gift" keywords to 14 listings'},
+    {id:'s2',t:'Etsy search trends export, November to December',from:'Shop stats export (CSV)',saved:'Sorrel, 12 Dec 2026',q:'succulent gift set: up 104%',used:'Proposed goal: Holiday gift bundles'},
+    {id:'s3',t:'Your market sales sheets, Oct to Dec',from:'Drive / Markets / sales-*.xlsx',saved:'You, 8 Dec 2026',q:'3" pots sold out by 11:00 three times',used:'Restock list'},
+    {id:'s4',t:'Supplier note: Friday delivery cut-off',from:'Email from PackRight, 10 Dec',saved:'Sorrel, 10 Dec 2026',q:'orders by Thursday ship for Friday',used:'Order 40 kraft gift boxes'}
+  ],
+  made:[
+    {id:'m1',type:'Doc',t:'Market stall sign and price list',by:'sorrel',st:'Draft · you left it half-edited yesterday',src:'From your sales sheets'},
+    {id:'m2',type:'Deck',t:'Holiday bundle pitch for the co-op shop',by:'sorrel',st:'Draft · waits on the bundle goal',src:'From 2 saved sources'},
+    {id:'m3',type:'Video',t:'30-second glaze reveal for Instagram',by:'you',st:'Rough cut · 0:30',src:'Your kiln footage, 14 Dec'}
+  ]
+}}
+let S=fresh();
+const card=id=>S.cards.find(c=>c.id===id);
+const lane=id=>S.lanes.find(l=>l.id===id);
+const laneActive=l=>l.status!=='proposed'&&l.status!=='rejected';
+const visibleLanes=()=>S.lanes.filter(l=>l.status!=='rejected');
+const say=t=>{const l=$('#live');l.textContent='';setTimeout(()=>l.textContent=t,30)};
+
+/* ---------------- log + undo ---------------- */
+function addLog(text,a,by,undo,cardId){const e={id:'l'+(++S.seq),t:S.now,text,a,by,undo:undo||null,card:cardId||null,undone:false};S.log.push(e);return e}
+function snap(c){return{col:c.col,since:c.since,approved:c.approved,declined:c.declined,tier:c.tier}}
+function restore(c,s){Object.assign(c,s)}
+function doUndo(id){const e=S.log.find(x=>x.id===id);if(!e||!e.undo||e.undone)return;e.undo();e.undone=true;addLog('You undid: '+e.text,'you','You');say('Undone: '+e.text);render(true)}
+
+/* ---------------- moves ---------------- */
+function moveCard(c,to,src){
+  if(!c||c.col===to)return;
+  const s=snap(c),from=c.col;
+  /* moving a decision card out of Needs you is a decision: ask, never assume */
+  if(from==='needs'&&c.tier&&c.tier!=='alone'&&!c.approved&&(to==='doing'||to==='done')){
+    render();openCard(c.id,to==='doing'?'approve':'deny');
+    say(to==='doing'?'Moving this to Sorrel doing means approving it. Confirm in the panel.':'Moving this to Done means denying it. Confirm in the panel.');return}
+  c.col=to; c.since=S.now;
+  const e=addLog(`You moved "${c.t}" from ${colName(from)} to ${colName(to)}`,'you','You',()=>restore(c,s),c.id);
+  S.last=[e]; say(`Moved to ${colName(to)}.`);
+  render(true,[c.id]);
+}
+function approve(c){
+  const s=snap(c);c.approved=true;c.col='doing';c.since=S.now;
+  if(c.kind)S.approvals[c.kind]=(S.approvals[c.kind]||0)+1;
+  const e=addLog(`You approved "${c.t}"; Sorrel will finish it`,c.a,'You',()=>{restore(c,s);if(c.kind)S.approvals[c.kind]--},c.id);
+  S.last=[e];
+  if(c.kind&&TRUSTABLE[c.kind]&&!S.trust[c.kind]&&!S.offered[c.kind]&&S.approvals[c.kind]>=3){S.offered[c.kind]=true;S.offerOpen=c.kind}
+  say('Approved. Sorrel picks it up next hour.');
+  closeLayer();render(true,[c.id]);
+}
+function deny(c){
+  const s=snap(c);c.declined=true;c.col='done';c.since=S.now;
+  const e=addLog(`You declined "${c.t}"`,c.a,'You',()=>restore(c,s),c.id);S.last=[e];
+  say('Declined. Sorrel will not do it.');closeLayer();render(true,[c.id]);
+}
+function acceptTrust(k){
+  S.trust[k]=true;S.offerOpen=null;
+  const changed=S.cards.filter(c=>c.kind===k&&c.tier==='approval'&&c.col!=='done');
+  const olds=changed.map(c=>[c,snap(c)]);
+  changed.forEach(c=>{c.tier='alone';if(c.col==='needs'){c.col='doing';c.since=S.now}});
+  const e=addLog(`You let Sorrel handle ${KIND[k]} alone (still logged, undoable, revocable in Help)`,'you','You',()=>{S.trust[k]=false;olds.forEach(([c,s])=>restore(c,s))});
+  S.last=[e];say('Sorrel now handles '+KIND[k]+' alone.');render(true,changed.map(c=>c.id));
+}
+function revokeTrust(k){
+  S.trust[k]=false;
+  S.cards.filter(c=>c.kind===k&&c.col!=='done'&&c.tier==='alone').forEach(c=>{c.tier='approval';if(c.col==='doing'&&!c.approved){c.col='needs';c.since=S.now}});
+  const e=addLog(`You took back ${KIND[k]}: they need approval again`,'you','You');S.last=[e];say('Revoked.');render(true);
+}
+function laneDecision(l,ok){
+  const prev=l.status;l.status=ok?'accepted':'rejected';
+  const e=addLog(`You ${ok?'accepted':'rejected'} Sorrel's proposed goal "${l.title}"`,'sorrel','You',()=>{l.status=prev});
+  S.last=[e];say(ok?'Goal accepted. Sorrel can start on it.':'Goal rejected and hidden. Undo is in the strip above.');render(true);
+}
+
+/* ---------------- signature: +1 hour ---------------- */
+function step(){
+  S.now+=60;const moved=[],entries=[];
+  S.cards.filter(c=>c.col==='doing'&&c.a==='sorrel'&&laneActive(lane(c.lane))).forEach(c=>{
+    const s=snap(c);
+    if(c.tier==='alone'||c.approved){c.col='done';c.since=S.now;
+      entries.push(addLog(c.approved?`Sorrel finished "${c.t}" (you approved it)`:`Sorrel did "${c.t}" on its own (acts alone)`,'sorrel',c.approved?'You (approved)':'Policy: acts alone',()=>restore(c,s),c.id));
+    }else{c.col='needs';c.since=S.now;
+      entries.push(addLog(`Sorrel prepared "${c.t}" and stopped at Needs you`,'sorrel','Waiting for you',null,c.id));}
+    moved.push(c.id);
+  });
+  let cap=2-S.cards.filter(c=>c.col==='doing'&&c.a==='sorrel').length;
+  const rank=c=>(c.tier==='urgent'?0:c.tier==='approval'?1:2);
+  S.cards.filter(c=>c.col==='todo'&&c.a==='sorrel'&&laneActive(lane(c.lane))).sort((a,b)=>rank(a)-rank(b)||a.since-b.since).forEach(c=>{
+    if(cap<=0)return;cap--;const s=snap(c);c.col='doing';c.since=S.now;moved.push(c.id);
+    entries.push(addLog(`Sorrel picked up "${c.t}"`,'sorrel','Sorrel',()=>restore(c,s),c.id));
+  });
+  if(S.now>=120&&!S.ideaAdded){S.ideaAdded=true;const c={id:'c'+(++S.seq),lane:'g2',col:'ideas',a:'sorrel',tier:null,kind:null,t:'Idea: 10% off a second pot for repeat buyers',since:S.now};S.cards.push(c);moved.push(c.id);
+    entries.push(addLog(`Sorrel added an idea: "${c.t}"`,'sorrel','Sorrel',()=>{S.cards=S.cards.filter(x=>x!==c)},c.id));}
+  if(!entries.length){const w=S.cards.filter(c=>c.col==='needs').length;entries.push({id:'x',t:S.now,text:`Nothing Sorrel can do alone right now. ${w} card${w===1?'':'s'} wait in Needs you.`,a:'sorrel',by:'',undo:null})}
+  S.last=entries;say(fmtHM(S.now)+'. '+entries.map(e=>e.text).join('. '));
+  render(true,moved);
+}
+
+/* ---------------- home: pin + Sorrel fills the gaps ---------------- */
+const HOME=[
+  {id:'h-market',title:'Saturday market · Sat 19 Dec',d:'Goal: sell out at booth C1. 3 cards open, 1 needs you.',go:{lane:'g1'}},
+  {id:'h-etsy',title:'Etsy this week',d:'9 orders, 2 from repeat buyers (22%). Goal is 25%.',go:{lane:'g2'}},
+  {id:'h-box',title:'Kraft box order needs you',d:'$86, over your $50 limit.',reason:'Real deadline: supplier cut-off Thu 17 Dec for Friday delivery.',go:{card:'c3'},live:()=>card('c3').col==='needs'},
+  {id:'h-frost',title:'Etsy question waiting',d:'"Is the speckled planter frost-safe?" Sorrel drafted a reply.',reason:'Oldest wait on your plate.',go:{card:'c6'},live:()=>card('c6').col==='needs'},
+  {id:'h-insta',title:'Instagram stall preview is ready',d:'Sorrel drafted it and stopped for your OK.',reason:'Just arrived in Needs you; best posted by Thursday evening.',go:{card:'c2'},live:()=>card('c2').col==='needs'},
+  {id:'h-bundle',title:'Proposed goal: Holiday gift bundles',d:'Sorrel suggested this. Nothing starts until you accept.',reason:'New proposal backed by 3 saved sources.',go:{lane:'g3'},live:()=>lane('g3').status==='proposed'},
+  {id:'h-sign',title:'Market stall sign (draft)',d:'Doc · price list half done.',reason:'You opened it yesterday and left it half-edited.',go:{mode:'make'}},
+  {id:'h-trend',title:'Source: gift search trends',d:'"succulent gift set" up 104% since November.',reason:'It backs the bundle proposal on your board.',go:{mode:'know'}},
+  {id:'h-restock',title:'Restock list',d:'Sorrel compiled what sold out at the last 4 markets.',reason:'Finished this morning; useful before you pack Friday.',go:{card:'c1'},live:()=>card('c1').col==='done'}
+];
+const homeItem=id=>HOME.find(h=>h.id===id);
+function homeLayout(){
+  const pins=S.home.pins,pinned=new Set(Object.values(pins));
+  const queue=HOME.filter(h=>h.reason&&!pinned.has(h.id)&&!S.home.rejected.includes(h.id)&&(!h.live||h.live()));
+  const out=[];let qi=0;
+  for(let i=0;i<6;i++){
+    if(pins[i]){out.push({i,kind:'pin',item:homeItem(pins[i])});continue}
+    const it=queue[qi++];out.push(it?{i,kind:'pick',item:it}:{i,kind:'open'});
+  }
+  return out;
+}
+function pinAt(i,id){S.home.pins[i]=id;addLog(`You pinned "${homeItem(id).title}" to Home slot ${i+1}`,'you','You');say('Pinned. It stays in slot '+(i+1)+'.');render()}
+function unpin(i){const id=S.home.pins[i];delete S.home.pins[i];addLog(`You unpinned "${homeItem(id).title}"; Sorrel will fill slot ${i+1}`,'you','You');say('Unpinned. Sorrel filled the slot.');render()}
+function notThis(id){S.home.rejected.push(id);addLog(`You said "Not this" to "${homeItem(id).title}"`,'you','You');const lay=homeLayout();const nx=lay.find(s=>s.kind==='pick'&&!Object.values(S.home.prev).includes(s.item.id));say(nx?'Sorrel offers: '+nx.item.title:'Nothing else pressing; the slot stays open.');render()}
+
+/* ---------------- render ---------------- */
+const MODES=[['home','Home'],['know','Know'],['do','Do'],['make','Make'],['log','Log']];
+function renderModes(){
+  const needs=S.cards.filter(c=>c.col==='needs'&&laneActive(lane(c.lane))).length;
+  $('#modes').innerHTML=MODES.map(([id,n],i)=>`<button data-mode="${id}" ${S.mode===id?'aria-current="page"':''} title="${n} (${i+1})">${n}${id==='do'&&needs?`<span class="n" aria-label="${needs} need you">${needs}</span>`:''}</button>`).join('');
+  $('#clock').textContent=fmtT(S.now);
+}
+function render(anim,movedIds){
+  const before={};
+  const A=anim&&!RM&&!S._boot&&!(S.mode==='do'&&S.view==='overview');if(A)$$('.card[data-id]').forEach(e=>before[e.dataset.id]=e.getBoundingClientRect());
+  renderModes();
+  const m=$('#main');
+  m.innerHTML=S.mode==='home'?viewHome():S.mode==='know'?viewKnow():S.mode==='make'?viewMake():S.mode==='log'?viewLog():viewDo();
+  m.insertAdjacentHTML('beforeend',`<footer class="about"><span>Concept variant 10 · Team board</span><span>Scripted sample data, no backend.</span><span>Sample business: Rooted Craft Co.</span></footer>`);
+  if(S.mode==='do'&&S.view==='overview')initCanvas();
+  (movedIds||[]).forEach(id=>{const e=$(`.card[data-id="${id}"]`);if(e){e.classList.add('just');setTimeout(()=>e.classList.remove('just'),1800)}});
+  if(A)$$('.card[data-id]').forEach(e=>{const b=before[e.dataset.id];if(!b)return;const a=e.getBoundingClientRect();const dx=b.left-a.left,dy=b.top-a.top;if(Math.abs(dx)+Math.abs(dy)>1&&e.animate)e.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:'none'}],{duration:520,easing:'cubic-bezier(.2,.75,.2,1)'})});
+}
+
+function tierTag(c){
+  if(!c.tier)return '';
+  const due=c.due&&c.tier==='urgent'?` · due ${fmtDate(c.due)}`:'';
+  return `<span class="tier ${c.tier}" title="${esc(TIERWHY[c.tier])} Set by the policy gate.">${TIER[c.tier]}${due}</span>`;
+}
+function cardHTML(c,still){
+  const waiting=c.col==='needs',mins=S.now-c.since;
+  const ageTxt=c.col==='done'?(c.declined?'declined':'done')+' '+age(mins)+' ago':waiting?'waiting '+age(mins):c.col==='doing'?'started '+age(mins)+' ago':'added '+age(mins)+' ago';
+  const full=`${c.t}. ${ACT[c.a]}. ${colName(c.col)}. ${c.tier?TIER[c.tier]+'.':''} ${ageTxt}.${still?' Press Enter to open this goal as a page.':''}`;
+  return `<article class="card a-${c.a}${c.declined?' declined':''}" draggable="${still?'false':'true'}" tabindex="${still?'-1':'0'}" data-id="${c.id}" aria-label="${esc(full)}" title="${esc(c.t)}">
+    <div class="row1">${who(c.a)}${tierTag(c)}${c.due&&c.tier!=='urgent'?`<span class="flag">Due ${fmtDate(c.due)}</span>`:''}</div>
+    <h3>${esc(c.t)}</h3>
+    <div class="row2"><span class="age${waiting&&mins>=1440?' old':''}">${ageTxt}</span><span class="sp"><button class="btn small mv" data-move="${c.id}" aria-label="Move ${esc(c.t)} to another column" title="Move to… (M)">Move…</button></span></div>
+  </article>`;
+}
+function laneHead(l,mode){
+  const cnt=S.cards.filter(c=>c.lane===l.id).length;
+  let meta=l.status==='proposed'?'':l.by==='you'?'Your goal':l.status==='accepted'?'Accepted · proposed by Sorrel':'';
+  if(l.date)meta+=(meta?' · ':'')+'by '+fmtDate(l.date);
+  if(!l.date&&l.id!=='g0')meta+=(meta?' · ':'')+'no date';
+  const acts=[];
+  if(l.status==='proposed')acts.push(`<button class="btn small primary" data-accept="${l.id}">Accept goal</button><button class="btn small" data-reject="${l.id}">Reject</button>`);
+  if(mode!=='locked')acts.push(`<button class="btn small" data-lock="${l.id}" title="Open this goal as its own page">Open goal page</button>`);
+  return `<header class="lanehead">${l.status==='proposed'?`<span class="tag">${mk('sorrel')} Proposed by Sorrel</span>`:who(l.by==='system'?'system':l.by)}<h2>${esc(l.title)}</h2><span class="meta">${esc(meta)} · ${cnt} card${cnt===1?'':'s'}</span><span class="acts">${acts.join('')}</span></header>`;
+}
+function laneCells(l,still){
+  return `<div class="grid5 cells">${COLS.map(col=>{
+    const cs=S.cards.filter(c=>c.lane===l.id&&c.col===col.id);
+    const hold=l.status==='proposed'&&col.id==='todo'?'<div class="hold">Sorrel waits for you to accept this goal.</div>':'';
+    return `<div class="cell ${col.id}" data-col="${col.id}" data-lane="${l.id}" aria-label="${esc(l.title)}: ${col.n}, ${cs.length} cards">${still?`<div class="cnt" aria-hidden="true">${cs.length}</div>`:''}${cs.map(c=>cardHTML(c,still)).join('')}${hold}${cs.length?'':`<div class="empty">${still?'Empty':'Drop a card here'}</div>`}</div>`}).join('')}</div>`;
+}
+/* ---------------- overview canvas ---------------- */
+function viewCanvas(){
+  const ls=visibleLanes();
+  return `<div class="cvbar" role="toolbar" aria-label="Canvas zoom"><button class="btn small" data-zoom="out" title="Zoom out (−)">− Zoom out</button><button class="btn small" data-zoom="in" title="Zoom in (+)">+ Zoom in</button><button class="btn small" data-zoom="fit" title="Fit every goal on screen (0)">Fit all</button><span class="pct" id="cvpct">100%</span>
+  <span class="hint">Drag to pan. Pinch or Ctrl+scroll to zoom. Far out you see counts; closer in, the cards. <b>Click a goal to lock into it as a page.</b> No canvas for you? Pick <b>Tabs</b>.</span></div>
+  <div class="canvas" id="cv" tabindex="0" role="region" aria-label="Goals canvas. Plus and minus zoom, arrow keys pan, 0 fits everything. Each goal has an Open goal page button."><div class="world" id="world">${ls.map(l=>`<section class="tile${l.status==='proposed'?' proposed':''}" data-tile="${l.id}" aria-label="Goal: ${esc(l.title)}">${laneHead(l)}${colHeads([l.id])}${laneCells(l,true)}</section>`).join('')}</div></div>`;
+}
+const CV={z:null,tx:0,ty:0,fit:true,from:null,moved:false};
+function cvEls(){return{cv:$('#cv'),w:$('#world')}}
+function cvFit(){const {cv,w}=cvEls();const cw=cv.clientWidth,ch=cv.clientHeight,W=w.offsetWidth,H=w.offsetHeight;const one=cv.clientWidth<760;
+  const z=one?cw/W:Math.min(cw/W,ch/H);return{z,tx:(cw-W*z)/2,ty:one?0:Math.max(0,(ch-H*z)/2)}}
+function cvTile(id){const {cv}=cvEls();const t=$(`[data-tile="${id}"]`);if(!t)return null;const cw=cv.clientWidth;const z=Math.min(1,(cw-24)/t.offsetWidth);
+  return{z,tx:-t.offsetLeft*z+(cw-t.offsetWidth*z)/2,ty:-t.offsetTop*z+12}}
+function cvClasses(z){const {cv}=cvEls();cv.classList.toggle('far',z<.8);cv.classList.toggle('vfar',z<.42)}
+function cvApply(v,anim){const {cv,w}=cvEls();if(!cv)return;
+  w.classList.toggle('anim',!!anim&&!RM);w.style.transform=`translate(${v.tx}px,${v.ty}px) scale(${v.z})`;cvClasses(v.z);
+  cv.style.backgroundSize=`${24*v.z}px ${24*v.z}px`;cv.style.backgroundPosition=`${v.tx}px ${v.ty}px`;
+  const p=$('#cvpct');if(p)p.textContent=Math.round(v.z*100)+'%'}
+function initCanvas(){
+  const {cv,w}=cvEls();if(!cv)return;
+  w.style.gridTemplateColumns=cv.clientWidth<760?'1040px':'repeat(2,1040px)';
+  if(CV.fit||CV.z==null){let f=cvFit();cvClasses(f.z);f=cvFit();cvClasses(f.z);f=cvFit();Object.assign(CV,f)}
+  if(CV.from&&!RM){const id=CV.from;CV.from=null;cvClasses(.5);const t=cvTile(id);if(t){cvApply(t,false);requestAnimationFrame(()=>requestAnimationFrame(()=>cvApply(CV,true)));return}}
+  CV.from=null;cvApply(CV,false);
+}
+function cvZoomAt(f,px,py){const {cv}=cvEls();if(!cv)return;if(px==null){px=cv.clientWidth/2;py=cv.clientHeight/2}
+  const nz=Math.max(.12,Math.min(1.6,CV.z*f));CV.tx=px-(px-CV.tx)*nz/CV.z;CV.ty=py-(py-CV.ty)*nz/CV.z;CV.z=nz;CV.fit=false;cvApply(CV,false)}
+function cvZoom(k){if(k==='fit'){CV.fit=true;initCanvas();say('Fitted every goal.');return}cvZoomAt(k==='in'?1.25:.8)}
+function zoomInto(id){
+  const go=()=>{S.view='locked';S.lockLane=id;S._zin=true;render();$('#main').focus({preventScroll:true})};
+  const t=cvEls().cv&&cvTile(id);if(!t||RM)return go();
+  CV.fit=false;cvApply(t,true);setTimeout(go,430);
+}
+(function canvasPointers(){
+  const pts=new Map();let start=null,pinch=null;
+  document.addEventListener('pointerdown',e=>{const cv=e.target.closest&&e.target.closest('#cv');if(!cv)return;
+    pts.set(e.pointerId,{x:e.clientX,y:e.clientY});CV.moved=false;
+    if(pts.size===1)start={x:e.clientX,y:e.clientY,tx:CV.tx,ty:CV.ty,id:e.pointerId};
+    if(pts.size===2){const [a,b]=[...pts.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y)}}});
+  document.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;const cv=$('#cv');if(!cv)return;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(pts.size===2&&pinch){const [a,b]=[...pts.values()];const d=Math.hypot(a.x-b.x,a.y-b.y);const r=cv.getBoundingClientRect();
+      cvZoomAt(d/pinch.d,(a.x+b.x)/2-r.left,(a.y+b.y)/2-r.top);pinch.d=d;CV.moved=true;return}
+    if(!start||e.pointerId!==start.id)return;const dx=e.clientX-start.x,dy=e.clientY-start.y;
+    if(!CV.moved&&Math.abs(dx)+Math.abs(dy)<5)return;
+    if(!CV.moved){CV.moved=true;cv.classList.add('panning');try{cv.setPointerCapture(e.pointerId)}catch(_){}}
+    CV.tx=start.tx+dx;CV.ty=start.ty+dy;CV.fit=false;cvApply(CV,false)});
+  const end=e=>{pts.delete(e.pointerId);if(pts.size<2)pinch=null;if(!pts.size){start=null;const cv=$('#cv');cv&&cv.classList.remove('panning')}};
+  document.addEventListener('pointerup',end);document.addEventListener('pointercancel',end);
+  document.addEventListener('wheel',e=>{const cv=e.target.closest&&e.target.closest('#cv');if(!cv)return;e.preventDefault();
+    if(e.ctrlKey||e.metaKey){const r=cv.getBoundingClientRect();cvZoomAt(Math.exp(-e.deltaY*.01),e.clientX-r.left,e.clientY-r.top)}
+    else{CV.tx-=e.shiftKey?e.deltaY:e.deltaX;CV.ty-=e.shiftKey?0:e.deltaY;CV.fit=false;cvApply(CV,false)}},{passive:false});
+  addEventListener('resize',()=>{if(S.mode==='do'&&S.view==='overview'&&CV.fit)initCanvas()});
+})();
+function colHeads(laneIds){
+  return `<div class="grid5 colheads" aria-hidden="true">${COLS.map(c=>{const n=S.cards.filter(x=>x.col===c.id&&laneIds.includes(x.lane)).length;return `<div class="colhead ${c.id}"><div>${c.n} <span class="c">${n}</span><small>${c.h}</small></div></div>`}).join('')}</div>`;
+}
+function mpick(laneIds){
+  return `<div class="mpick" role="tablist" aria-label="Column to show">${COLS.map(c=>{const n=S.cards.filter(x=>x.col===c.id&&laneIds.includes(x.lane)).length;return `<button role="tab" data-mcol="${c.id}" aria-selected="${S.mcol===c.id}">${c.n} ${n}</button>`}).join('')}</div>`;
+}
+function activityStrip(){
+  const items=S.last.length?S.last:[{text:'Press "+1 hour" to watch Sorrel move its own cards. Anything that needs you stops in Needs you.',undo:null,id:'x'}];
+  return `<div class="activity" role="status"><span class="t">${S.last.length?fmtHM(S.now):'Tip'}</span><ul>${items.slice(0,3).map(e=>`<li>${mk(e.a||'sorrel')} ${esc(e.text)} ${e.undo&&!e.undone?`<button class="btn small" data-undo="${e.id}">Undo</button>`:''}</li>`).join('')}${items.length>3?`<li class="more">and ${items.length-3} more in the log</li>`:''}</ul><button class="btn small ghost" data-mode="log">Open log</button></div>`;
+}
+function offerHTML(){
+  const k=S.offerOpen;if(!k)return '';
+  return `<div class="offer" role="region" aria-label="Trust offer">${mk('sorrel')}<p><b>You have approved ${S.approvals[k]} ${KIND[k]}.</b> Want Sorrel to handle these on its own? Each one is still logged with Undo, and you can take it back any time in Help.</p><button class="btn primary" data-trust="${k}">Let Sorrel do these</button><button class="btn" data-trustno="${k}">Not now</button></div>`;
+}
+function viewDo(){
+  const v=S.view;
+  const head=`<div class="ph"><div><h1>Do</h1><p class="sub">${v==='overview'?'Every goal on one canvas. Zoom out for the shape of the week; click a goal to lock into it as a page.':v==='tabs'?'One plain list per column. Same cards, no board.':'Goals are rows. Cards move left to right. Sorrel moves its own cards and stops at <b>Needs you</b>.'}</p></div>
+  <div class="right"><button class="btn primary" id="tick" title="Advance the demo clock one hour (H)">+1 hour</button>
+  <div class="seg" role="group" aria-label="View"><span class="lbl">View</span>
+    <button data-view="overview" aria-pressed="${v==='overview'||v==='locked'}" title="Zoomable canvas of every goal; click one to lock into its page (O)">Overview</button>
+    <button data-view="board" aria-pressed="${v==='board'}" title="Full board, every goal as a row (B)">Board</button>
+    <button data-view="tabs" aria-pressed="${v==='tabs'}" title="Plain tabs and lists, no board or canvas (T)">Tabs</button></div></div></div>`;
+  let body='';
+  if(v==='tabs')body=viewTabs();
+  else if(v==='locked'&&S.lockLane&&lane(S.lockLane)&&lane(S.lockLane).status!=='rejected'){
+    const l=lane(S.lockLane);
+    body=`<nav class="crumbs" aria-label="Breadcrumb"><button data-view="overview" title="Zoom back out to the canvas">All goals (canvas)</button><span aria-hidden="true">›</span><span>${esc(l.title)}</span><span aria-hidden="true">·</span><button data-view="board">Back to full board</button></nav>
+    <dl class="goalinfo"><div><dt>Owner</dt><dd>${l.status==='proposed'?'Proposed by Sorrel':l.by==='you'?'You':ACT[l.by]}</dd></div><div><dt>Target date</dt><dd>${l.date?fmtDate(l.date):'No date set'}</dd></div><div><dt>Success looks like</dt><dd>${esc(l.measure)}</dd></div><div><dt>Why</dt><dd>${esc(l.why)}</dd></div></dl>
+    <div class="board zoomin" data-mcol="${S.mcol}">${colHeads([l.id])}${mpick([l.id])}<section class="lane${l.status==='proposed'?' proposed':''}">${laneHead(l,'locked')}${laneCells(l)}</section></div>`;
+  }else if(v==='overview'){
+    body=viewCanvas();
+  }else{
+    const ls=visibleLanes(),ids=ls.map(l=>l.id);
+    body=`<div class="board${S._zin?' zoomin':''}" data-mcol="${S.mcol}">${colHeads(ids)}${mpick(ids)}${ls.map(l=>`<section class="lane${l.status==='proposed'?' proposed':''}" aria-label="Goal: ${esc(l.title)}">${laneHead(l)}${laneCells(l)}</section>`).join('')}</div>`;
+  }
+  S._zin=false;
+  return head+activityStrip()+offerHTML()+body;
+}
+function viewTabs(){
+  const ids=visibleLanes().map(l=>l.id);
+  const cs=S.cards.filter(c=>c.col===S.tab&&ids.includes(c.lane));
+  return `<div class="tabs" role="tablist" aria-label="Columns">${COLS.map(c=>`<button role="tab" data-tab="${c.id}" aria-selected="${S.tab===c.id}">${c.n} (${S.cards.filter(x=>x.col===c.id&&ids.includes(x.lane)).length})</button>`).join('')}</div>
+  <div class="list" role="tabpanel"><div class="lrow head"><span>Who</span><span>Card</span><span>Goal</span><span>Tier</span><span>Age</span><span></span></div>
+  ${cs.length?cs.map(c=>{const mins=S.now-c.since;return `<div class="lrow a-${c.a}">${who(c.a)}<span class="t">${esc(c.t)}</span><span class="g">${esc(lane(c.lane).title)}</span><span>${tierTag(c)||'<span class="g">No tier</span>'}</span><span class="age${c.col==='needs'&&mins>=1440?' old':''}">${c.col==='needs'?'waiting ':''}${age(mins)}</span><span class="a"><button class="btn small" data-open="${c.id}">Open</button><button class="btn small" data-move="${c.id}">Move…</button></span></div>`}).join(''):'<div class="lrow"><span class="g">Nothing here.</span></div>'}</div>`;
+}
+function viewHome(){
+  const lay=homeLayout();const np=lay.filter(s=>s.kind==='pin').length,nk=lay.filter(s=>s.kind==='pick').length;
+  const prev=S.home.prev;S.home.prev={};
+  const html=lay.map(s=>{
+    const changed=prev[s.i]!==undefined&&prev[s.i]!==(s.item&&s.item.id);S.home.prev[s.i]=s.item?s.item.id:null;
+    if(s.kind==='pin')return `<article class="slot pinned"><div class="sh"><span class="num">Slot ${s.i+1}</span>${mk('you')}<span class="lab">Pinned by you</span><span>Stays here</span></div><h3>${esc(s.item.title)}</h3><p class="d">${esc(s.item.d)}</p><div class="acts"><button class="btn small" data-go="${s.item.id}">Open</button><button class="btn small ghost" data-unpin="${s.i}">Unpin</button></div></article>`;
+    if(s.kind==='pick')return `<article class="slot picked${changed?' fresh':''}"><div class="sh"><span class="num">Slot ${s.i+1}</span>${mk('sorrel')}<span class="lab">Sorrel picked</span><span>Open slot, filled for now</span></div><h3>${esc(s.item.title)}</h3><p class="d">${esc(s.item.d)}</p><p class="why"><b>Why:</b> ${esc(s.item.reason)}</p><div class="acts"><button class="btn small" data-go="${s.item.id}">Open</button><button class="btn small primary" data-pin="${s.i}|${s.item.id}" title="Keep it in this slot">Pin</button><button class="btn small" data-not="${s.item.id}" title="Sorrel offers the next thing">Not this</button></div></article>`;
+    return `<article class="slot openslot"><div class="sh"><span class="num">Slot ${s.i+1}</span></div><p class="d">Nothing else needs you right now, so Sorrel left this open.</p><button class="btn small" data-reask="1">Show what I skipped</button></article>`;
+  }).join('');
+  return `<div class="ph"><div><h1>Home</h1><p class="sub">Pin things where you want them. Every slot you leave open, Sorrel fills with what matters now and says why.</p></div><div class="right"><span class="concept" style="border-style:solid">${np} pinned by you · ${nk} picked by Sorrel</span></div></div>
+  <div class="homeintro">${mk('sorrel')}<p><b>Pinned slots never move.</b> Solid edge: you pinned it. Dashed edge: Sorrel filled an open slot for now. Press <b>Pin</b> to keep a pick, <b>Not this</b> to see Sorrel's next choice, or <b>Unpin</b> to hand a slot back. Time passing on the board (Do → +1 hour) changes what Sorrel picks.</p></div>
+  <div class="slots">${html}</div>
+  <div class="legend"><span>${mk('you')} You: solid stripe</span><span>${mk('sorrel')} Sorrel: double stripe, round avatar</span><span>${mk('gate')} Policy gate: dashed stripe, diamond</span><span>${mk('system')} System: dotted stripe, triangle</span></div>`;
+}
+function viewKnow(){
+  return `<div class="ph"><div><h1>Know</h1><p class="sub">Research Sorrel and you have done, and the sources behind it. Every source says where it came from and who saved it.</p></div></div>
+  <div class="two"><section class="panel"><h2>Research questions</h2>${S.research.map(r=>`<div class="item a-${r.a}">${who(r.a)}<h3>${esc(r.t)}</h3><p class="d">${esc(r.status)} · ${esc(r.d)}</p></div>`).join('')}
+    <form class="askrow" id="askForm"><label class="sr" for="askIn">Ask Sorrel to look into something</label><input id="askIn" placeholder="Ask Sorrel to look into…" autocomplete="off"><button class="btn primary">Ask Sorrel</button></form></section>
+  <section class="panel"><h2>Saved sources (${S.sources.length})</h2>${S.sources.map(s=>`<div class="item ${s.saved.startsWith('Sorrel')?'a-sorrel':''}"><h3>${esc(s.t)}</h3><p class="d"><q>${esc(s.q)}</q></p><p class="prov">From: ${esc(s.from)} · Saved by ${esc(s.saved)}</p><p class="prov">Used in: ${esc(s.used)}</p></div>`).join('')}</section></div>`;
+}
+function viewMake(){
+  const th=t=>t==='Video'?'<div class="thumb"><span class="play">Video · 0:30 · timeline</span></div>':`<div class="thumb ${t==='Deck'?'deck':''}">${[18,34,50,66,82].map((y,i)=>`<i style="top:${y}px;${i===0?'height:11px;right:45%':''}"></i>`).join('')}</div>`;
+  return `<div class="ph"><div><h1>Make</h1><p class="sub">Docs, decks and videos. Sorrel drafts from your saved sources; you finish and share. Sharing outside the workspace always needs your approval.</p></div>
+  <div class="right"><button class="btn" data-new="Doc">New doc</button><button class="btn" data-new="Deck">New deck</button><button class="btn" data-new="Video">New video</button></div></div>
+  <div class="makes">${S.made.map(m=>`<article class="panel"><div class="sh" style="display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap">${who(m.by)}<span class="tier alone">${m.type}</span></div>${th(m.type)}<h3 style="margin:8px 0 2px;font-size:14px;overflow-wrap:anywhere">${esc(m.t)}</h3><p class="d" style="color:var(--muted)">${esc(m.st)}</p><p class="prov">${esc(m.src)}</p></article>`).join('')}</div>`;
+}
+function viewLog(){
+  const rows=[...S.log].reverse();
+  return `<div class="ph"><div><h1>Log</h1><p class="sub">What happened, who did it and who decided. Undo appears only where it can really be undone.</p></div></div>
+  <div class="logt"><div class="lg head"><span>When</span><span>What happened</span><span>Who did it</span><span>Who decided</span><span></span></div>
+  ${rows.map(e=>`<div class="lg${e.undone?' undone':''}"><span class="w">${fmtT(e.t)}</span><span class="x">${esc(e.text)}</span>${who(e.a)}<span>${esc(e.by)}</span><span>${e.undo&&!e.undone?`<button class="btn small" data-undo="${e.id}">Undo</button>`:e.undone?'<span class="w">undone</span>':''}</span></div>`).join('')}</div>`;
+}
+
+/* ---------------- layers: drawer, dialogs, menu ---------------- */
+let lastFocus=null;
+function openLayer(html,focusSel){if(!$('#layer').contains(document.activeElement))lastFocus=document.activeElement;$('#layer').innerHTML=html;const f=$(focusSel||'#layer button',$('#layer'));if(f)f.focus()}
+function closeLayer(){const had=$('#layer').innerHTML;$('#layer').innerHTML='';if(had&&lastFocus&&document.contains(lastFocus))lastFocus.focus()}
+function openCard(id,confirm){
+  const c=card(id);if(!c)return;const l=lane(c.lane);const mins=S.now-c.since;
+  const decision=c.col==='needs'&&c.tier&&c.tier!=='alone'&&!c.approved;
+  c.thread=c.thread||[];
+  const lastUndo=[...S.log].reverse().find(e=>e.card===c.id&&e.undo&&!e.undone);
+  const pinnedIds=Object.values(S.home.pins);
+  openLayer(`<div class="scrim" data-close></div><aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="dt">
+  <header><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px">${who(c.a)}<h2 id="dt">${esc(c.t)}</h2></div><button class="btn small" data-close>Close</button></header>
+  <div class="body">
+    <dl class="facts"><dt>Goal</dt><dd>${esc(l.title)}</dd><dt>Column</dt><dd>${colName(c.col)}${c.declined?' (declined)':''}</dd>
+    <dt>Tier</dt><dd>${c.tier?`${tierTag(c)}<br><span style="color:var(--muted);font-size:12px">${esc(TIERWHY[c.tier])} ${mk('gate')} Set by the policy gate, not by Sorrel.</span>`:'No tier: this is a note or your own task.'}</dd>
+    <dt>${c.col==='needs'?'Waiting':'Age'}</dt><dd class="age${c.col==='needs'&&mins>=1440?' old':''}">${age(mins)} (since ${fmtT(c.since)})</dd>
+    ${c.due?`<dt>Due</dt><dd>${fmtDate(c.due)} (real deadline)</dd>`:''}${c.kind?`<dt>Kind</dt><dd>${KIND[c.kind]}${S.trust[c.kind]?' · trusted to act alone':''}</dd>`:''}</dl>
+    ${c.draft?`<div class="sec"><h3>Sorrel's draft</h3><div class="msg"><span>${mk('sorrel')}</span><div class="bub">${esc(c.draft)}</div></div></div>`:''}
+    ${c.why||c.thread.length?`<div class="sec"><h3>${decision?'Talk it through before you decide':'Discussion'}</h3><div class="thread" id="thread">${c.thread.map(m=>`<div class="msg ${m.w}"><span>${mk(m.w)}</span><div class="bub">${esc(m.x)}</div></div>`).join('')||'<p style="color:var(--muted);font-size:12px">Ask a question; Sorrel answers here.</p>'}</div>
+      ${c.why?`<div class="chips" style="margin-top:8px"><button class="btn small" data-ask="why">Why this?</button><button class="btn small" data-ask="wait">What if I wait?</button></div>`:''}
+      <form class="askrow" id="cardAsk"><label class="sr" for="cardAskIn">Ask Sorrel about this card</label><input id="cardAskIn" placeholder="Ask Sorrel about this…" autocomplete="off"><button class="btn">Ask</button></form></div>`:''}
+    <div class="sec"><h3>Move to</h3><div class="movegrid">${COLS.map(k=>`<button class="btn small" data-moveto="${k.id}" ${k.id===c.col?'disabled':''}>${k.n}</button>`).join('')}</div></div>
+    <div class="sec" style="display:flex;gap:6px;flex-wrap:wrap">${(()=>{const hi=HOME.find(h=>h.go&&h.go.card===c.id);return hi?`<button class="btn small" data-pincard="${hi.id}" ${pinnedIds.includes(hi.id)?'disabled':''}>${pinnedIds.includes(hi.id)?'Pinned to Home':'Pin to Home'}</button>`:''})()}
+      ${lastUndo?`<button class="btn small" data-undo="${lastUndo.id}" title="${esc(lastUndo.text)}">Undo last change</button>`:''}</div>
+  </div>
+  ${decision?(confirm==='approve'?`<div class="decide confirm" role="alertdialog" aria-labelledby="cq"><p class="q" id="cq"><b>Approve this?</b> Sorrel will ${c.kind==='purchase'?'place the order':'finish it'} next hour. It is logged, and you can undo it from the strip or the Log until Sorrel acts.</p><button class="btn primary" data-approveyes="${c.id}">Yes, approve</button><button class="btn" data-confirmno="${c.id}">Cancel</button></div>`
+    :confirm==='deny'?`<div class="decide confirm" role="alertdialog" aria-labelledby="cq"><p class="q" id="cq"><b>Deny this?</b> Sorrel will not do it. The card goes to Done marked declined, and the log keeps an Undo.</p><button class="btn primary" data-denyyes="${c.id}">Yes, deny</button><button class="btn" data-confirmno="${c.id}">Cancel</button></div>`
+    :`<div class="decide"><button class="btn primary" data-approve="${c.id}">Approve…</button><button class="btn" data-deny="${c.id}">Deny…</button><span style="color:var(--muted);font-size:12px">You confirm on the next step. Both are logged.</span></div>`):''}
+  </aside>`,confirm?'.decide.confirm .btn.primary':'[data-close].btn');
+  $('#layer').dataset.card=id;
+}
+function cardAsk(kind,text){
+  const c=card($('#layer').dataset.card);if(!c)return;c.thread=c.thread||[];
+  const q=kind==='why'?'Why this?':kind==='wait'?'What if I wait?':text;
+  const a=kind==='why'?c.why:kind==='wait'?c.wait:`Good question. Based on what I know about Rooted Craft Co, I would still ${c.col==='needs'?'suggest approving':'go ahead'}; ${c.why?c.why.split('.')[0].toLowerCase()+'.':'nothing urgent depends on it.'}`;
+  c.thread.push({w:'you',x:q},{w:'sorrel',x:a||'No more detail on this one.'});
+  openCard(c.id);const t=$('#thread');if(t)t.lastElementChild.scrollIntoView({block:'nearest'});say('Sorrel: '+a);
+}
+function openMenu(id,anchor){
+  const c=card(id);closeMenu();
+  const m=document.createElement('div');m.className='menu';m.setAttribute('role','menu');m.setAttribute('aria-label','Move card to');
+  m.innerHTML=`<div class="mh">Move to…</div>`+COLS.map(k=>`<button role="menuitem" data-mto="${k.id}" ${k.id===c.col?'disabled':''}>${k.n}${k.id===c.col?' (here)':''}</button>`).join('');
+  document.body.appendChild(m);
+  const r=anchor.getBoundingClientRect(),mw=m.offsetWidth,mh=m.offsetHeight;
+  let x=Math.min(r.left,innerWidth-mw-8),y=r.bottom+4;if(y+mh>innerHeight-8)y=Math.max(8,r.top-mh-4);
+  m.style.left=Math.max(8,x)+'px';m.style.top=y+'px';m.dataset.card=id;menuAnchor=anchor;
+  const f=m.querySelector('button:not(:disabled)');f&&f.focus();
+}
+let menuAnchor=null;
+function closeMenu(ret){const m=$('.menu');if(m){m.remove();if(ret&&menuAnchor&&document.contains(menuAnchor))menuAnchor.focus()}}
+
+const INTRO=[
+  ['This is your team board','Goals are rows. Work moves left to right: <b>Ideas → To do → Sorrel doing → Needs you → Done</b>. Drag cards, or use <b>Move…</b> on any card (keyboard: focus a card, press <kbd>M</kbd>).'],
+  ['Sorrel is a teammate','Sorrel\'s cards have a round <b>SO</b> avatar and a double stripe. It moves its own cards. Anything that needs your OK stops in <b>Needs you</b>, with how long it has waited. Press <b>+1 hour</b> to watch.'],
+  ['Talk before you decide','Open a card in Needs you to ask <b>Why this?</b> or <b>What if I wait?</b>, then Approve or Deny. After three approvals of one kind, Sorrel offers to handle them alone. You can take that back any time.'],
+  ['Home: you pin, Sorrel fills the gaps','On Home, pinned slots never move. Every open slot shows a <b>Sorrel picked</b> item with its reason. <b>Pin</b> keeps it, <b>Not this</b> shows the next one.'],
+  ['Three ways to look','Use <b>View</b> on the board. <b>Overview</b> is a zoomable canvas of every goal: drag to pan, pinch or use the zoom buttons. Click a goal and it zooms in and locks into that goal as its own page. <b>Board</b> is the classic kanban. <b>Tabs</b> is a plain list per column with no board or canvas. Your choice is remembered.']
+];
+function showIntro(i){
+  i=i||0;const [h,p]=INTRO[i];
+  openLayer(`<div class="scrim top"></div><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="ih"><p class="step">Quick tour · ${i+1} of ${INTRO.length}</p><h2 id="ih">${h}</h2><p>${p}</p>
+  <div class="foot"><button class="btn ghost" data-introskip>Skip tour</button><span class="sp"></span>${i?`<button class="btn" data-intro="${i-1}">Back</button>`:''}${i<INTRO.length-1?`<button class="btn primary" data-intro="${i+1}">Next</button>`:'<button class="btn primary" data-introskip>Start</button>'}</div></div>`,'.dlg .btn.primary');
+}
+function showHelp(){
+  const tr=Object.keys(KIND).filter(k=>S.trust[k]);
+  openLayer(`<div class="scrim top" data-close></div><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="hh"><h2 id="hh">Help</h2>
+  <h3>Who is who (shape and word, not colour alone)</h3><ul><li>${mk('you')} <b>You</b>: solid stripe, square</li><li>${mk('sorrel')} <b>Sorrel</b>: double stripe, round SO avatar</li><li>${mk('gate')} <b>Policy gate</b>: dashed stripe, diamond. Sets every tier.</li><li>${mk('system')} <b>System</b>: dotted stripe, triangle</li></ul>
+  <h3>Tiers</h3><ul><li><b>Acts alone · logged</b>: Sorrel does it, with Undo in the log.</li><li><b>Needs approval</b>: Sorrel prepares it and stops in Needs you.</li><li><b>Urgent</b>: needs approval and has a real deadline.</li></ul>
+  <h3>Trusted to act alone</h3>${tr.length?`<ul>${tr.map(k=>`<li>${KIND[k]} <button class="btn small" data-revoke="${k}">Take back</button></li>`).join('')}</ul>`:'<p style="color:var(--muted)">Nothing yet. Approve three of one kind and Sorrel will ask.</p>'}
+  <h3>Keyboard</h3><div class="keys"><kbd>1</kbd><span>to <kbd>5</kbd> Home, Know, Do, Make, Log</span><kbd>H</kbd><span>+1 hour</span><kbd>M</kbd><span>Move the focused card</span><kbd>Alt ← →</kbd><span>Move the focused card one column</span><kbd>Enter</kbd><span>Open the focused card</span><kbd>O</kbd><span>Overview canvas · <kbd>B</kbd> Board · <kbd>T</kbd> Tabs (your choice is remembered)</span><kbd>+ −</kbd><span>On the canvas: zoom in and out; <kbd>0</kbd> fits every goal; arrow keys pan when the canvas has focus</span><kbd>?</kbd><span>This help</span><kbd>Esc</kbd><span>Close</span></div>
+  <div class="foot"><button class="btn" data-replay>Replay the tour</button><button class="btn ghost" data-reset>Reset demo</button><span class="sp"></span><button class="btn primary" data-close>Close</button></div></div>`,'.dlg .btn.primary');
+}
+function showAbout(){
+  openLayer(`<div class="scrim top" data-close></div><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="ah"><h2 id="ah">About this direction · Variant 10, Team board</h2>
+  <p>The familiar board people already know from Trello and GitHub Projects, with Sorrel as one more teammate on it. No new metaphor to learn: goals are swimlanes, work flows left to right, and the agent's whole contract is visible as one column called <b>Needs you</b>, where it always stops.</p>
+  <h3>Why it might work</h3><ul><li>Zero learning curve for anyone who has used a kanban board.</li><li>Agent autonomy is spatial: "how far right did Sorrel get on its own" is the tier.</li><li>Three ways in for three temperaments: Overview (a zoomable canvas with semantic zoom: counts far out, cards close in; click a goal to lock into it as a page), Board, and plain Tabs for people who dislike boards and canvases.</li></ul>
+  <h3>Risks</h3><ul><li>Boards get noisy past ~40 cards; Know and Make fit the board idiom less well.</li><li>Dragging a decision card out of Needs you is not the same as deciding, so the drawer opens and asks you to confirm approve or deny instead of assuming.</li></ul>
+  <p style="color:var(--muted);font-size:12px;margin-top:10px">Concept only. All data and agent behaviour are scripted. Dates are real calendar dates in a demo clock starting Tue 15 Dec 2026, 09:00.</p>
+  <div class="foot"><span class="sp"></span><button class="btn primary" data-close>Close</button></div></div>`,'.dlg .btn.primary');
+}
+
+/* ---------------- events ---------------- */
+function setMode(m){S.mode=m;closeMenu();render();$('#main').focus({preventScroll:true});window.scrollTo(0,0)}
+function setView(v){if(v==='overview'){CV.fit=true;CV.from=S.view==='locked'?S.lockLane:null}S.view=v;if(v!=='locked')store.set('rc10-view',v);if(v!=='locked')S.lockLane=null;S._zin=true;render()}
+function goHome(id){const h=homeItem(id);if(!h)return;const g=h.go;if(g.card){S.mode='do';if(S.view==='tabs')S.tab=card(g.card).col;render();openCard(g.card)}else if(g.lane){S.mode='do';S.view='locked';S.lockLane=g.lane;S._zin=true;render()}else setMode(g.mode)}
+document.addEventListener('click',e=>{
+  const t=e.target.closest('button,[data-close],[data-tile],.card');
+  if(!t){if(!e.target.closest('.menu'))closeMenu();return}
+  const d=t.dataset;
+  if(t.closest('#cv')&&CV.moved){CV.moved=false;return} /* it was a pan, not a click */
+  if(!t.closest('.menu')&&!d.move)closeMenu();
+  if(d.mode)return setMode(d.mode);
+  if(t.id==='tick')return step();
+  if(d.view)return setView(d.view);
+  if(d.lock){if(S.view==='overview')return zoomInto(d.lock);S.view='locked';S.lockLane=d.lock;S._zin=true;return render()}
+  if(d.accept)return laneDecision(lane(d.accept),true);
+  if(d.reject)return laneDecision(lane(d.reject),false);
+  if(d.mcol){S.mcol=d.mcol;return render()}
+  if(d.tab){S.tab=d.tab;render();const b=$(`[data-tab="${d.tab}"]`);b&&b.focus();return}
+  if(d.undo)return doUndo(d.undo);
+  if(d.trust)return acceptTrust(d.trust);
+  if(d.trustno){S.offerOpen=null;addLog(`You said not now to letting Sorrel handle ${KIND[d.trustno]} alone`,'you','You');return render()}
+  if(d.revoke){revokeTrust(d.revoke);return showHelp()}
+  if(d.move){e.stopPropagation();return openMenu(d.move,t)}
+  if(d.mto){const id=$('.menu').dataset.card;closeMenu();moveCard(card(id),d.mto);const c=$(`.card[data-id="${id}"]`);c&&c.focus();return}
+  if(d.open)return openCard(d.open);
+  if(d.approve)return openCard(d.approve,'approve');
+  if(d.deny)return openCard(d.deny,'deny');
+  if(d.approveyes)return approve(card(d.approveyes));
+  if(d.denyyes)return deny(card(d.denyyes));
+  if(d.confirmno){openCard(d.confirmno);const b=$('[data-approve]');b&&b.focus();return}
+  if(d.zoom)return cvZoom(d.zoom);
+  if(d.ask)return cardAsk(d.ask);
+  if(d.moveto){const id=$('#layer').dataset.card;closeLayer();return moveCard(card(id),d.moveto)}
+  if(d.pincard){const lay=homeLayout();const s=lay.find(x=>x.kind!=='pin');if(s){pinAt(s.i,d.pincard);openCard($('#layer').dataset.card)}return}
+  if(d.pin){const [i,id]=d.pin.split('|');return pinAt(+i,id)}
+  if(d.not)return notThis(d.not);
+  if(d.unpin)return unpin(+d.unpin);
+  if(d.go)return goHome(d.go);
+  if(d.reask){S.home.rejected=[];say('Sorrel shows the picks you skipped.');return render()}
+  if(d.new){const m={id:'m'+(++S.seq),type:d.new,t:'New '+d.new.toLowerCase()+' from your market research',by:'sorrel',st:'Sorrel is drafting · started '+fmtHM(S.now),src:`From ${S.sources.length} saved sources`};S.made.unshift(m);addLog(`Sorrel started a ${d.new.toLowerCase()} draft at your request`,'sorrel','You',()=>{S.made=S.made.filter(x=>x!==m)});say('Sorrel started a draft.');return render()}
+  if(d.intro!==undefined)return showIntro(+d.intro);
+  if(t.hasAttribute('data-introskip')){store.set('rc10-intro','done');return closeLayer()}
+  if(t.hasAttribute('data-replay'))return showIntro(0);
+  if(t.hasAttribute('data-reset')){S=fresh();closeLayer();return render()}
+  if(t.hasAttribute('data-close'))return closeLayer();
+  if(t.id==='helpBtn')return showHelp();
+  if(t.id==='aboutBtn')return showAbout();
+  if(t.id==='themeBtn')return toggleTheme();
+  if(d.tile)return zoomInto(d.tile);
+  if(t.classList.contains('card'))return S.view==='overview'?zoomInto(card(d.id).lane):openCard(d.id);
+});
+document.addEventListener('submit',e=>{
+  e.preventDefault();
+  if(e.target.id==='askForm'){const v=$('#askIn').value.trim();if(!v)return;S.research.unshift({id:'r'+(++S.seq),t:v,a:'sorrel',status:'Sorrel is researching · started '+fmtHM(S.now),d:'Sources will be saved here with where they came from.'});addLog(`You asked Sorrel to research "${v}"`,'you','You');say('Sorrel is on it.');render()}
+  if(e.target.id==='cardAsk'){const v=$('#cardAskIn').value.trim();if(v)cardAsk('free',v)}
+});
+document.addEventListener('keydown',e=>{
+  const typing=/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if(e.key==='Escape'){if($('.menu'))return closeMenu(true);if($('#layer').innerHTML){if($('[data-introskip]'))store.set('rc10-intro','done');return closeLayer()}}
+  const m=$('.menu');
+  if(m&&(e.key==='ArrowDown'||e.key==='ArrowUp')){e.preventDefault();const bs=$$('button:not(:disabled)',m);const i=bs.indexOf(document.activeElement);bs[(i+(e.key==='ArrowDown'?1:-1)+bs.length)%bs.length].focus();return}
+  if(typing||e.metaKey||e.ctrlKey)return;
+  if($('#layer').innerHTML){ // simple focus trap
+    if(e.key==='Tab'){const f=$$('#layer button:not(:disabled),#layer input');if(!f.length)return;const i=f.indexOf(document.activeElement);if(e.shiftKey&&i<=0){e.preventDefault();f[f.length-1].focus()}else if(!e.shiftKey&&i===f.length-1){e.preventDefault();f[0].focus()}}
+    return;
+  }
+  const fc=document.activeElement.closest&&document.activeElement.closest('.card');
+  if(fc&&document.activeElement===fc){
+    if(e.key==='Enter'){e.preventDefault();return fc.click()}
+    if(e.key==='m'||e.key==='M'){e.preventDefault();return openMenu(fc.dataset.id,fc.querySelector('.mv')||fc)}
+    if(e.altKey&&(e.key==='ArrowRight'||e.key==='ArrowLeft')){e.preventDefault();const c=card(fc.dataset.id);const i=COLS.findIndex(k=>k.id===c.col)+(e.key==='ArrowRight'?1:-1);if(i>=0&&i<COLS.length){moveCard(c,COLS[i].id);const n=$(`.card[data-id="${c.id}"]`);n&&n.focus()}return}
+  }
+  if(e.altKey)return;
+  if(/^[1-5]$/.test(e.key))return setMode(MODES[+e.key-1][0]);
+  if((e.key==='h'||e.key==='H')&&S.mode==='do')return step();
+  if(e.key==='?')return showHelp();
+  if(S.mode==='do'){
+    const k=e.key.toLowerCase();
+    if(k==='o')return setView('overview');
+    if(k==='b')return setView('board');
+    if(k==='t')return setView('tabs');
+    if(S.view==='overview'){
+      if(e.key==='-'||e.key==='_')return cvZoom('out');
+      if(e.key==='+'||e.key==='=')return cvZoom('in');
+      if(e.key==='0')return cvZoom('fit');
+      if(document.activeElement&&document.activeElement.id==='cv'&&/^Arrow/.test(e.key)){e.preventDefault();const s=60;
+        if(e.key==='ArrowLeft')CV.tx+=s;if(e.key==='ArrowRight')CV.tx-=s;if(e.key==='ArrowUp')CV.ty+=s;if(e.key==='ArrowDown')CV.ty-=s;CV.fit=false;return cvApply(CV,false)}
+    }else if(e.key==='-')return setView('overview');
+  }
+});
+/* drag and drop */
+let dragId=null;
+document.addEventListener('dragstart',e=>{const c=e.target.closest&&e.target.closest('.card');if(!c)return;dragId=c.dataset.id;c.classList.add('dragging');e.dataTransfer.effectAllowed='move';try{e.dataTransfer.setData('text/plain',dragId)}catch(_){}});
+document.addEventListener('dragend',e=>{$$('.dragging,.over').forEach(x=>x.classList.remove('dragging','over'));dragId=null});
+document.addEventListener('dragover',e=>{const cell=e.target.closest&&e.target.closest('.cell');if(!cell||!dragId)return;e.preventDefault();$$('.over').forEach(x=>x!==cell&&x.classList.remove('over'));cell.classList.add('over')});
+document.addEventListener('drop',e=>{const cell=e.target.closest&&e.target.closest('.cell');if(!cell||!dragId)return;e.preventDefault();const c=card(dragId);const toLane=cell.dataset.lane;if(c.lane!==toLane){const s=c.lane;c.lane=toLane;addLog(`You moved "${c.t}" to goal "${lane(toLane).title}"`,'you','You',()=>{c.lane=s},c.id)}moveCard(c,cell.dataset.col);if(c.col===cell.dataset.col&&c.lane===toLane)render(true,[c.id])});
+
+/* theme */
+function applyTheme(t){if(t)document.documentElement.dataset.theme=t;const dark=t==='dark';const b=$('#themeBtn');b.textContent=dark?'Light':'Dark';b.setAttribute('aria-pressed',String(dark));b.title=dark?'Switch to light':'Switch to dark'}
+function toggleTheme(){const dark=$('#themeBtn').getAttribute('aria-pressed')==='true';const t=dark?'light':'dark';store.set('rc10-theme',t);applyTheme(t)}
+
+/* boot */
+if(qs.get('theme'))applyTheme(qs.get('theme'));else applyTheme(store.get('rc10-theme'));
+if(qs.get('mode'))S.mode=qs.get('mode');
+if(qs.get('view'))S.view=qs.get('view');
+if(S.view==='locked')S.view='board';
+if(qs.get('lane')&&lane(qs.get('lane'))){S.view='locked';S.lockLane=qs.get('lane')}
+render();
+const st=+(qs.get('steps')||0);for(let i=0;i<st;i++){S._boot=true;step();S._boot=false}
+if(qs.get('open')&&card(qs.get('open')))openCard(qs.get('open'));
+if(qs.get('panel')==='help')showHelp();
+if(!qs.has('skipintro')&&!qs.get('open')&&!qs.get('panel')&&store.get('rc10-intro')!=='done')showIntro(0);
+})();
+</script>
+</body>
+</html>

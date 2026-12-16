@@ -1,0 +1,1027 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maistro Workspaces · Concept variant 03 · Generative UI (The Morning Edition)</title>
+<meta name="color-scheme" content="light dark">
+<style>
+:root{
+ --paper:#f3efe6;--paper2:#e9e4d7;--desk:#d6cfbf;--ink:#151412;--ink2:#36332d;--muted:#5c574e;
+ --hair:rgba(21,20,18,.24);--red:#b3221a;--red-on:#fff;--redwash:rgba(179,34,26,.07);
+ --sheet-shadow:0 1px 0 rgba(0,0,0,.08),0 22px 44px -24px rgba(40,30,10,.45);
+ --serif:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,"Times New Roman",serif;
+ --label:"Franklin Gothic Medium","Franklin Gothic","Arial Narrow","Helvetica Neue",Arial,sans-serif;
+ --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
+ --paper:#191813;--paper2:#22201a;--desk:#0e0d0a;--ink:#ece6d8;--ink2:#d3ccbc;--muted:#a69f90;
+ --hair:rgba(236,230,216,.24);--red:#ff7266;--red-on:#1a0705;--redwash:rgba(255,114,102,.09);
+ --sheet-shadow:0 1px 0 rgba(255,255,255,.04),0 22px 44px -24px rgba(0,0,0,.8);
+}}
+:root[data-theme=dark]{
+ --paper:#191813;--paper2:#22201a;--desk:#0e0d0a;--ink:#ece6d8;--ink2:#d3ccbc;--muted:#a69f90;
+ --hair:rgba(236,230,216,.24);--red:#ff7266;--red-on:#1a0705;--redwash:rgba(255,114,102,.09);
+ --sheet-shadow:0 1px 0 rgba(255,255,255,.04),0 22px 44px -24px rgba(0,0,0,.8);
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{background:var(--paper);overflow-x:hidden}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 var(--serif);-webkit-font-smoothing:antialiased;overflow-x:hidden}
+body.view-spread:not(.locked){overflow:hidden;height:100vh}
+button,select,input{font:inherit;color:inherit}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px;box-shadow:0 0 0 4px var(--paper)}
+.sr{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.lbl{font-family:var(--label);text-transform:uppercase;letter-spacing:.06em;font-size:12px}
+.muted{color:var(--muted)}
+.util .sm{display:none}
+
+/* ---------- buttons: square, ruled ---------- */
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:5px 11px;border:1px solid var(--ink);background:transparent;border-radius:0;cursor:pointer;font-family:var(--label);font-size:12.5px;letter-spacing:.05em;text-transform:uppercase;line-height:1.15;text-align:left;max-width:100%}
+.btn:hover{background:var(--ink);color:var(--paper)}
+.btn.pri{background:var(--ink);color:var(--paper)}
+.btn.pri:hover{background:transparent;color:var(--ink)}
+.btn.urg{background:var(--red);border-color:var(--red);color:var(--red-on)}
+.btn.urg:hover{background:transparent;color:var(--red)}
+.btn.quiet{border-color:var(--hair)}
+.btn.quiet:hover{border-color:var(--ink)}
+.btn[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.linkbtn{background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;text-underline-offset:3px;font:inherit}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+
+/* ---------- actor marks: shape + word, never colour alone ---------- */
+.actor{font-family:var(--label);font-size:12px;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;display:inline-flex;align-items:center;gap:5px}
+.actor .g{font-family:var(--serif);font-size:13px;letter-spacing:0;line-height:1}
+.tier{font-family:var(--label);font-size:12px;letter-spacing:.05em;text-transform:uppercase;border:1px solid var(--ink);padding:1px 6px;white-space:nowrap;display:inline-block}
+.tier.alone{border-style:dotted}
+.tier.urgent{border-color:var(--red);color:var(--red);font-weight:700}
+.age{font-family:var(--label);font-size:12px;letter-spacing:.04em;color:var(--muted);white-space:nowrap}
+.age.long{color:var(--ink);font-weight:700}
+.row .age{white-space:normal;min-width:0}
+
+/* ---------- top utility strip ---------- */
+.util{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;padding:8px clamp(12px,3vw,36px);border-bottom:1px solid var(--hair)}
+.util .concept{font-family:var(--label);font-size:12px;letter-spacing:.08em;text-transform:uppercase}
+.util .concept b{color:var(--red);font-weight:700}
+.util .tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--ink)}
+.seg .btn{border:0;min-height:30px}
+.seg .btn+.btn{border-left:1px solid var(--ink)}
+.seg-l{font-family:var(--label);font-size:12px;letter-spacing:.06em;text-transform:uppercase;margin-right:4px}
+
+/* ---------- masthead ---------- */
+.mast{padding:14px clamp(12px,3vw,36px) 0;text-align:center}
+.mast .ear{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-family:var(--label);font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2)}
+.mast h1{font-family:var(--serif);font-weight:700;font-size:clamp(32px,5.4vw,66px);line-height:1;margin:6px 0 4px;letter-spacing:-.01em}
+.mast .dateline{display:flex;justify-content:center;flex-wrap:wrap;gap:4px 18px;border-top:1px solid var(--ink);border-bottom:3px double var(--ink);padding:6px 0;font-size:14px;font-style:italic}
+.mast .dateline span{white-space:nowrap}
+body.view-spread:not(.locked) .mast{display:none}
+body:not(.on-front) .mast h1{font-size:clamp(26px,3.4vw,40px)}
+
+/* ---------- section nav + agent line ---------- */
+.nav{display:flex;flex-wrap:wrap;align-items:stretch;gap:0;padding:0 clamp(12px,3vw,36px);border-bottom:1px solid var(--ink)}
+.nav .back{margin:6px 12px 6px 0;align-self:center}
+.tabs{display:flex;flex-wrap:wrap;gap:0}
+.tab{background:none;border:0;border-bottom:3px solid transparent;padding:10px 14px 7px;cursor:pointer;font-family:var(--label);font-size:13px;letter-spacing:.07em;text-transform:uppercase}
+.tab .n{color:var(--muted);margin-right:5px}
+.tab[aria-current=page]{border-bottom-color:var(--ink);font-weight:700}
+.tab:hover{border-bottom-color:var(--hair)}
+.ask{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-left:auto;padding:6px 0;flex:1 1 360px;justify-content:flex-end;min-width:0}
+.ask label{font-family:var(--label);font-size:12px;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
+.ask input{flex:1 1 180px;min-width:0;max-width:380px;border:0;border-bottom:1px solid var(--ink);background:transparent;padding:5px 2px;font-style:italic;font-size:15px;border-radius:0}
+.ask input:focus-visible{box-shadow:none;outline-offset:3px}
+.ask select{border:1px solid var(--hair);background:var(--paper);padding:4px 6px;font-family:var(--label);font-size:12px;text-transform:uppercase;letter-spacing:.05em;border-radius:0}
+.reply{padding:8px clamp(12px,3vw,36px);border-bottom:1px solid var(--hair);font-style:italic;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.reply[hidden]{display:none}
+.reply p{margin:0;flex:1 1 300px}
+
+/* ---------- spread desk ---------- */
+.deskbar{display:none;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:7px clamp(12px,3vw,36px);border-bottom:1px solid var(--hair);background:var(--paper2)}
+body.view-spread:not(.locked) .deskbar{display:flex}
+.deskbar p{margin:0;font-style:italic;font-size:14px;flex:1 1 280px}
+.deskbar .zoomv{font-family:var(--mono);font-size:12px;min-width:44px;text-align:right}
+#desk{position:relative}
+body.view-spread:not(.locked) #desk{overflow:hidden;background:var(--desk);touch-action:none;cursor:grab}
+body.view-spread:not(.locked) #desk.dragging{cursor:grabbing}
+body.view-spread:not(.locked) #pages{position:absolute;left:0;top:0;transform-origin:0 0;display:grid;grid-template-columns:repeat(var(--cols,3),1180px);gap:90px;padding:60px;align-items:start;will-change:transform}
+body.view-spread.anim #pages{transition:transform .45s cubic-bezier(.2,.7,.2,1)}
+.sheet{display:none}
+.sheet.current{display:block}
+body.view-spread:not(.locked) .sheet{display:block;width:1180px;max-height:1480px;overflow:hidden;background:var(--paper);box-shadow:var(--sheet-shadow);position:relative;cursor:zoom-in}
+body.view-spread:not(.locked) .sheet.tall::after{content:"";position:absolute;left:0;right:0;bottom:0;height:160px;background:linear-gradient(transparent,var(--paper));pointer-events:none}
+.sheet-label{display:none}
+body.view-spread:not(.locked) .sheet-label{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:22px 36px;border-bottom:4px solid var(--ink);background:var(--paper2)}
+.sheet-label .pg{font-family:var(--label);font-size:40px;letter-spacing:.06em;text-transform:uppercase}
+.sheet-label .btn{font-size:30px;min-height:64px;padding:10px 24px;border-width:3px}
+body.view-spread:not(.locked) .sheet:hover .sheet-label .btn{background:var(--ink);color:var(--paper)}
+
+/* ---------- pages ---------- */
+.page{container-type:inline-size;container-name:page;padding:16px clamp(12px,3vw,36px) 80px}
+.page-head{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:baseline;justify-content:space-between;border-bottom:1px solid var(--ink);padding-bottom:8px;margin-bottom:4px}
+.page-head h2{font-size:clamp(26px,3.2cqi,40px);margin:0;line-height:1.1}
+.page-head p{margin:0;font-style:italic;color:var(--ink2);flex:1 1 300px}
+.kicker{font-family:var(--label);font-size:12px;letter-spacing:.08em;text-transform:uppercase;margin:0 0 6px;color:var(--ink2)}
+.kicker.urgent{color:var(--red);font-weight:700}
+.hl{font-family:var(--serif);font-weight:700;line-height:1.08;margin:0 0 8px;letter-spacing:-.005em;overflow-wrap:anywhere}
+.hl:focus{outline:none}
+.hl:focus-visible{outline:2px solid var(--ink)}
+.dek{font-size:17px;line-height:1.4;margin:0 0 10px;color:var(--ink2);font-style:italic}
+.body{margin:0 0 12px;font-size:16px}
+.byline{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;margin:0 0 10px}
+.because{font-style:italic;font-size:14px;color:var(--muted);margin:10px 0 0;border-top:1px dotted var(--hair);padding-top:6px}
+.because b{font-style:normal;font-family:var(--label);font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2);margin-right:4px}
+
+/* front grid */
+.legend{display:none;border:2px solid var(--red);padding:12px 16px;margin:12px 0;background:var(--redwash)}
+body.why .legend{display:block}
+.legend h3{margin:0 0 6px;font-size:20px}
+.legend ol{margin:0;padding-left:22px;columns:2 300px;column-gap:28px}
+.legend li{margin:0 0 4px;break-inside:avoid}
+.fp{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));margin-top:10px}
+.slot,.briefs{min-width:0;padding:14px 20px 18px;border-left:1px solid var(--hair);position:relative}
+.s-lead{grid-column:1/8;grid-row:1;border-left:0;padding-left:0}
+.s-second{grid-column:8/13;grid-row:1;padding-right:0}
+.s-third{grid-column:1/5;grid-row:2;border-left:0;padding-left:0;border-top:1px solid var(--ink)}
+.s-fourth{grid-column:5/9;grid-row:2;border-top:1px solid var(--ink)}
+.briefs{grid-column:9/13;grid-row:2;border-top:1px solid var(--ink);padding-right:0}
+.s-lead .hl{font-size:clamp(30px,4.3cqi,54px)}
+.s-second .hl{font-size:clamp(23px,2.5cqi,32px)}
+.s-third .hl,.s-fourth .hl{font-size:clamp(21px,2cqi,26px)}
+.s-lead.is-urgent{border-top:5px solid var(--red);padding-top:12px}
+.slot-tag{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;margin:0 0 8px}
+.stamp{font-family:var(--label);font-size:12px;letter-spacing:.08em;text-transform:uppercase;padding:2px 7px;border:1px solid var(--ink);white-space:nowrap}
+.stamp.pinned{background:var(--ink);color:var(--paper)}
+.stamp.picked{border-style:dashed}
+.slot-ctrl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:12px;padding-top:10px;border-top:1px solid var(--hair)}
+.slot-ctrl label{font-family:var(--label);font-size:12px;letter-spacing:.05em;text-transform:uppercase;display:inline-flex;gap:6px;align-items:center}
+.slot-ctrl .pinb::before{content:"\2020";font-family:var(--serif);font-size:14px;line-height:1;margin-right:1px}
+.slot-ctrl select{width:auto;max-width:100%;border:1px solid var(--ink);background:var(--paper);border-radius:0;padding:4px 6px;font-family:var(--label);font-size:12px;text-transform:uppercase;min-height:32px}
+.whynote{display:none;border:2px solid var(--red);padding:8px 10px;margin:0 0 10px;font-size:14px;background:var(--redwash)}
+body.why .whynote{display:block}
+body.why .slot,body.why .briefs{outline:1px dashed var(--red);outline-offset:-1px;padding-left:12px;padding-right:12px}
+.whynote .num{display:inline-block;min-width:22px;height:22px;line-height:20px;text-align:center;border:2px solid var(--red);color:var(--red);font-family:var(--label);font-weight:700;font-size:12px;margin-right:6px}
+.whynote ul{margin:6px 0 0;padding-left:18px}
+.replaced{font-size:14px;font-style:italic;margin:10px 0 0;padding:6px 8px;border-left:3px solid var(--ink);background:var(--paper2)}
+.resolved{font-family:var(--label);font-size:12.5px;letter-spacing:.05em;text-transform:uppercase;border:2px solid var(--ink);display:inline-block;padding:4px 8px;margin:4px 0 8px}
+.fresh{animation:inkin .5s ease-out}
+@keyframes inkin{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.thread{margin:8px 0;padding:0;list-style:none;border-left:2px solid var(--ink)}
+.thread li{padding:4px 0 6px 10px;font-size:15px}
+.thread li .actor{margin-right:6px}
+.briefs h3{font-family:var(--label);font-size:14px;letter-spacing:.1em;text-transform:uppercase;margin:0 0 2px;border-bottom:2px solid var(--ink);padding-bottom:4px}
+.briefs .sub{font-style:italic;font-size:13.5px;color:var(--muted);margin:4px 0 6px}
+.blist{list-style:none;margin:0;padding:0}
+.blist li{padding:8px 0;border-bottom:1px solid var(--hair);font-size:15px;line-height:1.35}
+.blist .meta{display:flex;flex-wrap:wrap;gap:4px 10px;margin-bottom:3px}
+.blist .row{margin-top:6px}
+.confirm{border:2px solid var(--ink);padding:8px 12px 10px;margin:6px 0 4px;background:var(--paper2)}
+.confirm p{margin:0 0 8px;font-size:15px}
+.offer{border:2px solid var(--ink);padding:10px 12px;margin:8px 0}
+.offer h4{margin:0 0 4px;font-size:17px}
+.fplog{margin-top:22px;border-top:3px double var(--ink);padding-top:10px}
+.fplog h3{font-family:var(--label);font-size:14px;letter-spacing:.1em;text-transform:uppercase;margin:0 0 6px}
+.loglist{list-style:none;margin:0;padding:0}
+.loglist li{display:grid;grid-template-columns:62px 150px minmax(0,1fr) auto;gap:4px 14px;align-items:baseline;padding:7px 0;border-bottom:1px solid var(--hair);font-size:15px}
+.loglist .t{font-family:var(--mono);font-size:12px;color:var(--muted)}
+.loglist .undone{text-decoration:line-through;color:var(--muted)}
+.loglist .nund{font-family:var(--label);font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+
+@container page (max-width:1060px){
+ .s-lead{grid-column:1/13;grid-row:auto;padding-right:0}
+ .s-second{grid-column:1/7;grid-row:auto;border-left:0;padding-left:0;border-top:1px solid var(--ink)}
+ .s-third{grid-column:7/13;grid-row:auto;border-left:1px solid var(--hair);padding-left:20px;padding-right:0}
+ .s-fourth{grid-column:1/7;grid-row:auto;border-left:0;padding-left:0}
+ .briefs{grid-column:7/13;grid-row:auto}
+}
+@container page (max-width:620px){
+ .s-lead,.s-second,.s-third,.s-fourth,.briefs{grid-column:1/13;border-left:0;padding-left:0;padding-right:0;border-top:1px solid var(--ink)}
+ .s-lead{border-top:0}
+ .s-lead.is-urgent{border-top:5px solid var(--red)}
+ .loglist li{grid-template-columns:52px minmax(0,1fr);}
+ .loglist li .who{grid-column:2}
+ .loglist li .what{grid-column:1/3}
+ .loglist li .u{grid-column:1/3}
+}
+
+/* Know */
+.know{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);margin-top:10px}
+.know>*{min-width:0;padding:12px 22px 0}
+.know>*:first-child{padding-left:0}
+.know>*+*{border-left:1px solid var(--hair);padding-right:0}
+.brief .hl{font-size:clamp(28px,3.6cqi,44px)}
+.brief p{margin:0 0 12px}
+.brief .dropcap::first-letter{float:left;font-size:58px;line-height:.9;padding:4px 8px 0 0;font-weight:700}
+sup.c{font-family:var(--label);font-size:12px;vertical-align:super;line-height:0}
+sup.c a{text-decoration:none;border-bottom:1px solid currentColor}
+.src{list-style:none;margin:0;padding:0;counter-reset:s}
+.src li{padding:10px 0;border-bottom:1px solid var(--hair)}
+.src .tt{font-weight:700;font-size:16px;line-height:1.3}
+.src .prov{font-size:13.5px;color:var(--ink2);margin:3px 0}
+.src q{font-style:italic;display:block;margin:4px 0;font-size:15px}
+.colhead{font-family:var(--label);font-size:14px;letter-spacing:.1em;text-transform:uppercase;border-bottom:2px solid var(--ink);padding-bottom:4px;margin:0 0 4px}
+@container page (max-width:760px){
+ .know{grid-template-columns:minmax(0,1fr)}
+ .know>*{padding-left:0;padding-right:0}
+ .know>*+*{border-left:0;border-top:1px solid var(--ink);margin-top:16px;padding-top:14px}
+}
+
+/* Do */
+.do{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,4fr) minmax(0,5fr);margin-top:10px}
+.do>section{min-width:0;padding:10px 18px 0;border-left:1px solid var(--hair)}
+.do>section:first-child{border-left:0;padding-left:0}
+.do>section:last-child{padding-right:0}
+.items{list-style:none;margin:0;padding:0}
+.items>li{padding:10px 0;border-bottom:1px solid var(--hair)}
+.items .tt{font-weight:700;font-size:16.5px;line-height:1.3;overflow-wrap:anywhere}
+.items .meta{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;margin:4px 0}
+.items .note{font-size:14px;font-style:italic;color:var(--ink2);margin:3px 0 0}
+.items .row{margin-top:7px}
+.proposed{border:1px dashed var(--ink);padding:8px 10px!important;margin:8px 0;border-bottom:1px dashed var(--ink)!important}
+.subhead{font-family:var(--label);font-size:12px;letter-spacing:.08em;text-transform:uppercase;margin:14px 0 2px;color:var(--ink2);display:flex;justify-content:space-between;gap:8px}
+.done .tt{text-decoration:line-through;color:var(--muted)}
+.dec.urgent{border-left:4px solid var(--red);padding-left:10px}
+@container page (max-width:1000px){
+ .do{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ .do>section:nth-child(3){grid-column:1/3;border-left:0;padding-left:0;border-top:1px solid var(--ink);margin-top:14px;padding-top:12px}
+ .do>section:nth-child(2){padding-right:0}
+}
+@container page (max-width:620px){
+ .do{grid-template-columns:minmax(0,1fr)}
+ .do>section,.do>section:nth-child(3){grid-column:auto;border-left:0;padding-left:0;padding-right:0}
+ .do>section+section{border-top:1px solid var(--ink);margin-top:14px;padding-top:12px}
+}
+
+/* Make */
+.make{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);margin-top:10px}
+.make>*{min-width:0;padding:10px 22px 0}
+.make>*:first-child{padding-left:0}
+.make>*+*{border-left:1px solid var(--hair);padding-right:0}
+.works{list-style:none;margin:0;padding:0}
+.works li{border-bottom:1px solid var(--hair)}
+.works button{display:block;width:100%;text-align:left;background:none;border:0;padding:10px 6px;cursor:pointer}
+.works button[aria-current=true]{background:var(--paper2);box-shadow:inset 4px 0 0 var(--ink)}
+.works .tt{font-weight:700;display:block;font-size:16.5px}
+.works .k{font-family:var(--label);font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.proof{border:1px solid var(--ink);padding:18px 22px;background:var(--paper)}
+.proof h3{margin:0 0 4px;font-size:26px}
+.ptable{width:100%;border-collapse:collapse;margin:10px 0;font-size:15.5px}
+.ptable th,.ptable td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--hair);vertical-align:top}
+.ptable th{font-family:var(--label);font-size:12px;letter-spacing:.06em;text-transform:uppercase;border-bottom:2px solid var(--ink)}
+ins.sug{text-decoration:none;border:1px dashed var(--ink);padding:0 4px;background:var(--paper2)}
+del.sug{color:var(--muted)}
+.sugbox{border-left:3px solid var(--ink);padding:6px 10px;margin:10px 0;background:var(--paper2);font-size:15px}
+.frames{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:10px 0}
+.frame{border:1px solid var(--ink);padding:8px;font-size:14px;min-height:92px}
+.frame b{font-family:var(--label);font-size:12px;letter-spacing:.05em;text-transform:uppercase;display:block;margin-bottom:4px}
+@container page (max-width:760px){
+ .make{grid-template-columns:minmax(0,1fr)}
+ .make>*{padding-left:0;padding-right:0}
+ .make>*+*{border-left:0;border-top:1px solid var(--ink);margin-top:14px;padding-top:12px}
+ .proof{padding:12px}
+ .ptable{font-size:14px}
+ .ptable th,.ptable td{padding:5px 4px}
+}
+
+/* dialogs */
+dialog{border:2px solid var(--ink);border-radius:0;background:var(--paper);color:var(--ink);padding:0;max-width:min(680px,calc(100vw - 24px));width:100%;max-height:calc(100vh - 24px)}
+dialog::backdrop{background:rgba(20,18,14,.45)}
+.dlg{padding:20px 24px 18px}
+.dlg h2{margin:0 0 8px;font-size:28px;line-height:1.1}
+.dlg h3{font-family:var(--label);font-size:13px;letter-spacing:.08em;text-transform:uppercase;margin:16px 0 6px;border-bottom:1px solid var(--ink);padding-bottom:3px}
+.dlg p{margin:0 0 10px}
+.dlg .foot{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid var(--hair)}
+.keys{width:100%;border-collapse:collapse;font-size:15px}
+.keys td{padding:4px 6px;border-bottom:1px solid var(--hair);vertical-align:top}
+kbd{font-family:var(--mono);font-size:12px;border:1px solid currentColor;padding:1px 5px;white-space:nowrap}
+.steps{font-family:var(--label);font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.choice{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.choice button{border:1px solid var(--ink);background:transparent;padding:12px;text-align:left;cursor:pointer;border-radius:0}
+.choice button b{display:block;font-size:18px}
+.choice button span{font-size:14px;font-style:italic}
+.choice button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+@media (max-width:520px){.choice{grid-template-columns:1fr}}
+.toast{background:var(--ink);color:var(--paper);padding:7px clamp(12px,3vw,36px);font-size:14.5px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;font-style:italic}
+.toast[hidden]{display:none}
+.toast .linkbtn{color:var(--paper)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+@media (max-width:640px){
+ .ask{flex-basis:100%;justify-content:flex-start;margin-left:0}
+ .ask input{max-width:none}
+ .tab{padding:9px 9px 6px;font-size:12.5px}
+ .util .tools .btn{padding:5px 8px}
+ .util .lg{display:none}
+ .util .sm{display:inline}
+ .util{gap:6px 10px;padding-top:6px;padding-bottom:6px}
+ .util .tools{gap:5px}
+ .util .tools kbd,.deskbar kbd{display:none}
+ .ask{flex-wrap:nowrap}
+ .ask input{flex:1 1 0}
+ .mast .ear span+span{display:none}
+ .deskbar .long{display:none}
+ .deskbar .short{display:inline!important}
+ .deskbar .btn{padding:5px 8px}
+}
+.deskbar .short{display:none}
+</style>
+</head>
+<body class="view-tabs on-front">
+<a class="sr" href="#desk">Skip to content</a>
+<div class="util" role="region" aria-label="Concept and view controls">
+ <div class="concept">Concept variant 03 · <b>Generative UI</b> · The Morning Edition</div>
+ <div class="tools">
+  <span class="seg-l" id="viewlbl">View</span>
+  <div class="seg" role="group" aria-labelledby="viewlbl">
+   <button class="btn" data-act="view" data-v="tabs" data-k="v-tabs" title="Normal tabbed pages (V toggles)">Tabs</button>
+   <button class="btn" data-act="view" data-v="spread" data-k="v-spread" title="Zoomable canvas of every page; pick one to lock in (V toggles)">Spread</button>
+  </div>
+  <button class="btn" data-act="why" data-k="why" aria-pressed="false" title="Show how Sorrel composed this page (W)">Why this layout <kbd aria-hidden="true">W</kbd></button>
+  <button class="btn quiet" data-act="hour" data-k="hour" aria-label="Let 1 hour pass" title="Advance the scripted clock by an hour"><span class="lg">Let 1 hour pass</span><span class="sm">+1 hour</span></button>
+  <button class="btn quiet" data-act="help" data-k="help">Help <kbd aria-hidden="true">?</kbd></button>
+  <button class="btn quiet" data-act="about" data-k="about" aria-label="About this direction"><span class="lg">About this direction</span><span class="sm">About</span></button>
+  <button class="btn quiet" data-act="theme" data-k="theme" id="themeBtn">Theme: Light</button>
+ </div>
+</div>
+<header class="mast">
+ <div class="ear"><span>Rooted Craft Co · plants &amp; pottery</span><span id="earR">Saturday market · Etsy shop</span></div>
+ <h1>The Morning Edition</h1>
+ <div class="dateline"><span id="dl-date">Tuesday, 15 December 2026</span><span id="dl-comp">Composed by Sorrel at 09:00</span><span id="dl-count"></span></div>
+</header>
+<nav class="nav" aria-label="Sections">
+ <button class="btn back" data-act="spreadback" data-k="back" id="backBtn" hidden>&larr; Back to the spread <kbd aria-hidden="true">Esc</kbd></button>
+ <div class="tabs" id="tabs"></div>
+ <form class="ask" id="ask" autocomplete="off">
+  <label for="askIn">Ask Sorrel</label>
+  <input id="askIn" placeholder="e.g. what should I price the speckled pots at?" aria-describedby="askCtx">
+  <select id="askIntent" aria-label="Sorrel's guess: Know, Do or Make (you can change it)"><option>Know</option><option>Do</option><option>Make</option></select>
+  <button class="btn" type="submit" data-k="askgo">Ask</button>
+  <span class="sr" id="askCtx">Sorrel sees the page you are on as context.</span>
+ </form>
+</nav>
+<div class="reply" id="reply" hidden role="status"><span class="actor"><span class="g" aria-hidden="true">○</span>Sorrel</span><p id="replyText"></p><button class="linkbtn" data-act="replyclose" data-k="rc">Dismiss</button></div>
+<div class="toast" id="toast" hidden role="status"><span id="toastText"></span><button class="linkbtn" id="toastUndo" data-act="toastundo" data-k="tu" hidden>Undo</button></div>
+<div class="deskbar" role="region" aria-label="Spread controls">
+ <p><span class="long">The spread: every page of your workspace on one desk. Drag or scroll to move around, zoom in and out, then <b>open one to lock into it</b> as a normal page.</span><span class="short">Every page on one desk. Drag or pinch, then <b>tap a page to lock into it</b>.</span></p>
+ <div class="row">
+  <button class="btn" data-act="zout" data-k="zout">Zoom out <kbd aria-hidden="true">&minus;</kbd></button>
+  <span class="zoomv" id="zoomv" aria-live="polite">30%</span>
+  <button class="btn" data-act="zin" data-k="zin">Zoom in <kbd aria-hidden="true">+</kbd></button>
+  <button class="btn" data-act="zfit" data-k="zfit">Fit all <kbd aria-hidden="true">0</kbd></button>
+  <button class="btn quiet" data-act="view" data-v="tabs" data-k="v-tabs2">Prefer tabs</button>
+ </div>
+</div>
+<main id="desk" tabindex="-1">
+ <div id="pages"></div>
+</main>
+
+<dialog id="dIntro" aria-labelledby="introH"><div class="dlg" id="introBody"></div></dialog>
+<dialog id="dHelp" aria-labelledby="helpH"><div class="dlg">
+ <h2 id="helpH">Help</h2>
+ <p>This page is <b>composed by Sorrel</b>, your workspace agent, for this moment. Every story says why it was placed where it is. You stay the editor: pin, move, or say "Not this".</p>
+ <h3>Two ways to read</h3>
+ <p><b>Tabs</b> is the normal view: one section at a time. <b>Spread</b> is a zoomable canvas showing every page on a desk; open one and it locks into a normal, scrollable page until you go back.</p>
+ <h3>Shortcuts</h3>
+ <table class="keys"><tbody>
+  <tr><td><kbd>W</kbd></td><td>Why this layout: show the annotated composition</td></tr>
+  <tr><td><kbd>1</kbd>&ndash;<kbd>5</kbd></td><td>Front page, Know, Do, Make, Log</td></tr>
+  <tr><td><kbd>V</kbd></td><td>Switch between Tabs and Spread</td></tr>
+  <tr><td><kbd>Esc</kbd></td><td>Back to the spread (when locked into a page), or close a panel</td></tr>
+  <tr><td><kbd>+</kbd> <kbd>&minus;</kbd> <kbd>0</kbd> <kbd>&larr;&uarr;&rarr;&darr;</kbd></td><td>In the spread: zoom in, zoom out, fit all, move around (or drag; ctrl+scroll or pinch to zoom)</td></tr>
+  <tr><td><kbd>/</kbd></td><td>Ask Sorrel</td></tr>
+  <tr><td><kbd>?</kbd></td><td>This help</td></tr>
+ </tbody></table>
+ <h3>Who is who</h3>
+ <p><span class="actor"><span class="g" aria-hidden="true">■</span>You</span> &nbsp; <span class="actor"><span class="g" aria-hidden="true">○</span>Sorrel</span> &nbsp; <span class="actor"><span class="g" aria-hidden="true">◆</span>Policy gate</span> &nbsp; <span class="actor"><span class="g" aria-hidden="true">△</span>System</span></p>
+ <p class="muted">Tiers are set by the policy gate, never by Sorrel: <span class="tier alone">Acts alone</span> logged and undoable, <span class="tier">Needs approval</span>, <span class="tier urgent">Urgent</span> only with a real deadline. Red is used for nothing else.</p>
+ <div class="foot"><button class="btn" data-act="replay" data-k="replay">Replay the introduction</button><button class="btn pri" data-act="close" data-k="hclose">Close</button></div>
+</div></dialog>
+<dialog id="dAbout" aria-labelledby="aboutH"><div class="dlg">
+ <h2 id="aboutH">About this direction</h2>
+ <p class="steps">Concept variant 03 · Generative UI · design exploration, not a product decision</p>
+ <p><b>The bet:</b> the agent composes your screen for the moment, the way an editor lays out a front page. The urgent thing leads; things waiting on you outrank things Sorrel can do alone; short items go to the briefs column.</p>
+ <p><b>Why a newspaper:</b> a front page is a layout people already know how to read, and it has an honest grammar for importance (headline size, position, rules) that does not need colour, glow, or cards. Each story carries a small italic "Placed here because" line so the composition is never a black box.</p>
+ <p><b>Spread and Tabs:</b> some people love a zoomable canvas, some do not. The Spread shows every page on one desk and locks into a page when you open it; Tabs is the plain, familiar alternative. Both show the same pages.</p>
+ <p><b>Weak spots to argue about:</b> re-composition can feel unstable (pinning is the remedy); the briefs column can hide things; the spread is a novelty for some and a map for others.</p>
+ <p class="muted">All data is scripted for the sample business Rooted Craft Co. Nothing is sent anywhere.</p>
+ <div class="foot"><span></span><button class="btn pri" data-act="close" data-k="aclose">Close</button></div>
+</div></dialog>
+
+<script>
+(function(){
+'use strict';
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const RM=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+const store={get(k,d){try{const v=localStorage.getItem('mx03-'+k);return v===null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('mx03-'+k,JSON.stringify(v))}catch(e){}}};
+const qs=new URLSearchParams(location.search);
+
+const ACT={you:['■','You'],sorrel:['○','Sorrel'],gate:['◆','Policy gate'],system:['△','System']};
+const actor=(a,extra)=>`<span class="actor"><span class="g" aria-hidden="true">${ACT[a][0]}</span>${ACT[a][1]}${extra?` <span class="muted" style="text-transform:none;letter-spacing:0;font-family:var(--serif);font-style:italic;font-size:13.5px">${esc(extra)}</span>`:''}</span>`;
+const PAGES=[['front','Front page'],['know','Know'],['do','Do'],['make','Make'],['log','Log']];
+const SLOTS=['lead','second','third','fourth'];
+const SLOTNAME={lead:'Lead story',second:'Second story',third:'Third story',fourth:'Column story'};
+
+/* ---------- clock: base is Tue 15 Dec 2026, 09:00 ---------- */
+const clock=m=>{const t=540+m;const d=Math.floor(t/1440);const mm=((t%1440)+1440)%1440;const s=String(Math.floor(mm/60)).padStart(2,'0')+':'+String(mm%60).padStart(2,'0');return d<0?'Mon '+s:d>0?'Wed '+s:s};
+const dur=m=>{m=Math.max(0,Math.round(m));if(m<60)return m+' min';if(m<1440){const h=Math.floor(m/60),r=m%60;return h+' h'+(r?' '+String(r).padStart(2,'0')+' m':'')}const d=Math.floor(m/1440),h=Math.floor((m%1440)/60);return d+' d'+(h?' '+h+' h':'')};
+const ageTag=(since,label='waiting')=>{const a=S.now-since;return `<span class="age${a>=720?' long':''}">${label} ${dur(a)}</span>`};
+const DEADLINE=2*1440+480; /* Thu 17 Dec 17:00 in minutes from base */
+
+/* ---------- state ---------- */
+const S={
+ now:0, view:'tabs', page:'front', locked:false, why:false,
+ slots:{lead:null,second:null,third:null,fourth:{id:'s-takings',pinned:true}},
+ dismissed:[], replaced:{}, fresh:{}, approvals:{}, trust:{etsy:false}, offer:null, offerDeclined:false,
+ decisions:[
+  {id:'d-stall',kind:'pay',urgent:true,t:'Pay the $85 Saturday market stall renewal',by:'sorrel',since:-65,state:'open',
+   detail:'Keeps corner spot 14 for January to March. Paid from the business card on file; the market office emails a receipt.',
+   why:'Your stall permit ends 31 December. The market office closes renewals on Thursday 17 December at 5 pm, and returning stallholders keep their spot only if they renew by then.',
+   wait:'After Thursday 5 pm corner spot 14 goes to the waiting list. Renewing later costs $85 plus a $20 late fee and you get whatever spot is left.',thread:[]},
+  {id:'d-e1',kind:'etsy',t:'Send shipping update to Maya R. (order #2291)',by:'sorrel',since:-1140,state:'open',
+   detail:'Draft: "Hi Maya, your fern terrarium shipped Monday and should arrive Thursday. Tracking: 9400 1118 …"',
+   why:'Maya asked yesterday at 14:00 where her order is. It shipped Monday; the tracking shows it in transit.',
+   wait:'Etsy counts replies within 24 hours toward your response rate. This one passes 24 hours at 14:00 today.',thread:[]},
+  {id:'d-e2',kind:'etsy',t:'Send shipping update to Jonah P. (order #2297)',by:'sorrel',since:-360,state:'open',
+   detail:'Draft: "Hi Jonah, the two speckled planters go out tomorrow morning with the Wednesday pickup."',
+   why:'Jonah asked this morning. The order is packed and goes out with tomorrow\'s pickup.',
+   wait:'Nothing breaks today; he may ask again or open a case after 3 days.',thread:[]},
+  {id:'d-e3',kind:'etsy',t:'Send shipping update to Priya S. (order #2301)',by:'sorrel',since:-130,state:'open',
+   detail:'Draft: "Hi Priya, your moss kokedama ships Thursday; I\'ll send tracking then."',
+   why:'Priya asked two hours ago. The kokedama needs one more day for the moss to set.',
+   wait:'Low risk. A reply today keeps the response rate clean.',thread:[]},
+ ],
+ goals:[
+  {id:'g1',t:'Open a wholesale channel with two garden centres',by:'you',due:'31 Mar 2027',state:'active',folder:true},
+  {id:'g2',t:'Keep the Saturday market going every week through winter',by:'you',due:null,state:'active'},
+  {id:'gp1',t:'Sell 40 holiday terrariums by Wednesday 23 December',by:'sorrel',due:'23 Dec 2026',state:'proposed',since:-180,
+   reason:'You sold 31 last December, and Etsy views on the terrarium listing doubled this week.'},
+  {id:'gp2',t:'Reply to every Etsy message within 24 hours',by:'sorrel',due:null,state:'proposed',since:-95,
+   reason:'Three buyers are waiting now; your response rate is 91% and Etsy shows the badge from 95%.'},
+ ],
+ todos:[
+  {id:'t1',t:'Pay stall renewal',by:'sorrel',tier:'urgent',date:'Thu 17 Dec, 5 pm',dk:1,state:'open',link:'d-stall'},
+  {id:'t2',t:'Pack 18 terrariums and the stall weights for the market',by:'you',date:'Sat 19 Dec',dk:3,state:'open'},
+  {id:'t3',t:'Update the Etsy shop banner with the holiday shipping cutoff (Mon 21 Dec)',by:'sorrel',tier:'alone',date:'Mon 21 Dec',dk:5,state:'done',at:-40},
+  {id:'t4',t:'Draft wholesale introduction email to Green Thumb Nursery',by:'sorrel',tier:'approval',date:null,state:'open',since:-300},
+  {id:'t5',t:'Re-photograph the speckled planters in daylight',by:'you',date:null,state:'open'},
+  {id:'t6',t:'Write alt text for 12 new listing photos',by:'sorrel',tier:'alone',date:null,state:'open'},
+ ],
+ sources:[
+  {id:'k1',t:'Makers\' Wholesale Handbook, 2025 edition, ch. 4 "Pricing for retailers"',from:'Book, PDF you uploaded',by:'you',at:'Fri 11 Dec, 16:20',saved:true,
+   q:'Independent garden centres typically buy handmade ceramics at 50 to 55 percent of the maker\'s retail price.',used:'Finding 1'},
+  {id:'k2',t:'Buyer survey, Hillside Garden Trade Association (2026)',from:'Web page, retrieved by Sorrel',by:'sorrel',at:'Mon 14 Dec, 22:05',saved:true,
+   q:'Buyers named minimum order size and reliable restock as the top two reasons they drop small makers.',used:'Finding 2'},
+  {id:'k3',t:'Your own sales ledger, January to November 2026',from:'Spreadsheet in your files',by:'sorrel',at:'Mon 14 Dec, 22:30',saved:false,
+   q:'Small speckled pots: 214 sold at $18 retail; materials and firing come to $6.10 each.',used:'Finding 3'},
+ ],
+ work:'w1', sug:{s1:'open',s2:'open'}, shared:false,
+ log:[],
+};
+let LOGID=0;
+function log(actorKey,text,undo,at){S.log.unshift({id:++LOGID,at:at===undefined?S.now:at,a:actorKey,text,undo:undo||null,undone:false,nund:undo===false})}
+log('system','Etsy sync finished: 3 new messages, 2 new orders.',null,-20);
+log('sorrel','Reordered 2 jars of celadon glaze ($42) because stock fell below the 2-jar level you set. Acted alone; undo until it ships.',{op:'glaze'},-8);
+log('gate','Set "Pay stall renewal" to Urgent: real deadline Thursday 17 December, 5 pm.',null,-6);
+log('gate','Etsy replies need approval: they are customer-facing.',null,-5);
+log('sorrel','Updated the Etsy banner with the holiday shipping cutoff. Acted alone.',{op:'banner'},-40);
+log('you','Pinned "This week\'s takings" to the column story space.',null,-1100);
+log('sorrel','Composed this morning\'s front page.',null,0);
+S.log.sort((a,b)=>b.at-a.at);
+S.glaze='ordered';
+
+/* ---------- stories (Sorrel's candidate pool) ---------- */
+const D=id=>S.decisions.find(d=>d.id===id), G=id=>S.goals.find(g=>g.id===id), T=id=>S.todos.find(t=>t.id===id);
+const etsyOpen=()=>S.decisions.filter(d=>d.kind==='etsy'&&d.state==='open');
+const STORIES={
+ 's-stall':{rank:100,urgent:()=>D('d-stall').state==='open',done:()=>D('d-stall').state!=='open',
+  kicker:'Do · Decision · Urgent',head:'Renew the Saturday stall by Thursday 5 pm, or lose corner spot 14',
+  dek:'Sorrel has the $85 renewal ready. The policy gate holds it for you because it spends money.',
+  by:()=>actor('gate','needs your approval')+ageTag(D('d-stall').since),
+  body:'The market office closes renewals for returning stallholders on Thursday 17 December at 5 pm. Your permit ends on 31 December.',
+  reason:'it is the only item on this page with a real deadline: Thursday 17 December, 5 pm, which is in DUE.',
+  signals:['Real deadline (Thu 17 Dec, 5 pm)','Spends money: $85','Waiting on you, not Sorrel'],dec:'d-stall'},
+ 's-etsy':{rank:80,done:()=>etsyOpen().length===0,
+  kicker:'Do · Decisions',head:()=>`${['No','One','Two','Three'][etsyOpen().length]} Etsy buyer${etsyOpen().length===1?' is':'s are'} waiting for a shipping update`,
+  dek:'Sorrel drafted each reply from the tracking data. Customer-facing messages need your approval.',
+  by:()=>actor('gate','needs approval')+(etsyOpen().length?ageTag(Math.min(...etsyOpen().map(d=>d.since)),'oldest waiting'):''),
+  body:'Maya (order #2291), Jonah (#2297) and Priya (#2301). The replies are short and factual; you can read each one before it goes.',
+  reason:'the oldest message has waited 19 hours, and Etsy counts replies within 24 hours toward your response rate.',
+  signals:['Oldest wait: 19 h','Customer-facing','Three of the same kind'],etsy:true},
+ 's-goal':{rank:70,done:()=>G('gp1').state!=='proposed',
+  kicker:'Do · Goal proposed by Sorrel',head:'Sorrel proposes a goal: sell 40 holiday terrariums by 23 December',
+  dek:'A proposal, not a plan. It becomes a goal only if you accept it.',
+  by:()=>actor('sorrel','proposes')+ageTag(G('gp1').since),
+  body:'You sold 31 last December. Etsy views on the terrarium listing doubled this week, and you have glass for 26 more.',
+  reason:'Sorrel only proposes goals, and this one is time-bound: the Christmas window closes on the 23rd.',
+  signals:['Proposal awaiting your yes or no','Season ends 23 Dec'],goal:'gp1'},
+ 's-research':{rank:60,done:()=>false,
+  kicker:'Know · Research brief',head:'Garden centres pay 50 to 55 percent of retail for handmade pots',
+  dek:'The wholesale brief you asked for on Friday finished overnight, with three sources.',
+  by:()=>actor('sorrel','wrote this, 22:40 last night'),
+  body:'At $18 retail the speckled pot wholesales at $9 to $9.90. Your cost is $6.10, so wholesale works, if you can promise restocks.',
+  reason:'you asked about wholesale on Friday, the brief finished overnight, and it feeds your goal "Open a wholesale channel".',
+  signals:['Answers your question from Friday','Linked to your goal g1'],go:'know'},
+ 's-make':{rank:50,done:()=>S.sug.s1!=='open'&&S.sug.s2!=='open',
+  kicker:'Make · Proof',head:'The wholesale price sheet has two suggested edits from Sorrel',
+  dek:'Shown on the page as dashed marks. Accept or reject each one.',
+  by:()=>actor('sorrel','suggests'),
+  body:'The sheet still uses last spring\'s prices. Sorrel suggests new wholesale prices based on the brief.',
+  reason:'the research finished and the sheet it should change still carries last spring\'s numbers.',
+  signals:['Follows from the research brief','Nothing leaves until you share'],go:'make'},
+ 's-glaze':{rank:40,done:()=>S.glaze==='undone',
+  kicker:'Do · Sorrel acted alone',head:'Sorrel reordered two jars of celadon glaze ($42)',
+  dek:'Stock fell below the two-jar level you set. Logged, and undoable until it ships tomorrow.',
+  by:()=>actor('sorrel','acted alone at 08:52'),
+  body:'Supplier: your usual clay shop. Arrives Friday.',
+  reason:'Sorrel acted on its own and you should be able to see, and undo, what it spent.',
+  signals:['Acted alone: logged, undoable','Money spent: $42'],glaze:true},
+ 's-weather':{rank:30,done:()=>!!T('t-w'),
+  kicker:'Know · Saturday',head:'Saturday at the market: 4°C and gusty. Bring the stall weights',
+  dek:'Wind gusts to 30 km/h from 10:00. The canopy needs all four weights.',
+  by:()=>actor('system','forecast at 08:00'),
+  body:'Rain is unlikely before 15:00. Terrariums travel better in the crates with dividers.',
+  reason:'the market is outdoors and Saturday is four days away; nothing to decide yet.',
+  signals:['Saturday 19 Dec','No action needed today'],weather:true},
+ 's-takings':{rank:10,done:()=>false,
+  kicker:'Your numbers',head:'This week\'s takings: $612',
+  dek:'Market $388 · Etsy $224. Last week: $540.',
+  by:()=>actor('system','from your sales ledger, 08:40'),
+  body:'Best seller: small speckled pots (14). Slowest: hanging planters (1).',
+  reason:'you pinned it here; Sorrel never moves a pinned story.',
+  signals:['Pinned by you'],go:'know'},
+};
+const val=v=>typeof v==='function'?v():v;
+
+function pinnedIds(){return SLOTS.map(s=>S.slots[s]).filter(x=>x&&x.pinned).map(x=>x.id)}
+function compose(changed){
+ const pins=pinnedIds();
+ const pool=Object.keys(STORIES).filter(id=>!pins.includes(id)&&!S.dismissed.includes(id)&&!STORIES[id].done())
+   .sort((a,b)=>(STORIES[b].urgent&&STORIES[b].urgent()?1000:0)+STORIES[b].rank-((STORIES[a].urgent&&STORIES[a].urgent()?1000:0)+STORIES[a].rank));
+ const before={};SLOTS.forEach(s=>before[s]=S.slots[s]&&S.slots[s].id);
+ let i=0;
+ SLOTS.forEach(s=>{if(S.slots[s]&&S.slots[s].pinned)return;S.slots[s]=pool[i]?{id:pool[i++],pinned:false}:null});
+ S.fresh={};SLOTS.forEach(s=>{if(S.slots[s]&&S.slots[s].id!==before[s])S.fresh[s]=1});
+ S.composedAt=S.now;
+ if(changed){$('#dl-comp').textContent='Re-composed by Sorrel at '+clock(S.now)}
+}
+
+/* ---------- rendering ---------- */
+function slotHTML(slot,idx){
+ const cur=S.slots[slot];
+ const name=SLOTNAME[slot];
+ if(!cur){return `<article class="slot s-${slot}" data-slot="${slot}" aria-label="${name}: empty">
+  <div class="whynote"><span class="num">${idx}</span><b>${name}.</b> Empty: Sorrel has nothing more pressing for this space right now.</div>
+  <div class="slot-tag"><span class="stamp picked">Sorrel picked</span></div>
+  <h2 class="hl" tabindex="-1" style="font-size:22px">Nothing more needs this space right now.</h2>
+  <p class="because"><i>Sorrel would rather leave a gap than pad the page.</i></p>
+  <div class="slot-ctrl"><button class="btn" data-act="restore" data-k="rs-${slot}">Bring back what I set aside (${S.dismissed.length})</button></div></article>`}
+ const st=STORIES[cur.id];const done=st.done();
+ const urgent=st.urgent&&st.urgent();
+ const big=slot==='lead';
+ const head=val(st.head);
+ let actions='';
+ if(st.dec){const d=D(st.dec);
+  if(d.state==='open'){actions=`${big?`<p class="body">${esc(d.detail)}</p>`:''}
+   ${d.thread.length?`<ul class="thread">${d.thread.map(m=>`<li>${actor(m.a)} ${esc(m.x)}</li>`).join('')}</ul>`:''}
+   ${confirmRow(d,'f')||`<div class="row"><button class="btn ${urgent?'urg':'pri'}" data-act="decide" data-id="${d.id}" data-v="approved" data-k="ap-f-${d.id}">Approve $85 renewal</button><button class="btn" data-act="decide" data-id="${d.id}" data-v="denied" data-k="dn-f-${d.id}">Deny</button>
+   <button class="btn quiet" data-act="ask" data-id="${d.id}" data-q="why" data-k="qw-f-${d.id}">Why this?</button><button class="btn quiet" data-act="ask" data-id="${d.id}" data-q="wait" data-k="qt-f-${d.id}">What if I wait?</button></div>`}`}
+  else actions=`<p class="resolved">${d.state==='approved'?'Approved by you':'Denied by you'} at ${clock(d.at)}</p>`;
+ } else if(st.etsy){actions=etsyOpen().length?`<div class="row"><button class="btn pri" data-act="go" data-v="do" data-k="go-etsy">Read the ${etsyOpen().length} replies in Do</button></div>`:`<p class="resolved">All replies decided</p>`}
+ else if(st.goal){const g=G(st.goal);actions=g.state==='proposed'?`<div class="row"><button class="btn pri" data-act="goal" data-id="${g.id}" data-v="active" data-k="ga-f-${g.id}">Accept goal</button><button class="btn" data-act="goal" data-id="${g.id}" data-v="rejected" data-k="gr-f-${g.id}">Reject</button></div>`:`<p class="resolved">${g.state==='active'?'Accepted':'Rejected'} by you</p>`}
+ else if(st.glaze){actions=S.glaze==='ordered'?`<div class="row"><button class="btn" data-act="undoGlaze" data-k="ug-f">Undo the order</button><span class="age">undo until it ships, Wed 10:00</span></div>`:`<p class="resolved">Order cancelled by you</p>`}
+ else if(st.weather){actions=T('t-w')?`<p class="resolved">Added to your to-dos</p>`:`<div class="row"><button class="btn" data-act="addWeather" data-k="aw-f">Add "bring weights" to Saturday</button></div>`}
+ else if(st.go){actions=`<div class="row"><button class="btn" data-act="go" data-v="${st.go}" data-k="go-${cur.id}-${slot}">Open in ${st.go==='know'?'Know':'Make'}</button></div>`}
+ const reason=st.reason.replace('DUE',dur(DEADLINE-S.now));
+ const opts=SLOTS.map(s=>`<option value="${s}"${s===slot?' selected':''}>${SLOTNAME[s]}${S.slots[s]&&S.slots[s].pinned&&s!==slot?' (swap with pinned)':''}</option>`).join('');
+ const rep=S.replaced[slot];
+ return `<article class="slot s-${slot}${urgent&&big?' is-urgent':''}${S.fresh[slot]&&!RM()?' fresh':''}" data-slot="${slot}" aria-labelledby="h-${slot}">
+  <div class="whynote"><span class="num" aria-hidden="true">${idx}</span><b>${name}.</b> ${cur.pinned?'Pinned by you: Sorrel composes around it and never moves or replaces it.':slotWhy(slot,urgent)} <ul>${st.signals.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>
+  <div class="slot-tag">${cur.pinned?'<span class="stamp pinned">Pinned by you</span>':'<span class="stamp picked">Sorrel picked</span>'}<span class="kicker${urgent?' urgent':''}" style="margin:0">${esc(st.kicker)}</span></div>
+  <h2 class="hl" id="h-${slot}" tabindex="-1">${esc(head)}</h2>
+  <p class="dek">${esc(st.dek)}</p>
+  <p class="byline">${st.by()}</p>
+  ${big||slot==='second'?`<p class="body">${esc(st.body)}</p>`:''}
+  ${actions}
+  ${done&&!cur.pinned?`<p class="replaced">Done. Sorrel will replace this story on the next re-compose. <button class="linkbtn" data-act="recompose" data-k="rc-${slot}">Re-compose now</button></p>`:''}
+  <p class="because"><b>Placed here because</b><i>${esc(reason)}</i></p>
+  <div class="slot-ctrl" role="group" aria-label="Arrange: ${esc(head)}">
+   ${cur.pinned?`<button class="btn" data-act="unpin" data-slot="${slot}" data-k="up-${slot}">Unpin</button>`:`<button class="btn pinb" data-act="pin" data-slot="${slot}" data-k="pn-${slot}" title="Keep this story in this space; Sorrel will compose around it">Pin here</button>`}
+   <label>Move to <select data-act="move" data-slot="${slot}" data-k="mv-${slot}">${opts}</select></label>
+   ${cur.pinned?'':`<button class="btn" data-act="notthis" data-slot="${slot}" data-k="nt-${slot}" title="Sorrel sets this aside and offers the next story">Not this</button>`}
+  </div>
+  ${rep?`<p class="replaced" role="status">You said "Not this" to <b>${esc(rep.head)}</b>. Sorrel placed the next story. <button class="linkbtn" data-act="undoNot" data-slot="${slot}" data-k="un-${slot}">Undo</button></p>`:''}
+ </article>`;
+}
+function slotWhy(slot,urgent){
+ if(slot==='lead')return urgent?'Biggest headline and the red rule go to the single most time-critical item. Red appears only for real deadlines.':'Biggest headline goes to what most needs you now. Nothing has a real deadline, so there is no red.';
+ if(slot==='second')return 'Second-largest space: the next thing waiting on you.';
+ if(slot==='third')return 'Lower half: worth knowing today, smaller type.';
+ return 'Column story: lowest priority of the four spaces.';
+}
+function briefsHTML(){
+ const items=[];
+ if(S.offer&&!S.trust[S.offer]){items.push(`<li><div class="offer"><p class="kicker">Earned trust · offered once</p><h4>Let Sorrel send shipping-update replies on its own?</h4><p style="margin:0 0 6px;font-size:14.5px">You approved ${S.approvals.etsy} of them. Each one would still be logged, and you can take this back any time.</p><div class="row"><button class="btn pri" data-act="trust" data-v="yes" data-k="tr-y-f">Yes, on its own</button><button class="btn" data-act="trust" data-v="no" data-k="tr-n-f">Keep asking me</button></div></div></li>`)}
+ const eo=etsyOpen();
+ if(eo.length)items.push(`<li><div class="meta">${actor('sorrel')}${ageTag(Math.min(...eo.map(d=>d.since)),'oldest')}</div>${eo.length} Etsy repl${eo.length===1?'y':'ies'} drafted, waiting on you. <button class="linkbtn" data-act="go" data-v="do" data-k="b-etsy">Review</button></li>`);
+ const gp2=G('gp2');
+ if(gp2.state==='proposed')items.push(`<li><div class="meta">${actor('sorrel','proposes')}${ageTag(gp2.since)}</div>Goal: <b>${esc(gp2.t)}</b><div class="row"><button class="btn" data-act="goal" data-id="gp2" data-v="active" data-k="ga-b-gp2">Accept</button><button class="btn" data-act="goal" data-id="gp2" data-v="rejected" data-k="gr-b-gp2">Reject</button></div></li>`);
+ const t4=T('t4');if(t4.state==='open')items.push(`<li><div class="meta">${actor('gate','needs approval')}${ageTag(t4.since)}</div>Wholesale email to Green Thumb Nursery is drafted. <button class="linkbtn" data-act="go" data-v="do" data-k="b-t4">Open</button></li>`);
+ items.push(`<li><div class="meta">${actor('system')}<span class="age">08:40</span></div>Etsy sync finished: 3 messages, 2 orders.</li>`);
+ items.push(`<li><div class="meta">${actor('you')}<span class="age">Fri 11 Dec</span></div>You saved the Makers' Wholesale Handbook to the Wholesale folder.</li>`);
+ return `<aside class="briefs" aria-labelledby="h-briefs">
+  <div class="whynote"><span class="num" aria-hidden="true">5</span><b>Briefs.</b> Short items that need a click at most. Sorrel keeps them out of the headline spaces so the page stays calm.</div>
+  <h3 id="h-briefs">In brief</h3><p class="sub">Sorrel picked these. Small, and one click at most.</p>
+  <ul class="blist">${items.join('')}</ul></aside>`;
+}
+function logRows(n){return S.log.slice(0,n).map(e=>`<li><span class="t">${clock(e.at)}</span><span class="who">${actor(e.a)}</span><span class="what${e.undone?' undone':''}">${esc(e.text)}</span><span class="u">${e.undo&&!e.undone?`<button class="btn quiet" data-act="undo" data-id="${e.id}" data-k="lu-${e.id}">Undo</button>`:e.undone?'<span class="nund">Undone</span>':e.nund?'<span class="nund">Not undoable</span>':''}</span></li>`).join('')}
+
+function pageFront(){
+ const pins=pinnedIds().length;
+ $('#dl-count').textContent=`${SLOTS.filter(s=>S.slots[s]).length} stories · ${pins} pinned by you · ${SLOTS.length-pins} spaces Sorrel fills`;
+ return `<div class="legend" role="note" aria-labelledby="h-legend"><h3 id="h-legend">Why this layout: how Sorrel composed this page</h3><ol>
+  <li><b>Pinned stories stay put.</b> You pinned ${pins} space${pins===1?'':'s'}; Sorrel composes around ${pins===1?'it':'them'}.</li>
+  <li><b>Real deadlines lead.</b> The lead gets the biggest headline and, only if there is a real deadline, a red rule.</li>
+  <li><b>Waiting on you outranks done by Sorrel.</b> Approvals and proposals come before things Sorrel already did alone.</li>
+  <li><b>Short things go to Briefs.</b> No headline space for one-click items.</li>
+  <li><b>Every empty space is filled by Sorrel</b>, labelled "Sorrel picked", with its reason underneath. "Not this" offers the next one.</li>
+  <li><b>Re-composes only when you ask</b> (pin, move, Not this, Re-compose), so stories do not jump while you read.</li>
+ </ol></div>
+ <div class="fp">${SLOTS.map((s,i)=>slotHTML(s,i+1)).join('')}${briefsHTML()}</div>
+ <section class="fplog" aria-labelledby="h-fplog"><div class="row" style="justify-content:space-between"><h3 id="h-fplog">From the log: what happened, and who decided</h3><button class="btn quiet" data-act="go" data-v="log" data-k="fp-log">Full log</button></div><ul class="loglist">${logRows(4)}</ul></section>`;
+}
+function pageKnow(){
+ const src=S.sources;
+ return `<div class="page-head"><h2>Know</h2><p>Research Sorrel did for you, with every source and where it came from.</p></div>
+ <div class="know"><article class="brief" aria-labelledby="h-brief">
+  <p class="kicker">Research brief · Wholesale · asked by you Fri 11 Dec · written by Sorrel 22:40 Mon</p>
+  <h3 class="hl" id="h-brief">Garden centres pay 50 to 55 percent of retail for handmade pots</h3>
+  <p class="dek">What a wholesale price for the speckled pot would look like, and what buyers care about.</p>
+  <p class="dropcap"><b>Finding 1.</b> Independent garden centres usually buy handmade ceramics at about half the maker's retail price.<sup class="c"><a href="#src-k1">1</a></sup> At your $18 retail, that puts a small speckled pot at $9.00 to $9.90.</p>
+  <p><b>Finding 2.</b> Price is not what loses small makers their buyers. Minimum order size and reliable restocks are.<sup class="c"><a href="#src-k2">2</a></sup> A garden centre will expect a reorder within three weeks in spring.</p>
+  <p><b>Finding 3.</b> Your own numbers support it: materials and firing cost $6.10 a pot, so $9.90 leaves $3.80 a pot before your time.<sup class="c"><a href="#src-k3">3</a></sup></p>
+  <p class="because"><b>Sorrel's caution</b><i>Finding 2 comes from one regional survey. Ask Green Thumb Nursery directly before you promise restock times.</i></p>
+  <div class="row" style="margin-top:12px">${G('g1').folder?`<span class="age" style="white-space:normal;flex:1 1 100%">Folder "Wholesale" is linked to your goal: ${esc(G('g1').t)}</span>`:''}<button class="btn" data-act="mkgoal" data-k="mkgoal">Create a goal from this folder</button><button class="btn quiet" data-act="go" data-v="make" data-k="k-make">Open the price sheet in Make</button></div>
+ </article>
+ <aside aria-labelledby="h-src"><h3 class="colhead" id="h-src">Sources, with provenance</h3>
+  <ol class="src">${src.map((s,i)=>`<li id="src-${s.id}"><div class="tt">[${i+1}] ${esc(s.t)}</div>
+   <div class="prov">${esc(s.from)} · ${s.by==='you'?'added by':'found by'} ${actor(s.by)} · ${esc(s.at)} · used in ${esc(s.used)}</div>
+   <q>${esc(s.q)}</q>
+   <button class="btn ${s.saved?'':'quiet'}" data-act="save" data-id="${s.id}" data-k="sv-${s.id}" aria-pressed="${s.saved}">${s.saved?'Saved to Wholesale folder':'Save to Wholesale folder'}</button></li>`).join('')}</ol>
+  <h3 class="colhead" style="margin-top:18px">Earlier research</h3>
+  <ul class="blist"><li><div class="meta">${actor('sorrel')}<span class="age">Thu 10 Dec</span></div>Holiday shipping cutoffs: Etsy standard post, Mon 21 Dec.</li><li><div class="meta">${actor('sorrel')}<span class="age">Tue 8 Dec</span></div>Which ferns survive a cold market stall (four that do).</li></ul>
+ </aside></div>`;
+}
+function tierTag(t){return t.tier==='alone'?'<span class="tier alone" title="Tier set by policy gate">Acts alone · logged, undoable</span>':t.tier==='approval'?'<span class="tier" title="Tier set by policy gate">Needs approval</span>':t.tier==='urgent'?`<span class="tier urgent" title="Tier set by policy gate">Urgent · due ${esc(t.date)}</span>`:''}
+function todoLi(t){
+ const done=t.state==='done';
+ let act='';
+ if(t.by==='you')act=`<button class="btn quiet" data-act="todo" data-id="${t.id}" data-k="td-${t.id}" aria-pressed="${done}">${done?'Done · reopen':'Mark done'}</button>`;
+ else if(t.tier==='alone')act=done?`<button class="btn quiet" data-act="todoUndo" data-id="${t.id}" data-k="tu-${t.id}">Undo</button><span class="age">done ${t.at!==undefined?clock(t.at):''}</span>`:`<span class="age">Sorrel will do this alone; it will be logged</span>`;
+ else if(t.link)act=`<button class="btn quiet" data-act="scrollTo" data-v="dec-${t.link}" data-k="tl-${t.id}">See the decision</button>`;
+ else if(t.tier==='approval'&&!done)act=`<button class="btn" data-act="todoApprove" data-id="${t.id}" data-k="ta-${t.id}">Approve sending</button><button class="btn quiet" data-act="todoDeny" data-id="${t.id}" data-k="tx-${t.id}">Not yet</button>${ageTag(t.since)}`;
+ return `<li class="${done?'done':''}"><div class="tt">${esc(t.t)}</div><div class="meta">${actor(t.by)}${t.by==='sorrel'?tierTag(t):''}${t.date?`<span class="age">${esc(t.date)}</span>`:''}${done&&t.by==='sorrel'&&t.tier==='approval'?`<span class="age">${t.denied?'held by you':'approved by you'}</span>`:''}</div><div class="row">${act}</div></li>`;
+}
+function confirmText(d,v){
+ if(v==='denied')return d.kind==='pay'?'Deny the renewal? Corner spot 14 goes to the waiting list after Thursday 5 pm.':`Deny "${d.t}"? Sorrel will not send it.`;
+ if(d.kind==='pay')return 'Pay $85 from the business card on file? Payments cannot be undone here; the market office handles refunds.';
+ if(d.kind==='etsy')return 'Send this reply to the buyer now? A sent message cannot be unsent.';
+ return `Approve "${d.t}"? It leaves the business and cannot be recalled.`;
+}
+function confirmRow(d,pre){
+ if(!S.confirm||S.confirm.id!==d.id)return '';const v=S.confirm.v;
+ return `<div class="confirm" role="group" aria-label="Confirm"><p>${actor('gate','asks you to confirm')} ${esc(confirmText(d,v))}</p><div class="row"><button class="btn ${v==='approved'?(d.urgent?'urg':'pri'):'pri'}" data-act="decide" data-id="${d.id}" data-v="${v}" data-confirmed="1" data-k="cf-${pre}-${d.id}">${v==='approved'?(d.kind==='pay'?'Yes, pay $85':'Yes, send it'):'Yes, deny'}</button><button class="btn" data-act="cancelConfirm" data-k="cc-${pre}-${d.id}">Cancel</button></div></div>`;
+}
+function decLi(d){
+ const open=d.state==='open';
+ return `<li id="dec-${d.id}" class="dec${d.urgent&&open?' urgent':''}"><div class="tt">${esc(d.t)}</div>
+  <div class="meta">${actor('gate','holds it for you')}${d.urgent?`<span class="tier urgent">Urgent · due Thu 17 Dec, 5 pm</span>`:'<span class="tier">Needs approval</span>'}${open?ageTag(d.since):`<span class="age">${d.state} by you at ${clock(d.at)}</span>`}</div>
+  <p class="note">${esc(d.detail)}</p>
+  ${d.thread.length?`<ul class="thread">${d.thread.map(m=>`<li>${actor(m.a)} ${esc(m.x)}</li>`).join('')}</ul>`:''}
+  ${open?confirmRow(d,'d')||`<div class="row"><button class="btn ${d.urgent?'urg':'pri'}" data-act="decide" data-id="${d.id}" data-v="approved" data-k="ap-${d.id}">Approve</button><button class="btn" data-act="decide" data-id="${d.id}" data-v="denied" data-k="dn-${d.id}">Deny</button><button class="btn quiet" data-act="ask" data-id="${d.id}" data-q="why" data-k="qw-${d.id}">Why this?</button><button class="btn quiet" data-act="ask" data-id="${d.id}" data-q="wait" data-k="qt-${d.id}">What if I wait?</button></div>`:''}</li>`;
+}
+function pageDo(){
+ const mine=S.goals.filter(g=>g.by==='you'||g.state==='active'), prop=S.goals.filter(g=>g.state==='proposed');
+ const dated=S.todos.filter(t=>t.dk!==undefined).sort((a,b)=>a.dk-b.dk), undated=S.todos.filter(t=>t.dk===undefined);
+ const open=S.decisions.filter(d=>d.state==='open').sort((a,b)=>(b.urgent?1e6:0)+(S.now-b.since)-((a.urgent?1e6:0)+(S.now-a.since))), closed=S.decisions.filter(d=>d.state!=='open');
+ return `<div class="page-head"><h2>Do</h2><p>Goals, to-dos and decisions. Sorrel may propose goals but only you set them; the policy gate sets every tier.</p></div>
+ <div class="do">
+ <section aria-labelledby="h-goals"><h3 class="colhead" id="h-goals">Goals</h3>
+  <div class="subhead"><span>Yours</span><span>${mine.length}</span></div>
+  <ul class="items">${mine.map(g=>`<li><div class="tt">${esc(g.t)}</div><div class="meta">${g.by==='you'?actor('you','set this'):actor('sorrel','proposed')+actor('you','accepted')}<span class="age">${g.due?'by '+esc(g.due):'No date'}</span></div>${g.folder?'<p class="note">Linked to the Know folder "Wholesale".</p>':''}${g.undo?`<div class="row"><button class="btn quiet" data-act="goal" data-id="${g.id}" data-v="proposed" data-k="gu-${g.id}">Undo accept</button></div>`:''}</li>`).join('')}</ul>
+  <div class="subhead"><span>Proposed by Sorrel</span><span>${prop.length}</span></div>
+  ${prop.length?`<ul class="items">${prop.map(g=>`<li class="proposed"><div class="tt">${esc(g.t)}</div><div class="meta">${actor('sorrel','proposes')}${ageTag(g.since)}<span class="age">${g.due?'by '+esc(g.due):'No date'}</span></div><p class="note">${esc(g.reason)}</p><div class="row"><button class="btn pri" data-act="goal" data-id="${g.id}" data-v="active" data-k="ga-${g.id}">Accept</button><button class="btn" data-act="goal" data-id="${g.id}" data-v="rejected" data-k="gr-${g.id}">Reject</button></div></li>`).join('')}</ul>`:'<p class="note muted">No proposals waiting.</p>'}
+ </section>
+ <section aria-labelledby="h-todos"><h3 class="colhead" id="h-todos">To-dos</h3>
+  <div class="subhead"><span>Dated, in date order</span><span>${dated.length}</span></div>
+  <ul class="items">${dated.map(todoLi).join('')}</ul>
+  <div class="subhead"><span>No date (not placed on any timeline)</span><span>${undated.length}</span></div>
+  <ul class="items">${undated.map(todoLi).join('')}</ul>
+ </section>
+ <section aria-labelledby="h-dec"><h3 class="colhead" id="h-dec">Decisions waiting on you</h3>
+  ${S.offer&&!S.trust[S.offer]?`<div class="offer"><p class="kicker">Earned trust · offered once</p><h4>You approved ${S.approvals.etsy} shipping-update replies. Let Sorrel send these on its own?</h4><p class="note">Every one would still be logged. You can take this back in one click.</p><div class="row"><button class="btn pri" data-act="trust" data-v="yes" data-k="tr-y">Yes, on its own</button><button class="btn" data-act="trust" data-v="no" data-k="tr-n">Keep asking me</button></div></div>`:''}
+  ${S.trust.etsy?`<div class="offer"><p class="kicker">Standing permission</p><p style="margin:0 0 6px">Sorrel sends shipping-update replies on its own (logged).</p><button class="btn" data-act="revoke" data-k="revoke">Take this back</button></div>`:''}
+  ${open.length?`<ul class="items">${open.map(decLi).join('')}</ul>`:'<p class="note">Nothing is waiting on you.</p>'}
+  ${closed.length?`<div class="subhead"><span>Decided today</span><span>${closed.length}</span></div><ul class="items">${closed.map(decLi).join('')}</ul>`:''}
+ </section></div>`;
+}
+const WORKS=[{id:'w1',k:'Document',t:'Wholesale price sheet, spring 2027',n:'2 suggestions from Sorrel'},{id:'w2',k:'Deck · 8 slides',t:'Garden Show stall pitch',n:'Draft by you, Sun 13 Dec'},{id:'w3',k:'Video · 0:45',t:'How to repot a fern, for Etsy',n:'Cut by Sorrel, not posted'}];
+function pageMake(){
+ const w=S.work;
+ let main='';
+ if(w==='w1'){
+  const s1=S.sug.s1,s2=S.sug.s2;
+  const p1=s1==='accepted'?'$9.90':s1==='rejected'?'$9.00':`<del class="sug">$9.00</del> <ins class="sug">$9.90</ins>`;
+  const p2=s2==='accepted'?'$14.50':s2==='rejected'?'$13.00':`<del class="sug">$13.00</del> <ins class="sug">$14.50</ins>`;
+  main=`<div class="proof"><p class="kicker">Proof · Document · edited by you Sun 13 Dec</p><h3>Rooted Craft Co · Wholesale prices, spring 2027</h3>
+  <p class="muted" style="font-style:italic;margin:0">Minimum order 12 pieces · restock within 3 weeks · prices exclude delivery</p>
+  <table class="ptable"><thead><tr><th scope="col">Piece</th><th scope="col">Retail</th><th scope="col">Wholesale</th></tr></thead><tbody>
+   <tr><td>Small speckled pot</td><td>$18.00</td><td>${p1}</td></tr>
+   <tr><td>Large speckled planter</td><td>$29.00</td><td>${p2}</td></tr>
+   <tr><td>Celadon bud vase</td><td>$22.00</td><td>$11.50</td></tr></tbody></table>
+  ${s1==='open'?`<div class="sugbox">${actor('sorrel','suggests')} Small pot to $9.90 (55% of retail): the top of the range in the brief, source [1]. <div class="row"><button class="btn pri" data-act="sug" data-id="s1" data-v="accepted" data-k="s1a">Accept</button><button class="btn" data-act="sug" data-id="s1" data-v="rejected" data-k="s1r">Reject</button></div></div>`:''}
+  ${s2==='open'?`<div class="sugbox">${actor('sorrel','suggests')} Large planter to $14.50 (50%): your firing cost on it rose to $9.20 in October, source [3]. <div class="row"><button class="btn pri" data-act="sug" data-id="s2" data-v="accepted" data-k="s2a">Accept</button><button class="btn" data-act="sug" data-id="s2" data-v="rejected" data-k="s2r">Reject</button></div></div>`:''}
+  <div class="row" style="margin-top:12px">${S.shared?'<span class="age">Share with Green Thumb Nursery is waiting in Do for your approval</span>':`<button class="btn" data-act="share" data-k="share">Share with Green Thumb Nursery</button><span class="age">Sharing outside the business needs approval</span>`}</div></div>`;
+ } else if(w==='w2'){
+  main=`<div class="proof"><p class="kicker">Proof · Deck · 8 slides</p><h3>Garden Show stall pitch</h3><div class="frames">${['Who we are','What we make','Market numbers','Wholesale terms','Care cards','Restock promise','Photos','Contact'].map((x,i)=>`<div class="frame"><b>Slide ${i+1}</b>${esc(x)}</div>`).join('')}</div><p class="because"><i>No suggestions from Sorrel on this one yet.</i></p></div>`;
+ } else {
+  main=`<div class="proof"><p class="kicker">Proof · Video · 0:45 · cut by Sorrel from your clips</p><h3>How to repot a fern</h3><div class="frames">${[['0:00','Hands, old pot'],['0:08','Loosen the roots'],['0:19','Fresh mix in'],['0:31','Settle and water'],['0:40','Logo and shop link']].map(f=>`<div class="frame"><b>${f[0]}</b>${esc(f[1])}</div>`).join('')}</div><p class="note" style="font-style:italic">Not posted. Posting to Etsy would need your approval.</p></div>`;
+ }
+ return `<div class="page-head"><h2>Make</h2><p>Documents, decks and videos. Sorrel's edits arrive as marked suggestions you accept or reject.</p></div>
+ <div class="make"><aside aria-labelledby="h-works"><h3 class="colhead" id="h-works">In production</h3><ul class="works">${WORKS.map(x=>`<li><button data-act="work" data-id="${x.id}" data-k="wk-${x.id}" aria-current="${x.id===w}"><span class="k">${esc(x.k)}</span><span class="tt">${esc(x.t)}</span><span class="k" style="text-transform:none;letter-spacing:0;font-family:var(--serif);font-style:italic;font-size:14px">${esc(x.n)}</span></button></li>`).join('')}</ul></aside>
+ <div>${main}</div></div>`;
+}
+function pageLog(){
+ return `<div class="page-head"><h2>Log</h2><p>What happened, and who decided. Undo appears only where undo is real.</p></div>
+ <p class="row" style="margin:8px 0">${actor('you')} ${actor('sorrel')} ${actor('gate')} ${actor('system')}</p>
+ <ul class="loglist">${logRows(100)}</ul>`;
+}
+const RENDER={front:pageFront,know:pageKnow,do:pageDo,make:pageMake,log:pageLog};
+
+function buildSheets(){
+ $('#pages').innerHTML=PAGES.map(([id,name],i)=>`<div class="sheet" data-page="${id}" id="sheet-${id}"><div class="sheet-label"><span class="pg">Page ${i+1} · ${name}</span><button class="btn" data-act="open" data-v="${id}" data-k="open-${id}">Open and lock</button></div><section class="page" id="page-${id}" aria-label="${name}"></section></div>`).join('');
+}
+function render(){
+ const ae=document.activeElement;const key=ae&&ae.dataset?ae.dataset.k:null;
+ const spreadOpen=S.view==='spread'&&!S.locked;
+ document.body.classList.toggle('view-spread',S.view==='spread');
+ document.body.classList.toggle('view-tabs',S.view==='tabs');
+ document.body.classList.toggle('locked',S.locked);
+ document.body.classList.toggle('why',S.why);
+ document.body.classList.toggle('on-front',S.page==='front'||spreadOpen);
+ $$('.sheet').forEach(sh=>{const id=sh.dataset.page;sh.classList.toggle('current',id===S.page);
+  const p=$('.page',sh);p.innerHTML=RENDER[id]();p.inert=spreadOpen||id!==S.page;});
+ $('#tabs').innerHTML=PAGES.map(([id,n],i)=>`<button class="tab" data-act="tab" data-v="${id}" data-k="tab-${id}" ${!spreadOpen&&id===S.page?'aria-current="page"':''} title="${n} (${i+1})"><span class="n">${i+1}</span>${n}</button>`).join('');
+ $('#backBtn').hidden=!(S.view==='spread'&&S.locked);
+ $$('[data-act=view]').forEach(b=>{if(b.closest('.seg'))b.setAttribute('aria-pressed',String(b.dataset.v===S.view))});
+ $('[data-act=why]').setAttribute('aria-pressed',String(S.why));
+ $('#askIn').setAttribute('placeholder',spreadOpen?'Ask about the desk…':`Ask about ${PAGES.find(p=>p[0]===S.page)[1]}…`);
+ if(key){const el=document.querySelector(`[data-k="${CSS.escape(key)}"]`);if(el&&el!==ae)el.focus({preventScroll:true})}
+ if(spreadOpen)layoutDesk();
+ else {$('#desk').style.height='';$('#pages').style.transform='';}
+ S.fresh={};
+}
+
+/* ---------- spread canvas ---------- */
+const Z={s:.3,x:0,y:0,cols:3,fit:.3};
+const SW=1180,SH=1480,GAP=90,PAD=60;
+function deskSize(){const top=$('#desk').getBoundingClientRect().top;return {w:document.documentElement.clientWidth,h:Math.max(260,innerHeight-Math.max(0,top))}}
+function layoutDesk(keep){
+ const {w,h}=deskSize();$('#desk').style.height=h+'px';
+ Z.cols=w>=900?3:w>=560?2:1;$('#pages').style.setProperty('--cols',Z.cols);
+ $$('.sheet').forEach(sh=>sh.classList.toggle('tall',sh.scrollHeight>sh.clientHeight+2));
+ const pg=$('#pages');const tw=pg.offsetWidth||Z.cols*SW+(Z.cols-1)*GAP+2*PAD, th=pg.offsetHeight||SH;
+ Z.tw=tw;Z.th=th;
+ Z.fit=Z.cols===1?w/tw:Math.min(w/tw,h/th);
+ if(!keep){Z.s=Z.fit;Z.x=(w-tw*Z.s)/2;Z.y=Z.cols===1?0:Math.max(0,(h-th*Z.s)/2)}
+ applyZ();
+}
+function applyZ(){clampZ();$('#pages').style.transform=`translate(${Z.x}px,${Z.y}px) scale(${Z.s})`;$('#zoomv').textContent=Math.round(Z.s*100)+'%'}
+function clampZ(){const {w,h}=deskSize();const W=Z.tw*Z.s,H=Z.th*Z.s;
+ Z.x=W<=w?Math.min(Math.max(Z.x,0),w-W):Math.min(0,Math.max(Z.x,w-W));
+ Z.y=H<=h?Math.min(Math.max(Z.y,0),h-H):Math.min(0,Math.max(Z.y,h-H));}
+function zoomAt(f,cx,cy){const {w,h}=deskSize();if(cx===undefined){cx=w/2;cy=h/2}
+ const ns=Math.min(1,Math.max(Z.fit*.8,Z.s*f));const k=ns/Z.s;Z.x=cx-(cx-Z.x)*k;Z.y=cy-(cy-Z.y)*k;Z.s=ns;applyZ()}
+function animate(fn,done){
+ if(RM()){fn();done&&done();return}
+ document.body.classList.add('anim');void $('#pages').offsetWidth;fn();
+ setTimeout(()=>{document.body.classList.remove('anim');done&&done()},470);
+}
+function openPage(id){
+ if(S.view!=='spread'||S.locked){go(id);return}
+ const sh=$('#sheet-'+id);const {w}=deskSize();S.prevZ={s:Z.s,x:Z.x,y:Z.y};
+ animate(()=>{Z.s=w/SW;Z.x=-sh.offsetLeft*Z.s;Z.y=-sh.offsetTop*Z.s;$('#pages').style.transform=`translate(${Z.x}px,${Z.y}px) scale(${Z.s})`},()=>{
+  S.locked=true;S.page=id;if(id==='front')compose(false);render();window.scrollTo(0,0);focusPage();
+  toast(`Locked into ${PAGES.find(p=>p[0]===id)[1]}. Esc or "Back to the spread" to zoom out.`);
+ });
+}
+function backToSpread(){
+ const id=S.page;S.locked=false;render();
+ const sh=$('#sheet-'+id);const {w}=deskSize();
+ const target=S.prevZ?{...Z,...S.prevZ}:{...Z};
+ if(!RM()){Z.s=w/SW;Z.x=-sh.offsetLeft*Z.s;Z.y=-sh.offsetTop*Z.s;$('#pages').style.transform=`translate(${Z.x}px,${Z.y}px) scale(${Z.s})`;
+  animate(()=>{Object.assign(Z,target);applyZ()})}
+ else {Object.assign(Z,target);applyZ()}
+ $('[data-k="open-'+id+'"]').focus({preventScroll:true});
+}
+function setView(v){
+ if(v===S.view)return;S.view=v;S.locked=false;store.set('view',v);render();
+ if(v==='spread'){layoutDesk();$('[data-k="open-'+S.page+'"]').focus({preventScroll:true});toast('Spread view: every page on one desk. Open one to lock into it.')}
+ else {window.scrollTo(0,0);toast('Tabs view: one section at a time.')}
+}
+(function desk(){
+ const d=$('#desk');let drag=null,moved=false;
+ const pts=new Map();let pinch=null;
+ const pdist=()=>{const [a,b]=[...pts.values()];return {d:Math.hypot(a.x-b.x,a.y-b.y),x:(a.x+b.x)/2,y:(a.y+b.y)/2}};
+ d.addEventListener('pointerdown',e=>{if(!(S.view==='spread'&&!S.locked))return;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pts.size===2){const p=pdist();pinch={d:p.d};drag=null;moved=true;return}
+  if(e.target.closest('button'))return;drag={x:e.clientX,y:e.clientY,ox:Z.x,oy:Z.y,id:e.pointerId};moved=false});
+ d.addEventListener('pointermove',e=>{if(pts.has(e.pointerId))pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(pinch&&pts.size===2){const p=pdist();const r=d.getBoundingClientRect();if(pinch.d>0)zoomAt(p.d/pinch.d,p.x-r.left,p.y-r.top);pinch.d=p.d;return}
+  if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(!moved&&Math.hypot(dx,dy)>5){moved=true;d.classList.add('dragging');try{d.setPointerCapture(drag.id)}catch(_){}}if(moved){Z.x=drag.ox+dx;Z.y=drag.oy+dy;applyZ()}});
+ const end=e=>{pts.delete(e.pointerId);if(pts.size<2)pinch=null;drag=null;d.classList.remove('dragging')};
+ d.addEventListener('pointerup',end);d.addEventListener('pointercancel',end);
+ d.addEventListener('click',e=>{if(!(S.view==='spread'&&!S.locked))return;if(moved){moved=false;e.preventDefault();return}const sh=e.target.closest('.sheet');if(sh&&!e.target.closest('button'))openPage(sh.dataset.page)},true);
+ d.addEventListener('wheel',e=>{if(!(S.view==='spread'&&!S.locked))return;e.preventDefault();const r=d.getBoundingClientRect();if(e.ctrlKey||e.metaKey)zoomAt(e.deltaY<0?1.12:1/1.12,e.clientX-r.left,e.clientY-r.top);else{Z.x-=e.deltaX;Z.y-=e.deltaY;applyZ()}},{passive:false});
+ addEventListener('resize',()=>{if(S.view==='spread'&&!S.locked)layoutDesk(true)});
+})();
+
+/* ---------- navigation ---------- */
+function focusPage(){const h=$('#page-'+S.page+' h2, #page-'+S.page+' .hl');if(h){if(!h.hasAttribute('tabindex'))h.setAttribute('tabindex','-1');h.focus({preventScroll:true})}}
+function go(id){
+ if(S.view==='spread'&&!S.locked){openPage(id);return}
+ if(id==='front'&&S.page!=='front')compose(false);
+ S.page=id;render();window.scrollTo(0,0);focusPage();
+}
+
+/* ---------- toast with undo ---------- */
+let toastT,toastUndo=null;
+const reDesk=()=>{if(S.view==='spread'&&!S.locked)layoutDesk(true)};
+function toast(msg,undo){$('#toastText').textContent=msg;toastUndo=undo||null;$('#toastUndo').hidden=!undo;$('#toast').hidden=false;reDesk();clearTimeout(toastT);toastT=setTimeout(()=>{$('#toast').hidden=true;reDesk()},undo?8000:4000)}
+
+/* ---------- actions ---------- */
+function approveCount(kind){S.approvals[kind]=(S.approvals[kind]||0)+1;if(kind==='etsy'&&S.approvals.etsy>=3&&!S.trust.etsy&&!S.offerDeclined)S.offer='etsy'}
+const UNDO={
+ glaze(){S.glaze='undone';log('you','Cancelled Sorrel\'s glaze order before it shipped.')},
+ banner(){const t=T('t3');t.state='open';log('you','Undid Sorrel\'s Etsy banner change; the old banner is back.')},
+ goal(u){const g=G(u.id);g.state='proposed';g.undo=false;log('you',`Undid accepting the goal "${g.t}".`)},
+ trust(){S.trust.etsy=false;log('you','Took back Sorrel\'s permission to send shipping replies alone.')},
+ todo(u){const t=T(u.id);t.state='open';log('you',`Undid Sorrel's to-do "${t.t}".`)},
+ weather(){S.todos=S.todos.filter(t=>t.id!=='t-w');log('you','Removed "bring the stall weights" from your to-dos.')},
+};
+function runUndo(entry){if(!entry||entry.undone)return;entry.undone=true;UNDO[entry.undo.op](entry.undo);render();toast('Undone. The log keeps both entries.')}
+
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-act]');if(!b||b.tagName==='SELECT')return;
+ const a=b.dataset.act,id=b.dataset.id,v=b.dataset.v,slot=b.dataset.slot;
+ switch(a){
+ case 'view':setView(v);break;
+ case 'why':toggleWhy();break;
+ case 'help':$('#dHelp').showModal();break;
+ case 'about':$('#dAbout').showModal();break;
+ case 'close':b.closest('dialog').close();break;
+ case 'replay':$('#dHelp').close();intro(0);break;
+ case 'theme':cycleTheme();break;
+ case 'hour':passHour();break;
+ case 'tab':go(v);break;
+ case 'open':openPage(v);break;
+ case 'spreadback':backToSpread();break;
+ case 'zin':zoomAt(1.25);break;
+ case 'zout':zoomAt(.8);break;
+ case 'zfit':layoutDesk();break;
+ case 'go':go(v);break;
+ case 'replyclose':$('#reply').hidden=true;reDesk();break;
+ case 'toastundo':if(toastUndo){toastUndo();toastUndo=null;$('#toast').hidden=true;reDesk()}break;
+ case 'pin':{const c=S.slots[slot];c.pinned=true;log('you',`Pinned "${val(STORIES[c.id].head)}" to the ${SLOTNAME[slot].toLowerCase()} space.`);delete S.replaced[slot];compose(true);render();toast('Pinned. Sorrel will compose around it.',()=>{S.slots[slot].pinned=false;compose(true);render()});break}
+ case 'unpin':{const c=S.slots[slot];c.pinned=false;log('you',`Unpinned "${val(STORIES[c.id].head)}".`);compose(true);render();toast('Unpinned. Sorrel may now place something else here.');break}
+ case 'notthis':{const c=S.slots[slot];S.dismissed.push(c.id);S.replaced[slot]={id:c.id,head:val(STORIES[c.id].head)};log('you',`Said "Not this" to "${val(STORIES[c.id].head)}". Sorrel offered the next story.`);compose(true);render();const h=$('#h-'+slot);h&&h.focus();break}
+ case 'undoNot':{const sid=S.replaced[slot].id;S.dismissed=S.dismissed.filter(x=>x!==sid);delete S.replaced[slot];compose(true);render();toast('Brought it back.');break}
+ case 'restore':S.dismissed=[];S.replaced={};compose(true);render();break;
+ case 'recompose':compose(true);render();toast('Sorrel re-composed the page. Pinned stories did not move.');break;
+ case 'decide':if(b.dataset.confirmed||(S.trust.etsy&&D(id).kind==='etsy')){S.confirm=null;decide(id,v)}else{S.confirm={id,v};render();const c=document.querySelector(`[data-k^="cf-"][data-id="${id}"]`);c&&c.focus()}break;
+ case 'cancelConfirm':{const cid=S.confirm&&S.confirm.id;S.confirm=null;render();const x=document.querySelector(`[data-act=decide][data-id="${cid}"][data-v=approved]`);x&&x.focus();break}
+ case 'ask':{const d=D(id);if(d.thread.some(m=>m.q===b.dataset.q))break;const q=b.dataset.q==='why'?'Why this?':'What if I wait?';d.thread.push({a:'you',x:q,q:b.dataset.q},{a:'sorrel',x:b.dataset.q==='why'?d.why:d.wait});render();break}
+ case 'goal':{const g=G(id);const prev=g.state;g.state=v;
+  if(v==='active'){g.undo=true;log('you',`Accepted Sorrel's proposed goal "${g.t}".`,{op:'goal',id})}
+  else if(v==='rejected')log('you',`Rejected Sorrel's proposed goal "${g.t}". Sorrel will not propose it again this month.`,false);
+  else {g.undo=false;const e2=S.log.find(x=>x.undo&&x.undo.op==='goal'&&x.undo.id===id&&!x.undone);if(e2)e2.undone=true;log('you',`Undid accepting the goal "${g.t}".`)}
+  render();break}
+ case 'undoGlaze':runUndo(S.log.find(x=>x.undo&&x.undo.op==='glaze'));break;
+ case 'addWeather':S.todos.push({id:'t-w',t:'Bring all four stall weights (gusts to 30 km/h)',by:'you',date:'Sat 19 Dec',dk:3.1,state:'open'});log('you','Added "bring the stall weights" to Saturday.',{op:'weather'});render();break;
+ case 'undo':runUndo(S.log.find(x=>x.id===+id));break;
+ case 'todo':{const t=T(id);t.state=t.state==='done'?'open':'done';log('you',`${t.state==='done'?'Marked done':'Reopened'}: "${t.t}".`);render();break}
+ case 'todoUndo':runUndo(S.log.find(x=>x.undo&&x.undo.op===(id==='t3'?'banner':'todo')&&(id==='t3'||x.undo.id===id)&&!x.undone));break;
+ case 'todoApprove':{const t=T(id);t.state='done';log('you',`Approved: "${t.t}". Sorrel sent it.`,false);render();break}
+ case 'todoDeny':{const t=T(id);t.state='done';t.denied=true;log('you',`Held: "${t.t}". Sorrel will not send it.`);render();break}
+ case 'scrollTo':{const el=document.getElementById(v);if(el){el.scrollIntoView({block:'center',behavior:RM()?'auto':'smooth'});const btn=$('button',el);btn&&btn.focus({preventScroll:true})}break}
+ case 'save':{const s=S.sources.find(x=>x.id===id);s.saved=!s.saved;log('you',`${s.saved?'Saved':'Removed'} "${s.t}" ${s.saved?'to':'from'} the Wholesale folder.`);render();break}
+ case 'mkgoal':{if(S.goals.some(g=>g.id==='g-k')){toast('That goal already exists in Do.');break}S.goals.push({id:'g-k',t:'Decide a wholesale price list from the Wholesale research',by:'you',due:null,state:'active',folder:true});log('you','Created a goal from the Know folder "Wholesale"; it stays linked to the folder.');render();toast('Goal created in Do, linked to the folder.');break}
+ case 'work':S.work=id;render();break;
+ case 'sug':S.sug[id]=v;log('you',`${v==='accepted'?'Accepted':'Rejected'} Sorrel's suggestion on the price sheet.`);render();break;
+ case 'share':S.shared=true;S.decisions.push({id:'d-share',kind:'share',t:'Share the wholesale price sheet with Green Thumb Nursery',by:'you',since:S.now,state:'open',detail:'Sends a PDF of the price sheet to orders@greenthumb (address from your contacts).',why:'You asked to share it. The policy gate holds anything that leaves the business.',wait:'Nothing is lost by waiting; the nursery has not asked for it yet.',thread:[]});log('gate','Held "Share price sheet with Green Thumb Nursery" for your approval: it leaves the business.');render();toast('Held for approval in Do.');break;
+ case 'trust':if(v==='yes'){S.trust.etsy=true;S.offer=null;log('you','Allowed Sorrel to send shipping-update replies on its own. Revocable.',{op:'trust'});toast('Sorrel will send these on its own. Logged every time.',()=>runUndo(S.log.find(x=>x.undo&&x.undo.op==='trust'&&!x.undone)))}else{S.offer=null;S.offerDeclined=true;log('you','Kept approval on for shipping replies. Sorrel will not offer again.')}render();break;
+ case 'revoke':runUndo(S.log.find(x=>x.undo&&x.undo.op==='trust'&&!x.undone));break;
+ }
+});
+document.addEventListener('change',e=>{
+ const s=e.target.closest('select[data-act=move]');if(!s)return;
+ const from=s.dataset.slot,to=s.value;if(from===to)return;
+ const a=S.slots[from],b=S.slots[to];
+ S.slots[to]={id:a.id,pinned:true};
+ S.slots[from]=b&&b.pinned?{id:b.id,pinned:true}:null;
+ delete S.replaced[from];delete S.replaced[to];
+ log('you',`Moved "${val(STORIES[a.id].head)}" to the ${SLOTNAME[to].toLowerCase()} space and pinned it there.`);
+ compose(true);render();const h=$('#h-'+to);h&&h.focus();
+ toast('Moved and pinned. Sorrel filled the space you left.');
+});
+function decide(id,v){
+ const d=D(id);d.state=v;d.at=S.now;
+ if(v==='approved'){
+  if(d.kind==='pay'){log('you','Approved paying the $85 stall renewal. Sorrel paid it; receipt in your email.',false);const t=T('t1');t.state='done'}
+  else if(d.kind==='etsy'){log('you',`Approved: ${d.t}. Sorrel sent it.`,false);approveCount('etsy')}
+  else log('you',`Approved: ${d.t}.`,false);
+ } else log('you',`Denied: ${d.t}.`);
+ render();
+ if(S.offer&&v==='approved'&&d.kind==='etsy'&&S.approvals.etsy===3)toast('Three of the same kind approved. Sorrel has an offer for you.');
+}
+function toggleWhy(){
+ S.why=!S.why;
+ if(S.why&&(S.view==='tabs'||S.locked)&&S.page!=='front'){S.page='front'}
+ if(S.why&&S.view==='spread'&&!S.locked){openPage('front');setTimeout(()=>{render()},RM()?0:500);return}
+ render();
+ if(S.why){const l=$('.legend');l&&l.scrollIntoView({block:'start',behavior:RM()?'auto':'smooth'})}
+}
+function passHour(){
+ S.now+=60;
+ const t6=T('t6');
+ if(t6.state==='open'){t6.state='done';t6.at=S.now;log('sorrel','Wrote alt text for 12 listing photos. Acted alone (policy allows it); undoable.',{op:'todo',id:'t6'})}
+ else log('system','An hour passed. Nothing new needed you.');
+ if(S.trust.etsy){etsyOpen().forEach(d=>{d.state='approved';d.at=S.now;log('sorrel',`Sent: ${d.t}. Acted alone under the permission you gave.`,false)})}
+ render();toast('An hour passed. It is now '+clock(S.now)+'. Waits grew older.');
+}
+
+/* ---------- theme ---------- */
+const THEMES=['light','dark','auto'];
+function applyTheme(t){if(t==='auto')document.documentElement.removeAttribute('data-theme');else document.documentElement.setAttribute('data-theme',t);$('#themeBtn').textContent='Theme: '+t[0].toUpperCase()+t.slice(1)}
+function cycleTheme(){const t=THEMES[(THEMES.indexOf(store.get('theme','light'))+1)%3];store.set('theme',t);applyTheme(t)}
+
+/* ---------- ask Sorrel ---------- */
+$('#askIn').addEventListener('input',e=>{const q=e.target.value.toLowerCase();$('#askIntent').value=/draft|write|deck|video|make|sheet|post/.test(q)?'Make':/todo|remind|pay|approve|goal|decide|send|book/.test(q)?'Do':'Know'});
+$('#ask').addEventListener('submit',e=>{e.preventDefault();const q=$('#askIn').value.trim();if(!q)return;const intent=$('#askIntent').value;
+ const ctx=S.view==='spread'&&!S.locked?'the whole desk':PAGES.find(p=>p[0]===S.page)[1];
+ const ans=intent==='Know'?(/price|wholesale|pot/.test(q.toLowerCase())?'The brief on the Know page says $9.00 to $9.90 wholesale for the small speckled pot. I would start at $9.90 and offer $9.50 above 24 pieces.':'I will research that and put a brief on the Know page with sources. Nothing is spent or sent.')
+  :intent==='Do'?'I made it an undated to-do in Do. If it needs money or leaves the business, the policy gate will ask you first.'
+  :'I started a draft in Make. You will see my edits as suggestions to accept or reject.';
+ $('#replyText').textContent=`(${intent}, looking at ${ctx}) ${ans}`;$('#reply').hidden=false;reDesk();
+ log('you',`Asked Sorrel (${intent}): "${q}"`);$('#askIn').value='';render();
+});
+
+/* ---------- intro (first run, skippable, replayable) ---------- */
+const STEPS=[
+ ['Sorrel lays out your morning','This is your workspace as a front page. Sorrel, your workspace agent, composes it for this moment: the most urgent thing leads, smaller things go to the briefs column. Every story says, in small italics, why it was placed there.'],
+ ['You are the editor','Pin a story to keep it where it is. Every space you leave empty is filled by Sorrel, marked "Sorrel picked". "Not this" sets a pick aside and Sorrel offers the next one. Pinned stories never move. Press W, or "Why this layout", to see the composition explained.'],
+ ['Two ways to read','Choose how you like to move around. You can switch any time with the View buttons at the top, or the V key.'],
+];
+function intro(i){
+ const d=$('#dIntro');const [h,p]=STEPS[i];
+ $('#introBody').innerHTML=`<p class="steps">Introduction · ${i+1} of ${STEPS.length}</p><h2 id="introH">${h}</h2><p>${p}</p>
+  ${i===2?`<div class="choice"><button data-pick="tabs" aria-pressed="${S.view==='tabs'}"><b>Tabs</b><span>The normal view. One section at a time: Front page, Know, Do, Make, Log.</span></button><button data-pick="spread" aria-pressed="${S.view==='spread'}"><b>Spread</b><span>A zoomable canvas with every page on one desk. Open one and it locks into a normal page.</span></button></div>`:''}
+  <div class="foot"><button class="btn quiet" data-intro="skip">Skip introduction</button><div class="row">${i>0?'<button class="btn" data-intro="back">Back</button>':''}<button class="btn pri" data-intro="next">${i===STEPS.length-1?'Start reading':'Next'}</button></div></div>`;
+ d.dataset.step=i;if(!d.open)d.showModal();$('[data-intro=next]',d).focus();
+}
+$('#dIntro').addEventListener('click',e=>{const d=$('#dIntro');const i=+d.dataset.step;const pick=e.target.closest('button[data-pick]');
+ if(pick){const v=pick.dataset.pick;$$('[data-pick]',d).forEach(b=>b.setAttribute('aria-pressed',String(b===pick)));d.dataset.chosen=v;return}
+ const b=e.target.closest('[data-intro]');if(!b)return;const k=b.dataset.intro;
+ if(k==='back')intro(i-1);else if(k==='next'&&i<STEPS.length-1)intro(i+1);
+ else{store.set('intro',1);d.close();if(d.dataset.chosen&&d.dataset.chosen!==S.view)setView(d.dataset.chosen);delete d.dataset.chosen}});
+$('#dIntro').addEventListener('close',()=>store.set('intro',1));
+
+/* ---------- keys ---------- */
+document.addEventListener('keydown',e=>{
+ const tag=(e.target.tagName||'').toLowerCase();if(tag==='input'||tag==='select'||tag==='textarea'||e.metaKey||e.ctrlKey||e.altKey)return;
+ if(document.querySelector('dialog[open]'))return;
+ const spreadOpen=S.view==='spread'&&!S.locked;
+ if(e.key==='w'||e.key==='W'){e.preventDefault();toggleWhy()}
+ else if(e.key==='?'){e.preventDefault();$('#dHelp').showModal()}
+ else if(e.key==='/'){e.preventDefault();$('#askIn').focus()}
+ else if(e.key==='v'||e.key==='V'){setView(S.view==='tabs'?'spread':'tabs')}
+ else if(/^[1-5]$/.test(e.key)){go(PAGES[+e.key-1][0])}
+ else if(e.key==='Escape'){if(S.confirm){S.confirm=null;render()}else if(S.why){S.why=false;render()}else if(S.view==='spread'&&S.locked)backToSpread()}
+ else if(spreadOpen){
+  if(e.key==='+'||e.key==='=')zoomAt(1.25);else if(e.key==='-'||e.key==='_')zoomAt(.8);else if(e.key==='0')layoutDesk();
+  else if(e.key.startsWith('Arrow')){e.preventDefault();const st=80;if(e.key==='ArrowLeft')Z.x+=st;if(e.key==='ArrowRight')Z.x-=st;if(e.key==='ArrowUp')Z.y+=st;if(e.key==='ArrowDown')Z.y-=st;applyZ()}
+ }
+});
+
+/* ---------- boot ---------- */
+applyTheme(qs.get('theme')||store.get('theme','light'));
+S.view=qs.get('view')||store.get('view','tabs');
+if(qs.get('why')==='1')S.why=true;
+if(PAGES.some(p=>p[0]===qs.get('page'))){S.page=qs.get('page');if(S.view==='spread')S.locked=true}
+buildSheets();compose(false);render();
+if(S.view==='spread')layoutDesk();
+if(qs.get('intro')!=='0'&&!store.get('intro',0))intro(0);
+setInterval(()=>{if(document.hidden)return;S.now+=1;if(!document.querySelector(':focus-within select'))render()},60000);
+})();
+</script>
+</body>
+</html>

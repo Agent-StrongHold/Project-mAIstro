@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maistro Workspaces · Concept variant 06 · Calm sidebar</title>
+<meta name="color-scheme" content="light dark">
+<style>
+:root{
+ --paper:#f7f4ec;--paper2:#f1ede2;--sheet:#fffdf8;--ink:#1d1b17;--ink2:#5b564c;--ink3:#7a7467;
+ --line:#e2dccd;--line2:#cfc7b5;--acc:#466b4c;--acc-ink:#ffffff;--acc-soft:#e4ebdf;--acc-text:#3b5c41;
+ --warn:#8a3b1e;--focus:#2f5a36;
+ --sans:Seravek,"Gill Sans Nova","Gill Sans","Segoe UI",Candara,"Trebuchet MS",sans-serif;
+ --serif:"Iowan Old Style","Palatino Linotype",Palatino,Charter,"Book Antiqua",Georgia,serif;
+ --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+ --side:248px;--panel:336px;
+}
+body{color-scheme:light}:root[data-theme=dark] body{color-scheme:dark}
+:root[data-theme=dark]{
+ --paper:#1b1a17;--paper2:#22211d;--sheet:#25231f;--ink:#ece7dc;--ink2:#b4ad9f;--ink3:#948d80;
+ --line:#34312b;--line2:#4a463e;--acc:#8fb093;--acc-ink:#142016;--acc-soft:#2a3329;--acc-text:#a9c8ac;--warn:#e59a78;--focus:#a9c8ac}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--paper);color:var(--ink);font:15px/1.5 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.vh{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:absolute;left:8px;top:-60px;background:var(--ink);color:var(--paper);padding:8px 12px;z-index:50}
+.skip:focus{top:8px}
+
+/* ---------- shell ---------- */
+.app{display:grid;grid-template-columns:var(--side) minmax(0,1fr) var(--panel);min-height:100vh}
+.app.nopanel{grid-template-columns:var(--side) minmax(0,1fr)}
+.app.nopanel .panel{display:none}
+.side{border-right:1px solid var(--line);background:var(--paper2);display:flex;flex-direction:column;position:sticky;top:0;height:100vh;overflow-y:auto;min-width:0}
+.ws{padding:18px 18px 12px;border-bottom:1px solid var(--line)}
+.ws .k{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink3)}
+.ws .n{font:600 19px/1.25 var(--serif);margin-top:2px}
+.nav{padding:8px 10px 12px;flex:1}
+.nav h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink3);font-weight:600;margin:16px 8px 4px}
+.nav a{display:flex;align-items:baseline;gap:8px;padding:5px 8px;border-radius:3px;color:var(--ink);text-decoration:none;min-width:0}
+.nav a span.l{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav a .c{font-variant-numeric:tabular-nums;color:var(--ink3);font-size:13px;flex:none}
+.nav a .c.hot{color:var(--acc-text);font-weight:700}
+.nav a:hover{background:var(--line)}
+.nav a[aria-current=page]{background:var(--sheet);box-shadow:inset 2px 0 0 var(--acc);font-weight:600}
+.gs{margin:4px 10px 12px;padding:12px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.gs .t{display:flex;justify-content:space-between;gap:8px;font-size:13px}
+.bar{height:4px;background:var(--line);margin:8px 0}
+.bar i{display:block;height:100%;background:var(--acc)}
+.sidefoot{padding:12px 18px 18px;border-top:1px solid var(--line);font-size:13px;display:grid;gap:10px}
+.seg{display:flex;border:1px solid var(--line2);border-radius:3px;overflow:hidden}
+.seg button{flex:1;border:0;background:transparent;padding:5px 6px;cursor:pointer;font-size:13px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.seg button+button{border-left:1px solid var(--line2)}
+.lbl{font-size:12px;color:var(--ink3);letter-spacing:.04em}
+.variant{font-size:12px;color:var(--ink3)}
+.linkbtn{background:none;border:0;padding:0;color:var(--acc-text);text-decoration:underline;text-underline-offset:2px;cursor:pointer;font-size:inherit;text-align:left}
+.row2{display:flex;gap:8px;flex-wrap:wrap}
+
+/* ---------- main ---------- */
+main{min-width:0;container-type:inline-size;container-name:main}
+.top{display:none}
+.hdr{padding:18px clamp(18px,4cqw,56px) 0;max-width:1040px}
+.crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px;color:var(--ink3);min-width:0}
+.crumbs .sp{flex:1}
+.crumbs ol{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0;min-width:0}
+.crumbs li+li::before{content:"/";margin-right:6px;color:var(--line2)}
+.crumbs button.cr{background:none;border:0;padding:0;color:var(--ink2);cursor:pointer;text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
+.titlerow{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin:14px 0 4px}
+h1{font:500 34px/1.15 var(--serif);margin:0;letter-spacing:-.01em;min-width:0;overflow-wrap:anywhere}
+.sub{color:var(--ink2);margin:4px 0 0;max-width:64ch}
+.help{margin:12px 0 0;padding:10px 14px;border-left:3px solid var(--acc);background:var(--acc-soft);max-width:70ch;font-size:14px}
+.help p{margin:0 0 6px}.help p:last-child{margin:0}
+.body{padding:20px clamp(18px,4cqw,56px) 64px;max-width:1040px}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);background:var(--sheet);padding:5px 11px;border-radius:3px;cursor:pointer;font-size:14px;line-height:1.3;white-space:nowrap}
+.btn:hover{border-color:var(--ink3)}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+.btn.ghost{background:transparent;border-color:transparent;text-decoration:underline;text-underline-offset:3px;color:var(--ink2);padding-left:4px;padding-right:4px}
+.btn.sm{font-size:13px;padding:3px 9px}
+.btn[disabled]{opacity:.5;cursor:default}
+.what{background:none;border:0;padding:0;color:var(--acc-text);font-size:13px;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px;white-space:nowrap}
+section.blk{margin:0 0 34px}
+h2.sec{font:600 13px/1.3 var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--ink3);margin:0 0 8px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+h2.sec .n{color:var(--ink2);letter-spacing:0;text-transform:none;font-weight:400}
+h3{font:600 17px/1.3 var(--serif);margin:0}
+.meta{color:var(--ink3);font-size:13px}
+.why{color:var(--ink2);font-size:14px}
+.why b{font-weight:600;color:var(--ink)}
+
+/* lists as tables */
+.list{border-top:1px solid var(--line)}
+.li{display:grid;grid-template-columns:var(--cols);gap:12px;padding:10px 4px;border-bottom:1px solid var(--line);align-items:baseline;min-width:0}
+.li>*{min-width:0;overflow-wrap:anywhere}
+.li.head{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3);padding-top:6px;padding-bottom:6px}
+.li.prop{border-left:2px dashed var(--acc);padding-left:12px;background:linear-gradient(var(--acc-soft),var(--acc-soft)) 0 0/100% 100% no-repeat}
+.li.done .tt{text-decoration:line-through;color:var(--ink3)}
+.li.flash{animation:flash 1.2s ease-out}
+@keyframes flash{from{background:var(--acc-soft)}to{background:transparent}}
+.tt{font-weight:500}
+.cellact{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.prog{display:flex;align-items:center;gap:8px}
+.prog .bar{flex:1;margin:0;min-width:40px}
+@container main (max-width:640px){
+ .li{display:block;padding:12px 2px}
+ .li>*{display:block;margin-top:3px}
+ .li>.tt{margin-top:0}
+ .li>.prog{display:flex;max-width:320px}
+ .li.head{display:none}
+ .cellact{justify-content:flex-start;margin-top:8px}
+ .li.prop{padding-left:12px}
+}
+.cell-l{display:none;font-size:12px;color:var(--ink3);margin-right:4px}
+@container main (max-width:640px){.cell-l{display:inline}}
+
+/* actors: word + shape, never colour alone */
+.who{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+.who::before{content:"";width:9px;height:9px;flex:none;display:inline-block}
+.who.you::before{border-radius:50%;background:var(--ink)}
+.who.sorrel::before{background:var(--acc);transform:rotate(45deg) scale(.85)}
+.who.gate::before{border:2px double var(--ink2);width:11px;height:11px;box-sizing:border-box}
+.who.system::before{border:1px dashed var(--ink3)}
+/* tiers */
+.tier{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+.tier::before{content:"";width:10px;height:10px;flex:none;box-sizing:border-box}
+.tier.alone::before{border:1.5px solid var(--ink2);border-radius:50%}
+.tier.approval::before{border:1.5px solid var(--ink2);border-radius:50%;background:linear-gradient(90deg,var(--ink2) 50%,transparent 50%)}
+.tier.urgent::before{background:var(--warn)}
+.tier.urgent{color:var(--warn);font-weight:600}
+.age{font-size:13px;color:var(--ink2);font-variant-numeric:tabular-nums}
+.age.old{color:var(--warn)}
+
+/* home spaces */
+.checklist.compact .hd{align-items:center}
+.checklist .next{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;font-size:14px;margin-top:6px}
+.checklist{border:1px solid var(--line);background:var(--sheet);padding:12px 18px 10px;margin:0 0 28px}
+.checklist .hd{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+.checklist ol{list-style:none;margin:6px 0 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 24px}
+@container main (max-width:640px){.checklist ol{grid-template-columns:1fr}}
+.checklist li{display:flex;gap:10px;align-items:baseline;padding:2px 0;font-size:14px;border-bottom:1px solid var(--line);min-width:0}
+.checklist li .x{width:14px;height:14px;border:1.5px solid var(--ink3);flex:none;position:relative;top:2px;border-radius:2px}
+.checklist li.ok .x{background:var(--acc);border-color:var(--acc)}
+.checklist li.ok .x::after{content:"";position:absolute;left:3px;top:0;width:4px;height:8px;border:solid var(--acc-ink);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.checklist li.ok .tx{color:var(--ink3);text-decoration:line-through}
+.checklist li .tx{flex:1;min-width:0}
+.intro{display:flex;gap:16px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:12px 0;margin:0 0 24px}
+.intro p{margin:0;flex:1;min-width:220px}
+.spaces{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--line);border-left:1px solid var(--line)}
+@container main (max-width:640px){.spaces{grid-template-columns:1fr}}
+.space{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:16px 18px;min-height:200px;display:flex;flex-direction:column;gap:8px;min-width:0;background:var(--sheet)}
+.space{position:relative}
+.space::before{content:"";position:absolute;left:-1px;right:0;top:-1px;border-top:2px solid var(--ink)}
+.space.picked{background:transparent}
+.space.picked::before{border-top:2px dashed var(--acc)}
+.space.empty::before{border-top-color:var(--line2)}
+.space .tag{display:flex;align-items:center;gap:8px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3);flex-wrap:wrap}
+.space .tag .pin{width:9px;height:9px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 3px var(--paper2)}
+.space.picked .tag b{color:var(--acc-text)}
+.space .reason{font:italic 14px/1.4 var(--serif);color:var(--ink2);border-left:2px solid var(--acc);padding-left:8px}
+.space .sbody{flex:1;font-size:14px;min-width:0}
+.space .sbody ul{margin:0;padding:0;list-style:none}
+.space .sbody li{padding:4px 0;border-bottom:1px dotted var(--line);display:flex;gap:8px;justify-content:space-between;align-items:baseline;min-width:0}
+.space .sbody li>span:first-child{min-width:0;overflow-wrap:anywhere}
+.space .acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.space.swap .sbody,.space.swap .reason,.space.swap h3{animation:swapin .5s ease-out}
+@keyframes swapin{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.space.empty{justify-content:center;color:var(--ink3);font-size:14px}
+
+/* decisions */
+.split{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:28px}
+@container main (max-width:760px){.split{grid-template-columns:1fr}}
+.dlist{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.dlist li{border-bottom:1px solid var(--line)}
+.dlist button{display:block;width:100%;text-align:left;background:none;border:0;padding:10px 8px;cursor:pointer;min-width:0}
+.dlist button[aria-current=true]{background:var(--sheet);box-shadow:inset 2px 0 0 var(--acc)}
+.dlist .dt{font-weight:600;display:block;overflow-wrap:anywhere}
+.dlist .dm{display:flex;gap:12px;flex-wrap:wrap;margin-top:3px}
+.detail{border-top:1px solid var(--line);padding-top:12px;min-width:0}
+.facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;margin:12px 0;font-size:14px}
+.facts dt{color:var(--ink3)}.facts dd{margin:0;overflow-wrap:anywhere}
+.thread{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:8px 0;margin:12px 0;display:grid;gap:8px}
+.msg{font-size:14px;min-width:0;overflow-wrap:anywhere}
+.msg .who{margin-right:6px;font-weight:600}
+.choice{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+@container main (max-width:520px){.choice{grid-template-columns:1fr}}
+.choice>div{border:1px solid var(--line);padding:10px 12px;min-width:0}
+.choice p{margin:6px 0 0;font-size:13px;color:var(--ink2)}
+.confirm{border:1px solid var(--ink);background:var(--sheet);padding:12px 14px;margin-top:12px}
+.confirm p{margin:0 0 10px;font-size:14px}
+.confirm .q{font:600 16px/1.3 var(--serif);margin:0 0 4px}
+.offer{border:1px solid var(--acc);background:var(--acc-soft);padding:12px 14px;margin:0 0 22px}
+.offer p{margin:0 0 8px}
+form.inl{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+form.inl input{flex:1;min-width:160px;border:1px solid var(--line2);background:var(--sheet);padding:6px 10px;border-radius:3px}
+
+/* research & make */
+.brief{border-top:1px solid var(--line);padding:14px 0}
+.brief .q{font:500 19px/1.3 var(--serif);margin:0 0 6px}
+.brief p{max-width:68ch}
+sup a{color:var(--acc-text);text-decoration:none;font-weight:600}
+.doc{background:var(--sheet);border:1px solid var(--line);padding:clamp(18px,5cqw,48px);max-width:720px}
+.doc h2{font:500 28px/1.2 var(--serif);margin:0 0 14px}
+.doc p{font:16px/1.6 var(--serif);margin:0 0 12px}
+.sug{border:1px dashed var(--acc);padding:10px 12px;margin:0 0 12px}
+.sug del{color:var(--ink3);display:block}
+.sug ins{text-decoration:none;background:var(--acc-soft);padding:2px 4px;display:block;margin-top:4px}
+.sug .meta{margin:6px 0}
+
+/* sorrel panel */
+.panel{border-left:1px solid var(--line);background:var(--paper2);position:sticky;top:0;height:100vh;display:flex;flex-direction:column;min-width:0}
+.ph{display:flex;align-items:center;gap:10px;padding:16px 16px 10px;border-bottom:1px solid var(--line)}
+.ph h2{font:600 19px/1.2 var(--serif);margin:0;flex:1}
+.ctx{padding:10px 16px;border-bottom:1px solid var(--line);font-size:13px;color:var(--ink2)}
+.ctx ul{margin:4px 0 0;padding:0;list-style:none}
+.ctx li{display:flex;justify-content:space-between;gap:8px}
+.ctx li span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pthread{flex:1;overflow-y:auto;padding:12px 16px;display:grid;gap:12px;align-content:start}
+.pthread .msg{line-height:1.45}
+.chips{padding:8px 16px;display:flex;gap:6px;flex-wrap:wrap;border-top:1px solid var(--line)}
+.panel form{display:flex;gap:8px;padding:10px 16px 16px}
+.panel form input{flex:1;min-width:0;border:1px solid var(--line2);background:var(--sheet);padding:7px 10px;border-radius:3px}
+
+/* canvas */
+.cv{position:relative;height:calc(100vh - 118px);min-height:360px;overflow:hidden;border-top:1px solid var(--line);background:var(--paper2);touch-action:none;cursor:grab;margin-top:14px}
+.cv.drag{cursor:grabbing}
+.board{position:absolute;left:0;top:0;transform-origin:0 0}
+.board.anim{transition:transform .45s cubic-bezier(.3,.7,.2,1)}
+.sheet{position:absolute;width:1040px;height:720px;background:var(--paper);border:1px solid var(--line2);overflow:hidden}
+.sheet .st{display:flex;align-items:center;gap:.6em;height:calc(34px / var(--z,1));padding:0 calc(10px / var(--z,1));font-size:calc(14px / var(--z,1));border-bottom:1px solid var(--line2);background:var(--sheet);white-space:nowrap}
+.sheet .st b{font-family:var(--serif);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sheet .st span{color:var(--ink3);overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+.sheet .sb{pointer-events:none;width:1040px}
+.sheet .open{position:absolute;inset:0;background:transparent;border:0;cursor:zoom-in;z-index:2}
+.sheet .open:focus-visible{outline:calc(3px / var(--z,1)) solid var(--focus);outline-offset:calc(-3px / var(--z,1))}
+.sheet:hover{border-color:var(--acc)}
+.cvbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:0 clamp(18px,4cqw,56px);margin-top:10px}
+.cvbar .meta{flex:1;min-width:180px}
+
+/* dialogs */
+dialog{border:1px solid var(--line2);background:var(--sheet);color:var(--ink);padding:0;max-width:min(640px,calc(100vw - 24px));width:100%;border-radius:2px}
+dialog::backdrop{background:rgba(30,26,20,.35)}
+dialog .dh{display:flex;align-items:baseline;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+dialog .dh h2{font:500 22px/1.2 var(--serif);margin:0;flex:1}
+dialog .db{padding:14px 20px 20px;max-height:min(70vh,640px);overflow-y:auto}
+dialog .db h3{margin:16px 0 6px}
+dialog .db p{margin:0 0 10px}
+dl.gl{margin:0;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 16px;font-size:14px}
+dl.gl dt{font-weight:600}dl.gl dd{margin:0}
+@media (max-width:520px){dl.gl{grid-template-columns:1fr}dl.gl dd{margin-bottom:6px}}
+kbd{font:12px var(--mono);border:1px solid var(--line2);border-bottom-width:2px;padding:0 5px;border-radius:2px;background:var(--paper)}
+.tourbar{margin:14px clamp(18px,4cqw,56px) 0;max-width:928px;border:1px solid var(--acc);background:var(--acc-soft);padding:12px 16px}
+.tourbar .hd{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.tourbar h2{font:600 16px var(--serif);margin:0}
+.tourbar p{margin:6px 0 10px;max-width:70ch}
+.hl{outline:3px solid var(--acc)!important;outline-offset:3px}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(20px);background:var(--ink);color:var(--paper);padding:8px 14px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;max-width:calc(100vw - 32px);z-index:60}
+.toast.on{opacity:1;transform:translateX(-50%)}
+
+/* responsive shell */
+@media (max-width:1180px){:root{--side:220px;--panel:300px}}
+@media (max-width:860px){
+ .app,.app.nopanel{grid-template-columns:minmax(0,1fr)}
+ .side{position:fixed;left:0;top:0;bottom:0;width:min(300px,86vw);z-index:30;transform:translateX(-102%);visibility:hidden;transition:transform .2s}
+ .app.navopen .side{transform:none;visibility:visible}
+ .scrim{position:fixed;inset:0;background:rgba(30,26,20,.35);z-index:25}
+ .panel{position:fixed;inset:0;z-index:35;height:100%;border-left:0}
+ html{scroll-padding-top:64px}
+ .top{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--paper);z-index:20}
+ .top .n{font:600 16px var(--serif);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .hdr .crumbs .sp,.hdr .crumbs .hdrbtn{display:none}
+ h1{font-size:28px}
+ .cv{height:calc(100vh - 190px)}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app" id="app">
+ <aside class="side" id="side" aria-label="Workspace navigation">
+  <div class="ws"><div class="k">Workspace</div><div class="n">Rooted Craft Co</div></div>
+  <nav class="nav" id="nav"></nav>
+  <div class="gs" id="gs"></div>
+  <div class="sidefoot">
+   <div><div class="lbl" id="viewlbl">How do you move around?</div>
+    <div class="seg" role="group" aria-labelledby="viewlbl" id="viewseg">
+     <button data-act="view" data-id="pages" title="Sidebar and one page at a time (V)">Pages</button>
+     <button data-act="view" data-id="canvas" title="Zoom out to see every page, then open one (V)">Canvas</button>
+    </div></div>
+   <div class="row2"><button class="btn sm" data-act="help">Help and shortcuts</button><button class="btn sm" data-act="theme" id="themebtn">Dark</button></div>
+   <button class="linkbtn" data-act="about">About this direction</button>
+   <div class="variant">Concept variant 06 · Calm sidebar</div>
+  </div>
+ </aside>
+ <main id="main" tabindex="-1">
+  <div class="top"><button class="btn sm" data-act="nav">Menu</button><span class="n" id="topname">Home</span><button class="btn sm" data-act="panel">Sorrel</button></div>
+  <div id="view"></div>
+ </main>
+ <aside class="panel" id="panel" aria-label="Sorrel, your assistant"></aside>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<dialog id="helpdlg" aria-labelledby="help-h">
+ <div class="dh"><h2 id="help-h">Help</h2><button class="btn sm" data-act="close">Close</button></div>
+ <div class="db">
+  <p>Every page has a <b>What is this?</b> link next to its title. The checklist on Home walks you through each idea once.</p>
+  <div class="row2"><button class="btn sm pri" data-act="tour">Replay the tour</button><button class="btn sm" data-act="hour">Let 1 hour pass</button><button class="btn sm" data-act="reset">Reset demo</button></div>
+  <h3>Words used here</h3>
+  <dl class="gl">
+   <dt>Sorrel</dt><dd>Your workspace's assistant. It reads the page you are on, does small jobs, and asks before anything that matters.</dd>
+   <dt>Know, Do, Make</dt><dd>Know is research and saved sources. Do is goals, to-dos and decisions. Make is documents, decks and video.</dd>
+   <dt>Sorrel picked</dt><dd>A Home space you left empty, filled by Sorrel with its reason. Pin keeps it; Not this asks for the next one.</dd>
+   <dt>Suggested goal</dt><dd>Sorrel can only suggest goals. They stay dashed until you accept or decline.</dd>
+   <dt>Acts alone</dt><dd><span class="tier alone">Hollow circle</span>. Sorrel does it, logs it, and you can undo it.</dd>
+   <dt>Needs approval</dt><dd><span class="tier approval">Half circle</span>. Waits in Decisions. Shows how long it has waited.</dd>
+   <dt>Urgent</dt><dd><span class="tier urgent">Solid square</span>. Needs approval and has a real deadline.</dd>
+   <dt>Policy gate</dt><dd>The rules you set. The gate decides the tier, never Sorrel.</dd>
+   <dt>Who did it</dt><dd><span class="who you">You</span> · <span class="who sorrel">Sorrel</span> · <span class="who gate">Policy gate</span> · <span class="who system">System</span>. Each has its own shape as well as its name.</dd>
+   <dt>Pages and Canvas</dt><dd>Pages is a normal sidebar app. Canvas zooms out so you see every page as a sheet; open one and it locks into the normal page. Pick whichever you like; it is remembered.</dd>
+  </dl>
+  <h3>Shortcuts</h3>
+  <dl class="gl">
+   <dt><kbd>G</kbd> then <kbd>H</kbd> <kbd>O</kbd> <kbd>T</kbd> <kbd>D</kbd></dt><dd>Home, Goals, To-dos, Decisions</dd>
+   <dt><kbd>G</kbd> then <kbd>R</kbd> <kbd>S</kbd> <kbd>M</kbd> <kbd>L</kbd></dt><dd>Research, Sources, Make, Log</dd>
+   <dt><kbd>/</kbd></dt><dd>Ask Sorrel (opens the panel)</dd>
+   <dt><kbd>.</kbd></dt><dd>Show or hide the Sorrel panel</dd>
+   <dt><kbd>V</kbd></dt><dd>Switch between Pages and Canvas</dd>
+   <dt><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd>, arrows</dt><dd>On Canvas: zoom in, zoom out, fit all, pan</dd>
+   <dt><kbd>?</kbd></dt><dd>This help</dd>
+   <dt><kbd>Esc</kbd></dt><dd>Close a panel or dialog</dd>
+  </dl>
+ </div>
+</dialog>
+
+<dialog id="aboutdlg" aria-labelledby="about-h">
+ <div class="dh"><h2 id="about-h">About this direction</h2><button class="btn sm" data-act="close">Close</button></div>
+ <div class="db">
+  <p><b>Concept variant 06 · Calm sidebar.</b> The friendliest, most familiar option: a classic productivity app with a labelled sidebar, breadcrumbs, quiet tables and plenty of white space. Nothing about Sorrel requires learning a new interface.</p>
+  <h3>What it bets on</h3>
+  <p>That most small-business owners want an assistant that fits into a calm, ordinary tool. Every concept explains itself in place (<b>What is this?</b>) and a checklist on Home teaches each idea once, by doing it.</p>
+  <h3>Pages or Canvas</h3>
+  <p>The owner asked for a zoomable canvas as a mode that locks into a page, while people who do not like canvases keep the normal view. Canvas here is a way to <i>move around</i>, not a second editor: zoom out to see every page as a sheet, open one, and you are back in the ordinary page with a breadcrumb back.</p>
+  <h3>Signature</h3>
+  <p>Home's six spaces: you pin what you want where you want it; Sorrel fills the gaps with a written reason, and each pick has Pin and Not this. Pinned spaces never move.</p>
+  <h3>Trade-offs</h3>
+  <p>Familiar but not distinctive; dense pages lean on the reader. The canvas is a navigation aid only, so spatial thinkers get less than in variant 01.</p>
+  <p class="meta">Scripted sample data. No backend, no network.</p>
+ </div>
+</dialog>
+
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const BASE=new Date(2026,11,15,14,30).getTime(),H=3600e3,MIN=60e3;
+const DAYS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const hm=t=>{const d=new Date(t);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+const fdate=t=>{const d=new Date(t);return DAYS[d.getDay()]+' '+d.getDate()+' '+MON[d.getMonth()]};
+const fdt=t=>fdate(t)+', '+hm(t);
+const stamp=t=>{const n=now();return fdate(t)===fdate(n)?'Today '+hm(t):fdt(t)};
+const age=t=>{const m=Math.max(1,Math.round((now()-t)/MIN));return m<60?m+' min':m<1440?Math.round(m/60)+' h':Math.round(m/1440)+' d'};
+const until=t=>{const m=Math.round((t-now())/MIN);if(m<=0)return 'deadline passed';const h=Math.floor(m/60);return h>=24?Math.floor(h/24)+' d '+(h%24)+' h left':h+' h left'};
+const WHO={you:'You',sorrel:'Sorrel',gate:'Policy gate',system:'System'};
+const who=k=>`<span class="who ${k}">${WHO[k]}</span>`;
+const TIER={alone:'Acts alone',approval:'Needs approval',urgent:'Urgent'};
+const MARKET=new Date(2026,11,19,8,0).getTime();
+
+function fresh(){return{
+ page:'home',makeOpen:null,dsel:null,hours:0,view:'pages',
+ introSeen:false,checklistHidden:false,done:{},logFilter:'all',
+ goals:[
+  {id:'g1',t:'Sell out Saturday market',owner:'you',st:'active',p:62,due:MARKET},
+  {id:'g2',t:'Rebuild the shop website',owner:'you',st:'active',p:30},
+  {id:'g3',t:'Plan the spring catalog',owner:'you',st:'active',p:8},
+  {id:'g4',t:'Add a booth sign that names each plant',owner:'sorrel',st:'proposed',parent:'g1',at:BASE-6*H,why:'At the last two markets, shoppers asked what the plants were. A sign answers that without a conversation.',cost:'No cost. About 20 minutes to print.',wait:'Nothing breaks. You keep answering plant questions at the stall.'},
+  {id:'g5',t:'Run a 24-hour preorder before market day',owner:'sorrel',st:'proposed',parent:'g1',at:BASE-2*H,why:'Preorders let you bring only what is already sold, and three vendors in your saved survey do this.',cost:'About $4 of ad budget.',wait:'After Thursday there is not enough time for 24 hours of preorders before Saturday.'}],
+ todos:[
+  {id:'t1',g:'g1',t:'Draft the Etsy listing for the albo',owner:'sorrel',tier:'alone',st:'done',at:BASE-110*MIN,kind:'draft'},
+  {id:'t2',g:'g1',t:'Publish the Etsy listing at $85',owner:'sorrel',tier:'approval',st:'pending',at:BASE-6*H,kind:'publish',
+   why:'The draft is ready and $85 is inside your price floor of $70. Listing today gives Etsy search four days before Saturday.',wait:'The listing still goes live later, with less search time. Nothing breaks.',yes:'Sorrel publishes the listing now. Customers can see it, so it cannot be fully unsent.',no:'Sorrel keeps the draft and asks again Thursday.'},
+  {id:'t3',g:'g1',t:'Renew the expired Square login',owner:'sorrel',tier:'urgent',st:'pending',at:BASE-28*MIN,due:MARKET,kind:'credential',
+   why:'Square signed you out at 14:02. Until it is renewed, card sales taken at the market will not reach your books. Sorrel cannot type passwords, so this needs you.',wait:'Past Saturday 08:00, card payments at the stall will not sync. You could take cash only and reconnect on Sunday.',yes:'You renew it in Square (it opens there). Sorrel checks the sync afterwards.',no:'Cash only on Saturday. Sorrel reminds you Sunday.'},
+  {id:'t4',g:'g1',t:'Photograph the new albo cuttings',owner:'you',st:'open'},
+  {id:'t5',g:'g1',t:'Pay the booth fee',owner:'you',st:'done'},
+  {id:'t6',g:'g2',t:'Shortlist three website themes',owner:'sorrel',tier:'alone',st:'open',kind:'draft'},
+  {id:'t7',g:'g3',t:'Collect supplier prices for spring',owner:'sorrel',tier:'alone',st:'open',kind:'draft'},
+  {id:'t8',g:'g1',t:'Post a market-day photo on Instagram',owner:'sorrel',tier:'approval',st:'pending',at:BASE-25*MIN,kind:'publish',
+   why:'Your posts the day before market get twice the saves of other days. The photo and caption are drafted.',wait:'You can post it yourself any time. Sorrel will not post without you.',yes:'Sorrel posts it now. Followers see it immediately.',no:'Sorrel keeps the draft in Make.'},
+  {id:'t9',g:'g1',t:'Reorder 40 terracotta pots ($112)',owner:'sorrel',tier:'approval',st:'pending',at:BASE-26*H,kind:'order',
+   why:'You sold 31 pots last market and have 12 left. The supplier delivers in two days.',wait:'The supplier says orders after Wednesday 17:00 miss Friday delivery.',yes:'Sorrel places the order with your saved supplier. It can be cancelled until it ships.',no:'You bring the 12 pots you have.'}],
+ sources:[
+  {id:'s1',t:'Fall market vendor survey',ty:'Web page',by:'sorrel',from:'craftmarketnotes.example',at:BASE-12*MIN,saved:true,used:'Research brief 1'},
+  {id:'s2',t:'Booth layout photo',ty:'Image',by:'you',from:'Your camera roll',at:new Date(2026,11,3,10,5).getTime(),saved:true,used:'Research brief 1'},
+  {id:'s3',t:'Pricing guide',ty:'PDF',by:'you',from:'Uploaded by you',at:new Date(2026,10,28,9,40).getTime(),saved:true,used:'Etsy listing draft'},
+  {id:'s4',t:'Care card template',ty:'Web page',by:'sorrel',from:'printables.example',at:BASE-12*MIN,saved:true,used:'Care card handout'},
+  {id:'s5',t:'Soil mix recipe',ty:'Note',by:'you',from:'Written by you',at:new Date(2026,10,2,19,0).getTime(),saved:true,used:'Care card handout'},
+  {id:'s6',t:'Winter market footfall report',ty:'Web page',by:'sorrel',from:'citymarkets.example',at:BASE-9*MIN,saved:false,used:'Not used yet'}],
+ briefs:[{q:'What sells best at fall craft markets?',text:'Small giftable pots under $20 move fastest, and rare cuttings anchor the table. Buyers keep asking for care cards. Three vendors report selling out of propagation kits by noon.',cites:['s1','s2','s3'],at:BASE-9*MIN}],
+ makes:[
+  {id:'m1',t:'Care card handout',ty:'Document',by:'sorrel',st:'Draft',g:'g1',
+   blocks:['Caring for your new plant','Bright, indirect light. A north or east window is ideal.','Water when the top inch of soil is dry, usually every 7 to 10 days.','Our soil mix is two parts bark, one part perlite and one part compost.'],
+   sugs:[{id:'x1',i:1,to:'Bright, indirect light. Keep it out of hot afternoon sun.',src:'Care card template (saved source)',st:'pending'},
+         {id:'x2',i:3,add:'Repot in spring, one pot size up. Bring it to the stall and we will do it free.',src:'Fall market vendor survey',st:'pending'}]},
+  {id:'m2',t:'Spring catalog',ty:'Deck',by:'you',st:'Outline, 6 slides',g:'g3',blocks:['Spring catalog','Slide 1: New arrivals','Slide 2: Pots and planters','Slide 3: Care kits'],sugs:[]},
+  {id:'m3',t:'Booth setup reel',ty:'Video',by:'you',st:'Idea, not started',g:'g1',blocks:['Booth setup reel','Shot list not written yet.'],sugs:[]}],
+ slots:[{pin:'goals'},null,null,{pin:'sources'},null,null],
+ hidden:[],swap:-1,
+ approvals:{publish:2,order:0,credential:0},trusted:{},offer:null,declined:{},
+ threads:{},
+ chat:[{a:'sorrel',x:'Good afternoon. Six things are waiting for you. Only the Square login has a real deadline: Saturday 08:00, when the market opens.'}],
+ log:[
+  {a:'sorrel',x:'Wrote a research brief: What sells best at fall craft markets?',at:BASE-9*MIN},
+  {a:'sorrel',x:'Saved two sources: Fall market vendor survey, Care card template',at:BASE-12*MIN,undo:{k:'unsave',ids:['s1','s4']}},
+  {a:'gate',x:'Marked "Renew the expired Square login" urgent: real deadline Sat 19 Dec, 08:00',at:BASE-28*MIN},
+  {a:'system',x:'Square signed you out (login expired)',at:BASE-28*MIN},
+  {a:'sorrel',x:'Drafted the Etsy listing for the albo (acts alone)',at:BASE-110*MIN,undo:{k:'reopen',id:'t1'}},
+  {a:'gate',x:'Held "Publish the Etsy listing at $85" for your approval: customers would see it',at:BASE-6*H},
+  {a:'you',x:'Paid the booth fee',at:BASE-26*H}]
+}}
+let S;
+try{S=Object.assign(fresh(),JSON.parse(localStorage.getItem('mw06')||'null')||{})}catch(e){S=fresh()}
+let prefs={};try{prefs=JSON.parse(localStorage.getItem('mw06p')||'{}')}catch(e){}
+S.mode=prefs.view||S.mode||'pages';if(S.mode==='pages'){S.view='pages';S.fromCanvas=null}
+const save=()=>{try{localStorage.setItem('mw06',JSON.stringify(S));localStorage.setItem('mw06p',JSON.stringify({view:S.mode,theme:prefs.theme}))}catch(e){}};
+const now=()=>BASE+S.hours*H;
+const G=id=>S.goals.find(g=>g.id===id),T=id=>S.todos.find(t=>t.id===id),SRC=id=>S.sources.find(s=>s.id===id);
+function note(a,x,undo){S.log.unshift({a,x,at:now(),undo})}
+function toast(x){const e=$('#toast');e.textContent=x;e.classList.add('on');clearTimeout(toast.h);toast.h=setTimeout(()=>e.classList.remove('on'),2800)}
+function tick(k){if(!S.done[k]){S.done[k]=true;const c=CHECK.find(c=>c[0]===k);if(c)toast('Checklist: '+c[1]+' done')}}
+const CHECK=[['tour','Take the one-minute tour','tour'],['pin','Pin a Sorrel pick to Home','home'],['notthis','Tell Sorrel "Not this" on Home','home'],['decide','Discuss, then answer a decision','decisions'],['goal','Accept or decline a suggested goal','goals'],['source','Save a source Sorrel found','sources'],['undo','Undo something in the Log','log'],['canvas','Try Canvas view (optional)','canvas']];
+
+function decisions(){
+ const d=[];
+ S.goals.filter(g=>g.st==='proposed').forEach(g=>d.push({k:'g:'+g.id,type:'goal',t:g.t,at:g.at,tier:'approval',tag:'Suggested goal',parent:g.parent,why:g.why,wait:g.wait,cost:g.cost,by:'sorrel',
+  yes:'It becomes one of your goals, under "'+G(g.parent).t+'". Sorrel can then add to-dos for it.',no:'Sorrel drops it and will not suggest it again.'}));
+ S.todos.filter(t=>t.st==='pending').forEach(t=>d.push({k:'t:'+t.id,type:'todo',t:t.t,at:t.at,tier:t.tier,due:t.due,tag:TIER[t.tier],parent:t.g,why:t.why,wait:t.wait,yes:t.yes,no:t.no,by:'gate',kind:t.kind,id:t.id}));
+ S.makes.filter(m=>m.share==='pending').forEach(m=>d.push({k:'m:'+m.id,type:'share',t:'Send "'+m.t+'" to the print shop',at:m.shareAt,tier:'approval',tag:'Needs approval',parent:m.g,by:'gate',
+  why:'You asked to share it. Anything that leaves the workspace waits for you.',wait:'Nothing is sent. The print shop needs files by Thursday noon to print for Saturday.',yes:'Sorrel emails the PDF to the print shop.',no:'Nothing is sent.'}));
+ return d.sort((a,b)=>(b.tier==='urgent')-(a.tier==='urgent')||a.at-b.at);
+}
+
+/* ---------- home modules ---------- */
+const MOD={
+ urgent:{t:'Renew the Square login',ok:()=>T('t3').st==='pending',why:()=>'It has a real deadline: Sat 19 Dec, 08:00, when the market opens. '+until(MARKET)+'.',
+  b:()=>`<p style="margin:0">Card sales won't reach your books until you renew it. Sorrel can't type passwords, so this one is yours.</p>`,go:['Open decision','dec','t:t3']},
+ decide:{t:'Decisions waiting on you',ok:()=>decisions().length>0,why:()=>{const d=decisions();const o=d.reduce((m,x)=>Math.min(m,x.at),Infinity);return 'The oldest has waited '+age(o)+'.'},
+  b:()=>`<ul>${decisions().slice(0,4).map(d=>`<li><span>${esc(d.t)}</span><span class="age">${age(d.at)}</span></li>`).join('')}</ul>`,go:['Open Decisions','go','decisions']},
+ proposed:{t:'Goals Sorrel suggests',ok:()=>S.goals.some(g=>g.st==='proposed'),why:()=>'You have not answered these yet, and one stops making sense after Thursday.',
+  b:()=>`<ul>${S.goals.filter(g=>g.st==='proposed').map(g=>`<li><span>${esc(g.t)}</span><span class="age">${age(g.at)}</span></li>`).join('')}</ul>`,go:['Review goals','go','goals']},
+ make:{t:'Care card handout',ok:()=>S.makes[0].sugs.some(s=>s.st==='pending'),why:()=>'Shoppers keep asking for care cards; the draft has '+S.makes[0].sugs.filter(s=>s.st==='pending').length+' suggestion(s) waiting.',
+  b:()=>`<p style="margin:0">Draft by Sorrel from your Care card template and Soil mix recipe. Accept or reject each suggestion on the page.</p>`,go:['Open draft','make','m1']},
+ brief:{t:'Fall market research',ok:()=>true,why:()=>'You asked this today, and it feeds "Sell out Saturday market".',
+  b:()=>`<p style="margin:0">${esc(S.briefs[0].text)}</p>`,go:['Open research','go','research']},
+ away:{t:'While you were away',ok:()=>S.log.some(l=>l.a==='sorrel'&&l.undo),why:()=>'Sorrel did these on its own. Each can be undone from the Log.',
+  b:()=>`<ul>${S.log.filter(l=>l.a==='sorrel'&&l.undo).slice(0,3).map(l=>`<li><span>${esc(l.x)}</span><span class="age">${hm(l.at)}</span></li>`).join('')}</ul>`,go:['Open Log','go','log']},
+ todos:{t:'Your to-dos',ok:()=>S.todos.some(t=>t.owner==='you'&&t.st==='open'),why:()=>'"Photograph the new albo cuttings" has no date but the Etsy listing needs the photo.',
+  b:()=>`<ul>${S.todos.filter(t=>t.owner==='you'&&t.st==='open').map(t=>`<li><span>${esc(t.t)}</span><span class="meta">No date</span></li>`).join('')}</ul>`,go:['Open To-dos','go','todos']},
+ goals:{t:'Goals',ok:()=>true,why:()=>'',b:()=>`<ul>${S.goals.filter(g=>g.st==='active').map(g=>`<li><span>${esc(g.t)}</span><span class="age">${g.p}%</span></li>`).join('')}</ul>`,go:['Open Goals','go','goals']},
+ sources:{t:'Saved sources',ok:()=>true,why:()=>'',b:()=>`<ul>${S.sources.filter(s=>s.saved).slice(0,4).map(s=>`<li><span>${esc(s.t)}</span><span class="meta">${esc(s.ty)}</span></li>`).join('')}</ul>`,go:['Open Sources','go','sources']}
+};
+const RANK=['urgent','decide','proposed','make','brief','away','todos','goals','sources'];
+function fillSlots(){
+ const pinned=S.slots.filter(s=>s&&s.pin).map(s=>s.pin);
+ const cands=RANK.filter(k=>!pinned.includes(k)&&!S.hidden.includes(k)&&MOD[k].ok());
+ let i=0;return S.slots.map(s=>s&&s.pin?{k:s.pin,pinned:true}:(cands[i]?{k:cands[i++],pinned:false}:null));
+}
+
+/* ---------- pages ---------- */
+const PAGES={
+ home:{t:'Home',sec:null,help:['Home has six spaces. Pin anything you always want to see and it stays exactly where you put it.','Every space you leave open, Sorrel fills with what matters right now and says why. Pin keeps its pick; Not this asks Sorrel for the next one.']},
+ goals:{t:'Goals',sec:'Do',help:['Goals are outcomes you are working toward. Yours are listed first.','Sorrel can only suggest goals. Suggestions have a dashed edge and wait for you to accept or decline them. Dates appear only when a goal has a real deadline.']},
+ todos:{t:'To-dos',sec:'Do',help:['To-dos are the steps. Some are yours; some are Sorrel\'s.','Each of Sorrel\'s to-dos has a tier set by the policy gate (your rules), not by Sorrel: Acts alone (done and logged, undoable), Needs approval (waits for you), Urgent (needs approval and has a real deadline). Waits always show their age.']},
+ decisions:{t:'Decisions',sec:'Do',help:['Everything waiting on you, oldest first, with urgent items on top.','Before you answer, ask "Why this?" or "What if I wait?". After you approve three of the same kind, Sorrel may offer to handle that kind alone. You can take that back any time in Trust and rules.']},
+ research:{t:'Research',sec:'Know',help:['Ask a question; Sorrel reads sources and writes a short brief with numbered citations.','Citations link to Sources, where you can see where each one came from.']},
+ sources:{t:'Sources',sec:'Know',help:['Everything Sorrel or you saved, with where it came from, who added it, and what uses it.','Sorrel may find sources you have not saved yet. They stay unsaved until you choose.']},
+ make:{t:'Documents, decks and video',sec:'Make',help:['Things you are making. Sorrel\'s edits appear on the page as dashed suggestions you accept or reject.','Sharing anything outside the workspace always waits for your approval.']},
+ log:{t:'Log',sec:'Records',help:['What happened, and who decided. Undo appears only where undoing is real.','Shapes tell actors apart: filled circle You, diamond Sorrel, double square Policy gate, dashed square System.']},
+ trust:{t:'Trust and rules',sec:'Records',help:['The policy gate decides which of Sorrel\'s actions need you. This page shows those rules.','After three approvals of one kind, Sorrel may offer to do that kind alone. Accepting is logged, and you can revoke it here.']}
+};
+const ORDER=['home','goals','todos','decisions','research','sources','make','log','trust'];
+const counts=()=>({goals:S.goals.filter(g=>g.st!=='declined').length,todos:S.todos.filter(t=>t.st!=='done').length,decisions:decisions().length,sources:S.sources.filter(s=>s.saved).length,make:S.makes.length,research:S.briefs.length});
+
+function goalOpts(){return S.goals.filter(g=>g.st==='active')}
+
+function pHome(){
+ const n=decisions().length,sl=fillSlots(),doneN=Object.keys(S.done).length;
+ let h='';
+ if(!S.introSeen&&TI<0)h+=`<div class="intro" role="region" aria-label="Welcome"><p><b>New here?</b> This is an ordinary workspace with an assistant, Sorrel, built in. Sorrel works in the panel on the right and never acts on anything that matters without you. The tour takes a minute; you can replay it from Help.</p><div class="row2"><button class="btn pri sm" data-act="tour">Take the tour</button><button class="btn sm" data-act="introskip">Skip, I'll explore</button></div></div>`;
+ const compact=S.checkOpen===undefined?innerWidth<=860:!S.checkOpen;
+ const nxt=CHECK.find(c=>!S.done[c[0]]);
+ if(!S.checklistHidden&&compact)h+=`<div class="checklist compact" data-ref="checklist"><div class="hd"><h3>Getting started</h3><span class="meta">${doneN} of ${CHECK.length} done</span><span style="flex:1"></span><button class="btn sm ghost" data-act="checkopen" aria-expanded="false">See all ${CHECK.length} steps</button></div>${nxt?`<div class="next"><span class="meta">Next:</span><span style="flex:1;min-width:0">${esc(nxt[1])}</span><button class="btn sm" data-act="show" data-id="${nxt[2]}" aria-label="Show me: ${esc(nxt[1])}">Show me</button></div>`:'<div class="next">All done. You know every idea here.</div>'}</div>`;
+ else if(!S.checklistHidden)h+=`<div class="checklist" data-ref="checklist"><div class="hd"><h3>Getting started</h3><span class="meta">${doneN} of ${CHECK.length} done · one idea per step</span><span style="flex:1"></span>${S.done.tour||TI>=0||!S.introSeen?'':'<button class="btn pri sm" data-act="tour">Take the one-minute tour</button>'}<button class="btn sm ghost" data-act="checkopen" aria-expanded="true">Fold up</button><button class="btn sm ghost" data-act="hidecheck" aria-label="Hide checklist">Hide</button></div>
+ <ol>${CHECK.map(c=>`<li class="${S.done[c[0]]?'ok':''}"><span class="x" aria-hidden="true"></span><span class="tx">${esc(c[1])}<span class="vh">${S.done[c[0]]?' (done)':' (not done)'}</span></span>${S.done[c[0]]?'':`<button class="btn sm ghost" data-act="show" data-id="${c[2]}" aria-label="Show me: ${esc(c[1])}">Show me</button>`}</li>`).join('')}</ol></div>`;
+ h+=`<section class="blk" data-ref="spaces"><h2 class="sec">Your spaces <span class="n">· ${sl.filter(s=>s&&s.pinned).length} pinned by you, ${sl.filter(s=>s&&!s.pinned).length} picked by Sorrel</span> <button class="what" data-act="what" data-id="spaces" aria-expanded="${!!WH.spaces}">What is this?</button></h2>
+ ${WH.spaces?`<div class="help" style="margin:0 0 12px"><p><b>Pinned by you</b> spaces have a solid black top edge and never move, even when Sorrel re-fills the others.</p><p>A dashed green edge means Sorrel chose it, here and everywhere else: suggested goals and suggested edits are dashed too, until you say yes.</p><p><b>Sorrel picked</b> spaces show why Sorrel chose them. <b>Pin</b> keeps a pick in that space. <b>Not this</b> swaps in Sorrel's next choice.</p></div>`:''}
+ <div class="spaces">${sl.map((s,i)=>space(s,i)).join('')}</div>
+ ${S.hidden.length?`<p class="meta" style="margin-top:10px">You said "Not this" to ${S.hidden.length} pick${S.hidden.length>1?'s':''}. <button class="linkbtn" data-act="unhide">Let Sorrel use them again</button></p>`:''}</section>`;
+ return h;
+}
+function space(s,i){
+ const lab='Space '+(i+1);
+ if(!s)return `<div class="space empty picked"><div class="tag">${lab} · Sorrel picked</div><p style="margin:0">Nothing else needs you, so Sorrel leaves this space quiet.</p></div>`;
+ const m=MOD[s.k],sw=S.swap===i?' swap':'';
+ if(s.pinned)return `<div class="space${sw}"><div class="tag"><span class="pin" aria-hidden="true"></span>${lab} · <b>Pinned by you</b> · stays put</div><h3>${esc(m.t)}</h3><div class="sbody">${m.b()}</div><div class="acts"><button class="btn sm" data-act="${m.go[1]}" data-id="${m.go[2]}">${m.go[0]}</button><button class="btn sm ghost" data-act="unpin" data-id="${i}" aria-label="Unpin ${esc(m.t)} from ${lab}">Unpin</button></div></div>`;
+ return `<div class="space picked${sw}"><div class="tag"><span>${lab} ·</span> <b class="who sorrel">Sorrel picked</b></div><h3>${esc(m.t)}</h3><div class="reason">Why: ${esc(m.why())}</div><div class="sbody">${m.b()}</div><div class="acts"><button class="btn sm" data-act="${m.go[1]}" data-id="${m.go[2]}">${m.go[0]}</button><button class="btn sm pri" data-act="pin" data-id="${i}" title="Keep this in ${lab}">Pin</button><button class="btn sm" data-act="notthis" data-id="${i}" title="Sorrel offers the next thing">Not this</button></div></div>`;
+}
+function pGoals(){
+ const mine=S.goals.filter(g=>g.st==='active'),prop=S.goals.filter(g=>g.st==='proposed');
+ const cols='minmax(0,3fr) minmax(0,1.3fr) minmax(0,1.4fr) minmax(0,1.2fr)';
+ return `<section class="blk"><h2 class="sec">Your goals <span class="n">· ${mine.length}</span></h2>
+ <div class="list" role="list"><div class="li head" style="--cols:${cols}"><span>Goal</span><span>Progress</span><span>Deadline</span><span>Linked</span></div>
+ ${mine.map(g=>{const td=S.todos.filter(t=>t.g===g.id);return `<div class="li" role="listitem" style="--cols:${cols}"><span class="tt">${esc(g.t)}${g.owner==='sorrel'?` <span class="meta">· suggested by Sorrel, accepted by you</span>`:''}</span><span class="prog"><span class="cell-l">Progress</span><span class="bar" aria-hidden="true"><i style="width:${g.p}%"></i></span><span class="age">${g.p}%</span></span><span><span class="cell-l">Deadline</span>${g.due?esc(fdt(g.due)):'<span class="meta">No date</span>'}</span><span class="meta">${td.length} to-dos, ${S.goals.filter(x=>x.parent===g.id&&x.st==='proposed').length} suggested</span></div>`}).join('')}</div>
+ <form class="inl" data-form="addgoal"><input name="t" placeholder="Add a goal of your own" aria-label="New goal"><button class="btn">Add goal</button></form></section>
+ <section class="blk" data-ref="proposed"><h2 class="sec">Suggested by Sorrel <span class="n">· ${prop.length} waiting for you</span></h2>
+ ${prop.length?`<div class="list" role="list">${prop.map(g=>`<div class="li prop" role="listitem" style="--cols:minmax(0,1fr) auto"><div><span class="tt">${esc(g.t)}</span><div class="meta">${who('sorrel')} suggests, under "${esc(G(g.parent).t)}" · waiting <span class="age">${age(g.at)}</span></div><div class="why"><b>Why:</b> ${esc(g.why)} <b>Cost:</b> ${esc(g.cost)}</div></div><div class="cellact"><button class="btn sm" data-act="dec" data-id="g:${g.id}">Discuss</button><button class="btn sm pri" data-act="accgoal" data-id="${g.id}">Accept</button><button class="btn sm" data-act="rejgoal" data-id="${g.id}">Not now</button></div></div>`).join('')}</div>`:'<p class="meta">No suggestions waiting. Sorrel only suggests goals; it never adds them.</p>'}</section>`;
+}
+let _u=0;const uid=()=>++_u;
+function todoRow(t,cols){
+ const g=G(t.g);let status;
+ if(t.st==='done')status=`<span class="meta">Done</span>${t.owner==='sorrel'&&t.tier==='alone'?` <button class="btn sm ghost" data-act="reopen" data-id="${t.id}">Undo</button>`:''}`;
+ else if(t.st==='pending')status=`<span class="age${(now()-t.at)>12*H?' old':''}">Waiting ${age(t.at)} for you</span> <button class="btn sm" data-act="dec" data-id="t:${t.id}">Decide</button>`;
+ else if(t.owner==='you')status=`<button class="btn sm" data-act="donetodo" data-id="${t.id}">Mark done</button>`;
+ else if(t.st==='denied')status='<span class="meta">Denied by you</span>';
+ else status='<span class="meta">Queued; Sorrel will do it</span>';
+ return `<div class="li${t.st==='done'?' done':''}${t.flash?' flash':''}" role="listitem" style="--cols:${cols}"><span class="tt">${esc(t.t)}</span><span class="meta"><span class="cell-l">Goal</span>${esc(g?g.t:'')}</span><span>${t.owner==='sorrel'?`<span class="tier ${t.tier}">${TIER[t.tier]}</span>`:'<span class="meta">Yours</span>'}</span><span><span class="cell-l">Due</span>${t.due?`<b style="display:block">${esc(fdt(t.due))}</b><span class="meta" style="display:block">${until(t.due)}</span>`:'<span class="meta">No date</span>'}</span><span class="cellact" style="justify-content:flex-start">${status}</span></div>`;
+}
+function pTodos(){
+ const cols='minmax(0,2.4fr) minmax(0,1.5fr) minmax(0,1.1fr) minmax(0,1.3fr) minmax(0,1.6fr)';
+ const head=`<div class="li head" style="--cols:${cols}"><span>To-do</span><span>Goal</span><span>Tier</span><span>Due</span><span>Status</span></div>`;
+ const so=S.todos.filter(t=>t.owner==='sorrel'),yo=S.todos.filter(t=>t.owner==='you');
+ return `<section class="blk"><h2 class="sec">Sorrel's to-dos <span class="n">· tiers set by your policy gate</span> <button class="what" data-act="what" data-id="tiers" aria-expanded="${!!WH.tiers}">What is this?</button></h2>
+ ${WH.tiers?`<div class="help" style="margin:0 0 12px"><p><span class="tier alone">Acts alone</span>: Sorrel does it, logs it, and you can undo it.</p><p><span class="tier approval">Needs approval</span>: waits in Decisions; the age shows how long.</p><p><span class="tier urgent">Urgent</span>: needs approval and has a real deadline. Only real deadlines get dates.</p></div>`:''}
+ <div class="list" role="list">${head}${so.map(t=>todoRow(t,cols)).join('')}</div></section>
+ <section class="blk"><h2 class="sec">Your to-dos <span class="n">· ${yo.filter(t=>t.st==='open').length} open</span></h2><div class="list" role="list">${head}${yo.map(t=>todoRow(t,cols)).join('')}</div>
+ <form class="inl" data-form="addtodo"><input name="t" placeholder="Add a to-do for yourself" aria-label="New to-do"><button class="btn">Add to-do</button></form></section>`;
+}
+const SCRIPT={why:d=>d.why,wait:d=>d.wait};
+function pDecisions(){
+ const ds=decisions();
+ if(S.dsel&&!ds.find(d=>d.k===S.dsel))S.dsel=null;
+ const sel=ds.find(d=>d.k===S.dsel)||ds[0];
+ let h='';
+ if(S.offer){const lab=KIND[S.offer];h+=`<div class="offer" role="region" aria-label="Trust offer"><p><span style="display:block">${who('sorrel')}</span>You have approved ${esc(lab)} ${S.approvals[S.offer]} times in a row. <b>Want Sorrel to do these on its own?</b> Each one will still be logged, and you can revoke this any time in Trust and rules.</p><div class="row2"><button class="btn sm pri" data-act="trust" data-id="${S.offer}">Yes, let Sorrel handle ${esc(lab)}</button><button class="btn sm" data-act="notrust" data-id="${S.offer}">Keep asking me</button></div></div>`}
+ if(!ds.length)return h+`<p class="sub">Nothing is waiting on you. Sorrel will raise things here; it never acts on them without you.</p>`;
+ h+=`<div class="split"><div><h2 class="sec">Waiting <span class="n">· ${ds.length}, urgent first, then oldest</span></h2><ul class="dlist">${ds.map(d=>`<li><button data-act="dec" data-id="${d.k}" aria-current="${sel&&d.k===sel.k}"><span class="dt">${esc(d.t)}</span><span class="dm"><span class="tier ${d.tier}">${esc(d.tag)}</span><span class="age${(now()-d.at)>12*H?' old':''}">waiting ${age(d.at)}</span>${d.due?`<span class="meta">due ${esc(fdt(d.due))}</span>`:''}</span></button></li>`).join('')}</ul></div>`;
+ if(sel){const th=S.threads[sel.k]||[];
+  h+=`<div class="detail" data-ref="detail"><h3 style="font-size:22px">${esc(sel.t)}</h3>
+  <dl class="facts"><dt>Raised by</dt><dd>${who(sel.by)} ${sel.by==='gate'?'<span class="meta" style="display:block">because your rules say this needs you</span>':'<span class="meta" style="display:block">as a suggestion</span>'}</dd><dt>Tier</dt><dd><span class="tier ${sel.tier}">${esc(sel.tag)}</span></dd><dt>Waiting</dt><dd><span class="age">${age(sel.at)}</span> <span class="meta">since ${esc(stamp(sel.at))}</span></dd>${sel.due?`<dt>Deadline</dt><dd><b>${esc(fdt(sel.due))}</b> · ${until(sel.due)}</dd>`:''}<dt>For goal</dt><dd>${esc(G(sel.parent)?G(sel.parent).t:'')}</dd>${sel.cost?`<dt>Cost</dt><dd>${esc(sel.cost)}</dd>`:''}</dl>
+  <h2 class="sec" style="margin-top:14px">Talk it over first</h2>
+  <div class="thread">${th.map(m=>`<div class="msg">${who(m.a)} ${esc(m.x)}</div>`).join('')||'<div class="meta">Ask before you answer. Nothing happens until you choose.</div>'}</div>
+  <div class="row2"><button class="btn sm" data-act="ask" data-id="why">Why this?</button><button class="btn sm" data-act="ask" data-id="wait">What if I wait?</button></div>
+  <form class="inl" data-form="dask"><input name="t" placeholder="Ask Sorrel about this decision" aria-label="Ask Sorrel about this decision"><button class="btn">Ask</button></form>
+  ${S.confirm&&S.confirm.k===sel.k?(()=>{const y=S.confirm.yes,lab=y?(sel.type==='goal'?'Accept goal':'Approve'):(sel.type==='goal'?'Not now':'Deny');const irrev=y&&sel.kind==='publish';
+   return `<div class="confirm" role="group" aria-label="Confirm your answer" data-ref="confirm"><p class="q">${esc(lab)}: ${esc(sel.t)}?</p><p>${esc(y?sel.yes:sel.no)}${irrev?' <b>This cannot be undone.</b>':y&&sel.kind==='order'?' You can cancel it from the Log until it ships.':' You can see it in the Log afterwards.'}</p><div class="row2"><button class="btn ${y?'pri':''}" data-act="${y?'approve':'deny'}" data-id="${sel.k}">Yes, ${esc(lab.toLowerCase())}</button><button class="btn" data-act="cancelconfirm">Go back</button></div></div>`})():
+  `<div class="choice"><div><button class="btn pri" data-act="askconfirm" data-id="${sel.k}|y">${sel.type==='goal'?'Accept goal':'Approve'}</button><p>${esc(sel.yes)}</p></div><div><button class="btn" data-act="askconfirm" data-id="${sel.k}|n">${sel.type==='goal'?'Not now':'Deny'}</button><p>${esc(sel.no)}</p></div></div>`}</div>`}
+ return h+'</div>';
+}
+const KIND={publish:'publishing posts and listings',order:'supply orders',credential:'login renewals',draft:'drafts'};
+function pResearch(){
+ return S.briefs.map((b,bi)=>`<article class="brief"><div class="meta">${who('you')} asked · ${esc(stamp(b.at))}</div><p class="q">${esc(b.q)}</p><div class="meta">${who('sorrel')} Research brief ${bi+1}</div><p>${esc(b.text)}${b.cites.map((c,i)=>`<sup><a href="#" data-act="go" data-id="sources" aria-label="Source ${i+1}: ${esc(SRC(c).t)}">[${i+1}]</a></sup>`).join('')}</p>
+ <ol class="meta" style="padding-left:20px;margin:0 0 10px">${b.cites.map(c=>{const s=SRC(c);return `<li>${esc(s.t)} · ${esc(s.from)} · ${s.saved?'saved':'not saved'}</li>`}).join('')}</ol>
+ <div class="row2"><button class="btn sm" data-act="goalfrombrief" data-id="${bi}">Make a goal from this</button><button class="btn sm" data-act="make" data-id="m1">Use in a document</button></div></article>`).join('')+
+ `<form class="inl" data-form="research"><input name="t" placeholder="Ask a research question, e.g. Do propagation kits sell in winter?" aria-label="Research question"><button class="btn pri">Ask Sorrel</button></form>`;
+}
+function pSources(){
+ const cols='minmax(0,2fr) minmax(0,.9fr) minmax(0,1fr) minmax(0,1.6fr) minmax(0,1.3fr) minmax(0,1.1fr)';
+ const sv=S.sources.filter(s=>s.saved),un=S.sources.filter(s=>!s.saved);
+ const row=s=>`<div class="li" role="listitem" style="--cols:${cols}"><span class="tt">${esc(s.t)}</span><span class="meta">${esc(s.ty)}</span><span><span class="cell-l">Added by</span>${who(s.by)}</span><span class="meta"><span class="cell-l">From</span>${esc(s.from)} · ${esc(stamp(s.at))}</span><span class="meta"><span class="cell-l">Used in</span>${esc(s.used)}</span><span class="cellact">${s.saved?`<button class="btn sm" data-act="unsave" data-id="${s.id}">Unsave</button>`:`<button class="btn sm pri" data-act="savesrc" data-id="${s.id}">Save</button>`}</span></div>`;
+ const head=`<div class="li head" style="--cols:${cols}"><span>Source</span><span>Type</span><span>Added by</span><span>Where it came from</span><span>Used in</span><span></span></div>`;
+ return `<section class="blk"><h2 class="sec">Saved <span class="n">· ${sv.length}</span></h2><div class="list" role="list">${head}${sv.map(row).join('')}</div></section>
+ <section class="blk" data-ref="unsaved"><h2 class="sec">Found by Sorrel, not saved <span class="n">· ${un.length}</span></h2>${un.length?`<div class="list" role="list">${head}${un.map(row).join('')}</div>`:'<p class="meta">Nothing waiting. Sorrel shows sources here until you save them.</p>'}</section>`;
+}
+function pMake(){
+ const m=S.makes.find(x=>x.id===S.makeOpen);
+ if(!m){const cols='minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1.4fr) minmax(0,1.4fr)';
+  return `<div class="list" role="list"><div class="li head" style="--cols:${cols}"><span>Title</span><span>Kind</span><span>Started by</span><span>State</span><span></span></div>${S.makes.map(x=>`<div class="li" role="listitem" style="--cols:${cols}"><span class="tt">${esc(x.t)}</span><span class="meta">${esc(x.ty)}</span><span>${who(x.by)}</span><span class="meta">${esc(x.st)}${x.sugs.some(s=>s.st==='pending')?` · ${x.sugs.filter(s=>s.st==='pending').length} suggestions`:''}${x.share==='pending'?' · share waiting':''}</span><span class="cellact"><button class="btn sm" data-act="make" data-id="${x.id}">Open</button></span></div>`).join('')}</div>
+  <p class="meta" style="margin-top:14px">Undated ideas live here, not on a calendar. Only real deadlines get dates.</p>`}
+ const pend=m.sugs.filter(s=>s.st==='pending');
+ let body='';m.blocks.forEach((b,i)=>{const s=m.sugs.find(x=>x.i===i&&x.st==='pending'&&x.to);
+  const tag=i===0?'h2':'p';
+  if(s)body+=`<div class="sug"><div><del><span class="vh">Current text: </span>${esc(b)}</del><ins><span class="vh">Suggested text: </span>${esc(s.to)}</ins></div><div class="meta">${who('sorrel')} suggests this, from ${esc(s.src)}</div><div class="row2"><button class="btn sm pri" data-act="sugok" data-id="${s.id}">Accept</button><button class="btn sm" data-act="sugno" data-id="${s.id}">Reject</button></div></div>`;
+  else body+=`<${tag}>${esc(b)}</${tag}>`;
+  const a=m.sugs.find(x=>x.i===i&&x.st==='pending'&&x.add);
+  if(a)body+=`<div class="sug"><div><ins>${esc(a.add)}</ins></div><div class="meta">${who('sorrel')} suggests adding this, from ${esc(a.src)}</div><div class="row2"><button class="btn sm pri" data-act="sugok" data-id="${a.id}">Accept</button><button class="btn sm" data-act="sugno" data-id="${a.id}">Reject</button></div></div>`});
+ return `<div class="row2" style="margin-bottom:14px;align-items:center"><span class="meta">${esc(m.ty)} · for "${esc(G(m.g).t)}" · ${pend.length?pend.length+' suggestion(s) from Sorrel':'no suggestions waiting'}</span><span style="flex:1"></span>${m.share==='pending'?'<span class="meta">Share is waiting in Decisions</span>':m.share==='done'?'<span class="meta">Sent to the print shop</span>':`<button class="btn sm" data-act="share" data-id="${m.id}">Send to print shop</button>`}</div><div class="doc">${body}</div>`;
+}
+function pLog(){
+ const f=S.logFilter,items=S.log.filter(l=>f==='all'||l.a===f);
+ const cols='minmax(0,.9fr) minmax(0,1fr) minmax(0,4fr) minmax(0,1fr)';
+ return `<div class="row2" role="group" aria-label="Show entries by" style="margin-bottom:12px">${['all','you','sorrel','gate','system'].map(k=>`<button class="btn sm" data-act="logf" data-id="${k}" aria-pressed="${f===k}" style="${f===k?'background:var(--ink);color:var(--paper)':''}">${k==='all'?'Everyone':WHO[k]}</button>`).join('')}</div>
+ <div class="list" role="list"><div class="li head" style="--cols:${cols}"><span>When</span><span>Who</span><span>What happened</span><span></span></div>${items.map(l=>`<div class="li" role="listitem" style="--cols:${cols}"><span class="age">${esc(stamp(l.at))}</span><span>${who(l.a)}</span><span>${esc(l.x)}${l.note?` <span class="meta">${esc(l.note)}</span>`:''}</span><span class="cellact">${l.undo&&!l.undone?`<button class="btn sm" data-act="undo" data-id="${S.log.indexOf(l)}">Undo</button>`:l.undone?'<span class="meta">Undone</span>':''}</span></div>`).join('')}</div>`;
+}
+function pTrust(){
+ const cols='minmax(0,2fr) minmax(0,1.3fr) minmax(0,1.5fr) minmax(0,1.2fr)';
+ const rows=[['draft','Drafts (listings, captions, documents)','alone'],['publish','Publishing posts and listings','approval'],['order','Supply orders','approval'],['credential','Login renewals','urgent']];
+ return `<div class="list" role="list"><div class="li head" style="--cols:${cols}"><span>Kind of action</span><span>Tier now</span><span>Your approvals</span><span></span></div>${rows.map(r=>{const tr=S.trusted[r[0]];const tier=tr?'alone':r[2];
+  return `<div class="li" role="listitem" style="--cols:${cols}"><span class="tt">${esc(r[1])}</span><span><span class="tier ${tier}">${TIER[tier]}</span>${tr?'<div class="meta">since you allowed it</div>':''}</span><span class="meta">${r[0]==='draft'?'Always allowed':r[0]==='credential'?'Never offered: needs your password':tr?'Trusted':(S.approvals[r[0]]||0)+' of 3 toward an offer'}</span><span class="cellact">${tr?`<button class="btn sm" data-act="revoke" data-id="${r[0]}">Revoke</button>`:''}</span></div>`}).join('')}</div>
+ <p class="meta" style="margin-top:14px">The policy gate applies these rules. Sorrel cannot change them; only you can.</p>`;
+}
+const RENDER={home:pHome,goals:pGoals,todos:pTodos,decisions:pDecisions,research:pResearch,sources:pSources,make:pMake,log:pLog,trust:pTrust};
+const WH={};
+
+function pageHead(p){
+ const P=PAGES[p];const m=p==='make'&&S.makeOpen?S.makes.find(x=>x.id===S.makeOpen):null;
+ const crumbs=['<li><button class="cr" data-act="go" data-id="home">Rooted Craft Co</button></li>'];
+ if(S.fromCanvas)crumbs.unshift('<li><button class="cr" data-act="backcanvas">Canvas</button></li>');
+ if(P.sec)crumbs.push(`<li>${esc(P.sec)}</li>`);
+ if(m)crumbs.push(`<li><button class="cr" data-act="makeback">${esc(P.t)}</button></li>`);
+ const title=m?m.t:(p==='home'?'Home':P.t);
+ const sub=p==='home'?`${fdate(now())}, ${hm(now())}. Market day is ${fdate(MARKET)}. ${decisions().length} thing${decisions().length===1?'':'s'} need${decisions().length===1?'s':''} you.`:'';
+ return `<header class="hdr"><div class="crumbs"><nav aria-label="Breadcrumb"><ol>${crumbs.join('')}</ol></nav><span class="sp"></span>${S.fromCanvas?'<button class="btn sm hdrbtn" data-act="backcanvas">Back to Canvas</button>':''}${p!=='home'?`<button class="btn sm hdrbtn" data-act="pinpage" data-id="${p}" title="Put this page in a Home space">Pin to Home</button>`:''}<button class="btn sm hdrbtn" data-act="panel" aria-expanded="${S.panel}">${S.panel?'Hide Sorrel':'Show Sorrel'}</button></div>
+ <div class="titlerow"><h1>${esc(title)}</h1><button class="what" data-act="what" data-id="page" aria-expanded="${!!WH.page}">What is this?</button></div>
+ ${sub?`<p class="sub">${esc(sub)}</p>`:''}
+ ${WH.page?`<div class="help">${P.help.map(x=>`<p>${esc(x)}</p>`).join('')}</div>`:''}</header>`;
+}
+
+/* ---------- shell render ---------- */
+const NAV=[[null,['home']],['Do',['goals','todos','decisions']],['Know',['research','sources']],['Make',['make']],['Records',['log','trust']]];
+const NAVT={home:'Home',goals:'Goals',todos:'To-dos',decisions:'Decisions',research:'Research',sources:'Sources',make:'Docs, decks, video',log:'Log',trust:'Trust and rules'};
+function renderNav(){
+ const c=counts(),prop=S.goals.filter(g=>g.st==='proposed').length;
+ $('#nav').innerHTML=NAV.map(([h,ps])=>(h?`<h2>${h}</h2>`:'')+ps.map(p=>{let n=c[p]!=null?String(c[p]):'';let hot=p==='decisions'&&c.decisions>0;let lab=p==='goals'&&prop?`${c.goals} <span class="vh">goals, </span>(${prop} new)`:n;
+  return `<a href="#${p}" data-act="go" data-id="${p}" ${S.page===p&&S.view==='pages'?'aria-current="page"':''}><span class="l">${NAVT[p]}</span><span class="c${hot?' hot':''}">${lab}${hot?'<span class="vh"> waiting</span>':''}</span></a>`}).join('')).join('');
+ const d=Object.keys(S.done).length;
+ $('#gs').innerHTML=`<div class="t"><span>Getting started</span><span class="meta">${d} of ${CHECK.length}</span></div><div class="bar" aria-hidden="true"><i style="width:${d/CHECK.length*100}%"></i></div><button class="linkbtn" data-act="showcheck">${S.checklistHidden?'Show checklist':'Open checklist'}</button>`;
+ $$('#viewseg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.id===S.mode));
+}
+function render(){
+ const ae=document.activeElement,fk=ae&&ae.dataset?(ae.dataset.act||'')+'|'+(ae.dataset.id||''):'';
+ const fin=ae&&ae.tagName==='INPUT'&&ae.closest('form')?ae.closest('form').dataset.form:null,fv=fin?ae.value:'';
+ renderNav();
+ $('#app').classList.toggle('nopanel',!S.panel);
+ $('#topname').textContent=S.view==='canvas'?'Canvas':NAVT[S.page];
+ if(S.view==='canvas')renderCanvas();
+ else $('#view').innerHTML=tourBar()+pageHead(S.page)+`<div class="body">${RENDER[S.page]()}</div>`;
+ renderPanel();
+ modalState();
+ S.swap=-1;S.todos.forEach(t=>delete t.flash);
+ if(fin){const i=$(`#view form[data-form="${fin}"] input`);if(i){i.value=fv;i.focus()}}
+ else if(fk&&fk!=='|'){const [a,id]=fk.split('|');const el=document.querySelector(`#app [data-act="${a}"]${id?`[data-id="${CSS.escape(id)}"]`:''}`);if(el&&!el.closest('.sheet'))el.focus({preventScroll:true})}
+ save();
+}
+
+/* ---------- Sorrel panel ---------- */
+const CTX={home:['Home spaces','Decisions waiting','Today\'s log'],goals:['Goals page','Suggested goals','Linked to-dos'],todos:['To-dos page','Tiers and ages','Your rules'],decisions:['Selected decision','Its discussion','Your past approvals'],research:['Research briefs','Saved sources','Goal: Sell out Saturday'],sources:['Sources page','Provenance','Where each is used'],make:['Open document','Its suggestions','Saved sources'],log:['Log','Undo history','Who decided'],trust:['Your rules','Approvals so far','Revocations']};
+const CHIPS={home:['What should I do first?','Why did you pick these?'],goals:['Why did you suggest these goals?','How am I doing on Saturday?'],todos:['What can you do without me?','What is overdue?'],decisions:['Summarise what is waiting','Which is safe to approve?'],research:['Find more on pricing','What is missing?'],sources:['Where did these come from?','Which source is weakest?'],make:['Draft the next section','Make it shorter'],log:['What changed today?','What can I undo?'],trust:['What would you do alone?','Explain the policy gate']};
+const REPLY={
+ 'What should I do first?':()=>'Renew the Square login first: it is the only thing with a real deadline (Saturday 08:00). Then the pot reorder, because the supplier cutoff is Wednesday 17:00.',
+ 'Why did you pick these?':()=>'I fill only the spaces you left open. I rank by real deadlines first, then how long something has waited, then what feeds Saturday. Each space says its reason.',
+ 'Why did you suggest these goals?':()=>'Both come from your saved vendor survey and last two markets. I can only suggest goals; you decide.',
+ 'How am I doing on Saturday?':()=>'62% there. Booth fee paid, listing drafted. Still open: the photo, the listing, the pots and the Square login.',
+ 'What can you do without me?':()=>'Drafts only, under your current rules: website themes and supplier prices are next. Anything customers or suppliers see waits for you.',
+ 'What is overdue?':()=>'Nothing is overdue. The pot reorder has waited longest (over a day) and has a supplier cutoff Wednesday 17:00.',
+ 'Summarise what is waiting':()=>decisions().map(d=>d.t+' ('+age(d.at)+')').join('; ')||'Nothing is waiting.',
+ 'Which is safe to approve?':()=>'The Etsy listing is inside your price floor and is the most routine. The reorder spends $112, so read it first.',
+ 'Find more on pricing':()=>'Ask in the box below and I will write a brief with citations.',
+ 'What is missing?':()=>'Nothing on how weather changes turnout. I found a footfall report but have not saved it; it is in Sources.',
+ 'Where did these come from?':()=>'Each row shows who added it and where from. Two came from me today, three from you.',
+ 'Which source is weakest?':()=>'The vendor survey is self-reported by 14 vendors. Treat its numbers as rough.',
+ 'Draft the next section':()=>'I can add a short "If leaves yellow" section. It would appear as a dashed suggestion for you to accept or reject.',
+ 'Make it shorter':()=>'I would cut the soil mix line. Want that as a suggestion?',
+ 'What changed today?':()=>S.log.filter(l=>fdate(l.at)===fdate(now())).length+' things today. I drafted and saved; the policy gate held two items for you; Square signed you out.',
+ 'What can I undo?':()=>'Anything with an Undo button in the Log: my drafts and saves, your goal and pin changes, and trust you gave me.',
+ 'What would you do alone?':()=>'Only drafts, unless you let me handle a kind after three approvals. Login renewals always need you.',
+ 'Explain the policy gate':()=>'It is your rules, applied before I act. It sets each to-do\'s tier. I cannot change it.'
+};
+function renderPanel(){
+ const p=S.view==='canvas'?'home':S.page,c=CTX[p];
+ const ae=document.activeElement,keep=ae&&ae.id==='pin-in'?ae.value:null;
+ $('#panel').innerHTML=`<div class="ph"><span class="who sorrel" aria-hidden="true"></span><h2>Sorrel</h2><button class="btn sm" data-act="panel">Hide</button></div>
+ <div class="ctx"><span>Sorrel can see, by weight:</span><ul>${(S.view==='canvas'?['All pages (Canvas)','Decisions waiting','Today\'s log']:c).map((x,i)=>`<li><span>${esc(x)}</span><span class="meta">${['high','medium','low'][i]}</span></li>`).join('')}</ul></div>
+ <div class="pthread" id="pthread" aria-live="polite">${S.offer?`<div class="offer" style="margin:0"><p style="font-size:14px">You have approved ${esc(KIND[S.offer])} ${S.approvals[S.offer]} times. Want me to handle these alone?</p><div class="row2"><button class="btn sm pri" data-act="trust" data-id="${S.offer}">Yes</button><button class="btn sm" data-act="notrust" data-id="${S.offer}">Keep asking</button></div></div>`:''}${S.chat.map(m=>`<div class="msg">${who(m.a)} ${esc(m.x)}</div>`).join('')}</div>
+ <div class="chips" aria-label="Suggested questions">${CHIPS[p].map(q=>`<button class="btn sm" data-act="chip" data-id="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+ <form data-form="sorrel"><input id="pin-in" name="t" placeholder="Ask Sorrel about this page" aria-label="Ask Sorrel about this page" autocomplete="off"><button class="btn pri">Send</button></form>`;
+ const t=$('#pthread');t.scrollTop=t.scrollHeight;
+ if(keep!==null){const i=$('#pin-in');i.value=keep;i.focus()}
+}
+function say(q){S.chat.push({a:'you',x:q});const f=REPLY[q];S.chat.push({a:'sorrel',x:f?f():`On ${NAVT[S.page]}, I can see ${CTX[S.page][0].toLowerCase()}. This demo has scripted answers; try a suggested question.`})}
+
+/* ---------- canvas ---------- */
+const CV={x:0,y:0,z:.2};
+const SW=1040,SH=720,GAP=90;
+function layout(){const narrow=($('#view').clientWidth||innerWidth)<700;const cols=narrow?2:3;return ORDER.map((p,i)=>({p,x:(i%cols)*(SW+GAP),y:Math.floor(i/cols)*(SH+GAP)}))}
+function renderCanvas(){
+ const L=layout();
+ $('#view').innerHTML=`<header class="hdr"><div class="crumbs"><nav aria-label="Breadcrumb"><ol><li>Rooted Craft Co</li><li>Canvas</li></ol></nav><span class="sp"></span><button class="btn sm hdrbtn" data-act="panel" aria-expanded="${S.panel}">${S.panel?'Hide Sorrel':'Show Sorrel'}</button></div>
+ <div class="titlerow"><h1>Canvas</h1><button class="what" data-act="what" data-id="canvas" aria-expanded="${!!WH.canvas}">What is this?</button></div>
+ ${WH.canvas?`<div class="help"><p>Every page as a sheet of paper. Zoom and drag to look around; open a sheet and it locks into the normal page, with "Back to Canvas" in the breadcrumb.</p><p>Prefer a plain app? Choose <b>Pages</b> under "How do you move around?" in the sidebar. Your choice is remembered.</p></div>`:''}</header>
+ <div class="cvbar" role="toolbar" aria-label="Canvas controls"><button class="btn sm" data-act="zoom" data-id="out">Zoom out</button><button class="btn sm" data-act="zoom" data-id="in">Zoom in</button><button class="btn sm" data-act="zoom" data-id="fit">Fit all</button><span class="meta" id="zr">Drag to move · Ctrl + scroll to zoom · open a sheet to work in it</span><button class="btn sm" data-act="view" data-id="pages">Switch to Pages</button></div>
+ <div class="cv" id="cv" data-canvas><div class="board" id="board">${L.map(s=>{const sub={home:decisions().length+' waiting',goals:counts().goals+' goals',todos:counts().todos+' open',decisions:decisions().length+' waiting',research:S.briefs.length+' brief(s)',sources:counts().sources+' saved',make:S.makes.length+' items',log:S.log.length+' entries',trust:'4 rules'}[s.p];
+  return `<div class="sheet" style="left:${s.x}px;top:${s.y}px"><div class="st"><b>${esc(NAVT[s.p])}</b><span>${esc(sub)}</span></div><div class="sb" inert aria-hidden="true">${pageHeadMini(s.p)}<div class="body">${RENDER[s.p]()}</div></div><button class="open" data-act="opensheet" data-id="${s.p}" aria-label="Open ${esc(NAVT[s.p])} (${esc(sub)})"></button></div>`}).join('')}</div></div>`;
+ requestAnimationFrame(()=>{if(S.zoomFrom){zoomTo(S.zoomFrom,false);const f=S.zoomFrom;S.zoomFrom=null;requestAnimationFrame(()=>{fit(true)})}else fit(false)});
+ bindCanvas();
+}
+function pageHeadMini(p){return `<header class="hdr"><div class="titlerow"><h1>${esc(p==='home'?'Home':PAGES[p].t)}</h1></div></header>`}
+function apply(anim){const b=$('#board');if(!b)return;b.classList.toggle('anim',!!anim&&!matchMedia('(prefers-reduced-motion:reduce)').matches);b.style.transform=`translate(${CV.x}px,${CV.y}px) scale(${CV.z})`;b.style.setProperty('--z',CV.z);const zr=$('#zr');if(zr)zr.textContent=Math.round(CV.z*100)+'% · drag to move · Ctrl + scroll to zoom · open a sheet to work in it'}
+function bounds(){const L=layout();return{w:Math.max(...L.map(s=>s.x))+SW,h:Math.max(...L.map(s=>s.y))+SH}}
+function fit(anim){const cv=$('#cv');if(!cv)return;const b=bounds(),pad=32;CV.z=Math.min((cv.clientWidth-pad*2)/b.w,(cv.clientHeight-pad*2)/b.h);CV.x=(cv.clientWidth-b.w*CV.z)/2;CV.y=Math.max(pad,(cv.clientHeight-b.h*CV.z)/2);apply(anim)}
+function zoomTo(p,anim){const cv=$('#cv'),s=layout().find(x=>x.p===p);CV.z=Math.min(cv.clientWidth/SW,cv.clientHeight/SH);CV.x=(cv.clientWidth-SW*CV.z)/2-s.x*CV.z;CV.y=(cv.clientHeight-SH*CV.z)/2-s.y*CV.z;apply(anim)}
+function zoomBy(f,cx,cy){const cv=$('#cv');if(cx==null){cx=cv.clientWidth/2;cy=cv.clientHeight/2}const nz=Math.min(1.5,Math.max(.05,CV.z*f));CV.x=cx-(cx-CV.x)*nz/CV.z;CV.y=cy-(cy-CV.y)*nz/CV.z;CV.z=nz;apply(false)}
+function bindCanvas(){
+ const cv=$('#cv');if(!cv)return;let d=null;
+ cv.addEventListener('pointerdown',e=>{if(e.target.closest('.open')&&e.pointerType!=='mouse')return;d={x:e.clientX,y:e.clientY,ox:CV.x,oy:CV.y,moved:false};cv.setPointerCapture(e.pointerId)});
+ cv.addEventListener('pointermove',e=>{if(!d)return;const dx=e.clientX-d.x,dy=e.clientY-d.y;if(Math.abs(dx)+Math.abs(dy)>4){d.moved=true;cv.classList.add('drag')}CV.x=d.ox+dx;CV.y=d.oy+dy;if(d.moved)apply(false)});
+ cv.addEventListener('pointerup',e=>{if(d&&!d.moved){const o=document.elementFromPoint(e.clientX,e.clientY);const b=o&&o.closest('.open');if(b)openSheet(b.dataset.id)}cv.classList.remove('drag');d=null});
+ cv.addEventListener('wheel',e=>{e.preventDefault();const r=cv.getBoundingClientRect();if(e.ctrlKey||e.metaKey)zoomBy(e.deltaY<0?1.1:1/1.1,e.clientX-r.left,e.clientY-r.top);else{CV.x-=e.deltaX;CV.y-=e.deltaY;apply(false)}},{passive:false});
+}
+function openSheet(p){if(S.opening)return;S.opening=true;tick('canvas');zoomTo(p,true);const ms=matchMedia('(prefers-reduced-motion:reduce)').matches?0:460;setTimeout(()=>{S.opening=false;S.view='pages';S.page=p;S.fromCanvas=p;S.makeOpen=null;render();$('#main').focus({preventScroll:true});scrollTo(0,0)},ms)}
+
+/* ---------- actions ---------- */
+function go(p){S.view='pages';S.page=p;S.fromCanvas=S.mode==='canvas'?p:null;WH.page=false;if(p!=='make')S.makeOpen=null;if(innerWidth<=860)S.panel=false;$('#app').classList.remove('navopen');rmScrim();render();scrollTo(0,0)}
+function approveCount(kind){
+ if(!kind||kind==='credential'||kind==='draft'||S.trusted[kind]||S.declined[kind])return;
+ S.approvals[kind]=(S.approvals[kind]||0)+1;if(S.approvals[kind]>=3)S.offer=kind;
+}
+function resolveDecision(k,yes){
+ const [ty,id]=k.split(':');
+ S.threads[k]=S.threads[k]||[];const disc=S.threads[k].length>0;
+ if(ty==='g'){const g=G(id);g.st=yes?'active':'declined';if(yes){g.p=0;g.owner='sorrel'}note('you',(yes?'Accepted':'Declined')+' suggested goal "'+g.t+'"',{k:'goal',id});tick('goal')}
+ else if(ty==='t'){const t=T(id);
+  if(yes){t.st='done';approveCount(t.kind);
+   if(t.kind==='credential'){note('you','Renewed the Square login (opened in Square)');note('system','Square sync working again')}
+   else note('you','Approved "'+t.t+'"',t.kind==='order'?{k:'order',id}:null),note('sorrel',t.kind==='publish'?'Published: '+t.t.replace(/^(Publish|Post) /,''):'Placed the order with your saved supplier',null),
+    S.log[0].note=t.kind==='publish'?'Cannot be undone: customers can already see it.':'';
+  }else{t.st='open';t.tier='approval';t.denied=true;t.st='denied';note('you','Denied "'+t.t+'"');}
+ }else if(ty==='m'){const m=S.makes.find(x=>x.id===id);m.share=yes?'done':null;note('you',(yes?'Approved sending':'Declined sending')+' "'+m.t+'"');if(yes)note('sorrel','Emailed "'+m.t+'" to the print shop');}
+ if(disc||S.page==='decisions')tick('decide');
+ S.dsel=null;toast(yes?'Done. It is in the Log.':'Declined. It is in the Log.');
+}
+function act(a,id,el,e){
+ switch(a){
+  case 'go':e&&e.preventDefault();go(id);break;
+  case 'show':if(id==='tour')startTour();else if(id==='canvas')setView('canvas');else go(id);break;
+  case 'nav':$('#app').classList.toggle('navopen');modalState();if($('#app').classList.contains('navopen')){addScrim();$('#nav a').focus()}else rmScrim();break;
+  case 'panel':S.panel=!S.panel;render();if(S.panel&&innerWidth<=860)$('#pin-in').focus();break;
+  case 'view':setView(id);break;
+  case 'theme':{const cur=document.documentElement.dataset.theme||'light';prefs.theme=cur==='dark'?'light':'dark';applyTheme();save();break}
+  case 'help':$('#helpdlg').showModal();break;
+  case 'about':$('#aboutdlg').showModal();break;
+  case 'close':el.closest('dialog').close();break;
+  case 'what':WH[id]=!WH[id];render();break;
+  case 'introskip':S.introSeen=true;render();break;
+  case 'hidecheck':S.checklistHidden=true;render();break;
+  case 'checkopen':{const compact=S.checkOpen===undefined?innerWidth<=860:!S.checkOpen;S.checkOpen=compact;render();break}
+  case 'showcheck':S.checklistHidden=false;go('home');break;
+  case 'pin':{const sl=fillSlots();S.slots[+id]={pin:sl[+id].k};note('you','Pinned "'+MOD[sl[+id].k].t+'" to Home space '+(+id+1),{k:'unpin',i:+id});tick('pin');S.swap=-1;toast('Pinned. It stays in space '+(+id+1)+'.');render();break}
+  case 'unpin':S.slots[+id]=null;S.swap=+id;note('you','Unpinned Home space '+(+id+1));render();break;
+  case 'notthis':{const sl=fillSlots();S.hidden.push(sl[+id].k);S.swap=+id;tick('notthis');const nx=fillSlots()[+id];toast(nx?'Sorrel picked "'+MOD[nx.k].t+'" instead.':'Nothing else needs you. Space left quiet.');render();break}
+  case 'unhide':S.hidden=[];render();break;
+  case 'pinpage':{const map={goals:'goals',sources:'sources',decisions:'decide',todos:'todos',research:'brief',log:'away',make:'make'};const k=map[id];if(!k){toast('This page cannot be pinned in the demo.');break}
+   if(S.slots.some(s=>s&&s.pin===k)){toast('Already pinned to Home.');break}const i=S.slots.findIndex(s=>!s);if(i<0){toast('All six spaces are pinned. Unpin one first.');break}S.slots[i]={pin:k};note('you','Pinned "'+MOD[k].t+'" to Home space '+(i+1),{k:'unpin',i});tick('pin');toast('Pinned to Home space '+(i+1)+'.');render();break}
+  case 'dec':S.dsel=id;S.confirm=null;if(S.page!=='decisions')go('decisions');else render();break;
+  case 'ask':{const ds=decisions(),sel=ds.find(d=>d.k===S.dsel)||ds[0];if(!sel)break;S.dsel=sel.k;const th=S.threads[sel.k]=S.threads[sel.k]||[];th.push({a:'you',x:id==='why'?'Why this?':'What if I wait?'},{a:'sorrel',x:SCRIPT[id](sel)});render();break}
+  case 'askconfirm':{const [k,y]=id.split('|');S.dsel=k;S.confirm={k,yes:y==='y'};render();const b=$(`[data-act="${y==='y'?'approve':'deny'}"]`);if(b)b.focus();break}
+  case 'cancelconfirm':{const k=S.confirm&&S.confirm.k;S.confirm=null;render();const b=k&&$(`[data-act="askconfirm"][data-id="${CSS.escape(k)}|y"]`);if(b)b.focus();break}
+  case 'approve':case 'deny':S.confirm=null;resolveDecision(id,a==='approve');render();afterDecide();break;
+  case 'accgoal':resolveDecision('g:'+id,true);render();break;
+  case 'rejgoal':resolveDecision('g:'+id,false);render();break;
+  case 'trust':S.trusted[id]=true;S.offer=null;note('you','Let Sorrel handle '+KIND[id]+' on its own',{k:'revoke',kind:id});note('gate','Rule changed: '+KIND[id]+' now "Acts alone" (logged, undoable where possible)');S.todos.filter(t=>t.kind===id&&t.st==='pending').forEach(t=>{t.tier='alone';t.st='open'});toast('Trusted. Revoke any time in Trust and rules.');render();break;
+  case 'notrust':S.declined[id]=true;S.offer=null;note('you','Kept approving '+KIND[id]+' myself');render();break;
+  case 'revoke':delete S.trusted[id];S.approvals[id]=0;note('you','Revoked: Sorrel must ask again for '+KIND[id]);note('gate','Rule changed: '+KIND[id]+' back to "Needs approval"');toast('Revoked.');render();break;
+  case 'reopen':{const t=T(id);t.st='open';t.flash=1;note('you','Undid Sorrel\'s "'+t.t+'"; it is back in the queue');render();break}
+  case 'donetodo':{const t=T(id);t.st='done';note('you','Finished "'+t.t+'"');render();break}
+  case 'savesrc':SRC(id).saved=true;note('you','Saved source "'+SRC(id).t+'"',{k:'unsave',ids:[id]});tick('source');render();break;
+  case 'unsave':SRC(id).saved=false;note('you','Unsaved "'+SRC(id).t+'"');render();break;
+  case 'make':S.view='pages';S.page='make';S.makeOpen=id;S.fromCanvas=S.mode==='canvas'?'make':null;render();scrollTo(0,0);break;
+  case 'makeback':S.makeOpen=null;render();break;
+  case 'sugok':case 'sugno':{const m=S.makes.find(x=>x.sugs.some(s=>s.id===id)),s=m.sugs.find(x=>x.id===id);s.st=a==='sugok'?'ok':'no';if(a==='sugok'){if(s.to)m.blocks[s.i]=s.to;else m.blocks.splice(s.i+1,0,s.add)}note('you',(a==='sugok'?'Accepted':'Rejected')+' a Sorrel suggestion in "'+m.t+'"');render();break}
+  case 'share':{const m=S.makes.find(x=>x.id===id);m.share='pending';m.shareAt=now();note('gate','Held "Send '+m.t+' to the print shop" for your approval: it leaves the workspace');toast('Waiting for your approval in Decisions.');render();break}
+  case 'goalfrombrief':S.goals.push({id:'g'+Date.now(),t:'Stock propagation kits for market',owner:'you',st:'active',p:0});note('you','Created goal "Stock propagation kits for market" from Research brief '+(+id+1),{k:'goal',id:S.goals[S.goals.length-1].id,del:true});toast('Goal added to Goals.');render();break;
+  case 'logf':S.logFilter=id;render();break;
+  case 'undo':doUndo(+id);render();break;
+  case 'chip':say(id);if(!S.panel)S.panel=true;render();break;
+  case 'zoom':if(id==='fit')fit(true);else zoomBy(id==='in'?1.25:.8);break;
+  case 'opensheet':openSheet(id);break;
+  case 'backcanvas':S.zoomFrom=S.fromCanvas||S.page;S.fromCanvas=null;S.view='canvas';render();break;
+  case 'tour':startTour();break;case 'tournext':tourStep(1);break;case 'tourback':tourStep(-1);break;case 'tourskip':endTour();break;
+  case 'hour':S.hours++;{const t=S.todos.find(t=>t.owner==='sorrel'&&t.tier==='alone'&&t.st==='open');if(t){t.st='done';t.flash=1;note('sorrel','Did on its own: '+t.t,{k:'reopen',id:t.id})}}toast('One hour passed. Ages updated.');render();break;
+  case 'reset':try{localStorage.removeItem('mw06')}catch(e){}S=fresh();S.mode=prefs.view||'pages';S.view=S.mode;$('#helpdlg').close();render();toast('Demo reset.');break;
+ }
+}
+function afterDecide(){if(S.page!=='decisions')return;const t=S.offer?$('.offer [data-act=trust]'):$('.dlist button[aria-current=true]');const box=S.offer?$('.offer'):t;if(t){t.focus({preventScroll:true});if(S.offer)scrollTo(0,0);else t.scrollIntoView({block:'nearest'})}else{$('#main').focus({preventScroll:true});scrollTo(0,0)}}
+function doUndo(i){const l=S.log[i];if(!l||!l.undo||l.undone)return;const u=l.undo;l.undone=true;tick('undo');
+ if(u.k==='reopen'){const t=T(u.id);t.st='open';note('you','Undid: '+l.x)}
+ else if(u.k==='unsave'){u.ids.forEach(x=>SRC(x).saved=false);note('you','Undid: '+l.x)}
+ else if(u.k==='unpin'){S.slots[u.i]=null;note('you','Undid: '+l.x)}
+ else if(u.k==='goal'){if(u.del)S.goals=S.goals.filter(g=>g.id!==u.id);else{const g=G(u.id);g.st='proposed';g.owner='sorrel'}note('you','Undid: '+l.x)}
+ else if(u.k==='revoke'){delete S.trusted[u.kind];S.approvals[u.kind]=0;note('you','Undid: '+l.x)}
+ else if(u.k==='order'){note('you','Cancelled the pot order before it shipped');note('system','Supplier confirmed cancellation')}
+ toast('Undone. Logged.');}
+function setView(v){S.mode=v;S.view=v;S.fromCanvas=null;if(v==='canvas')tick('canvas');render();if(v==='canvas'){const b=$('.sheet .open');if(b)b.focus({preventScroll:true})}}
+function modalState(){const mob=innerWidth<=860,nav=$('#app').classList.contains('navopen'),pan=mob&&S.panel;
+ $('#main').inert=nav||pan;$('#side').inert=pan||(mob&&!nav);
+ const p=$('#panel');if(pan){p.setAttribute('role','dialog');p.setAttribute('aria-modal','true')}else{p.removeAttribute('role');p.removeAttribute('aria-modal')}}
+function addScrim(){if(!$('.scrim')){const s=document.createElement('div');s.className='scrim';s.addEventListener('click',()=>{$('#app').classList.remove('navopen');rmScrim();modalState()});$('#app').appendChild(s)}}
+function rmScrim(){const s=$('.scrim');if(s)s.remove()}
+function applyTheme(){document.documentElement.dataset.theme=prefs.theme||'light';const dark=document.documentElement.dataset.theme==='dark';$('#themebtn').textContent=dark?'Light':'Dark';$('#themebtn').setAttribute('aria-label',dark?'Switch to light theme':'Switch to dark theme')}
+
+/* ---------- tour ---------- */
+const TOUR=[
+ ['home','spaces','Home has six spaces. Ones you pin stay put. Sorrel fills the rest and writes why; use Pin to keep a pick or Not this to see the next.'],
+ ['home','panel','Sorrel lives in this panel. It reads the page you are on (see "Sorrel can see") and answers questions. Hide it any time with "Hide Sorrel" or the full stop key.'],
+ ['decisions','detail','Decisions waits for you, urgent first. Ask "Why this?" or "What if I wait?" before you approve or deny. Ages show how long each has waited.'],
+ ['log',null,'The Log shows what happened and who decided: You, Sorrel, the Policy gate or the System. Undo appears where undoing is real.'],
+ ['home','viewseg','Prefer to see everything at once? Switch to Canvas: every page as a sheet you can zoom over. Open one and it locks into the normal page.']];
+let TI=-1;
+function startTour(){TI=0;S.introSeen=true;if($('#helpdlg').open)$('#helpdlg').close();showTour()}
+function tourBar(){if(TI<0)return '';return `<div class="tourbar" role="region" aria-label="Tour" data-ref="tourbar"><div class="hd"><h2>Tour</h2><span class="meta">Step ${TI+1} of ${TOUR.length}</span></div><p>${esc(TOUR[TI][2])}</p><div class="row2"><button class="btn sm" data-act="tourback" ${TI===0?'disabled':''}>Back</button><button class="btn sm pri" data-act="tournext">${TI===TOUR.length-1?'Finish':'Next'}</button><button class="btn sm ghost" data-act="tourskip">Skip tour</button></div></div>`}
+function showTour(){const [p,ref]=TOUR[TI];
+ if(ref==='panel'&&!S.panel&&innerWidth>860)S.panel=true;S.view='pages';S.page=p;S.fromCanvas=S.mode==='canvas'?p:null;S.makeOpen=null;render();
+ $$('.hl').forEach(e=>e.classList.remove('hl'));
+ const el=ref==='panel'?(S.panel?$('#panel'):null):ref==='viewseg'?$('#viewseg'):ref?$(`#view [data-ref="${ref}"]`):null;if(el)el.classList.add('hl');
+ scrollTo(0,0);const n=$('[data-act=tournext]');if(n)n.focus({preventScroll:true})}
+function tourStep(n){TI+=n;if(TI>=TOUR.length){TI=-1;tick('tour');$$('.hl').forEach(e=>e.classList.remove('hl'));render();return}if(TI<0)TI=0;showTour()}
+function endTour(){$$('.hl').forEach(e=>e.classList.remove('hl'));TI=-1;render()}
+
+/* ---------- events ---------- */
+document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if(!el||el.closest('[inert]'))return;if(el.dataset.act==='opensheet')return;act(el.dataset.act,el.dataset.id,el,e)});
+document.addEventListener('keydown',e=>{const b=e.target.closest&&e.target.closest('.open');if(b&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openSheet(b.dataset.id)}});
+document.addEventListener('submit',e=>{e.preventDefault();const f=e.target,k=f.dataset.form,v=(f.t.value||'').trim();if(!v)return;f.t.value='';
+ if(k==='sorrel'){say(v);renderPanel();$('#pin-in').focus();return}
+ if(k==='addgoal'){S.goals.push({id:'g'+Date.now(),t:v,owner:'you',st:'active',p:0});note('you','Added goal "'+v+'"')}
+ if(k==='addtodo'){S.todos.push({id:'t'+Date.now(),g:'g1',t:v,owner:'you',st:'open',flash:1});note('you','Added to-do "'+v+'"')}
+ if(k==='dask'){const ds=decisions(),sel=ds.find(d=>d.k===S.dsel)||ds[0];if(sel){S.dsel=sel.k;(S.threads[sel.k]=S.threads[sel.k]||[]).push({a:'you',x:v},{a:'sorrel',x:'Scripted demo answer: the short version is "'+sel.why.split('.')[0]+'." Nothing happens until you approve or deny.'})}}
+ if(k==='research'){S.briefs.push({q:v,text:'Scripted brief: winter markets favour small giftable plants and kits; two of your saved sources mention propagation kits selling well before holidays. Treat this as a starting point, not a forecast.',cites:['s1','s6'],at:now()});note('sorrel','Wrote a research brief: '+v)}
+ render()});
+let gPending=0;
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){if($('#app').classList.contains('navopen')){$('#app').classList.remove('navopen');rmScrim();modalState();return}if(innerWidth<=860&&S.panel&&!document.querySelector('dialog[open]')){S.panel=false;render();return}if(TI>=0){endTour();return}if(S.confirm){act('cancelconfirm');return}}
+ const tag=(e.target.tagName||'').toLowerCase();if(tag==='input'||tag==='textarea'||e.metaKey||e.ctrlKey||e.altKey||document.querySelector('dialog[open]:modal'))return;
+ const k=e.key.toLowerCase();
+ if(gPending&&Date.now()-gPending<1200){gPending=0;const m={h:'home',o:'goals',t:'todos',d:'decisions',r:'research',s:'sources',m:'make',l:'log'}[k];if(m){e.preventDefault();go(m)}return}
+ if(k==='g'){gPending=Date.now();return}
+ if(e.key==='/'){e.preventDefault();if(!S.panel){S.panel=true;render()}$('#pin-in').focus();return}
+ if(e.key==='.'){S.panel=!S.panel;render();return}
+ if(e.key==='?'){$('#helpdlg').showModal();return}
+ if(k==='v'){setView(S.mode==='canvas'?'pages':'canvas');return}
+ if(S.view==='canvas'){if(e.key==='+'||e.key==='='){zoomBy(1.25)}else if(e.key==='-'){zoomBy(.8)}else if(e.key==='0'){fit(true)}else if(e.key.startsWith('Arrow')){const d=60;if(e.key==='ArrowLeft')CV.x+=d;if(e.key==='ArrowRight')CV.x-=d;if(e.key==='ArrowUp')CV.y+=d;if(e.key==='ArrowDown')CV.y-=d;apply(false);e.preventDefault()}}
+});
+addEventListener('resize',()=>{modalState();if(S.view==='canvas'){clearTimeout(addEventListener.h);addEventListener.h=setTimeout(()=>renderCanvas(),150)}});
+if(S.panel===undefined)S.panel=innerWidth>1180;
+applyTheme();render();
+</script>
+</body>
+</html>

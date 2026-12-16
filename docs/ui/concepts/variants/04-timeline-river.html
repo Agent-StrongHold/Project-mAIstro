@@ -1,0 +1,1189 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Maistro Workspaces · Timeline River (concept variant 04)</title>
+<style>
+:root{
+  --sans: -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --serif: "Iowan Old Style","Palatino Linotype",Palatino,Charter,"Bitstream Charter",Georgia,serif;
+  --mono: ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+}
+html[data-theme=light]{
+  --paper:#f5f3ec; --paper2:#fcfbf7; --paper3:#ece9df;
+  --ink:#1c232e; --ink2:#454d5a; --ink3:#5f6672;
+  --rule:#d8d4c8; --rule2:#b3ad9e;
+  --l1:#2e4c78; --l2:#4b6b43; --l3:#8a5636; --l4:#66626f;
+  --signal:#d9501a; --signal-ink:#a83b0c; --signal-soft:#fbe7dc;
+  --hatch:rgba(28,35,46,.06);
+  --focus:#1c232e;
+  color-scheme:light;
+}
+html[data-theme=dark]{
+  --paper:#14171c; --paper2:#1a1e24; --paper3:#22272e;
+  --ink:#ebe7dd; --ink2:#bdb8ac; --ink3:#9c978c;
+  --rule:#30353d; --rule2:#4a505a;
+  --l1:#8eaad4; --l2:#9cb68f; --l3:#d6a17d; --l4:#aaa6b6;
+  --signal:#ff7a3d; --signal-ink:#ff9a66; --signal-soft:#3a2418;
+  --hatch:rgba(235,231,221,.05);
+  --focus:#ebe7dd;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--paper);color:var(--ink);font:14px/1.45 var(--sans);overflow:hidden;min-width:0;height:100vh;height:100dvh;display:flex;flex-direction:column}
+#scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding-bottom:24px}
+#scroll:focus{outline:none}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.sr{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:absolute;left:8px;top:-40px;background:var(--ink);color:var(--paper);padding:6px 10px;z-index:50}
+.skip:focus{top:8px}
+.mono{font-family:var(--mono)}
+.serif{font-family:var(--serif)}
+.muted{color:var(--ink3)}
+h1,h2,h3{font-family:var(--serif);font-weight:600;margin:0;letter-spacing:.005em}
+.cap{font:600 12px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink3)}
+
+/* buttons: square, ruled, textual */
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:4px 10px;border:1px solid var(--rule2);background:var(--paper2);border-radius:2px;font-size:13px;line-height:1.2;white-space:nowrap}
+.btn:hover{border-color:var(--ink2)}
+.btn.pri{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.btn.pri:hover{opacity:.9}
+.btn.sig{background:var(--signal);border-color:var(--signal);color:#fff;font-weight:600}
+html[data-theme=dark] .btn.sig{color:#1a0d05}
+.btn.ghost{background:transparent;border-color:transparent;text-decoration:underline;text-underline-offset:3px;padding-left:4px;padding-right:4px}
+.btn.ghost:hover{border-color:var(--rule)}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.btn.sm{min-height:26px;padding:2px 8px;font-size:12px}
+.btn kbd,.kbd{font:12px var(--mono);border:1px solid var(--rule2);padding:0 4px;border-radius:2px;color:var(--ink3)}
+
+/* actor shapes */
+.who{display:inline-flex;align-items:center;gap:5px;font-weight:600;font-size:13px;white-space:nowrap}
+.g{display:inline-block;flex:none;vertical-align:-1px}
+
+/* ---------- header ---------- */
+.top{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:16px;padding:10px 20px;border-bottom:1px solid var(--rule);background:var(--paper)}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.brand b{font:600 18px/1.1 var(--serif);display:block}
+.brand .sub{font:12px/1.3 var(--mono);color:var(--ink3);display:block}
+.brand>div{min-width:0}
+.modes{justify-self:center;display:flex;border:1px solid var(--ink);border-radius:2px;overflow:hidden}
+.modes button{white-space:nowrap;border:0;background:transparent;padding:6px 14px;display:flex;flex-direction:column;align-items:flex-start;line-height:1.15;min-height:40px;justify-content:center}
+.modes button+button{border-left:1px solid var(--ink)}
+.modes button b{font-size:13px}
+.modes button small{font:12px var(--mono);color:var(--ink3)}
+.modes button[aria-checked=true]{background:var(--ink);color:var(--paper)}
+.modes button[aria-checked=true] small{color:var(--paper);opacity:.8}
+.tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+#clock{font:12px var(--mono);color:var(--ink2);padding:0 6px;white-space:nowrap}
+
+/* ---------- agent bar ---------- */
+.agent{padding:10px 20px 8px;border-bottom:1px solid var(--rule);background:var(--paper2)}
+.askf{display:flex;gap:8px;align-items:center;min-width:0}
+.askf label{display:flex;align-items:center;gap:6px;font:600 14px var(--serif);white-space:nowrap}
+.askf input{flex:1;min-width:0;height:36px;border:1px solid var(--rule2);background:var(--paper);padding:0 10px;border-radius:2px}
+.askf input::placeholder{color:var(--ink3)}
+.ctxline{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px;font-size:12px;color:var(--ink3)}
+.ctxline span b{font-weight:600;color:var(--ink2)}
+.reply{margin-top:8px;border-left:2px solid var(--ink);padding:6px 10px;background:var(--paper);display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap}
+.reply p{margin:0;flex:1 1 320px;min-width:0}
+.reply .acts{display:flex;gap:6px;flex-wrap:wrap}
+
+/* urgent strip (in flow, never floating) */
+.urgent{margin:12px 20px 0;display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;border:1px solid var(--signal);border-left:6px solid var(--signal);background:var(--signal-soft);padding:8px 12px}
+.urgent .tag{font:700 12px var(--mono);letter-spacing:.08em;color:var(--signal-ink)}
+.urgent .t{font-weight:600;min-width:0}
+.urgent .mono{font-size:13px}
+
+main{padding:12px 20px 0;min-width:0}
+.travel{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;border:1px dashed var(--ink);padding:8px 12px;margin-bottom:12px;background:repeating-linear-gradient(135deg,var(--hatch) 0 6px,transparent 6px 12px)}
+.travel .mono{font-weight:700}
+
+/* ---------- departure board (pins + Sorrel fills the gaps) ---------- */
+.board-h{display:flex;align-items:baseline;gap:6px 14px;flex-wrap:wrap;margin-bottom:8px}
+.board-h h2{font-size:18px}
+.board-h p{margin:0;color:var(--ink3);font-size:13px}
+.board-h p b{white-space:nowrap;color:var(--ink2)}
+.board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.slot{border:1px solid var(--rule);background:var(--paper2);padding:8px 12px 9px;display:flex;flex-direction:column;gap:4px;min-width:0;position:relative}
+.slot.pinned{border-top:3px solid var(--ink)}
+.slot.picked{border-top:3px dashed var(--rule2)}
+.slot.picked.fresh{animation:slide .45s ease-out}
+@keyframes slide{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.slot .who-line{display:flex;align-items:center;gap:6px;font:600 12px var(--mono);letter-spacing:.04em;text-transform:uppercase;color:var(--ink2)}
+.slot .no{margin-left:auto;font:12px var(--mono);color:var(--ink3);text-transform:none;letter-spacing:0}
+.slot h3{font-size:15px;line-height:1.3;overflow-wrap:anywhere}
+.slot .big{font:600 18px/1.15 var(--mono);overflow-wrap:anywhere}
+.slot .big.sigt{color:var(--signal-ink)}
+.slot .why{font-size:13px;color:var(--ink2);font-style:italic;margin:0;overflow-wrap:anywhere}
+.slot .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:2px}
+.slot.empty{justify-content:center;color:var(--ink3);font-size:13px}
+
+/* ---------- river layout ---------- */
+.riverwrap{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}
+.map{border:1px solid var(--rule);background:var(--paper2);min-width:0}
+.maptools{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--rule)}
+.maptools .grp{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+.maptools .sep{width:1px;align-self:stretch;background:var(--rule);margin:0 4px}
+.maptools .hint{font-size:12px;color:var(--ink3);margin-left:auto}
+.narrowonly{display:none}
+@media (max-width:700px){.narrowonly{display:inline}.wide{display:none}}
+#cv{position:relative;overflow:hidden;touch-action:pan-y;user-select:none;-webkit-user-select:none;cursor:grab}
+#cv.dragging{cursor:grabbing}
+#cv svg.lines{position:absolute;inset:0;pointer-events:none}
+.ruler{position:absolute;left:0;right:0;top:0;height:42px;border-bottom:1px solid var(--rule);background:var(--paper2)}
+.tick{position:absolute;top:0;width:1px;height:8px;background:var(--rule2)}
+.tick.day{height:14px;background:var(--ink2)}
+.tickl{position:absolute;top:6px;font:12px/1 var(--mono);color:var(--ink3);white-space:nowrap;padding-left:4px}
+.tickl.day{color:var(--ink);font-weight:700}
+.gridl{position:absolute;width:1px;background:var(--rule);opacity:.55;pointer-events:none}
+.nowline{position:absolute;width:2px;margin-left:-1px;background:var(--ink);pointer-events:none}
+.nowline.real{width:1px;margin-left:0;background:var(--ink3);opacity:.7}
+.nowline.asof{background:transparent;border-left:2px dashed var(--ink)}
+.notyet{position:absolute;pointer-events:none;background:repeating-linear-gradient(135deg,var(--hatch) 0 5px,transparent 5px 10px)}
+.handle{position:absolute;top:21px;height:20px;transform:translateX(-50%);display:flex;align-items:center;gap:4px;padding:0 7px;background:var(--ink);color:var(--paper);border:0;border-radius:2px;font:700 12px/1 var(--mono);white-space:nowrap;cursor:ew-resize;z-index:3;touch-action:none}
+.handle:focus-visible{outline-offset:3px}
+.nowtag{position:absolute;top:24px;transform:translateX(-50%);font:12px/1 var(--mono);color:var(--ink3);white-space:nowrap;pointer-events:none}
+.lanebg{position:absolute;left:0;right:0;border-bottom:1px solid var(--rule)}
+.lanehd{position:absolute;left:0;padding:8px 8px 6px 12px;display:flex;flex-direction:column;gap:3px;border-right:1px solid var(--rule);background:var(--paper2);z-index:2}
+.lanehd .lt{font:600 14px/1.25 var(--serif);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.lanehd .lm{font:12px/1.25 var(--mono);color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lanehd .lb{display:flex;gap:4px;align-items:center;margin-top:3px}
+.lanehd .sw{display:inline-block;width:14px;height:4px;vertical-align:middle;margin-right:5px}
+.lanehd.row{flex-direction:row;align-items:center;border-right:0;background:var(--paper2);padding:4px 10px;gap:8px}
+.lanehd.row .lt{-webkit-line-clamp:1;flex:1;min-width:0}
+.lanehd.row .lm{display:none}
+.lanehd.row .lb{margin:0}
+.st{position:absolute;width:24px;height:24px;margin:-12px 0 0 -12px;padding:0;border:0;background:transparent;display:grid;place-items:center;z-index:2;border-radius:2px}
+.st svg{display:block;overflow:visible}
+.st:hover svg,.st.sel svg{transform:scale(1.25)}
+.st.sel::after{content:"";position:absolute;inset:-3px;border:1px solid var(--ink);border-radius:2px}
+.st.faded{opacity:.45}
+.st .gb{position:absolute;left:13px;top:13px;width:7px;height:7px;background:var(--paper2);border:1.5px solid var(--ink2);pointer-events:none}
+.st .gb.urg{border-color:var(--signal);background:var(--signal)}
+.cl{position:absolute;min-width:24px;height:22px;margin:-11px 0 0 -12px;padding:0 5px;border:1.5px solid var(--ink2);background:var(--paper2);border-radius:2px;font:700 12px/1 var(--mono);z-index:2}
+.cl.urg{border-color:var(--signal);color:var(--signal-ink)}
+.lbl{position:absolute;z-index:2;background:var(--paper2);padding:0 2px;height:17px;font:12px/17px var(--sans);color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.lbl.fut{color:var(--ink);font-weight:600}
+.lbl.urg{color:var(--signal-ink);font-weight:700}
+.lbl.undone{text-decoration:line-through;opacity:.6}
+.lbl.term{font:600 12px/17px var(--mono);color:var(--ink)}
+.termbar{position:absolute;width:4px;height:22px;margin:-11px 0 0 -2px;pointer-events:none}
+.win{position:absolute;height:11px;margin-top:-5.5px;opacity:.18;pointer-events:none}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;padding:8px 10px;border-top:1px solid var(--rule);font-size:12px;color:var(--ink2)}
+.legend span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+
+/* ---------- siding (undated tray) ---------- */
+.siding{margin-top:16px;border:1px dashed var(--rule2);padding:10px 12px 12px;background:var(--paper)}
+.siding-h{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;margin-bottom:8px}
+.siding-h h2{font-size:17px}
+.siding-h p{margin:0;font-size:13px;color:var(--ink3)}
+.sidelist{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+.sitem{text-align:left;border:1px solid var(--rule);background:var(--paper2);padding:8px 10px;border-radius:2px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.sitem:hover{border-color:var(--ink2)}
+.sitem.sel{border-color:var(--ink);box-shadow:inset 3px 0 0 var(--ink)}
+.sitem.prop{border-style:dashed}
+.sitem .k{display:flex;gap:6px;align-items:center;font:12px var(--mono);color:var(--ink3);flex-wrap:wrap}
+.sitem .t{font-weight:600;overflow-wrap:anywhere}
+
+/* ---------- inspector ---------- */
+.insp{border:1px solid var(--rule);background:var(--paper2);padding:14px;min-width:0}
+.insp h2{font-size:18px;line-height:1.25;overflow-wrap:anywhere}
+.insp h3{font-size:15px;margin-top:2px}
+.insp .sec{border-top:1px solid var(--rule);margin-top:12px;padding-top:10px}
+.insp p{margin:6px 0}
+.insp>p,.insp>h2{display:flow-root}
+.insp>p.cap{margin-top:4px}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;font-size:13px;margin-top:8px}
+.kv dt{color:var(--ink3);font:12px/1.6 var(--mono)}
+.kv dd{margin:0;overflow-wrap:anywhere}
+.tier{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--rule2);padding:1px 6px;font:12px/1.5 var(--mono);white-space:nowrap;border-radius:2px}
+.tier.urg{border-color:var(--signal);color:var(--signal-ink);font-weight:700}
+.tier.prop{border-style:dashed}
+.age{font:12px var(--mono);color:var(--ink3);white-space:nowrap}
+.age.old{color:var(--ink);font-weight:700}
+.gatebox{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--rule);padding:6px 8px;font-size:13px;margin-top:8px;background:var(--paper)}
+.thread{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.msg{display:flex;gap:8px;align-items:flex-start;font-size:13px}
+.msg .b{flex:1;min-width:0;overflow-wrap:anywhere}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.wlist{display:flex;flex-direction:column;margin-top:6px}
+.witem{all:unset;box-sizing:border-box;display:flex;gap:8px;align-items:center;padding:7px 4px;border-top:1px solid var(--rule);cursor:pointer;min-width:0}
+.witem:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.witem:hover{background:var(--paper3)}
+.witem .t{flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px;display:flex;flex-direction:column;gap:3px}
+.witem .wm{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.witem>.g{align-self:flex-start;margin-top:4px}
+.confirm{border:1px solid var(--ink);border-left:4px solid var(--ink);background:var(--paper);padding:8px 10px;margin-top:6px}
+.confirm p{margin:0 0 8px;font-size:13px}
+.li .confirm{margin-top:8px}
+.offer{border:1px solid var(--ink);padding:10px;margin-top:12px;background:var(--paper)}
+.offer p{margin:4px 0 8px;font-size:13px}
+
+/* ---------- pages (tabs mode + locked page) ---------- */
+.tabs{display:flex;gap:0;border-bottom:1px solid var(--ink);margin-bottom:14px;overflow-x:auto;scrollbar-width:none}
+.tabs button{border:0;background:transparent;padding:8px 16px 7px;font:600 15px var(--serif);border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap;display:flex;align-items:center;gap:6px}
+.tabs button[aria-selected=true]{border-bottom-color:var(--ink)}
+.tabs .n{font:700 12px var(--mono);border:1px solid var(--ink);padding:0 5px;border-radius:2px}
+.pagewrap{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;align-items:start}
+.page{min-width:0}
+.page section+section{margin-top:18px}
+.page h2{font-size:20px;margin-bottom:4px}
+.page .lede{margin:0 0 10px;color:var(--ink3);font-size:13px}
+.lockbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;border:1px solid var(--ink);padding:8px 12px;margin-bottom:14px;background:var(--paper2)}
+.crumb{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px;min-width:0}
+.crumb b{font:600 16px var(--serif);overflow-wrap:anywhere}
+.lockbar .note{font:12px var(--mono);color:var(--ink3)}
+.lockbar .btn{margin-left:auto}
+.locked-in{animation:lockin .38s cubic-bezier(.2,.7,.2,1)}
+@keyframes lockin{from{opacity:0;transform:scale(.96);transform-origin:var(--ox,50%) var(--oy,0)}to{opacity:1;transform:none}}
+.list{border-top:1px solid var(--ink)}
+.li{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:4px 10px;align-items:start;padding:9px 2px;border-bottom:1px solid var(--rule)}
+.li .main{min-width:0}
+.li .t{font-weight:600;overflow-wrap:anywhere}
+.li .t button{all:unset;cursor:pointer;text-decoration:underline;text-decoration-color:var(--rule2);text-underline-offset:3px}
+.li .t button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.li .m{font-size:12px;color:var(--ink3);display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:2px;align-items:center}
+.li .a{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.li.prop{background:repeating-linear-gradient(135deg,var(--hatch) 0 6px,transparent 6px 12px)}
+.li.undone .t{text-decoration:line-through;opacity:.6}
+.li.later{opacity:.45}
+.groupcap{margin:14px 0 4px}
+.goalgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.goal{border:1px solid var(--rule);background:var(--paper2);padding:10px 12px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.goal.prop{border-style:dashed}
+.goal h3{font-size:15px;overflow-wrap:anywhere}
+.goal .m{font-size:12px;color:var(--ink3)}
+.bar{height:4px;background:var(--rule)}
+.bar i{display:block;height:100%}
+.brief{border-left:3px solid var(--l4);padding:6px 12px;background:var(--paper2)}
+.brief p{margin:4px 0}
+.sugg{border:1px dashed var(--ink2);padding:8px 10px;margin-top:8px;background:var(--paper)}
+.sugg del{color:var(--ink3)}
+.sugg ins{text-decoration:none;font-weight:600}
+.homegrid .board{grid-template-columns:repeat(2,minmax(0,1fr))}
+
+/* ---------- toast (lives in reserved bottom space) ---------- */
+.status{flex:none;display:flex;align-items:center;gap:12px;min-height:44px;padding:6px 20px;border-top:1px solid var(--ink);background:var(--paper2);font-size:13px}
+.status .lead{font:600 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--ink3);white-space:nowrap}
+.status #toastT{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.status.on{background:var(--ink);color:var(--paper)}
+.status.on .lead{color:var(--paper);opacity:.75}
+.status.on .btn{background:transparent;color:var(--paper);border-color:var(--paper)}
+@media (max-width:640px){.status{padding:6px 12px}.status .lead{display:none}}
+
+/* ---------- tooltip & dialogs ---------- */
+.tip{position:fixed;z-index:40;max-width:280px;background:var(--ink);color:var(--paper);padding:6px 9px;font-size:12px;line-height:1.4;border-radius:2px;pointer-events:none;opacity:0;transition:opacity .12s}
+.tip.on{opacity:1}
+dialog{border:1px solid var(--ink);background:var(--paper2);color:var(--ink);padding:0;max-width:min(620px,calc(100vw - 24px));width:100%;border-radius:2px}
+dialog::backdrop{background:rgba(20,23,28,.45)}
+.dlg{padding:18px 20px;max-height:calc(100vh - 60px);overflow:auto}
+.dlg h2{font-size:22px;margin-bottom:8px}
+.dlg p,.dlg li{font-size:14px}
+.dlg .foot{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:14px;border-top:1px solid var(--rule);padding-top:12px}
+.keys{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;font-size:13px}
+.steps{font:12px var(--mono);color:var(--ink3)}
+.intro-fig{border:1px solid var(--rule);background:var(--paper);padding:10px;margin:10px 0}
+
+/* ---------- responsive ---------- */
+@media (max-width:1180px){
+  .board{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:1080px){
+  .riverwrap,.pagewrap{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:1180px){
+  .top{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"brand tools" "modes modes"}
+  .brand{grid-area:brand}.tools{grid-area:tools}.modes{grid-area:modes;justify-self:stretch}
+  .modes button{flex:1}
+}
+@media (max-width:640px){
+  .top{grid-template-columns:minmax(0,1fr);grid-template-areas:"brand" "tools" "modes";padding:10px 12px;gap:8px}
+  .tools{justify-content:flex-start}
+  .agent{padding:10px 12px 8px}
+  .askf label .lbltxt{display:none}
+  main{padding:12px 12px 0}
+  .urgent{margin:12px 12px 0}
+  .board{grid-template-columns:minmax(0,1fr)}
+  #riverMode{display:flex;flex-direction:column}
+  #riverMode>section{order:2;margin-top:16px}
+  #riverMode[hidden]{display:none}
+  .homegrid .board{grid-template-columns:minmax(0,1fr)}
+  .maptools .hint{margin-left:0;width:100%}
+  .li{grid-template-columns:20px minmax(0,1fr)}
+  .li .a{grid-column:2;justify-content:flex-start}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div id="scroll" tabindex="-1">
+
+<header class="top">
+  <div class="brand">
+    <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="12" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 15h24" stroke="currentColor" stroke-width="2"/><circle cx="15" cy="15" r="3.5" fill="currentColor"/></svg>
+    <div><b>Rooted Craft Co</b><span class="sub">Concept variant 04 · Timeline river</span></div>
+  </div>
+  <div class="modes" role="radiogroup" aria-label="How to view the workspace">
+    <button type="button" role="radio" data-mode="river" aria-checked="true" data-k="mode-river"><b>River map</b><small>zoomable canvas</small></button>
+    <button type="button" role="radio" data-mode="tabs" aria-checked="false" data-k="mode-tabs"><b>Tabs</b><small>plain pages</small></button>
+  </div>
+  <div class="tools">
+    <span id="clock" aria-live="off"></span>
+    <button class="btn sm" id="passBtn" type="button" title="Skip ahead an hour and see what Sorrel did on its own">Let 1 hour pass</button>
+    <button class="btn sm" type="button" data-dlg="help">Help</button>
+    <button class="btn sm" type="button" data-dlg="about">About</button>
+    <button class="btn sm" id="themeBtn" type="button" aria-pressed="false">Dark</button>
+    <button class="btn sm" id="resetBtn" type="button">Reset</button>
+  </div>
+</header>
+
+<section class="agent" aria-label="Sorrel, your agent">
+  <form class="askf" id="askf" autocomplete="off">
+    <label for="ask"><svg class="g" width="14" height="14" viewBox="-7 -7 14 14" aria-hidden="true"><path d="M0-6L6 0 0 6-6 0z" fill="currentColor"/></svg><span class="lbltxt">Sorrel</span></label>
+    <input id="ask" type="text" placeholder="Ask Sorrel, or add work: “order clay by sat 07:00”" aria-describedby="ctxline">
+    <button class="btn" type="button" id="chip" title="What kind of request this is. Click to change.">Guess: Do</button>
+    <button class="btn pri" type="submit">Send</button>
+  </form>
+  <div class="ctxline" id="ctxline"></div>
+  <div id="reply" aria-live="polite"></div>
+</section>
+
+<div id="urgent"></div>
+
+<main id="main" tabindex="-1">
+  <div id="travel"></div>
+
+  <div id="riverMode">
+    <section aria-labelledby="boardH" id="boardSec">
+      <div class="board-h"><h2 id="boardH">Departure board</h2><p>Four slots. <b>Pin</b> keeps something in its slot. Any slot you leave open, Sorrel fills with what matters now and says why. <b>Not this</b> asks for the next one.</p></div>
+      <div class="board" id="board"></div>
+    </section>
+
+    <div id="riverMain">
+      <div class="riverwrap">
+        <section class="map" aria-labelledby="mapH">
+          <div class="maptools">
+            <h2 id="mapH" class="sr">River map: work by real due date</h2>
+            <div class="grp" role="group" aria-label="Zoom">
+              <button class="btn sm" type="button" data-act="zoom" data-id="out" data-k="z-out">− Zoom out</button>
+              <button class="btn sm" type="button" data-act="zoom" data-id="in" data-k="z-in">+ Zoom in</button>
+              <button class="btn sm" type="button" data-act="zoom" data-id="fit" data-k="z-fit">Fit all</button>
+            </div>
+            <span class="sep" aria-hidden="true"></span>
+            <div class="grp" role="group" aria-label="Look back in time">
+              <button class="btn sm" type="button" data-act="step" data-id="-1" data-k="s-back">◀ Step back</button>
+              <button class="btn sm" type="button" data-act="step" data-id="1" data-k="s-fwd">Step fwd ▶</button>
+              <button class="btn sm" type="button" data-act="live" data-k="s-live">Back to now</button>
+            </div>
+            <span class="hint" id="maphint">Drag the <b>NOW</b> tag back to see the past<span class="wide"> · drag the map to pan · <span class="kbd">Ctrl</span>+scroll to zoom</span><span class="narrowonly"> · swipe sideways to pan · pinch or the buttons to zoom</span></span>
+          </div>
+          <div id="cv" tabindex="0" role="group" aria-roledescription="time map" aria-label="River map. Arrow keys pan, plus and minus zoom, 0 fits all."></div>
+          <div class="legend" id="legend"></div>
+        </section>
+        <aside class="insp" id="insp" aria-label="Details"></aside>
+      </div>
+      <section class="siding" aria-labelledby="sidingH">
+        <div class="siding-h"><h2 id="sidingH">Siding · Undated</h2><p>These have no due date, so they are never placed on the time axis. Give one a date and it joins its line.</p></div>
+        <div class="sidelist" id="siding"></div>
+      </section>
+    </div>
+
+    <div id="lockedPage" hidden></div>
+  </div>
+
+  <div id="tabsMode" hidden>
+    <div class="tabs" role="tablist" aria-label="Workspace pages" id="tabs"></div>
+    <div class="pagewrap">
+      <div class="page" role="tabpanel" id="tabpanel" tabindex="0"></div>
+      <aside class="insp" id="insp2" aria-label="Details"></aside>
+    </div>
+  </div>
+</main>
+
+</div>
+<div class="status" id="toast" role="status" aria-live="polite"><span class="lead" id="toastL">Status</span><span id="toastT"></span><button class="btn sm" id="toastB" type="button" hidden>Undo</button></div>
+<div class="tip" id="tip" role="tooltip"></div>
+
+<dialog id="intro" aria-labelledby="introH"><div class="dlg" id="introBody"></div></dialog>
+
+<dialog id="help" aria-labelledby="helpH"><div class="dlg">
+  <h2 id="helpH">Help</h2>
+  <p><b>River map</b> is a zoomable canvas: each goal is a line, and work sits on it only at its real due date. Things without a date wait in the <b>Siding</b>. Press <b>Open</b> on a line to lock into that line's page; Esc takes you back to the map. Prefer plain pages? Switch to <b>Tabs</b> at the top; your choice is remembered.</p>
+  <p><b>Deciding.</b> Ask “Why this?” or “What if I wait?” first if you like. Approve and Deny then ask once more and say exactly what will happen; every decision lands in the Log with Undo where Undo is real.</p>
+  <h3 class="cap" style="margin:14px 0 6px">Who did it: shape, then name</h3>
+  <div class="keys" id="helpShapes"></div>
+  <h3 class="cap" style="margin:14px 0 6px">Shortcuts</h3>
+  <div class="keys">
+    <span class="kbd">M</span><span>Switch River map / Tabs</span>
+    <span class="kbd">/</span><span>Ask Sorrel</span>
+    <span class="kbd">[ ]</span><span>Step back / forward through what happened</span>
+    <span class="kbd">N</span><span>Back to now</span>
+    <span class="kbd">+ − 0</span><span>Zoom in, out, fit all (map focused)</span>
+    <span class="kbd">← →</span><span>Pan the map; on the NOW tag, move it 15 minutes</span>
+    <span class="kbd">Esc</span><span>Unlock the page, close details or dialogs</span>
+    <span class="kbd">?</span><span>This help</span>
+  </div>
+  <div class="foot"><button class="btn" type="button" data-act="replayIntro">Replay the intro</button><button class="btn pri" type="button" data-close>Close</button></div>
+</div></dialog>
+
+<dialog id="about" aria-labelledby="aboutH"><div class="dlg">
+  <h2 id="aboutH">About this direction</h2>
+  <p><b>Concept variant 04 · Timeline river.</b> A calm, cartographic workspace: goals run like transit lines across a monospace time axis, and work becomes a station only where it has a real due date. Everything without a date waits, labelled, in the siding beside the river. Nothing is placed at an invented time.</p>
+  <p><b>Two ways in.</b> The river is a zoomable canvas for people who think in time. Opening a line locks into an ordinary page (zoom is off there), and anyone who does not want a canvas at all can switch to Tabs: the same Home, Know, Do, Make and Log as plain pages.</p>
+  <p><b>Signature:</b> drag NOW back. The map, the siding and the details show the workspace as it was at that moment, including who decided what. Decisions are still made in the present, and Undo works from there.</p>
+  <p><b>Who it is for:</b> owners whose week is shaped by fixed dates (markets, shipping cut-offs, renewals) and who want to see what is coming and what already happened on one surface.</p>
+  <p class="muted">Scripted sample data, no backend. Sample business: Rooted Craft Co. Agent: Sorrel.</p>
+  <div class="foot"><button class="btn pri" type="button" data-close>Close</button></div>
+</div></dialog>
+
+<script>
+(()=>{
+'use strict';
+const $=s=>document.querySelector(s);
+const $$=s=>Array.from(document.querySelectorAll(s));
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store={get(k){try{return localStorage.getItem('v04.'+k)}catch(e){return null}},set(k,v){try{localStorage.setItem('v04.'+k,v)}catch(e){}}};
+
+/* ---------------- time ---------------- */
+const DAYS=['Wed','Thu','Fri','Sat','Sun','Mon','Tue'];
+const NOW0=14*60+30; const T0=Date.now();
+let SKIP=0;
+const realNow=()=>NOW0+SKIP+(Date.now()-T0)/60000;
+const hm=t=>{const m=((Math.floor(t)%1440)+1440)%1440;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+const dayOf=t=>DAYS[Math.floor(t/1440)+2]||'';
+const fmtT=t=>dayOf(t)+' '+hm(t);
+const fmtDur=m=>{m=Math.max(0,Math.floor(m));if(m<1)return 'just now';if(m<60)return m+'m';const h=Math.floor(m/60);if(h<24)return h+'h '+(m%60)+'m';return Math.floor(h/24)+'d '+(h%24)+'h'};
+const fmtCount=m=>{if(m<=0)return 'overdue '+fmtDur(-m);const s=Math.floor(m*60);return Math.floor(s/3600)+':'+String(Math.floor(s/60)%60).padStart(2,'0')+':'+String(s%60).padStart(2,'0')};
+
+/* ---------------- actors: shape + name ---------------- */
+const ACT={you:'You',sorrel:'Sorrel',gate:'Policy gate',system:'System'};
+function glyph(a,size,o){o=o||{};const s=size||12,h=s/2,fill=o.hollow?'var(--paper2)':(o.color||'currentColor'),st=o.color||'currentColor',sw=o.sw||1.6;
+ let p='';
+ if(a==='you')p=`<circle r="${h-1}" fill="${fill}" stroke="${st}" stroke-width="${sw}"/>`;
+ else if(a==='sorrel')p=`<path d="M0 ${-h}L${h} 0 0 ${h} ${-h} 0z" fill="${fill}" stroke="${st}" stroke-width="${sw}" stroke-linejoin="round"/>`;
+ else if(a==='gate')p=`<rect x="${-h+1}" y="${-h+1}" width="${s-2}" height="${s-2}" fill="${fill}" stroke="${st}" stroke-width="${sw}"/>`;
+ else p=`<path d="M0 ${-h+0.5}L${h-0.5} ${h-1} ${-h+0.5} ${h-1}z" fill="${fill}" stroke="${st}" stroke-width="${sw}" stroke-linejoin="round"/>`;
+ return `<svg class="g" width="${s}" height="${s}" viewBox="${-h} ${-h} ${s} ${s}" aria-hidden="true">${p}</svg>`;
+}
+const who=a=>`<span class="who">${glyph(a,12)}${ACT[a]}</span>`;
+const TIER={alone:['Acts alone','↺',''],approval:['Needs approval','?',''],urgent:['Urgent','!','urg'],proposal:['Proposal','◇','prop'],earned:['Acts alone · earned trust','↺','']};
+const tier=k=>{const t=TIER[k];return t?`<span class="tier ${t[2]}"><span aria-hidden="true">${t[1]}</span>${t[0]}</span>`:''};
+
+/* ---------------- catalog ---------------- */
+const SRC={
+ s1:{ty:'Web',t:'Market vendor survey',from:'Regional makers’ forum thread, 212 replies',note:'Small giftable pots under $20 sell fastest.'},
+ s2:{ty:'Image',t:'Booth layout photo',from:'Your photos, August market',note:'Rare cuttings at eye level drew the most questions.'},
+ s3:{ty:'PDF',t:'Pricing guide for handmade ceramics',from:'Craft guild handbook, 2026 edition',note:'Suggests 2.5x materials plus time for thrown pots.'},
+ s4:{ty:'Web',t:'Care card template',from:'Etsy seller handbook',note:'Buyers rate care cards as the top add-on.'}
+};
+const BRIEF={q:'What sells best at fall craft markets?',text:'Small giftable pots under $20 move fastest, and rare cuttings anchor the table. Buyers ask for care cards. Three vendors sold out of propagation kits by noon.',src:['s1','s2','s3','s4']};
+const DOCS={d1:{t:'Booth sign',ty:'Deck',st:'2 of 4 slides'},d2:{t:'Etsy listing: albo pot',ty:'Doc',st:'Draft by Sorrel'},d3:{t:'Market-day reel',ty:'Video',st:'80% cut'}};
+const SUG={sg1:{doc:'d2',from:'Terracotta pot + albo cutting',to:'Hand-thrown terracotta pot with a rare albo cutting'}};
+const THREAD={
+ g5:{w:'Preorders let you bring only what is already sold. Last market, 40% of your stock came home.',x:'Past 20:00 the window gets shorter than 12 hours. I would skip it this week rather than run it short.',o:'A “reserve for pickup” line on the Etsy listing. No ad spend, smaller reach.'},
+ g4:{w:'At the last two markets shoppers kept asking what the plants were. A sign answers that without a conversation.',x:'Nothing breaks. There is no date on it, so it stays in the siding until you give it one.',o:'A hand-lettered chalkboard. I can draft the wording in a minute.'},
+ t2:{w:'Publishing is visible to customers and cannot be fully unsent, so the gate asks you. $85 sits above your $70 floor.',x:'There is no deadline on this one. Waiting only means fewer views this weekend.',o:'List it at $72 instead and keep the $85 version as a draft.'},
+ t3:{w:'Square stopped syncing at 14:02. Card sales taken at the market would not reach your books until this is renewed.',x:'After 16:30 Square locks sync for 24 hours, so tomorrow would be cash only.',o:'Take cash only and reconnect on Sunday.'},
+ t9:{w:'A reminder on market morning brought 12 visitors last time.',x:'The deadline is Sat 06:00. After that the post is pointless and I will not send it.',o:'Post it tonight at 20:00 instead.'}
+};
+const DUEWHY={t3:'Square locks sync at 16:30',t9:'After 06:00 the reminder is too late to matter',t7:'Supplier price list closes Sun 17:00',t5:'Market office deadline Fri 12:00',g1:'Market opens Sat 08:00',g5:'Preorder must open by 20:00 to run 12+ hours'};
+
+/* ---------------- event log: the only source of truth ---------------- */
+let SEQ=0,EV=[];
+function E(t,a,type,p,text,o){o=o||{};return {id:'e'+(++SEQ),t,a,type,p:p||{},text,short:o.short||text,rev:o.rev!==undefined?o.rev:(a==='you'||a==='sorrel'),revNote:o.revNote||'',by:o.by||ACT[a]}}
+function gateE(t,ref,k,why){return E(t,'gate','gate.tier',{ref,tier:k,why},'Policy gate set the tier to '+TIER[k][0].toLowerCase()+'. '+why,{short:'Tier: '+TIER[k][0],rev:false,by:'Policy gate'})}
+function seed(){SEQ=0;return [
+ E(-2000,'system','ws.create',{},'Workspace created; Market-day reel imported',{short:'Workspace created',rev:false}),
+ E(-330,'you','goal.add',{id:'g1',t:'Sell out Saturday market',owner:'you',due:1920,dueLabel:'Market opens',pct:62},'You set a goal: Sell out Saturday market',{short:'Goal set'}),
+ E(-318,'you','goal.add',{id:'g2',t:'Rebuild shop site',owner:'you',pct:30},'You set a goal: Rebuild shop site',{short:'Goal set'}),
+ E(-306,'you','goal.add',{id:'g3',t:'Plan spring catalog',owner:'you',pct:8},'You set a goal: Plan spring catalog',{short:'Goal set'}),
+ E(-296,'you','todo.add',{id:'t5',t:'Pay the booth fee',owner:'you',g:'g1',st:'open',due:720},'You added a to-do: Pay the booth fee (due Fri 12:00)',{short:'Added booth fee'}),
+ E(-286,'you','todo.add',{id:'t4',t:'Photograph the new albo',owner:'you',g:'g1',st:'open'},'You added a to-do: Photograph the new albo',{short:'Added photo'}),
+ E(-270,'sorrel','todo.add',{id:'t0',t:'Post weekend hours on Instagram',owner:'sorrel',g:'g1',tier:'approval',kind:'publish',st:'pending'},'Sorrel queued: Post weekend hours on Instagram',{short:'Queued hours post',by:'Sorrel; Policy gate asked you'}),
+ gateE(-270,'t0','approval','Public posts are visible to customers.'),
+ E(-244,'you','decision.approve',{id:'t0'},'You approved: Post weekend hours (Sorrel posted it)',{short:'Approved hours post',revNote:'Undo deletes the post; anyone who saw it already saw it.'}),
+ E(-140,'sorrel','research.brief',{id:'b1'},'Sorrel researched what sells at fall craft markets (4 sources)',{short:'Research brief',by:'Sorrel, acting alone'}),
+ E(-118,'you','source.save',{id:'s3'},'You saved a source: Pricing guide for handmade ceramics',{short:'Saved pricing guide'}),
+ E(450,'sorrel','todo.add',{id:'t1',t:'Draft Etsy listing',owner:'sorrel',g:'g1',tier:'alone',kind:'draft',st:'done',doc:'d2'},'Sorrel drafted the Etsy listing',{short:'Drafted listing',by:'Sorrel, acting alone'}),
+ gateE(450,'t1','alone','Drafts stay private and can be undone.'),
+ E(500,'sorrel','goal.add',{id:'g5',t:'Run a 24-hour preorder',owner:'sorrel',parent:'g1',due:1200,dueLabel:'Decide by',win:[1200,1920]},'Sorrel proposed a goal: Run a 24-hour preorder',{short:'Proposed preorder'}),
+ gateE(500,'g5','proposal','Goals are always yours to set. Sorrel can only propose.'),
+ E(545,'sorrel','todo.add',{id:'t8',t:'Post care-card photo',owner:'sorrel',g:'g1',tier:'approval',kind:'publish',st:'pending'},'Sorrel queued: Post care-card photo',{short:'Queued photo post',by:'Sorrel; Policy gate asked you'}),
+ gateE(545,'t8','approval','Public posts are visible to customers.'),
+ E(562,'you','decision.approve',{id:'t8'},'You approved: Post care-card photo (Sorrel posted it)',{short:'Approved photo post',revNote:'Undo deletes the post.'}),
+ E(600,'you','todo.done',{id:'t5'},'You marked done: Pay the booth fee',{short:'Paid booth fee'}),
+ E(615,'sorrel','goal.add',{id:'g4',t:'Add a booth-sign design',owner:'sorrel',parent:'g1'},'Sorrel proposed a goal: Add a booth-sign design',{short:'Proposed booth sign'}),
+ gateE(615,'g4','proposal','Goals are always yours to set. Sorrel can only propose.'),
+ E(640,'sorrel','todo.add',{id:'t2',t:'Publish listing at $85',owner:'sorrel',g:'g1',tier:'approval',kind:'publish',st:'pending',doc:'d2'},'Sorrel queued: Publish listing at $85',{short:'Queued listing',by:'Sorrel; Policy gate asked you'}),
+ gateE(640,'t2','approval','Visible to customers and cannot be fully unsent. $85 is above your $70 floor.'),
+ E(690,'you','source.save',{id:'s4'},'You saved a source: Care card template',{short:'Saved care card'}),
+ E(735,'you','doc.create',{id:'d1'},'You started a deck: Booth sign',{short:'Started deck'}),
+ E(760,'sorrel','make.suggest',{id:'sg1'},'Sorrel suggested a warmer listing title',{short:'Suggested title',by:'Sorrel, suggestion only'}),
+ E(800,'sorrel','todo.add',{id:'t7',t:'Collect supplier prices',owner:'sorrel',g:'g3',tier:'alone',kind:'draft',st:'open',due:3900},'Sorrel planned: Collect supplier prices (due Sun 17:00)',{short:'Planned prices',by:'Sorrel, acting alone'}),
+ gateE(800,'t7','alone','Collecting prices is private research and can be undone.'),
+ E(806,'sorrel','todo.add',{id:'t6',t:'Shortlist three site themes',owner:'sorrel',g:'g2',tier:'alone',kind:'draft',st:'open'},'Sorrel planned: Shortlist three site themes',{short:'Planned themes',by:'Sorrel, acting alone'}),
+ gateE(806,'t6','alone','Shortlists are private drafts.'),
+ E(820,'sorrel','todo.add',{id:'t9',t:'Post market-morning reminder',owner:'sorrel',g:'g1',tier:'approval',kind:'publish',st:'pending',due:1800},'Sorrel queued: Post market-morning reminder (due Sat 06:00)',{short:'Queued reminder',by:'Sorrel; Policy gate asked you'}),
+ gateE(820,'t9','approval','Public posts are visible to customers.'),
+ E(842,'system','note',{g:'g1'},'Square login expired; card sales will not sync',{short:'Square login expired',rev:false}),
+ E(843,'sorrel','todo.add',{id:'t3',t:'Renew Square login',owner:'sorrel',g:'g1',tier:'urgent',kind:'credential',st:'pending',due:990},'Sorrel raised: Renew Square login (deadline 16:30)',{short:'Raised Square',rev:false,by:'Sorrel; Policy gate marked urgent',revNote:'Raised because of a real deadline. Deny it to dismiss.'}),
+ gateE(843,'t3','urgent','Real deadline: Square locks sync at 16:30. Card sales tomorrow would not reach your books.')
+]}
+const sortEV=()=>EV.sort((a,b)=>a.t-b.t||(+a.id.slice(1))-(+b.id.slice(1)));
+
+function activeAt(T){
+ const evs=EV.filter(e=>e.t<=T);const by={};
+ evs.forEach(u=>{if(u.type==='undo')(by[u.p.target]=by[u.p.target]||[]).push(u)});
+ const memo={};
+ const act=e=>{if(e.id in memo)return memo[e.id];memo[e.id]=true;const r=!(by[e.id]||[]).some(u=>act(u));memo[e.id]=r;return r};
+ return {evs,act};
+}
+function fold(T){
+ const {evs,act}=activeAt(T);
+ const s={goals:{},todos:{},saved:new Set(),docs:{},sugg:{},trusted:{},declined:{},approvals:{}};
+ for(const e of evs){
+  if(e.type==='undo'||!act(e))continue;
+  const p=e.p,td=s.todos[p.id];
+  switch(e.type){
+   case 'goal.add':s.goals[p.id]=Object.assign({},p,{st:p.owner==='you'?'active':'proposed',raised:e.t,ev:e.id});break;
+   case 'goal.accept':if(s.goals[p.id]){s.goals[p.id].st='active';s.goals[p.id].decided=e.t}break;
+   case 'goal.reject':if(s.goals[p.id]){s.goals[p.id].st='rejected';s.goals[p.id].decided=e.t}break;
+   case 'todo.add':s.todos[p.id]=Object.assign({},p,{raised:e.t,ev:e.id});break;
+   case 'gate.tier':{const r=s.todos[p.ref]||s.goals[p.ref];if(r){r.gateWhy=p.why;r.gateT=e.t}break}
+   case 'decision.approve':if(td){td.st=(td.due&&td.due>e.t&&td.kind==='publish'&&td.id==='t9')?'approved':'done';td.decided=e.t;s.approvals[td.kind]=(s.approvals[td.kind]||0)+1}break;
+   case 'decision.deny':if(td){td.st='denied';td.decided=e.t}break;
+   case 'todo.done':if(td){td.st='done';td.decided=e.t}break;
+   case 'source.save':s.saved.add(p.id);break;
+   case 'source.unsave':s.saved.delete(p.id);break;
+   case 'doc.create':s.docs[p.id]=true;break;
+   case 'make.suggest':s.sugg[p.id]='pending';break;
+   case 'make.accept':s.sugg[p.id]='accepted';break;
+   case 'make.reject':s.sugg[p.id]='rejected';break;
+   case 'trust.grant':s.trusted[p.kind]=e.t;break;
+   case 'trust.revoke':delete s.trusted[p.kind];break;
+   case 'trust.decline':s.declined[p.kind]=true;break;
+  }
+ }
+ return s;
+}
+const effTier=(t,S)=>(t.tier==='approval'&&S.trusted[t.kind]&&t.st==='pending')?'earned':t.tier;
+function decisions(S){
+ const out=[];
+ Object.values(S.goals).forEach(g=>{if(g.st==='proposed')out.push({kind:'goal',id:g.id,title:g.t,raised:g.raised,tier:'proposal',due:g.due})});
+ Object.values(S.todos).forEach(t=>{if(t.st==='pending'&&effTier(t,S)!=='earned')out.push({kind:'todo',id:t.id,title:t.t,raised:t.raised,tier:t.tier,due:t.due})});
+ return out.sort((a,b)=>a.raised-b.raised);
+}
+const offerKind=S=>((S.approvals.publish||0)>=3&&!S.trusted.publish&&!S.declined.publish)?'publish':null;
+
+/* ---------------- UI state ---------------- */
+const narrow=()=>window.innerWidth<=700;
+function defaultView(){const span=narrow()?720:1800;return {start:realNow()-span*(narrow()?.28:.36),span}}
+let U;
+function freshU(){return {mode:store.get('mode')==='tabs'?'tabs':'river',tab:'do',locked:null,sel:null,travel:null,view:defaultView(),
+ board:[{pin:null,pick:null},{pin:'src:s3',pick:null},{pin:null,pick:null},{pin:null,pick:null}],hidden:new Set(),fresh:-1,
+ thread:{},chip:null,reply:null,confirm:null,theme:store.get('theme')==='dark'?'dark':'light'}}
+function resetAll(){EV=seed();sortEV();SKIP=0;U=freshU()}
+resetAll();
+const viewT=()=>U.travel==null?realNow():U.travel;
+let C={};
+function compute(){const vt=viewT(),now=realNow();const A=activeAt(vt),N=activeAt(now+0.01);C={vt,now,trav:U.travel!=null,S:fold(vt),Snow:fold(now+0.01),act:A.act,actNow:N.act}}
+
+/* ---------------- board candidates: Sorrel's ranked picks ---------------- */
+function cand(key,S,vt){
+ const [ty,id]=key.split(':');
+ const decs=decisions(S);
+ if(key==='urgent'){const u=Object.values(S.todos).find(t=>t.st==='pending'&&t.tier==='urgent');if(!u)return null;
+  return {title:u.t,big:`<span ${C.trav?'':`data-count="${u.due}"`}>${fmtCount(u.due-vt)}</span> left`,bigSig:true,why:'Picked because it is the only thing with a real deadline today ('+hm(u.due)+').',open:['todo',u.id]}}
+ if(key==='oldest'){const d=decs.filter(x=>x.tier!=='urgent'&&!(x.id==='g5'&&!U.hidden.has('preorder')))[0];if(!d)return null;
+  return {title:d.title,big:'waiting '+fmtDur(vt-d.raised),why:'Picked because it has waited longest for you.',open:[d.kind,d.id]}}
+ if(key==='preorder'){const g=S.goals.g5;if(!g||g.st!=='proposed')return null;
+  return {title:'Proposal: '+g.t,big:'decide by '+hm(g.due),why:'Picked because the preorder only works if it opens by 20:00.',open:['goal','g5']}}
+ if(key==='weather')return {title:'Saturday: 40% chance of rain after 11:00',big:'40% rain',why:'Picked because rain changes what you bring to the market.'};
+ if(key==='sales')return {title:'Last market: 31 sales, 40% of stock came home',big:'31 sales',why:'Picked because it is the evidence behind the preorder proposal.'};
+ if(key==='reel')return {title:'Market-day reel',big:'80% cut',why:'Picked because the market is tomorrow and the reel is unfinished.',open:['doc','d3']};
+ if(ty==='src'){const s=SRC[id];return {title:s.t,big:s.ty,why:s.note,open:['src',id],pinWhy:'Pinned by you.'}}
+ if(ty==='todo'){const t=S.todos[id];if(!t)return null;return {title:t.t,big:t.due?'due '+fmtT(t.due):'no due date',why:'Pinned by you.',open:['todo',id]}}
+ if(ty==='goal'){const g=S.goals[id];if(!g)return null;return {title:g.t,big:g.due?(g.dueLabel||'due')+' '+fmtT(g.due):'open-ended',why:'Pinned by you.',open:['goal',id]}}
+ if(ty==='doc'){const d=DOCS[id];return {title:d.t,big:d.st,why:'Pinned by you.',open:['doc',id]}}
+ return null;
+}
+const RANK=['urgent','oldest','preorder','weather','sales','reel'];
+function boardView(mutate){
+ const S=C.S,vt=C.vt;
+ const slots=mutate?U.board:U.board.map(s=>Object.assign({},s));
+ const used=new Set(slots.map(s=>s.pin).filter(Boolean));
+ slots.forEach(s=>{if(!s.pin&&s.pick&&(!cand(s.pick,S,vt)||U.hidden.has(s.pick)||used.has(s.pick)))s.pick=null;if(!s.pin&&s.pick)used.add(s.pick)});
+ slots.forEach(s=>{if(s.pin||s.pick)return;const k=RANK.find(k=>!used.has(k)&&!U.hidden.has(k)&&cand(k,S,vt));if(k){s.pick=k;used.add(k)}});
+ return slots;
+}
+function slotHTML(s,i){
+ if(s.pin){const c=cand(s.pin,C.S,C.vt);if(!c)return `<div class="slot pinned"><div class="who-line">${glyph('you',11)}Pinned by you<span class="no">slot ${i+1}</span></div><p class="why">This item no longer exists at this moment.</p><div class="acts"><button class="btn sm" type="button" data-act="unpin" data-id="${i}" data-k="unpin-${i}">Unpin</button></div></div>`;
+  return `<div class="slot pinned"><div class="who-line">${glyph('you',11)}Pinned by you<span class="no">slot ${i+1}</span></div><h3>${esc(c.title)}</h3><div class="big${c.bigSig?' sigt':''}">${c.big}</div><p class="why">Stays here until you unpin it. Sorrel never moves it.</p><div class="acts">${c.open?`<button class="btn sm" type="button" data-act="open" data-kind="${c.open[0]}" data-id="${c.open[1]}" data-k="bo-${i}">Open</button>`:''}<button class="btn sm" type="button" data-act="unpin" data-id="${i}" data-k="unpin-${i}">Unpin</button></div></div>`}
+ if(!s.pick)return `<div class="slot empty"><div class="who-line">${glyph('sorrel',11)}Sorrel<span class="no">slot ${i+1}</span></div><p>Nothing else needs you right now.</p><div class="acts"><button class="btn sm" type="button" data-act="unhide" data-k="unhide-${i}">Show the ones I hid</button></div></div>`;
+ const c=cand(s.pick,C.S,C.vt);
+ return `<div class="slot picked${U.fresh===i?' fresh':''}"><div class="who-line">${glyph('sorrel',11)}Sorrel picked<span class="no">slot ${i+1}</span></div><h3>${esc(c.title)}</h3><div class="big${c.bigSig?' sigt':''}">${c.big}</div><p class="why">${esc(c.why)}</p><div class="acts">${c.open?`<button class="btn sm" type="button" data-act="open" data-kind="${c.open[0]}" data-id="${c.open[1]}" data-k="bo-${i}">Open</button>`:''}<button class="btn sm" type="button" data-act="pin" data-id="${i}" data-k="pin-${i}" title="Keep this here">Pin</button><button class="btn sm" type="button" data-act="notthis" data-id="${i}" data-k="nt-${i}" title="Sorrel offers the next one">Not this</button></div></div>`;
+}
+function renderBoard(el){const slots=boardView(!C.trav);el.innerHTML=slots.map(slotHTML).join('');U.fresh=-1}
+
+/* ---------------- lanes ---------------- */
+const LANE_DEF=[
+ {id:'g1',color:'var(--l1)'},{id:'g5',color:'var(--l1)',branch:'g1'},{id:'g2',color:'var(--l2)'},{id:'g3',color:'var(--l3)'},
+ {id:'ws',color:'var(--l4)',title:'Know · Make · Workspace',meta:'research, sources, documents'}
+];
+let TODOG={};
+function laneOf(e,lanes){
+ const has=id=>lanes.some(l=>l.id===id);
+ const p=e.p;let g=null;
+ if(e.type==='undo'){const tg=EV.find(x=>x.id===p.target);return tg?laneOf(tg,lanes):'ws'}
+ if(e.type.startsWith('goal.'))g=p.id;
+ else if(e.type.startsWith('todo.')||e.type.startsWith('decision.'))g=TODOG[p.id];
+ else if(p.g)g=p.g;
+ if(g==='g4')g='g1';
+ if(g&&!has(g)&&g==='g5')g='g1';
+ return g&&has(g)?g:'ws';
+}
+function lanesAt(S){
+ return LANE_DEF.filter(l=>l.id==='ws'||(S.goals[l.id]&&S.goals[l.id].st!=='rejected')).map(l=>{
+  if(l.id==='ws')return Object.assign({},l,{start:-2000});
+  const g=S.goals[l.id];
+  return Object.assign({},l,{title:g.t,start:g.raised,due:g.due,dueLabel:g.dueLabel,prop:g.st==='proposed',owner:g.owner,
+   meta:g.st==='proposed'?'Proposed by Sorrel':(g.owner==='sorrel'?'Sorrel’s, accepted':'Yours')+(g.due&&l.id!=='g5'?' · ends '+fmtT(g.due):' · no end date')});
+ });
+}
+
+/* ---------------- river map ---------------- */
+const mctx=document.createElement('canvas').getContext('2d');
+const mw=(t,font)=>{mctx.font=font;return Math.ceil(mctx.measureText(t).width)};
+function geomR(){const n=narrow();return {LW:n?0:184,RUL:42,LH:100,lineOff:n?60:52}}
+function pickStep(span,pw){const c=[15,30,60,120,180,360,720,1440,2880];for(const s of c)if(s/span*pw>=90)return s;return 2880}
+let STN=[];
+function renderRiver(){
+ const cv=$('#cv');if(!cv||cv.offsetParent===null)return;
+ const W=cv.clientWidth||900,G=geomR(),{start,span}=U.view;
+ const PL=G.LW+10,PR=W-12,PW=PR-PL,X=t=>PL+(t-start)/span*PW;
+ const {S,vt,now,trav}=C;
+ const lanes=lanesAt(S);
+ const H=G.RUL+lanes.length*G.LH+2;
+ cv.style.height=H+'px';
+ let h='',svg='';
+ // ruler
+ const step=pickStep(span,PW);
+ h+=`<div class="ruler" aria-hidden="true">`;
+ for(let t=Math.ceil(start/step)*step;t<=start+span;t+=step){const x=X(t);if(x<PL-1||x>PR)continue;const day=t%1440===0;
+  h+=`<div class="tick${day?' day':''}" style="left:${x}px"></div>`;
+  if(x+78<PR)h+=`<div class="tickl${day?' day':''}" style="left:${x}px">${step>=1440?dayOf(t):(day||t===Math.ceil(start/step)*step?dayOf(t)+' '+hm(t):hm(t))}</div>`;
+ }
+ h+=`</div>`;
+ for(let t=Math.ceil(start/step)*step;t<=start+span;t+=step){const x=X(t);if(x<PL||x>PR)continue;h+=`<div class="gridl" style="left:${x}px;top:${G.RUL}px;height:${H-G.RUL}px"></div>`}
+ // not-yet-happened region while travelling
+ if(trav){const a=Math.max(PL,X(vt)),b=Math.min(PR,X(now));if(b>a)h+=`<div class="notyet" style="left:${a}px;width:${b-a}px;top:${G.RUL}px;height:${H-G.RUL}px"></div>`}
+ // lanes
+ STN=[];
+ const evs=EV.filter(e=>e.t<=vt&&e.type!=='gate.tier');
+ lanes.forEach((L,i)=>{
+  const top=G.RUL+i*G.LH,y=top+G.lineOff;L.y=y;
+  h+=`<div class="lanebg" style="top:${top}px;height:${G.LH}px"></div>`;
+  // line
+  const x0=Math.max(PL,X(L.start)),endT=L.due&&L.id!=='g5'?L.due:null,x1=Math.min(PR,endT!=null?X(endT):PR);
+  if(x1>x0&&X(L.start)<=PR){
+   const xn=Math.max(x0,Math.min(x1,X(Math.min(vt,now))));
+   const dash=L.prop?' stroke-dasharray="7 5"':'';
+   if(xn>x0)svg+=`<line x1="${x0}" y1="${y}" x2="${xn}" y2="${y}" stroke="${L.color}" stroke-width="3.5"${dash}/>`;
+   if(x1>xn)svg+=`<line x1="${xn}" y1="${y}" x2="${x1}" y2="${y}" stroke="${L.color}" stroke-width="3.5" opacity=".55"${dash}/>`;
+   if(endT==null&&x1>=PR-1)svg+=`<path d="M${PR-7} ${y-5}L${PR} ${y}L${PR-7} ${y+5}" fill="none" stroke="${L.color}" stroke-width="2" opacity=".55"/>`;
+  }
+  if(L.branch){const pl=lanes.find(l=>l.id===L.branch);const bx=X(L.start);if(pl&&bx>=PL&&bx<=PR){svg+=`<path d="M${bx-14} ${pl.y}C${bx-4} ${pl.y} ${bx-6} ${y} ${bx+6} ${y}" fill="none" stroke="${L.color}" stroke-width="2.5"${L.prop?' stroke-dasharray="5 4"':''}/>`}}
+  if(L.win){}
+  const g=S.goals[L.id];
+  if(g&&g.win){const a=Math.max(PL,X(g.win[0])),b=Math.min(PR,X(g.win[1]));if(b>a)h+=`<div class="win" style="left:${a}px;width:${b-a}px;top:${y}px;background:${L.color}"></div>`}
+  // stations
+  const items=[];
+  evs.forEach(e=>{if(e.type==='ws.create'&&L.id!=='ws')return;if(laneOf(e,lanes)!==L.id)return;
+   const und=!C.act(e);const ge=(e.type==='todo.add'||e.type==='goal.add')?EV.find(x=>x.type==='gate.tier'&&x.p.ref===e.p.id&&x.t===e.t):null;
+   items.push({kind:'ev',id:e.id,t:e.t,a:e.a,gate:ge?ge.p.tier:null,label:(e.type==='undo'?'Undid: ':'')+e.short,full:fmtT(e.t)+' · '+ACT[e.a]+': '+e.text+(ge?' · Policy gate set the tier: '+TIER[ge.p.tier][0]:'')+(und?' (undone)':''),cls:und?'undone':'',prio:1})});
+  Object.values(S.todos).forEach(t=>{if(!t.due||(TODOG[t.id]||'ws')!==L.id&&!(L.id==='g1'&&TODOG[t.id]==='g4'))return;
+   if(t.st==='done'||t.st==='denied')return;
+   const et=effTier(t,S)||'mine';
+   items.push({kind:'todo',id:t.id,t:t.due,fut:true,tier:et,a:t.owner,label:t.t+(t.st==='approved'?' (approved)':'')+' · '+hm(t.due),full:t.t+(t.st==='approved'?' — approved by you; Sorrel posts it then':'')+' — due '+fmtT(t.due)+(DUEWHY[t.id]?' ('+DUEWHY[t.id]+')':'')+(t.owner==='you'?' · your to-do':' · '+TIER[et][0]),cls:et==='urgent'?'urg':'fut',prio:et==='urgent'?5:3})});
+  if(g&&g.st==='proposed'&&g.due)items.push({kind:'goal',id:g.id,t:g.due,fut:true,tier:'proposal',a:'sorrel',label:'Decide by '+hm(g.due),full:'Proposal: '+g.t+' — decide by '+fmtT(g.due)+' ('+DUEWHY[g.id]+')',cls:'fut',prio:4});
+  // terminus
+  const terms=[];
+  if(L.due&&L.id!=='g5'){const tx=X(L.due);if(tx>=PL&&tx<=PR){h+=`<div class="termbar" style="left:${tx}px;top:${y}px;background:${L.color}"></div>`;terms.push({x:tx,label:L.dueLabel+' · '+fmtT(L.due),cls:'term',prio:4.5,term:true})}}
+  // cull + edge counts
+  let before=0,after=0;const vis=[];
+  items.forEach(it=>{const x=X(it.t);if(x<PL+4)before++;else if(x>PR-4)after++;else{it.x=x;vis.push(it)}});
+  vis.sort((a,b)=>a.x-b.x);
+  // cluster stations closer than 24px
+  const groups=[];vis.forEach(it=>{const gl=groups[groups.length-1];if(gl&&it.x-gl[gl.length-1].x<24)gl.push(it);else groups.push([it])});
+  const marks=[];
+  groups.forEach(gr=>{
+   if(gr.length===1){marks.push(gr[0]);return}
+   const x=(gr[0].x+gr[gr.length-1].x)/2,urg=gr.some(i=>i.tier==='urgent');
+   marks.push({cluster:true,x,n:gr.length,t0:gr[0].t,t1:gr[gr.length-1].t,urg,label:gr.length+' stations',full:gr.map(i=>i.full).join('\n'),prio:urg?5:(gr.some(i=>i.fut)?3:0.5),cls:urg?'urg':''});
+  });
+  // label layout (two rows, greedy by priority)
+  const rows={a:[],b:[]};const font='12px '+getComputedStyle(document.body).fontFamily;
+  const fits=(row,l,r)=>!rows[row].some(([a,b])=>l<b+8&&r>a-8);
+  [...marks,...terms].sort((p,q)=>q.prio-p.prio||p.x-q.x).forEach(m=>{
+   const w=Math.min(230,mw(m.label,m.term?'600 12px '+getComputedStyle(document.documentElement).getPropertyValue('--mono'):(m.cls?'700 '+font:font))+12);
+   const opts=[['a',m.x-6,m.x-6+w],['b',m.x-6,m.x-6+w],['a',m.x+6-w,m.x+6],['b',m.x+6-w,m.x+6]];
+   if(m.term)opts.unshift(['b',m.x+6-w,m.x+6],['b',m.x-6,m.x-6+w]);
+   for(const [row,l,r] of opts){if(l<PL||r>PR)continue;if(fits(row,l,r)){rows[row].push([l,r]);m.lbl={row,l,w};break}}
+  });
+  marks.forEach(m=>{
+   if(m.cluster){
+    h+=`<button type="button" class="cl${m.urg?' urg':''}" style="left:${m.x}px;top:${y}px" data-act="cluster" data-t0="${m.t0}" data-t1="${m.t1}" data-tip="${esc(m.full)}" aria-label="${m.n} stations close together, ${esc(fmtT(m.t0))} to ${esc(hm(m.t1))}. Zoom in to separate." data-k="cl-${L.id}-${Math.round(m.t0)}">${m.n}</button>`;
+   }else{
+    const sel=U.sel&&U.sel.id===(m.kind==='ev'?m.id:m.id)&&U.sel.kind===m.kind?' sel':'';
+    let shape;
+    if(m.fut){const col=m.tier==='urgent'?'var(--signal)':L.color;
+     const sym=m.tier==='mine'?'':TIER[m.tier][1];
+     shape=`<svg width="18" height="18" viewBox="-9 -9 18 18" aria-hidden="true">${m.a==='you'?`<circle r="7.5" fill="var(--paper2)" stroke="${col}" stroke-width="2.5"/>`:`<path d="M0-8.5L8.5 0 0 8.5-8.5 0z" fill="${m.tier==='urgent'?col:'var(--paper2)'}" stroke="${col}" stroke-width="2.2" stroke-linejoin="round"${m.tier==='proposal'?' stroke-dasharray="3 2"':''}/>`}${sym&&m.a!=='you'?`<text y="3.6" text-anchor="middle" font-size="9" font-weight="700" font-family="ui-monospace,Menlo,monospace" fill="${m.tier==='urgent'?'#fff':col}">${sym==='↺'?'':esc(sym)}</text>`:''}</svg>`;
+    }else shape=glyph(m.a,12,{color:L.color,hollow:m.cls==='undone',sw:2})+(m.gate?`<span class="gb${m.gate==='urgent'?' urg':''}" aria-hidden="true"></span>`:'');
+    h+=`<button type="button" class="st${sel}" style="left:${m.x}px;top:${y}px" data-act="sel" data-kind="${m.kind}" data-id="${m.id}" data-tip="${esc(m.full)}" aria-label="${esc(m.full)}" data-k="st-${m.kind}-${m.id}">${shape}</button>`;
+   }
+   if(m.lbl)h+=`<span class="lbl ${m.cls||''}" style="left:${m.lbl.l}px;top:${y+(m.lbl.row==='a'?-31:13)}px;max-width:${m.lbl.w}px;width:${m.lbl.w}px;${m.lbl.row==='b'&&m.lbl.l<m.x-8?'text-align:right':''}" title="${esc(m.label)}">${esc(m.label)}</span>`;
+  });
+  terms.forEach(m=>{if(m.lbl)h+=`<span class="lbl term" style="left:${m.lbl.l}px;top:${y+(m.lbl.row==='a'?-31:13)}px;width:${m.lbl.w}px;text-align:${m.lbl.l<m.x-8?'right':'left'}" title="${esc(m.label)}">${esc(m.label)}</span>`});
+  // lane header
+  const hdrow=narrow();
+  const edge=`${before?`<button class="btn sm" type="button" data-act="pan" data-id="-1" aria-label="${before} earlier stations on this line. Pan left." data-k="eb-${L.id}">◀ ${before}</button>`:''}${after?`<button class="btn sm" type="button" data-act="pan" data-id="1" aria-label="${after} later stations on this line. Pan right." data-k="ea-${L.id}">${after} ▶</button>`:''}`;
+  h+=`<div class="lanehd${hdrow?' row':''}" style="top:${top}px;${hdrow?`width:${W}px;height:26px`:`width:${G.LW}px;height:${G.LH}px`}">
+    <span class="lt" title="${esc(L.title)}"><span class="sw" style="background:${L.color};${L.prop?'background:repeating-linear-gradient(90deg,'+L.color+' 0 5px,transparent 5px 8px)':''}" aria-hidden="true"></span>${esc(L.title)}</span>
+    <span class="lm" title="${esc(L.meta)}">${esc(L.meta)}</span>
+    <span class="lb"><button class="btn sm" type="button" data-act="lock" data-id="${L.id}" data-k="lock-${L.id}" title="Lock into this line's page">Open ›</button>${edge}</span></div>`;
+ });
+ // NOW + travel handle
+ const xNow=X(now),xV=X(vt);
+ if(xNow>=PL&&xNow<=PR)h+=`<div class="nowline${trav?' real':''}" style="left:${xNow}px;top:${trav?G.RUL:21}px;height:${H-(trav?G.RUL:21)}px"></div>`;
+ if(trav&&xV>=PL&&xV<=PR)h+=`<div class="nowline asof" style="left:${xV}px;top:21px;height:${H-21}px"></div>`;
+ const hx=Math.max(PL+60,Math.min(PR-60,trav?xV:xNow));
+ if(trav&&Math.abs(xNow-hx)>120&&xNow>=PL+30&&xNow<=PR-30)h+=`<span class="nowtag" style="left:${xNow}px">now ${hm(now)}</span>`;
+ const off=(trav?xV:xNow)<PL||(trav?xV:xNow)>PR;
+ h+=`<button type="button" class="handle" id="handle" style="left:${hx}px" role="slider" aria-label="Time: drag back to see the workspace as it was" aria-valuemin="-2000" aria-valuemax="${Math.round(now)}" aria-valuenow="${Math.round(vt)}" aria-valuetext="${trav?'As of '+fmtT(vt):'Now, '+fmtT(now)}" data-k="handle" data-tip="Drag left to look back in time. Arrow keys move 15 minutes; End returns to now.">${trav?'◀▶ AS OF '+fmtT(vt):'◀ NOW '+hm(now)}${off?' (off map)':''}</button>`;
+ cv.innerHTML=`<svg class="lines" width="${W}" height="${H}" aria-hidden="true">${svg}</svg>`+h;
+}
+
+/* ---------------- legend, siding, travel, urgent ---------------- */
+function renderLegend(){
+ $('#legend').innerHTML=`<span>${glyph('you',12)}You</span><span>${glyph('sorrel',12)}Sorrel</span><span><svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true"><path d="M6 1L11 6 6 11 1 6z" fill="currentColor"/><rect x="9" y="7.5" width="6" height="6" fill="var(--paper2)" stroke="currentColor" stroke-width="1.5"/></svg>Policy gate (tag: set the tier)</span><span>${glyph('system',12)}System</span>
+ <span><svg width="18" height="18" viewBox="-9 -9 18 18" aria-hidden="true"><path d="M0-8L8 0 0 8-8 0z" fill="var(--paper2)" stroke="currentColor" stroke-width="2"/></svg>Due station (ahead)</span>
+ <span><svg width="18" height="18" viewBox="-9 -9 18 18" aria-hidden="true"><path d="M0-8L8 0 0 8-8 0z" fill="var(--signal)" stroke="var(--signal)" stroke-width="2"/></svg>Urgent: real deadline</span>
+ <span><svg width="28" height="8" aria-hidden="true"><line x1="0" y1="4" x2="28" y2="4" stroke="currentColor" stroke-width="3" stroke-dasharray="6 4"/></svg>Proposed by Sorrel</span>
+ <span><svg width="6" height="16" aria-hidden="true"><rect width="4" height="16" fill="currentColor"/></svg>Line ends (goal date)</span>`;
+}
+function siding(S){
+ const out=[];
+ Object.values(S.goals).forEach(g=>{if(g.st==='proposed'&&!g.due)out.push({kind:'goal',id:g.id,k:'Proposed goal',a:'sorrel',t:g.t,tier:'proposal',raised:g.raised,line:g.parent})});
+ Object.values(S.todos).forEach(t=>{if(t.due||t.st==='done'||t.st==='denied')return;out.push({kind:'todo',id:t.id,k:'To-do',a:t.owner,t:t.t,tier:t.owner==='you'?null:effTier(t,S),raised:t.raised,wait:t.st==='pending',line:t.g})});
+ Object.keys(DOCS).forEach(id=>{if(id==='d1'&&!S.docs.d1)return;if(id==='d2'&&!S.todos.t1)return;out.push({kind:'doc',id,k:'Make · '+DOCS[id].ty,a:id==='d2'?'sorrel':(id==='d3'?'system':'you'),t:DOCS[id].t,st:DOCS[id].st})});
+ return out;
+}
+const lineName=(id,S)=>{const g=S.goals[id];return g?g.t:''};
+function ageHTML(raised){const a=C.vt-raised;return `<span class="age${a>240?' old':''}">waiting <b ${C.trav?'':`data-age="${raised}"`}>${fmtDur(a)}</b></span>`}
+function renderSiding(){
+ const S=C.S,it=siding(S);
+ $('#siding').innerHTML=it.length?it.map(x=>`<button type="button" class="sitem${x.tier==='proposal'?' prop':''}${U.sel&&U.sel.id===x.id?' sel':''}" data-act="sel" data-kind="${x.kind}" data-id="${x.id}" data-k="sd-${x.id}">
+  <span class="k">${glyph(x.a,11)}<span>${esc(x.k)}</span>${x.line?`<span>on ${esc(lineName(x.line,S))}</span>`:''}</span>
+  <span class="t">${esc(x.t)}</span>
+  <span class="k">${x.tier?tier(x.tier):''}${x.wait||x.tier==='proposal'?ageHTML(x.raised):''}${x.st?`<span>${esc(x.st)} ·</span>`:''}<span>no due date</span></span></button>`).join(''):'<p class="muted">Nothing undated.</p>';
+}
+function renderTravel(){
+ $('#travel').innerHTML=C.trav?`<div class="travel" role="status"><span class="mono">AS OF ${fmtT(C.vt)}</span><span>This is how the workspace looked then. Things after this moment are hatched out. Decisions happen in the present; Undo works from here.</span><button class="btn sm pri" type="button" data-act="live" data-k="tv-live">Back to now</button></div>`:'';
+}
+function renderUrgent(){
+ const S=C.Snow,u=Object.values(S.todos).find(t=>t.st==='pending'&&t.tier==='urgent');
+ $('#urgent').innerHTML=u?`<div class="urgent" role="region" aria-label="Urgent"><span class="tag">! URGENT</span><span class="t">${esc(u.t)}</span><span class="mono">deadline ${hm(u.due)} · <span data-count="${u.due}">${fmtCount(u.due-C.now)}</span> left</span><span class="muted" style="font-size:13px">Policy gate marked it urgent: ${esc(DUEWHY[u.id]||'')}.</span><button class="btn sm sig" type="button" data-act="open" data-kind="todo" data-id="${u.id}" data-k="urg-open" style="margin-left:auto">Review</button></div>`:'';
+}
+
+/* ---------------- inspector ---------------- */
+function gateBox(ref){const ge=EV.find(e=>e.type==='gate.tier'&&e.p.ref===ref);return ge?`<div class="gatebox">${glyph('gate',12)}<span><b>Policy gate</b> set this tier at ${hm(ge.t)}: ${esc(ge.p.why)}</span></div>`:''}
+function threadHTML(key){
+ const th=U.thread[key]||[];
+ return `<div class="sec"><h3>Discuss before deciding</h3><div class="thread">${th.map(m=>`<div class="msg">${glyph(m.r,12)}<span class="b"><b>${ACT[m.r]}:</b> ${esc(m.x)}</span></div>`).join('')}</div>
+ <div class="row" style="margin-top:8px"><button class="btn sm" type="button" data-act="ask" data-id="${key}" data-q="w" data-k="q-w-${key}">Why this?</button><button class="btn sm" type="button" data-act="ask" data-id="${key}" data-q="x" data-k="q-x-${key}">What if I wait?</button><button class="btn sm" type="button" data-act="ask" data-id="${key}" data-q="o" data-k="q-o-${key}">Another option?</button></div></div>`;
+}
+function consequence(t,yes){
+ if(!yes)return 'Sorrel drops it and the Log records that you said no. Undo brings it back.';
+ if(t.kind==='publish')return t.id==='t9'?'Sorrel posts it at '+fmtT(t.due)+'. Undo before then cancels it.':'Sorrel posts it now, publicly. Undo takes it down, but anyone who saw it already saw it.';
+ if(t.kind==='credential')return 'Sorrel opens Square’s renewal page for you to sign in. You type the password; Sorrel never sees it.';
+ return 'Sorrel does it and logs it with Undo.';
+}
+function decideRow(t,sz,live){const c=U.confirm&&U.confirm.id===t.id?U.confirm:null;const b=sz?'btn sm':'btn';
+ if(!c)return `<div class="row"><button class="${b} ${t.tier==='urgent'?'sig':'pri'}" type="button" data-act="approve" data-id="${t.id}" ${live?'':'disabled'} data-k="ap-${t.id}">Approve</button><button class="${b}" type="button" data-act="deny" data-id="${t.id}" ${live?'':'disabled'} data-k="dn-${t.id}">Deny</button></div>`;
+ const yes=c.a==='approve';
+ return `<div class="confirm" role="group" aria-label="Confirm"><p><b>${yes?'Approve':'Deny'} “${esc(t.t)}”?</b> ${esc(consequence(t,yes))}</p><div class="row"><button class="${b} ${yes?(t.tier==='urgent'?'sig':'pri'):'pri'}" type="button" data-act="${yes?'approve-yes':'deny-yes'}" data-id="${t.id}" data-k="cy-${t.id}">Yes, ${yes?'approve':'deny'}</button><button class="${b}" type="button" data-act="confirm-no" data-k="cn-${t.id}">Cancel</button></div></div>`}
+function undoBtn(e){if(!e||!e.rev||e.type==='undo')return '';const on=C.actNow(e);if(!on)return `<span class="age">undone</span>`;return `<button class="btn sm" type="button" data-act="undo" data-id="${e.id}" data-k="u-${e.id}" ${C.trav?'title="Undo applies now"':''}>Undo</button>`}
+function pinBtn(key){const pinned=U.board.some(s=>s.pin===key);return pinned?`<span class="age">pinned to board</span>`:`<button class="btn sm" type="button" data-act="pinto" data-id="${key}" data-k="pt-${key}">Pin to board</button>`}
+function inspHTML(){
+ const S=C.S,s=U.sel,vt=C.vt,live=!C.trav;
+ const close=`<button class="btn sm ghost" type="button" data-act="desel" data-k="desel" style="float:right">Close</button>`;
+ const travelNote=C.trav?`<p class="muted" style="font-size:13px">Viewing ${fmtT(vt)}. Go back to now to decide.</p>`:'';
+ if(s&&s.kind==='todo'){const t=S.todos[s.id];if(!t)return `${close}<p>Not created yet at ${fmtT(vt)}.</p>`;
+  const et=t.owner==='you'?null:effTier(t,S);const pend=t.st==='pending'&&et!=='earned';
+  const addE=EV.find(e=>e.id===t.ev);const decE=EV.filter(e=>(e.type.startsWith('decision.')||e.type==='todo.done')&&e.p.id===t.id&&e.t<=vt&&C.act(e)).pop();
+  return `${close}<p class="cap">${t.owner==='you'?'Your to-do':'Sorrel’s to-do'}</p><h2>${esc(t.t)}</h2>
+  <div class="row" style="margin-top:6px">${et?tier(et):''}${pend?ageHTML(t.raised):''}</div>
+  <dl class="kv"><dt>Line</dt><dd>${esc(lineName(t.g,S))}</dd><dt>Due</dt><dd>${t.due?`<b>${fmtT(t.due)}</b>${DUEWHY[t.id]?' · '+esc(DUEWHY[t.id]):''}${t.st!=='done'?` · <span ${live?`data-count="${t.due}"`:''}>${fmtCount(t.due-vt)}</span> left`:''}`:'No due date · waits in the siding'}</dd>
+  <dt>Status</dt><dd>${{pending:'Waiting for you',open:t.owner==='sorrel'?'Sorrel will do this on its own':'Open',done:'Done',denied:'Denied',approved:'Approved; Sorrel posts it at its due time'}[t.st]||t.st}</dd><dt>Raised</dt><dd>${addE?fmtT(addE.t)+' by '+ACT[addE.a]:''}</dd>
+  ${decE?`<dt>Decided</dt><dd>${fmtT(decE.t)} by ${ACT[decE.a]} ${undoBtn(decE)}</dd>`:''}</dl>
+  ${t.owner!=='you'?gateBox(t.id):''}
+  ${et==='earned'?`<p style="font-size:13px">You let Sorrel publish on its own. It will post at the due time, logged and undoable.</p>`:''}
+  ${pend?threadHTML(t.id)+`<div class="sec">${travelNote}${decideRow(t,'',live)}</div>`:''}
+  ${t.owner==='you'&&t.st==='open'?`<div class="sec"><button class="btn pri" type="button" data-act="done" data-id="${t.id}" ${live?'':'disabled'} data-k="dd-${t.id}">Mark done</button></div>`:''}
+  <div class="sec row">${pinBtn('todo:'+t.id)}</div>`}
+ if(s&&s.kind==='goal'){const g=S.goals[s.id];if(!g)return `${close}<p>Not proposed yet at ${fmtT(vt)}.</p>`;
+  const prop=g.st==='proposed';const decE=EV.filter(e=>(e.type==='goal.accept'||e.type==='goal.reject')&&e.p.id===g.id&&e.t<=vt&&C.act(e)).pop();
+  return `${close}<p class="cap">${prop?'Proposed goal':'Goal'}</p><h2>${esc(g.t)}</h2>
+  <div class="row" style="margin-top:6px">${prop?tier('proposal')+ageHTML(g.raised):`<span class="age">${g.owner==='you'?'Set by you':'Proposed by Sorrel, accepted by you'}</span>`}</div>
+  <dl class="kv"><dt>${g.dueLabel||'Due'}</dt><dd>${g.due?fmtT(g.due)+(DUEWHY[g.id]?' · '+esc(DUEWHY[g.id]):''):'No date: '+(prop?'waits in the siding':'an open-ended line')}</dd>${g.win?`<dt>Window</dt><dd>${fmtT(g.win[0])} → ${fmtT(g.win[1])} (proposed)</dd>`:''}${g.parent?`<dt>Serves</dt><dd>${esc(lineName(g.parent,S))}</dd>`:''}${decE?`<dt>Decided</dt><dd>${fmtT(decE.t)} by You ${undoBtn(decE)}</dd>`:''}</dl>
+  ${prop?gateBox(g.id)+threadHTML(g.id)+`<div class="sec">${travelNote}<div class="row"><button class="btn pri" type="button" data-act="gaccept" data-id="${g.id}" ${live?'':'disabled'} data-k="ga-${g.id}">Accept goal</button><button class="btn" type="button" data-act="greject" data-id="${g.id}" ${live?'':'disabled'} data-k="gr-${g.id}">Not now</button></div></div>`:`<div class="sec row"><button class="btn" type="button" data-act="lock" data-id="${g.id}" data-k="il-${g.id}">Open this line's page ›</button></div>`}
+  <div class="sec row">${pinBtn('goal:'+g.id)}</div>`}
+ if(s&&s.kind==='ev'){const e=EV.find(x=>x.id===s.id);if(!e)return close;const und=!C.actNow(e);
+  return `${close}<p class="cap">What happened</p><h2>${esc(e.text)}</h2>
+  <dl class="kv"><dt>When</dt><dd>${fmtT(e.t)}</dd><dt>Who</dt><dd>${who(e.a)}</dd><dt>Decided by</dt><dd>${esc(e.by)}</dd>${und?'<dt>Now</dt><dd>Undone since</dd>':''}</dl>
+  ${e.revNote?`<p style="font-size:13px">${esc(e.revNote)}</p>`:''}
+  ${e.p.ref||e.p.id?gateBox(e.p.ref||e.p.id):''}
+  <div class="sec row">${e.rev?undoBtn(e):'<span class="age">Not undoable: '+(e.a==='system'?'a system fact':'a policy record')+'</span>'}${e.t<C.now?`<button class="btn sm" type="button" data-act="travelto" data-id="${e.t-0.5}" data-k="tt-${e.id}">See the workspace just before this</button>`:''}</div>`}
+ if(s&&s.kind==='src'){const x=SRC[s.id],on=C.Snow.saved.has(s.id);const sv=EV.filter(e=>e.type==='source.save'&&e.p.id===s.id&&C.actNow(e)).pop();
+  return `${close}<p class="cap">Source · ${esc(x.ty)}</p><h2>${esc(x.t)}</h2><p>${esc(x.note)}</p>
+  <dl class="kv"><dt>From</dt><dd>${esc(x.from)}</dd><dt>Found by</dt><dd>Sorrel, research brief</dd><dt>Kept</dt><dd>${sv?'By you, '+fmtT(sv.t):'Not saved'}</dd></dl>
+  <div class="sec row"><button class="btn sm" type="button" data-act="save" data-id="${s.id}" data-k="sv-${s.id}">${on?'Unsave':'Save to folder'}</button>${pinBtn('src:'+s.id)}</div>`}
+ if(s&&s.kind==='doc'){const d=DOCS[s.id];
+  return `${close}<p class="cap">Make · ${d.ty}</p><h2>${esc(d.t)}</h2><dl class="kv"><dt>State</dt><dd>${esc(d.st)}</dd><dt>Due</dt><dd>No due date · in the siding</dd></dl>
+  ${s.id==='d2'&&S.sugg.sg1==='pending'?`<div class="sugg"><p class="cap">${glyph('sorrel',11)} Sorrel suggests a title</p><p><del>${esc(SUG.sg1.from)}</del><br><ins>${esc(SUG.sg1.to)}</ins></p><div class="row"><button class="btn sm pri" type="button" data-act="sugg" data-id="1" ${live?'':'disabled'} data-k="sg-a">Accept</button><button class="btn sm" type="button" data-act="sugg" data-id="0" ${live?'':'disabled'} data-k="sg-r">Reject</button></div></div>`:''}
+  <div class="sec row"><button class="btn sm" type="button" data-act="goto" data-id="make" data-k="gm">Open in Make</button>${pinBtn('doc:'+s.id)}</div>`}
+ // default: waiting list + trust
+ const decs=decisions(S),off=offerKind(C.Snow);
+ const trustOn=Object.keys(C.Snow.trusted);
+ return `<p class="cap">${C.trav?'As of '+fmtT(vt):'Right now'}</p><h2>Waiting on you <span class="mono" style="font-size:15px">(${decs.length})</span></h2>
+ <p class="muted" style="font-size:13px;margin-top:4px">Oldest first. Each shows how long it has waited. Select one to discuss it.</p>
+ <div class="wlist">${decs.map(d=>`<button class="witem" type="button" data-act="sel" data-kind="${d.kind}" data-id="${d.id}" data-k="w-${d.id}">${glyph('sorrel',11,d.tier==='urgent'?{color:'var(--signal)'}:{})}<span class="t"><b>${esc(d.title)}</b><span class="wm">${tier(d.tier)}${ageHTML(d.raised)}<span class="age">${d.due?'due '+fmtT(d.due):'no due date'}</span></span></span></button>`).join('')||'<p>Nothing waits on you.</p>'}</div>
+ ${off&&live?`<div class="offer" role="region" aria-label="Trust offer"><b>${glyph('sorrel',11)} You have approved 3 posts.</b><p>Want Sorrel to publish posts on its own from now on? Each one is still logged with Undo, and you can take this back any time.</p><div class="row"><button class="btn sm pri" type="button" data-act="trust" data-id="1" data-k="tr-y">Yes, let Sorrel post</button><button class="btn sm" type="button" data-act="trust" data-id="0" data-k="tr-n">Not now</button></div></div>`:''}
+ ${trustOn.length?`<div class="sec"><p style="font-size:13px">${glyph('you',11)} Earned trust: Sorrel publishes posts on its own since ${hm(C.Snow.trusted.publish)}.</p><button class="btn sm" type="button" data-act="revoke" data-k="tr-rv" ${live?'':'disabled'}>Take it back</button></div>`:''}`;
+}
+function renderInsp(){const h=inspHTML();['#insp','#insp2','#insp3'].forEach(id=>{const el=$(id);if(el&&el.offsetParent!==null)el.innerHTML=h})}
+
+/* ---------------- pages (Tabs mode and locked pages share these) ---------------- */
+function todoLI(t,S){
+ const et=t.owner==='you'?null:effTier(t,S);const pend=t.st==='pending'&&et!=='earned';const later=C.trav&&false;
+ return `<div class="li${later?' later':''}">${glyph(t.owner,13,et==='urgent'?{color:'var(--signal)'}:{})}<div class="main"><div class="t"><button type="button" data-act="sel" data-kind="todo" data-id="${t.id}" data-k="pl-${t.id}">${esc(t.t)}</button></div>
+ <div class="m"><span>${ACT[t.owner]}</span>${et?tier(et):''}<span class="mono">${t.due?'due '+fmtT(t.due):'no due date'}</span>${pend?ageHTML(t.raised):''}<span>${esc(lineName(t.g,S))}</span>${t.st==='done'?'<span>done</span>':''}${t.st==='denied'?'<span>denied</span>':''}</div>${pend&&U.confirm&&U.confirm.id===t.id?decideRow(t,'sm',!C.trav):''}</div>
+ <div class="a">${pend?`<button class="btn sm" type="button" data-act="sel" data-kind="todo" data-id="${t.id}" data-k="pd-${t.id}">Discuss</button>${U.confirm&&U.confirm.id===t.id?'':`<button class="btn sm ${t.tier==='urgent'?'sig':'pri'}" type="button" data-act="approve" data-id="${t.id}" ${C.trav?'disabled':''} data-k="pa-${t.id}">Approve</button><button class="btn sm" type="button" data-act="deny" data-id="${t.id}" ${C.trav?'disabled':''} data-k="pn-${t.id}">Deny</button>`}`:''}${t.owner==='you'&&t.st==='open'?`<button class="btn sm" type="button" data-act="done" data-id="${t.id}" ${C.trav?'disabled':''} data-k="pdn-${t.id}">Mark done</button>`:''}</div></div>`;
+}
+function pageDo(goal){
+ const S=C.S,goals=Object.values(S.goals).filter(g=>g.st!=='rejected'&&(!goal||g.id===goal||g.parent===goal));
+ const todos=Object.values(S.todos).filter(t=>!goal||t.g===goal||(goal==='g1'&&t.g==='g4'));
+ const open=todos.filter(t=>t.st!=='done'&&t.st!=='denied');
+ const dated=open.filter(t=>t.due).sort((a,b)=>a.due-b.due),undated=open.filter(t=>!t.due),done=todos.filter(t=>t.st==='done'||t.st==='denied');
+ const yours=goals.filter(g=>g.st==='active'),props=goals.filter(g=>g.st==='proposed');
+ const gcard=g=>`<div class="goal${g.st==='proposed'?' prop':''}"><div class="row">${glyph(g.owner,12)}<span class="age">${g.st==='proposed'?'Proposed by Sorrel':(g.owner==='you'?'Yours':'Sorrel’s, accepted')}</span>${g.st==='proposed'?ageHTML(g.raised):''}</div><h3>${esc(g.t)}</h3><div class="m">${g.due?(g.dueLabel||'Due')+' '+fmtT(g.due):'No date'}</div>${g.pct!=null?`<div class="bar" role="img" aria-label="${g.pct}% done"><i style="width:${g.pct}%;background:var(--ink2)"></i></div>`:''}<div class="row">${g.st==='proposed'?`<button class="btn sm pri" type="button" data-act="gaccept" data-id="${g.id}" ${C.trav?'disabled':''} data-k="pga-${g.id}">Accept</button><button class="btn sm" type="button" data-act="greject" data-id="${g.id}" ${C.trav?'disabled':''} data-k="pgr-${g.id}">Not now</button><button class="btn sm" type="button" data-act="sel" data-kind="goal" data-id="${g.id}" data-k="pgd-${g.id}">Discuss</button>`:`<button class="btn sm" type="button" data-act="sel" data-kind="goal" data-id="${g.id}" data-k="pgs-${g.id}">Details</button>`}</div></div>`;
+ return `${goal?'':`<section><h2>Goals</h2><p class="lede">Yours are solid. Sorrel can only propose goals (dashed); they wait for you.</p></section>`}
+ <section><h3 class="cap groupcap">Your goals (${yours.length})</h3><div class="goalgrid">${yours.map(gcard).join('')||'<p class="muted">None.</p>'}</div>
+ ${props.length?`<h3 class="cap groupcap">Proposed by Sorrel (${props.length})</h3><div class="goalgrid">${props.map(gcard).join('')}</div>`:''}</section>
+ <section><h2>To-dos</h2><p class="lede">Dated work is listed by its real due date. Undated work is listed separately and never given an invented time.</p>
+ <h3 class="cap groupcap">Dated · by due date (${dated.length})</h3><div class="list">${dated.map(t=>todoLI(t,S)).join('')||'<p class="muted">None.</p>'}</div>
+ <h3 class="cap groupcap">Undated (${undated.length})</h3><div class="list">${undated.map(t=>todoLI(t,S)).join('')||'<p class="muted">None.</p>'}</div>
+ ${done.length?`<h3 class="cap groupcap">Done or denied (${done.length})</h3><div class="list">${done.map(t=>todoLI(t,S)).join('')}</div>`:''}</section>`;
+}
+function pageKnow(){
+ const S=C.Snow;
+ return `<section><h2>Know</h2><p class="lede">Sorrel’s research, with where each source came from. Save the ones worth keeping.</p>
+ <div class="brief"><p class="cap">${glyph('sorrel',11)} Research brief · ${BRIEF.src.length} sources</p><p><b>${esc(BRIEF.q)}</b></p><p>${esc(BRIEF.text)}</p></div></section>
+ <section><h3 class="cap groupcap">Sources (${S.saved.size} saved)</h3><div class="list">${BRIEF.src.map(id=>{const x=SRC[id],on=S.saved.has(id);const sv=EV.filter(e=>e.type==='source.save'&&e.p.id===id&&C.actNow(e)).pop();
+  return `<div class="li"><span class="mono" style="font-size:12px">${esc(x.ty)}</span><div class="main"><div class="t"><button type="button" data-act="sel" data-kind="src" data-id="${id}" data-k="ks-${id}">${esc(x.t)}</button></div><div class="m"><span>${esc(x.from)}</span><span>Found by Sorrel</span>${sv?`<span>Kept by you ${fmtT(sv.t)}</span>`:''}</div><div class="m">${esc(x.note)}</div></div><div class="a"><button class="btn sm${on?' pri':''}" type="button" data-act="save" data-id="${id}" aria-pressed="${on}" data-k="kv-${id}">${on?'Saved':'Save'}</button></div></div>`}).join('')}</div></section>`;
+}
+function pageMake(){
+ const S=C.S;
+ return `<section><h2>Make</h2><p class="lede">Documents, decks and video. None has a due date, so on the river they wait in the siding.</p>
+ <div class="list">${Object.keys(DOCS).map(id=>{const d=DOCS[id];return `<div class="li"><span class="mono" style="font-size:12px">${d.ty}</span><div class="main"><div class="t"><button type="button" data-act="sel" data-kind="doc" data-id="${id}" data-k="md-${id}">${esc(d.t)}</button></div><div class="m"><span>${esc(d.st)}</span><span>no due date</span></div>
+ ${id==='d2'&&S.sugg.sg1==='pending'?`<div class="sugg"><p class="cap">${glyph('sorrel',11)} Sorrel suggests a warmer title</p><p><del>${esc(SUG.sg1.from)}</del><br><ins>${esc(SUG.sg1.to)}</ins></p><div class="row"><button class="btn sm pri" type="button" data-act="sugg" data-id="1" ${C.trav?'disabled':''} data-k="msa">Accept</button><button class="btn sm" type="button" data-act="sugg" data-id="0" ${C.trav?'disabled':''} data-k="msr">Reject</button></div></div>`:''}
+ ${id==='d2'&&S.sugg.sg1==='accepted'?`<div class="m">Title now: ${esc(SUG.sg1.to)}</div>`:''}</div><div class="a"></div></div>`}).join('')}</div></section>`;
+}
+function pageLog(goal){
+ const lanes=lanesAt(C.Snow);
+ const evs=EV.filter(e=>e.t<=C.now&&(!goal||laneOf(e,lanes)===goal||(e.type==='gate.tier'&&(TODOG[e.p.ref]===goal||e.p.ref===goal)))).slice().reverse();
+ return `<section><h2>${goal?'What happened on this line':'Log'}</h2><p class="lede">What happened, and who decided. Shape and name show the actor. Undo appears only where it is real.</p>
+ <div class="list">${evs.map(e=>{const und=!C.actNow(e);return `<div class="li${und?' undone':''}${C.trav&&e.t>C.vt?' later':''}">${glyph(e.a,13)}<div class="main"><div class="t"><button type="button" data-act="sel" data-kind="ev" data-id="${e.id}" data-k="lg-${e.id}">${esc(e.text)}</button></div><div class="m"><span class="mono">${fmtT(e.t)}</span><span><b>${ACT[e.a]}</b></span><span>Decided by: ${esc(e.by)}</span>${und?'<span>undone</span>':''}</div></div><div class="a">${e.rev?undoBtn(e):''}</div></div>`}).join('')}</div></section>`;
+}
+function pageHome(){
+ return `<section class="homegrid"><h2>Home</h2><p class="lede">Your pins stay put. Every open slot is filled by Sorrel with what matters now, with the reason. “Not this” asks for the next one.</p><div class="board" id="homeBoard"></div></section>
+ <section><h3 class="cap groupcap">Since you last looked</h3><div class="list">${EV.filter(e=>e.t>C.now-240&&e.t<=C.now&&e.type!=='gate.tier').slice(-5).reverse().map(e=>`<div class="li">${glyph(e.a,13)}<div class="main"><div class="t">${esc(e.text)}</div><div class="m"><span class="mono">${fmtT(e.t)}</span><span>${ACT[e.a]}</span></div></div><div class="a">${e.rev?undoBtn(e):''}</div></div>`).join('')}</div></section>`;
+}
+function renderTabs(){
+ const n=decisions(C.S).length;
+ const L=[['home','Home'],['know','Know'],['do','Do'],['make','Make'],['log','Log']];
+ $('#tabs').innerHTML=L.map(([k,l])=>`<button type="button" role="tab" id="tab-${k}" aria-selected="${U.tab===k}" aria-controls="tabpanel" tabindex="${U.tab===k?0:-1}" data-act="tab" data-id="${k}" data-k="tab-${k}">${l}${k==='do'&&n?`<span class="n" aria-label="${n} waiting on you">${n}</span>`:''}</button>`).join('');
+ const p=$('#tabpanel');p.setAttribute('aria-labelledby','tab-'+U.tab);
+ p.innerHTML=(C.trav?'':'')+({home:pageHome,know:pageKnow,do:()=>pageDo(null),make:pageMake,log:()=>pageLog(null)}[U.tab])();
+ if(U.tab==='home')renderBoard($('#homeBoard'));
+}
+function renderLocked(){
+ const el=$('#lockedPage'),L=U.locked;const S=C.S;
+ const title=L==='ws'?'Know · Make · Workspace':(S.goals[L]?S.goals[L].t:(C.Snow.goals[L]||{}).t||'');
+ const body=L==='ws'?pageKnow()+pageMake():pageDo(L)+pageLog(L);
+ el.innerHTML=`<div class="lockbar"><div class="crumb"><button class="btn sm ghost" type="button" data-act="unlock" data-k="crumb">River map</button><span aria-hidden="true">/</span><b>${esc(title)}</b></div><span class="note">Locked to this page · zoom is off</span><button class="btn sm pri" type="button" data-act="unlock" data-k="unlock">Unlock · back to map <span class="kbd" style="color:inherit;border-color:currentColor">Esc</span></button></div>
+ <div class="pagewrap"><div class="page">${body}</div><aside class="insp" id="insp3" aria-label="Details"></aside></div>`;
+}
+
+/* ---------------- context line ---------------- */
+function selTitle(){const s=U.sel;if(!s)return null;const S=C.S;
+ if(s.kind==='goal')return (S.goals[s.id]||{}).t;if(s.kind==='todo')return (S.todos[s.id]||{}).t;
+ if(s.kind==='ev'){const e=EV.find(x=>x.id===s.id);return e&&e.short}if(s.kind==='doc')return DOCS[s.id].t;if(s.kind==='src')return SRC[s.id].t;return null}
+function renderCtx(){
+ const parts=[];const st=selTitle();
+ const where=U.mode==='tabs'?U.tab[0].toUpperCase()+U.tab.slice(1)+' page':(U.locked?'Locked page':'River map, '+fmtT(U.view.start)+' to '+fmtT(U.view.start+U.view.span));
+ parts.push(`<span>Sorrel is weighting: <b>${esc(where)}</b> (on screen, high)</span>`);
+ if(st)parts.push(`<span><b>Selected: ${esc(st)}</b> (high)</span>`);
+ if(C.trav)parts.push(`<span><b>As of ${fmtT(C.vt)}</b></span>`);
+ parts.push(`<span>${U.mode==='river'&&!U.locked?'Siding and board (medium)':'Rest of workspace (low)'}</span>`);
+ $('#ctxline').innerHTML=parts.join('');
+ const g=U.chip||guess($('#ask').value);$('#chip').textContent=(U.chip?'Kind: ':'Guess: ')+g;
+}
+
+/* ---------------- render ---------------- */
+function render(){
+ const ae=document.activeElement,k=ae&&ae.dataset?ae.dataset.k:null;
+ compute();
+ TODOG={};EV.forEach(e=>{if(e.type==='todo.add')TODOG[e.p.id]=e.p.g});
+ document.documentElement.dataset.theme=U.theme;
+ $('#themeBtn').textContent=U.theme==='dark'?'Light':'Dark';$('#themeBtn').setAttribute('aria-pressed',String(U.theme==='dark'));
+ $$('.modes button').forEach(b=>b.setAttribute('aria-checked',String(b.dataset.mode===U.mode)));
+ $('#riverMode').hidden=U.mode!=='river';$('#tabsMode').hidden=U.mode!=='tabs';
+ const locked=U.mode==='river'&&U.locked;
+ $('#riverMain').hidden=!!locked;$('#lockedPage').hidden=!locked;$('#boardSec').hidden=!!locked;
+ renderTravel();renderUrgent();renderCtx();
+ if(U.mode==='river'){renderBoard($('#board'));if(locked)renderLocked();else{renderRiver();renderLegend();renderSiding()}}
+ else renderTabs();
+ renderInsp();
+ if(!$('#toast').classList.contains('on'))idle();
+ if(k){const el=document.querySelector('[data-k="'+CSS.escape(k)+'"]');if(el&&el!==document.activeElement)el.focus({preventScroll:true})}
+}
+let raf=0,rafT=0;function renderSoon(){if(raf)return;const go=()=>{if(!raf)return;cancelAnimationFrame(raf);clearTimeout(rafT);raf=0;render()};raf=requestAnimationFrame(go);rafT=setTimeout(go,60)}
+
+/* ---------------- actions ---------------- */
+let toastFn=null,toastH=0;
+function idle(){const el=$('#toast');el.classList.remove('on');$('#toastL').textContent='Status';const n=C.Snow?decisions(C.Snow).length:0;$('#toastT').textContent=(n?n+' waiting on you · ':'Nothing waiting on you · ')+'Sorrel is watching the workspace · press ? for help';$('#toastT').title=$('#toastT').textContent;$('#toastB').hidden=true;toastFn=null}
+function toast(t,label,fn){$('#toastL').textContent='Just now';$('#toastT').textContent=t;$('#toastT').title=t;const b=$('#toastB');toastFn=fn||null;b.hidden=!fn;b.textContent=label||'Undo';$('#toast').classList.add('on');clearTimeout(toastH);toastH=setTimeout(idle,8000)}
+$('#toastB').addEventListener('click',()=>{const f=toastFn;toastFn=null;idle();if(f)f()});
+const nowT=()=>realNow();
+function add(e){EV.push(e);sortEV();return e}
+function undo(id){const e=EV.find(x=>x.id===id);if(!e)return;const u=add(E(nowT(),'you','undo',{target:id},'You undid: '+e.text,{short:'Undid '+e.short.toLowerCase()}));render();toast('Undone: '+e.short,'Redo',()=>undo(u.id))}
+function setTravel(t){if(t==null||t>=realNow()-0.25)U.travel=null;else U.travel=Math.max(-2000,t);renderSoon()}
+function zoomTo(span,anchor){const v=U.view;span=Math.max(60,Math.min(8000,span));if(anchor==null)anchor=v.start+v.span/2;const f=(anchor-v.start)/v.span;v.start=anchor-f*span;v.span=span;renderSoon()}
+function fitAll(){const ts=EV.map(e=>e.t).filter(t=>t>-1000);Object.values(C.Snow.todos).forEach(t=>{if(t.due)ts.push(t.due)});Object.values(C.Snow.goals).forEach(g=>{if(g.due)ts.push(g.due)});
+ const a=Math.min(...ts)-90,b=Math.max(...ts)+120;U.view={start:a,span:b-a};renderSoon()}
+function stepTime(dir){const vt=viewT();const ts=[...new Set(EV.filter(e=>e.type!=='gate.tier').map(e=>e.t))].sort((a,b)=>a-b);
+ if(dir<0){const p=ts.filter(t=>t<vt-0.6).pop();if(p!=null){setTravel(p+0.1);ensureVisible(p)}}
+ else{const n=ts.find(t=>t>vt+0.2);if(n==null||n>realNow())setTravel(null);else{setTravel(n+0.1);ensureVisible(n)}}}
+function ensureVisible(t){const v=U.view;if(t<v.start+v.span*.05||t>v.start+v.span*.95){v.start=t-v.span*.5}}
+function approve(id){const t=C.Snow.todos[id];if(!t)return;
+ const e=add(E(nowT(),'you','decision.approve',{id},'You approved: '+t.t+(t.kind==='publish'&&id!=='t9'?' (Sorrel posted it)':''),{short:'Approved '+t.t.split(' ').slice(0,2).join(' ').toLowerCase(),revNote:t.kind==='publish'?'Undo removes the post; anyone who saw it already saw it.':''}));
+ if(U.sel&&U.sel.id===id)U.sel=null;render();
+ compute();const off=offerKind(C.Snow);
+ toast('Approved: '+t.t+(off?'. Sorrel has a trust offer for you.':''),'Undo',()=>undo(e.id))}
+function deny(id){const t=C.Snow.todos[id];const e=add(E(nowT(),'you','decision.deny',{id},'You denied: '+t.t,{short:'Denied '+t.t.split(' ').slice(0,2).join(' ').toLowerCase()}));if(U.sel&&U.sel.id===id)U.sel=null;render();toast('Denied: '+t.t,'Undo',()=>undo(e.id))}
+function goalDecide(id,ok){const g=C.Snow.goals[id];const e=add(E(nowT(),'you',ok?'goal.accept':'goal.reject',{id},(ok?'You accepted Sorrel’s goal: ':'You set aside Sorrel’s goal: ')+g.t,{short:ok?'Accepted goal':'Set aside goal'}));if(!ok&&U.sel&&U.sel.id===id)U.sel=null;render();toast((ok?'Goal accepted: ':'Set aside: ')+g.t,'Undo',()=>undo(e.id))}
+function openItem(kind,id){
+ if(U.mode==='tabs'){if(kind==='src')U.tab='know';else if(kind==='doc')U.tab='make';else if(kind==='ev')U.tab='log';else U.tab='do'}
+ U.sel={kind,id};U.confirm=null;
+ if(U.mode==='river'&&!U.locked&&(kind==='todo'||kind==='goal')){const t=kind==='todo'?(C.Snow.todos[id]||{}).due:(C.Snow.goals[id]||{}).due;if(t)ensureVisible(t)}
+ render();
+ const target=document.querySelector(U.mode==='tabs'?'#insp2':(U.locked?'#insp3':'#insp'));
+ if(target&&window.innerWidth<=1080)target.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+}
+function lock(id){
+ const lane=document.querySelector(`[data-k="lock-${id}"]`);let oy='0px';
+ if(lane){oy=(lane.getBoundingClientRect().top-($('#main').getBoundingClientRect().top))+'px'}
+ U.locked=id;U.sel=null;render();
+ const lp=$('#lockedPage');lp.style.setProperty('--oy',oy);lp.classList.remove('locked-in');void lp.offsetWidth;lp.classList.add('locked-in');
+ const u=lp.querySelector('[data-k="unlock"]');if(u)u.focus({preventScroll:true});
+}
+function unlock(){const id=U.locked;U.locked=null;render();const b=document.querySelector(`[data-k="lock-${id}"]`);if(b)b.focus({preventScroll:true})}
+function setMode(m){if(U.mode===m)return;U.mode=m;U.locked=null;store.set('mode',m);render();toast(m==='tabs'?'Tabs view: plain pages. Switch back to River map any time (M).':'River map: zoomable canvas. Open a line to lock into its page.')}
+
+document.addEventListener('click',ev=>{
+ const mb=ev.target.closest('.modes button');if(mb){setMode(mb.dataset.mode);return}
+ const dl=ev.target.closest('[data-dlg]');if(dl){openDlg(dl.dataset.dlg);return}
+ if(ev.target.closest('[data-close]')){ev.target.closest('dialog').close();return}
+ const b=ev.target.closest('[data-act]');if(!b||b.disabled)return;
+ const a=b.dataset.act,id=b.dataset.id;
+ switch(a){
+  case 'sel':openItem(b.dataset.kind,id);break;
+  case 'open':openItem(b.dataset.kind,id);break;
+  case 'desel':U.sel=null;render();break;
+  case 'zoom':if(id==='fit')fitAll();else zoomTo(U.view.span*(id==='in'?0.6:1.6),U.travel!=null?U.travel:realNow());break;
+  case 'pan':U.view.start+=U.view.span*0.6*(+id);renderSoon();break;
+  case 'cluster':{const t0=+b.dataset.t0,t1=+b.dataset.t1;
+   const span=Math.max(60,Math.min(U.view.span*0.5,(t1-t0)*8||60));U.view={start:(t0+t1)/2-span/2,span};renderSoon();break}
+  case 'step':stepTime(+id);break;
+  case 'live':setTravel(null);break;
+  case 'travelto':setTravel(+id);ensureVisible(+id);if(U.mode==='tabs')setMode('river');break;
+  case 'lock':lock(id);break;
+  case 'unlock':unlock();break;
+  case 'tab':U.tab=id;U.sel=null;render();break;
+  case 'goto':if(U.mode==='tabs'){U.tab=id;render()}else lock('ws');break;
+  case 'approve':case 'deny':{U.confirm={a,id};render();const y=document.querySelector('[data-k="cy-'+CSS.escape(id)+'"]');if(y)y.focus({preventScroll:true});break}
+  case 'approve-yes':U.confirm=null;approve(id);break;
+  case 'deny-yes':U.confirm=null;deny(id);break;
+  case 'confirm-no':{const c=U.confirm;U.confirm=null;render();if(c){const r=document.querySelector('[data-k="ap-'+CSS.escape(c.id)+'"],[data-k="pa-'+CSS.escape(c.id)+'"]');if(r)r.focus({preventScroll:true})}break}
+  case 'done':{const t=C.Snow.todos[id];const e=add(E(nowT(),'you','todo.done',{id},'You marked done: '+t.t,{short:'Done: '+t.t.split(' ').slice(0,2).join(' ').toLowerCase()}));render();toast('Done: '+t.t,'Undo',()=>undo(e.id));break}
+  case 'gaccept':goalDecide(id,true);break;
+  case 'greject':goalDecide(id,false);break;
+  case 'undo':undo(id);break;
+  case 'ask':{const th=U.thread[id]=U.thread[id]||[];const L={w:'Why this?',x:'What if I wait?',o:'Another option?'};th.push({r:'you',x:L[b.dataset.q]});th.push({r:'sorrel',x:(THREAD[id]||{})[b.dataset.q]||'I do not have more on this yet.'});render();break}
+  case 'save':{const on=C.Snow.saved.has(id);const e=add(E(nowT(),'you',on?'source.unsave':'source.save',{id},(on?'You removed a source: ':'You saved a source: ')+SRC[id].t,{short:on?'Unsaved source':'Saved source'}));render();toast((on?'Removed: ':'Saved: ')+SRC[id].t,'Undo',()=>undo(e.id));break}
+  case 'sugg':{const ok=id==='1';const e=add(E(nowT(),'you',ok?'make.accept':'make.reject',{id:'sg1'},(ok?'You accepted':'You rejected')+' Sorrel’s title suggestion',{short:ok?'Accepted title':'Rejected title'}));render();toast(ok?'Title updated':'Suggestion rejected','Undo',()=>undo(e.id));break}
+  case 'trust':{const ok=id==='1';const e=add(E(nowT(),'you',ok?'trust.grant':'trust.decline',{kind:'publish'},ok?'You let Sorrel publish posts on its own':'You declined: Sorrel keeps asking before posts',{short:ok?'Granted trust: posts':'Declined trust offer'}));render();toast(ok?'Sorrel now posts on its own. Logged; take it back any time.':'Sorrel will keep asking.','Undo',()=>undo(e.id));break}
+  case 'revoke':{const e=add(E(nowT(),'you','trust.revoke',{kind:'publish'},'You took back: Sorrel asks before posts again',{short:'Revoked trust: posts'}));render();toast('Sorrel will ask before posting again.','Undo',()=>undo(e.id));break}
+  case 'pin':{const s=U.board[+id];s.pin=s.pick;s.pick=null;render();toast('Pinned to slot '+(+id+1)+'. Sorrel will not move it.','Undo',()=>{s.pick=s.pin;s.pin=null;render()});break}
+  case 'unpin':{const s=U.board[+id],was=s.pin;s.pin=null;U.fresh=+id;render();toast('Unpinned. Sorrel filled the slot.','Undo',()=>{U.board.forEach(x=>{if(x.pick===was)x.pick=null});s.pin=was;s.pick=null;render()});break}
+  case 'notthis':{const s=U.board[+id],was=s.pick;U.hidden.add(was);s.pick=null;U.fresh=+id;render();toast('Hidden. Sorrel offered the next one.','Undo',()=>{U.hidden.delete(was);U.board.forEach(x=>{if(x.pick===was)x.pick=null});s.pick=was;render()});break}
+  case 'unhide':U.hidden.clear();render();break;
+  case 'pinto':{let i=U.board.findIndex(s=>!s.pin);if(i<0){toast('All four slots are pinned. Unpin one first.');break}U.board[i].pin=id;U.board[i].pick=null;render();toast('Pinned to slot '+(i+1)+'. The other open slots stay Sorrel’s.','Undo',()=>{U.board[i].pin=null;render()});break}
+  case 'replayIntro':$('#help').close();showIntro(0);break;
+  case 'reply-go':{const [k,i]=id.split(':');U.reply=null;openItem(k,i);break}
+  case 'reply-close':U.reply=null;renderReply();break;
+ }
+});
+
+/* ---------------- map interactions: pan, zoom, drag NOW ---------------- */
+const cv=$('#cv');
+const tAt=x=>{const r=cv.getBoundingClientRect(),G=geomR(),PL=G.LW+10,PW=r.width-12-PL;return U.view.start+(x-r.left-PL)/PW*U.view.span};
+let drag=null;
+cv.addEventListener('pointerdown',ev=>{
+ if(ev.button!==0)return;
+ const h=ev.target.closest('#handle');
+ if(h){drag={kind:'now',id:ev.pointerId};cv.setPointerCapture(ev.pointerId);ev.preventDefault();return}
+ if(ev.target.closest('button'))return;
+ if(ev.pointerType==='touch'){ // one finger: horizontal swipe pans (vertical still scrolls the page); two fingers: pinch to zoom
+  touches.set(ev.pointerId,ev.clientX);try{cv.setPointerCapture(ev.pointerId)}catch(e){}
+  if(touches.size===2){const xs=[...touches.values()];pinch={d:Math.max(20,Math.abs(xs[0]-xs[1])),span:U.view.span,anchor:tAt((xs[0]+xs[1])/2)};drag=null}
+  else if(touches.size===1)drag={kind:'pan',x:ev.clientX,start:U.view.start,id:ev.pointerId,moved:false,touch:true};
+  return}
+ drag={kind:'pan',x:ev.clientX,start:U.view.start,id:ev.pointerId,moved:false};cv.setPointerCapture(ev.pointerId);cv.classList.add('dragging');
+});
+const touches=new Map();let pinch=null;
+const touchEnd=ev=>{touches.delete(ev.pointerId);if(touches.size<2)pinch=null};
+cv.addEventListener('pointerup',touchEnd);cv.addEventListener('pointercancel',touchEnd);
+cv.addEventListener('pointermove',ev=>{if(ev.pointerType!=='touch'||!touches.has(ev.pointerId))return;touches.set(ev.pointerId,ev.clientX);
+ if(pinch&&touches.size===2){const xs=[...touches.values()];const d=Math.max(20,Math.abs(xs[0]-xs[1]));zoomTo(pinch.span*pinch.d/d,pinch.anchor)}});
+cv.addEventListener('pointermove',ev=>{
+ if(!drag||ev.pointerId!==drag.id)return;
+ if(drag.kind==='now'){let t=tAt(ev.clientX);const px=U.view.span/(cv.clientWidth);let best=null,bd=8*px;EV.forEach(e=>{if(e.type==='gate.tier')return;const d=Math.abs(e.t-t);if(d<bd){bd=d;best=e}});if(best)t=best.t+0.1;setTravel(Math.min(t,realNow()))}
+ else{const dx=ev.clientX-drag.x;if(Math.abs(dx)>2)drag.moved=true;const pw=cv.clientWidth-geomR().LW-22;U.view.start=drag.start-dx/pw*U.view.span;renderSoon()}
+});
+const endDrag=ev=>{if(!drag)return;cv.classList.remove('dragging');drag=null;renderSoon()};
+cv.addEventListener('pointerup',endDrag);cv.addEventListener('pointercancel',endDrag);
+cv.addEventListener('wheel',ev=>{
+ if(ev.ctrlKey||ev.metaKey){ev.preventDefault();zoomTo(U.view.span*Math.exp(ev.deltaY*0.01),tAt(ev.clientX));return}
+ if(Math.abs(ev.deltaX)>Math.abs(ev.deltaY)||ev.shiftKey){ev.preventDefault();const d=ev.shiftKey&&!ev.deltaX?ev.deltaY:ev.deltaX;U.view.start+=d/cv.clientWidth*U.view.span;renderSoon()}
+},{passive:false});
+cv.addEventListener('keydown',ev=>{
+ const onH=ev.target.id==='handle';
+ if(onH&&(ev.key==='ArrowLeft'||ev.key==='ArrowRight')){ev.preventDefault();const t=viewT()+(ev.key==='ArrowLeft'?-15:15);setTravel(t);ensureVisible(Math.min(t,realNow()));return}
+ if(onH&&ev.key==='End'){ev.preventDefault();setTravel(null);return}
+ if(onH&&ev.key==='Home'){ev.preventDefault();setTravel(-330);ensureVisible(-330);return}
+ if(ev.target!==cv)return;
+ if(ev.key==='ArrowLeft'||ev.key==='ArrowRight'){ev.preventDefault();U.view.start+=U.view.span*.15*(ev.key==='ArrowLeft'?-1:1);renderSoon()}
+ else if(ev.key==='+'||ev.key==='='){ev.preventDefault();zoomTo(U.view.span*.7)}
+ else if(ev.key==='-'||ev.key==='_'){ev.preventDefault();zoomTo(U.view.span*1.4)}
+ else if(ev.key==='0'){ev.preventDefault();fitAll()}
+});
+cv.addEventListener('dblclick',ev=>{if(ev.target.closest('button'))return;zoomTo(U.view.span*.6,tAt(ev.clientX))});
+
+/* ---------------- tooltip ---------------- */
+const tip=$('#tip');
+function showTip(el){const t=el.dataset.tip;if(!t)return;tip.textContent=t;tip.style.whiteSpace='pre-line';tip.classList.add('on');const r=el.getBoundingClientRect();const tw=tip.offsetWidth,th=tip.offsetHeight;let x=r.left+r.width/2-tw/2;x=Math.max(8,Math.min(innerWidth-tw-8,x));let y=r.top-th-8;if(y<8)y=r.bottom+8;tip.style.left=x+'px';tip.style.top=y+'px'}
+const hideTip=()=>tip.classList.remove('on');
+document.addEventListener('pointerover',e=>{const el=e.target.closest('[data-tip]');if(el)showTip(el);else hideTip()});
+document.addEventListener('focusin',e=>{const el=e.target.closest('[data-tip]');if(el)showTip(el);else hideTip()});
+document.addEventListener('scroll',hideTip,true);
+
+/* ---------------- agent bar ---------------- */
+const KINDS=['Know','Do','Make'];
+function guess(q){const s=(q||'').toLowerCase();if(/research|why|what sells|source|learn|find out|compare/.test(s))return 'Know';if(/draft|deck|sign|video|reel|write|design|listing copy/.test(s))return 'Make';return 'Do'}
+$('#chip').addEventListener('click',()=>{const cur=U.chip||guess($('#ask').value);U.chip=KINDS[(KINDS.indexOf(cur)+1)%3];renderCtx()});
+$('#ask').addEventListener('input',()=>{if(!U.chip)renderCtx()});
+function parseDue(s){const m=s.match(/\bby\s+(?:(fri|sat|sun)\w*\s+)?(\d{1,2}):(\d{2})\b/i);if(!m)return null;const d={fri:0,sat:1,sun:2}[(m[1]||'').toLowerCase().slice(0,3)];let t=(d!=null?d:0)*1440+(+m[2])*60+(+m[3]);if(d==null&&t<=realNow())t+=1440;return t}
+function renderReply(){const r=U.reply;$('#reply').innerHTML=r?`<div class="reply">${glyph('sorrel',12)}<p><b>Sorrel:</b> ${esc(r.t)}</p><span class="acts">${(r.a||[]).map(([l,k])=>`<button class="btn sm" type="button" data-act="reply-go" data-id="${k}" data-k="rg-${k}">${esc(l)}</button>`).join('')}<button class="btn sm ghost" type="button" data-act="reply-close" data-k="rc">Dismiss</button></span></div>`:''}
+$('#askf').addEventListener('submit',ev=>{ev.preventDefault();const q=$('#ask').value.trim();if(!q)return;compute();const s=q.toLowerCase(),kind=U.chip||guess(q);let r;
+ const t3=C.Snow.todos.t3;
+ if(/square|urgent|first|what should|deadline/.test(s))r=t3&&t3.st==='pending'?{t:'Renew the Square login first. It is the only item with a real deadline: 16:30, '+fmtCount(990-C.now)+' left.',a:[['Open it','todo:t3']]}:{t:'Nothing urgent. The oldest wait is '+((decisions(C.Snow)[0]||{}).title||'nothing')+'.',a:[]};
+ else if(/preorder/.test(s))r={t:THREAD.g5.w+' It is only a proposal; you decide by 20:00.',a:[['Discuss the preorder','goal:g5']]};
+ else if(/happen|away|log|who/.test(s)){const n=EV.filter(e=>e.t>C.now-360&&e.type!=='gate.tier').length;r={t:n+' things happened in the last six hours. Drag the NOW tag back on the river to see each moment, or open the Log.',a:[]}}
+ else if(kind==='Know')r={t:BRIEF.text+' You kept '+C.Snow.saved.size+' of 4 sources.',a:[['Pricing guide','src:s3']]};
+ else if(kind==='Make')r={t:'The listing draft has a title suggestion waiting, and the reel is 80% cut. Neither has a due date, so both sit in the siding.',a:[['Etsy listing','doc:d2']]};
+ else{const due=parseDue(q);const id='u'+(++SEQ);const title=q.replace(/\s+by\s+(?:(fri|sat|sun)\w*\s+)?\d{1,2}:\d{2}\b/i,'').slice(0,70);
+  const e=add(E(nowT(),'you','todo.add',{id,t:title[0].toUpperCase()+title.slice(1),owner:'you',g:'g1',st:'open',due:due||undefined},'You added a to-do: '+title+(due?' (due '+fmtT(due)+')':''),{short:'Added to-do'}));
+  r={t:due?'Added “'+title+'” with its due date, '+fmtT(due)+'. It is now a station on Sell out Saturday market.':'Added “'+title+'”. You gave no due date, so it waits in the siding, not on the river. Say “by sat 07:00” to date it.',a:[['Show it','todo:'+id]]};
+  toast('Added: '+title,'Undo',()=>undo(e.id));
+ }
+ U.reply=r;U.chip=null;$('#ask').value='';renderReply();render();
+});
+
+/* ---------------- dialogs, intro ---------------- */
+function openDlg(id){const d=$('#'+id);if(id==='help')$('#helpShapes').innerHTML=Object.keys(ACT).map(a=>`<span>${glyph(a,14)}</span><span><b>${ACT[a]}</b>: ${{you:'circle',sorrel:'diamond',gate:'square. On the map it is the small square tag on a Sorrel station: the gate set that tier (acts alone, needs approval, urgent)',system:'triangle'}[a]}</span>`).join('');if(!d.open)d.showModal()}
+const INTRO=[
+ ['A river map of your work','Each goal is a line. Work becomes a station only at its <b>real due date</b>. The NOW line splits what happened (left) from what is due (right).'],
+ ['Undated work waits in the siding','No due date, no place on the time axis. Those items sit in the labelled <b>Siding</b> under the map until someone gives them a date.'],
+ ['Drag NOW back to look back','Drag the <b>NOW</b> tag left (or use Step back). The map, siding and details show the workspace as it was, with who decided. <b>Back to now</b> returns.'],
+ ['Zoom, then lock into a page','Zoom and pan the canvas freely. Press <b>Open ›</b> on a line to lock into its page; Esc unlocks. Prefer plain pages? Pick <b>Tabs</b> at the top.'],
+ ['Pins stay; Sorrel fills the gaps','On the departure board, <b>Pin</b> keeps a slot. Open slots are <b>Sorrel picked</b>, each with its reason and <b>Not this</b>.']
+];
+function showIntro(i){const d=$('#intro');const [h,p]=INTRO[i];
+ $('#introBody').innerHTML=`<p class="steps">Step ${i+1} of ${INTRO.length}</p><h2 id="introH">${h}</h2><div class="intro-fig"><p style="margin:0">${p}</p></div>
+ <div class="foot"><button class="btn ghost" type="button" id="introSkip">Skip intro</button>${i>0?`<button class="btn" type="button" id="introBack">Back</button>`:''}<button class="btn pri" type="button" id="introNext">${i<INTRO.length-1?'Next':'Start'}</button></div>`;
+ if(!d.open)d.showModal();
+ $('#introSkip').onclick=()=>{store.set('intro','1');d.close()};
+ if(i>0)$('#introBack').onclick=()=>showIntro(i-1);
+ $('#introNext').onclick=()=>{if(i<INTRO.length-1)showIntro(i+1);else{store.set('intro','1');d.close()}};
+ $('#introNext').focus();
+}
+$('#intro').addEventListener('close',()=>store.set('intro','1'));
+
+/* ---------------- header buttons + keys ---------------- */
+$('#themeBtn').addEventListener('click',()=>{U.theme=U.theme==='dark'?'light':'dark';store.set('theme',U.theme);render()});
+$('#resetBtn').addEventListener('click',()=>{const m=U.mode,th=U.theme;resetAll();U.mode=m;U.theme=th;renderReply();render();toast('Demo reset.')});
+$('#passBtn').addEventListener('click',()=>{const t0=realNow();SKIP+=60;
+ const done=[];const S=fold(t0);
+ if(S.todos.t6&&S.todos.t6.st==='open'){add(E(t0+22,'sorrel','todo.done',{id:'t6'},'Sorrel shortlisted three site themes (acted alone; private draft)',{short:'Shortlisted themes',by:'Sorrel, acting alone'}));done.push('shortlisted site themes')}
+ else if(S.todos.t7&&S.todos.t7.st==='open'){add(E(t0+30,'sorrel','todo.done',{id:'t7'},'Sorrel collected supplier prices (acted alone)',{short:'Collected prices',by:'Sorrel, acting alone'}));done.push('collected supplier prices')}
+ render();toast('An hour passed. '+(done.length?'Sorrel '+done.join(', ')+' on its own; it is in the Log with Undo.':'Sorrel had nothing it may do alone.'))});
+document.addEventListener('keydown',ev=>{
+ if(ev.target.matches('input,textarea')){if(ev.key==='Escape')ev.target.blur();return}
+ if(document.querySelector('dialog[open]'))return;
+ if(ev.metaKey||ev.ctrlKey||ev.altKey)return;
+ const k=ev.key;
+ if(k==='?'){ev.preventDefault();openDlg('help')}
+ else if(k==='/'){ev.preventDefault();$('#ask').focus()}
+ else if(k==='m'||k==='M'){setMode(U.mode==='river'?'tabs':'river')}
+ else if(k==='['){stepTime(-1)}
+ else if(k===']'){stepTime(1)}
+ else if(k==='n'||k==='N'){setTravel(null)}
+ else if(k==='Escape'){if(U.confirm){U.confirm=null;render()}else if(U.sel){U.sel=null;render()}else if(U.locked)unlock();else if(U.travel!=null)setTravel(null)}
+});
+$('#tabs').addEventListener('keydown',ev=>{if(ev.key!=='ArrowRight'&&ev.key!=='ArrowLeft')return;const L=['home','know','do','make','log'];let i=L.indexOf(U.tab)+(ev.key==='ArrowRight'?1:-1);i=(i+L.length)%L.length;U.tab=L[i];render();$('#tab-'+L[i]).focus()});
+
+/* ---------------- live clock ---------------- */
+function tick(){const now=realNow();$('#clock').textContent='Fri '+hm(now)+' · market in '+fmtDur(1920-now);
+ $$('[data-count]').forEach(e=>{e.textContent=fmtCount(+e.dataset.count-now)});
+ $$('[data-age]').forEach(e=>{e.textContent=fmtDur(now-(+e.dataset.age))})}
+setInterval(tick,1000);
+setInterval(()=>{if(!drag&&!document.querySelector('dialog[open]')&&!document.activeElement.matches('input'))render()},30000);
+let rw=innerWidth;window.addEventListener('resize',()=>{if((rw>700)!==(innerWidth>700))U.view=defaultView();rw=innerWidth;renderSoon()});
+render();tick();idle();
+if(!store.get('intro')&&!/nointro/.test(location.hash))showIntro(0);
+})();
+</script>
+</body>
+</html>
