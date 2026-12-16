@@ -162,6 +162,48 @@ class UserInvalidationEvent:
         )
 
 
+_deliver_observer_lock = threading.RLock()
+_deliver_observers: list[Callable[[UserInvalidationEvent], None]] = []
+_listen_reconnect_observer_lock = threading.RLock()
+_listen_reconnect_observers: list[Callable[[], None]] = []
+
+
+def register_deliver_observer(
+    callback: Callable[[UserInvalidationEvent], None],
+) -> None:
+    """Register a hook invoked on every local invalidation delivery (SSE or not)."""
+    with _deliver_observer_lock:
+        if callback not in _deliver_observers:
+            _deliver_observers.append(callback)
+
+
+def register_listen_reconnect_observer(callback: Callable[[], None]) -> None:
+    """Register a hook invoked after the PostgreSQL LISTEN connection reconnects."""
+    with _listen_reconnect_observer_lock:
+        if callback not in _listen_reconnect_observers:
+            _listen_reconnect_observers.append(callback)
+
+
+def _notify_deliver_observers(event: UserInvalidationEvent) -> None:
+    with _deliver_observer_lock:
+        observers = list(_deliver_observers)
+    for callback in observers:
+        try:
+            callback(event)
+        except Exception:
+            logger.exception("event_fanout deliver observer failed")
+
+
+def _notify_listen_reconnected() -> None:
+    with _listen_reconnect_observer_lock:
+        observers = list(_listen_reconnect_observers)
+    for callback in observers:
+        try:
+            callback()
+        except Exception:
+            logger.exception("event_fanout listen reconnect observer failed")
+
+
 def _enqueue_bounded(
     queue: asyncio.Queue[UserInvalidationEvent],
     event: UserInvalidationEvent,
@@ -253,6 +295,7 @@ class _LocalSubscriberHub:
 
     def deliver(self, event: UserInvalidationEvent) -> int:
         """Deliver ``event`` ONLY to local subscribers matching ``event.user_id``."""
+        _notify_deliver_observers(event)
         with self._lock:
             targets = list(self._subscribers.get(event.user_id, ()))
         if not targets:
@@ -457,6 +500,7 @@ class PostgresListenNotifyFanout:
                     return
                 await self._connect_listener()
                 logger.info("PostgreSQL LISTEN fanout reconnected on channel=%s", self._channel)
+                _notify_listen_reconnected()
                 return
             except asyncio.CancelledError:
                 return
@@ -792,5 +836,7 @@ __all__ = [
     "get_event_fanout",
     "publish_user_event",
     "publish_user_event_async",
+    "register_deliver_observer",
+    "register_listen_reconnect_observer",
     "set_event_fanout",
 ]

@@ -290,7 +290,7 @@ def _make_agent(
     llm: Any = None,
     audit_log: Any = None,
 ) -> Agent:
-    return Agent(
+    agent = Agent(
         identity=identity or _identity(),
         strategy=strategy,
         llm=llm if llm is not None else object(),
@@ -311,6 +311,8 @@ def _make_agent(
         sentinel=sentinel,
         audit_log=audit_log,
     )
+    agent.defer_post_turn = False
+    return agent
 
 
 class TestExtractUserText:
@@ -1438,9 +1440,9 @@ class TestHandleRcaAndLearningExtraction:
     async def test_persist_run_executes_independent_writes_concurrently_before_anti_pattern_capture(
         self,
     ) -> None:
-        """session_store.append_messages, outcome_store.record, and
-        learning_store.mark_outcome run concurrently via asyncio.gather, while
-        capture_anti_patterns runs strictly after mark_outcome finishes.
+        """Session append is synchronous on the reply path; outcome + mark_outcome
+        still gather concurrently in post-turn persistence, and capture_anti_patterns
+        runs strictly after mark_outcome finishes.
         """
         arrived = 0
         all_arrived = asyncio.Event()
@@ -1449,7 +1451,7 @@ class TestHandleRcaAndLearningExtraction:
         async def _rendezvous(label: str) -> None:
             nonlocal arrived
             arrived += 1
-            if arrived == 3:
+            if arrived == 2:
                 all_arrived.set()
             await asyncio.wait_for(all_arrived.wait(), timeout=2.0)
             events.append(label)
@@ -1458,7 +1460,7 @@ class TestHandleRcaAndLearningExtraction:
             async def append_messages(
                 self, session_id: str, messages: list[dict[str, str]], turn_id: str | None = None
             ) -> None:
-                await _rendezvous("append_messages")
+                events.append("append_messages")
                 await super().append_messages(session_id, messages, turn_id)
 
         class _BarrierOutcomeStore(_FakeOutcomeStore):
@@ -1496,8 +1498,12 @@ class TestHandleRcaAndLearningExtraction:
             auth=_Auth(),
             session_id="sess-parallel",
         )
+        from maistro.agents.base import drain_background_tasks
 
-        assert set(events[:3]) == {"append_messages", "record_outcome", "mark_outcome"}
+        await drain_background_tasks()
+
+        assert events[0] == "append_messages"
+        assert set(events[1:3]) == {"record_outcome", "mark_outcome"}
         assert events[3] == "capture_anti_patterns"
 
 

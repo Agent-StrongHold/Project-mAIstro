@@ -306,6 +306,7 @@ export function createEventStreamController(
 
 type EventStreamContextValue = {
   subscribe: (eventType: UserInvalidationEventType, handler: EventStreamListener) => () => void;
+  connected: boolean;
 };
 
 const EventStreamCtx = createContext<EventStreamContextValue | null>(null);
@@ -318,23 +319,31 @@ export function EventStreamProvider({
   children: ReactNode;
 }) {
   const [controller] = useState<EventStreamController>(() => createEventStreamController());
+  const [connected, setConnected] = useState(false);
 
   useEffect(() => {
     if (!enabled) {
       controller.stop();
+      setConnected(false);
       return;
     }
     controller.start();
+    const sync = () => setConnected(controller.isConnected());
+    sync();
+    const timer = globalThis.setInterval(sync, 2_000);
     return () => {
+      globalThis.clearInterval(timer);
       controller.stop();
+      setConnected(false);
     };
   }, [controller, enabled]);
 
   const value = useMemo<EventStreamContextValue>(
     () => ({
       subscribe: controller.subscribe,
+      connected,
     }),
-    [controller],
+    [controller, connected],
   );
 
   return <EventStreamCtx.Provider value={value}>{children}</EventStreamCtx.Provider>;
@@ -345,6 +354,10 @@ export function EventStreamProvider({
  * Safely degrades to a no-op if rendered outside `EventStreamProvider`.
  */
 // eslint-disable-next-line react-refresh/only-export-components
+export function useEventStreamConnected(): boolean {
+  return useContext(EventStreamCtx)?.connected ?? false;
+}
+
 export function useEventStreamSubscription(
   eventType: UserInvalidationEventType,
   handler: EventStreamListener,

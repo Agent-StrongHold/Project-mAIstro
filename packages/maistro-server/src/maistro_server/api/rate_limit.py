@@ -74,6 +74,15 @@ from maistro.tasks.http_contract import DELEGATION_HEADER, verify_delegation_con
 from maistro_server.api.auth import resolve_token_principal
 from maistro_server.api.route_table import iter_effective_routes
 
+_shared_rate_limit_backend: RateLimiterBackend | None = None
+
+
+def configure_shared_rate_limit_backend(backend: RateLimiterBackend | None) -> None:
+    """Install a multi-pod ``RateLimiterBackend`` for ``RateLimitMiddleware``."""
+    global _shared_rate_limit_backend
+    _shared_rate_limit_backend = backend
+
+
 if TYPE_CHECKING:
     from collections.abc import MutableMapping
 
@@ -117,7 +126,8 @@ class RateLimitMiddleware:
 
     async def _evaluate(self, key: str) -> tuple[bool, dict[str, str], str]:
         """Evaluate rate limits against either an injected backend or default in-memory limiter."""
-        if self._backend is None:
+        backend = self._backend if self._backend is not None else _shared_rate_limit_backend
+        if backend is None:
             allowed, headers = await self._limiter.check(key)
             if allowed:
                 await self._limiter.record(key)
@@ -125,7 +135,7 @@ class RateLimitMiddleware:
             return allowed, headers, retry_after
 
         if self._burst > 0:
-            burst_decision = await self._backend.check_and_increment(
+            burst_decision = await backend.check_and_increment(
                 f"{key}:burst",
                 limit=self._burst,
                 window_seconds=1.0,
@@ -150,7 +160,7 @@ class RateLimitMiddleware:
                     retry_s,
                 )
 
-        decision = await self._backend.check_and_increment(
+        decision = await backend.check_and_increment(
             key,
             limit=self._rpm,
             window_seconds=60.0,

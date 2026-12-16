@@ -23,6 +23,7 @@ from fastapi import APIRouter, Cookie, HTTPException, Request, Response
 from models.schemas import HiveUser
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from services import authorization, registration_policy, username_registry
+from services.conductor_persistence import PostgresConductorBackend
 from services.event_fanout import publish_user_event, publish_user_event_async
 from services.human_auth_mode import HumanAuthModePolicy
 from services.oauth_login import (
@@ -33,6 +34,7 @@ from services.oauth_login import (
     get_oauth_login_service,
     oauth_state_cookie_name,
 )
+from services.session_principal_cache import get_session_principal_cache
 from starlette.responses import JSONResponse, RedirectResponse
 
 from maistro.security.auth_throttle import (  # pyright: ignore[reportMissingImports]
@@ -502,20 +504,24 @@ def refresh_session_activity(session_id: str | None) -> bool:
     return _resolve_session(session_id or "", refresh_activity=True) is not None
 
 
-def get_current_user(
-    session_id: str | None,
-    *,
-    refresh_activity: bool = False,
+def _postgres_backend() -> PostgresConductorBackend | None:
+    persisted = stores.persistence_backend()
+    backend = getattr(persisted, "_backend", None)
+    if isinstance(backend, PostgresConductorBackend):
+        return backend
+    return None
+
+
+def _expires_at_epoch(sess: dict[str, Any], current: datetime) -> float:
+    expiries = _session_expiries(sess, current)
+    if expiries is None:
+        return 0.0
+    return min(expiries).timestamp()
+
+
+def _build_principal(
+    user: HiveUser, sess: dict[str, Any], current: datetime
 ) -> dict[str, Any] | None:
-    if not session_id:
-        return None
-    current = _session_now()
-    sess = _resolve_session(session_id, refresh_activity=refresh_activity, now=current)
-    if sess is None:
-        return None
-    user = stores.users.get(sess["user_id"])
-    if user is None or not user.is_active:
-        return None
     grants = _active_grants(sess)
     all_elevated: list[str] = []
     for perms in grants.values():
@@ -539,8 +545,6 @@ def get_current_user(
             for task_id, expiry in _grant_expiries(sess).items()
             if task_id in grants
         },
-        # This is policy/health metadata only. The opaque session id is never
-        # included in the response.
         "session_policy": {
             "idle_timeout_seconds": _SESSION_IDLE_TIMEOUT,
             "absolute_ttl_seconds": _SESSION_ABSOLUTE_TTL,
@@ -549,6 +553,123 @@ def get_current_user(
             "effective_expires_at": min(absolute_expires_at, idle_expires_at).isoformat(),
         },
     }
+
+
+def get_current_user(
+    session_id: str | None,
+    *,
+    refresh_activity: bool = False,
+) -> dict[str, Any] | None:
+    if not session_id:
+        return None
+    current = _session_now()
+    sess = _resolve_session(session_id, refresh_activity=refresh_activity, now=current)
+    if sess is None:
+        return None
+    user = stores.users.get(sess["user_id"])
+    if user is None or not user.is_active:
+        return None
+    return _build_principal(user, sess, current)
+
+
+async def _maybe_touch_session_postgres(
+    backend: PostgresConductorBackend,
+    session_id: str,
+    sess: dict[str, Any],
+    current: datetime,
+) -> dict[str, Any]:
+    previous = _session_timestamp(sess.get("last_activity_at"))
+    if (
+        previous is not None
+        and (current - previous).total_seconds() < _SESSION_ACTIVITY_WRITE_INTERVAL_S
+    ):
+        return sess
+    activity_iso = current.isoformat()
+    updated = {**sess, "last_activity_at": activity_iso}
+    cutoff_epoch = (current - timedelta(seconds=_SESSION_ACTIVITY_WRITE_INTERVAL_S)).timestamp()
+    touched = await backend.touch_session_activity(
+        session_id,
+        activity_epoch=current.timestamp(),
+        activity_iso=activity_iso,
+        expires_at=_expires_at_epoch(updated, current),
+        previous_activity_cutoff_epoch=cutoff_epoch,
+    )
+    if touched:
+        return updated
+    return sess
+
+
+async def get_current_user_async(
+    session_id: str | None,
+    *,
+    refresh_activity: bool = False,
+) -> dict[str, Any] | None:
+    if not session_id:
+        return None
+    backend = _postgres_backend()
+    if backend is None:
+        return get_current_user(session_id, refresh_activity=refresh_activity)
+
+    current = _session_now()
+    cache = get_session_principal_cache()
+    cached = cache.get(session_id)
+    sess: dict[str, Any] | None = None
+    user: HiveUser | None = None
+
+    if cached is not None:
+        sess = dict(cached.session)
+        if not cached.user_active or not _is_session_record(sess):
+            cache.evict_session(session_id)
+            return None
+        try:
+            user = HiveUser.model_validate(cached.user_payload)
+        except Exception:
+            cache.evict_session(session_id)
+            return None
+    else:
+        loaded = await backend.get_session_with_user(session_id)
+        if loaded is None:
+            return None
+        sess_raw, user_raw = loaded
+        if not _is_session_record(sess_raw):
+            return None
+        sess = dict(sess_raw)
+        try:
+            user = HiveUser.model_validate(user_raw)
+        except Exception:
+            return None
+
+    expiries = _session_expiries(sess, current)
+    if expiries is None or current >= min(expiries):
+        cache.evict_session(session_id)
+        await backend.delete_session(session_id)
+        return None
+    if not user.is_active:
+        cache.evict_session(session_id)
+        await backend.delete_session(session_id)
+        return None
+    if refresh_activity:
+        sess = await _maybe_touch_session_postgres(backend, session_id, sess, current)
+
+    principal = _build_principal(user, sess, current)
+    if principal is None:
+        cache.evict_session(session_id)
+        return None
+    cache.put(
+        session_id,
+        principal=principal,
+        session=sess,
+        user_payload=user.model_dump(mode="json"),
+        user_active=user.is_active,
+        user_id=user.id,
+    )
+    return principal
+
+
+async def refresh_session_activity_async(session_id: str | None) -> bool:
+    if not session_id:
+        return False
+    return (await get_current_user_async(session_id, refresh_activity=True)) is not None
 
 
 def user_has_permission(session_id: str | None, perm: str) -> bool:
@@ -1183,6 +1304,8 @@ def logout(response: Response, hive_session: str | None = Cookie(None)) -> dict[
                 if isinstance(raw_uid, str) and raw_uid:
                     invalidated_user_id = raw_uid
         log_audit("logout", actor)
+        if hive_session:
+            get_session_principal_cache().evict_session(hive_session)
         if invalidated_user_id:
             publish_user_event(
                 "session.invalidated",

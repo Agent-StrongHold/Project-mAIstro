@@ -9,6 +9,8 @@ from typing import Any
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+_OFFLOAD_GZIP_BYTES = 65_536
+
 _EXACT_COMPRESSIBLE_TYPES = frozenset(
     {
         "application/json",
@@ -161,7 +163,10 @@ class _GZipResponder:
         _append_vary_accept_encoding(headers)
         payload = body
         if len(body) >= self._minimum_size:
-            payload = gzip.compress(body, compresslevel=self._compresslevel)
+            if len(body) >= _OFFLOAD_GZIP_BYTES:
+                payload = await asyncio.to_thread(gzip.compress, body, self._compresslevel)
+            else:
+                payload = gzip.compress(body, compresslevel=self._compresslevel)
             headers["Content-Encoding"] = "gzip"
             headers["Content-Length"] = str(len(payload))
         self._started = True

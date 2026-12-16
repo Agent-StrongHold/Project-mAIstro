@@ -11,11 +11,14 @@ Four layers (cheap to expensive, short-circuit on detection):
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
+from collections import OrderedDict
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from threading import RLock
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from maistro.security._types import WardenVerdict
@@ -425,6 +428,30 @@ def _scan_reject_patterns(scan_content: str) -> list[str]:
 # untrusted payloads never block the asyncio event loop.
 _OFFLOAD_THRESHOLD_CHARS = 4096
 
+_VERDICT_CACHE_MAXSIZE = 1024
+_verdict_cache_lock = RLock()
+_verdict_cache: OrderedDict[tuple[str, str], WardenVerdict | None] = OrderedDict()
+
+
+def _verdict_cache_key(scan_input: str) -> tuple[str, str]:
+    digest = hashlib.sha256(scan_input.encode("utf-8", errors="replace")).hexdigest()
+    return WARDEN_POLICY_VERSION, digest
+
+
+def _scan_sync_layers_cached(scan_input: str) -> WardenVerdict | None:
+    key = _verdict_cache_key(scan_input)
+    with _verdict_cache_lock:
+        if key in _verdict_cache:
+            _verdict_cache.move_to_end(key)
+            return _verdict_cache[key]
+    verdict = _scan_sync_layers(scan_input)
+    with _verdict_cache_lock:
+        _verdict_cache[key] = verdict
+        _verdict_cache.move_to_end(key)
+        while len(_verdict_cache) > _VERDICT_CACHE_MAXSIZE:
+            _verdict_cache.popitem(last=False)
+    return verdict
+
 
 def _scan_sync_layers(scan_input: str) -> WardenVerdict | None:
     """Run synchronous CPU detection layers (L1 reject, L2 heuristic, L2.5 semantic).
@@ -517,9 +544,9 @@ class Warden:
         scan_input = "\n".join((*prior_context, content))
 
         if len(scan_input) >= _OFFLOAD_THRESHOLD_CHARS:
-            sync_verdict = await asyncio.to_thread(_scan_sync_layers, scan_input)
+            sync_verdict = await asyncio.to_thread(_scan_sync_layers_cached, scan_input)
         else:
-            sync_verdict = _scan_sync_layers(scan_input)
+            sync_verdict = _scan_sync_layers_cached(scan_input)
         if sync_verdict is not None:
             return sync_verdict
 

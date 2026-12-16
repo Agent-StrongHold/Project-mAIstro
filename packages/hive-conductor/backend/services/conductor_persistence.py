@@ -741,6 +741,76 @@ class PostgresConductorBackend:
                 return 0
         return 0
 
+    @staticmethod
+    def _jsonb_payload(raw: object) -> dict[str, Any]:
+        if isinstance(raw, dict):
+            return raw
+        if isinstance(raw, str):
+            try:
+                parsed = json.loads(raw)
+            except (TypeError, json.JSONDecodeError):
+                return {}
+            return parsed if isinstance(parsed, dict) else {}
+        return {}
+
+    async def get_session_with_user(
+        self, session_key: str
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """Load session and user payloads in one joined query (auth hot path)."""
+        if not session_key:
+            return None
+        token_hash = session_token_hash(session_key)
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT s.payload AS session_payload, u.payload AS user_payload "
+                "FROM conductor_sessions s "
+                "JOIN conductor_users u ON u.id = s.user_id "
+                "WHERE s.token_hash = $1",
+                token_hash,
+            )
+        if row is None:
+            return None
+        session_payload = self._jsonb_payload(row["session_payload"])
+        user_payload = self._jsonb_payload(row["user_payload"])
+        if not session_payload or not user_payload:
+            return None
+        return session_payload, user_payload
+
+    async def touch_session_activity(
+        self,
+        session_key: str,
+        *,
+        activity_epoch: float,
+        activity_iso: str,
+        expires_at: float,
+        previous_activity_cutoff_epoch: float,
+    ) -> bool:
+        """Conditionally slide ``last_activity_at`` without a read-modify-write round trip."""
+        if not session_key:
+            return False
+        token_hash = session_token_hash(session_key)
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "UPDATE conductor_sessions "
+                "SET last_activity_at = $2, "
+                "payload = jsonb_set(payload, '{last_activity_at}', to_jsonb($3::text), true), "
+                "expires_at = $4, updated_at = now() "
+                "WHERE token_hash = $1 AND last_activity_at < $5 "
+                "RETURNING token_hash",
+                token_hash,
+                activity_epoch,
+                activity_iso,
+                expires_at,
+                previous_activity_cutoff_epoch,
+            )
+        return row is not None
+
+    async def delete_session(self, session_key: str) -> None:
+        """Remove one session row by opaque cookie value."""
+        if not session_key:
+            return
+        await self.delete("sessions", session_key)
+
     def as_sync_store(
         self, *, loop: asyncio.AbstractEventLoop | None = None
     ) -> _SyncPostgresPersistedAdapter:
