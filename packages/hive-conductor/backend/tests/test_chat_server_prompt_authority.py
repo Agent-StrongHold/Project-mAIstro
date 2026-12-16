@@ -294,6 +294,20 @@ async def test_turn_without_a_real_user_message_is_refused(
     assert llm.requests == []
 
 
+async def test_required_passage_reaches_model_as_context_not_as_latest_turn(warden, llm):
+    req = ChatCompletionRequest(
+        messages=[{"role": "user", "content": "What color?"}], pinned_text="The car is blue."
+    )
+    await chat.complete(req, _request())
+    messages = llm.requests[0].messages
+    assert messages[-1] == req.messages[0]
+    assert messages[-2] == {
+        "role": "user",
+        "content": f"{chat._APP_CONTEXT_OPEN}\nThe car is blue.\n{chat._APP_CONTEXT_CLOSE}",
+    }
+    assert "The car is blue." in [text for text, _ in warden.scans]
+
+
 def test_system_only_turn_is_422_over_http(authed_client: Any) -> None:
     r = authed_client.post(
         "/v1/chat/complete", json={"messages": [{"role": "system", "content": "hello framing"}]}
