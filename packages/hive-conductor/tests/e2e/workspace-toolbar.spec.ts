@@ -76,9 +76,10 @@ test("the Simple/Power toggle is gone, not silently inert", async () => {
 test("with no workspace the toolbar explains one and offers to create it", async () => {
   await archiveAll(page);
   await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.getByTestId("workspace-switcher-btn").click();
   const empty = page.getByRole("status").filter({ hasText: "No workspaces yet" });
   await expect(empty).toBeVisible({ timeout: 15000 });
-  await expect(empty).toContainText("A workspace is one persona");
+  await expect(empty).toContainText("a workspace is one persona");
   await empty.getByRole("button", { name: "Create workspace", exact: true }).click();
   await expect(page.getByLabel("New workspace name", { exact: true })).toBeVisible();
 });
@@ -110,14 +111,15 @@ test("a long workspace name truncates and keeps its full text in the tooltip", a
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  const tab = page.getByRole("tab", { name: long, exact: true });
-  await expect(tab).toBeVisible({ timeout: 15000 });
-  const box = await tab.boundingBox();
+  const switcher = page.getByTestId("workspace-switcher-btn");
+  await expect(switcher).toBeVisible({ timeout: 15000 });
+  await expect(switcher).toContainText("Rooted Craft Co");
+  const box = await switcher.boundingBox();
   expect(box).not.toBeNull();
   expect(box!.width).toBeLessThanOrEqual(180);
-  await expect(tab).toHaveAttribute("title", new RegExp("^" + long.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  await expect(switcher).toHaveAttribute("title", new RegExp("^" + long.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 
-  const toolbar = await page.locator(".workspace-toolbar").boundingBox();
+  const toolbar = await page.locator(".chrome-tab-bar").boundingBox();
   expect(toolbar).not.toBeNull();
   expect(toolbar!.height).toBeLessThanOrEqual(120);
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -135,7 +137,8 @@ test("signing out clears this account's browser state", async () => {
   await expect(page.getByRole("tab").first()).toBeVisible({ timeout: 15000 });
   expect(await page.evaluate(() => window.localStorage.getItem("hive_active_workspace_id"))).not.toBeNull();
 
-  await page.getByRole("button", { name: /Sign out/ }).click();
+  await page.getByTestId("chrome-user-menu-btn").click();
+  await page.getByRole("menuitem", { name: /Sign out/ }).click();
   await page.waitForURL(/\/(login)?$/, { timeout: 15000 });
   // `hive_onboarded` is not in this list only because this spec's own init
   // script re-sets it on every navigation, the post-sign-out one included;

@@ -182,7 +182,7 @@ async function mountAndRun() {
   await page.goto("/dags");
   await page.getByRole("button", { name: `Open DAG ${dag.name}` }).click();
   // Precondition: the stubbed workspace is active, or Run would refuse.
-  await expect(page.getByRole("tab", { name: workspaces[0].name })).toBeVisible();
+  await expect(page.getByTestId("workspace-switcher-btn")).toContainText(workspaces[0].name);
   const runButton = page.getByRole("button", { name: /Run DAG/ });
   await expect(runButton).toBeEnabled();
   await runButton.click();

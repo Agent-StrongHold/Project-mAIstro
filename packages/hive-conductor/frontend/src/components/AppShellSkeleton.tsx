@@ -1,24 +1,27 @@
-/** Application chrome, painted before the setup/whoami round trip resolves
- * (#1408): the same sidebar-plus-content grid the real shell uses, standing
- * in for what is about to render rather than a sentence on a blank screen.
- * Nothing here is interactive -- it carries no nav labels or real counts,
- * so it never claims to be data the fetch hasn't answered yet.
- *
- * Extracted from App.tsx for the #2862 shell split: the package-mount gate
- * and the route-level Suspense fallback render the same skeleton, so a
- * package surface loading never looks different from the shell loading. */
+/** Application chrome skeleton painted before setup/whoami resolves (#1408).
+ * Mirrors the single Chrome-style top tab strip + full-width canvas without
+ * any left sidebar. */
 export function AppShellSkeleton() {
   return (
     <div className="app-shell" aria-busy="true" aria-label="Loading mAIstro's Workshop">
-      <div className="icon-sidebar">
-        {Array.from({ length: 6 }, (_, i) => (
-          <div key={i} className="skeleton-nav-icon" />
-        ))}
+      <div className="chrome-tab-bar" aria-hidden="true">
+        <div className="chrome-bar-left">
+          <div className="skeleton" style={{ width: 28, height: 28, borderRadius: 8 }} />
+          <div className="skeleton" style={{ width: 132, height: 28, borderRadius: 999 }} />
+        </div>
+        <div className="chrome-tab-strip">
+          <div className="skeleton" style={{ width: 82, height: 30, borderRadius: "10px 10px 0 0" }} />
+          <div className="skeleton" style={{ width: 108, height: 30, borderRadius: "10px 10px 0 0" }} />
+        </div>
+        <div className="chrome-utilities">
+          <div className="skeleton" style={{ width: 72, height: 28, borderRadius: 999 }} />
+          <div className="skeleton" style={{ width: 96, height: 28, borderRadius: 999 }} />
+        </div>
       </div>
       <main className="main-content">
-        <div className="skeleton-block" style={{ width: "40%", height: 22, marginBottom: 18 }} />
-        <div className="skeleton-block" style={{ width: "100%", height: 120, marginBottom: 12 }} />
-        <div className="skeleton-block" style={{ width: "70%", height: 16 }} />
+        <div className="skeleton-block" style={{ width: "36%", height: 24, marginBottom: 18 }} />
+        <div className="skeleton-block" style={{ width: "100%", height: 110, marginBottom: 14 }} />
+        <div className="skeleton-block" style={{ width: "68%", height: 16 }} />
       </main>
     </div>
   );

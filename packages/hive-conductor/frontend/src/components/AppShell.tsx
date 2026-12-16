@@ -1,62 +1,38 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import {
+  Blocks,
+  ChevronDown,
+  Home,
+  KeyRound,
+  LogOut,
+  Palette,
+  Play,
+  Settings,
+  User,
+} from "lucide-react";
+import { apiPost } from "../lib/api";
+import { ADDON_LIBRARY_EVENT } from "../lib/addonLibrary";
 import { clearUiState } from "../lib/uiState";
 import type { NavItem } from "../lib/shellNav";
 import { contributions } from "../packageRegistry";
-import { LandingSuggestionBanner } from "./LandingSuggestionBanner";
-import { LastSurfaceTracker } from "./LastSurfaceTracker";
-import { NavLink, Outlet } from "react-router-dom";
 import { useUser } from "../App";
+import { AddonLibraryModal } from "./AddonLibraryModal";
 import { AppearanceToggle } from "./AppearanceToggle";
 import { DegradedBanner } from "./DegradedBanner";
-import { WorkspaceTabs } from "./WorkspaceTabs";
-import { ProjectTabs } from "./ProjectTabs";
-import { WorkspaceShare } from "./WorkspaceShare";
-import { WorkspaceAgentPersonaControl } from "./WorkspaceAgentPersona";
-import { WorkspaceToolBindings } from "./WorkspaceToolBindings";
+import { LandingSuggestionBanner } from "./LandingSuggestionBanner";
+import { LastSurfaceTracker } from "./LastSurfaceTracker";
 import { PersonaWizard } from "./PersonaWizard";
+import { ProjectTabs } from "./ProjectTabs";
 import { WorkspaceAgentDock } from "./WorkspaceAgentDock";
-import {
-  Home,
-  KeyRound,
-  Palette,
-  Settings,
-} from "lucide-react";
+import { WorkspaceAgentPersonaControl } from "./WorkspaceAgentPersona";
+import { WorkspaceShare } from "./WorkspaceShare";
+import { WorkspaceTabs } from "./WorkspaceTabs";
+import { WorkspaceToolBindings } from "./WorkspaceToolBindings";
 
-// #2862 / ADR-120326-b51e decision 1: primary navigation is Project-first.
-// The permanent rail carries only what nearly every user needs: the
-// Workspace Home (the Workspace-wide composition projection surface) and
-// the account utilities whose scope-correct surface sits outside a Project
-// (the module migration inventory's utility carve-out). Every subsystem
-// destination (Chat, Goals, Attention, Approvals, DAG Builder, DAG Runs,
-// Schedules, Backlog, Capabilities, Quotas, RSI,
-// Containers, CLI, Audit, Design Studio) keeps its deep-link route until
-// its #2274 retirement row burns (decision 7: deletion-last, never a route
-// purge), but holds no permanent nav row: its contextual entry is the
-// module's widget inside a Project composition (components/
-// ProjectComposition.tsx) or on Home, per
-// docs/architecture/PROJECT-FIRST-MODULE-MIGRATION-INVENTORY.md and
-// packages/hive-conductor/docs/route-inventory.md.
-const fullNav = [
-  // #1048 / #2274: Home is the default Workspace landing; legacy Dashboard
-  // page deleted (old /dashboard URL redirects to /home).
-  { to: "/home", icon: Home, label: "Home" },
-  // Account utilities (#58): credential router scope is managed where the
-  // scope lives — outside any one Project.
-  { to: "/credentials", icon: KeyRound, label: "Credentials" },
-  // Account settings (#1050): same utility rule.
-  { to: "/settings", icon: Settings, label: "Settings" },
-];
-
-// #2862: nav entries for package-contributed surfaces. The shell owns the
-// sidebar, but the *entries* for package UI come from the contribution
-// manifest via src/packageRegistry.ts — a package lands its nav by editing
-// its manifest, not by patching shell-owned lists. Entries carry no scope:
-// mount-state honesty happens at the route (PackageMountGate), and
-// authorization stays at the API. Decision 1 of ADR-120326-b51e forbids a
-// permanent Design Studio destination, so the canvas manifest contributes
-// no nav row: the studio stays reachable at its deep links and contextually
-// through the design module's widget. (NavItem's shape lives in
-// lib/shellNav.ts.)
+// #2862: nav entries for package-contributed surfaces come from the
+// contribution manifest via src/packageRegistry.ts — never hardcoded in the
+// shell. Canvas contributes no permanent tab (ADR-120326-b51e decision 1).
 const PACKAGE_ICONS = {
   palette: Palette,
 } as const;
@@ -73,36 +49,26 @@ const packageNav: NavItem[] = contributions.flatMap((contribution) =>
   }),
 );
 
-
-// #1417 review: gated entries are only shown for sessions the canonical
-// authorization policy lets act on them (admins pass every gate, as in the
-// backend), so the nav never advertises a screen whose mutations all 403.
 async function logout() {
   try {
-    // frontend-typed-client: allow pre-existing banked raw fetch (was :60); line shifted by the #97 DegradedBanner import/render above.
-    await fetch("/v1/auth/logout", { method: "POST", credentials: "same-origin" });
+    await apiPost("/v1/auth/logout");
   } catch {
     // best effort — even if it fails, redirecting lets the user log in fresh.
   }
-  // Nothing of this account's stays behind for the next one (#1418).
   clearUiState();
-  // #2671: the shell title carries the owner-ratified product name — the
-  // Maistro family brand plus this app's Conductor identity — not the
-  // retired theme.
-  // Stay inside the app (which auto-shows Login when no session); going
-  // to "/" dumps the user at the external catalog page with no obvious way back.
   window.location.href = import.meta.env.BASE_URL || "/";
 }
 
 export function AppShell({ children }: { children?: ReactNode }) {
   const user = useUser();
-  // #2862: the shell reads no live capability snapshot — every permanent nav
-  // row is ungated, and the scoped surfaces gate themselves at the route
-  // (#373's contract lives at PermissionBoundary + the API).
+  const navigate = useNavigate();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const drawerRef = useRef<HTMLElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const userMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 900px)");
@@ -112,14 +78,30 @@ export function AppShell({ children }: { children?: ReactNode }) {
     return () => media.removeEventListener("change", update);
   }, []);
 
-  // Keyboard journeys (#370): opening the drawer moves focus into the menu;
-  // closing it (close button, overlay click, or a nav link) restores focus to
-  // the trigger instead of stranding the user on <body> so the next Tab
-  // restarts the page. The restore runs only after an actual open→closed
-  // transition: a narrow viewport's first render also lands here with
-  // drawerOpen already false, and stealing focus for the hamburger then would
-  // jump the user past the skip link before they pressed anything (Codex
-  // review on PR #2530). The drawer has no Escape handler; do not claim one.
+  useEffect(() => {
+    const onOpenLibrary = () => setLibraryOpen(true);
+    window.addEventListener(ADDON_LIBRARY_EVENT, onOpenLibrary);
+    return () => window.removeEventListener(ADDON_LIBRARY_EVENT, onOpenLibrary);
+  }, []);
+
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const onDocClick = (event: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(event.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setUserMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [userMenuOpen]);
+
   const drawerWasOpenRef = useRef(false);
   useEffect(() => {
     if (drawerOpen) {
@@ -130,176 +112,299 @@ export function AppShell({ children }: { children?: ReactNode }) {
       if (isMobile) menuButtonRef.current?.focus();
     }
   }, [drawerOpen, isMobile]);
-  // #2862: no permanent nav row carries an authorization gate anymore — the
-  // scoped surfaces are URL-only, so #373's gating lives at the surface
-  // (PermissionBoundary + the API), not in the chrome. The rail is the
-  // permanent Project-first rows plus whatever the package manifests
-  // contribute.
-  const nav: NavItem[] = [...fullNav, ...packageNav];
-  // #2671/#2862: the shell title carries the owner-ratified product name —
-  // mAIstro's Workshop — not the retired theme words or the Conductor name.
+
   const shellTitle = "mAIstro's Workshop";
+  const isAdmin = user?.role === "admin";
+  const mobileNav: NavItem[] = [
+    { to: "/home", icon: Home, label: "Home" },
+    { to: "/dag-runs", icon: Play, label: "Runs" },
+    { to: "/credentials", icon: KeyRound, label: "Credentials" },
+    { to: "/settings", icon: Settings, label: "Settings" },
+    ...packageNav,
+  ];
+
+  const workspaceMenuExtras = (
+    <div className="chrome-ws-extras" aria-label="Workspace options">
+      <div className="chrome-ws-extras-label">Workspace options</div>
+      <div className="chrome-ws-extras-row">
+        <WorkspaceShare />
+        <WorkspaceAgentPersonaControl />
+        <WorkspaceToolBindings />
+        <PersonaWizard />
+      </div>
+    </div>
+  );
 
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">Skip to main content</a>
-      {/* #1050/#1822: stamp last surface for recent-return landing. */}
       <LastSurfaceTracker />
-      <button
-        ref={menuButtonRef}
-        className="hamburger"
-        onClick={() => setDrawerOpen(true)}
-        aria-label="Open menu"
-        aria-expanded={drawerOpen}
-        aria-controls="mobile-navigation"
-      >
-        <span /><span /><span />
-      </button>
 
+      {/* Mobile slide-over drawer (narrow viewports only; desktop has zero left sidebar). */}
       <div
         className={`drawer-overlay${drawerOpen ? " open" : ""}`}
         onClick={() => setDrawerOpen(false)}
         aria-hidden="true"
       />
-
       <nav
         ref={drawerRef}
         id="mobile-navigation"
         className={`drawer${drawerOpen ? " open" : ""}`}
-        aria-label="Primary navigation"
+        aria-label="Mobile navigation"
         aria-hidden={isMobile && !drawerOpen}
         inert={isMobile && !drawerOpen ? true : undefined}
       >
         <div className="drawer-header">
-          <span style={{ fontFamily: "var(--hand)", fontSize: 20, fontWeight: 700 }}>{shellTitle}</span>
+          <span className="chrome-drawer-title">{shellTitle}</span>
           <AppearanceToggle />
-          <button className="drawer-close" onClick={() => setDrawerOpen(false)} aria-label="Close menu">&#x2715;</button>
-        </div>
-        <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)", padding: "0 12px 8px" }}>
-          Multi-agent · multi-MCP · Force Convergence sandbox
+          <button
+            type="button"
+            className="drawer-close"
+            onClick={() => setDrawerOpen(false)}
+            aria-label="Close menu"
+          >
+            &#x2715;
+          </button>
         </div>
         {user && (
           <div className="drawer-user">
-            <span className="hex-badge" style={{ background: user.role === "admin" ? "var(--danger)" : "var(--accent)", color: "var(--paper)" }}>{user.role}</span>
-            <NavLink to="/profile" style={{ fontFamily: "var(--mono)", fontSize: 12, color: "inherit", textDecoration: "none" }}>{user.username}</NavLink>
-            {user.did && <span style={{ fontSize: 12, opacity: 0.6 }} title={user.did}>DID</span>}
+            <span
+              className="hex-badge"
+              style={{
+                background: isAdmin ? "var(--danger)" : "var(--accent)",
+                color: "var(--accent-on)",
+              }}
+            >
+              {user.role}
+            </span>
+            <NavLink
+              to="/profile"
+              onClick={() => setDrawerOpen(false)}
+              style={{ fontFamily: "var(--mono)", fontSize: 12, color: "inherit", textDecoration: "none" }}
+            >
+              {user.username}
+            </NavLink>
           </div>
         )}
         <div className="drawer-nav">
-          {nav.map((item) => (
+          {mobileNav.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               className={({ isActive }) => `drawer-link${isActive ? " active" : ""}`}
-              end={item.to === "/cli"}
               onClick={() => setDrawerOpen(false)}
-              title={item.label}
             >
               <span className="drawer-link-icon"><item.icon size={16} strokeWidth={1.5} /></span>
               <span>{item.label}</span>
             </NavLink>
           ))}
+          <button
+            type="button"
+            className="drawer-link"
+            onClick={() => {
+              setDrawerOpen(false);
+              setLibraryOpen(true);
+            }}
+          >
+            <span className="drawer-link-icon"><Blocks size={16} strokeWidth={1.5} /></span>
+            <span>Template Packs &amp; Connectors</span>
+          </button>
         </div>
         <div style={{ flex: 1 }} />
-        <button className="drawer-link" style={{ borderTop: "1px solid var(--rule)", marginTop: 8 }} onClick={() => void logout()}>
-          <span className="drawer-link-icon">&#x2192;</span>
+        <button
+          type="button"
+          className="drawer-link"
+          style={{ borderTop: "1px solid var(--rule)", marginTop: 8 }}
+          onClick={() => void logout()}
+        >
+          <span className="drawer-link-icon"><LogOut size={16} strokeWidth={1.5} /></span>
           <span>Sign out {user?.username}</span>
         </button>
       </nav>
 
-      <nav className="icon-sidebar" aria-label="Primary navigation">
-        {nav.map((item) => (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            className={({ isActive }) => `nav-icon${isActive ? " active" : ""}`}
-            end={item.to === "/cli"}
-            title={item.label}
+      {/* Chrome-style single top tab strip — zero global left sidebar. */}
+      <header className="chrome-tab-bar" data-testid="chrome-tab-bar">
+        <div className="chrome-bar-left">
+          <button
+            ref={menuButtonRef}
+            type="button"
+            className="chrome-mobile-menu-btn hamburger"
+            onClick={() => setDrawerOpen(true)}
+            aria-label="Open menu"
+            aria-expanded={drawerOpen}
+            aria-controls="mobile-navigation"
           >
-            <span aria-hidden><item.icon size={16} strokeWidth={1.5} /></span>
-            <span className="nav-icon-label">{item.label}</span>
-          </NavLink>
-        ))}
-        <div style={{ flex: 1 }} />
-        <AppearanceToggle />
-        {user && (
-          <div
-            className="nav-icon"
-            style={{
-              color: "var(--pencil)",
-              fontSize: 12,
-              fontFamily: "var(--mono)",
-              lineHeight: 1.2,
-              textAlign: "center",
-              padding: "6px 0",
-              borderTop: "1px solid var(--rule)",
-              marginTop: 4,
-            }}
-            title={`Signed in as ${user.username} (${user.role}) — click to sign out`}
-          >
-            <span
-              style={{
-                display: "inline-block",
-                padding: "1px 4px",
-                borderRadius: 2,
-                background: user.role === "admin" ? "var(--danger)" : "var(--accent)",
-                color: "var(--paper)",
-                fontWeight: 700,
-                fontSize: 12,
-                letterSpacing: 0.5,
-              }}
-            >
-              {(user.role || "user").toUpperCase()}
-            </span>
-            <div style={{ fontSize: 12, marginTop: 3, color: "var(--ink)" }}>
-              {user.username}
-            </div>
-          </div>
-        )}
-        <button
-          type="button"
-          className="nav-icon"
-          style={{
-            background: "none",
-            border: "none",
-            color: "var(--danger)",
-            cursor: "pointer",
-            fontSize: 18,
-            padding: "10px 0",
-          }}
-          onClick={() => void logout()}
-          title="Sign out"
-          aria-label="Sign out"
-        >
-          <span aria-hidden>⎋</span>
-          <span className="nav-icon-label" style={{ color: "var(--danger)" }}>Sign out</span>
-        </button>
-      </nav>
-      <main id="main-content" className="main-content" tabIndex={-1}>
-        {/* M3-B7 (#97): degraded mode is a user-facing operating state —
-            the banner names every degraded optional capability from
-            /health and disappears on its own when they recover. */}
-        <DegradedBanner />
-        {/* #1050: non-blocking learned-landing proposal (preference-aware). */}
-        <LandingSuggestionBanner />
-        <div className="workspace-toolbar">
-          <WorkspaceTabs />
-          {/* #2553: canonical Project tabs — the primary Project navigation,
-              distinct from the Workspace selector above it. */}
-          <ProjectTabs />
-          <WorkspaceShare />
-          <WorkspaceAgentPersonaControl />
-          <WorkspaceToolBindings />
-          <PersonaWizard />
+            <span /><span /><span />
+          </button>
+          <Link to="/home" className="chrome-brand" title={shellTitle} aria-label={shellTitle}>
+            M
+          </Link>
+          <WorkspaceTabs menuExtras={workspaceMenuExtras} />
         </div>
+
+        <nav className="chrome-tab-strip" aria-label="Surface tabs">
+          <NavLink
+            to="/home"
+            end
+            className={({ isActive }) => `chrome-tab chrome-tab-home${isActive ? " active" : ""}`}
+            data-testid="chrome-tab-home"
+          >
+            <Home size={14} strokeWidth={1.7} aria-hidden="true" />
+            <span>Home</span>
+          </NavLink>
+          <ProjectTabs />
+          {packageNav.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              className={({ isActive }) => `chrome-tab${isActive ? " active" : ""}`}
+            >
+              <item.icon size={14} strokeWidth={1.7} aria-hidden="true" />
+              <span>{item.label}</span>
+            </NavLink>
+          ))}
+        </nav>
+
+        <div className="chrome-utilities">
+          <button
+            type="button"
+            className="chrome-util-btn chrome-util-drawer-dup"
+            data-testid="open-addon-library"
+            onClick={() => setLibraryOpen(true)}
+            title="Browse opt-in Template Packs & Connectors"
+          >
+            <Blocks size={14} strokeWidth={1.7} aria-hidden="true" />
+            <span className="chrome-util-label">Library</span>
+          </button>
+
+          {isAdmin && (
+            <NavLink
+              to="/credentials"
+              className={({ isActive }) => `chrome-util-btn chrome-util-drawer-dup${isActive ? " active" : ""}`}
+              title="Credentials & LLM Providers"
+            >
+              <KeyRound size={14} strokeWidth={1.7} aria-hidden="true" />
+              <span className="chrome-util-label">Credentials</span>
+            </NavLink>
+          )}
+
+          <NavLink
+            to="/settings"
+            className={({ isActive }) => `chrome-util-btn chrome-util-drawer-dup${isActive ? " active" : ""}`}
+            title="Settings"
+          >
+            <Settings size={14} strokeWidth={1.7} aria-hidden="true" />
+            <span className="chrome-util-label">Settings</span>
+          </NavLink>
+
+          <AppearanceToggle />
+
+          {user && (
+            <div className="chrome-user-wrap" ref={userMenuRef}>
+              <button
+                type="button"
+                className="chrome-user-pill"
+                aria-haspopup="menu"
+                aria-expanded={userMenuOpen}
+                aria-label={`Account menu for ${user.username}`}
+                data-testid="chrome-user-menu-btn"
+                onClick={() => setUserMenuOpen((open) => !open)}
+              >
+                <span className="chrome-user-avatar" aria-hidden="true">
+                  {user.username.slice(0, 1).toUpperCase()}
+                </span>
+                <span className="chrome-user-name">{user.username}</span>
+                <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+              {userMenuOpen && (
+                <div className="chrome-user-popover" role="menu" aria-label="Account menu">
+                  <div className="chrome-user-popover-header">
+                    <span className="chrome-user-popover-name">{user.username}</span>
+                    <span
+                      className={`chrome-role-pill${isAdmin ? " chrome-role-admin" : ""}`}
+                    >
+                      {user.role}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="chrome-menu-item"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      navigate("/profile");
+                    }}
+                  >
+                    <User size={14} strokeWidth={1.6} aria-hidden="true" />
+                    <span>Profile</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="chrome-menu-item"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      navigate("/dag-runs");
+                    }}
+                  >
+                    <Play size={14} strokeWidth={1.6} aria-hidden="true" />
+                    <span>Runs</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="chrome-menu-item"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      navigate("/credentials");
+                    }}
+                  >
+                    <KeyRound size={14} strokeWidth={1.6} aria-hidden="true" />
+                    <span>Credentials &amp; Providers</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="chrome-menu-item"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      navigate("/settings");
+                    }}
+                  >
+                    <Settings size={14} strokeWidth={1.6} aria-hidden="true" />
+                    <span>Settings</span>
+                  </button>
+                  <div className="chrome-menu-sep" role="separator" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="chrome-menu-item chrome-menu-item-danger"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      void logout();
+                    }}
+                  >
+                    <LogOut size={14} strokeWidth={1.6} aria-hidden="true" />
+                    <span>Sign out</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </header>
+
+      <main id="main-content" className="main-content" tabIndex={-1}>
+        <DegradedBanner />
+        <LandingSuggestionBanner />
         {/* #2549: the persistent Workshop Agent is a shell-level surface —
-            mounted once here, so it is present on every page (Home, Chat,
-            Goals, Attention, Approvals, Design Studio, DAG Builder, DAG Runs,
-            Backlog, Capabilities, Quotas, CLI,
-            Credentials, Audit, Settings) rather than only inside Chat. */}
+            mounted once here, so it is present on every page rather than only
+            inside Chat. */}
         <WorkspaceAgentDock />
         {children ?? <Outlet />}
       </main>
+
+      <AddonLibraryModal open={libraryOpen} onClose={() => setLibraryOpen(false)} />
     </div>
   );
 }

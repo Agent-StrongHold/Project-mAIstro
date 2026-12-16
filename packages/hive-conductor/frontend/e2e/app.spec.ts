@@ -1,25 +1,24 @@
 import { test, expect } from "./fixtures";
 
 test.describe("App Shell", () => {
-  test("has icon sidebar", async ({ page }) => {
+  test("has Chrome top tab bar", async ({ page }) => {
     await page.goto("/chat");
-    const sidebar = page.locator(".icon-sidebar").first();
-    await expect(sidebar).toBeVisible({ timeout: 10000 });
+    const tabBar = page.locator(".chrome-tab-bar").first();
+    await expect(tabBar).toBeVisible({ timeout: 10000 });
   });
 
-  test("sidebar navigation is the Project-first permanent set (#2862)", async ({ page }) => {
+  test("top bar navigation is the Project-first permanent set (#2862)", async ({ page }) => {
     await page.goto("/chat");
-    const navLinks = page.locator("a.nav-icon");
-    // ADR-120326-b51e decision 1: the permanent rail carries Home and the
-    // account utilities only — nearly every user needs these; subsystem
-    // destinations hold no permanent row (their contextual entry is the
-    // composition widget inside a Project, and their deep links stay
-    // registered until #2274 burns their rows).
-    for (const label of ["Home", "Credentials", "Settings"]) {
-      await expect(navLinks.filter({ hasText: label }).first()).toBeVisible({ timeout: 10000 });
-    }
+    const tabBar = page.locator(".chrome-tab-bar");
+    // ADR-120326-b51e decision 1: the permanent top bar carries Home and the
+    // Library/Settings utilities — subsystem destinations hold no permanent
+    // tab (their contextual entry is the composition widget inside a Project,
+    // and their deep links stay registered until #2274 burns their rows).
+    await expect(tabBar.getByRole("link", { name: "Home", exact: true })).toBeVisible({ timeout: 10000 });
+    await expect(tabBar.getByRole("button", { name: "Library", exact: true })).toBeVisible({ timeout: 10000 });
+    await expect(tabBar.getByRole("link", { name: "Settings", exact: true })).toBeVisible({ timeout: 10000 });
     for (const label of ["Goals", "Approvals", "Attention", "Backlog", "Capabilities", "DAG Builder", "DAG Runs", "Schedules", "Missions", "Quotas", "Inner Temple", "RSI", "Containers", "CLI", "Audit", "Chat", "Design Studio"]) {
-      await expect(navLinks.filter({ hasText: label })).toHaveCount(0);
+      await expect(tabBar.getByRole("link", { name: label, exact: true })).toHaveCount(0);
     }
   });
 });

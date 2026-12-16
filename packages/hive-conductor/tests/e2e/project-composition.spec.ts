@@ -332,8 +332,8 @@ test("the durable controls speak the Project composition endpoints, revision-che
   await assertHostRendered(page);
 
   // Add a Goals list widget.
-  await page.getByLabel("Add widget module").selectOption("goal-list");
   await page.getByTestId("project-add-widget").click();
+  await page.getByRole("menuitem", { name: "Goals", exact: true }).click();
   await expect(page.locator("[data-instance-id='pj-goal-list']")).toBeVisible();
 
   // Pin the answering goal card.
@@ -346,7 +346,8 @@ test("the durable controls speak the Project composition endpoints, revision-che
   ).toBeVisible();
 
   // Configure the note through its closed schema.
-  await page.locator("[data-instance-id='pj-note']").getByRole("button", { name: "Configure" }).click();
+  await page.locator("[data-instance-id='pj-note']").getByRole("button", { name: /^More actions for / }).click();
+  await page.getByRole("menuitem", { name: "Configure", exact: true }).click();
   await page.locator("[data-instance-id='pj-note']").getByLabel("Note text").fill("composed inside the project");
   await page.locator("[data-instance-id='pj-note']").getByRole("button", { name: "Save" }).click();
   await expect(page.locator("[data-instance-id='pj-note']").getByLabel("Note text")).toHaveCount(0);
@@ -354,8 +355,9 @@ test("the durable controls speak the Project composition endpoints, revision-che
   // Remove the unhostable future instance.
   await page
     .locator("[data-instance-id='pj-from-the-future']")
-    .getByRole("button", { name: "Remove" })
+    .getByRole("button", { name: /^More actions for / })
     .click();
+  await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
   await expect(page.locator("[data-instance-id='pj-from-the-future']")).toHaveCount(0);
 
   // Every write went to the PROJECT composition door, each carrying the
@@ -398,8 +400,8 @@ test("a refused Project write says so and re-syncs, never a silent overwrite", a
   await assertHostRendered(page);
   const readsAfterLoad = layoutReads;
 
-  await page.getByLabel("Add widget module").selectOption("note");
   await page.getByTestId("project-add-widget").click();
+  await page.getByRole("menuitem", { name: "Note", exact: true }).click();
 
   // The refusal is named (the host's message reaches the toast live region) ...
   await expect(page.getByRole("status").filter({ hasText: "the layout changed since you loaded it" })).toBeVisible();
