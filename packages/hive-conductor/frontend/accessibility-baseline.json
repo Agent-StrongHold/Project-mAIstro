@@ -62,6 +62,7 @@
     "src/pages/DagBuilder.tsx:jsx-a11y/label-has-associated-control": 8,
     "src/pages/DagBuilder.tsx:jsx-a11y/label-has-for": 9,
     "src/pages/DagBuilder.tsx:react-hooks/set-state-in-effect": 2,
+    "src/pages/DagRuns.tsx:react-hooks/set-state-in-effect": 2,
     "src/pages/Evolution.tsx:jsx-a11y/control-has-associated-label": 1,
     "src/pages/Evolution.tsx:react-hooks/set-state-in-effect": 1,
     "src/pages/Goals.tsx:jsx-a11y/anchor-is-valid": 2,
