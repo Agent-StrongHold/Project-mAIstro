@@ -10,6 +10,7 @@ import base64
 import hashlib
 import json
 import time
+from dataclasses import FrozenInstanceError
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -20,11 +21,14 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from maistro.auth.oauth import (
     IdentityLinker,
+    IdentityLinkStore,
+    IdTokenVerifier,
     InMemoryIdentityLinkStore,
     InMemoryStateStore,
     JWKSIdTokenVerifier,
     OAuth2Client,
     OAuthError,
+    OAuthExchange,
     OAuthExchangeError,
     OAuthIdentity,
     OAuthProviderConfig,
@@ -32,6 +36,10 @@ from maistro.auth.oauth import (
     OAuthStateError,
     OAuthToken,
     OAuthTokenValidationError,
+    StateStore,
+    _validate_oidc_claims,
+    begin_login,
+    complete_login,
     default_id_token_verifier,
 )
 
@@ -798,3 +806,343 @@ def test_oauth_exports_available_from_maistro_auth() -> None:
     assert auth_pkg.OAuth2Client is OAuth2Client
     assert auth_pkg.OAuthProviderConfig is OAuthProviderConfig
     assert auth_pkg.IdentityLinker is IdentityLinker
+
+
+# ---------------------------------------------------------------------------
+# Mutation-hardening boundary & contract tests
+# ---------------------------------------------------------------------------
+
+
+def test_oauth_dataclasses_frozen_defaults_and_runtime_checkable_protocols() -> None:
+    cfg = provider_config()
+    tok = OAuthToken(access_token="a", token_type="Bearer")
+    ident = OAuthIdentity(provider="p", sub="s")
+    ex = OAuthExchange(identity=ident, token=tok)
+    st = _entry(10.0)
+
+    assert ident.email_verified is False
+    assert IdentityLinker(store=InMemoryIdentityLinkStore()).open_registration is False
+    for obj, attr in (
+        (cfg, "name"),
+        (tok, "access_token"),
+        (ident, "sub"),
+        (ex, "identity"),
+        (st, "provider"),
+    ):
+        with pytest.raises(FrozenInstanceError):
+            setattr(obj, attr, "mutated")
+
+    assert isinstance(InMemoryStateStore(), StateStore)
+    assert isinstance(JWKSIdTokenVerifier(), IdTokenVerifier)
+    assert isinstance(InMemoryIdentityLinkStore(), IdentityLinkStore)
+
+
+async def test_state_store_default_capacity_exact_expiry_and_eviction_boundaries() -> None:
+    # max_entries=1 is allowed (kills < 1 -> < 2 and <= 1)
+    one = InMemoryStateStore(max_entries=1)
+    await one.put("a", _entry(time.monotonic() + 60))
+    assert await one.consume("a") is not None
+
+    # Default max_entries is exactly 1024 (kills 1024 -> 1023 / 1025)
+    now = [100.0]
+    default_store = InMemoryStateStore(clock=lambda: now[0])
+    for i in range(1024):
+        await default_store.put(f"k-{i}", _entry(200.0 + i))
+    assert "k-0" in default_store._entries
+    await default_store.put("k-1024", _entry(2000.0))
+    assert "k-0" not in default_store._entries
+    assert len(default_store._entries) == 1024
+
+    # Exact expiry (now == expires_at) and past expiry (now > expires_at) are pruned on put
+    store = InMemoryStateStore(clock=lambda: now[0], max_entries=2)
+    await store.put("past", _entry(99.0))
+    await store.put("exact", _entry(100.0))
+    await store.put("live", _entry(101.0))
+    assert "past" not in store._entries
+    assert "exact" not in store._entries
+    assert "live" in store._entries
+
+    # Over-capacity store (> max_entries) still evicts oldest on new state (kills >= -> == / is)
+    store._entries["extra-1"] = _entry(102.0)
+    store._entries["extra-2"] = _entry(103.0)
+    assert len(store._entries) == 3
+    await store.put("fresh", _entry(104.0))
+    assert "live" not in store._entries
+
+
+def test_validate_oidc_claims_issuer_aud_list_exp_sub_and_nonce_boundaries() -> None:
+    cfg = provider_config(issuer="https://m.example.com", client_id="cid")
+    # issuer=None skips issuer comparison (kills L203 AddNot and IsNot -> Is)
+    no_iss_cfg = provider_config(issuer=None, client_id="cid")
+    _validate_oidc_claims(
+        {"iss": "https://anything.example", "aud": ["other", "cid"], "exp": 200, "sub": "u1"},
+        no_iss_cfg,
+        nonce=None,
+        now=100.0,
+    )
+    # Non-interned matching issuer + list aud + matching nonce succeed (kills != -> is, L208 AddNot)
+    non_interned_iss = "".join(list("https://m.example.com"))
+    assert id(non_interned_iss) != id(cfg.issuer)
+    _validate_oidc_claims(
+        {"iss": non_interned_iss, "aud": ["cid"], "exp": 200, "sub": "u1", "nonce": "mmm"},
+        cfg,
+        nonce="mmm",
+        now=100.0,
+    )
+    # Issuer mismatch both < and > config.issuer raises (kills != -> > / <)
+    for bad_iss in ("https://a.example.com", "https://z.example.com"):
+        with pytest.raises(OAuthTokenValidationError, match="issuer"):
+            _validate_oidc_claims(
+                {"iss": bad_iss, "aud": "cid", "exp": 200, "sub": "u1"},
+                cfg,
+                nonce=None,
+                now=100.0,
+            )
+    # exp exact boundary (now == exp), past (now > exp), and non-numeric exp (kills >= -> >, ==, is, or -> and)
+    for bad_exp, now_val in ((100, 100.0), (99, 100.0), ("bad", 100.0)):
+        with pytest.raises(OAuthTokenValidationError, match="expired|exp"):
+            _validate_oidc_claims(
+                {"iss": cfg.issuer, "aud": "cid", "exp": bad_exp, "sub": "u1"},
+                cfg,
+                nonce=None,
+                now=now_val,
+            )
+    # Non-str truthy sub raises (kills L215 or -> and)
+    with pytest.raises(OAuthTokenValidationError, match="subject"):
+        _validate_oidc_claims(
+            {"iss": cfg.issuer, "aud": "cid", "exp": 200, "sub": 12345},
+            cfg,
+            nonce=None,
+            now=100.0,
+        )
+    # Nonce mismatch both < and > expected nonce raises (kills != -> >)
+    for bad_nonce in ("aaa", "zzz"):
+        with pytest.raises(OAuthTokenValidationError, match="nonce"):
+            _validate_oidc_claims(
+                {"iss": cfg.issuer, "aud": "cid", "exp": 200, "sub": "u1", "nonce": bad_nonce},
+                cfg,
+                nonce="mmm",
+                now=100.0,
+            )
+
+
+async def test_jwks_kid_selection_order_no_kid_and_verify_iss_option(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key_a = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    key_z = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk_a = _jwks_for(key_a, "kid-a")["keys"][0]
+    jwk_z = _jwks_for(key_z, "kid-z")["keys"][0]
+    jwk_m = _jwks_for(_RSA_KEY, "kid-m")["keys"][0]
+    jwk_m_bad = _jwks_for(_RSA_KEY_2, "kid-m")["keys"][0]
+
+    # Put kid-a (< kid-m) and kid-z (> kid-m) BEFORE kid-m, plus a bad duplicate kid-m AFTER kid-m.
+    # Kills == -> >=, <=, is not AND break -> continue!
+    idp = FakeIdP()
+    idp.jwks = {"keys": [jwk_a, jwk_z, jwk_m, jwk_m_bad]}
+
+    seen_options: list[dict[str, Any]] = []
+    real_decode = pyjwt.decode
+
+    def spy_decode(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        seen_options.append(dict(kwargs.get("options", {})))
+        return real_decode(*args, **kwargs)
+
+    monkeypatch.setattr(pyjwt, "decode", spy_decode)
+
+    client = make_client(idp)
+    state, nonce, _ = await start_flow(client)
+    tok = make_id_token(nonce=nonce, _key=_RSA_KEY, _kid="kid-m")
+    idp.valid_codes["c-kid"] = {"access_token": "at", "token_type": "Bearer", "id_token": tok}
+    ex = await client.exchange_code("test", "c-kid", state, REDIRECT_URI)
+    assert ex.identity.sub == "sub-123"
+    assert seen_options[-1]["verify_iss"] is True
+
+    # Token with NO kid header matches first JWK (kills L272 AddNot and is -> is not)
+    idp.jwks = _jwks()
+    no_kid_cfg = provider_config(issuer=None)
+    client_no_iss = make_client(idp, config=no_kid_cfg)
+    state2, nonce2, _ = await start_flow(client_no_iss)
+    now = int(time.time())
+    no_kid_tok = pyjwt.encode(
+        {"aud": CLIENT_ID, "sub": "sub-nk", "exp": now + 300, "nonce": nonce2},
+        _RSA_KEY,
+        algorithm="RS256",
+    )
+    idp.valid_codes["c-nk"] = {
+        "access_token": "at",
+        "token_type": "Bearer",
+        "id_token": no_kid_tok,
+    }
+    ex2 = await client_no_iss.exchange_code("test", "c-nk", state2, REDIRECT_URI)
+    assert ex2.identity.sub == "sub-nk"
+    assert seen_options[-1]["verify_iss"] is False
+
+
+async def test_client_defaults_outbound_policy_token_parsing_and_error_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    registered_urls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(
+        "maistro.auth.oauth.configure_outbound_policy",
+        lambda *urls: registered_urls.append(urls),
+    )
+
+    class _CustomVerifier:
+        async def verify(
+            self,
+            id_token: str,
+            config: OAuthProviderConfig,
+            http: httpx.AsyncClient,
+            nonce: str | None,
+        ) -> dict[str, Any]:
+            return {"sub": "custom-sub"}
+
+    custom_v = _CustomVerifier()
+    now = [500.0]
+    store = InMemoryStateStore(clock=lambda: now[0])
+    idp = FakeIdP()
+    http = httpx.AsyncClient(transport=httpx.MockTransport(idp.handler))
+    cfg = provider_config()
+    client = OAuth2Client(
+        providers={cfg.name: cfg},
+        state_store=store,
+        http=http,
+        secret_resolver=lambda _n: None,
+        id_token_verifier=custom_v,
+        clock=lambda: now[0],
+    )
+    # Outbound policy received jwks_url and userinfo_url (kills L344/L345 or -> and)
+    assert JWKS_URL in registered_urls[-1]
+    assert USERINFO_URL in registered_urls[-1]
+    # Custom verifier retained (kills L352 or -> and)
+    assert client._verifier is custom_v
+
+    # Default state TTL is 600.0 and token lengths match 32 / 64 / 16 random bytes
+    _, state = await begin_login(client, "test", REDIRECT_URI)
+    entry = await store.consume(state)
+    assert entry is not None
+    assert entry.expires_at == 1100.0
+    assert len(state) == 43
+    assert len(entry.code_verifier) == 86
+    assert len(entry.nonce) == 22
+
+    # _token_post keyword-only event (kills L404 *, -> /,)
+    with pytest.raises(TypeError):
+        await client._token_post(cfg, {}, "exchange")  # type: ignore[misc]
+
+    # Network error during token POST raises OAuthExchangeError with network audit
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    def _boom(_req: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("unreachable")
+
+    err_client = OAuth2Client(
+        providers={cfg.name: cfg},
+        state_store=InMemoryStateStore(),
+        http=httpx.AsyncClient(transport=httpx.MockTransport(_boom)),
+        secret_resolver=lambda _n: None,
+        event_emitter=lambda e, p: events.append((e, p)),
+    )
+    with pytest.raises(OAuthExchangeError, match="token request"):
+        await err_client.refresh("test", "rt")
+    assert events[-1] == (
+        "auth.oauth.failed",
+        {"provider": "test", "stage": "refresh", "reason": "network"},
+    )
+
+    # _parse_token_response edge cases: non-JSON (L425), status 199 & 201, non-dict JSON, non-str access_token
+    for resp in (
+        httpx.Response(200, content=b"not-json"),
+        httpx.Response(199, json={"access_token": "at"}),
+        httpx.Response(201, json={"access_token": "at"}),
+        httpx.Response(200, json=["not-a-dict"]),
+        httpx.Response(200, json={"access_token": "at", "error": "bad"}),
+        httpx.Response(200, json={"access_token": 999}),
+    ):
+        with pytest.raises(OAuthExchangeError):
+            client._parse_token_response(resp, cfg, "exchange")
+
+    # Userinfo returning invalid JSON wraps ValueError into OAuthExchangeError (kills L512)
+    def _bad_userinfo(req: httpx.Request) -> httpx.Response:
+        if str(req.url) == USERINFO_URL:
+            return httpx.Response(200, content=b"not-json")
+        return httpx.Response(404)
+
+    ui_client = OAuth2Client(
+        providers={cfg.name: cfg},
+        state_store=InMemoryStateStore(),
+        http=httpx.AsyncClient(transport=httpx.MockTransport(_bad_userinfo)),
+        secret_resolver=lambda _n: None,
+    )
+    with pytest.raises(OAuthExchangeError, match="userinfo fetch"):
+        await ui_client._fetch_userinfo(cfg, OAuthToken(access_token="at", token_type="Bearer"))
+
+    # id_token sub succeeds even when userinfo has no sub (kills L483 or -> and)
+    no_ui_cfg = provider_config(userinfo_url=None)
+    idp2 = FakeIdP()
+    client2 = make_client(idp2, config=no_ui_cfg, verifier=custom_v)
+    s_ok, _, _ = await start_flow(client2)
+    idp2.valid_codes["c-sub"] = {"access_token": "at", "token_type": "Bearer", "id_token": "tok"}
+    # Non-interned provider and redirect_uri pass (kills L456 != -> is not)
+    ex_ok = await client2.exchange_code(
+        "".join(["te", "st"]), "c-sub", s_ok, "".join(list(REDIRECT_URI))
+    )
+    assert ex_ok.identity.sub == "custom-sub"
+
+    # Provider/redirect_uri mismatch in BOTH directions (< and >) raises OAuthStateError (kills L456 > / <)
+    p_mid = provider_config(name="mmm")
+    p_low = provider_config(name="aaa")
+    p_high = provider_config(name="zzz")
+    multi_client = OAuth2Client(
+        providers={"mmm": p_mid, "aaa": p_low, "zzz": p_high},
+        state_store=InMemoryStateStore(),
+        http=httpx.AsyncClient(transport=httpx.MockTransport(idp2.handler)),
+        secret_resolver=lambda _n: None,
+    )
+    for bad_prov in ("aaa", "zzz"):
+        _, s_m = await multi_client.authorize_url("mmm", "https://m.example/cb")
+        with pytest.raises(OAuthStateError):
+            await multi_client.exchange_code(bad_prov, "c", s_m, "https://m.example/cb")
+    for bad_uri in ("https://a.example/cb", "https://z.example/cb"):
+        _, s_u = await multi_client.authorize_url("mmm", "https://m.example/cb")
+        with pytest.raises(OAuthStateError):
+            await multi_client.exchange_code("mmm", "c", s_u, bad_uri)
+
+
+async def test_complete_login_kwonly_and_require_verified_email_truth_table() -> None:
+    idp = FakeIdP()
+    client = make_client(idp)
+    link_store = InMemoryIdentityLinkStore()
+    await link_store.link("test", "sub-123", "local-u1")
+    linker = IdentityLinker(store=link_store)
+
+    # Keyword-only enforcement (kills L617 *, -> /,)
+    with pytest.raises(TypeError):
+        await complete_login(client, linker, "test", "c", "s", REDIRECT_URI)  # type: ignore[misc]
+
+    async def _run(
+        *, email: str | None, email_verified: bool, require_verified: bool | None
+    ) -> str | None:
+        state, nonce, _ = await start_flow(client)
+        tok = make_id_token(nonce=nonce, email=email, email_verified=email_verified)
+        idp.valid_codes["c"] = {"access_token": "at", "token_type": "Bearer", "id_token": tok}
+        kwargs: dict[str, Any] = {
+            "provider": "test",
+            "code": "c",
+            "state": state,
+            "redirect_uri": REDIRECT_URI,
+        }
+        if require_verified is not None:
+            kwargs["require_verified_email"] = require_verified
+        uid, _ = await complete_login(client, linker, **kwargs)
+        return uid
+
+    # Default require_verified_email=False allows unverified email (kills L622, L633 AddNot / second and->or)
+    assert await _run(email="a@b.com", email_verified=False, require_verified=None) == "local-u1"
+    # require_verified_email=True blocks unverified email (kills L633 IsNot->Is, Delete_Not)
+    assert await _run(email="a@b.com", email_verified=False, require_verified=True) is None
+    # require_verified_email=True allows verified email (kills L633 first and->or, Delete_Not)
+    assert await _run(email="a@b.com", email_verified=True, require_verified=True) == "local-u1"
+    # require_verified_email=True allows missing email (email=None) (kills L633 IsNot->Is and both and->or)
+    assert await _run(email=None, email_verified=False, require_verified=True) == "local-u1"

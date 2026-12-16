@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from dataclasses import FrozenInstanceError
 
 import pytest
 
@@ -19,6 +20,12 @@ from maistro.memory.user_model import (
     fact_key,
     forget_fact,
     promote_evidence,
+)
+from maistro.memory.user_model.promotion import (
+    _Auditor,
+    _contradicted,
+    _seen,
+    _stale_or_tombstoned,
 )
 from maistro.security.sentinel.audit import InMemoryAuditLog
 
@@ -403,3 +410,136 @@ async def test_correction_needs_a_statement_and_refusals_are_audited() -> None:
     assert [(e.action, e.verdict) for e in await audit.get_entries(user_id="alice")] == [
         ("forget", "denied")
     ]
+
+
+async def test_promotion_mutation_contracts() -> None:
+    store = InMemoryUserModelStore()
+    audit = InMemoryAuditLog()
+
+    # L46: _Auditor is frozen
+    aud = _Auditor(audit, "alice")
+    with pytest.raises(FrozenInstanceError):
+        aud.acting_user_id = "bob"  # type: ignore[misc]
+
+    # L55, L156, L244, L273: keyword-only separators (*,)
+    with pytest.raises(TypeError):
+        await aud.record("a", "d", "allowed")  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        await promote_evidence(_memory("alice", "x"), "alice", store, audit)  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        await correct_fact("lin", "alice", "stmt", "r", store, audit)  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        await forget_fact("lin", "alice", "r", store, audit)  # type: ignore[misc]
+
+    # L66 (agent_id preserved), L95 (non-interned user_id), L101 (MemoryScope.USER allowed!)
+    alice_copy = "".join(["al", "ice"])
+    m1 = _memory(
+        "alice",
+        "prefers dark mode",
+        agent_id="agent-7",
+        scope=MemoryScope.USER,
+    )
+    f1 = await promote_evidence(m1, acting_user_id=alice_copy, store=store, audit_log=audit)
+    assert f1.owner_user_id == "alice"
+    assert (await audit.get_entries(user_id="alice"))[0].agent_id == "agent-7"
+
+    # L124 (_seen with non-interned memory_id)
+    assert _seen(f1, "".join([m1.memory_id[:4], m1.memory_id[4:]])) is True
+
+    # L41 & L202: REINFORCE_STEP=0.1 and min(1.0, head.confidence + REINFORCE_STEP)
+    # Seed a rev-1 fact at confidence=0.5 -> reinforce -> exactly 0.6 (kills 1.1, /, //, **)
+    m_low = _memory("alice", "uses vim")
+    f_low = await promote_evidence(m_low, acting_user_id="alice", store=store, audit_log=audit)
+    f_half = dataclasses.replace(
+        f_low, fact_id="f-half", revision=2, supersedes=f_low.fact_id, confidence=0.5
+    )
+    await store.append_revision(f_half)
+    f_reinf = await promote_evidence(
+        _memory("alice", "uses vim"), acting_user_id="alice", store=store, audit_log=audit
+    )
+    assert f_reinf.confidence == pytest.approx(0.6)
+    # Cap at 1.0 (kills min(2.0, ...))
+    f_high = dataclasses.replace(
+        f_reinf, fact_id="f-high", revision=4, supersedes=f_reinf.fact_id, confidence=0.95
+    )
+    await store.append_revision(f_high)
+    f_capped = await promote_evidence(
+        _memory("alice", "uses vim"), acting_user_id="alice", store=store, audit_log=audit
+    )
+    assert f_capped.confidence == pytest.approx(1.0)
+
+    # L260 (revision = head.revision + 1 on rev >= 2 -> kills << 1) & L264 (confidence=1.0 -> kills 0.0)
+    # & L233 (non-interned acting_user_id succeeds; foreign owner "zzz" > "aaa" still refused)
+    corrected = await correct_fact(
+        f_capped.lineage_id,
+        acting_user_id="".join(["al", "ice"]),
+        statement="aaa corrected",
+        reason="fix",
+        store=store,
+        audit_log=audit,
+    )
+    assert corrected.revision == f_capped.revision + 1
+    assert corrected.confidence == pytest.approx(1.0)
+
+    # Foreign owner "zzz" vs acting "aaa" ("zzz" > "aaa" -> kills NotEq_Lt on L233)
+    f_zzz = await promote_evidence(
+        _memory("zzz", "zzz fact"), acting_user_id="zzz", store=store, audit_log=audit
+    )
+    with pytest.raises(KeyError):
+        await correct_fact(
+            f_zzz.lineage_id,
+            acting_user_id="aaa",
+            statement="hijack",
+            reason="r",
+            store=store,
+            audit_log=audit,
+        )
+
+    # L117: _stale_or_tombstoned: corrected "aaa corrected" vs stale "zzz stale" ("aaa" < "zzz" kills Gt/GtE)
+    # AND equal non-interned statement is NOT stale (kills NotEq_IsNot)
+    key_vim = fact_key("alice", "uses vim")
+    err_stale = await _stale_or_tombstoned(store, key_vim, "zzz stale")
+    assert isinstance(err_stale, StaleEvidenceError)
+    assert await _stale_or_tombstoned(store, key_vim, "".join(["aaa ", "corrected"])) is None
+
+    # L136 (_contradicted excludes non-active/non-under_review facts even when fn returns True)
+    f_dead = await promote_evidence(
+        _memory("bob", "bob old fact"), acting_user_id="bob", store=store, audit_log=audit
+    )
+    await forget_fact(
+        f_dead.lineage_id, acting_user_id="bob", reason="bye", store=store, audit_log=audit
+    )
+    assert await _contradicted(store, "bob", "anything", _always) == []
+    # L136 (and -> or): ACTIVE fact with fn returning False must NOT be flagged as contradicted
+    await promote_evidence(
+        _memory("bob", "bob live fact"), acting_user_id="bob", store=store, audit_log=audit
+    )
+    assert await _contradicted(store, "bob", "unrelated", lambda _a, _b: False) == []
+
+    # L91 (auditor.write returns facts[0]) & L209 (returns contradicted[0] when all already seen)
+    store2 = InMemoryUserModelStore()
+    audit2 = InMemoryAuditLog()
+    c1 = await promote_evidence(
+        _memory("cara", "fact one"), acting_user_id="cara", store=store2, audit_log=audit2
+    )
+    c2 = await promote_evidence(
+        _memory("cara", "fact two"), acting_user_id="cara", store=store2, audit_log=audit2
+    )
+    contra_mem = _memory("cara", "contradicts both")
+    flagged = await promote_evidence(
+        contra_mem,
+        acting_user_id="cara",
+        store=store2,
+        audit_log=audit2,
+        contradiction_fn=_always,
+    )
+    assert flagged.lineage_id == c1.lineage_id  # L91: facts[0], not facts[-1]
+    assert c2.lineage_id != c1.lineage_id
+    replayed = await promote_evidence(
+        contra_mem,
+        acting_user_id="cara",
+        store=store2,
+        audit_log=audit2,
+        contradiction_fn=_always,
+    )
+    assert replayed.lineage_id == c1.lineage_id  # L209: contradicted[0], not contradicted[-1]

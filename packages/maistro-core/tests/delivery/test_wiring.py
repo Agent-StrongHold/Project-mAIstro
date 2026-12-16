@@ -83,3 +83,45 @@ async def test_dispatch_process_delivery_uses_log_channel() -> None:
     )
     assert result.status == "sent"
     assert result.provider_message_id == "log:room-1"
+
+
+@pytest.mark.asyncio
+async def test_dispatch_process_delivery_default_attempts_and_kwonly() -> None:
+    class _AlwaysFailChannel:
+        name = "flaky"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def send(self, target: DeliveryTarget, payload: DeliveryPayload) -> DeliveryResult:
+            self.calls += 1
+            return DeliveryResult(
+                target=target,
+                status="failed",
+                provider_message_id=None,
+                error="boom",
+                attempts=1,
+            )
+
+        async def health(self):  # pragma: no cover - unused here
+            raise NotImplementedError
+
+    ch = _AlwaysFailChannel()
+    reg = ChannelRegistry()
+    reg.register(ch)
+    configure_process_delivery_registry(reg)
+    # Default max_attempts must be exactly 3 (kills L71 NumberReplacer 2/4)
+    res = await dispatch_process_delivery(
+        DeliveryTarget(channel="flaky", address="a"),
+        DeliveryPayload(text="hi"),
+    )
+    assert res.attempts == 3
+    assert ch.calls == 3
+
+    # max_attempts must be keyword-only (kills L70 Mul_Div '*, -> /,')
+    with pytest.raises(TypeError):
+        await dispatch_process_delivery(  # type: ignore[misc]
+            DeliveryTarget(channel="flaky", address="a"),
+            DeliveryPayload(text="hi"),
+            2,
+        )

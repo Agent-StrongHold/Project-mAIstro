@@ -3,23 +3,29 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import time
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 
 import aiosqlite
 import pytest
 
+import maistro.events.envelope as envelope_mod
 from maistro.events.envelope import (
     MAX_EVENT_FIELD_BYTES,
     MAX_EVENT_FIELD_DEPTH,
+    EventAppendDispositionStore,
     EventEnvelope,
     EventPayloadTooLarge,
     EventStore,
     InMemoryEventStore,
     SqliteEventStore,
+    _structural_depth,
+    correlated,
     reconstruct_persisted_event,
 )
 from maistro.security.redact import REDACTED_FIELD
@@ -745,3 +751,206 @@ async def test_a_failed_sqlite_purge_commits_nothing_and_leaves_the_store_usable
         assert await store.append(EventEnvelope(type="e.3", workspace_id="ws-fail"))
     finally:
         await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_event_envelope_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exact contracts for bounds constants, signatures, correlation, list_stream, purge, and row decoding."""
+    assert MAX_EVENT_FIELD_BYTES == 262_144
+    assert MAX_EVENT_FIELD_DEPTH == 32
+    kw = inspect.Parameter.KEYWORD_ONLY
+    assert inspect.signature(EventPayloadTooLarge.__init__).parameters["field"].kind is kw
+    assert inspect.signature(_structural_depth).parameters["stop_after"].kind is kw
+
+    for cls in (EventStore, InMemoryEventStore, SqliteEventStore):
+        sig = inspect.signature(cls.list_stream)
+        assert sig.parameters["after_sequence"].kind is kw
+        assert sig.parameters["after_sequence"].default == 0
+        assert sig.parameters["limit"].default == 100
+
+    sig_purge = inspect.signature(SqliteEventStore.purge_expired)
+    assert sig_purge.parameters["before"].kind is kw
+    assert sig_purge.parameters["limit"].default == 1_000
+
+    # @runtime_checkable protocols
+    mem = InMemoryEventStore()
+    assert isinstance(mem, EventStore)
+    assert isinstance(mem, EventAppendDispositionStore)
+
+    # _structural_depth on scalar returns exact 0 (not 1/-1)
+    assert _structural_depth("scalar", stop_after=5) == 0
+
+    # sequence=0 rejected (kills sequence < 0)
+    with pytest.raises(ValueError, match="sequence must be positive"):
+        EventEnvelope(type="t", workspace_id="ws", sequence=0)
+
+    # correlated() exact rules: no context, already-populated, partial fill, correlation_id fallback
+    ev_base = EventEnvelope(type="t", workspace_id="ws")
+    monkeypatch.setattr(envelope_mod, "current_execution_context", lambda: None)
+    assert correlated(ev_base) is ev_base
+
+    empty_ctx = SimpleNamespace(
+        project_id="",
+        run_id="",
+        node_run_id="",
+        attempt_id="",
+        invocation_id="",
+        session_id="",
+    )
+    monkeypatch.setattr(envelope_mod, "current_execution_context", lambda: empty_ctx)
+    assert correlated(ev_base) is ev_base
+
+    full_ctx = SimpleNamespace(
+        project_id="ctx-proj",
+        run_id="ctx-run",
+        node_run_id="ctx-nr",
+        attempt_id="ctx-att",
+        invocation_id="ctx-inv",
+        session_id="ctx-sess",
+    )
+    monkeypatch.setattr(envelope_mod, "current_execution_context", lambda: full_ctx)
+    ev_with_corr = EventEnvelope(type="t", workspace_id="ws", correlation_id="own-corr")
+    filled = correlated(ev_with_corr)
+    assert filled.run_id == "ctx-run"
+    assert filled.session_id == "ctx-sess"
+    assert filled.correlation_id == "own-corr"
+
+    ev_with_own_run = EventEnvelope(
+        type="t",
+        workspace_id="ws",
+        project_id="p",
+        run_id="own-run",
+        node_run_id="nr",
+        attempt_id="at",
+        invocation_id="in",
+        session_id="se",
+        correlation_id="",
+    )
+    filled_corr = correlated(ev_with_own_run)
+    assert filled_corr.correlation_id == "own-run"
+
+    ev_all_set = replace(ev_with_own_run, correlation_id="keep")
+    assert correlated(ev_all_set) is ev_all_set
+
+    monkeypatch.setattr(envelope_mod, "current_execution_context", lambda: None)
+
+    # list_stream limit boundaries (0 -> [], 1 -> [1 item]) on InMemoryEventStore & SqliteEventStore
+    await mem.append(EventEnvelope(type="e.1", workspace_id="ws-lim"))
+    await mem.append(EventEnvelope(type="e.2", workspace_id="ws-lim"))
+    assert await mem.list_stream("workspace:ws-lim", limit=0) == []
+    assert len(await mem.list_stream("workspace:ws-lim", limit=1)) == 1
+
+    conn = await aiosqlite.connect(":memory:")
+    try:
+        sql_store = SqliteEventStore(conn)
+        await sql_store.ensure_schema()
+
+        # Append with DISTINCT values for every column to verify _row_to_event indices L609-619
+        ev_distinct = EventEnvelope(
+            type="e.full",
+            stream_scope="scope-val",
+            project_id="proj-val",
+            run_id="run-val",
+            node_run_id="nr-val",
+            attempt_id="att-val",
+            invocation_id="inv-val",
+            session_id="sess-val",
+            correlation_id="corr-val",
+            causation_id="caus-val",
+            source="src-val",
+            actor_id="act-val",
+            payload={"k": "v"},
+            provenance={"p": "q"},
+        )
+        await sql_store.append(ev_distinct)
+        await sql_store.append(EventEnvelope(type="e.two", stream_scope="scope-val"))
+
+        assert await sql_store.list_stream("scope:scope-val", limit=0) == []
+        one_item = await sql_store.list_stream("scope:scope-val", limit=1)
+        assert len(one_item) == 1
+        loaded = one_item[0]
+        assert loaded.stream_scope == "scope-val"
+        assert loaded.project_id == "proj-val"
+        assert loaded.run_id == "run-val"
+        assert loaded.node_run_id == "nr-val"
+        assert loaded.attempt_id == "att-val"
+        assert loaded.invocation_id == "inv-val"
+        assert loaded.session_id == "sess-val"
+        assert loaded.correlation_id == "corr-val"
+        assert loaded.causation_id == "caus-val"
+        assert loaded.source == "src-val"
+        assert loaded.actor_id == "act-val"
+
+        # purge_expired limit=1 succeeds, deleting 0 rows returns 0 (kills limit<=1 and max(rowcount, 1))
+        assert await sql_store.purge_expired(before=0.0, limit=1) == 0
+
+        # _publish_table_health passes min_interval_s == 0.0
+        intervals: list[float] = []
+        monkeypatch.setattr(envelope_mod, "retention_health_probe_due", lambda _k: True)
+
+        async def _fake_sample(*_a: Any, **_kw: Any) -> object:
+            return object()
+
+        monkeypatch.setattr(envelope_mod, "sqlite_table_sample", _fake_sample)
+        monkeypatch.setattr(
+            envelope_mod,
+            "publish_retention_table_health",
+            lambda _k, _b, _s, *, min_interval_s: intervals.append(min_interval_s),
+        )
+        await sql_store._publish_table_health()
+        assert intervals == [0.0]
+    finally:
+        await conn.close()
+
+    # Fake conn: rowcount == -1 -> purge_expired returns 0 (kills max(rowcount, -1))
+    class _NegRowcountCursor:
+        rowcount = -1
+
+    class _NegRowcountConn:
+        async def execute(self, *_a: Any, **_kw: Any) -> _NegRowcountCursor:
+            return _NegRowcountCursor()
+
+        async def commit(self) -> None:
+            return None
+
+        async def rollback(self) -> None:
+            return None
+
+    monkeypatch.setattr(envelope_mod, "retention_health_probe_due", lambda _k: False)
+    assert await SqliteEventStore(_NegRowcountConn()).purge_expired(before=1.0, limit=1) == 0  # type: ignore[arg-type]
+
+    # Fake conn: append_with_disposition rolls back on Exception (L569) AND assigns sequence=1 when fetchone is None (L519)
+    class _NoneSeqCursor:
+        async def fetchone(self) -> None:
+            return None
+
+    class _NoneSeqConn:
+        def __init__(self, *, fail_insert: bool = False) -> None:
+            self.fail_insert = fail_insert
+            self.rolled_back = False
+
+        async def execute(self, sql: str, *_a: Any, **_kw: Any) -> _NoneSeqCursor:
+            if self.fail_insert and "INSERT INTO canonical_event_log" in sql:
+                raise RuntimeError("insert boom")
+            return _NoneSeqCursor()
+
+        async def commit(self) -> None:
+            return None
+
+        async def rollback(self) -> None:
+            self.rolled_back = True
+
+    ok_none_conn = _NoneSeqConn(fail_insert=False)
+    res_none = await SqliteEventStore(ok_none_conn).append_with_disposition(  # type: ignore[arg-type]
+        EventEnvelope(type="e.seq1", workspace_id="ws-seq1")
+    )
+    assert res_none.event.sequence == 1
+
+    fail_conn = _NoneSeqConn(fail_insert=True)
+    with pytest.raises(RuntimeError, match="insert boom"):
+        await SqliteEventStore(fail_conn).append_with_disposition(  # type: ignore[arg-type]
+            EventEnvelope(type="e.fail", workspace_id="ws-fail2")
+        )
+    assert fail_conn.rolled_back is True
+    assert isinstance(InMemoryEventStore(), EventStore)
+    assert isinstance(InMemoryEventStore(), EventAppendDispositionStore)

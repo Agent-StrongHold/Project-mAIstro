@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 
 from maistro_rsi.apply_agents import (
+    _DEFAULT_AGENT_TIMEOUT_S,
     OPENCODE_TEMPLATE,
     ApplyPatchError,
     command_apply_patch,
@@ -75,3 +76,41 @@ class TestCommandApplyPatch:
         await patch(sandbox, "/ws")
         assert sandbox.commands[0].startswith("opencode run --auto")
         assert OPENCODE_TEMPLATE == "opencode run --auto {prompt}"
+
+    @pytest.mark.asyncio
+    async def test_apply_agents_mutation_contracts(self, monkeypatch: pytest.MonkeyPatch):
+        # L30 (_DEFAULT_AGENT_TIMEOUT_S == 900) & L41 (keyword-only *,)
+        assert _DEFAULT_AGENT_TIMEOUT_S == 900
+        with pytest.raises(TypeError):
+            command_apply_patch("hi", "custom {prompt}")  # type: ignore[misc]
+
+        # L74 (logger.adebug output_tail=output[-400:]), L75 (exit_code != 0 kills > 0), L76 (error output[-400:])
+        long_output = "A" * 100 + "B" + "C" * 399  # len 500; [-400:] == "B" + "C"*399
+        seen_tails: list[str] = []
+        seen_timeouts: list[int] = []
+
+        class _RecordingSandbox:
+            def __init__(self, result: tuple[int, str]) -> None:
+                self.result = result
+
+            async def exec(self, command: str, timeout: int = 60) -> tuple[int, str]:
+                seen_timeouts.append(timeout)
+                return self.result
+
+        class _SpyLogger:
+            async def ainfo(self, _event: str, **_kw: object) -> None:
+                return None
+
+            async def adebug(self, _event: str, **kw: object) -> None:
+                seen_tails.append(str(kw["output_tail"]))
+
+        monkeypatch.setattr("maistro_rsi.apply_agents.logger", _SpyLogger())
+        patch = command_apply_patch("go")
+        await patch(_RecordingSandbox((0, long_output)), "/ws")
+        assert seen_timeouts == [900]
+        assert seen_tails == [long_output[-400:]]
+
+        # Negative exit_code (-1) must raise ApplyPatchError with exact output[-400:]
+        with pytest.raises(ApplyPatchError) as exc_info:
+            await patch(_RecordingSandbox((-1, long_output)), "/ws")
+        assert str(exc_info.value) == f"agent command exited -1: {long_output[-400:]}"

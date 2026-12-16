@@ -236,3 +236,89 @@ class TestValidateUrlNotPrivate:
         monkeypatch.setenv("MAISTRO_AUTH_ISSUER", "https://127.0.0.1/issuer")
         with pytest.raises(ValueError, match="resolves to private"):
             load_yaml_config(tmp_path / "missing.yaml")
+
+    def test_loader_mutation_contracts(
+        self,
+        _no_env: None,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        # L24 NotEq_Lt: scheme > "https" (e.g. "wss") must still raise ValueError
+        monkeypatch.setenv("MAISTRO_AUTH_ISSUER", "wss://example.com/issuer")
+        with pytest.raises(ValueError, match="must use HTTPS scheme"):
+            load_yaml_config(tmp_path / "missing.yaml")
+        monkeypatch.delenv("MAISTRO_AUTH_ISSUER")
+
+        # L47 OrWithAnd x2:
+        # - private-only IP (10.0.0.1: is_private=True, is_loopback=False, is_link_local=False) raises
+        monkeypatch.setenv("MAISTRO_AUTH_ISSUER", "https://10.0.0.1/issuer")
+        with pytest.raises(ValueError, match="resolves to private"):
+            load_yaml_config(tmp_path / "missing.yaml")
+        # - synthetic loopback-only IP (is_private=False, is_loopback=True, is_link_local=False) raises
+        monkeypatch.setattr(
+            "maistro.config.loader.socket.getaddrinfo",
+            lambda _h, _p: [(2, 1, 6, "", ("203.0.113.5", 0))],
+        )
+        monkeypatch.setattr(
+            "maistro.config.loader.ipaddress.ip_address",
+            lambda _s: type(
+                "_FakeIP", (), {"is_private": False, "is_loopback": True, "is_link_local": False}
+            )(),
+        )
+        monkeypatch.setenv("MAISTRO_AUTH_ISSUER", "https://loopback-only.example/issuer")
+        with pytest.raises(ValueError, match="resolves to private"):
+            load_yaml_config(tmp_path / "missing.yaml")
+        monkeypatch.delenv("MAISTRO_AUTH_ISSUER")
+        monkeypatch.undo()
+
+        # L89 ROUTER_API_KEY exact boundary: 31 warns; 32 and 33 do NOT warn
+        monkeypatch.setenv("ROUTER_API_KEY", "a" * 31)
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="maistro.config.loader"):
+            load_yaml_config(tmp_path / "missing.yaml")
+        assert "ROUTER_API_KEY is shorter than 32" in caplog.text
+
+        for length in (32, 33):
+            monkeypatch.setenv("ROUTER_API_KEY", "a" * length)
+            caplog.clear()
+            with caplog.at_level("WARNING", logger="maistro.config.loader"):
+                load_yaml_config(tmp_path / "missing.yaml")
+            assert "ROUTER_API_KEY is shorter than 32" not in caplog.text
+        monkeypatch.delenv("ROUTER_API_KEY")
+
+        # L97 JWT_SECRET exact boundary: 31 raises; 32 and 33 succeed
+        monkeypatch.setenv("JWT_SECRET", "j" * 31)
+        with pytest.raises(ValueError, match="JWT_SECRET must be at least 32"):
+            load_yaml_config(tmp_path / "missing.yaml")
+        for length in (32, 33):
+            monkeypatch.setenv("JWT_SECRET", "j" * length)
+            load_yaml_config(tmp_path / "missing.yaml")
+        monkeypatch.delenv("JWT_SECRET")
+
+        # L102 MAISTRO_WEBHOOK_SECRET exact boundary: 15 raises; 16 and 17 succeed
+        monkeypatch.setenv("MAISTRO_WEBHOOK_SECRET", "w" * 15)
+        with pytest.raises(ValueError, match="MAISTRO_WEBHOOK_SECRET must be at least 16"):
+            load_yaml_config(tmp_path / "missing.yaml")
+        for length in (16, 17):
+            monkeypatch.setenv("MAISTRO_WEBHOOK_SECRET", "w" * length)
+            load_yaml_config(tmp_path / "missing.yaml")
+        monkeypatch.delenv("MAISTRO_WEBHOOK_SECRET")
+
+        # L132-135 auth_url_vars must_be_public flags
+        monkeypatch.setenv("MAISTRO_AUTH_CLIENT_ID", "not-a-url-client-id")
+        monkeypatch.setenv("MAISTRO_AUTH_CLIENT_SECRET", "not-a-url-secret")
+        cfg = load_yaml_config(tmp_path / "missing.yaml")
+        assert cfg.auth.client_id == "not-a-url-client-id"
+        assert cfg.auth.client_secret == "not-a-url-secret"
+        monkeypatch.delenv("MAISTRO_AUTH_CLIENT_ID")
+        monkeypatch.delenv("MAISTRO_AUTH_CLIENT_SECRET")
+
+        monkeypatch.setenv("MAISTRO_AUTH_AUTHORIZATION_URL", "http://example.com/auth")
+        with pytest.raises(ValueError, match="must use HTTPS scheme"):
+            load_yaml_config(tmp_path / "missing.yaml")
+        monkeypatch.delenv("MAISTRO_AUTH_AUTHORIZATION_URL")
+
+        monkeypatch.setenv("MAISTRO_AUTH_TOKEN_URL", "http://example.com/token")
+        with pytest.raises(ValueError, match="must use HTTPS scheme"):
+            load_yaml_config(tmp_path / "missing.yaml")

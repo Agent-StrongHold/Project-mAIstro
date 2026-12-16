@@ -4,6 +4,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+import services.dag_recovery as cadence_module
 from services.dag_execution_scope import DagExecutionScope
 
 from maistro.events.bus import EventBus
@@ -418,3 +419,28 @@ async def test_canonical_recovery_events_returns_canonical_sink(
     assert isinstance(sink, CanonicalRecoveryEventSink)
     assert sink._runs is container.run_store
     assert sink._events is canonical_events
+
+
+@pytest.mark.asyncio
+async def test_recovery_cadence_default_interval_is_ten_seconds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    slept: list[float] = []
+
+    async def _zero() -> int:
+        return 0
+
+    async def _fake_sleep(delay: float) -> None:
+        slept.append(delay)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(cadence_module, "recover_stranded_dag_runs", _zero)
+    monkeypatch.setattr(cadence_module, "wake_due_dag_runs", _zero)
+    monkeypatch.setattr(cadence_module, "recover_stranded_registered_dag_runs", _zero)
+    monkeypatch.setattr(cadence_module, "wake_due_registered_dag_runs", _zero)
+    monkeypatch.setattr(cadence_module.asyncio, "sleep", _fake_sleep)
+
+    with pytest.raises(asyncio.CancelledError):
+        await cadence_module._run()
+
+    assert slept == [10.0]

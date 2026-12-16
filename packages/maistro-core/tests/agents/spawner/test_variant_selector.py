@@ -8,11 +8,17 @@ degenerate zero/one-variant cases.
 
 from __future__ import annotations
 
+import inspect
 from types import SimpleNamespace
 
 import pytest
 
-from maistro.agents.spawner.variant_selector import VariantSelector, VariantStats
+from maistro.agents.spawner import variant_selector as variant_selector_mod
+from maistro.agents.spawner.variant_selector import (
+    _SUCCESS_THRESHOLD,
+    VariantSelector,
+    VariantStats,
+)
 
 
 def _recipe(
@@ -316,3 +322,195 @@ def test_refresh_from_langfuse_noop_when_no_client():
     # _get_stats's `if self._lf` guard -- direct call here for explicitness.
     vs._refresh_from_langfuse("p")
     assert vs.get_stats("p") == {}
+
+
+def test_variant_selector_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L14/L22/L23/L31/L86 constants, defaults, keyword-only trace_id
+    assert _SUCCESS_THRESHOLD == 7.0
+    st0 = VariantStats(variant="v")
+    assert st0.mean_score == 0.0
+    assert st0.success_rate == 0.0
+    assert VariantSelector()._cache_ttl == 300
+    assert (
+        inspect.signature(VariantSelector.record_outcome).parameters["trace_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # L46 len(variants) == 1 returns variants[0] without touching stats (kills ==0, <1)
+    vs_one = VariantSelector()
+    assert vs_one.select(SimpleNamespace(prompt_variants=["only"])) == "only"
+
+    # L50/L51/L57/L59/L60 default min_samples=20, exploration_rate=0.1, round-robin modulo wrap
+    vs_rr = VariantSelector()
+    bare_recipe = SimpleNamespace(prompt_name="p-bare", prompt_variants=["a", "b", "c"])
+    # 20 total runs -> total_runs < 20 is False (kills <= 20 and min_samples=21);
+    # 19 total runs -> round-robin (kills min_samples=19)
+    for _ in range(19):
+        vs_rr.record_outcome("p-bare", "a", 8.0)
+    # 4 selections wrap cleanly: a, b, c, a -> rr_counters == 1 (kills % -> + / ** / - at L59 and L60)
+    picks = [vs_rr.select(bare_recipe) for _ in range(4)]
+    assert picks == ["a", "b", "c", "a"]
+    assert vs_rr._rr_counters["p-bare"] == 1
+
+    # Add 20th run -> Phase 2 exploration (default exploration_rate=0.1)
+    vs_rr.record_outcome("p-bare", "a", 8.0)
+    # random.random() == 0.1 must NOT explore (kills < -> <= AND exploration_rate=1.1)
+    monkeypatch.setattr(variant_selector_mod.random, "random", lambda: 0.1)
+    monkeypatch.setattr(variant_selector_mod.random, "choice", lambda seq: "EXPLORED")
+    beta_calls: list[tuple[int, int]] = []
+
+    def _spy_beta(alpha: int, beta: int) -> float:
+        beta_calls.append((alpha, beta))
+        return 0.5
+
+    monkeypatch.setattr(variant_selector_mod.random, "betavariate", _spy_beta)
+    assert vs_rr.select(bare_recipe) != "EXPLORED"
+
+    # random.random() == 0.05 < 0.1 MUST explore (kills exploration_rate=-0.9)
+    monkeypatch.setattr(variant_selector_mod.random, "random", lambda: 0.05)
+    assert vs_rr.select(bare_recipe) == "EXPLORED"
+
+    # L67/L68/L71/L74/L75 Thompson sampling exact alpha=successes+1, beta=failures+1
+    # Use successes=3, failures=5 -> alpha=4, beta=6 (3+1=4 distinct from 3&1=1, 3|1=3, 3^1=2, 3/1=3, 3//1=3,
+    # 3<<1=6, 3%1=0, 3*1=3, 3**1=3, 3>>1=1, 3-1=2; 5+1=6 distinct from all 11 other ops on (5, 1)!)
+    vs_ts = VariantSelector()
+    vs_ts._cache["p-ts"] = {
+        "a": VariantStats(variant="a", runs=8, successes=3, failures=5),
+        "b": VariantStats(variant="b", runs=0, successes=0, failures=0),
+        "c": VariantStats(variant="c", runs=4, successes=2, failures=2),
+    }
+    ts_recipe = SimpleNamespace(
+        prompt_name="p-ts",
+        prompt_variants=["a", "b", "c"],
+        min_samples_before_selection=1,
+        exploration_rate=0.0,
+    )
+    beta_calls.clear()
+    # random.random() for exploration (0.5 >= 0.0) and cold-start b (returns 0.0):
+    # betavariate returns 0.0 for a and -0.5 for c -> a wins (0.0 > -1.0 kills best_sample=-0.0 and not 1.0!)
+    rand_vals = iter([0.5, 0.0])
+    monkeypatch.setattr(variant_selector_mod.random, "random", lambda: next(rand_vals))
+    beta_ret = iter([0.0, -0.5])
+
+    def _spy_beta_vals(alpha: int, beta: int) -> float:
+        beta_calls.append((alpha, beta))
+        return next(beta_ret)
+
+    monkeypatch.setattr(variant_selector_mod.random, "betavariate", _spy_beta_vals)
+    # Also ensure b (runs==0) used random.random(), NOT betavariate (kills runs==0 -> -1 / <0)
+    assert vs_ts.select(ts_recipe) == "a"
+    assert beta_calls == [(4, 6), (3, 3)]
+
+    # Tie on sample == best_sample keeps FIRST variant (kills > -> >= at L75)
+    # And if all samples <= -1.0 (e.g. -1.5), best_variant stays variants[0] (kills best_sample=-2.0 and best_variant=variants[1/-1])
+    vs_tie = VariantSelector()
+    vs_tie._cache["p-tie"] = {
+        "first": VariantStats(variant="first", runs=2, successes=1, failures=1),
+        "second": VariantStats(variant="second", runs=2, successes=1, failures=1),
+    }
+    tie_recipe = SimpleNamespace(
+        prompt_name="p-tie",
+        prompt_variants=["first", "second"],
+        min_samples_before_selection=1,
+        exploration_rate=0.0,
+    )
+    monkeypatch.setattr(variant_selector_mod.random, "random", lambda: 0.5)
+    monkeypatch.setattr(variant_selector_mod.random, "betavariate", lambda a, b: 0.5)
+    assert vs_tie.select(tie_recipe) == "first"
+
+    monkeypatch.setattr(variant_selector_mod.random, "betavariate", lambda a, b: -1.5)
+    assert vs_tie.select(tie_recipe) == "first"
+
+    # L96/L101/L105 record_outcome: score == 7.0 is success (kills != and is not with non-identical float),
+    # mean_score uses true division (not //), and self._lf and trace_id requires BOTH
+    lf_calls: list[dict[str, object]] = []
+
+    class _RecordingLF:
+        def score(self, **kw: object) -> None:
+            lf_calls.append(dict(kw))
+
+    vs_rec = VariantSelector(langfuse_client=_RecordingLF())
+    vs_rec.record_outcome("pr", "v1", float("7.0"), trace_id=None)
+    assert vs_rec._cache["pr"]["v1"].successes == 1
+    assert not lf_calls  # kills `if self._lf or trace_id` when trace_id is None
+    vs_rec.record_outcome("pr", "v1", 8.0, trace_id="tr-1")
+    assert vs_rec._cache["pr"]["v1"].mean_score == pytest.approx(7.5)  # kills / -> //
+    assert len(lf_calls) == 1
+
+    # When self._lf is None and trace_id is set -> does NOT raise (kills `or` at L105)
+    vs_nolf = VariantSelector(langfuse_client=None)
+    vs_nolf.record_outcome("pr", "v1", 6.0, trace_id="tr-2")
+    assert vs_nolf._cache["pr"]["v1"].failures == 1
+
+    # L121/L122/L128/L136/L142/L145/L154 cache TTL boundary, exact page=1/limit=500, split("=", 1), >= threshold, exception swallowing
+    list_kwargs: list[dict[str, object]] = []
+
+    class _ScoreObj:
+        def __init__(self, comment: str, value: float) -> None:
+            self.comment = comment
+            self.value = value
+
+    class _SpyScoreClient:
+        def list(self, **kw: object) -> object:
+            list_kwargs.append(dict(kw))
+            return SimpleNamespace(data=[_ScoreObj("variant=k=v", 7.0)])
+
+    class _SpyLF:
+        client = SimpleNamespace(score=_SpyScoreClient())
+
+    clock = {"t": 100.0}
+    monkeypatch.setattr(variant_selector_mod, "time", SimpleNamespace(monotonic=lambda: clock["t"]))
+    vs_cache = VariantSelector(langfuse_client=_SpyLF(), cache_ttl=10)
+
+    # First fetch (prompt not in _cache, now - 0.0 >= 10): kills L122 `and -> or` (when prompt not in cache and now=5 < 10!)
+    clock["t"] = 5.0
+    fetched = vs_cache.get_stats("p-new")
+    assert list_kwargs[-1] == {"name": "variant_score", "page": 1, "limit": 500}
+    assert (
+        "k=v" in fetched
+    )  # kills split("=", 2) which would split "variant=k=v" into 3 parts -> [1] == "k"
+    assert fetched["k=v"].successes == 1  # kills >= -> > at L145 (score.value == 7.0)
+
+    # Cache hit at now - ts == 9.0 < 10; cache MISS at now - ts == 10.0 (kills < -> <= / != / is not)
+    clock["t"] = 14.0
+    vs_cache.get_stats("p-new")
+    assert len(list_kwargs) == 1
+    clock["t"] = 15.0
+    vs_cache.get_stats("p-new")
+    assert len(list_kwargs) == 2
+
+    # Cache_ts default 0.0 vs 1.0/-1.0: prompt in _cache with NO timestamp entry, ttl=10:
+    # at now=9.5 -> 9.5 - 0.0 < 10 (HIT! whereas 9.5 - (-1.0) = 10.5 >= 10 MISS!)
+    # at now=10.5 -> 10.5 - 0.0 >= 10 (MISS! whereas 10.5 - 1.0 = 9.5 < 10 HIT!)
+    vs_cache._cache["p-nots"] = {"x": VariantStats(variant="x", runs=1)}
+    vs_cache._cache_timestamps.pop("p-nots", None)
+    clock["t"] = 9.5
+    vs_cache.get_stats("p-nots")
+    assert len(list_kwargs) == 2  # HIT -> kills default -1.0
+    clock["t"] = 10.5
+    vs_cache.get_stats("p-nots")
+    assert len(list_kwargs) == 3  # MISS -> kills default 1.0
+
+    # L128 _get_stats catches Exception raised directly by _refresh_from_langfuse
+    monkeypatch.setattr(
+        vs_cache, "_refresh_from_langfuse", lambda _p: (_ for _ in ()).throw(RuntimeError("boom"))
+    )
+    clock["t"] = 50.0
+    assert "k=v" in vs_cache.get_stats("p-nots")
+
+    # L46 single-variant recipe returns early without touching _rr_counters (kills len==0 / <1)
+    vs_one = VariantSelector()
+    assert vs_one.select(SimpleNamespace(prompt_name="p-one", prompt_variants=["only"])) == "only"
+    assert vs_one._rr_counters == {}
+
+    # L154 _refresh_from_langfuse catches Langfuse exception internally without propagating
+    class _ExplodingLangfuse:
+        class api:
+            class score_v_2:
+                @staticmethod
+                def get(**_kw: Any) -> Any:
+                    raise RuntimeError("langfuse down")
+
+    vs_err = VariantSelector(langfuse_client=_ExplodingLangfuse())
+    vs_err._refresh_from_langfuse("p-err")
+    assert vs_err._cache == {}

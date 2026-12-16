@@ -8,11 +8,13 @@ skipping the isolation-guarantee assertions.
 from __future__ import annotations
 
 import asyncio
+import inspect
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+import maistro.tools.sandbox.docker as docker_mod
 from maistro.config.settings import SandboxSettings
 from maistro.tools.sandbox.docker import SandboxContainer, _shell_quote, create_sandbox
 
@@ -473,3 +475,154 @@ async def test_create_sandbox_passes_the_output_bound_through(tmp_path: Any) -> 
     ):
         container = await create_sandbox(workspace, settings=settings)
     assert container.max_output_bytes == 4096
+
+
+async def test_docker_defaults_logging_slices_negative_exits_and_parent_dir(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert docker_mod._LIFECYCLE_CLI_TIMEOUT_SECONDS == 120.0
+    cid = "0123456789abcdef9999"
+    container = SandboxContainer(cid, "/host")
+    assert container.ttl == 3600
+    assert inspect.signature(SandboxContainer.exec).parameters["timeout"].default == 60
+
+    # expired exact boundary (>) and large delta killing % mutation
+    container.created_at = 100.0
+    container.ttl = 10
+    with patch("maistro.tools.sandbox.docker.time.monotonic", return_value=110.0):
+        assert container.expired is False
+    with patch("maistro.tools.sandbox.docker.time.monotonic", return_value=205.0):
+        assert container.expired is True
+
+    # _safe_path rejects "..foo" which starts with ".." without "/../" (kills or -> and)
+    with pytest.raises(ValueError, match="Path traversal detected"):
+        SandboxContainer._safe_path("/workspace", "..foo")
+
+    # exec dangerous-command logging slices (command[:200], container[:12], dangers[:3])
+    warn_calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+    warning_calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+    info_calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+    async def _rec_awarn(*args: Any, **kwargs: Any) -> None:
+        warn_calls.append((args, kwargs))
+
+    async def _rec_awarning(*args: Any, **kwargs: Any) -> None:
+        warning_calls.append((args, kwargs))
+
+    async def _rec_ainfo(*args: Any, **kwargs: Any) -> None:
+        info_calls.append((args, kwargs))
+
+    monkeypatch.setattr(docker_mod.logger, "awarn", _rec_awarn)
+    monkeypatch.setattr(docker_mod.logger, "awarning", _rec_awarning)
+    monkeypatch.setattr(docker_mod.logger, "ainfo", _rec_ainfo)
+
+    long_cmd = "rm " + "x" * 247
+    with patch(
+        "maistro.tools.sandbox.docker.is_dangerous_command",
+        return_value=["d1", "d2", "d3", "d4"],
+    ):
+        rc, msg = await container.exec(long_cmd)
+    assert rc == 1
+    assert msg == "Command blocked by safety filter: d1, d2, d3"
+    assert warn_calls[-1][1]["command"] == long_cmd[:200]
+    assert warn_calls[-1][1]["container"] == cid[:12]
+
+    # write_file mkdir uses exact single parent directory (kills rsplit("/", 2))
+    cmds: list[str] = []
+
+    async def _rec_exec(command: str, timeout: int = 60) -> tuple[int, str]:
+        cmds.append(command)
+        return 0, ""
+
+    with patch.object(container, "exec", new=_rec_exec):
+        await container.write_file("sub/dir/a.txt", "hi")
+    assert cmds[0] == "mkdir -p -- /workspace/sub/dir"
+
+    # Negative exit codes (-1) fail read_file, write_file, and create_sandbox
+    with (
+        patch.object(container, "exec", new=AsyncMock(return_value=(-1, "sig"))),
+        pytest.raises(FileNotFoundError),
+    ):
+        await container.read_file("a.txt")
+    with (
+        patch.object(container, "exec", new=AsyncMock(return_value=(-1, "sig"))),
+        pytest.raises(OSError),
+    ):
+        await container.write_file("a.txt", "hi")
+    workspace = f"/tmp/maistro-workspace/{tmp_path.name}"
+    with (
+        patch(
+            "maistro.tools.sandbox.docker.asyncio.create_subprocess_exec",
+            new=AsyncMock(return_value=_FakeProc(stderr=b"sig", returncode=-1)),
+        ),
+        pytest.raises(RuntimeError, match="Failed to create sandbox: sig"),
+    ):
+        await create_sandbox(workspace, settings=SandboxSettings())
+
+    # destroy(): rc=None -> 0 logs ainfo(container_id[:12]); rc=1 logs awarning with err[:200];
+    # rc=-1 with empty stderr logs awarning with error=""; timeout logs awarn(container_id[:12])
+    info_calls.clear()
+    warning_calls.clear()
+    warn_calls.clear()
+    with patch(
+        "maistro.tools.sandbox.docker.asyncio.create_subprocess_exec",
+        new=AsyncMock(return_value=_FakeProc(stderr=b"", returncode=None)),
+    ):
+        await container.destroy()
+    assert len(info_calls) == 1
+    assert info_calls[0][1]["container_id"] == cid[:12]
+    assert warning_calls == []
+
+    with patch(
+        "maistro.tools.sandbox.docker.asyncio.create_subprocess_exec",
+        new=AsyncMock(return_value=_FakeProc(stderr=b"E" * 250, returncode=1)),
+    ):
+        await container.destroy()
+    assert len(warning_calls) == 1
+    assert warning_calls[0][1] == {
+        "container_id": cid[:12],
+        "exit_code": 1,
+        "error": "E" * 200,
+    }
+
+    with patch(
+        "maistro.tools.sandbox.docker.asyncio.create_subprocess_exec",
+        new=AsyncMock(return_value=_FakeProc(stderr=b"", returncode=-1)),
+    ):
+        await container.destroy()
+    assert len(warning_calls) == 2
+    assert warning_calls[1][1] == {
+        "container_id": cid[:12],
+        "exit_code": -1,
+        "error": "",
+    }
+
+    class _TimeoutProc:
+        returncode = None
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            await asyncio.sleep(60)
+            return b"", b""
+
+    with (
+        patch("maistro.tools.sandbox.docker._LIFECYCLE_CLI_TIMEOUT_SECONDS", 0.01),
+        patch(
+            "maistro.tools.sandbox.docker.asyncio.create_subprocess_exec",
+            new=AsyncMock(return_value=_TimeoutProc()),
+        ),
+    ):
+        await container.destroy()
+    assert warn_calls[-1][1]["container_id"] == cid[:12]
+
+    # create_sandbox(): container_name has exact 12-hex suffix & ainfo logs container_id[:12]
+    info_calls.clear()
+    with patch(
+        "maistro.tools.sandbox.docker.asyncio.create_subprocess_exec",
+        new=AsyncMock(return_value=_FakeProc(stdout=f"{cid}\n".encode(), returncode=0)),
+    ) as mock_run:
+        await create_sandbox(workspace, settings=SandboxSettings())
+    run_args = mock_run.call_args.args
+    cname = run_args[run_args.index("--name") + 1]
+    assert cname.startswith("maistro-sandbox-")
+    assert len(cname.removeprefix("maistro-sandbox-")) == 12
+    assert info_calls[-1][1]["container_id"] == cid[:12]

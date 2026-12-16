@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from maistro.cli._container.docker_runtime import DockerRuntime
 from maistro.cli._container.podman_runtime import PodmanRuntime
 
 # Captured at import: these tests assert DOCKER_HOST is *unchanged*, so they
@@ -102,4 +103,25 @@ class TestIsAvailable:
         fake_client = MagicMock()
         fake_client.ping.side_effect = RuntimeError("boom")
         runtime._client = fake_client
+        assert runtime.is_available() is False
+
+    def test_super_is_available_exception_and_instance_staticmethod(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Calling _find_socket on an instance kills L63 (RemoveDecorator @staticmethod)
+        monkeypatch.setattr(
+            "maistro.cli._container.podman_runtime.os.path.exists", lambda _p: False
+        )
+        assert PodmanRuntime()._find_socket() is None
+
+        # Raising directly from DockerRuntime.is_available kills L59 (ExceptionReplacer) & L61 (return False)
+        runtime = PodmanRuntime()
+        monkeypatch.setattr(
+            PodmanRuntime, "_find_socket", staticmethod(lambda: "/run/podman/podman.sock")
+        )
+
+        def boom(_self: object) -> bool:
+            raise RuntimeError("super-boom")
+
+        monkeypatch.setattr(DockerRuntime, "is_available", boom)
         assert runtime.is_available() is False

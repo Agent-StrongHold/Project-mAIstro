@@ -60,9 +60,13 @@ def _direct_test_mirror(test_root: Path, rel: Path, *, allow_flat: bool) -> Path
 
     if allow_flat and rel.parent != Path(".") and not (REPO / test_root / rel.parent).is_dir():
         parent_name = rel.parent.name
-        candidates = [f"test_{rel.stem}.py", f"test_{rel.stem}_{parent_name}.py"]
+        candidates = [
+            f"test_{parent_name}_{rel.stem}.py",
+            f"test_{rel.stem}_{parent_name}.py",
+            f"test_{rel.stem}.py",
+        ]
         if parent_name.endswith("s"):
-            candidates.append(f"test_{rel.stem}_{parent_name[:-1]}.py")
+            candidates.insert(2, f"test_{rel.stem}_{parent_name[:-1]}.py")
         for name in candidates:
             flat = test_root / name
             if (REPO / flat).is_file():
@@ -132,6 +136,18 @@ def resolve_package_tests(src: str) -> Path | None:
     direct = _direct_test_mirror(test_root, rel, allow_flat=True)
     if direct is not None:
         return direct
+
+    pkg_tests = package / "tests"
+    if (
+        package.name == "maistro-registry"
+        and test_root != pkg_tests
+        and (REPO / pkg_tests).is_dir()
+    ):
+        pkg_direct = _direct_test_mirror(pkg_tests, rel, allow_flat=True)
+        if pkg_direct is not None:
+            return pkg_direct
+        if rel.parent != Path(".") and any((REPO / pkg_tests).glob(f"test_{rel.parent.name}_*.py")):
+            return pkg_tests
 
     return _nearest_test_scope(test_root, rel)
 
@@ -228,6 +244,8 @@ def sources_for_test(test_path: str) -> list[str]:
 
 def _is_test_path(path: str) -> bool:
     parts = Path(path).parts
+    if "src" in parts and "tests" not in parts:
+        return False
     return "tests" in parts or any(part.startswith("test_") for part in parts[-1:])
 
 

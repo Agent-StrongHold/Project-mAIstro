@@ -172,3 +172,178 @@ def test_durable_tiers_set() -> None:
     assert MemoryTier.AFFIRMATION in DURABLE_TIERS
     assert MemoryTier.WISDOM in DURABLE_TIERS
     assert MemoryTier.OBSERVATION not in DURABLE_TIERS
+
+
+def test_episodic_memory_defaults_boundaries_and_string_guards() -> None:
+    base = EpisodicMemory(
+        memory_id="mid",
+        self_id="self-A",
+        tier=MemoryTier.OBSERVATION,
+        source=SourceKind.I_DID,
+        content="c",
+        weight=0.5,
+    )
+    assert base.affect == 0.0
+    assert base.confidence_at_creation == 0.0
+    assert base.surprise_delta == 0.0
+    assert base.immutable is False
+    assert base.reinforcement_count == 0
+    assert base.contradiction_count == 0
+    assert base.deleted is False
+
+    # Exact range boundaries (inclusive endpoints + midpoints + out-of-range)
+    for affect in (-1.0, -0.5, 0.5, 1.0):
+        m = EpisodicMemory(
+            memory_id="m",
+            self_id="s",
+            tier=MemoryTier.OBSERVATION,
+            source=SourceKind.I_DID,
+            content="c",
+            weight=0.5,
+            affect=affect,
+        )
+        assert m.affect == affect
+    with pytest.raises(ValueError, match="affect out of range"):
+        EpisodicMemory(
+            memory_id="m",
+            self_id="s",
+            tier=MemoryTier.OBSERVATION,
+            source=SourceKind.I_DID,
+            content="c",
+            weight=0.5,
+            affect=-1.5,
+        )
+
+    for conf in (0.0, 0.5, 1.0):
+        m = EpisodicMemory(
+            memory_id="m",
+            self_id="s",
+            tier=MemoryTier.OBSERVATION,
+            source=SourceKind.I_DID,
+            content="c",
+            weight=0.5,
+            confidence_at_creation=conf,
+        )
+        assert m.confidence_at_creation == conf
+    with pytest.raises(ValueError, match="confidence_at_creation out of range"):
+        EpisodicMemory(
+            memory_id="m",
+            self_id="s",
+            tier=MemoryTier.OBSERVATION,
+            source=SourceKind.I_DID,
+            content="c",
+            weight=0.5,
+            confidence_at_creation=-0.5,
+        )
+
+    for sd in (0.0, 0.5, 1.0):
+        m = EpisodicMemory(
+            memory_id="m",
+            self_id="s",
+            tier=MemoryTier.OBSERVATION,
+            source=SourceKind.I_DID,
+            content="c",
+            weight=0.5,
+            surprise_delta=sd,
+        )
+        assert m.surprise_delta == sd
+    with pytest.raises(ValueError, match="surprise_delta out of range"):
+        EpisodicMemory(
+            memory_id="m",
+            self_id="s",
+            tier=MemoryTier.OBSERVATION,
+            source=SourceKind.I_DID,
+            content="c",
+            weight=0.5,
+            surprise_delta=1.5,
+        )
+
+    # supersedes != memory_id allowed both when supersedes < memory_id and > memory_id
+    for sup in ("aaa", "zzz"):
+        m = EpisodicMemory(
+            memory_id="mid",
+            self_id="s",
+            tier=MemoryTier.OBSERVATION,
+            source=SourceKind.I_DID,
+            content="c",
+            weight=0.5,
+            supersedes=sup,
+        )
+        assert m.supersedes == sup
+    # Non-interned equal supersedes == memory_id rejected (kills == -> is)
+    with pytest.raises(ValueError, match="cannot supersede itself"):
+        EpisodicMemory(
+            memory_id="".join(["mem_", "dup_1"]),
+            self_id="s",
+            tier=MemoryTier.OBSERVATION,
+            source=SourceKind.I_DID,
+            content="c",
+            weight=0.5,
+            supersedes="".join(["mem_", "dup_1"]),
+        )
+
+    # Durable tier source checks: non-interned "i_did" accepted (kills != -> is not),
+    # and a source < "i_did" rejected (kills != -> >)
+    ok_durable = EpisodicMemory(
+        memory_id="d1",
+        self_id="s",
+        tier=MemoryTier.REGRET,
+        source="".join(["i_", "did"]),  # type: ignore[arg-type]
+        content="c",
+        weight=0.5,
+    )
+    assert ok_durable.source == SourceKind.I_DID
+    with pytest.raises(ValueError, match="requires source=i_did"):
+        EpisodicMemory(
+            memory_id="d2",
+            self_id="s",
+            tier=MemoryTier.REGRET,
+            source=SourceKind.I_IMAGINED,
+            content="c",
+            weight=0.5,
+        )
+
+    class _LowSource(str):
+        value = "a_low"
+
+    with pytest.raises(ValueError, match="requires source=i_did"):
+        EpisodicMemory(
+            memory_id="d3",
+            self_id="s",
+            tier=MemoryTier.REGRET,
+            source=_LowSource("a_low"),  # type: ignore[arg-type]
+            content="c",
+            weight=0.5,
+        )
+
+    # Accomplishment check: non-interned tier string triggers check (kills == -> is),
+    # and tier < "accomplishment" without intent is allowed (kills == -> <=)
+    with pytest.raises(ValueError, match="ACCOMPLISHMENT requires non-empty intent"):
+        EpisodicMemory(
+            memory_id="a1",
+            self_id="s",
+            tier="".join(["accom", "plishment"]),  # type: ignore[arg-type]
+            source=SourceKind.I_DID,
+            content="c",
+            weight=0.5,
+            intent_at_time="",
+        )
+    low_tier = EpisodicMemory(
+        memory_id="a2",
+        self_id="s",
+        tier="a_tier",  # type: ignore[arg-type]
+        source=SourceKind.I_DID,
+        content="c",
+        weight=0.5,
+        intent_at_time="",
+    )
+    assert low_tier.tier == "a_tier"
+
+    # __setattr__: superseded_by write-once with non-interned name (kills == -> is),
+    # while another mutable field < "superseded_by" remains repeatedly mutable after superseded_by is set (kills <=)
+    base.superseded_by = "next"
+    with pytest.raises(AttributeError, match="settable only once"):
+        setattr(base, "".join(["superseded", "_by"]), "third")
+    base.deleted = True
+    base.deleted = False
+    assert base.deleted is False

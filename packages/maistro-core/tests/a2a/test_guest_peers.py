@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import subprocess
 import sys
 import threading
 import time
+from contextlib import asynccontextmanager
+from dataclasses import FrozenInstanceError
 from datetime import date, datetime
 from enum import Enum
 from pathlib import Path
@@ -15,8 +18,10 @@ from typing import Any
 import httpx
 import pytest
 
+import maistro.a2a.guest_peers as guest_peers_mod
 from maistro.a2a.delegation_context import DelegationContext
 from maistro.a2a.guest_peers import (
+    AuditLogger,
     DelegationResult,
     GuestPeerManager,
     InMemoryAuditLogger,
@@ -1003,3 +1008,138 @@ async def test_scanner_failure_fails_closed() -> None:
     assert verdict.clean is False
     assert verdict.blocked is True
     assert verdict.flags == ("warden_unavailable",)
+
+
+@pytest.mark.asyncio
+async def test_guest_peer_manager_contract_boundaries_and_timeouts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # PeerTrust: frozen=True and default supports_idempotency is False
+    plain_peer = PeerTrust(peer_name="p1", peer_url="https://peer.example")
+    assert plain_peer.supports_idempotency is False
+    with pytest.raises(FrozenInstanceError):
+        plain_peer.active = False  # type: ignore[misc]
+
+    # AuditLogger is @runtime_checkable
+    assert isinstance(InMemoryAuditLogger(), AuditLogger)
+
+    # Keyword-only boundaries on delegate & _post_delegation_task
+    assert (
+        inspect.signature(GuestPeerManager.delegate).parameters["idempotency_key"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(GuestPeerManager._post_delegation_task).parameters["idempotency_key"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # _WARDEN_UNSET identity check (is, not ==)
+    class _EqAllWarden:
+        def __eq__(self, other: object) -> bool:
+            return True
+
+    custom_warden = _EqAllWarden()
+    mgr_custom = GuestPeerManager(warden=custom_warden)
+    assert mgr_custom._warden is custom_warden
+
+    # _peer_auth_headers: non-interned "api_token" works (kills is); "< api_token" returns {} (kills <=)
+    token_peer = PeerTrust(
+        peer_name="tok",
+        peer_url="https://peer.example",
+        auth_method="".join(["api", "_token"]),
+        auth_credential="sec-123",
+    )
+    assert GuestPeerManager._peer_auth_headers(token_peer) == {"Authorization": "Bearer sec-123"}
+    other_method_peer = PeerTrust(
+        peer_name="other",
+        peer_url="https://peer.example",
+        auth_method="aaa_method",
+        auth_credential="sec-123",
+    )
+    assert GuestPeerManager._peer_auth_headers(other_method_peer) == {}
+
+    # reconcile & delegate timeout=30.0 + status_code 500 -> uncertain (not not_found)
+    timeouts: list[float] = []
+
+    class _FakeResp:
+        def __init__(self, status_code: int, body: dict[str, Any]) -> None:
+            self.status_code = status_code
+            self._body = body
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise RuntimeError(f"http {self.status_code}")
+
+        def json(self) -> dict[str, Any]:
+            return self._body
+
+    next_resp: list[_FakeResp] = []
+
+    class _FakeClient:
+        async def get(self, url: str, headers: dict[str, str] | None = None) -> _FakeResp:
+            return next_resp.pop(0)
+
+        async def post(
+            self,
+            url: str,
+            json: dict[str, Any] | None = None,
+            headers: dict[str, str] | None = None,
+        ) -> _FakeResp:
+            return next_resp.pop(0)
+
+    @asynccontextmanager
+    async def _fake_shared_client(*, timeout: float = 0.0):
+        timeouts.append(timeout)
+        yield _FakeClient()
+
+    monkeypatch.setattr(guest_peers_mod, "shared_client", _fake_shared_client)
+
+    mgr = GuestPeerManager(warden=_RecordingWarden())
+    mgr.register_peer(
+        PeerTrust(
+            peer_name="peer-x",
+            peer_url="https://peer.example",
+            supports_idempotency=True,
+            allowed_agents=("planner",),
+        )
+    )
+
+    # Reconcile with 500 -> status "uncertain" (kills == 404 -> >= 404) & timeout == 30.0
+    next_resp.append(_FakeResp(500, {}))
+    rec_err = await mgr.reconcile("peer-x", "key-500")
+    assert rec_err.status == "uncertain"
+    assert timeouts[-1] == 30.0
+
+    # Delegate with non-interned equal agent_id & idempotency_key succeeds (kills != -> is not)
+    ctx = _context("planner", delegation_key="mmm-key-1")
+    next_resp.append(_FakeResp(200, {"task_id": "t-ok"}))
+    ok = await mgr.delegate(
+        "peer-x",
+        "".join(["plan", "ner"]),
+        [{"role": "user", "content": "hi"}],
+        idempotency_key="".join(["mmm", "-key-1"]),
+        context=ctx,
+    )
+    assert ok.status == "submitted"
+    assert timeouts[-1] == 30.0
+
+    # context.delegating_agent < agent_id refused (kills L229 != -> >)
+    ctx_small_agent = _context("aaa-agent", delegation_key="mmm-key-2")
+    bad_agent = await mgr.delegate(
+        "peer-x",
+        "planner",
+        [{"role": "user", "content": "hi"}],
+        context=ctx_small_agent,
+    )
+    assert bad_agent.status == "rejected"
+
+    # idempotency_key < context.delegation_key refused (kills L314 != -> >)
+    bad_key = await mgr.delegate(
+        "peer-x",
+        "planner",
+        [{"role": "user", "content": "hi"}],
+        idempotency_key="aaa-smaller-key",
+        context=_context("planner", delegation_key="mmm-key-3"),
+    )
+    assert bad_key.status == "rejected"
+    assert "idempotency_key" in (bad_key.error or "")

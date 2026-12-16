@@ -5,7 +5,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from maistro_evolve.harness import EvalHarness
+from maistro_evolve import benchmarks as benchmarks_pkg
+from maistro_evolve.harness import EvalHarness, evidence_method
 from maistro_evolve.types import DAGTopology, EvalResult, EvalWeights, NodeGenome, PipelineGenome
 
 PROXY_NAMES = [
@@ -308,3 +309,58 @@ async def test_evaluate_genome_defaults_to_all_registered_benchmarks() -> None:
 
     results = await harness.evaluate_genome(_genome())
     assert {r.benchmark for r in results} == {"a", "b", "c"}
+
+
+@pytest.mark.asyncio
+async def test_harness_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L46 & L48: evidence_method dict, non-empty str, empty str, and truthy non-str non-dict
+    assert (
+        evidence_method(
+            EvalResult(benchmark="b", score=1.0, metadata={"evidence": {"method": "ast"}})
+        )
+        == "ast"
+    )
+    assert (
+        evidence_method(EvalResult(benchmark="b", score=1.0, metadata={"evidence": "custom-str"}))
+        == "custom-str"
+    )
+    assert (
+        evidence_method(EvalResult(benchmark="b", score=1.0, metadata={"evidence": ""}))
+        == "unverified"
+    )
+    assert (
+        evidence_method(EvalResult(benchmark="b", score=1.0, metadata={"evidence": 123}))
+        == "unverified"
+    )
+
+    # L82: keyword-only *, on register_benchmark
+    async def fake_runner(genome: PipelineGenome, llm_call: object) -> EvalResult:
+        return _fake_runner_result("x")
+
+    proxy_h = EvalHarness("proxy")
+    with pytest.raises(TypeError):
+        proxy_h.register_benchmark("x", fake_runner, "proxy")  # type: ignore[misc]
+
+    # L230: continue (not break) when first requested benchmark is missing on proxy harness
+    proxy_h._benchmarks.clear()
+    proxy_h.register_benchmark("second", fake_runner)
+    res_skip = await proxy_h.evaluate_genome(_genome(), benchmarks=["missing_first", "second"])
+    assert [r.benchmark for r in res_skip] == ["x"]
+
+    # L73 (Eq_Is), L120 (Eq_Is, NotEq_IsNot, NotEq_Lt), L183 (NotEq_IsNot), L198 (runnable or "none")
+    real_str = "".join(["re", "al"])
+    real_h = EvalHarness(real_str)  # type: ignore[arg-type]
+    real_h.register_benchmark("custom_real", fake_runner, fidelity="".join(["re", "al"]))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="cannot register zzz-fidelity"):
+        real_h.register_benchmark("bad_zzz", fake_runner, fidelity="zzz")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="custom_real"):
+        await real_h.evaluate_genome(_genome(), benchmarks=["no_such_adapter"])
+
+    # L164: unavailable_real reasons included when runners is empty (not replaced by "none")
+    monkeypatch.setattr(
+        benchmarks_pkg,
+        "available_real_benchmarks",
+        lambda: ({}, {"ifeval": "missing-corpus"}),
+    )
+    with pytest.raises(ValueError, match="ifeval: missing-corpus"):
+        EvalHarness("real")

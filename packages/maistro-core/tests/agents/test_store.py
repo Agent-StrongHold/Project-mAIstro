@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import re
+import sys
 import zipfile
 
 import pytest
@@ -552,3 +553,51 @@ async def test_import_gitagent_ignores_missing_soul_and_rules_files() -> None:
     assert name == "bare"
     assert store._souls["bare"] == ""
     assert store._rules["bare"] == ""
+
+
+@pytest.mark.asyncio
+async def test_agent_store_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L75 except ImportError when ReactStrategy import fails falls back to DirectStrategy
+    store_imp = _store()
+    monkeypatch.setitem(sys.modules, "maistro.agents.strategies.react", None)  # type: ignore[arg-type]
+    await store_imp.create(
+        AgentIdentity(name="fallback-agent", reasoning_strategy="react"),
+        soul_content="hi",
+    )
+    assert isinstance(store_imp._agents["fallback-agent"]._strategy, DirectStrategy)
+
+    # L183 default_flow_style=False (block YAML, not inline "{...}")
+    # L186 (and vs or): when soul is already non-empty, prompt_manager.get_with_config must NOT overwrite it
+    pm_calls: list[str] = []
+
+    class _SpyPM:
+        async def upsert(self, name: str, content: str, *, label: str = "production") -> None:
+            return None
+
+        async def get_with_config(
+            self, name: str, *, label: str = "production"
+        ) -> tuple[str, dict[str, str]]:
+            pm_calls.append(name)
+            return ("OVERWRITTEN_BY_PM", {})
+
+    store_pm = _store(prompt_manager=_SpyPM())
+    await store_pm.create(AgentIdentity(name="soul-keep", tools=("t1",)), soul_content="local-soul")
+    exported = await store_pm.export_gitagent("soul-keep")
+    with zipfile.ZipFile(io.BytesIO(exported), "r") as zf:
+        raw_yaml = zf.read("soul-keep/agent.yaml").decode("utf-8")
+        assert not raw_yaml.lstrip().startswith("{")
+        assert "\nname: soul-keep\n" in f"\n{raw_yaml}"
+        assert zf.read("soul-keep/SOUL.md").decode("utf-8") == "local-soul"
+    assert pm_calls == []
+
+    # L207 yaml_files[0] vs [-1] (two agent.yaml entries in zip picks first)
+    # L208 rsplit("/", 1)[0] vs rsplit("/", 2)[0] (nested dir outer/inner/agent.yaml finds outer/inner/SOUL.md)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("outer/inner/agent.yaml", yaml.dump({"name": "first-nested"}))
+        zf.writestr("outer/inner/SOUL.md", "nested-soul")
+        zf.writestr("second/agent.yaml", yaml.dump({"name": "second-agent"}))
+    store_nested = _store()
+    imported_name = await store_nested.import_gitagent(buf.getvalue())
+    assert imported_name == "first-nested"
+    assert store_nested._souls["first-nested"] == "nested-soul"

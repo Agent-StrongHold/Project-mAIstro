@@ -162,9 +162,12 @@ async def test_entra_mutation_hardening_boundaries() -> None:
     with pytest.raises(FrozenInstanceError):
         key.tenant_id = OTHER_TENANT  # type: ignore[misc]
 
-    # Non-string truthy claim (e.g. int) fails closed with OAuthTokenValidationError, not TypeError
+    # Non-string truthy claims (int and bytes) fail closed with OAuthTokenValidationError,
+    # not TypeError (UUID(b"...") raises TypeError if the isinstance(value, str) guard is bypassed).
     with pytest.raises(OAuthTokenValidationError, match="valid tid claim"):
         EntraIdentityKey.from_claims({"tid": 12345, "oid": OBJECT})
+    with pytest.raises(OAuthTokenValidationError, match="valid tid claim"):
+        EntraIdentityKey.from_claims({"tid": TENANT.encode("ascii"), "oid": OBJECT})
 
     # EntraIdTokenVerifier.__init__ is keyword-only
     with pytest.raises(TypeError):

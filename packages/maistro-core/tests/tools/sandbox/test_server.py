@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -283,3 +284,52 @@ async def test_sandbox_destroy_missing_container() -> None:
     result = await sandbox_destroy("/missing")
     assert result["success"] is False
     assert result["error_code"] == "sandbox_not_found"
+
+
+async def test_sandbox_server_mcp_tools_timeout_cleanup_grep_and_exit_code_boundaries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # All 6 @mcp.tool() tools are registered on mcp
+    registered = {t.name for t in await server.mcp.list_tools()}
+    assert {
+        "sandbox_exec",
+        "sandbox_read",
+        "sandbox_write",
+        "sandbox_glob",
+        "sandbox_grep",
+        "sandbox_destroy",
+    }.issubset(registered)
+
+    # Default timeout == 60
+    assert inspect.signature(sandbox_exec).parameters["timeout"].default == 60
+
+    # cleanup_all sets sandbox_containers_active gauge to exact 0
+    gauge_sets: list[float] = []
+    monkeypatch.setattr(server.sandbox_containers_active, "set", lambda val: gauge_sets.append(val))
+    await cleanup_all_containers()
+    assert gauge_sets == [0]
+
+    # _check_path catches ValueError from SandboxContainer._safe_path
+    monkeypatch.setattr(server, "is_blocked_path", lambda _p: False)
+    monkeypatch.setattr(
+        server.SandboxContainer,
+        "_safe_path",
+        staticmethod(lambda _base, _p: (_ for _ in ()).throw(ValueError("bad path"))),
+    )
+    blocked = server._check_path("weird")
+    assert blocked is not None
+    assert blocked["error_code"] == "blocked_path"
+
+    # _parse_grep_matches skips malformed lines via continue (not break)
+    grep_out = "no-colon-line\nno-second-colon:abc\nnot-digit:abc:text\nsrc/ok.py:42:hit\n"
+    assert server._parse_grep_matches(grep_out) == [
+        {"path": "src/ok.py", "line": 42, "text": "hit"}
+    ]
+
+    # Negative exit_code (-1) is treated as failure (kills exit_code == 0 -> <= 0)
+    fake = _FakeContainer()
+    fake.exec_result = (-1, "killed by signal")
+    with patch("maistro.tools.sandbox.server._get_or_create", new=AsyncMock(return_value=fake)):
+        neg = await sandbox_exec("/ws", "echo hi")
+    assert neg["success"] is False
+    assert neg["exit_code"] == -1

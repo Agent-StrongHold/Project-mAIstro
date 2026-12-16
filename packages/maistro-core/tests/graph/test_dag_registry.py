@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import inspect
+from dataclasses import FrozenInstanceError
 from typing import Any, ClassVar
 
 import pytest
@@ -264,3 +266,83 @@ async def test_invoke_without_inputs_does_not_inject_runtime_key() -> None:
 
     await invoke_dag_agent("noinputs", registry=reg, runner=_runner)
     assert "_runtime_inputs" not in captured["snap"]
+
+
+def test_dag_registry_descriptor_frozen_defaults_kwonly_filters_and_validation_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Frozen DagAgentDescriptor & default version == 1
+    desc = DagAgentDescriptor(
+        agent_id="dag:x",
+        dag_id="x",
+        name="X",
+        description="",
+        use_case="generic",
+        project_id=None,
+        snapshot={},
+    )
+    assert desc.version == 1
+    with pytest.raises(FrozenInstanceError):
+        desc.name = "Y"  # type: ignore[misc]
+
+    # Keyword-only API boundaries
+    assert (
+        inspect.signature(DagRegistry.register).parameters["project_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(DagRegistry.list_agents).parameters["project_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(invoke_dag_agent).parameters["registry"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # name/description fallback `or` (not `and`) + non-interned filter equality (kills != -> is not)
+    reg = DagRegistry()
+    d_named = reg.register(
+        {**_ok_dag("named"), "name": "Human Name", "description": "Human Desc", "use_case": "uc-1"},
+        project_id="proj-1",
+    )
+    assert d_named.name == "Human Name"
+    assert d_named.description == "Human Desc"
+    d_fallback = reg.register(
+        {**_ok_dag("fb"), "name": "", "description": "", "use_case": "uc-2"},
+        project_id="proj-2",
+    )
+    assert d_fallback.name == "fb"
+    assert d_fallback.description == ""
+
+    filtered = reg.list_agents(
+        project_id="".join(["proj", "-1"]),
+        use_case="".join(["uc", "-1"]),
+    )
+    assert [d.dag_id for d in filtered] == ["named"]
+
+    # Validation report filtering: exactly first 3 findings with severity == "error"
+    # Includes "< error" ("aaa"), "> error" ("warning"), and 4 non-interned "error" findings
+    class _FakeFinding:
+        def __init__(self, severity: str, message: str) -> None:
+            self.severity = severity
+            self.message = message
+
+    class _FakeReport:
+        is_valid = False
+        error_count = 4
+        findings = [
+            _FakeFinding("aaa", "below-err"),
+            _FakeFinding("warning", "above-err"),
+            _FakeFinding("".join(["er", "ror"]), "err-1"),
+            _FakeFinding("".join(["er", "ror"]), "err-2"),
+            _FakeFinding("".join(["er", "ror"]), "err-3"),
+            _FakeFinding("".join(["er", "ror"]), "err-4"),
+        ]
+
+    with pytest.raises(ValueError) as exc_info:
+        reg.register(_ok_dag("bad"), validator=lambda _dag: _FakeReport())
+    msg = str(exc_info.value)
+    assert "['err-1', 'err-2', 'err-3']" in msg
+    assert "err-4" not in msg
+    assert "below-err" not in msg
+    assert "above-err" not in msg

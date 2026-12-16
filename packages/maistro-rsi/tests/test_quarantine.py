@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+
 import pytest
 
 from maistro.security._types import WardenVerdict
@@ -87,6 +89,8 @@ class TestQuarantineScan:
             adversarial_review=FakeAdversarialReview(approve=True),
         )
         assert approved.cleared is True
+        assert approved.requires_adversarial_review is True
+        assert approved.reason is None
 
         # Sensitive-surface diff, reviewer supplied and rejects -> never clears.
         rejected = await quarantine_scan(
@@ -96,6 +100,12 @@ class TestQuarantineScan:
             adversarial_review=FakeAdversarialReview(approve=False),
         )
         assert rejected.cleared is False
+        assert rejected.requires_adversarial_review is True
+        assert rejected.reason == "adversarial_review_rejected"
+        assert (
+            inspect.signature(quarantine_scan).parameters["adversarial_review"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
 
     @pytest.mark.asyncio
     async def test_flags_surface_warden_flags_verbatim(self):

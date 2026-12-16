@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import inspect
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from maistro_canvas.canvas.asset_compositor import (
     RenderPlan,
+    _compose_transforms,
+    _matching_volumes,
+    _resolve_skin_name,
+    _serialise_render_style,
+    _serialise_world_style,
     build_scene_graph,
     compile_personalization,
     compose_prompt,
@@ -468,3 +476,189 @@ def test_plan_render_inline_definition_resolves_base_prompt():
     plan = plan_render(canvas_id="c", instances=[cloud], world_style=_ws())
     [r] = plan.rendered
     assert "a wispy cloud" in r.prompt
+
+
+def _fresh(s: str) -> str:
+    return s.encode("ascii").decode("ascii")
+
+
+def test_asset_compositor_mutation_contracts() -> None:
+    # 1. Transform rotation modulo 360.0 (200 + 200) % 360.0 == 40.0
+    t = _compose_transforms(Transform(rotation=200.0), Transform(rotation=200.0))
+    assert t.rotation == pytest.approx(40.0)
+
+    # 2. >256 instances to kill int `is not` caching on len(seen)/len(by_id)/len(out)
+    many = [_instance(f"n-{i}") for i in range(260)]
+    assert len(build_scene_graph(many)) == 260
+    assert len(resolve_occlusion_order(many)) == 260
+
+    # 3. Duplicate instance_id in resolve_occlusion_order
+    with pytest.raises(ValueError, match="duplicate"):
+        resolve_occlusion_order([_instance("dup"), _instance("dup")])
+
+    # 4. Partial cycle: acyclic root + 2-node cycle reports ONLY cyclic nodes in error message
+    root = _instance("acyclic_top")
+    cyc1 = _instance("cyc1", parent_id="cyc2")
+    cyc2 = _instance("cyc2", parent_id="cyc1")
+    with pytest.raises(ValueError) as exc_sg:
+        build_scene_graph([root, cyc1, cyc2])
+    assert "cyc1" in str(exc_sg.value) and "cyc2" in str(exc_sg.value)
+    assert "acyclic_top" not in str(exc_sg.value)
+
+    occ_ok = _instance("ok_node")
+    occ_a = _instance("occ_a", occlusion=OcclusionHint(in_front_of=("occ_b",)))
+    occ_b = _instance("occ_b", occlusion=OcclusionHint(in_front_of=("occ_a",)))
+    with pytest.raises(OcclusionCycleError) as exc_occ:
+        resolve_occlusion_order([occ_ok, occ_a, occ_b])
+    assert "occ_a" in str(exc_occ.value) and "occ_b" in str(exc_occ.value)
+    assert "ok_node" not in str(exc_occ.value)
+
+    # 5. Self-loop with freshly allocated non-interned id
+    self_node = _instance(
+        _fresh("self_loop_node_xyz"),
+        occlusion=OcclusionHint(in_front_of=(_fresh("self_loop_node_xyz"),)),
+    )
+    with pytest.raises(OcclusionCycleError, match="self-loop"):
+        resolve_occlusion_order([self_node])
+
+    # 6. `behind` hint overrides z_index AND multi-parent indegree==0 waits for BOTH parents
+    a_beh = _instance("A", z_index=10, occlusion=OcclusionHint(behind=("B",)))
+    b_beh = _instance("B", z_index=0)
+    assert [i.instance_id for i in resolve_occlusion_order([a_beh, b_beh])] == ["A", "B"]
+
+    p1 = _instance("P1", z_index=0, occlusion=OcclusionHint(behind=("C",)))
+    p2 = _instance("P2", z_index=20, occlusion=OcclusionHint(behind=("C",)))
+    ch = _instance("C", z_index=1)
+    assert [i.instance_id for i in resolve_occlusion_order([p1, p2, ch])] == ["P1", "P2", "C"]
+
+    # 7. compile_personalization keyword-only `registry` + registry returning None
+    assert inspect.signature(compile_personalization).parameters["registry"].kind is (
+        inspect.Parameter.KEYWORD_ONLY
+    )
+    slot_inst = _instance(
+        "P",
+        definition="missing_def",
+        personalization=PersonalizationSlot(kind="child_name", binding="hero"),
+    )
+    res_none = compile_personalization(
+        [slot_inst], ChildProfile(profile_id="p", name="Ada"), registry=lambda _k: None
+    )
+    assert res_none[0].skin_binding == {"hero": "Ada"}
+
+    # 8. _resolve_skin_name with fresh strings, profile=None errors, pronouns fallback, < & > unknowns
+    profile = ChildProfile(profile_id="p", name="Ada", pronouns="she/her")
+    empty_pronouns = ChildProfile(profile_id="p2", name="Ada", pronouns="")
+    assert (
+        _resolve_skin_name(PersonalizationSlot(kind=_fresh("child_likeness"), binding="b"), profile)
+        == "ada"
+    )
+    assert (
+        _resolve_skin_name(PersonalizationSlot(kind=_fresh("child_name"), binding="b"), profile)
+        == "Ada"
+    )
+    assert (
+        _resolve_skin_name(PersonalizationSlot(kind=_fresh("pronouns"), binding="b"), profile)
+        == "she/her"
+    )
+    assert (
+        _resolve_skin_name(
+            PersonalizationSlot(kind=_fresh("pronouns"), binding="b"), empty_pronouns
+        )
+        == "they/them"
+    )
+    for k in ("child_likeness", "child_name", "pronouns"):
+        with pytest.raises(SkinBindingError):
+            _resolve_skin_name(PersonalizationSlot(kind=_fresh(k), binding="b"), None)
+    for bad_k in ("aaa", "zzz"):
+        with pytest.raises(SkinBindingError, match="Unknown"):
+            _resolve_skin_name(PersonalizationSlot(kind=bad_k, binding="b"), profile)
+
+    # 9. WorldStyle/RenderStyle serialization, _matching_volumes exact boundaries, compose_prompt merging
+    ws_empty = _ws(palette_anchors=())
+    assert "palette:" not in _serialise_world_style(ws_empty)
+    assert "palette: sage, cream" in _serialise_world_style(_ws())
+
+    rs_full = RenderStyle(style_token="ink", palette_override=("red", "blue"), line_weight=2.0)
+    rs_str = _serialise_render_style(rs_full)
+    assert "palette override: red, blue" in rs_str
+    assert "line weight: 2.0" in rs_str
+    assert "line weight:" not in _serialise_render_style(RenderStyle(style_token="ink"))
+
+    vol = StyleVolume(
+        page_range=(3, 5),
+        partial_world_style=WorldStylePartial(),
+        partial_render_style=RenderStyle(style_token="vol_tok"),
+    )
+    assert _matching_volumes([vol], 2) == []
+    assert _matching_volumes([vol], 3) == [vol]
+    assert _matching_volumes([vol], 5) == [vol]
+    assert _matching_volumes([vol], 6) == []
+
+    # StyleVolume partial_render_style merging when effective_render is None vs populated
+    p_none_base = compose_prompt(
+        world_style=_ws(),
+        style_volumes=[vol],
+        page_index=3,
+        render_style=None,
+        base_prompt="tree",
+        prompt_nudge="sunny",
+    )
+    assert "style: vol_tok" in p_none_base and "sunny" in p_none_base
+
+    p_no_nudge = compose_prompt(
+        world_style=_ws(),
+        style_volumes=[StyleVolume(page_range=(3, 5), partial_world_style=WorldStylePartial())],
+        page_index=3,
+        render_style=RenderStyle(style_token="base_tok"),
+        base_prompt="tree",
+        prompt_nudge=None,
+    )
+    assert "style: base_tok" in p_no_nudge
+
+    # Partial override: token-only overrides token and preserves base palette & line_weight
+    p_tok_only = compose_prompt(
+        world_style=_ws(),
+        style_volumes=[
+            StyleVolume(
+                page_range=(3, 5),
+                partial_world_style=WorldStylePartial(),
+                partial_render_style=RenderStyle(style_token="new_tok"),
+            )
+        ],
+        page_index=4,
+        render_style=rs_full,
+        base_prompt="tree",
+    )
+    assert "style: new_tok" in p_tok_only
+    assert "palette override: red, blue" in p_tok_only
+    assert "line weight: 2.0" in p_tok_only
+
+    # Partial override: palette+line_weight overrides those and preserves base style_token
+    p_pal_only = compose_prompt(
+        world_style=_ws(),
+        style_volumes=[
+            StyleVolume(
+                page_range=(3, 5),
+                partial_world_style=WorldStylePartial(),
+                partial_render_style=RenderStyle(
+                    style_token=None, palette_override=("gold",), line_weight=4.0
+                ),
+            )
+        ],
+        page_index=4,
+        render_style=rs_full,
+        base_prompt="tree",
+    )
+    assert "style: ink" in p_pal_only
+    assert "palette override: gold" in p_pal_only
+    assert "line weight: 4.0" in p_pal_only
+
+    # 10. PlannedRender and RenderPlan are frozen
+    plan = plan_render(canvas_id="c", instances=[_instance("A")], world_style=_ws())
+    with pytest.raises(FrozenInstanceError):
+        plan.canvas_id = "x"  # type: ignore[misc]
+    with pytest.raises(FrozenInstanceError):
+        plan.rendered[0].z_index = 9  # type: ignore[misc]
+
+    # 11. Non-wrapping rotation composition kills Add->Mul (10*20=200) and Mod->Sub (30-360=-330)
+    assert _compose_transforms(Transform(rotation=10.0), Transform(rotation=20.0)).rotation == 30.0

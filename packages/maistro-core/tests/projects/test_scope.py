@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
 from maistro.graph.definitions import GraphTemplate, Node
 from maistro.projects.authorization import (
@@ -10,6 +11,7 @@ from maistro.projects.authorization import (
     resolve_project_authorization,
 )
 from maistro.projects.scope import (
+    Project,
     ProjectIntegrityError,
     ProjectMembership,
     ProjectNotEmpty,
@@ -394,3 +396,31 @@ def test_graph_templates_are_workspace_wide_not_project_filed() -> None:
 
     assert template.workspace_id == "ws-1"
     assert "project_id" not in template.model_dump()
+
+
+def test_project_scope_model_validators_reject_blank_and_invalid_invariants() -> None:
+    with pytest.raises(ValidationError):
+        Project(workspace_id="ws-1", name="   ", parent_project_id="p-parent")
+    with pytest.raises(ValidationError):
+        Project(workspace_id="ws-1", name="Root", is_root=True, parent_project_id="p-parent")
+    with pytest.raises(ValidationError):
+        ProjectMembership(workspace_id="ws-1", project_id="p-1", principal_id="   ")
+    with pytest.raises(ValidationError):
+        ProjectMembership(
+            workspace_id="ws-1", project_id="p-1", principal_id="alice", grants={"  "}
+        )
+    with pytest.raises(ValidationError):
+        ProjectMembership(
+            workspace_id="ws-1",
+            project_id="p-1",
+            principal_id="alice",
+            grants={"read"},
+            delegable_grants={"write"},
+        )
+    with pytest.raises(ValidationError):
+        ProjectScopedResource(
+            workspace_id="ws-1",
+            project_id="p-1",
+            resource_id="r-1",
+            resource_type="   ",
+        )

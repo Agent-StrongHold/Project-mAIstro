@@ -400,3 +400,28 @@ class TestGateScriptsAreTargetable:
         assert module.resolve_package_tests(
             "packages/hive-conductor/backend/services/hitl_authorization.py"
         ) == Path("packages/hive-conductor/backend/tests/test_hitl_authorization_service.py")
+
+    def test_parent_prefixed_flat_mirror_takes_precedence_over_bare_stem(self, module):
+        """`self_model/types.py` resolves to `test_self_model_types.py`, not top-level `test_types.py`."""
+        assert module.resolve_package_tests(
+            "packages/maistro-turing/src/maistro_turing/self_model/types.py"
+        ) == Path("packages/maistro-turing/tests/test_self_model_types.py")
+
+    def test_maistro_registry_package_tests_not_shadowed_by_external_root(self, module):
+        """`maistro-registry` modules tested under `packages/maistro-registry/tests/` resolve there
+        when no direct mirror exists under `tests/tools/registry/`."""
+        assert module.resolve_package_tests(
+            "packages/maistro-registry/src/maistro_registry/citations.py"
+        ) == Path("packages/maistro-registry/tests/test_citations.py")
+        assert module.resolve_package_tests(
+            "packages/maistro-registry/src/maistro_registry/retrieval/corpus.py"
+        ) == Path("packages/maistro-registry/tests/test_retrieval_corpus.py")
+
+    def test_src_module_named_test_prefix_is_treated_as_production_source(self, module):
+        """Production modules under `src/` whose filename begins with `test_` (e.g. `test_paths.py`,
+        `test_inventory.py`) must expand and resolve as production sources, never as test files."""
+        src = "packages/maistro-registry/src/maistro_registry/test_paths.py"
+        assert module.expand([src]) == [src]
+        targets, unresolved = module._resolve_targets([src])
+        assert unresolved == []
+        assert targets == [(src, Path("packages/maistro-registry/tests/test_test_paths.py"))]

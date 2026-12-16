@@ -18,6 +18,7 @@ that cannot be honoured are asserted to be refused rather than silently split.
 
 from __future__ import annotations
 
+import inspect
 import logging
 import os
 
@@ -26,6 +27,8 @@ import pytest
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.testing.postgres import postgres_dsn
 from maistro.types.errors import ConfigError
+from maistro.workspaces import wiring as wiring_mod
+from maistro.workspaces.pg_store import PgWorkspaceStore
 from maistro.workspaces.store import InMemoryWorkspaceStore, WorkspaceStore
 from maistro.workspaces.wiring import WORKSPACE_PG_TABLES, wire_workspace_store
 
@@ -155,7 +158,6 @@ async def test_a_migrated_postgres_pool_yields_the_postgres_store() -> None:
 
     asyncpg = pytest.importorskip("asyncpg")
     from maistro.projects.pg_scope_store import PgProjectScopeStore
-    from maistro.workspaces.pg_store import PgWorkspaceStore
 
     pool = await asyncpg.create_pool(dsn, min_size=1, max_size=2)
     try:
@@ -173,7 +175,6 @@ def test_every_implementation_satisfies_the_protocol() -> None:
     structural check rather than a declaration of intent."""
     from maistro.projects.pg_scope_store import PgProjectScopeStore
     from maistro.projects.sqlite_scope_store import SqliteProjectScopeStore
-    from maistro.workspaces.pg_store import PgWorkspaceStore
     from maistro.workspaces.sqlite_store import SqliteWorkspaceStore
 
     implementations = [
@@ -191,7 +192,6 @@ def test_a_durable_store_refuses_a_project_store_that_cannot_join_its_transactio
     put the two writes back on either side of a crash boundary. The wiring
     never pairs them, so the pairing is refused where it would be made rather
     than served by a compensating path that cannot keep the promise."""
-    from maistro.workspaces.pg_store import PgWorkspaceStore
     from maistro.workspaces.sqlite_store import SqliteWorkspaceStore
 
     with pytest.raises(TypeError, match="#1121"):
@@ -206,3 +206,42 @@ def test_the_container_requires_the_workspace_tables_of_a_postgres_deployment() 
     from maistro.container import _REQUIRED_PG_TABLES
 
     assert set(WORKSPACE_PG_TABLES) <= set(_REQUIRED_PG_TABLES)
+
+
+class _MigratedPool:
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+
+    async def fetchval(self, _query: str, argument: str) -> bool:
+        self.asked.append(argument)
+        return True
+
+
+async def test_migrated_postgres_pool_stub_selects_pg_store_and_kwonly_contract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sig = inspect.signature(wire_workspace_store)
+    assert sig.parameters["project_store"].kind is inspect.Parameter.KEYWORD_ONLY
+
+    pool = _MigratedPool()
+    store = await wire_workspace_store(None, project_store=_pg_projects(), pg_pool=pool)
+    assert isinstance(store, PgWorkspaceStore)
+    assert pool.asked == [f"public.{table}" for table in WORKSPACE_PG_TABLES]
+
+    # Non-interned backend strings must compare by value (==), not identity (is),
+    # and unknown backends greater than "sqlite" must still fall through to memory.
+    non_interned_pg = "".join(["post", "gres"])
+    assert non_interned_pg == "postgres" and non_interned_pg is not "postgres"  # noqa: F632
+    monkeypatch.setattr(wiring_mod, "backend_of", lambda _ps: non_interned_pg)
+    store_pg = await wire_workspace_store(None, project_store=_pg_projects(), pg_pool=pool)
+    assert isinstance(store_pg, PgWorkspaceStore)
+
+    non_interned_sq = "".join(["sq", "lite"])
+    assert non_interned_sq == "sqlite" and non_interned_sq is not "sqlite"  # noqa: F632
+    monkeypatch.setattr(wiring_mod, "backend_of", lambda _ps: non_interned_sq)
+    with pytest.raises(ConfigError, match="no connection reached"):
+        await wire_workspace_store(None, project_store=_sqlite_projects())
+
+    monkeypatch.setattr(wiring_mod, "backend_of", lambda _ps: "zzz_custom")
+    fallback = await wire_workspace_store(None, project_store=InMemoryProjectScopeStore())
+    assert isinstance(fallback, InMemoryWorkspaceStore)

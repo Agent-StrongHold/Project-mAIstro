@@ -124,3 +124,12 @@ def test_questions_round_trip_through_the_served_shape() -> None:
     """
     for question in FIRST_RUN_QUESTIONS.values():
         assert FirstRunQuestion.model_validate(question.model_dump()) == question
+
+
+def test_first_run_question_defaults_config_and_non_interned_crypto_profile() -> None:
+    fresh_no_crypto = "no_crypto".encode("ascii").decode("ascii")
+    assert crypto_profile_to_modules(fresh_no_crypto) == []
+
+    q = FirstRunQuestion(key="k", label="L")
+    assert q.required is False
+    assert FirstRunQuestion.model_config.get("populate_by_name") is True

@@ -19,6 +19,7 @@ from maistro_rsi.sensitive_paths import (
     SENSITIVE_PATH_PATTERNS,
     matches_evaluator_oracle_pattern,
     matches_sensitive_pattern,
+    matches_test_control_path,
     normalize_touched_path,
 )
 
@@ -170,3 +171,10 @@ class TestNormalization:
     def test_repeated_leading_dot_slash_is_stripped_without_eating_dots(self) -> None:
         assert normalize_touched_path("././.github/workflows/ci.yml") == ".github/workflows/ci.yml"
         assert matches_sensitive_pattern("././.github/workflows/ci.yml")
+
+    def test_matches_test_control_path_bare_nested_and_non_basename(self) -> None:
+        assert matches_test_control_path("conftest.py") is True
+        assert matches_test_control_path("a/b/conftest.py") is True
+        assert matches_test_control_path("./pkg/pyproject.toml") is True
+        assert matches_test_control_path("conftest.py/ordinary.py") is False
+        assert matches_test_control_path("a/conftest.py/ordinary.py") is False

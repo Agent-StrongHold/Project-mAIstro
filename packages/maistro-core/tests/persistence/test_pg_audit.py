@@ -7,12 +7,14 @@ canned rows, so tests assert on emitted SQL/params, not just "didn't raise".
 
 from __future__ import annotations
 
+import inspect
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
+from maistro.persistence import pg_audit as pg_audit_mod
 from maistro.persistence.audit_pages import AUDIT_PAGE_INDEXES
 from maistro.persistence.pg_audit import PgAuditLog
 from maistro.security._types import AuditEntry as SentinelAuditEntry
@@ -549,3 +551,77 @@ async def test_a_second_purge_inside_the_probe_interval_probes_nothing(
 
     await log.purge_expired(before=datetime.now(UTC))
     assert len([c for c in conn.calls if c.method == "fetchrow"]) == probes_after_first
+
+
+@pytest.mark.asyncio
+async def test_pg_audit_mutation_contracts(
+    log: PgAuditLog, conn: FakeConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # L75 _SCHEMA_LOCK_KEY
+    assert pg_audit_mod._SCHEMA_LOCK_KEY == 0x6D61_6175
+
+    # L81/L167/L169/L225/L230/L248 keyword-only seams & default limits
+    assert (
+        inspect.signature(PgAuditLog.__init__).parameters["signer"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(PgAuditLog.purge_expired).parameters["before"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert inspect.signature(PgAuditLog.purge_expired).parameters["limit"].default == 1_000
+    assert (
+        inspect.signature(PgAuditLog.get_page).parameters["org_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert inspect.signature(PgAuditLog.get_page).parameters["limit"].default == 50
+    assert (
+        inspect.signature(PgAuditLog.get_entries).parameters["user_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # L180 limit <= 0 rejects -1 and allows 1
+    with pytest.raises(ValueError, match="limit must be positive"):
+        await log.purge_expired(before=datetime.now(UTC), limit=-1)
+    assert await log.purge_expired(before=datetime.now(UTC), limit=1) >= 0
+
+    # L198 result.rsplit(" ", 1)[-1]: test both "DELETE 7" and bare "7" (kills [1], [+1], [-2], [-0], [~1], [not 1], rsplit(" ", 0))
+    async def _del7(query: str, *args: Any) -> str:
+        return "DELETE 7"
+
+    monkeypatch.setattr(conn, "execute", _del7)
+    assert await log.purge_expired(before=datetime.now(UTC)) == 7
+
+    async def _bare7(query: str, *args: Any) -> str:
+        return "7"
+
+    monkeypatch.setattr(conn, "execute", _bare7)
+    assert await log.purge_expired(before=datetime.now(UTC)) == 7
+
+    # L220 _publish_table_health passes min_interval_s=0.0
+    published: list[dict[str, object]] = []
+    monkeypatch.setattr(pg_audit_mod, "retention_health_probe_due", lambda _k: True)
+
+    async def _fake_sample(*_a: object, **_kw: object) -> object:
+        return object()
+
+    monkeypatch.setattr(pg_audit_mod, "postgres_table_sample", _fake_sample)
+    monkeypatch.setattr(
+        pg_audit_mod,
+        "publish_retention_table_health",
+        lambda *a, **kw: published.append(dict(kw)),
+    )
+    await log._publish_table_health()
+    assert published and published[-1]["min_interval_s"] == 0.0
+
+    # L240 get_page passes postgres=True to page_query
+    pq_calls: list[dict[str, object]] = []
+    real_pq = pg_audit_mod.page_query
+
+    def _spy_pq(**kw: Any):
+        pq_calls.append(dict(kw))
+        return real_pq(**kw)
+
+    monkeypatch.setattr(pg_audit_mod, "page_query", _spy_pq)
+    await log.get_page()
+    assert pq_calls and pq_calls[-1]["postgres"] is True

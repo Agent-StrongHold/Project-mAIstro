@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
 from datetime import timedelta
 from typing import Any
 
@@ -15,9 +16,12 @@ from maistro.runs.model import AttemptStatus, CancellationCause, RunStatus
 from maistro.runs.reconciliation import AttemptLifecycleReconciler
 from maistro.runs.recovery_events import (
     RECOVERY_EVENT_TYPE,
+    CanonicalEventSink,
     CanonicalEventStoreSink,
     CanonicalRecoveryEventSink,
     RecoveryDispositionEvent,
+    RecoveryEventSink,
+    RunLookup,
 )
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 
@@ -290,3 +294,34 @@ async def test_canonical_event_store_sink_returns_appended_envelope() -> None:
     assert result.payload["disposition"] == "accepted"
     # The same envelope instance is returned.
     assert result is recorded.events[0]
+
+
+def test_recovery_events_mutation_contracts() -> None:
+    # L21 @dataclass(frozen=True, slots=True)
+    ev = RecoveryDispositionEvent(
+        run_id="r",
+        node_run_id="nr",
+        attempt_id="a",
+        attempt_status="failed",
+        node_run_status="failed",
+        cancellation_cause="none",
+        disposition="parked",
+        error=None,
+        source="src",
+    )
+    with pytest.raises(FrozenInstanceError):
+        ev.run_id = "other"  # type: ignore[misc]
+    assert not hasattr(ev, "__dict__")
+
+    # L67/L74/L81 @runtime_checkable on RecoveryEventSink, RunLookup, CanonicalEventSink
+    class _EmitStub:
+        async def emit(self, event: Any) -> Any:
+            return event
+
+    class _LookupStub:
+        async def get_run(self, run_id: str) -> Any:
+            return None
+
+    assert isinstance(_EmitStub(), RecoveryEventSink)
+    assert isinstance(_LookupStub(), RunLookup)
+    assert isinstance(_EmitStub(), CanonicalEventSink)

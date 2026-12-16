@@ -1,13 +1,21 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
+from starlette.requests import Request
 
+from maistro.identity import Principal
 from maistro.runs.model import AttemptStatus, RunStatus
 from maistro.runs.sources import ADMISSION_SOURCE, CHAT_SOURCE
+
+from ..execution import TuringAdmissionUnavailable
+from ..routes import chat as chat_module
+from ..routes.chat import ChatBody, _reply_from_record
 
 pytestmark = [pytest.mark.contract("behavioral")]
 
@@ -940,3 +948,196 @@ def test_chat_route_handles_a_request_without_middleware_verdict(monkeypatch):
         "run_id": "run-direct",
         "reply": "direct reply",
     }
+
+
+def test_chat_route_mutation_hardening(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # _reply_from_record reads the LAST node_run ([-1], not [0] / [not 1]) (L60).
+    multi_record: Any = SimpleNamespace(
+        node_runs=[
+            SimpleNamespace(result={"reply": "first"}),
+            SimpleNamespace(result={"reply": "last"}),
+        ]
+    )
+    assert _reply_from_record(multi_record) == "last"
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/v1/chat",
+        "headers": [],
+        "query_string": b"",
+    }
+    principal = Principal.from_legacy_dict({"id": "route-user"})
+
+    # 1) ValueError from sessions.resolve -> HTTP 400 (L93, L94).
+    class _ScopePlane:
+        project_store: Any = SimpleNamespace()
+
+        async def scope_for(self, _uid: str) -> tuple[str, str]:
+            return ("ws-1", "proj-1")
+
+        async def run_chat(self, **_kw: Any) -> Any:
+            raise AssertionError("should not run")
+
+    class _BadResolveState:
+        sessions: Any = SimpleNamespace(
+            resolve=lambda **_kw: (_ for _ in ()).throw(ValueError("invalid session id"))
+        )
+
+    monkeypatch.setattr(chat_module, "get_execution_plane", lambda: _ScopePlane())
+    monkeypatch.setattr(chat_module, "get_state", lambda: _BadResolveState())
+    with pytest.raises(HTTPException) as exc_400:
+        _await(chat_module.chat(ChatBody(message="hi"), Request(scope), principal))
+    assert exc_400.value.status_code == 400 and "invalid session id" in str(exc_400.value.detail)
+
+    # 2) TuringAdmissionUnavailable logs exc_info=True and raises HTTP 503 (L106).
+    class _UnavailablePlane(_ScopePlane):
+        async def run_chat(self, **_kw: Any) -> Any:
+            raise TuringAdmissionUnavailable("admission offline")
+
+    class _OkState:
+        sessions: Any = SimpleNamespace(resolve=lambda **_kw: object())
+        inbound_security: Any = SimpleNamespace()
+
+    monkeypatch.setattr(chat_module, "get_execution_plane", lambda: _UnavailablePlane())
+    monkeypatch.setattr(chat_module, "get_state", lambda: _OkState())
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=chat_module.__name__):
+        with pytest.raises(HTTPException) as exc_adm:
+            _await(chat_module.chat(ChatBody(message="hi"), Request(scope), principal))
+    assert exc_adm.value.status_code == 503
+    assert any(
+        isinstance(r.exc_info, tuple) and r.exc_info[0] is TuringAdmissionUnavailable
+        for r in caplog.records
+        if "admission" in r.msg
+    )
+
+    # 3) Security audit failure logs exc_info=True and raises HTTP 503 (L130).
+    ok_record: Any = SimpleNamespace(
+        run_id="r1",
+        run=SimpleNamespace(workspace_id="ws-1", status=RunStatus.COMPLETED, error=None),
+        node_runs=[SimpleNamespace(result={"reply": "ok"})],
+    )
+
+    class _RecordPlane(_ScopePlane):
+        def __init__(self, rec: Any) -> None:
+            self._rec = rec
+
+            async def _root(_ws: str) -> Any:
+                return SimpleNamespace(project_id="p1")
+
+            self.project_store = SimpleNamespace(root_for_workspace=_root)
+
+        async def run_chat(self, **_kw: Any) -> Any:
+            return self._rec
+
+    async def _boom_audit(*_a: Any, **_k: Any) -> None:
+        raise RuntimeError("audit fail")
+
+    class _BoomAuditState(_OkState):
+        inbound_security: Any = SimpleNamespace(audit_verdict=_boom_audit)
+
+    req_with_verdict = Request(dict(scope))
+    req_with_verdict.state.turing_inbound_verdict = SimpleNamespace(clean=True)
+    monkeypatch.setattr(chat_module, "get_execution_plane", lambda: _RecordPlane(ok_record))
+    monkeypatch.setattr(chat_module, "get_state", lambda: _BoomAuditState())
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=chat_module.__name__):
+        with pytest.raises(HTTPException) as exc_aud:
+            _await(chat_module.chat(ChatBody(message="hi"), req_with_verdict, principal))
+    assert exc_aud.value.status_code == 503
+    assert any(
+        isinstance(r.exc_info, tuple) and r.exc_info[0] is RuntimeError
+        for r in caplog.records
+        if "audit failed" in r.msg
+    )
+
+    # 4) Both CANCELLED (< COMPLETED) and FAILED (> COMPLETED) raise HTTP 503 (L133),
+    # even when node_runs has a valid reply (so bypassing L133 would return 200 instead of 503).
+    monkeypatch.setattr(chat_module, "get_state", lambda: _OkState())
+    for bad_status in (RunStatus.CANCELLED, RunStatus.FAILED):
+        bad_rec: Any = SimpleNamespace(
+            run_id="r-bad",
+            run=SimpleNamespace(workspace_id="ws-1", status=bad_status, error="boom"),
+            node_runs=[SimpleNamespace(result={"reply": "must not return"})],
+        )
+        monkeypatch.setattr(chat_module, "get_execution_plane", lambda _r=bad_rec: _RecordPlane(_r))
+        with pytest.raises(HTTPException) as exc_st:
+            _await(chat_module.chat(ChatBody(message="hi"), Request(dict(scope)), principal))
+        assert exc_st.value.status_code == 503
+
+    # 5) RuntimeError from _reply_from_record logs exc_info=True and raises exact HTTP 503 (L143-145).
+    empty_nr_rec: Any = SimpleNamespace(
+        run_id="r-empty",
+        run=SimpleNamespace(workspace_id="ws-1", status=RunStatus.COMPLETED, error=None),
+        node_runs=[],
+    )
+    monkeypatch.setattr(chat_module, "get_execution_plane", lambda: _RecordPlane(empty_nr_rec))
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=chat_module.__name__):
+        with pytest.raises(HTTPException) as exc_proj:
+            _await(chat_module.chat(ChatBody(message="hi"), Request(dict(scope)), principal))
+    assert exc_proj.value.status_code == 503
+    assert any(
+        isinstance(r.exc_info, tuple) and r.exc_info[0] is RuntimeError
+        for r in caplog.records
+        if "projection failed" in r.msg
+    )
+
+
+def test_execution_plane_abandon_unstarted_and_cancel_node_run_contracts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pin execution.py L228 (_settle_window guard) and L290 (non-terminal node_run cancellation)."""
+    plane = _new_execution_plane()
+    settled: list[tuple[str, str]] = []
+
+    async def _fake_settle(workspace_id: str, run_id: str) -> None:
+        settled.append((workspace_id, run_id))
+
+    async def _noop_cancel(_run_id: str | None) -> None:
+        pass
+
+    monkeypatch.setattr(plane, "_settle_window", _fake_settle)
+    monkeypatch.setattr(plane, "_cancel_incomplete_admission", _noop_cancel)
+
+    _await(plane._abandon_unstarted("ws-1", "run-1"))
+    assert settled == [("ws-1", "run-1")]
+    settled.clear()
+    _await(plane._abandon_unstarted(None, "run-1"))
+    assert settled == []
+
+    # L290: _cancel_execution transitions an active node_run that has no attempts to CANCELLED.
+    transitioned: list[tuple[str, RunStatus]] = []
+    orig_transition = plane.run_store.transition_node_run
+
+    async def _spy_transition(node_run_id: str, status: RunStatus, **kwargs: Any) -> Any:
+        transitioned.append((node_run_id, status))
+        return await orig_transition(node_run_id, status, **kwargs)
+
+    monkeypatch.setattr(plane.run_store, "transition_node_run", _spy_transition)
+
+    async def _cancel_no_attempt_node() -> None:
+        from maistro.graph import Graph, Node
+
+        workspace_id, project_id = await plane._scope_for("user")
+        graph = Graph(
+            workspace_id=workspace_id,
+            project_id=project_id,
+            name="node-only cancel",
+            nodes=[Node(node_id="n1", node_type="test", name="n1")],
+        )
+        run = await plane.run_store.create_run(
+            graph, actor_principal_id="user", initial_status=RunStatus.QUEUED
+        )
+        await plane.run_store.transition_run(run.run_id, RunStatus.RUNNING)
+        nr = await plane.run_store.create_node_run(run.run_id, node_id="n1")
+        await plane.run_store.transition_node_run(nr.node_run_id, RunStatus.QUEUED)
+        await plane.run_store.transition_node_run(nr.node_run_id, RunStatus.RUNNING)
+        transitioned.clear()
+        await plane._cancel_execution(run.run_id)
+        assert (nr.node_run_id, RunStatus.CANCELLED) in transitioned
+
+    _await(_cancel_no_attempt_node())

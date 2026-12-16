@@ -3,15 +3,22 @@
 import pytest
 
 from maistro.sandbox.backends.fake import FakeSandboxBackend
+from maistro.sandbox.network import EgressGrant, EgressMode
 from maistro.sandbox.policy import (
     BENCHMARK_EVAL,
     DEV_ONLY,
     TRUSTED_TOOL,
     UNTRUSTED_CODE,
+    ExecutionMode,
+    WorkloadPolicy,
     tier_satisfies,
 )
 from maistro.sandbox.protocol import SandboxProtocol
-from maistro.sandbox.selector import NoSuitableBackendError, SandboxSelector
+from maistro.sandbox.selector import (
+    NoSuitableBackendError,
+    SandboxSelector,
+    TierMismatchError,
+)
 
 
 class _StubBackend(FakeSandboxBackend):
@@ -165,3 +172,73 @@ class TestBuildConfigClamping:
         assert cfg.timeout_s == BENCHMARK_EVAL.max_timeout_s
         assert cfg.network is False
         assert cfg.min_isolation == BENCHMARK_EVAL.min_tier
+
+
+class TestSelectorMutationContracts:
+    def test_register_tier_mismatch_strongest_tier_and_error_formatting(self) -> None:
+        # L54: declared is None allowed; non-interned equal tier allowed; < and > mismatch refused
+        class _UndeclaredBackend(FakeSandboxBackend):
+            tier = None  # type: ignore[assignment]
+
+        sel = SandboxSelector()
+        assert sel.strongest_tier is None  # L70 empty -> None
+        sel.register("fake", _UndeclaredBackend())
+        sel.register("container", _backend("".join(["cont", "ainer"])))
+        sel.register("vm", _backend("vm"))
+        # L67 @property & L70 tiers[0] (3 tiers: vm, container, fake -> strongest is "vm", not [1] or [-1])
+        assert sel.strongest_tier == "vm"
+
+        with pytest.raises(TierMismatchError):
+            sel.register("container", _backend("bubblewrap"))  # "bubblewrap" < "container"
+        with pytest.raises(TierMismatchError):
+            sel.register("container", _backend("vm"))  # "vm" > "container"
+
+        # L87 supports_scoped_egress default False when backend omits attribute
+        class _NoScopedAttrBackend:
+            tier = "vm"
+
+            async def execute(self, *a, **kw):  # pragma: no cover
+                raise NotImplementedError
+
+        sel_egress = SandboxSelector()
+        sel_egress.register("vm", _NoScopedAttrBackend())  # type: ignore[arg-type]
+        scoped_policy = WorkloadPolicy(
+            min_tier="vm",
+            reason="needs scoped",
+            egress=EgressGrant(mode=EgressMode.SCOPED, allow=("example.com",), reason="test"),
+        )
+        with pytest.raises(Exception, match="scoped"):
+            sel_egress.select(scoped_policy)
+
+        # L92 empty available -> "Available: none."
+        empty_sel = SandboxSelector()
+        with pytest.raises(NoSuitableBackendError, match="Available: none\\."):
+            empty_sel.select(UNTRUSTED_CODE)
+
+        # L95 & L96: mode=None ("unstated") raising min_tier="fake" -> required="gvisor" ("gvisor" > "fake")
+        pol_unstated_raise = WorkloadPolicy(min_tier="fake", reason="test", mode=None)
+        with pytest.raises(
+            NoSuitableBackendError,
+            match="raised from 'fake' by the unstated mode floor",
+        ):
+            empty_sel.select(pol_unstated_raise)
+
+        # L95 & L96: mode=INTERACTIVE raising min_tier="fake" -> required="bubblewrap" ("bubblewrap" < "fake"!)
+        pol_interactive_raise = WorkloadPolicy(
+            min_tier="fake", reason="test", mode=ExecutionMode.INTERACTIVE
+        )
+        with pytest.raises(
+            NoSuitableBackendError,
+            match="raised from 'fake' by the interactive mode floor",
+        ):
+            empty_sel.select(pol_interactive_raise)
+
+        # L96: required == policy.min_tier (non-interned equal string) -> NO "raised from" clause
+        pol_same = WorkloadPolicy(
+            min_tier="".join(["gvi", "sor"]),  # type: ignore[arg-type]
+            reason="same",
+            mode=ExecutionMode.AUTONOMOUS,
+        )
+        with pytest.raises(NoSuitableBackendError) as exc_info:
+            empty_sel.select(pol_same)
+        assert "raised from" not in str(exc_info.value)

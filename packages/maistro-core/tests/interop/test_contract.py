@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
+from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
 import pytest
@@ -18,6 +18,7 @@ from maistro.interop import (
     validate_projection,
     validate_reference_set,
 )
+from maistro.interop.contract import _parse_version
 
 ROOT = Path(__file__).resolve().parents[4]
 PUBLISHED_ONTOLOGY = ROOT / "quality" / "shared-interop-ontology-v1.json"
@@ -294,3 +295,120 @@ def test_constructor_rejects_noncanonical_owner_and_identity() -> None:
             required_lineage=(),
             consumers={"builders": "M1"},
         )
+
+
+def test_interop_contract_mutation_contracts() -> None:
+    # L27/L49/L70 frozen=True, slots=True on ConceptSpec, RelationshipSpec, InteropOntology
+    cs = ConceptSpec(owner="maistro.runs", identity="run_id", revision="rev")
+    with pytest.raises(FrozenInstanceError):
+        cs.owner = "maistro.other"  # type: ignore[misc]
+    assert not hasattr(cs, "__dict__")
+
+    rs = RelationshipSpec("A", "B", "ownership", "exactly-one", "zero-or-many")
+    with pytest.raises(FrozenInstanceError):
+        rs.kind = "other"  # type: ignore[misc]
+    assert not hasattr(rs, "__dict__")
+
+    with pytest.raises(FrozenInstanceError):
+        INTEROP_ONTOLOGY_V1.status = "mutated"  # type: ignore[misc]
+    assert not hasattr(INTEROP_ONTOLOGY_V1, "__dict__")
+
+    def _base(**overrides: object) -> InteropOntology:
+        kwargs: dict[str, object] = dict(
+            version="2.1.0",
+            status="active",
+            issue=1,
+            principles=("one owner",),
+            concepts={
+                "A": ConceptSpec(owner="maistro.a", identity="a_id"),
+                "B": ConceptSpec(owner="maistro.b", identity="b_id"),
+                "C": ConceptSpec(owner="maistro.c", identity="c_id", parent="A", revision="rev"),
+            },
+            relationships={
+                "r": RelationshipSpec("A", "B", "ownership", "exactly-one", "zero-or-many")
+            },
+            required_lineage=(("A", "C"),),
+            consumers={"builders": "M1"},
+        )
+        kwargs.update(overrides)
+        return InteropOntology(**kwargs)  # type: ignore[arg-type]
+
+    # L101 issue <= 0 (1 succeeds, 0 and -1 fail) & L105 blank principle in non-empty tuple
+    ont = _base(issue=1)
+    assert ont.issue == 1
+    for bad_issue in (0, -1):
+        with pytest.raises(InteropContractError):
+            _base(issue=bad_issue)
+    with pytest.raises(InteropContractError):
+        _base(principles=("   ",))
+
+    # L138 non-blank relationship name with blank kind
+    with pytest.raises(InteropContractError):
+        _base(relationships={"r": RelationshipSpec("A", "B", "   ", "exactly-one", "zero-or-many")})
+
+    # L161/L173/L178 lineage validation: unknown child, second parent (> and <), duplicate non-interned same parent
+    with pytest.raises(InteropContractError, match="references an unknown concept"):
+        _base(required_lineage=(("A", "Ghost"),))
+    with pytest.raises(InteropContractError):
+        _base(required_lineage=(("A", "C"), ("B", "C")))
+    with pytest.raises(InteropContractError):
+        _base(required_lineage=(("B", "C"), ("A", "C")))
+    dup_parent_1 = "".join(["long_parent_", "alpha"])
+    dup_parent_2 = "".join(["long_parent_", "alpha"])
+    assert dup_parent_1 is not dup_parent_2
+    dup_same = _base(
+        concepts={
+            dup_parent_1: ConceptSpec(owner="maistro.a", identity="a_id"),
+            "C": ConceptSpec(owner="maistro.c", identity="c_id", parent=dup_parent_1),
+        },
+        relationships={},
+        required_lineage=((dup_parent_1, "C"), (dup_parent_2, "C")),
+    )
+    assert len(dup_same.required_lineage) == 2
+
+    # L188 declared parent absent from required_lineage: equal non-interned identity passes, smaller identity raises
+    same_id = _base(
+        concepts={
+            "Parent": ConceptSpec(owner="maistro.p", identity="shared_id"),
+            "Child": ConceptSpec(
+                owner="maistro.c", identity="".join(["shared", "_id"]), parent="Parent"
+            ),
+        },
+        relationships={},
+        required_lineage=(),
+    )
+    assert same_id.concept("Child").parent == "Parent"
+    with pytest.raises(InteropContractError):
+        _base(
+            concepts={
+                "Parent": ConceptSpec(owner="maistro.p", identity="zzz_id"),
+                "Child": ConceptSpec(owner="maistro.c", identity="aaa_id", parent="Parent"),
+            },
+            relationships={},
+            required_lineage=(),
+        )
+
+    # L195/L196 consumers loop & non-blank consumer with bad milestone
+    with pytest.raises(InteropContractError):
+        _base(consumers={"builders": "not-a-milestone"})
+
+    # L216/L222 validate_projection blank string identity & integer revision boundaries (1 ok, 0/-1 fail)
+    with pytest.raises(InteropContractError):
+        ont.validate_projection("C", {"c_id": "   ", "rev": 1})
+    assert ont.validate_projection("C", {"c_id": "c-1", "rev": 1}) == "c-1"
+    for bad_rev in (0, -1):
+        with pytest.raises(InteropContractError):
+            ont.validate_projection("C", {"c_id": "c-1", "rev": bad_rev})
+
+    # L235 validate_reference_set blank string value
+    with pytest.raises(InteropContractError):
+        ont.validate_reference_set({"A": "   "})
+
+    # L251 require_compatible: requested[0] < current[0] (and == current[1]!) raises; 300 == 300 passes (kills is not)
+    with pytest.raises(InteropContractError):
+        ont.require_compatible("1.0.0")
+    ont_hi = _base(version="300.2.3")
+    ont_hi.require_compatible("300.9.9")
+
+    # L292 _parse_version returns exact (major, minor, patch)
+    assert _parse_version("1.2.3") == (1, 2, 3)

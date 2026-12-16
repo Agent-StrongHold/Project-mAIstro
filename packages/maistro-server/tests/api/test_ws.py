@@ -10,18 +10,23 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from fastapi.websockets import WebSocketDisconnect
 
+import maistro_server.api.ws as ws_module
 from maistro.config.settings import Settings, get_settings
-from maistro.tasks.models import TaskProgress, TaskResponse, TaskResult, TaskStatus
+from maistro.tasks.models import TaskCreate, TaskProgress, TaskResponse, TaskResult, TaskStatus
 from maistro.tasks.queue import TaskQueue, get_task_queue
 from maistro_server.api.ws import (
+    WS_SESSION_TIMEOUT,
     _build_progress_message,
     _build_result_message,
+    _extract_ws_token,
     _has_state_changed,
     _is_terminal,
     _ws_owner_id,
@@ -343,7 +348,6 @@ class TestStreamTaskEndpoint:
     def test_timeout_error_closes_socket_with_4008(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Evidence: session timeout (asyncio.timeout expiry) must close with
         code 4008, distinct from the generic-exception path."""
-        import maistro_server.api.ws as ws_module
 
         app = _make_app()
         settings = Settings(api_keys=[])
@@ -369,3 +373,78 @@ class TestStreamTaskEndpoint:
             ws.receive_json()
         assert exc_info.value.code == 4008
         assert exc_info.value.reason == "Session timeout"
+
+    def test_ws_token_extraction_state_diff_constants_and_wait_timeout(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert WS_SESSION_TIMEOUT == 3600
+
+        # _extract_ws_token: Authorization Bearer slice & Sec-WebSocket-Protocol edge cases
+        def _ws(headers: dict[str, str]) -> Any:
+            return SimpleNamespace(headers=headers)
+
+        assert _extract_ws_token(_ws({"authorization": "Bearer abc"}), "q") == "abc"
+        assert _extract_ws_token(_ws({"sec-websocket-protocol": "bearer, tok123"}), "q") == "tok123"
+        assert (
+            _extract_ws_token(_ws({"sec-websocket-protocol": "BEARER, tok123, extra"}), "q")
+            == "tok123"
+        )
+        assert _extract_ws_token(_ws({"sec-websocket-protocol": "bearer"}), "q") == "q"
+        assert _extract_ws_token(_ws({"sec-websocket-protocol": "alpha, tok123"}), "q") == "q"
+        assert _extract_ws_token(_ws({"sec-websocket-protocol": "zeta, tok123"}), "q") == "q"
+
+        # _has_state_changed: lexicographically smaller progress & non-interned equal strings
+        task_a = SimpleNamespace(
+            status=SimpleNamespace(value="".join(["plan", "ning"])),
+            progress=SimpleNamespace(current="".join(["a-", "step"])),
+        )
+        changed_same, st, prog = _has_state_changed(task_a, "planning", "a-step")  # type: ignore[arg-type]
+        assert changed_same is False
+        assert st == "planning"
+        assert prog == "a-step"
+
+        changed_less, _, _ = _has_state_changed(task_a, "planning", "z-step")  # type: ignore[arg-type]
+        assert changed_less is True
+
+        # Missing task breaks out of loop after one get() call (kills L156 break -> continue)
+        app = _make_app()
+        settings = Settings(api_keys=[])
+        app.dependency_overrides[get_settings] = lambda: settings
+        queue = TaskQueue()
+        app.dependency_overrides[get_task_queue] = lambda: queue
+        get_calls = 0
+        orig_get = queue.get
+
+        def _counting_get(task_id: str, user_id: str | None = None) -> Any:
+            nonlocal get_calls
+            get_calls += 1
+            if get_calls > 2:
+                raise WebSocketDisconnect()
+            return orig_get(task_id, user_id=user_id)
+
+        monkeypatch.setattr(queue, "get", _counting_get)
+        client = TestClient(app)
+        with client.websocket_connect("/stream/missing-task") as ws:
+            err = ws.receive_json()
+            assert err == {"error": "Task not found"}
+        assert get_calls == 1
+        monkeypatch.setattr(queue, "get", orig_get)
+
+        # asyncio.wait_for receives exact timeout=5.0
+        seen_timeouts: list[float | None] = []
+
+        async def _spy_wait_for(aw: Any, timeout: float | None = None) -> Any:
+            seen_timeouts.append(timeout)
+            aw.close()
+            raise WebSocketDisconnect()
+
+        monkeypatch.setattr(asyncio, "wait_for", _spy_wait_for)
+
+        async def seed_pending() -> str:
+            task = await queue.submit(TaskCreate(description="d"), user_id="dev")
+            return task.task_id
+
+        tid = asyncio.run(seed_pending())
+        with client.websocket_connect(f"/stream/{tid}") as ws:
+            _ = ws.receive_json()
+        assert seen_timeouts == [5.0]
