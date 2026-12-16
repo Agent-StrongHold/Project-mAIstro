@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+import maistro.persistence.pg_prompts as pg_prompts_mod
 from maistro.persistence.pg_prompts import (
     _LOCK_NAMESPACE,
     PgPromptManager,
@@ -185,3 +186,139 @@ async def test_pg_prompt_manager_behavioral_contracts() -> None:
     # Dict comparison with same content and different config keys (kills dict Eq_Lt/Gt/LtE/GtE)
     await mgr.upsert("p1", "zzz_body", config={"other": 1})
     assert max(v for (n, v) in pool.conn.prompts if n == "p1") == 6
+
+
+class TestPgPromptManagerTTLCache:
+    """Bounded short-TTL in-process prompt cache behavior and invalidation."""
+
+    async def test_cache_hit_avoids_second_db_query_and_copies_config(self) -> None:
+        pool = _FakePool()
+        fetch_count = 0
+        orig_fetchrow = pool.conn.fetchrow
+
+        async def _counting_fetchrow(sql: str, *args: Any) -> dict[str, Any] | None:
+            nonlocal fetch_count
+            fetch_count += 1
+            return await orig_fetchrow(sql, *args)
+
+        pool.conn.fetchrow = _counting_fetchrow  # type: ignore[method-assign]
+        mgr = PgPromptManager(pool, cache_ttl_seconds=30.0)  # type: ignore[arg-type]
+        await mgr.upsert("soul.a", "v1", config={"temp": 0.2})
+        fetch_count = 0
+
+        text1, cfg1 = await mgr.get_with_config("soul.a", label="production")
+        assert text1 == "v1"
+        assert cfg1 == {"temp": 0.2}
+        assert fetch_count == 1
+
+        # Mutating caller's config dict must not poison the cached entry.
+        cfg1["temp"] = 999.0
+
+        text2, cfg2 = await mgr.get_with_config("soul.a", label="production")
+        assert text2 == "v1"
+        assert cfg2 == {"temp": 0.2}
+        assert fetch_count == 1
+
+    async def test_upsert_and_explicit_invalidate_evict_cache_entries(self) -> None:
+        pool = _FakePool()
+        fetch_count = 0
+        orig_fetchrow = pool.conn.fetchrow
+
+        async def _counting_fetchrow(sql: str, *args: Any) -> dict[str, Any] | None:
+            nonlocal fetch_count
+            fetch_count += 1
+            return await orig_fetchrow(sql, *args)
+
+        pool.conn.fetchrow = _counting_fetchrow  # type: ignore[method-assign]
+        mgr = PgPromptManager(pool, cache_ttl_seconds=60.0)  # type: ignore[arg-type]
+        await mgr.upsert("soul.a", "a-v1")
+        await mgr.upsert("soul.b", "b-v1")
+        fetch_count = 0
+
+        assert await mgr.get("soul.a", label="latest") == "a-v1"
+        assert await mgr.get("soul.b", label="latest") == "b-v1"
+        assert fetch_count == 2
+
+        # Upserting soul.a invalidates soul.a only, leaving soul.b cached.
+        await mgr.upsert("soul.a", "a-v2", label="latest")
+        fetch_count = 0
+        assert await mgr.get("soul.a", label="latest") == "a-v2"
+        assert fetch_count == 1
+        assert await mgr.get("soul.b", label="latest") == "b-v1"
+        assert fetch_count == 1
+
+        # Explicit targeted invalidate(name)
+        mgr.invalidate("soul.b")
+        assert await mgr.get("soul.b", label="latest") == "b-v1"
+        assert fetch_count == 2
+
+        # Explicit full invalidate()
+        mgr.invalidate()
+        assert await mgr.get("soul.a", label="latest") == "a-v2"
+        assert await mgr.get("soul.b", label="latest") == "b-v1"
+        assert fetch_count == 4
+
+    async def test_ttl_expiration_refreshes_from_db(self, monkeypatch: pytest.MonkeyPatch) -> None:
+
+        now = [100.0]
+        monkeypatch.setattr(pg_prompts_mod.time, "monotonic", lambda: now[0])
+
+        pool = _FakePool()
+        mgr = PgPromptManager(pool, cache_ttl_seconds=10.0)  # type: ignore[arg-type]
+        await mgr.upsert("soul.ttl", "v1")
+
+        assert await mgr.get("soul.ttl", label="production") == "v1"
+        # Mutate underlying DB directly (simulating another pod)
+        pool.conn.prompts[("soul.ttl", 1)] = ("v1-from-other-pod", "{}")
+
+        now[0] = 109.9
+        assert await mgr.get("soul.ttl", label="production") == "v1"
+
+        now[0] = 110.0
+        assert await mgr.get("soul.ttl", label="production") == "v1-from-other-pod"
+
+    async def test_cache_disabled_when_ttl_zero_and_env_configurable(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pool = _FakePool()
+        fetch_count = 0
+        orig_fetchrow = pool.conn.fetchrow
+
+        async def _counting_fetchrow(sql: str, *args: Any) -> dict[str, Any] | None:
+            nonlocal fetch_count
+            fetch_count += 1
+            return await orig_fetchrow(sql, *args)
+
+        pool.conn.fetchrow = _counting_fetchrow  # type: ignore[method-assign]
+        mgr_off = PgPromptManager(pool, cache_ttl_seconds=0)  # type: ignore[arg-type]
+        await mgr_off.upsert("soul.off", "v1")
+        fetch_count = 0
+
+        assert await mgr_off.get("soul.off") == "v1"
+        assert await mgr_off.get("soul.off") == "v1"
+        assert fetch_count == 2
+
+        monkeypatch.setenv("MAISTRO_PROMPT_CACHE_TTL_SECONDS", "0")
+        mgr_env_off = PgPromptManager(pool)  # type: ignore[arg-type]
+        assert mgr_env_off._cache_ttl_seconds == 0.0
+
+        monkeypatch.setenv("MAISTRO_PROMPT_CACHE_TTL_SECONDS", "45.5")
+        mgr_env_custom = PgPromptManager(pool)  # type: ignore[arg-type]
+        assert mgr_env_custom._cache_ttl_seconds == 45.5
+
+    async def test_max_cache_entries_evicts_lru(self) -> None:
+        pool = _FakePool()
+        mgr = PgPromptManager(pool, cache_ttl_seconds=60.0, max_cache_entries=2)  # type: ignore[arg-type]
+        await mgr.upsert("p1", "1")
+        await mgr.upsert("p2", "2")
+        await mgr.upsert("p3", "3")
+
+        await mgr.get("p1")
+        await mgr.get("p2")
+        # Touch p1 so p2 becomes least-recently used
+        await mgr.get("p1")
+        await mgr.get("p3")
+
+        assert ("p1", "production") in mgr._cache
+        assert ("p3", "production") in mgr._cache
+        assert ("p2", "production") not in mgr._cache

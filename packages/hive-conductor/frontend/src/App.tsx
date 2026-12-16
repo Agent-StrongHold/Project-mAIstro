@@ -5,6 +5,7 @@ import { DefaultLandingRedirect } from "./components/DefaultLandingRedirect";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { PermissionBoundary } from "./components/Authorization";
 import { AuthorizationProvider } from "./context/AuthorizationContext";
+import { EventStreamProvider } from "./context/EventStreamContext";
 import { Onboarding } from "./components/Onboarding";
 import { ToastProvider } from "./components/shared";
 import { claimUiState } from "./lib/uiState";
@@ -32,6 +33,7 @@ const DagBuilder = lazy(() => import("./pages/DagBuilder"));
 const DagRuns = lazy(() => import("./pages/DagRuns"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const WorkspaceHome = lazy(() => import("./pages/WorkspaceHome"));
+const WorkshopMake = lazy(() => import("./pages/WorkshopMake"));
 const DesignStudio = lazy(() => import("./pages/DesignStudio"));
 const DeckBuilder = lazy(() => import("./pages/DeckBuilder"));
 const Docs = lazy(() => import("./pages/Docs"));
@@ -73,7 +75,7 @@ export const useUser = () => useContext(UserCtx);
  * so it never claims to be data the fetch hasn't answered yet. */
 function AppShellSkeleton() {
   return (
-    <div className="app-shell" aria-busy="true" aria-label="Loading Hive Conductor">
+    <div className="app-shell" aria-busy="true" aria-label="Loading mAIstro's Workshop">
       <div className="icon-sidebar">
         {Array.from({ length: 6 }, (_, i) => (
           <div key={i} className="skeleton-nav-icon" />
@@ -160,12 +162,14 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
 
   return (
     <UserCtx.Provider value={user}>
-      <AuthorizationProvider>
-        <WorkspaceProvider>
-          <OnboardingGate />
-          {children}
-        </WorkspaceProvider>
-      </AuthorizationProvider>
+      <EventStreamProvider enabled={Boolean(user)}>
+        <AuthorizationProvider>
+          <WorkspaceProvider>
+            <OnboardingGate />
+            {children}
+          </WorkspaceProvider>
+        </AuthorizationProvider>
+      </EventStreamProvider>
     </UserCtx.Provider>
   );
 }
@@ -197,6 +201,7 @@ function AppRoutes() {
                       retirement burn-down (#2274) deletes it. */}
                   <Route index element={<DefaultLandingRedirect />} />
                   <Route path="home" element={<WorkspaceHome />} />
+                  <Route path="workshop/make" element={<WorkshopMake />} />
                   <Route path="dashboard" element={<Dashboard />} />
                   <Route path="chat" element={<Chat />} />
                   {/* #1049: Attention is the Workspace orchestration inbox

@@ -48,8 +48,25 @@ class ModelStore(Generic[T]):
         self._unique_fields = unique_fields
         self._unique_lock = threading.Lock()
 
+    @property
+    def _bypass_cache(self) -> bool:
+        return bool(
+            self._persisted is not None and getattr(self._persisted, "bypass_local_cache", False)
+        )
+
+    def _live_map(self) -> dict[str, T]:
+        assert self._persisted is not None
+        return {m.id: m for m in self._persisted.list_all(self._store_name, self._model_class)}
+
     def initialize(self) -> None:
         if self._persisted is None:
+            return
+        if self._bypass_cache:
+            self._data.clear()
+            logger.info(
+                "ModelStore(%s) bound to direct multi-pod persistence (no local cache)",
+                self._store_name,
+            )
             return
         self._data = {
             m.id: m for m in self._persisted.list_all(self._store_name, self._model_class)
@@ -61,15 +78,27 @@ class ModelStore(Generic[T]):
         )
 
     def values(self) -> ValuesView[T]:
+        if self._bypass_cache:
+            return self._live_map().values()
         return self._data.values()
 
     def items(self) -> ItemsView[str, T]:
+        if self._bypass_cache:
+            return self._live_map().items()
         return self._data.items()
 
     def keys(self) -> KeysView[str]:
+        if self._bypass_cache:
+            return self._live_map().keys()
         return self._data.keys()
 
     def __getitem__(self, key: str) -> T:
+        if self._bypass_cache:
+            assert self._persisted is not None
+            value = self._persisted.get(self._store_name, key, self._model_class)
+            if value is None:
+                raise KeyError(key)
+            return value
         return self._data[key]
 
     def __setitem__(self, key: str, value: T) -> None:
@@ -83,7 +112,8 @@ class ModelStore(Generic[T]):
                         raise ValueError(f"duplicate unique field in {self._store_name}")
                 else:
                     self._reject_duplicate_unique_fields(key, value)
-                self._data[key] = value
+                if not self._bypass_cache:
+                    self._data[key] = value
             return
         if self._persisted is not None:
             # Acknowledged persistence BEFORE the in-memory mutation (#1238):
@@ -93,7 +123,8 @@ class ModelStore(Generic[T]):
             # mismatch is what made acknowledged writes vanish (or deleted
             # records resurrect) after a restart.
             self._persisted.put(self._store_name, key, value)
-        self._data[key] = value
+        if not self._bypass_cache:
+            self._data[key] = value
 
     def _reject_duplicate_unique_fields(self, key: str, value: T) -> None:
         for other_key, other in self._data.items():
@@ -125,7 +156,8 @@ class ModelStore(Generic[T]):
                 if other_key != key
             ):
                 return False
-            self._data[key] = value
+            if not self._bypass_cache:
+                self._data[key] = value
             return True
 
     def put_if_absent(self, key: str, value: T) -> bool:
@@ -139,7 +171,7 @@ class ModelStore(Generic[T]):
         if self._unique_fields:
             raise TypeError(f"{self._store_name} enforces unique fields; use put_if_unique")
         with self._unique_lock:
-            if key in self._data:
+            if not self._bypass_cache and key in self._data:
                 return False
             if self._persisted is not None:
                 put_once = getattr(self._persisted, "put_raw_if_absent", None)
@@ -148,12 +180,14 @@ class ModelStore(Generic[T]):
                         "configured persistence cannot perform conflict-safe inserts"
                     )
                 if not bool(put_once(self._store_name, key, value.model_dump_json())):
-                    winner = self._persisted.get(self._store_name, key, self._model_class)
-                    if winner is None:
-                        raise RuntimeError("conflicting durable record could not be read")
-                    self._data[key] = winner
+                    if not self._bypass_cache:
+                        winner = self._persisted.get(self._store_name, key, self._model_class)
+                        if winner is None:
+                            raise RuntimeError("conflicting durable record could not be read")
+                        self._data[key] = winner
                     return False
-            self._data[key] = value
+            if not self._bypass_cache:
+                self._data[key] = value
             return True
 
     def discard(self, key: str) -> None:
@@ -162,24 +196,53 @@ class ModelStore(Generic[T]):
         ``pop`` only reaches the backend for a key this process holds; a
         record another process wrote after this one loaded would survive it.
         """
+        if self._bypass_cache:
+            assert self._persisted is not None
+            if self._persisted.contains(self._store_name, key):
+                for hook in _POP_HOOKS.get(self._store_name, ()):
+                    hook(key)
+            self._persisted.delete(self._store_name, key)
+            return
         if key in self._data:
             self.pop(key)
         elif self._persisted is not None:
             self._persisted.delete(self._store_name, key)
 
     def __contains__(self, key: str) -> bool:
+        if self._bypass_cache:
+            assert self._persisted is not None
+            return bool(self._persisted.contains(self._store_name, key))
         return key in self._data
 
     def __len__(self) -> int:
+        if self._bypass_cache:
+            return len(self._live_map())
         return len(self._data)
 
     def __iter__(self) -> Iterator[str]:
+        if self._bypass_cache:
+            return iter(self._live_map())
         return iter(self._data)
 
     def get(self, key: str, default: Any = None) -> T | Any:
+        if self._bypass_cache:
+            assert self._persisted is not None
+            value = self._persisted.get(self._store_name, key, self._model_class)
+            return default if value is None else value
         return self._data.get(key, default)
 
     def pop(self, key: str, *default: Any) -> T | Any:
+        if self._bypass_cache:
+            assert self._persisted is not None
+            existing = self._persisted.get(self._store_name, key, self._model_class)
+            if existing is not None:
+                for hook in _POP_HOOKS.get(self._store_name, ()):
+                    hook(key)
+                self._persisted.delete(self._store_name, key)
+                return existing
+            if default:
+                return default[0]
+            raise KeyError(key)
         if key in self._data:
             for hook in _POP_HOOKS.get(self._store_name, ()):
                 hook(key)
@@ -199,6 +262,15 @@ class ModelStore(Generic[T]):
         of an entity that was not actually deleted. Ordinary entity deletion
         must continue to use ``pop``.
         """
+        if self._bypass_cache:
+            assert self._persisted is not None
+            existing = self._persisted.get(self._store_name, key, self._model_class)
+            if existing is not None:
+                self._persisted.delete(self._store_name, key)
+                return existing
+            if default:
+                return default[0]
+            raise KeyError(key)
         if key in self._data:
             if self._persisted is not None:
                 self._persisted.delete(self._store_name, key)
@@ -208,7 +280,7 @@ class ModelStore(Generic[T]):
         raise KeyError(key)
 
     def persist(self, key: str) -> None:
-        if self._persisted is not None and key in self._data:
+        if not self._bypass_cache and self._persisted is not None and key in self._data:
             self._persisted.put(self._store_name, key, self._data[key])
 
 
@@ -224,8 +296,25 @@ class JsonStore:
         # twice; it does not depend on CPython dict/GIL timing.
         self._if_absent_lock = threading.Lock()
 
+    @property
+    def _bypass_cache(self) -> bool:
+        return bool(
+            self._persisted is not None and getattr(self._persisted, "bypass_local_cache", False)
+        )
+
+    def _live_map(self) -> dict[str, Any]:
+        assert self._persisted is not None
+        return {key: json.loads(raw) for key, raw in self._persisted.list_all_raw(self._store_name)}
+
     def initialize(self) -> None:
         if self._persisted is None:
+            return
+        if self._bypass_cache:
+            self._data.clear()
+            logger.info(
+                "JsonStore(%s) bound to direct multi-pod persistence (no local cache)",
+                self._store_name,
+            )
             return
         for key, raw in self._persisted.list_all_raw(self._store_name):
             self._data[key] = json.loads(raw)
@@ -236,22 +325,37 @@ class JsonStore:
         )
 
     def values(self) -> ValuesView[Any]:
+        if self._bypass_cache:
+            return self._live_map().values()
         return self._data.values()
 
     def items(self) -> ItemsView[str, Any]:
+        if self._bypass_cache:
+            return self._live_map().items()
         return self._data.items()
 
     def keys(self) -> KeysView[str]:
+        if self._bypass_cache:
+            return self._live_map().keys()
         return self._data.keys()
 
     def __getitem__(self, key: str) -> Any:
+        if self._bypass_cache:
+            assert self._persisted is not None
+            raw = self._persisted.get_raw(self._store_name, key)
+            if raw is None:
+                raise KeyError(key)
+            # SECURITY-REVIEW: Durable JSON is untrusted at the
+            # deserialization boundary and is validated by the caller.
+            return json.loads(raw)
         return self._data[key]
 
     def __setitem__(self, key: str, value: Any) -> None:
         if self._persisted is not None:
             # Persist before mutating memory (#1238) — see ModelStore.__setitem__.
             self._persisted.put_raw(self._store_name, key, json.dumps(value, default=str))
-        self._data[key] = value
+        if not self._bypass_cache:
+            self._data[key] = value
 
     def put_if_absent(self, key: str, value: Any) -> bool:
         """Insert once, using the durable backend's conflict decision when present.
@@ -262,7 +366,7 @@ class JsonStore:
         SQLite's ``ON CONFLICT DO NOTHING`` primary-key insert.
         """
         with self._if_absent_lock:
-            if key in self._data:
+            if not self._bypass_cache and key in self._data:
                 return False
             document = json.dumps(value, default=str)
             if self._persisted is not None:
@@ -272,20 +376,27 @@ class JsonStore:
                         "configured persistence cannot perform conflict-safe inserts"
                     )
                 if not bool(put_once(self._store_name, key, document)):
-                    existing = self._persisted.get_raw(self._store_name, key)
-                    if existing is None:
-                        raise RuntimeError("conflicting durable record could not be read")
-                    # SECURITY-REVIEW: Durable JSON is untrusted at the
-                    # deserialization boundary and is validated by the caller.
-                    self._data[key] = json.loads(existing)
+                    if not self._bypass_cache:
+                        existing = self._persisted.get_raw(self._store_name, key)
+                        if existing is None:
+                            raise RuntimeError("conflicting durable record could not be read")
+                        # SECURITY-REVIEW: Durable JSON is untrusted at the
+                        # deserialization boundary and is validated by the caller.
+                        self._data[key] = json.loads(existing)
                     return False
-            self._data[key] = value
+            if not self._bypass_cache:
+                self._data[key] = value
             return True
 
     def __contains__(self, key: str) -> bool:
+        if self._bypass_cache:
+            assert self._persisted is not None
+            return bool(self._persisted.contains(self._store_name, key))
         return key in self._data
 
     def __len__(self) -> int:
+        if self._bypass_cache:
+            return len(self._live_map())
         return len(self._data)
 
     def refresh(self, key: str) -> bool:
@@ -294,6 +405,9 @@ class JsonStore:
         The cache is loaded once per bind, so a record another process wrote
         since is invisible until this re-reads it from the backend.
         """
+        if self._bypass_cache:
+            assert self._persisted is not None
+            return bool(self._persisted.contains(self._store_name, key))
         if self._persisted is not None:
             raw = self._persisted.get_raw(self._store_name, key)
             if raw is not None:
@@ -303,9 +417,28 @@ class JsonStore:
         return key in self._data
 
     def get(self, key: str, default: Any = None) -> Any:
+        if self._bypass_cache:
+            assert self._persisted is not None
+            raw = self._persisted.get_raw(self._store_name, key)
+            if raw is None:
+                return default
+            # SECURITY-REVIEW: Durable JSON is untrusted at the
+            # deserialization boundary and is validated by the caller.
+            return json.loads(raw)
         return self._data.get(key, default)
 
     def pop(self, key: str, *default: Any) -> Any:
+        if self._bypass_cache:
+            assert self._persisted is not None
+            raw = self._persisted.get_raw(self._store_name, key)
+            if raw is not None:
+                self._persisted.delete(self._store_name, key)
+                # SECURITY-REVIEW: Durable JSON is untrusted at the
+                # deserialization boundary and is validated by the caller.
+                return json.loads(raw)
+            if default:
+                return default[0]
+            raise KeyError(key)
         if key in self._data:
             if self._persisted is not None:
                 self._persisted.delete(self._store_name, key)
@@ -323,7 +456,7 @@ class JsonStore:
         implement.
         """
         removed = 0
-        for key in list(self._data.keys()):
+        for key in list(self.keys()):
             self.pop(key, None)
             removed += 1
         return removed

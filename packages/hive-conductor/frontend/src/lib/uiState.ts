@@ -40,6 +40,9 @@ export const LANDING_NAV_PATTERN_KEY = "hive_landing_nav_pattern";
 /** JSON string[] of paths whose landing suggestion was dismissed. */
 export const LANDING_SUGGESTION_SUPPRESSED_KEY = "hive_landing_suggestion_suppressed";
 
+/** Same-tab event dispatched when landing nav pattern or suppression state changes. */
+export const LANDING_PATTERN_CHANGED_EVENT = "hive:landing-pattern-changed";
+
 const OWNER_KEY = "hive_ui_state_owner";
 
 // The Simple/Power toggle never gated anything observable and is gone
@@ -47,6 +50,15 @@ const OWNER_KEY = "hive_ui_state_owner";
 // it swept on the next clear, same as any other owned key, without a row
 // on the Profile page for a control that no longer exists.
 const _LEGACY_KEYS = ["hive_ui_mode"] as const;
+
+function emitLandingPatternChanged(): void {
+  if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
+  try {
+    window.dispatchEvent(new CustomEvent(LANDING_PATTERN_CHANGED_EVENT));
+  } catch {
+    // Non-browser or restricted environment — ignore.
+  }
+}
 
 function read(key: string): string | null {
   try {
@@ -67,6 +79,7 @@ export function clearUiState(): void {
     for (const { key } of UI_STATE_KEYS) localStorage.removeItem(key);
     for (const key of _LEGACY_KEYS) localStorage.removeItem(key);
     localStorage.removeItem(OWNER_KEY);
+    emitLandingPatternChanged();
   } catch {
     // Storage unavailable (private window, blocked): nothing was kept.
   }
@@ -157,8 +170,18 @@ export function writeLandingNavPattern(pattern: LandingNavPattern): void {
       LANDING_NAV_PATTERN_KEY,
       JSON.stringify({ path, streak: pattern.streak, lastAtMs: pattern.lastAtMs }),
     );
+    emitLandingPatternChanged();
   } catch {
     // Storage unavailable — no learned proposal.
+  }
+}
+
+export function clearLandingNavPattern(): void {
+  try {
+    localStorage.removeItem(LANDING_NAV_PATTERN_KEY);
+    emitLandingPatternChanged();
+  } catch {
+    // Storage unavailable — ignore.
   }
 }
 
@@ -186,7 +209,84 @@ export function suppressLandingSuggestion(path: string): void {
   next.add(target);
   try {
     localStorage.setItem(LANDING_SUGGESTION_SUPPRESSED_KEY, JSON.stringify([...next]));
+    emitLandingPatternChanged();
   } catch {
     // ignore
   }
+}
+
+export interface LandingBannerTriggerWindow {
+  addEventListener(type: string, listener: EventListener): void;
+  removeEventListener(type: string, listener: EventListener): void;
+  setTimeout: typeof globalThis.setTimeout;
+  clearTimeout: typeof globalThis.clearTimeout;
+}
+
+export interface LandingBannerTriggerDocument {
+  readonly hidden: boolean;
+  addEventListener(type: "visibilitychange", listener: () => void): void;
+  removeEventListener(type: "visibilitychange", listener: () => void): void;
+}
+
+export function isLandingStorageKey(key: string | null): boolean {
+  return (
+    key === null ||
+    key === LANDING_NAV_PATTERN_KEY ||
+    key === LANDING_SUGGESTION_SUPPRESSED_KEY
+  );
+}
+
+/**
+ * Subscribe to the events that should refresh `LandingSuggestionBanner`:
+ * deferred initial read, same-tab `LANDING_PATTERN_CHANGED_EVENT`, cross-tab
+ * `storage` events for landing keys (or storage clear), and `hidden -> visible`
+ * transitions via `visibilitychange`. Never installs a polling interval.
+ */
+export function subscribeLandingSuggestionTriggers(
+  onRefresh: () => void,
+  env?: {
+    win?: LandingBannerTriggerWindow;
+    doc?: LandingBannerTriggerDocument;
+  },
+): () => void {
+  const win: LandingBannerTriggerWindow | undefined =
+    env?.win ?? (typeof window !== "undefined" ? window : undefined);
+  const doc: LandingBannerTriggerDocument | undefined =
+    env?.doc ?? (typeof document !== "undefined" ? document : undefined);
+
+  if (!win) return () => {};
+
+  let wasHidden = doc ? doc.hidden : false;
+  const boot = win.setTimeout(() => onRefresh(), 0);
+  const onStorage: EventListener = (event) => {
+    const key = (event as StorageEvent).key ?? null;
+    if (isLandingStorageKey(key)) {
+      onRefresh();
+    }
+  };
+  const onPatternChanged: EventListener = () => {
+    onRefresh();
+  };
+  const onVisibilityChange = () => {
+    if (!doc) return;
+    if (doc.hidden) {
+      wasHidden = true;
+      return;
+    }
+    if (wasHidden) {
+      wasHidden = false;
+      onRefresh();
+    }
+  };
+
+  win.addEventListener("storage", onStorage);
+  win.addEventListener(LANDING_PATTERN_CHANGED_EVENT, onPatternChanged);
+  doc?.addEventListener("visibilitychange", onVisibilityChange);
+
+  return () => {
+    win.clearTimeout(boot);
+    win.removeEventListener("storage", onStorage);
+    win.removeEventListener(LANDING_PATTERN_CHANGED_EVENT, onPatternChanged);
+    doc?.removeEventListener("visibilitychange", onVisibilityChange);
+  };
 }

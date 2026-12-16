@@ -13,6 +13,7 @@
 // Day 13 will overlay eval-judge scores on each node.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { subscribeVisibilityInterval, useVisibilityInterval } from "../hooks/useVisibilityInterval";
 import { apiGet } from "../lib/api";
 import { cancelDagRun, runIsCancellable } from "../lib/dagRuns";
 import type { DagEvent, RunDetail, RunSummary } from "../lib/dagRuns";
@@ -105,9 +106,9 @@ export default function DagRuns() {
 
   useEffect(() => {
     void loadRuns();
-    const i = setInterval(() => void loadRuns(), 10_000);
-    return () => clearInterval(i);
   }, [loadRuns]);
+
+  useVisibilityInterval(() => void loadRuns(), 10_000);
 
   // The legacy stream does not carry canonical lifecycle/Attempt changes.
   // Re-read the shared inspection seam on a bounded cadence and reconnect;
@@ -161,10 +162,10 @@ export default function DagRuns() {
       }
     };
     void refresh();
-    const interval = setInterval(() => void refresh(), 10_000);
+    const stopPolling = subscribeVisibilityInterval(() => void refresh(), 10_000);
     return () => {
       active = false;
-      clearInterval(interval);
+      stopPolling();
       es?.close();
     };
   }, [selectedRunId]);

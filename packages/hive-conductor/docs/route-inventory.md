@@ -68,6 +68,7 @@ Capabilities (#2273); they remain URL-only until deleted.
 | `/profile` | Profile | Drawer user chip (`NavLink` on the signed-in username) | PROJECT → settings service | #1050 |
 | `/docs` | Documentation | `helpHref="/docs#…"` contextual link rendered by `PageHeader` on most pages (Schedules, Skills, Topology, Messages, Quotas, Audit, Containers, Agents, Missions, MCP, Optimizer, Settings, CLI) | RETIRE (M3) | cutover plan §5 |
 | `/decks` | Deck Builder | Embedded editor inside Design Studio (deck mode → "Open Deck editor"); the standalone route is the deep link to the same editor | KEEP (own lane) | #286, #773, #95 |
+| `/workshop/make` | Workshop Make | Home **Runs** section link (`Make`); lane-panel + gate-queue poll `/workshop/snapshot` | KEEP / PROJECT v1.0 (Workshop modules) | ADR-121626-526f |
 
 ## Intentionally URL-only surfaces (documented exception)
 

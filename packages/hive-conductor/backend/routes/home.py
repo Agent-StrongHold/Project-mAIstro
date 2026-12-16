@@ -21,7 +21,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from services import home_layouts, home_projections
 from services.home_layouts import (
@@ -31,6 +31,7 @@ from services.home_layouts import (
     LayoutPersistenceError,
     PinnedRegionWriteError,
 )
+from services.http_cache import apply_conditional_etag
 from services.request_principal import require_actor_id
 from services.workspace_authority import member_role, visible_view
 
@@ -139,7 +140,7 @@ def _refuse(exc: Exception, what: str) -> HTTPException:
 
 
 @router.get("/{workspace_id}/home/layout")
-async def get_home_layout(workspace_id: str, request: Request) -> dict[str, Any]:
+async def get_home_layout(workspace_id: str, request: Request, response: Response) -> Any:
     """The Workspace's stored Home layout, or the default composition.
 
     `effective` rather than `load`: a Workspace that never saved is offered the
@@ -147,7 +148,17 @@ async def get_home_layout(workspace_id: str, request: Request) -> dict[str, Any]
     persisted on a read, exactly like the dashboard's preset.
     """
     await _require_member(request, workspace_id)
-    return _layout_dict(home_layouts.effective(workspace_id))
+    record = home_layouts.effective(workspace_id)
+    payload = _layout_dict(record)
+    # An unsaved workspace (revision == 0) synthesizes a fresh wall-clock
+    # updatedAt on every read; exclude that ephemeral timestamp from the ETag
+    # so unchanged default layouts still qualify for 304 Not Modified.
+    etag_source = (
+        {"revision": payload["revision"], "regions": payload["regions"]}
+        if record.revision == 0
+        else payload
+    )
+    return apply_conditional_etag(request, response, payload, etag_source=etag_source)
 
 
 @router.put("/{workspace_id}/home/layout")

@@ -6,8 +6,10 @@ handle() runs: Warden scan -> build context -> strategy.reason() -> post-turn.
 
 from __future__ import annotations
 
+import asyncio
 import logging as _logging
 from collections import deque
+from collections.abc import Coroutine
 from copy import deepcopy
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -581,33 +583,43 @@ class Agent:
         delegate's response before persisting anything of its own, so the
         identity is not spent twice on one turn.
         """
+        writes: list[Coroutine[Any, Any, Any]] = []
         if session_id and self._session_store and result.response:
             save_msgs: list[dict[str, str]] = []
             if user_text:
                 save_msgs.append({"role": "user", "content": user_text})
             save_msgs.append({"role": "assistant", "content": result.response})
-            await self._session_store.append_messages(session_id, save_msgs, turn_id)
+            writes.append(self._session_store.append_messages(session_id, save_msgs, turn_id))
 
         if self._outcome_store:
-            await self._record_outcome(
-                result, auth, model, session_id, org_id, team_id, tool_had_failures
+            writes.append(
+                self._record_outcome(
+                    result, auth, model, session_id, org_id, team_id, tool_had_failures
+                )
             )
 
-        if injected_learning_ids and self._learning_store:
-            await self._learning_store.mark_outcome(
-                injected_learning_ids,
-                success=not tool_had_failures,
-                org_id=org_id,
+        marking_outcomes = bool(injected_learning_ids and self._learning_store)
+        if marking_outcomes and self._learning_store is not None:
+            writes.append(
+                self._learning_store.mark_outcome(
+                    injected_learning_ids,
+                    success=not tool_had_failures,
+                    org_id=org_id,
+                )
             )
-            if tool_had_failures and self._learning_promoter:
-                # Failure knowledge capture (#121, ADR-100126-8c2d): this turn's
-                # recorded failure is the evidence that just moved. When a
-                # learning's recorded failures now dominate its successes,
-                # the promoter reclassifies it as retained ANTI_PATTERN
-                # knowledge, so later Runs stop re-buying the failure.
-                # Reclassification is not validation: the repertoire still
-                # requires the Gauntlet like any other learning.
-                await self._learning_promoter.capture_anti_patterns(org_id)
+
+        if writes:
+            await asyncio.gather(*writes)
+
+        if marking_outcomes and tool_had_failures and self._learning_promoter:
+            # Failure knowledge capture (#121, ADR-100126-8c2d): this turn's
+            # recorded failure is the evidence that just moved. When a
+            # learning's recorded failures now dominate its successes,
+            # the promoter reclassifies it as retained ANTI_PATTERN
+            # knowledge, so later Runs stop re-buying the failure.
+            # Reclassification is not validation: the repertoire still
+            # requires the Gauntlet like any other learning.
+            await self._learning_promoter.capture_anti_patterns(org_id)
 
     async def _prepare_user_input(
         self,

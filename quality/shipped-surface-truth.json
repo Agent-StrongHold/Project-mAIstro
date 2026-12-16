@@ -884,6 +884,36 @@
       "effect_owner": "stores.home_layouts"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/workshop.py",
+      "method": "POST",
+      "route": "/{workspace_id}/workshop/spawn",
+      "handler": "spawn_graph",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "admits and optionally executes a Workspace graph spawn from a GraphTemplate with execution-pattern admission",
+      "effect_owner": "canonical RunStore + run_durable_graph via services.workshop_spawn"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/workshop.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/workshop/views/{template_id}",
+      "handler": "put_view_template",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "persists a Workshop View template revision; editor-or-owner members only",
+      "effect_owner": "services.workshop_views ModelStore"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/workshop.py",
+      "method": "POST",
+      "route": "/{workspace_id}/workshop/packs/install",
+      "handler": "install_pack",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "installs a persona template pack manifest for the Workspace (agents, graphs, views metadata)",
+      "effect_owner": "services.workshop_persona_packs"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/install.py",
       "method": "POST",
       "route": "/session",

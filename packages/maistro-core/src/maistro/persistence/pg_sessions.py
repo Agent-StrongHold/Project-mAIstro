@@ -155,19 +155,38 @@ class PgSessionStore:
             )
             next_seq: int = row["next_seq"] if row else 0
 
+            seqs: list[int] = []
+            roles: list[str] = []
+            contents: list[str] = []
             for msg in messages:
                 role = msg.get("role", "")
                 content = msg.get("content", "")
                 if role in ("user", "assistant"):
-                    await conn.execute(
-                        """INSERT INTO sessions (session_id, seq, role, content)
-                           VALUES ($1, $2, $3, $4)""",
-                        session_id,
-                        next_seq,
-                        role,
-                        content,
-                    )
+                    seqs.append(next_seq)
+                    roles.append(role)
+                    contents.append(content)
                     next_seq += 1
+
+            if len(seqs) == 1:
+                await conn.execute(
+                    """INSERT INTO sessions (session_id, seq, role, content)
+                       VALUES ($1, $2, $3, $4)""",
+                    session_id,
+                    seqs[0],
+                    roles[0],
+                    contents[0],
+                )
+            elif len(seqs) > 1:
+                await conn.execute(
+                    """INSERT INTO sessions (session_id, seq, role, content)
+                       SELECT $1, seq, role, content
+                       FROM UNNEST($2::int[], $3::text[], $4::text[])
+                       AS t(seq, role, content)""",
+                    session_id,
+                    seqs,
+                    roles,
+                    contents,
+                )
 
             if turn_id is not None:
                 # Inside the same transaction as the messages it admits, so a

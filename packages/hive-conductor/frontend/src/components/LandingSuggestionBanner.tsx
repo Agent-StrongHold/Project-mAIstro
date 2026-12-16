@@ -6,7 +6,8 @@
  * Accept PATCHes the durable profile preference; dismiss only suppresses.
  */
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useEventStreamSubscription } from "../context/EventStreamContext";
 import { apiPatch } from "../lib/api";
 import {
   LANDING_PREF_KEY,
@@ -16,9 +17,10 @@ import {
 } from "../lib/landing";
 import { loadProfile } from "../lib/profile";
 import {
-  LANDING_NAV_PATTERN_KEY,
+  clearLandingNavPattern,
   readLandingNavPattern,
   readSuppressedLandingSuggestions,
+  subscribeLandingSuggestionTriggers,
   suppressLandingSuggestion,
 } from "../lib/uiState";
 
@@ -26,10 +28,19 @@ export function LandingSuggestionBanner() {
   const [path, setPath] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
 
-  const refresh = async () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const refresh = useCallback(async () => {
     try {
       const profile = await loadProfile();
+      if (!mountedRef.current) return;
       const decision = decideLandingSuggestion({
         pattern: readLandingNavPattern(),
         explicitDefault: resolveLandingPath(profile.preferences?.[LANDING_PREF_KEY]),
@@ -37,31 +48,21 @@ export function LandingSuggestionBanner() {
       });
       setPath(decision.show ? decision.suggestion.path : null);
     } catch {
+      if (!mountedRef.current) return;
       setPath(null);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    // Defer the first read so setState is not synchronous in the effect body
-    // (react-hooks/set-state-in-effect — #2326 CI warning budget).
-    const boot = window.setTimeout(() => void refresh(), 0);
-    const onStorage = (e: StorageEvent) => {
-      if (
-        e.key === "hive_landing_nav_pattern" ||
-        e.key === "hive_landing_suggestion_suppressed"
-      ) {
-        void refresh();
-      }
-    };
-    window.addEventListener("storage", onStorage);
-    // Same-tab updates: LastSurfaceTracker writes without a StorageEvent.
-    const tick = window.setInterval(() => void refresh(), 2000);
-    return () => {
-      window.clearTimeout(boot);
-      window.removeEventListener("storage", onStorage);
-      window.clearInterval(tick);
-    };
-  }, []);
+    // Defer the first read via subscribeLandingSuggestionTriggers so setState
+    // is not synchronous in the effect body (react-hooks/set-state-in-effect
+    // — #2326 CI warning budget).
+    return subscribeLandingSuggestionTriggers(() => void refresh());
+  }, [refresh]);
+
+  useEventStreamSubscription("profile.updated", () => {
+    void refresh();
+  });
 
   if (!path) return null;
 
@@ -71,11 +72,7 @@ export function LandingSuggestionBanner() {
     setError(null);
     try {
       await apiPatch("/v1/profile", { field: LANDING_PREF_KEY, value: path });
-      try {
-        localStorage.removeItem(LANDING_NAV_PATTERN_KEY);
-      } catch {
-        // ignore
-      }
+      clearLandingNavPattern();
       setPath(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't save landing preference.");

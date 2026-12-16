@@ -35,6 +35,24 @@ _ALLOWED_FILTER_COLUMNS: frozenset[str] = frozenset(
     }
 )
 
+_AUDIT_COLUMNS: tuple[str, ...] = (
+    "timestamp",
+    "boundary",
+    "user_id",
+    "org_id",
+    "team_id",
+    "agent_id",
+    "tool_name",
+    "verdict",
+    "detail",
+    "trace_id",
+    "request_id",
+    "signature",
+    "signing_key_id",
+    "proof_type",
+)
+_AUDIT_SELECT = f"SELECT {', '.join(_AUDIT_COLUMNS)} FROM audit_log"
+
 #: The audit table's shape, as the migration chain builds it (005, plus 036's
 #: ``org_id``). The bootstrap below creates the table when it is missing so a
 #: container can come up against a database that has never run the chain —
@@ -281,7 +299,7 @@ class PgAuditLog:
 
         where = " AND ".join(conditions) if conditions else "TRUE"
         params.append(limit)
-        query = f"SELECT * FROM audit_log WHERE {where} ORDER BY timestamp DESC LIMIT ${idx}"  # nosec B608
+        query = f"{_AUDIT_SELECT} WHERE {where} ORDER BY timestamp DESC LIMIT ${idx}"  # nosec B608
 
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(query, *params)

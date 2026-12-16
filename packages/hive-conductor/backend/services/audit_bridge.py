@@ -23,6 +23,20 @@ from services.audit_query import AuditPage
 logger = logging.getLogger(__name__)
 
 _main_loop: asyncio.AbstractEventLoop | None = None
+_core_audit_tasks: set[asyncio.Task[Any]] = set()
+
+
+def _track_core_audit_task(task: asyncio.Task[Any], boundary: str) -> None:
+    _core_audit_tasks.add(task)
+
+    def _done(t: asyncio.Task[Any]) -> None:
+        _core_audit_tasks.discard(t)
+        if not t.cancelled():
+            exc = t.exception()
+            if exc is not None:
+                logger.warning("async core audit write failed for boundary=%s: %s", boundary, exc)
+
+    task.add_done_callback(_done)
 
 
 def bind_audit_event_loop(loop: asyncio.AbstractEventLoop | None) -> None:
@@ -136,6 +150,14 @@ def write_core_audit_sync(entry: CoreAuditEntry) -> None:
             except RuntimeError:
                 return
         if loop.is_running():
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is loop:
+                task = loop.create_task(audit_log.log(entry))
+                _track_core_audit_task(task, entry.boundary)
+                return
             future = asyncio.run_coroutine_threadsafe(audit_log.log(entry), loop)
             future.result(timeout=10)
         else:

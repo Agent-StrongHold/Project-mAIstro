@@ -243,9 +243,17 @@ def _persistence_status() -> dict:
         from services.registration_policy import durable as registration_durable
         from stores import persistence_backend
 
-        configured = persistence_backend() is not None
+        backend = persistence_backend()
+        configured = backend is not None
+        ack_mode = (
+            "postgres-commit"
+            if configured and getattr(backend, "backend_kind", None) == "postgres"
+            else "state-commit"
+            if configured
+            else "process-memory"
+        )
         return {
-            "ack": "state-commit" if configured else "process-memory",
+            "ack": ack_mode,
             "families": {
                 "model_json_stores": "durable-ack" if configured else "memory",
                 "settings": "durable-ack" if settings_store.durable() else "ephemeral",

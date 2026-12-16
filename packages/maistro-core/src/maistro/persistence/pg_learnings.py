@@ -95,6 +95,14 @@ _PG_INSERT_FIELDS = (
     "superseded_by",
 )
 
+# Explicit read projection excluding the 1,536-dim `embedding` vector column
+# (~16-20 KB per row) so routine reads never pull unused vectors over the wire.
+_LEARNING_COLUMNS: tuple[str, ...] = ("id", *_PG_INSERT_FIELDS)
+_LEARNING_COLUMNS_SQL = ", ".join(_LEARNING_COLUMNS)
+_LEARNING_SELECT = f"SELECT {_LEARNING_COLUMNS_SQL} FROM learnings"
+_LEARNING_RETURNING = f"RETURNING {_LEARNING_COLUMNS_SQL}"
+_FIND_RELEVANT_CANDIDATE_CAP = 500
+
 #: The belt-and-braces upgrade adds these in `ensure_schema`, mirroring what
 #: the applicability/lifecycle migrations declare. `confidence` stays nullable
 #: on disk — an unmeasured row is stored as NULL — while the decode maps a
@@ -157,7 +165,7 @@ def similarity_query(
                 clauses.append(f"{column} = ${next_placeholder}")
             next_placeholder += 1
     return (
-        "SELECT * FROM learnings WHERE "
+        f"{_LEARNING_SELECT} WHERE "
         + " AND ".join(clauses)
         + f" ORDER BY embedding <=> $1::vector LIMIT ${next_placeholder}"
     )
@@ -548,7 +556,8 @@ class PgLearningStore:
         )
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(
-                f"SELECT * FROM learnings WHERE status = 'active' AND {scope_sql}",
+                f"{_LEARNING_SELECT} WHERE status = 'active' AND {scope_sql} "  # nosec B608
+                f"ORDER BY hit_count DESC, id DESC LIMIT {_FIND_RELEVANT_CANDIDATE_CAP}",
                 *scope_params,
             )
 
@@ -567,8 +576,9 @@ class PgLearningStore:
             if score > 0:
                 # Same tie-break as the in-memory twin: the epistemic bonus
                 # reorders keyword ties, never overrides relevance (M4-B3).
-                score += EPISTEMIC_BONUS.get(_row_to_learning(row).epistemic_type, 0.0)
-                scored.append((score, _row_to_learning(row)))
+                learning = _row_to_learning(row)
+                score += EPISTEMIC_BONUS.get(learning.epistemic_type, 0.0)
+                scored.append((score, learning))
 
         scored.sort(key=lambda x: x[0], reverse=True)
         return [lr for _, lr in scored[:max_results]]
@@ -595,9 +605,9 @@ class PgLearningStore:
             return []
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(
-                """SELECT * FROM learnings
+                f"""{_LEARNING_SELECT}
                    WHERE run_id = $1 AND org_id = $2
-                   ORDER BY id DESC""",
+                   ORDER BY id DESC""",  # nosec B608
                 run_id,
                 org_id,
             )
@@ -646,10 +656,10 @@ class PgLearningStore:
         """
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(
-                """SELECT * FROM learnings
+                f"""{_LEARNING_SELECT}
                    WHERE success_after_use + failure_after_use >= $1
                      AND failure_after_use > success_after_use
-                   ORDER BY id DESC""",
+                   ORDER BY id DESC""",  # nosec B608
                 min_uses,
             )
         return [_row_to_learning(row) for row in rows]
@@ -699,7 +709,7 @@ class PgLearningStore:
         require_write_authority(self._exposure_mode, "promote", actor, subject=type(self).__name__)
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(
-                "SELECT * FROM learnings "
+                f"{_LEARNING_SELECT} "  # nosec B608
                 "WHERE status = 'active' AND hit_count >= $1 AND org_id = $2",
                 threshold,
                 org_id,
@@ -752,13 +762,13 @@ class PgLearningStore:
         )
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
-                """UPDATE learnings
+                f"""UPDATE learnings
                    SET status = 'promoted', stage = 'repertoire',
                        validated_by = $2,
                        validated_evaluator_version = $3, validated_at = $4,
                        validation_run_ids = $5, validation_content_hash = $6
                    WHERE id = $1 AND org_id = $7 AND status = 'active'
-                   RETURNING *""",
+                   {_LEARNING_RETURNING}""",  # nosec B608
                 learning_id,
                 validated_by,
                 evaluator_version,
@@ -812,7 +822,7 @@ class PgLearningStore:
             agent_id=agent_id,
             placeholders=(f"${n}" for n in itertools.count(1)),
         )
-        query = f"SELECT * FROM learnings WHERE status = 'promoted' AND {scope_sql}"
+        query = f"{_LEARNING_SELECT} WHERE status = 'promoted' AND {scope_sql}"
         params: list[Any] = scope_params
         if task_type:
             query += f" AND category = ${len(params) + 1}"
@@ -825,7 +835,7 @@ class PgLearningStore:
         """List all learnings (admin endpoint)."""
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(
-                "SELECT * FROM learnings WHERE org_id = $1 ORDER BY id DESC LIMIT $2",
+                f"{_LEARNING_SELECT} WHERE org_id = $1 ORDER BY id DESC LIMIT $2",  # nosec B608
                 org_id,
                 limit,
             )
@@ -860,7 +870,7 @@ class PgLearningStore:
         )
         async with self._pool.acquire() as conn, conn.transaction():
             row = await conn.fetchrow(
-                "SELECT * FROM learnings WHERE id = $1 AND org_id = $2",
+                f"{_LEARNING_SELECT} WHERE id = $1 AND org_id = $2",  # nosec B608
                 learning_id,
                 org_id,
             )

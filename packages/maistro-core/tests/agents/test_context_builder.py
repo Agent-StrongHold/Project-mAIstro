@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 from dataclasses import dataclass, field
@@ -822,3 +823,52 @@ class TestContextBuilderMutationHardening:
                 kept_ids=[],
             )
         assert not any("Context budget: dropped" in r.message for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_build_fetches_learnings_and_memory_concurrently_with_deterministic_order() -> None:
+    """Promoted learnings, matched learnings, and episodic memory run concurrently
+    via asyncio.gather while assembling strictly in soul -> promoted -> matched -> memory order.
+
+    All three sources synchronize on a 3-party barrier: sequential execution
+    would deadlock/timeout rather than pass.
+    """
+    arrived = 0
+    all_arrived = asyncio.Event()
+
+    async def _rendezvous() -> None:
+        nonlocal arrived
+        arrived += 1
+        if arrived == 3:
+            all_arrived.set()
+        await asyncio.wait_for(all_arrived.wait(), timeout=2.0)
+
+    class _ConcurrentLearningStore:
+        async def get_promoted(self, **kwargs: Any) -> list[_Learning]:
+            await _rendezvous()
+            return [_Learning(learning="promoted rule", id=11, rca_category="ops")]
+
+        async def find_relevant(self, text: str, **kwargs: Any) -> list[_Learning]:
+            await _rendezvous()
+            return [_Learning(learning="matched rule", id=22)]
+
+    class _ConcurrentPolicy:
+        async def assemble(self, **kwargs: Any) -> str:
+            await _rendezvous()
+            return "episodic fact"
+
+    builder = ContextBuilder()
+    pm = _FakePromptManager({"agent.tester.soul": "SOUL_HEADER"})
+    messages, kept_ids = await builder.build(
+        [{"role": "user", "content": "help me"}],
+        _identity(memory_config={"learnings": True}),
+        prompt_manager=pm,
+        learning_store=_ConcurrentLearningStore(),  # type: ignore[arg-type]
+        context_assembly_policy=_ConcurrentPolicy(),  # type: ignore[arg-type]
+    )
+
+    assert kept_ids == [11, 22]
+    content = str(messages[0]["content"])
+    assert content.index("SOUL_HEADER") < content.index("promoted rule")
+    assert content.index("promoted rule") < content.index("matched rule")
+    assert content.index("matched rule") < content.index("episodic fact")

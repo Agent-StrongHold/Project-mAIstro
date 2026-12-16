@@ -7,18 +7,20 @@ Protected ops require elevation bound to a task — permissions die with the tas
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+import stores
 from config import get_settings, is_valid_oauth_provider_name
 from fastapi import Request
 from routes import auth as auth_routes
 from routes import setup as setup_routes
 from services import authorization, voice_identity
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import JSONResponse, Response
+from starlette.types import Receive, Scope, Send
 
 from maistro.identity import Principal
 
@@ -160,8 +162,42 @@ def origin_allowed(origin: str | None, host: str | None = None) -> bool:
     return False
 
 
-class AuthMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+class AuthMiddleware:
+    """Pure-ASGI auth & authorization middleware (zero BaseHTTPMiddleware overhead)."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        # SECURITY-REVIEW: Every HTTP request passes through the canonical
+        # session/role/elevation check before reaching any /v1/ handler.
+        request = Request(scope)
+        if getattr(stores._persisted, "bypass_local_cache", False):
+            rejection = await asyncio.to_thread(self._authorize_request, request)
+        else:
+            rejection = self._authorize_request(request)
+        if rejection is not None:
+            await rejection(scope, receive, send)
+            return
+
+        await self.app(scope, receive, send)
+
+    async def dispatch(
+        self,
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        """Direct Request/call_next entry point retained for unit tests."""
+        rejection = self._authorize_request(request)
+        if rejection is not None:
+            return rejection
+        return await call_next(request)
+
+    def _authorize_request(self, request: Request) -> Response | None:
         path = request.url.path
 
         if (
@@ -170,17 +206,17 @@ class AuthMiddleware(BaseHTTPMiddleware):
             or any(_matches_public_prefix(path, p) for p in _PUBLIC_PREFIXES)
             or any(path.startswith(p) for p in _PUBLIC_PREFIXES_LOOSE)
         ):
-            return await call_next(request)
+            return None
 
         # The install wizard API is only useful before first-run provisioning,
         # when no account exists yet to authenticate with. Public pre-setup;
         # normal auth applies once setup completes (same one-shot boundary as
         # /v1/setup/complete's 409 guard).
         if _public_pre_setup_route(request.method, path) and not self._setup_complete():
-            return await call_next(request)
+            return None
 
         if request.method == "OPTIONS":
-            return await call_next(request)
+            return None
 
         if path.startswith("/v1/"):
             # Resolve first without touching the session. A permission-denied
@@ -242,7 +278,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     content={"detail": "Authentication required"},
                 )
 
-        return await call_next(request)
+        return None
 
     def _setup_complete(self) -> bool:
         try:

@@ -103,8 +103,12 @@ def test_entra_mode_accepts_one_explicit_entra_provider() -> None:
     assert set(settings.oauth_providers) == {"entra"}
 
 
-def test_entra_only_route_rejects_password_login_before_password_lookup(monkeypatch) -> None:
-    monkeypatch.setattr(auth, "_enforce", lambda *args, **kwargs: None)
+@pytest.mark.asyncio
+async def test_entra_only_route_rejects_password_login_before_password_lookup(monkeypatch) -> None:
+    async def no_enforce(*args, **kwargs) -> None:
+        return None
+
+    monkeypatch.setattr(auth, "_enforce", no_enforce)
     monkeypatch.setattr(
         auth,
         "get_settings",
@@ -113,7 +117,7 @@ def test_entra_only_route_rejects_password_login_before_password_lookup(monkeypa
     monkeypatch.setattr(auth, "_users", lambda: pytest.fail("password lookup must not run"))
 
     with pytest.raises(HTTPException) as exc:
-        auth.login(
+        await auth.login(
             LoginBody(username="someone", password="irrelevant"),
             _request(),
             Response(),

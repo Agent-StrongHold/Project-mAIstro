@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections import deque
+from typing import Any
 
 import pytest
 
@@ -248,3 +249,247 @@ async def test_rate_limiter_eviction_boundaries_and_counter_reset(
     await limiter.check("caller")
     assert limiter._check_count == 0
     assert "stale2" not in limiter._windows
+
+
+class _FakeAsyncpgConn:
+    """In-memory PostgreSQL connection double executing conductor_rate_limit_windows SQL."""
+
+    def __init__(self, rows: dict[tuple[str, float], list[Any]], sql_log: list[str]) -> None:
+        self._rows = rows
+        self._sql_log = sql_log
+
+    async def fetchval(self, sql: str, *args: Any) -> Any:
+        self._sql_log.append(sql)
+        if "INSERT INTO conductor_rate_limit_windows" in sql:
+            bucket_key, window_start, expires_at = str(args[0]), float(args[1]), float(args[2])
+            k = (bucket_key, window_start)
+            if k in self._rows:
+                self._rows[k][0] += 1
+                self._rows[k][1] = max(self._rows[k][1], expires_at)
+            else:
+                self._rows[k] = [1, expires_at]
+            return self._rows[k][0]
+        raise AssertionError(f"Unexpected fetchval SQL: {sql}")
+
+    async def execute(self, sql: str, *args: Any) -> str:
+        self._sql_log.append(sql)
+        if "WHERE expires_at <= $1" in sql:
+            cutoff = float(args[0])
+            expired = [k for k, v in self._rows.items() if v[1] <= cutoff]
+            for k in expired:
+                del self._rows[k]
+            return f"DELETE {len(expired)}"
+        if "WHERE bucket_key = $1" in sql:
+            target = str(args[0])
+            matched = [k for k in self._rows if k[0] == target]
+            for k in matched:
+                del self._rows[k]
+            return f"DELETE {len(matched)}"
+        if sql.strip() == "DELETE FROM conductor_rate_limit_windows":
+            n = len(self._rows)
+            self._rows.clear()
+            return f"DELETE {n}"
+        raise AssertionError(f"Unexpected execute SQL: {sql}")
+
+
+class _FakeAcquireCtx:
+    def __init__(self, conn: _FakeAsyncpgConn) -> None:
+        self._conn = conn
+
+    async def __aenter__(self) -> _FakeAsyncpgConn:
+        return self._conn
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+
+class _FakeAsyncpgPool:
+    def __init__(self) -> None:
+        self.rows: dict[tuple[str, float], list[Any]] = {}
+        self.sql_log: list[str] = []
+
+    def acquire(self) -> _FakeAcquireCtx:
+        return _FakeAcquireCtx(_FakeAsyncpgConn(self.rows, self.sql_log))
+
+
+class _FakeRedisClient:
+    """In-memory async Redis double supporting Lua INCR+PEXPIRE+PTTL, scan_iter, and delete."""
+
+    def __init__(self, clock: list[float]) -> None:
+        self._clock = clock
+        self._counts: dict[str, int] = {}
+        self._expires_ms: dict[str, float] = {}
+        self.eval_scripts: list[str] = []
+
+    async def eval(self, script: str, numkeys: int, key: str, ttl_ms: int) -> list[int]:
+        assert numkeys == 1
+        self.eval_scripts.append(script)
+        now_ms = self._clock[0] * 1000.0
+        exp = self._expires_ms.get(key)
+        if exp is not None and now_ms >= exp:
+            self._counts.pop(key, None)
+            self._expires_ms.pop(key, None)
+        current = self._counts.get(key, 0) + 1
+        self._counts[key] = current
+        if current == 1:
+            self._expires_ms[key] = now_ms + float(ttl_ms)
+        pttl = max(0, int(self._expires_ms[key] - now_ms))
+        return [current, pttl]
+
+    async def scan_iter(self, *, match: str) -> Any:
+        prefix = match.rstrip("*")
+        for key in list(self._counts):
+            if key.startswith(prefix):
+                yield key
+
+    async def delete(self, *keys: str) -> int:
+        removed = 0
+        for key in keys:
+            if key in self._counts:
+                self._counts.pop(key, None)
+                self._expires_ms.pop(key, None)
+                removed += 1
+        return removed
+
+
+async def test_in_memory_check_and_increment_protocol_bounds_and_reset() -> None:
+    now = [1000.0]
+    limiter = InMemoryRateLimiter(clock=lambda: now[0], max_keys=5)
+    assert isinstance(limiter, rate_limiter_mod.RateLimiterBackend)
+
+    d1 = await limiter.check_and_increment("alice", limit=2, window_seconds=60.0)
+    assert d1.allowed is True
+    assert d1.remaining == 1
+    assert d1.retry_after_seconds == 0.0
+
+    d2 = await limiter.check_and_increment("alice", limit=2, window_seconds=60.0)
+    assert d2.allowed is True
+    assert d2.remaining == 0
+
+    d3 = await limiter.check_and_increment("alice", limit=2, window_seconds=60.0)
+    assert d3.allowed is False
+    assert d3.remaining == 0
+    assert d3.retry_after_seconds == pytest.approx(60.0)
+
+    # Window slides past first entry -> allowed again.
+    now[0] += 60.0
+    d4 = await limiter.check_and_increment("alice", limit=2, window_seconds=60.0)
+    assert d4.allowed is True
+    assert d4.remaining == 1
+
+    # Reset clears specific key only.
+    await limiter.check_and_increment("bob", limit=1, window_seconds=60.0)
+    await limiter.reset("alice")
+    assert (
+        await limiter.check_and_increment("alice", limit=1, window_seconds=60.0)
+    ).allowed is True
+    assert (await limiter.check_and_increment("bob", limit=1, window_seconds=60.0)).allowed is False
+    await limiter.reset()
+    assert (await limiter.check_and_increment("bob", limit=1, window_seconds=60.0)).allowed is True
+
+    # Bounded key eviction keeps memory capped.
+    for i in range(10):
+        now[0] += 1.0
+        await limiter.check_and_increment(f"k-{i}", limit=5, window_seconds=60.0)
+    assert len(limiter._buckets) <= 5
+
+    # Invalid window / zero limit edge cases.
+    with pytest.raises(ValueError, match="window_seconds"):
+        await limiter.check_and_increment("alice", limit=1, window_seconds=0.0)
+    zero_dec = await limiter.check_and_increment("alice", limit=0, window_seconds=60.0)
+    assert zero_dec.allowed is False
+    assert zero_dec.remaining == 0
+
+
+async def test_postgres_rate_limiter_atomic_sql_cross_pod_and_pruning() -> None:
+    pool = _FakeAsyncpgPool()
+    now = [120.0]
+    pod_a = rate_limiter_mod.PostgresRateLimiter(pool, clock=lambda: now[0], prune_interval=3)
+    pod_b = rate_limiter_mod.PostgresRateLimiter(pool, clock=lambda: now[0], prune_interval=3)
+    assert isinstance(pod_a, rate_limiter_mod.RateLimiterBackend)
+
+    # Pod A + Pod B share one PostgreSQL window bucket.
+    dec1 = await pod_a.check_and_increment("user:alice", limit=2, window_seconds=60.0)
+    dec2 = await pod_b.check_and_increment("user:alice", limit=2, window_seconds=60.0)
+    dec3 = await pod_a.check_and_increment("user:alice", limit=2, window_seconds=60.0)
+    assert dec1.allowed is True and dec1.remaining == 1
+    assert dec2.allowed is True and dec2.remaining == 0
+    assert dec3.allowed is False and dec3.remaining == 0
+    assert dec3.retry_after_seconds == pytest.approx(60.0)
+
+    # Exact atomic upsert SQL verified.
+    assert any(
+        "ON CONFLICT (bucket_key, window_start) DO UPDATE" in sql
+        and "SET count = conductor_rate_limit_windows.count + 1" in sql
+        and "RETURNING count" in sql
+        for sql in pool.sql_log
+    )
+
+    # Advance past window expiry; next pod_a call triggers periodic pruning of expired row.
+    now[0] = 200.0
+    dec4 = await pod_a.check_and_increment("user:alice", limit=2, window_seconds=60.0)
+    assert dec4.allowed is True
+    assert dec4.remaining == 1
+    assert ("user:alice", 120.0) not in pool.rows
+    assert any(
+        "DELETE FROM conductor_rate_limit_windows WHERE expires_at <= $1" in s for s in pool.sql_log
+    )
+
+    # Reset single key vs all keys.
+    await pod_a.check_and_increment("user:bob", limit=2, window_seconds=60.0)
+    await pod_a.reset("user:alice")
+    assert all(k[0] != "user:alice" for k in pool.rows)
+    assert any(k[0] == "user:bob" for k in pool.rows)
+    await pod_a.reset()
+    assert pool.rows == {}
+
+
+async def test_redis_rate_limiter_atomic_lua_cross_pod_and_missing_dep(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [1000.0]
+    redis_client = _FakeRedisClient(now)
+    pod_a = rate_limiter_mod.RedisRateLimiter(client=redis_client, clock=lambda: now[0])
+    pod_b = rate_limiter_mod.RedisRateLimiter(client=redis_client, clock=lambda: now[0])
+    assert isinstance(pod_a, rate_limiter_mod.RateLimiterBackend)
+
+    assert (
+        await pod_a.check_and_increment("ip:1.2.3.4", limit=2, window_seconds=30.0)
+    ).allowed is True
+    assert (
+        await pod_b.check_and_increment("ip:1.2.3.4", limit=2, window_seconds=30.0)
+    ).allowed is True
+    denied = await pod_a.check_and_increment("ip:1.2.3.4", limit=2, window_seconds=30.0)
+    assert denied.allowed is False
+    assert denied.remaining == 0
+    assert denied.retry_after_seconds > 0.0
+    assert any("INCR" in script and "PEXPIRE" in script for script in redis_client.eval_scripts)
+
+    await pod_b.reset("ip:1.2.3.4")
+    assert (
+        await pod_a.check_and_increment("ip:1.2.3.4", limit=2, window_seconds=30.0)
+    ).allowed is True
+
+    # Missing redis package produces a clean RuntimeError when constructing from URL.
+    monkeypatch.setattr(rate_limiter_mod, "_redis_async", None)
+    with pytest.raises(RuntimeError, match="optional 'redis' package"):
+        rate_limiter_mod.RedisRateLimiter(redis_url="redis://localhost:6379/0")
+
+
+def test_create_rate_limiter_backend_factory_priority(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Default -> InMemoryRateLimiter
+    mem = rate_limiter_mod.create_rate_limiter_backend()
+    assert isinstance(mem, InMemoryRateLimiter)
+
+    # Pool present, no Redis -> PostgresRateLimiter
+    pool = _FakeAsyncpgPool()
+    pg = rate_limiter_mod.create_rate_limiter_backend(pool=pool)
+    assert isinstance(pg, rate_limiter_mod.PostgresRateLimiter)
+
+    # Redis URL wins over pool when redis package is available
+    fake_mod = type("FakeRedisMod", (), {"from_url": staticmethod(lambda url, **_kw: url)})
+    monkeypatch.setattr(rate_limiter_mod, "_redis_async", fake_mod)
+    rd = rate_limiter_mod.create_rate_limiter_backend(
+        pool=pool, redis_url="redis://localhost:6379/0"
+    )
+    assert isinstance(rd, rate_limiter_mod.RedisRateLimiter)

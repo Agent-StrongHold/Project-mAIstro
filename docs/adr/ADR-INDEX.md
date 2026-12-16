@@ -232,6 +232,8 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-101726-e4bb | v1 | Proposed | 2026-10-17 | — | 2026-10-17 | Verification-aware execution contracts on the canonical spine: `expect_post_state` plan-queue supervision halting with `PlanPostStateMismatch`, the actionable/transitional/terminal result taxonomy (delegation integrated), cheap-first `escalation_ladder` re-visits bounded by visit budget and replay semantics, the `NodeContext.result_metadata` self-report channel, and modality-routed observation encoding at `llm.summarize` (#106). |
 | ADR-101826-2a63 | v1 | Proposed | 2026-10-18 | — | — | Biscuit verification adapter — biscuit-python on the Ed25519 identity substrate. |
 | ADR-121526-610a | v1 | Accepted | 2026-12-15 | 2026-12-15 | — | Builders harness architecture — named-ops spine, model packs, and strict permissions. |
+| ADR-121626-526f | v1 | Accepted | 2026-12-16 | 2026-12-16 | — | Workshop composable UI — optional modules, persona template packs, and goal-driven graph spawning. |
+| ADR-121626-1bd9 | v1 | Accepted | 2026-12-16 | 2026-12-16 | — | Per-session pure-Python working sets (`SessionWorkingSetManager`) and deferred LadybugDB adoption (amends ADR-082226-5104 §5). |
 *Turing-specific ADRs (autonoetic self-model) are tracked as a separate set — see `OUT-OF-SCOPE.md`
 §Turing and `DECISION-BACKLOG.md` §Turing. ADR-061 (maistro-design-package) and ADR-100 (its
 bundled/cataloged design systems) land via a separate in-flight branch.*

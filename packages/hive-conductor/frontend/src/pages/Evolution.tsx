@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
+import { PageHeader } from "../components/shared";
+import { useVisibilityInterval } from "../hooks/useVisibilityInterval";
 
 const API = "/v1/evolution";
-
-import { PageHeader } from "../components/shared";
 
 type Genome = {
   id: string;
@@ -77,10 +77,10 @@ export default function Evolution() {
   }, []);
 
   useEffect(() => {
-    refresh();
-    const id = setInterval(refresh, 15000);
-    return () => clearInterval(id);
+    void refresh();
   }, [refresh]);
+
+  useVisibilityInterval(() => void refresh(), 15_000);
 
   const triggerCycle = async () => {
     setLoading(true);

@@ -8,6 +8,7 @@
     "build": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.node.json --noEmit && vite build",
     "preview": "vite preview",
     "lint": "eslint . --max-warnings 96",
+    "test:unit": "node --test tests/*.test.mjs",
     "gen:api": "openapi-typescript openapi.json -o src/api/types.gen.ts"
   },
   "dependencies": {

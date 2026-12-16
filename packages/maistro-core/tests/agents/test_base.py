@@ -4,6 +4,7 @@ strategy -> delegation -> RCA/learning extraction -> persistence -> tracing.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -1433,6 +1434,71 @@ class TestHandleRcaAndLearningExtraction:
         await agent.handle(messages=[{"role": "user", "content": "x"}], auth=_Auth())
 
         assert promoter.captured == []
+
+    async def test_persist_run_executes_independent_writes_concurrently_before_anti_pattern_capture(
+        self,
+    ) -> None:
+        """session_store.append_messages, outcome_store.record, and
+        learning_store.mark_outcome run concurrently via asyncio.gather, while
+        capture_anti_patterns runs strictly after mark_outcome finishes.
+        """
+        arrived = 0
+        all_arrived = asyncio.Event()
+        events: list[str] = []
+
+        async def _rendezvous(label: str) -> None:
+            nonlocal arrived
+            arrived += 1
+            if arrived == 3:
+                all_arrived.set()
+            await asyncio.wait_for(all_arrived.wait(), timeout=2.0)
+            events.append(label)
+
+        class _BarrierSessionStore(_FakeSessionStore):
+            async def append_messages(
+                self, session_id: str, messages: list[dict[str, str]], turn_id: str | None = None
+            ) -> None:
+                await _rendezvous("append_messages")
+                await super().append_messages(session_id, messages, turn_id)
+
+        class _BarrierOutcomeStore(_FakeOutcomeStore):
+            async def record(self, outcome: Any) -> int:
+                await _rendezvous("record_outcome")
+                return await super().record(outcome)
+
+        class _BarrierLearningStore(_FakeLearningStore):
+            async def mark_outcome(self, ids: list[int], *, success: bool, org_id: str) -> None:
+                await _rendezvous("mark_outcome")
+                await super().mark_outcome(ids, success=success, org_id=org_id)
+
+        class _OrderingPromoter(_FakeLearningPromoter):
+            async def capture_anti_patterns(
+                self, org_id: str = "", *, min_uses: int = 3
+            ) -> list[Any]:
+                events.append("capture_anti_patterns")
+                return await super().capture_anti_patterns(org_id, min_uses=min_uses)
+
+        result = ReasoningResult(
+            response="done",
+            tool_history=[{"tool_name": "x", "result": "Error: failed"}],
+        )
+        agent = _make_agent(
+            _RecordingStrategy(result),
+            context_builder=_FakeContextBuilder(learning_ids=[7]),
+            session_store=_BarrierSessionStore(),
+            outcome_store=_BarrierOutcomeStore(),
+            learning_store=_BarrierLearningStore(),
+            learning_promoter=_OrderingPromoter(),
+        )
+
+        await agent.handle(
+            messages=[{"role": "user", "content": "x"}],
+            auth=_Auth(),
+            session_id="sess-parallel",
+        )
+
+        assert set(events[:3]) == {"append_messages", "record_outcome", "mark_outcome"}
+        assert events[3] == "capture_anti_patterns"
 
 
 class TestHandlePersistence:

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import os
 import re
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, HTTPException
@@ -53,8 +55,59 @@ def _validate_container_id(container_id: str) -> str:
     return container_id
 
 
-def _docker_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=DOCKER_SOCKET), timeout=10.0)
+_shared_docker_client: httpx.AsyncClient | None = None
+_shared_docker_socket: str | None = None
+_shared_docker_loop: asyncio.AbstractEventLoop | None = None
+
+
+class _BorrowedDockerClient:
+    """Async context manager lending the pooled Docker UDS client without closing it."""
+
+    def __init__(self, client: httpx.AsyncClient) -> None:
+        self._client = client
+
+    async def __aenter__(self) -> httpx.AsyncClient:
+        return self._client
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
+
+
+def _docker_client() -> Any:
+    """Return a non-closing borrow handle over the shared pooled Docker UDS client."""
+    global _shared_docker_client, _shared_docker_socket, _shared_docker_loop
+    try:
+        current_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
+    except RuntimeError:
+        current_loop = None
+
+    if (
+        _shared_docker_client is None
+        or _shared_docker_client.is_closed
+        or _shared_docker_socket != DOCKER_SOCKET
+        or _shared_docker_loop is not current_loop
+    ):
+        _shared_docker_client = httpx.AsyncClient(
+            transport=httpx.AsyncHTTPTransport(uds=DOCKER_SOCKET),
+            timeout=10.0,
+        )
+        _shared_docker_socket = DOCKER_SOCKET
+        _shared_docker_loop = current_loop
+    return _BorrowedDockerClient(_shared_docker_client)
+
+
+async def aclose_docker_client() -> None:
+    """Close the shared pooled Docker UDS client during application shutdown."""
+    global _shared_docker_client, _shared_docker_socket, _shared_docker_loop
+    client = _shared_docker_client
+    _shared_docker_client = None
+    _shared_docker_socket = None
+    _shared_docker_loop = None
+    if client is not None and not client.is_closed:
+        await client.aclose()
 
 
 async def _fetch_container_stats(container_id: str) -> dict:

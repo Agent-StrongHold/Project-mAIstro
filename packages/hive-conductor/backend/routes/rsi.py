@@ -7,6 +7,7 @@ Greenfield mode (entry B, benchmark tournament) is scaffolded.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import subprocess
@@ -345,7 +346,7 @@ def _review_http_error(sha: str, exc: Exception) -> HTTPException:
 
 
 @router.post("/runs/{run_id}/reviews/{sha}")
-def decide_review(run_id: str, sha: str, body: ReviewDecisionBody) -> dict:
+async def decide_review(run_id: str, sha: str, body: ReviewDecisionBody) -> dict:
     """Rule on a promotion in the review inbox (#110).
 
     Deterministic per verb: approve/reject are verdicts (train RLPHD, settle
@@ -419,7 +420,7 @@ def decide_review(run_id: str, sha: str, body: ReviewDecisionBody) -> dict:
         patch_file = review_dir / f"{sha[:12]}.patch"
         repo = run.config.get("repo_path", "")
         if patch_file.is_file() and repo:
-            pr_url = _create_pr_from_patch(patch_file, sha, review_data, repo)
+            pr_url = await _create_pr_from_patch(patch_file, sha, review_data, repo)
 
     return {
         "sha": sha[:12],
@@ -480,15 +481,18 @@ def _load_reviews(directory: Path) -> list[dict]:
     return out
 
 
-def _create_pr_from_patch(
+async def _create_pr_from_patch(
     patch_file: Path, sha: str, review_data: dict, repo_path: str
 ) -> str | None:
     """Apply a patch to a fresh branch and open a PR via gh."""
+    # SECURITY-REVIEW: fixed argv list (no shell=True) against server-resolved repo_path;
+    # offloaded via asyncio.to_thread so git/gh subprocess I/O never blocks the event loop.
     try:
         short_sha = sha[:12]
         target = review_data.get("target", "improvement")
         branch_name = f"rsi/{short_sha}"
-        result = subprocess.run(
+        result = await asyncio.to_thread(
+            subprocess.run,
             ["git", "checkout", "-b", branch_name],
             cwd=repo_path,
             capture_output=True,
@@ -497,7 +501,8 @@ def _create_pr_from_patch(
         )
         if result.returncode != 0:
             return None
-        am = subprocess.run(
+        am = await asyncio.to_thread(
+            subprocess.run,
             ["git", "am", "--3way", str(patch_file)],
             cwd=repo_path,
             capture_output=True,
@@ -508,16 +513,30 @@ def _create_pr_from_patch(
             # A conflicting patch used to fall through to push/PR anyway,
             # leaving the operator's checkout stuck mid-`git am`. Abort to
             # restore the original branch state, clean up, and report failure.
-            subprocess.run(["git", "am", "--abort"], cwd=repo_path, capture_output=True, timeout=30)
-            subprocess.run(["git", "checkout", "-"], cwd=repo_path, capture_output=True, timeout=30)
-            subprocess.run(
+            await asyncio.to_thread(
+                subprocess.run,
+                ["git", "am", "--abort"],
+                cwd=repo_path,
+                capture_output=True,
+                timeout=30,
+            )
+            await asyncio.to_thread(
+                subprocess.run,
+                ["git", "checkout", "-"],
+                cwd=repo_path,
+                capture_output=True,
+                timeout=30,
+            )
+            await asyncio.to_thread(
+                subprocess.run,
                 ["git", "branch", "-D", branch_name],
                 cwd=repo_path,
                 capture_output=True,
                 timeout=30,
             )
             return None
-        subprocess.run(
+        await asyncio.to_thread(
+            subprocess.run,
             ["git", "push", "-u", "origin", branch_name],
             cwd=repo_path,
             capture_output=True,
@@ -528,7 +547,8 @@ def _create_pr_from_patch(
         body_text = (
             f"Self-improvement patch for `{target}`.\n\nComposite: {review_data.get('note', 'N/A')}"
         )
-        pr_result = subprocess.run(
+        pr_result = await asyncio.to_thread(
+            subprocess.run,
             ["gh", "pr", "create", "--title", title, "--body", body_text, "--label", "rsi"],
             cwd=repo_path,
             capture_output=True,

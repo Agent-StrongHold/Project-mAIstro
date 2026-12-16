@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -33,6 +34,20 @@ from services.request_principal import require_principal
 router = APIRouter(tags=["audit"])
 
 logger = logging.getLogger(__name__)
+_audit_background_tasks: set[asyncio.Task[Any]] = set()
+
+
+def _track_audit_task(task: asyncio.Task[Any], action: str) -> None:
+    _audit_background_tasks.add(task)
+
+    def _done(t: asyncio.Task[Any]) -> None:
+        _audit_background_tasks.discard(t)
+        if not t.cancelled():
+            exc = t.exception()
+            if exc is not None:
+                logger.warning("async audit_log write failed for action=%s: %s", action, exc)
+
+    task.add_done_callback(_done)
 
 
 def _now() -> datetime:
@@ -57,7 +72,24 @@ def log_audit(
         severity=severity,
         created_at=created_at,
     )
-    stores.audit_log[entry_id] = entry.model_dump(mode="json")
+    payload = entry.model_dump(mode="json")
+    persisted = getattr(stores.audit_log, "_persisted", None)
+    if getattr(persisted, "bypass_local_cache", False):
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        bound_loop = getattr(persisted, "_loop", None)
+        backend = getattr(persisted, "_backend", None)
+        if running_loop is not None and running_loop is bound_loop and backend is not None:
+            task = running_loop.create_task(
+                backend.put_raw("audit_log", entry_id, json.dumps(payload, default=str))
+            )
+            _track_audit_task(task, action)
+        else:
+            stores.audit_log[entry_id] = payload
+    else:
+        stores.audit_log[entry_id] = payload
     write_core_audit_sync(
         hive_entry_to_core(
             entry_id=entry_id,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiGet, apiPost, apiPatch, apiDelete } from "../lib/api";
 import { useWorkspaces } from "../context/WorkspaceContext";
+import { useVisibilityInterval } from "../hooks/useVisibilityInterval";
 import {
   Card, Hex, Modal, SearchInput, StatCard, LoadingSpinner, PageHeader, useToast,
   ConfirmDialog, EmptyState,
@@ -158,12 +159,12 @@ export default function Missions() {
     void load();
   }, [load]);
 
-  useEffect(() => {
-    const hasRunning = rows.some((m) => m.status === "running" || m.status === "pending");
-    if (!hasRunning) return;
-    const id = window.setInterval(() => void load(), 3000);
-    return () => window.clearInterval(id);
-  }, [rows, load]);
+  const hasRunning = useMemo(
+    () => rows.some((m) => m.status === "running" || m.status === "pending"),
+    [rows],
+  );
+
+  useVisibilityInterval(() => void load(), 3000, { enabled: hasRunning });
 
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: "smooth" });

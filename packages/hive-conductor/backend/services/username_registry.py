@@ -239,9 +239,11 @@ class UsernameRegistry:
                 self.migrate_or_index_one(name)
             self._reject_existing_claims(claims)
             self._write_batch(claims, records, batch)
-            for (_, key, raw), user in zip(claims, batch, strict=True):
-                self._claims._data[key] = json.loads(raw)
-                self._users._data[user.id] = user
+            backend = getattr(self._users, "_persisted", None)
+            if not getattr(backend, "bypass_local_cache", False):
+                for (_, key, raw), user in zip(claims, batch, strict=True):
+                    self._claims._data[key] = json.loads(raw)
+                    self._users._data[user.id] = user
 
     def _rollback_durable(
         self,

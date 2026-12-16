@@ -12,8 +12,12 @@ settings on the shared app after the fact.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from typing import Any
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import JSONResponse as StarletteJSON
 from starlette.routing import Route
@@ -163,3 +167,87 @@ class TestPayloadSizeLimitErrorEnvelope:
         assert error["type"] == "payload_error"
         assert error["code"] == "PAYLOAD_TOO_LARGE"
         assert isinstance(error["request_id"], str) and error["request_id"]
+
+
+class TestPayloadSizeLimitPureASGIStreaming:
+    """Pure-ASGI streaming receive enforcement and non-HTTP passthrough."""
+
+    def test_is_pure_asgi_middleware(self) -> None:
+        assert not issubclass(PayloadSizeLimitMiddleware, BaseHTTPMiddleware)
+
+    def test_chunked_streaming_body_exceeding_limit_returns_413(self) -> None:
+        app = _payload_app(max_bytes=100)
+
+        def chunks() -> Iterator[bytes]:
+            yield b"a" * 60
+            yield b"b" * 60
+            yield b"c" * 60
+
+        with TestClient(app) as client:
+            resp = client.post("/echo", content=chunks())
+            assert resp.status_code == 413
+            assert resp.json()["error"]["code"] == "PAYLOAD_TOO_LARGE"
+
+    def test_chunked_streaming_body_within_limit_passes(self) -> None:
+        app = _payload_app(max_bytes=100)
+
+        def chunks() -> Iterator[bytes]:
+            yield b"a" * 40
+            yield b"b" * 60
+
+        with TestClient(app) as client:
+            resp = client.post("/echo", content=chunks())
+            assert resp.status_code == 200
+            assert resp.json()["size"] == 100
+
+    async def test_streaming_receive_aborts_before_reading_excess_chunks(self) -> None:
+        app = _payload_app(max_bytes=100)
+        chunks = [
+            {"type": "http.request", "body": b"x" * 60, "more_body": True},
+            {"type": "http.request", "body": b"y" * 60, "more_body": True},
+            {"type": "http.request", "body": b"z" * 60, "more_body": False},
+        ]
+        reads = 0
+        sent: list[dict[str, Any]] = []
+
+        async def _receive() -> dict[str, Any]:
+            nonlocal reads
+            msg = chunks[reads]
+            reads += 1
+            return msg
+
+        async def _send(message: dict[str, Any]) -> None:
+            sent.append(message)
+
+        await app(
+            {
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "POST",
+                "scheme": "http",
+                "path": "/echo",
+                "raw_path": b"/echo",
+                "query_string": b"",
+                "headers": [(b"transfer-encoding", b"chunked")],
+                "client": ("127.0.0.1", 12345),
+                "server": ("testserver", 80),
+            },
+            _receive,
+            _send,
+        )
+
+        assert reads == 2
+        start = next(m for m in sent if m["type"] == "http.response.start")
+        assert start["status"] == 413
+
+    async def test_non_http_scope_passes_through(self) -> None:
+        seen: list[dict[str, Any]] = []
+
+        async def _downstream(scope: dict[str, Any], receive: Any, send: Any) -> None:
+            seen.append(scope)
+
+        mw = PayloadSizeLimitMiddleware(_downstream, max_bytes=10)
+        scope: dict[str, Any] = {"type": "websocket"}
+        await mw(scope, None, None)
+        assert seen == [scope]

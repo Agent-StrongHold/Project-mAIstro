@@ -71,6 +71,7 @@ def _settings_for_embedded_bridge(settings: Settings) -> Settings:
         return settings
     return settings.model_copy(update={"maistro_router_api_key": _EMBEDDED_LOCAL_ROUTER_KEY})
 
+
 #: Health/JSON surfaces carry the exception *kind* only — never its message
 #: and never a traceback (#1181). Startup dependency errors (DSNs, tokens,
 #: connection strings) used to be redacted and truncated into /health; CodeQL
@@ -407,7 +408,7 @@ class EngineService:
             # process's observations into this one's window (#698).
             from services.node_metrics_store import reset_store
 
-            reset_store()
+            await asyncio.to_thread(reset_store)
 
             # Required: recovery. Recovery is a system reconciliation cadence,
             # not a user schedule. Start it only after the core bridge has
@@ -600,9 +601,10 @@ class EngineService:
             except Exception:
                 vault = None
 
+            settings_model = await asyncio.to_thread(settings_store.current)
             await wire_capabilities(
                 self._capabilities,
-                settings_model=settings_store.current(),
+                settings_model=settings_model,
                 config=settings,
                 vault=vault,
                 effect_context=getattr(container, "capability_effects", None),

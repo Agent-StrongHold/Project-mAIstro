@@ -121,26 +121,41 @@ def _get_kv() -> Any:
 def _flush_setup_marker(config: dict[str, Any]) -> None:
     """Drain and read back the setup marker before reporting success.
 
-    ``JsonStore.__setitem__`` enqueues writes, so the in-memory marker can
-    appear complete while a crash still loses it. That would let a restart
-    retry setup and overwrite the first owner's credentials. A flush alone is
-    not an acknowledgement because the writer can fail or time out silently;
-    the marker must be read back from the authoritative store as well.
+    ``JsonStore.__setitem__`` enqueues writes on SQLite, so the in-memory
+    marker can appear complete while a crash still loses it. That would let a
+    restart retry setup and overwrite the first owner's credentials. A flush
+    alone is not an acknowledgement because the writer can fail or time out
+    silently; the marker must be read back from the authoritative store as
+    well. On PostgreSQL, ``put_raw`` commits synchronously before returning,
+    so read-back comparison (order-independent for JSONB keys) is the
+    acknowledgement boundary.
     """
     import stores
 
     persisted = getattr(stores.sessions, "_persisted", None)
     if persisted is None:
         return
-    state = getattr(persisted, "_state", None)
-    flush = getattr(state, "flush", None)
     read_raw = getattr(persisted, "get_raw", None)
-    if not callable(flush) or not callable(read_raw):
-        raise RuntimeError("persisted setup marker has no acknowledgement boundary")
-    flush(timeout=10.0)
+    if getattr(persisted, "backend_kind", None) == "postgres":
+        if not callable(read_raw):
+            raise RuntimeError("persisted setup marker has no acknowledgement boundary")
+    else:
+        state = getattr(persisted, "_state", None)
+        flush = getattr(state, "flush", None)
+        if not callable(flush) or not callable(read_raw):
+            raise RuntimeError("persisted setup marker has no acknowledgement boundary")
+        flush(timeout=10.0)
     expected = json.dumps(config, default=str)
-    if read_raw("sessions", _SETUP_KEY) != expected:
-        raise RuntimeError("persisted setup marker was not acknowledged")
+    observed = read_raw("sessions", _SETUP_KEY)
+    if observed == expected:
+        return
+    if isinstance(observed, str):
+        try:
+            if json.loads(observed) == json.loads(expected):
+                return
+        except (TypeError, json.JSONDecodeError):
+            pass
+    raise RuntimeError("persisted setup marker was not acknowledged")
 
 
 def _is_setup_complete() -> bool:

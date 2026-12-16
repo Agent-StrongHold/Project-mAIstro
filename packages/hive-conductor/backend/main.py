@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from logging_setup import configure_logging
 from middleware.auth import AuthMiddleware
+from middleware.compression import NonSSEGZipMiddleware
 from middleware.privilege import PrivilegeMiddleware
 from middleware.request_log import RequestLogMiddleware
 from middleware.security_headers import SecurityHeadersMiddleware
@@ -35,6 +36,7 @@ from routes import (
     dags,
     dashboard_layout,
     eval_judge,
+    events_stream,
     feedback,
     goals,
     harness,
@@ -60,6 +62,7 @@ from routes import (
     voice,
     widgets,
     work_items,
+    workshop,
     workspaces,
     ws,
 )
@@ -176,6 +179,10 @@ async def _shutdown_background_services() -> None:
         await close_oauth_login_service()
     except Exception as exc:
         _log.warning("oauth_login_stop_failed: %s", exc)
+    try:
+        await containers.aclose_docker_client()
+    except Exception as exc:
+        _log.warning("docker_client_stop_failed: %s", exc)
 
 
 @asynccontextmanager
@@ -217,7 +224,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # registration policy. A startup failure must stop the API rather than
     # rebinding those security-critical surfaces to a fresh in-memory registry.
     await foundation_service.start_foundation(get_settings())
-    apply_default_settings_if_needed()
+    await asyncio.to_thread(apply_default_settings_if_needed)
     try:
         await engine_service.start_engine(get_settings())
     except Exception as exc:
@@ -306,7 +313,7 @@ def create_app() -> FastAPI:
     # enforced CSP, leaving a blank page full of violations (#1425).
     # routes/api_docs serves the reference from vendored first-party assets
     # under the unchanged policy instead; `/redoc` keeps FastAPI's default.
-    app = FastAPI(title="Hive Conductor", version="0.9.0", lifespan=lifespan, docs_url=None)
+    app = FastAPI(title="mAIstro's Workshop", version="0.9.0", lifespan=lifespan, docs_url=None)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=get_settings().cors_origins,
@@ -351,6 +358,12 @@ def create_app() -> FastAPI:
         default_version=DEFAULT_API_VERSION,
         skip_prefixes=("/health", "/docs", "/redoc", "/openapi.json"),
     )
+
+    # Non-SSE gzip compression — pure ASGI, skips text/event-stream so SSE
+    # frames stream unbuffered while large JSON/static responses shrink over
+    # the wire. Sits inside SecurityHeadersMiddleware so security headers still
+    # wrap every response.
+    app.add_middleware(NonSSEGZipMiddleware)
 
     # Security headers — the true outermost middleware (added last), so
     # headers land on every response, including early rejections from the
@@ -400,11 +413,13 @@ def create_app() -> FastAPI:
     # route-permissions registry's existing entry covers it — no new prefix,
     # no new exemption.
     app.include_router(home.router, prefix="/v1/workspaces")
+    app.include_router(workshop.router, prefix="/v1/workspaces")
     app.include_router(mcp.router, prefix="/v1/mcp")
     app.include_router(cli.router, prefix="/v1/cli")
     app.include_router(containers.router, prefix="/v1/containers")
     app.include_router(memory.router, prefix="/v1/memory")
     app.include_router(profile.router, prefix="/v1/profile")
+    app.include_router(events_stream.router, prefix="/v1/events")
     app.include_router(settings_r.router, prefix="/v1/settings")
     app.include_router(capabilities.router, prefix="/v1/capabilities")
     app.include_router(harness.router, prefix="/v1/harness")
@@ -493,8 +508,16 @@ def create_app() -> FastAPI:
             if candidate.startswith(root_text + os.sep):
                 fp = Path(candidate).resolve()
                 if fp.is_relative_to(static_root) and fp.is_file():
-                    return FileResponse(fp)
-            return FileResponse(static_root / "index.html")
+                    assets_root = static_root / "assets"
+                    headers = (
+                        {"Cache-Control": "public, max-age=31536000, immutable"}
+                        if fp.is_relative_to(assets_root)
+                        else {"Cache-Control": "no-cache"}
+                        if fp == static_root / "index.html"
+                        else None
+                    )
+                    return FileResponse(fp, headers=headers)
+            return FileResponse(static_root / "index.html", headers={"Cache-Control": "no-cache"})
 
     return app
 

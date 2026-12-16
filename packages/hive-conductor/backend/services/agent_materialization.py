@@ -646,7 +646,9 @@ async def materialize_boot_roster(settings: Any, agent_port: Any) -> list[Agent]
 
     container = getattr(agent_port, "container", None)
     if container is not None and getattr(container, "agents", None):
-        return materialize_manifest_roster(container.agents, dispatchable=True)
+        return await asyncio.to_thread(
+            materialize_manifest_roster, container.agents, dispatchable=True
+        )
 
     from adapters.maistro_core import build_canonical_roster
 
@@ -662,7 +664,7 @@ async def materialize_boot_roster(settings: Any, agent_port: Any) -> list[Agent]
             exc,
         )
         return []
-    return materialize_manifest_roster(roster, dispatchable=False)
+    return await asyncio.to_thread(materialize_manifest_roster, roster, dispatchable=False)
 
 
 # ─── Runtime materialization (#840 Slice 4) ───────────────────────────────
