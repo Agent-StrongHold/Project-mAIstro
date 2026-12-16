@@ -42,6 +42,8 @@ from maistro.graph.durable_runs import (
 )
 from maistro.graph.durable_runs.hitl import hitl_deadline, settlement_time
 from maistro.graph.nodes.base import PAUSE_AWAITING_HUMAN_APPROVAL, PAUSE_AWAITING_HUMAN_REVIEW
+from maistro.runs.model import AttemptStatus
+from services import engine as engine_service
 from services.dag_run_inspection import list_visible_runs
 from services.dag_run_store import MAX_RUNS
 from services.interactions import _delivery_of, _delivery_status, _reviewer_binding
@@ -78,6 +80,16 @@ INTERRUPTION_FOR_CLASS: dict[str, str] = {
 
 #: How close a persisted deadline must be before it raises its item.
 DEFAULT_TIME_SENSITIVE_HORIZON = timedelta(hours=24)
+
+#: Maximum allowed worker heartbeat age before an active Run surfaces as stale.
+DEFAULT_STALE_HEARTBEAT_THRESHOLD = timedelta(minutes=5)
+
+_REPAIR_EXHAUSTION_MARKERS: tuple[str, ...] = (
+    "repair budget exhausted",
+    "gate failed after",
+    "awaiting_human_review",
+)
+_REPAIR_EXHAUSTION_VERDICTS: frozenset[str] = frozenset({"BLOCKED", "NEEDS-DEEP-REVIEW"})
 
 #: Optimizer proposals at or above this priority_score count as "valuable"
 #: Waiting for the quality indicator (not an escalation by themselves).
@@ -248,6 +260,262 @@ def _human_item(
     )
 
 
+def _parse_timestamp(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return datetime.fromtimestamp(float(value), tz=UTC)
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    return None
+
+
+def _is_repair_budget_exhausted(summary: dict[str, Any]) -> bool:
+    if summary.get("repair_budget_exhausted") or summary.get("awaiting_human_review"):
+        return True
+    verdict = str(summary.get("verification_verdict") or "").strip()
+    if verdict in _REPAIR_EXHAUSTION_VERDICTS:
+        return True
+    error_text = str(summary.get("error") or "").lower()
+    return any(marker in error_text for marker in _REPAIR_EXHAUSTION_MARKERS)
+
+
+def _repair_exhausted_item(summary: dict[str, Any]) -> _Item:
+    run_id = str(summary.get("id") or "")
+    error = summary.get("error")
+    verdict = summary.get("verification_verdict")
+    cycles_used = summary.get("repair_cycles_used")
+    cycles_max = summary.get("repair_cycles_max")
+    detail = str(error or verdict or "repair budget exhausted")
+    return _Item(
+        source_kind="builders_repair_exhausted",
+        source_id=run_id,
+        workspace_id=str(summary.get("workspace_id") or ""),
+        attention_class="blocking",
+        reason=f"Builders repair budget exhausted on run {run_id}: {detail}",
+        evidence={
+            "run_id": run_id,
+            "dag_id": summary.get("dag_id") or None,
+            "error": error,
+            "verdict": verdict,
+            "repair_cycles_used": cycles_used,
+            "repair_cycles_max": cycles_max,
+            "actions": ["grant_plus_one_cycle", "take_over", "cancel"],
+            "cancel_href": f"/v1/dag-runs/{run_id}/cancel",
+            "evidence_href": f"/v1/dag-runs/{run_id}/evidence",
+            "interruption": "blocking",
+        },
+        answer_href=None,
+    )
+
+
+def _stale_heartbeat_item(
+    *,
+    run_id: str,
+    workspace_id: str,
+    attention_class: str,
+    telemetry_state: str,
+    reason: str,
+    heartbeat_age_s: int | None,
+    threshold: timedelta,
+    attempt_id: str | None = None,
+    dag_id: str | None = None,
+) -> _Item:
+    return _Item(
+        source_kind="stale_worker_heartbeat",
+        source_id=run_id,
+        workspace_id=workspace_id,
+        attention_class=attention_class,
+        reason=reason,
+        evidence={
+            "run_id": run_id,
+            "attempt_id": attempt_id,
+            "dag_id": dag_id,
+            "telemetry_state": telemetry_state,
+            "heartbeat_age_s": heartbeat_age_s,
+            "threshold_s": int(threshold.total_seconds()),
+            "cancel_href": f"/v1/dag-runs/{run_id}/cancel",
+            "evidence_href": f"/v1/dag-runs/{run_id}/evidence",
+            "interruption": INTERRUPTION_FOR_CLASS[attention_class],
+        },
+        answer_href=None,
+    )
+
+
+def _inspect_running_attempt_lease(
+    att: Any,
+    *,
+    run_id: str,
+    workspace_id: str,
+    dag_id: str | None,
+    now: datetime,
+    threshold: timedelta,
+) -> _Item | None:
+    lease = att.execution_lease
+    if lease is None:
+        return _stale_heartbeat_item(
+            run_id=run_id,
+            workspace_id=workspace_id,
+            attention_class="severity",
+            telemetry_state="missing",
+            reason=f"Run {run_id} attempt {att.attempt_id} has no worker lease heartbeat telemetry",
+            heartbeat_age_s=None,
+            threshold=threshold,
+            attempt_id=att.attempt_id,
+            dag_id=dag_id,
+        )
+    metrics = att.metrics if isinstance(att.metrics, dict) else {}
+    last_hb = _parse_timestamp(metrics.get("last_heartbeat_at")) or lease.issued_at
+    if lease.expires_at is not None and lease.expires_at <= now:
+        age_s = max(0, int((now - last_hb).total_seconds()))
+        return _stale_heartbeat_item(
+            run_id=run_id,
+            workspace_id=workspace_id,
+            attention_class="severity",
+            telemetry_state="lease_expired",
+            reason=f"Run {run_id} worker lease expired on attempt {att.attempt_id}",
+            heartbeat_age_s=age_s,
+            threshold=threshold,
+            attempt_id=att.attempt_id,
+            dag_id=dag_id,
+        )
+    if now - last_hb > threshold:
+        age_s = max(0, int((now - last_hb).total_seconds()))
+        return _stale_heartbeat_item(
+            run_id=run_id,
+            workspace_id=workspace_id,
+            attention_class="blocking",
+            telemetry_state="stale",
+            reason=f"Run {run_id} worker heartbeat stale ({age_s}s > {int(threshold.total_seconds())}s)",
+            heartbeat_age_s=age_s,
+            threshold=threshold,
+            attempt_id=att.attempt_id,
+            dag_id=dag_id,
+        )
+    return None
+
+
+async def _canonical_heartbeat_item(
+    summary: dict[str, Any],
+    *,
+    now: datetime,
+    threshold: timedelta,
+) -> tuple[bool, _Item | None]:
+    """Inspect canonical Attempt leases for one running Run.
+
+    Returns ``(handled, item_or_none)``. ``handled=True`` with ``item=None``
+    means canonical lease telemetry explicitly proved the worker is healthy.
+    """
+    try:
+        store = getattr(engine_service.get_engine(), "run_store", None)
+    except RuntimeError:
+        return False, None
+    if store is None:
+        return False, None
+
+    run_id = str(summary.get("id") or "")
+    canonical_id = str(summary.get("canonical_run_id") or run_id)
+    workspace_id = str(summary.get("workspace_id") or "")
+    dag_id = summary.get("dag_id") or None
+    node_runs = await store.list_node_runs(canonical_id)
+    if not node_runs:
+        return False, None
+
+    attempts: list[Any] = []
+    for nr in node_runs:
+        attempts.extend(await store.list_attempts(nr.node_run_id))
+    if not attempts:
+        return False, None
+
+    running_attempts = [att for att in attempts if att.status is AttemptStatus.RUNNING]
+    if not running_attempts:
+        return True, _stale_heartbeat_item(
+            run_id=run_id,
+            workspace_id=workspace_id,
+            attention_class="severity",
+            telemetry_state="exited_unreconciled",
+            reason=f"Run {run_id} is marked running but all worker Attempts have exited unreconciled",
+            heartbeat_age_s=None,
+            threshold=threshold,
+            dag_id=dag_id,
+        )
+
+    for att in running_attempts:
+        issue = _inspect_running_attempt_lease(
+            att,
+            run_id=run_id,
+            workspace_id=workspace_id,
+            dag_id=dag_id,
+            now=now,
+            threshold=threshold,
+        )
+        if issue is not None:
+            return True, issue
+    return True, None
+
+
+async def _running_heartbeat_item(
+    summary: dict[str, Any],
+    *,
+    now: datetime,
+    threshold: timedelta,
+) -> _Item | None:
+    """Evaluate liveness for one active Run; never treats missing telemetry as healthy."""
+    handled, canonical_item = await _canonical_heartbeat_item(summary, now=now, threshold=threshold)
+    if handled:
+        return canonical_item
+
+    run_id = str(summary.get("id") or "")
+    workspace_id = str(summary.get("workspace_id") or "")
+    dag_id = summary.get("dag_id") or None
+    if summary.get("worker_exited") or summary.get("lease_expired"):
+        return _stale_heartbeat_item(
+            run_id=run_id,
+            workspace_id=workspace_id,
+            attention_class="severity",
+            telemetry_state="exited_unreconciled",
+            reason=f"Run {run_id} worker exited without reconciling Run lifecycle",
+            heartbeat_age_s=None,
+            threshold=threshold,
+            dag_id=dag_id,
+        )
+
+    hb_ts = _parse_timestamp(
+        summary.get("last_heartbeat_at")
+        or summary.get("heartbeat_at")
+        or summary.get("lease_renewed_at")
+    )
+    if hb_ts is None:
+        return _stale_heartbeat_item(
+            run_id=run_id,
+            workspace_id=workspace_id,
+            attention_class="blocking",
+            telemetry_state="missing",
+            reason=f"Run {run_id} is running with missing worker heartbeat telemetry",
+            heartbeat_age_s=None,
+            threshold=threshold,
+            dag_id=dag_id,
+        )
+
+    if now - hb_ts > threshold:
+        age_s = max(0, int((now - hb_ts).total_seconds()))
+        return _stale_heartbeat_item(
+            run_id=run_id,
+            workspace_id=workspace_id,
+            attention_class="blocking",
+            telemetry_state="stale",
+            reason=f"Run {run_id} worker heartbeat stale ({age_s}s > {int(threshold.total_seconds())}s)",
+            heartbeat_age_s=age_s,
+            threshold=threshold,
+            dag_id=dag_id,
+        )
+    return None
+
+
 def _failed_item(summary: dict[str, Any]) -> _Item:
     run_id = str(summary.get("id") or "")
     error = summary.get("error")
@@ -269,13 +537,33 @@ def _failed_item(summary: dict[str, Any]) -> _Item:
     )
 
 
-async def _failed_runs(user_id: str, workspace_id: str) -> list[_Item]:
+async def _run_health_items(
+    user_id: str,
+    workspace_id: str,
+    *,
+    now: datetime,
+    stale_heartbeat_threshold: timedelta,
+) -> list[_Item]:
     runs = await list_visible_runs(user_id, limit=MAX_RUNS)
-    return [
-        _failed_item(summary)
-        for summary in runs
-        if summary.get("workspace_id") == workspace_id and summary.get("status") == "failed"
-    ]
+    items: list[_Item] = []
+    for summary in runs:
+        if summary.get("workspace_id") != workspace_id:
+            continue
+        status = str(summary.get("status") or "")
+        if status == "failed":
+            if _is_repair_budget_exhausted(summary):
+                items.append(_repair_exhausted_item(summary))
+            else:
+                items.append(_failed_item(summary))
+        elif status == "running":
+            hb_item = await _running_heartbeat_item(
+                summary,
+                now=now,
+                threshold=stale_heartbeat_threshold,
+            )
+            if hb_item is not None:
+                items.append(hb_item)
+    return items
 
 
 def _message_item(row: dict[str, Any], *, workspace_id: str) -> _Item | None:
@@ -758,6 +1046,7 @@ async def list_attention(
     *,
     now: datetime,
     horizon: timedelta = DEFAULT_TIME_SENSITIVE_HORIZON,
+    stale_heartbeat_threshold: timedelta = DEFAULT_STALE_HEARTBEAT_THRESHOLD,
     include_dismissed: bool = False,
 ) -> dict[str, Any] | None:
     """The caller's Attention items in one Workspace, or None when not a member.
@@ -773,7 +1062,14 @@ async def list_attention(
         return None
     paused, scan_capped, hitl_unavailable = await _paused_records(user_id, workspace_id)
     items = [_human_item(record, pending, now=now, horizon=horizon) for record, pending in paused]
-    items.extend(await _failed_runs(user_id, workspace_id))
+    items.extend(
+        await _run_health_items(
+            user_id,
+            workspace_id,
+            now=now,
+            stale_heartbeat_threshold=stale_heartbeat_threshold,
+        )
+    )
     # MessageBoard + OptimizationInbox MERGE (#1049): same projection, no
     # second lifecycle store. Proactive/optimizer suggestions default to Waiting.
     items.extend(_message_items(workspace_id=workspace_id))

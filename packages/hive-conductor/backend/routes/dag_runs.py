@@ -39,6 +39,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from services import engine as engine_service
 from services.dag_run_inspection import (
     CanonicalReaderUnavailable,
     can_inspect_run,
@@ -61,6 +62,8 @@ from maistro.graph.durable_runs.time_travel import (
     StateHistoryIntegrityError,
     UnknownGraphRunError,
 )
+from maistro.runs.lineage import export_run_evidence_bundle
+from maistro.runs.store import RunNotFound
 from routes.audit import log_audit
 
 router = APIRouter(tags=["dag-runs"])
@@ -268,6 +271,37 @@ async def cancel_run(run_id: str, request: Request) -> dict[str, Any]:
         "diagnosis": cancellation.diagnosis,
         "attempts": [row.model_dump(mode="json") for row in cancellation.attempts],
     }
+
+
+@router.get("/{run_id}/evidence")
+async def get_run_evidence(run_id: str, request: Request) -> dict[str, Any]:
+    """Export a lock-free read-only evidence bundle for one visible Run (Slice 1C).
+
+    Authorized strictly via ``visible_run_detail`` at the caller's canonical
+    Workspace boundary (404 outside membership, 503 if canonical ``RunStore``
+    is unavailable). Never acquires write locks or coerces missing cost to 0.0.
+    """
+    uid = _user_id(request)
+    detail = await _resolve_visible_detail(uid, run_id)
+    try:
+        engine = engine_service.get_engine()
+    except RuntimeError:
+        raise HTTPException(
+            status_code=503, detail="canonical execution spine unavailable"
+        ) from None
+    store = getattr(engine, "run_store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="canonical execution spine unavailable")
+
+    canonical_run_id = str(detail.get("canonical_run_id") or run_id)
+    try:
+        bundle = await export_run_evidence_bundle(store, canonical_run_id)
+    except RunNotFound as exc:
+        raise HTTPException(status_code=404, detail="run not found") from exc
+
+    if bundle.workspace_id != str(detail.get("workspace_id") or ""):
+        raise HTTPException(status_code=404, detail="run not found")
+    return bundle.as_dict()
 
 
 @router.get("/{run_id}")

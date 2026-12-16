@@ -32,7 +32,11 @@ blocked-by: []
 contracts:
   - boundary
   - behavioral
-tests: []
+tests:
+  - packages/maistro-core/tests/builders/test_independent_verifier.py
+  - packages/maistro-core/tests/builders/test_attempt_retro.py
+  - packages/maistro-core/tests/runs/test_evidence_export.py
+  - packages/hive-conductor/backend/tests/test_workshop_stream_and_evidence.py
 layer: Orchestration
 owners:
   - '@BlakeMatthews-dev'
