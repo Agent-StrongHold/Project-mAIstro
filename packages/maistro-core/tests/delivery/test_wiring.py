@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from maistro.delivery.registry import ChannelRegistry
-from maistro.delivery.types import DeliveryPayload, DeliveryTarget
+from maistro.delivery.types import DeliveryPayload, DeliveryResult, DeliveryTarget
 from maistro.delivery.wiring import (
     LogChannel,
     configure_process_delivery_registry,
@@ -95,13 +95,7 @@ async def test_dispatch_process_delivery_default_attempts_and_kwonly() -> None:
 
         async def send(self, target: DeliveryTarget, payload: DeliveryPayload) -> DeliveryResult:
             self.calls += 1
-            return DeliveryResult(
-                target=target,
-                status="failed",
-                provider_message_id=None,
-                error="boom",
-                attempts=1,
-            )
+            raise RuntimeError("boom")
 
         async def health(self):  # pragma: no cover - unused here
             raise NotImplementedError
