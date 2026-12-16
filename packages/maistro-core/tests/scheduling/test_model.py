@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
-from maistro.scheduling.model import DEFAULT_CATCHUP_WINDOW_SECONDS, OverlapPolicy, Schedule
+from maistro.scheduling.model import (
+    DEFAULT_CATCHUP_WINDOW_SECONDS,
+    OverlapPolicy,
+    PendingFire,
+    Schedule,
+    _naive_as_utc,
+)
 
 
 def _schedule(**overrides: object) -> Schedule:
@@ -76,3 +82,47 @@ def test_the_catchup_window_ceiling_is_seven_days() -> None:
     _schedule(catchup_window_seconds=604_800.0)  # exactly the ceiling is legal
     with pytest.raises(ValueError, match="seven days"):
         _schedule(catchup_window_seconds=604_800.5)
+
+
+def test_defaults_boundaries_timestamp_normalization_and_pending_fire_budget() -> None:
+    assert DEFAULT_CATCHUP_WINDOW_SECONDS == 3600.0
+
+    # _naive_as_utc attaches UTC to naive datetimes and preserves non-UTC aware offsets
+    naive = datetime(2026, 6, 1, 12, 0)
+    assert _naive_as_utc(naive).tzinfo == UTC
+    plus2 = timezone(timedelta(hours=2))
+    aware = datetime(2026, 6, 1, 12, 0, tzinfo=plus2)
+    assert _naive_as_utc(aware).tzinfo == plus2
+
+    # PendingFire.fires default == 1; Schedule.runs_so_far default == 0; exhausted False when unbounded
+    pf = PendingFire(fire_id="f1", stamped_at=naive, updated_at_before=naive)
+    assert pf.fires == 1
+    assert pf.stamped_at.tzinfo == UTC
+    assert pf.updated_at_before.tzinfo == UTC
+
+    base = _schedule()
+    assert base.runs_so_far == 0
+    assert base.exhausted is False
+
+    # Exact lower boundaries: catchup_window_seconds=0.0 and max_runs=1 are legal
+    assert _schedule(catchup_window_seconds=0.0, max_runs=1).max_runs == 1
+
+    # _normalise_timestamps converts all four naive datetime fields to UTC-aware
+    s_ts = _schedule(
+        last_fired_at=naive,
+        next_due_at=naive,
+        created_at=naive,
+        updated_at=naive,
+    )
+    assert s_ts.last_fired_at is not None and s_ts.last_fired_at.tzinfo == UTC
+    assert s_ts.next_due_at is not None and s_ts.next_due_at.tzinfo == UTC
+    assert s_ts.created_at.tzinfo == UTC
+    assert s_ts.updated_at.tzinfo == UTC
+
+    # exhausted and runs_remaining arithmetic with pending_fires
+    pf2 = PendingFire(fire_id="f2", fires=2, stamped_at=naive, updated_at_before=naive)
+    assert _schedule(max_runs=4, runs_so_far=3, pending_fires=(pf2,)).exhausted is True
+    assert _schedule(max_runs=6, runs_so_far=2, pending_fires=(pf2,)).exhausted is False
+
+    assert _schedule(max_runs=5, runs_so_far=5, pending_fires=(pf,)).runs_remaining == 0
+    assert _schedule(max_runs=6, runs_so_far=2, pending_fires=(pf,)).runs_remaining == 3

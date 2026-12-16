@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import inspect
+from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime, timedelta
+
+import pytest
 
 from maistro.sessions.search import (
     SessionSummary,
@@ -89,3 +93,38 @@ class TestSearchSessions:
         sessions = [_summary(0), _summary(1)]
         page = search_sessions(sessions, limit=50)
         assert page.next_cursor is None
+
+    def test_default_snippet_width_clamping_kwonly_and_frozen_page(self) -> None:
+        assert (
+            inspect.signature(make_snippet).parameters["width"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+        assert (
+            inspect.signature(search_sessions).parameters["query"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+        body = ("a" * 100) + "HIT" + ("b" * 100)
+        assert make_snippet(body, "HIT") == ("a" * 80) + "<<HIT>>" + ("b" * 80)
+        assert make_snippet("abHITcd", "HIT", width=10) == "ab<<HIT>>cd"
+
+        page = search_sessions([_summary(0)])
+        with pytest.raises(FrozenInstanceError):
+            page.next_cursor = "tampered"  # type: ignore[misc]
+
+    def test_default_limit_50_multi_item_cursor_and_large_limit_equality(self) -> None:
+        sessions_51 = [_summary(i) for i in range(51)]
+        default_page = search_sessions(sessions_51)
+        assert len(default_page.items) == 50
+        assert default_page.next_cursor is not None
+
+        page_two = search_sessions([_summary(i) for i in range(4)], limit=2)
+        assert [item.session_id for item in page_two.items] == ["s3", "s2"]
+        assert page_two.next_cursor is not None
+        assert page_two.next_cursor.endswith("|s2")
+
+        # Limit > 256 avoids CPython small-int interning (kills `==` -> `is`).
+        large_limit = int("300")
+        sessions_300 = [_summary(i) for i in range(large_limit)]
+        large_page = search_sessions(sessions_300, limit=large_limit)
+        assert large_page.next_cursor is not None
+        assert large_page.next_cursor.endswith("|s0")

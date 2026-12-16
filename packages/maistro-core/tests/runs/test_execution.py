@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+import contextlib
+import inspect
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -9,17 +11,25 @@ import pytest
 from maistro.graph import Graph, Node
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.runs import (
+    AcceptedNodeOutcome,
     Attempt,
     AttemptExecutionService,
+    AttemptResult,
     AttemptStatus,
     InMemoryRunStore,
     RunExecutionService,
     RunIntegrityError,
     RunStatus,
 )
-from maistro.runs.execution import ExecutionYielded
-from maistro.runs.lifecycle import InvalidLifecycleTransition
+from maistro.runs.execution import (
+    PAUSE_AWAITS_HUMAN,
+    AttemptExecutionStore,
+    ExecutionYielded,
+    _LeaseLapse,
+)
+from maistro.runs.lifecycle import InvalidLifecycleTransition, StaleLeaseRenewal
 from maistro.runs.model import CancellationCause
+from maistro.runs.store import AttemptNotFound
 from maistro.runtime import PythonExecutionRuntime, RuntimeDeadlineExceeded
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 
@@ -1213,9 +1223,11 @@ async def test_cancel_settled_node_runs_sweeps_exactly_the_queue_only_nodes() ->
         ],
     )
     run = await store.create_run(graph, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)
-    queue_only = await store.create_node_run(run.run_id, node_id="node-1")
+    # Order puts already_terminal first, with_live_attempt second, and queue_only last so
+    # both `continue` guards in _cancel_settled_node_runs cannot degenerate into `break`.
+    already_terminal = await store.create_node_run(run.run_id, node_id="node-1")
     with_live_attempt = await store.create_node_run(run.run_id, node_id="node-2")
-    already_terminal = await store.create_node_run(run.run_id, node_id="node-3")
+    queue_only = await store.create_node_run(run.run_id, node_id="node-3")
 
     settled = await store.create_attempt(
         queue_only.node_run_id,
@@ -1260,3 +1272,493 @@ async def test_cancel_settled_node_runs_sweeps_exactly_the_queue_only_nodes() ->
     terminal_after = await store.get_node_run(already_terminal.node_run_id)
     assert terminal_after is not None
     assert terminal_after.status is RunStatus.CANCELLED
+
+
+def test_execution_yielded_and_keyword_only_signatures() -> None:
+    default_yield = ExecutionYielded()
+    assert default_yield.awaits_human is False
+    assert default_yield.evidence is None
+    assert default_yield.as_result() == {PAUSE_AWAITS_HUMAN: False}
+
+    scalar_yield = ExecutionYielded(awaits_human=True, evidence="waiting")
+    assert scalar_yield.as_result() == {PAUSE_AWAITS_HUMAN: True, "evidence": "waiting"}
+
+    with pytest.raises(TypeError):
+        ExecutionYielded(True)  # type: ignore[misc]
+
+    kw_targets: list[tuple[Any, str]] = [
+        (ExecutionYielded.__init__, "awaits_human"),
+        (AttemptExecutionStore.create_attempt, "runtime_id"),
+        (AttemptExecutionStore.renew_lease, "fencing_token"),
+        (AttemptExecutionStore.transition_attempt, "at"),
+        (AttemptExecutionService.__init__, "store"),
+        (AttemptExecutionService.execute, "executor"),
+        (AttemptExecutionService.execute_claimed, "executor"),
+        (AttemptExecutionService._settle_provider_success, "fencing_token"),
+        (AttemptExecutionService._claim_active_attempt, "token"),
+        (AttemptExecutionService._launch_claimed, "executor"),
+        (AttemptExecutionService._reject_unaccepted_completion, "prior_completion_accepted"),
+        (AttemptExecutionService._terminalize_if_open, "fencing_token"),
+        (AttemptExecutionService._terminalize, "fencing_token"),
+        (AttemptExecutionService._reconcile, "cancellation"),
+    ]
+    for fn, param in kw_targets:
+        assert inspect.signature(fn).parameters[param].kind is inspect.Parameter.KEYWORD_ONLY, (
+            f"{fn} param {param} must remain keyword-only"
+        )
+
+
+def test_service_lease_ttl_validation_boundaries() -> None:
+    store = InMemoryRunStore(project_store=InMemoryProjectScopeStore())
+    runtime = PythonExecutionRuntime()
+    for bad_ttl in (timedelta(0), timedelta(seconds=-1), timedelta(seconds=-5)):
+        with pytest.raises(ValueError, match="lease_ttl must be positive"):
+            AttemptExecutionService(store=store, runtime=runtime, lease_ttl=bad_ttl)
+
+    # Smallest positive TTL (< timedelta(1)) is accepted.
+    svc_small = AttemptExecutionService(
+        store=store, runtime=runtime, lease_ttl=timedelta(microseconds=1)
+    )
+    assert svc_small._lease_ttl == timedelta(microseconds=1)
+    svc_none = AttemptExecutionService(store=store, runtime=runtime, lease_ttl=None)
+    assert svc_none._start_heartbeat("att-1", "tok-1", None, _LeaseLapse()) is None  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_heartbeat_interval_transient_retry_permanent_exit_and_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_sleep = asyncio.sleep
+    recorded_intervals: list[float] = []
+
+    async def _fast_sleep(delay: float) -> None:
+        recorded_intervals.append(delay)
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", _fast_sleep)
+
+    for permanent_exc in (
+        AttemptNotFound("gone"),
+        InvalidLifecycleTransition("terminal"),
+        StaleLeaseRenewal("superseded"),
+    ):
+        calls: list[tuple[str, str, timedelta]] = []
+
+        class _FakeStore:
+            async def renew_lease(
+                self, attempt_id: str, *, fencing_token: str, ttl: timedelta
+            ) -> None:
+                calls.append((attempt_id, fencing_token, ttl))
+                if len(calls) == 1:
+                    raise RuntimeError("transient outage")
+                if len(calls) == 2:
+                    return
+                raise permanent_exc
+
+        recorded_intervals.clear()
+        svc = AttemptExecutionService(
+            store=_FakeStore(),  # type: ignore[arg-type]
+            runtime=PythonExecutionRuntime(),
+            lease_ttl=timedelta(seconds=10),
+        )
+        dummy_runtime = asyncio.create_task(real_sleep(10))
+        try:
+            task = svc._start_heartbeat("att-hb", "tok-hb", dummy_runtime, _LeaseLapse())
+            assert task is not None
+            await task
+        finally:
+            dummy_runtime.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await dummy_runtime
+        assert len(calls) == 3
+        assert recorded_intervals == [pytest.approx(10.0 / 3)] * 3
+
+    # _stop_heartbeat swallows arbitrary exceptions raised by an awaiting heartbeat task.
+    async def _failing_beat() -> None:
+        try:
+            await real_sleep(10)
+        except asyncio.CancelledError:
+            raise RuntimeError("cleanup boom") from None
+
+    failing_task = asyncio.create_task(_failing_beat())
+    await real_sleep(0)
+    await AttemptExecutionService._stop_heartbeat(failing_task)
+
+
+@pytest.mark.asyncio
+async def test_timeout_validation_deadline_and_launch_sleep_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_store = InMemoryProjectScopeStore()
+    root = await project_store.create_root("ws-to")
+    store = InMemoryRunStore(project_store=project_store)
+    graph = Graph(
+        workspace_id="ws-to",
+        project_id=root.project_id,
+        name="Timeout",
+        nodes=[Node(node_id="n1", node_type="agent")],
+    )
+    run = await store.create_run(graph, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)
+    node_run = await store.create_node_run(run.run_id, node_id="n1")
+    svc = AttemptExecutionService(store=store, runtime=PythonExecutionRuntime())
+
+    async def _ok(_wi: Any, _ctx: Any) -> dict[str, Any]:
+        return {"ok": True}
+
+    for bad_timeout in (0, -0.5, -2.0):
+        with pytest.raises(ValueError, match="timeout_s must be > 0"):
+            await svc.execute(node_run.node_run_id, "w", {}, executor=_ok, timeout_s=bad_timeout)
+
+    sleep_args: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def _spy_sleep(delay: float) -> None:
+        sleep_args.append(delay)
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", _spy_sleep)
+    before = datetime.now(UTC)
+    attempt = await svc.execute(node_run.node_run_id, "w", {}, executor=_ok, timeout_s=5.0)
+    assert attempt.deadline_at is not None
+    assert attempt.deadline_at > before
+    assert 0 in sleep_args
+
+
+@pytest.mark.asyncio
+async def test_unaccepted_completion_cancelled_ignored_accepted_and_override() -> None:
+    project_store = InMemoryProjectScopeStore()
+    root = await project_store.create_root("ws-acc")
+    store = InMemoryRunStore(project_store=project_store)
+    graph = Graph(
+        workspace_id="ws-acc",
+        project_id=root.project_id,
+        name="Accept",
+        nodes=[Node(node_id="n1", node_type="agent")],
+    )
+    run = await store.create_run(graph, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)
+    node_run = await store.create_node_run(run.run_id, node_id="n1")
+    svc = AttemptExecutionService(store=store, runtime=PythonExecutionRuntime())
+
+    # A CANCELLED attempt alone must not be mistaken for an unaccepted COMPLETED attempt.
+    cancelled_att = await store.create_attempt(
+        node_run.node_run_id, runtime_id="test", lease_holder="test"
+    )
+    await store.transition_attempt(
+        cancelled_att.attempt_id,
+        AttemptStatus.CANCELLED,
+        fencing_token=_lease_token(cancelled_att),
+    )
+    await svc._reject_unaccepted_completion(node_run.node_run_id)
+
+    async def _ok(_wi: Any, _ctx: Any) -> dict[str, Any]:
+        return {"nested": [1]}
+
+    # Deferred completion leaves accepted_outcome None -> default redispatch fails.
+    first = await svc.execute(node_run.node_run_id, "w", {}, executor=_ok, reconcile_logical=False)
+    assert (await store.get_node_run(node_run.node_run_id)).status is RunStatus.RUNNING  # type: ignore[union-attr]
+    with pytest.raises(RunIntegrityError, match="awaits domain acceptance"):
+        await svc.execute(node_run.node_run_id, "w", {}, executor=_ok)
+
+    # Escape hatch prior_completion_accepted=True permits redispatch.
+    second = await svc.execute(
+        node_run.node_run_id,
+        "w",
+        {},
+        executor=_ok,
+        reconcile_logical=False,
+        prior_completion_accepted=True,
+    )
+    assert second.attempt_id != first.attempt_id
+
+    # Once accepted_outcome is persisted, default _reject_unaccepted_completion returns cleanly.
+    await svc.accept_outcome(
+        AcceptedNodeOutcome(
+            node_run_id=node_run.node_run_id,
+            attempt_result=AttemptResult.from_attempt(second),
+            logical_status=RunStatus.COMPLETED,
+        )
+    )
+    await svc._reject_unaccepted_completion(node_run.node_run_id)
+
+
+@pytest.mark.asyncio
+async def test_execute_claimed_running_attempt_yield_settled_false_and_deep_copy_reconciler() -> (
+    None
+):
+    project_store = InMemoryProjectScopeStore()
+    root = await project_store.create_root("ws-claim")
+    store = InMemoryRunStore(project_store=project_store)
+    graph = Graph(
+        workspace_id="ws-claim",
+        project_id=root.project_id,
+        name="Claim",
+        nodes=[
+            Node(node_id="n1", node_type="agent"),
+            Node(node_id="n2", node_type="agent"),
+            Node(node_id="n3", node_type="agent"),
+        ],
+    )
+    run = await store.create_run(graph, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)
+    n1 = await store.create_node_run(run.run_id, node_id="n1")
+    n2 = await store.create_node_run(run.run_id, node_id="n2")
+    n3 = await store.create_node_run(run.run_id, node_id="n3")
+
+    reconciled_ids: list[str] = []
+
+    async def _reconciler(att: Attempt) -> None:
+        reconciled_ids.append(att.attempt_id)
+        if isinstance(att.result, dict) and isinstance(att.result.get("nested"), list):
+            att.result["nested"].append(999)
+
+    svc = AttemptExecutionService(
+        store=store, runtime=PythonExecutionRuntime(), reconciler=_reconciler
+    )
+
+    # Already-RUNNING attempt passed to execute_claimed (kills L547 `>= CREATED`) + deep copy check (kills L776).
+    running_att = await store.create_attempt(n1.node_run_id, runtime_id="test", lease_holder="test")
+    await svc._lifecycle.prepare_execution(n1.node_run_id)
+    running_att = await store.transition_attempt(
+        running_att.attempt_id,
+        AttemptStatus.RUNNING,
+        fencing_token=_lease_token(running_att),
+    )
+
+    async def _nested(_wi: Any, _ctx: Any) -> dict[str, Any]:
+        return {"nested": [1]}
+
+    done_att = await svc.execute_claimed(running_att, "w", {}, executor=_nested)
+    assert done_att.status is AttemptStatus.COMPLETED
+    assert done_att.result == {"nested": [1]}
+    assert reconciled_ids == [running_att.attempt_id]
+    assert (await store.get_node_run(n1.node_run_id)).status is RunStatus.COMPLETED  # type: ignore[union-attr]
+
+    # Yield when attempt was already externally terminalized (settled=False): reconciler NOT called!
+    reconciled_ids.clear()
+    ext_att = await store.create_attempt(n2.node_run_id, runtime_id="test", lease_holder="test")
+
+    async def _yield_after_external_cancel(_wi: Any, _ctx: Any) -> Any:
+        await store.transition_attempt(
+            ext_att.attempt_id,
+            AttemptStatus.CANCELLED,
+            fencing_token=_lease_token(ext_att),
+        )
+        raise ExecutionYielded(awaits_human=True)
+
+    yielded = await svc.execute_claimed(ext_att, "w", {}, executor=_yield_after_external_cancel)
+    assert yielded.status is AttemptStatus.CANCELLED
+    assert reconciled_ids == []
+
+    # Exception when runtime_task is NOT done cancels runtime_task (kills L467 delete not).
+    cancelled_runtime_task = False
+
+    class _SlowCancelRuntime(PythonExecutionRuntime):
+        async def execute(self, *args: Any, **kwargs: Any) -> Any:
+            nonlocal cancelled_runtime_task
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                cancelled_runtime_task = True
+                raise
+
+    slow_svc = AttemptExecutionService(store=store, runtime=_SlowCancelRuntime())
+    n3_att = await store.create_attempt(n3.node_run_id, runtime_id="test", lease_holder="test")
+    outer = asyncio.create_task(slow_svc.execute_claimed(n3_att, "w", {}, executor=_nested))
+    await asyncio.sleep(0.02)
+    outer.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await outer
+    assert cancelled_runtime_task is True
+
+
+@pytest.mark.asyncio
+async def test_settle_provider_success_fence_settled_and_missing_node_or_run() -> None:
+    project_store = InMemoryProjectScopeStore()
+    root = await project_store.create_root("ws-fence")
+    store = InMemoryRunStore(project_store=project_store)
+    graph = Graph(
+        workspace_id="ws-fence",
+        project_id=root.project_id,
+        name="Fence",
+        nodes=[
+            Node(node_id="n1", node_type="agent"),
+            Node(node_id="n2", node_type="agent"),
+        ],
+    )
+    run = await store.create_run(graph, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)
+    n1 = await store.create_node_run(run.run_id, node_id="n1")
+    n2 = await store.create_node_run(run.run_id, node_id="n2")
+
+    reconciled: list[str] = []
+
+    async def _rec(att: Attempt) -> None:
+        reconciled.append(att.attempt_id)
+
+    svc = AttemptExecutionService(store=store, runtime=PythonExecutionRuntime(), reconciler=_rec)
+
+    # Open attempt under CANCELLED Run -> settled=True -> reconciler called & CancelledError raised.
+    att1 = await store.create_attempt(n1.node_run_id, runtime_id="test", lease_holder="test")
+    att1 = await store.transition_attempt(
+        att1.attempt_id, AttemptStatus.RUNNING, fencing_token=_lease_token(att1)
+    )
+    # Already-terminal attempt under CANCELLED Run -> settled=False -> reconciler NOT called!
+    att2 = await store.create_attempt(n2.node_run_id, runtime_id="test", lease_holder="test")
+    att2 = await store.transition_attempt(
+        att2.attempt_id, AttemptStatus.CANCELLED, fencing_token=_lease_token(att2)
+    )
+    await store.transition_run(run.run_id, RunStatus.CANCELLED)
+
+    with pytest.raises(asyncio.CancelledError):
+        await svc._settle_provider_success(
+            att1, fencing_token=_lease_token(att1), result="late", reconcile_logical=True
+        )
+    assert reconciled == [att1.attempt_id]
+
+    reconciled.clear()
+    with pytest.raises(asyncio.CancelledError):
+        await svc._settle_provider_success(
+            att2, fencing_token=_lease_token(att2), result="late", reconcile_logical=True
+        )
+    assert reconciled == []
+
+    # Missing node_run (current_node is None) still settles Attempt without crashing on get_run.
+    class _MissingNodeStore:
+        def __init__(self, inner: InMemoryRunStore) -> None:
+            self._inner = inner
+
+        async def get_node_run(self, _node_run_id: str) -> None:
+            return None
+
+        async def get_run(self, _run_id: str) -> None:
+            raise AssertionError("get_run must not be called when current_node is None")
+
+        async def get_attempt(self, attempt_id: str) -> Attempt | None:
+            return await self._inner.get_attempt(attempt_id)
+
+        async def transition_attempt(self, *args: Any, **kwargs: Any) -> Attempt:
+            return await self._inner.transition_attempt(*args, **kwargs)
+
+    run2 = await store.create_run(graph, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)
+    n_ok = await store.create_node_run(run2.run_id, node_id="n1")
+    att3 = await store.create_attempt(n_ok.node_run_id, runtime_id="test", lease_holder="test")
+    att3 = await store.transition_attempt(
+        att3.attempt_id, AttemptStatus.RUNNING, fencing_token=_lease_token(att3)
+    )
+    missing_svc = AttemptExecutionService(
+        store=_MissingNodeStore(store),  # type: ignore[arg-type]
+        runtime=PythonExecutionRuntime(),
+    )
+    settled_att = await missing_svc._settle_provider_success(
+        att3, fencing_token=_lease_token(att3), result="ok", reconcile_logical=False
+    )
+    assert settled_att.status is AttemptStatus.COMPLETED
+
+    # Missing run (current_run is None) does not trip the cancelled-run fence.
+    class _MissingRunStore(_MissingNodeStore):
+        async def get_node_run(self, node_run_id: str) -> Any:
+            return await self._inner.get_node_run(node_run_id)
+
+        async def get_run(self, _run_id: str) -> None:
+            return None
+
+    att4 = await store.create_attempt(n_ok.node_run_id, runtime_id="test", lease_holder="test")
+    att4 = await store.transition_attempt(
+        att4.attempt_id, AttemptStatus.RUNNING, fencing_token=_lease_token(att4)
+    )
+    missing_run_svc = AttemptExecutionService(
+        store=_MissingRunStore(store),  # type: ignore[arg-type]
+        runtime=PythonExecutionRuntime(),
+    )
+    settled_att4 = await missing_run_svc._settle_provider_success(
+        att4, fencing_token=_lease_token(att4), result="ok4", reconcile_logical=False
+    )
+    assert settled_att4.status is AttemptStatus.COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_execution_final_seven_killables() -> None:
+    project_store = InMemoryProjectScopeStore()
+    root = await project_store.create_root("ws-final")
+    store = InMemoryRunStore(project_store=project_store)
+    # L139: @runtime_checkable on AttemptExecutionStore
+    assert isinstance(store, AttemptExecutionStore)
+
+    graph = Graph(
+        workspace_id="ws-final",
+        project_id=root.project_id,
+        name="Final7",
+        nodes=[
+            Node(node_id="n1", node_type="agent"),
+            Node(node_id="n2", node_type="agent"),
+        ],
+    )
+    run = await store.create_run(graph, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)
+    node1 = await store.create_node_run(run.run_id, node_id="n1")
+
+    reconciled: list[str] = []
+
+    async def _rec(att: Attempt) -> None:
+        reconciled.append(att.attempt_id)
+
+    svc = AttemptExecutionService(store=store, runtime=PythonExecutionRuntime(), reconciler=_rec)
+
+    async def _ok(_wi: Any, _ctx: Any) -> str:
+        return "done"
+
+    # L390: timeout_s <= 0 rejects BOTH 0 and negative values (kills == 0 and < 0).
+    for bad_timeout in (0, -0.5):
+        with pytest.raises(ValueError, match="timeout_s must be > 0"):
+            await svc.execute(node1.node_run_id, "wi", {}, executor=_ok, timeout_s=bad_timeout)
+
+    # L361: _execute_attempt defaults reconcile_logical=True -> reconciler is invoked.
+    with contextlib.ExitStack() as stack:
+        att = await svc._execute_attempt(
+            node1.node_run_id,
+            "wi",
+            {},
+            executor=_ok,
+            correlation=stack,
+        )
+    assert att.status is AttemptStatus.COMPLETED
+    assert reconciled == [att.attempt_id]
+
+    # L621 & L363: default prior_completion_accepted=False rejects unaccepted completed attempt.
+    node_unacc = await store.create_node_run(run.run_id, node_id="n2")
+    att_unacc = await svc.execute(
+        node_unacc.node_run_id, "wi", {}, executor=_ok, reconcile_logical=False
+    )
+    assert att_unacc.status is AttemptStatus.COMPLETED
+    with pytest.raises(RunIntegrityError, match="completed Attempt awaits domain acceptance"):
+        await svc._reject_unaccepted_completion(node_unacc.node_run_id)
+    with contextlib.ExitStack() as stack:
+        with pytest.raises(RunIntegrityError, match="completed Attempt awaits domain acceptance"):
+            await svc._execute_attempt(
+                node_unacc.node_run_id,
+                "wi",
+                {},
+                executor=_ok,
+                correlation=stack,
+            )
+
+    # L467: cancelling outer execute_claimed cancels still-running runtime_task (kills `not` deletion).
+    run2 = await store.create_run(graph, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)
+    node2 = await store.create_node_run(run2.run_id, node_id="n2")
+    started = asyncio.Event()
+    inner_cancelled = asyncio.Event()
+
+    async def _blocking(_wi: Any, _ctx: Any) -> str:
+        started.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            inner_cancelled.set()
+            raise
+
+    att2 = await store.create_attempt(node2.node_run_id, runtime_id="test", lease_holder="test")
+    outer = asyncio.create_task(
+        svc.execute_claimed(att2, "wi", {}, executor=_blocking, reconcile_logical=False)
+    )
+    await asyncio.wait_for(started.wait(), timeout=2.0)
+    outer.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await outer
+    assert inner_cancelled.is_set()

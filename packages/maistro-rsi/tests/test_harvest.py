@@ -9,11 +9,18 @@ logic here; the git/gh orchestration lives in tools/harvest_rsi_prs.sh.
 from __future__ import annotations
 
 import json
+from dataclasses import FrozenInstanceError
 
 import pytest
 
 from maistro_rsi.harvest import (
     PromotedPatch,
+    _gate_evidence_lines,
+    _merge_group_evidence,
+    _project_gates,
+    _provenance_suffix,
+    _state_rank,
+    _unevidenced_lines,
     branch_slug,
     group_by_file,
     manifest_records,
@@ -96,3 +103,156 @@ def test_manifest_records_roundtrip(tmp_path) -> None:
         PromotedPatch("0001.patch", "a.py", "s1"),
         PromotedPatch("0002.patch", "b.py", "s2"),
     ]
+
+
+def test_harvest_mutation_contracts() -> None:
+    # L33 frozen=True dataclass
+    p = PromotedPatch("0001.patch", "a.py", "s1")
+    with pytest.raises(FrozenInstanceError):
+        p.subject = "mutated"  # type: ignore[misc]
+
+    # L66 exact .py stripping vs non-.py preservation
+    assert branch_slug("pkg/mod.py", "s") == "rsi/s/pkg-mod"
+    assert branch_slug("pkg/mod.txt", "s") == "rsi/s/pkg-mod-txt"
+
+    # L73 exact singular vs plural for n=0, 1, 2
+    assert pr_title("a.py", []) == "RSI: 0 improvements to a.py"
+    assert pr_title("a.py", [_p("1.patch", "a.py")]) == "RSI: 1 improvement to a.py"
+    assert (
+        pr_title("a.py", [_p("1.patch", "a.py"), _p("2.patch", "a.py")])
+        == "RSI: 2 improvements to a.py"
+    )
+
+    # L192-L200 exact _state_rank values with fresh non-interned strings + boundary strings
+    s_not_run = "".join(["not", "_run"])
+    s_failed = "".join(["fail", "ed"])
+    s_unavail = "".join(["un", "available"])
+    s_passed = "".join(["pass", "ed"])
+    assert _state_rank(s_not_run) == 0
+    assert _state_rank(s_failed) == 1
+    assert _state_rank(s_unavail) == 2
+    assert _state_rank(s_passed) == 3
+    assert _state_rank("aaa") == 4
+    assert _state_rank("mmm") == 4
+    assert _state_rank("zzz") == 4
+
+    # L205-L217 _provenance_suffix
+    assert _provenance_suffix({"provenance": "not-a-dict"}) == ""
+    assert _provenance_suffix({"provenance": {}}) == ""
+    assert (
+        _provenance_suffix(
+            {
+                "provenance": {
+                    "tool_version": "",
+                    "exit_status": 0,
+                    "output_digest": "sha256:0123456789abcdef",
+                }
+            }
+        )
+        == " (exit 0, output sha256:0123456789ab)"
+    )
+    assert (
+        _provenance_suffix(
+            {
+                "provenance": {
+                    "tool_version": "1.2",
+                    "exit_status": None,
+                    "output_digest": "",
+                }
+            }
+        )
+        == " (tool 1.2)"
+    )
+    assert _provenance_suffix({"provenance": {"output_digest": 12345}}) == ""
+
+    # L231 _project_gates fail-closed non-bool handling
+    assert _project_gates({"gates": {"ok": True, "bad": False, "str_true": "true", "num": 1}}) == {
+        "ok": True,
+        "bad": False,
+        "str_true": False,
+        "num": False,
+    }
+
+    # L123-L141 _merge_group_evidence: order, worst-state wins, tie keeps first, gates fallback
+    order, merged = _merge_group_evidence(
+        [
+            PromotedPatch(
+                "1.patch",
+                "a.py",
+                gates={"g_ev": False, "g_pass": True, "g_fail": False},
+                gate_evidence={
+                    "g_ev": {"state": s_passed, "tag": "first-pass"},
+                    "g_tie": {"state": s_failed, "tag": "first-fail"},
+                    "g_stay": {"state": s_not_run, "tag": "first-notrun"},
+                },
+            ),
+            PromotedPatch(
+                "2.patch",
+                "a.py",
+                gates={"g_ev": True},
+                gate_evidence={
+                    "g_ev": {"state": s_failed, "tag": "second-fail"},
+                    "g_tie": {"state": s_failed, "tag": "second-fail"},
+                    "g_stay": {"state": s_passed, "tag": "second-pass"},
+                },
+            ),
+        ]
+    )
+    assert order == ["g_ev", "g_tie", "g_stay", "g_pass", "g_fail"]
+    assert merged["g_ev"]["state"] == "failed"
+    assert merged["g_ev"]["tag"] == "second-fail"
+    assert merged["g_tie"]["tag"] == "first-fail"
+    assert merged["g_stay"]["state"] == "not_run"
+    assert merged["g_stay"]["tag"] == "first-notrun"
+    assert merged["g_pass"] == {"state": "passed", "passed": True}
+    assert merged["g_fail"] == {"state": "failed", "passed": False}
+
+    # L151/L155/L158/L161/L164 _gate_evidence_lines for all states + fresh non-interned strings + bounds
+    assert _gate_evidence_lines([PromotedPatch("1.patch", "a.py")]) == []
+    ev_lines_gates_only = _gate_evidence_lines(
+        [PromotedPatch("1.patch", "a.py", gates={"ruff": True})]
+    )
+    assert ev_lines_gates_only == ["- ruff: passed"]
+    ev_lines_all = _gate_evidence_lines(
+        [
+            PromotedPatch(
+                "1.patch",
+                "a.py",
+                gate_evidence={
+                    "p": {"state": s_passed, "provenance": {"tool_version": "0.1"}},
+                    "n": {"state": s_not_run, "reason": "skipped"},
+                    "u": {"state": s_unavail, "reason": "missing"},
+                    "f": {"state": s_failed, "provenance": {"exit_status": 2}},
+                    "lo": {"state": "aaa"},
+                    "hi": {"state": "zzz"},
+                },
+            )
+        ]
+    )
+    assert ev_lines_all == [
+        "- p: passed (tool 0.1)",
+        "- n: NOT RUN — blocking (skipped)",
+        "- u: unavailable — not executed (missing)",
+        "- f: FAILED (exit 2)",
+        "- lo: FAILED",
+        "- hi: FAILED",
+    ]
+
+    # L98/L180/L182 pr_body & _unevidenced_lines
+    empty_body = pr_body("a.py", [PromotedPatch("1.patch", "a.py", subject="s1")])
+    assert "No recorded gate evidence on any promotion in this group" in empty_body
+    mixed_patches = [
+        PromotedPatch("1.patch", "a.py", subject="ev", gates={"ruff": True}),
+        PromotedPatch("2.patch", "a.py", subject="", gates={}, gate_evidence=None),
+        PromotedPatch("3.patch", "a.py", subject="leg", gates={}, gate_evidence=None),
+        PromotedPatch("4.patch", "a.py", subject="empty-ev", gates={}, gate_evidence={}),
+    ]
+    assert _unevidenced_lines(mixed_patches) == [
+        "- 2.patch: no recorded gate evidence — unverified",
+        "- leg: no recorded gate evidence — unverified",
+    ]
+    mixed_body = pr_body("a.py", mixed_patches)
+    assert "- ruff: passed" in mixed_body
+    assert "- 2.patch: no recorded gate evidence — unverified" in mixed_body
+    assert "- leg: no recorded gate evidence — unverified" in mixed_body
+    assert "No recorded gate evidence on any promotion" not in mixed_body

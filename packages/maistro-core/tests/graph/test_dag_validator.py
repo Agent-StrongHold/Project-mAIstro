@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from maistro.graph.dag_validator import (
     ValidationFinding,
+    ValidationReport,
     validate_dag,
 )
 from maistro.graph.nodes import BaseNode, NodeContext, register_node
@@ -362,3 +363,197 @@ def test_multiple_failures_have_stable_finding_codes_and_locations() -> None:
         ("unknown_kind", "ghost-kind", None, None),
         ("schema_mismatch", "c", 0, "requires_a_field_a_doesnt_have"),
     ]
+
+
+def test_dag_validator_mutation_contracts() -> None:
+    """Exact contracts for ValidationReport severity, DFS 3-coloring, continue loops, and static inputs."""
+    # L47 & L51: exact severity == "error" (kills >=, <=, is)
+    err_str = "".join(["err", "or"])
+    rep = ValidationReport(
+        findings=[
+            ValidationFinding(code="w", severity="warning", message="warn"),
+            ValidationFinding(code="a", severity="alert", message="alert"),
+            ValidationFinding(code="e", severity=err_str, message="err"),
+        ]
+    )
+    assert rep.is_valid is False
+    assert rep.error_count == 1
+    rep_ok = ValidationReport(
+        findings=[
+            ValidationFinding(code="w", severity="warning", message="warn"),
+            ValidationFinding(code="a", severity="alert", message="alert"),
+        ]
+    )
+    assert rep_ok.is_valid is True
+    assert rep_ok.error_count == 0
+
+    # L106 & L116: continue (not break) after missing id or duplicate id
+    dag_continue_nodes = {
+        "nodes": [
+            {"kind": "test.validator_a"},  # missing id -> continue
+            {"id": "dup", "kind": "test.validator_a"},
+            {"id": "dup", "kind": "test.validator_a"},  # duplicate id -> continue
+            {"id": "after", "kind": "test.validator_b"},
+        ],
+        "edges": [{"from_node": "dup", "to_node": "after"}],
+        "entry_node": "dup",
+    }
+    r_nodes = validate_dag(dag_continue_nodes)
+    assert not any(f.code == "edge_missing_endpoint" for f in r_nodes.findings)
+
+    # L156: to_role missing endpoint (kills `edge.get("to_role") and ""`)
+    dag_to_role_ghost = {
+        "nodes": [{"id": "a", "kind": "test.validator_a"}],
+        "edges": [{"from_node": "a", "to_role": "ghost"}],
+        "entry_node": "a",
+    }
+    r_role = validate_dag(dag_to_role_ghost)
+    assert any(f.code == "edge_missing_endpoint" and "ghost" in f.message for f in r_role.findings)
+
+    # L191: continue (not break) after missing kind
+    dag_missing_then_unknown = {
+        "nodes": [
+            {"id": "no_kind"},
+            {"id": "bad_kind", "kind": "unknown.kind.xyz"},
+        ],
+        "edges": [],
+        "entry_node": "no_kind",
+    }
+    r_kinds = validate_dag(dag_missing_then_unknown)
+    unknown_ids = [f.node_id for f in r_kinds.findings if f.code == "unknown_kind"]
+    assert unknown_ids == ["no_kind", "bad_kind"]
+
+    # L224, L230, L243: diamond DAG + reverse-ordered acyclic edges (A->B, C->A) must report 0 cycles
+    dag_diamond = {
+        "nodes": [
+            {"id": "a", "kind": "test.validator_a"},
+            {"id": "b", "kind": "test.validator_b"},
+            {"id": "c", "kind": "test.validator_a"},
+            {"id": "d", "kind": "test.validator_b"},
+        ],
+        "edges": [
+            {"from_node": "a", "to_node": "b"},
+            {"from_node": "a", "to_node": "d"},
+            {"from_node": "b", "to_node": "d"},
+            {"from_node": "c", "to_node": "a"},
+        ],
+        "entry_node": "c",
+    }
+    r_diamond = validate_dag(dag_diamond)
+    assert not any(f.code == "cycle" for f in r_diamond.findings)
+
+    # L239, L240, L241, L246: exact single cycle finding on a->b->c->b AND L241 propagation preserves GRAY on a
+    dag_two_cycles_from_b = {
+        "nodes": [
+            {"id": "a", "kind": "test.validator_a"},
+            {"id": "b", "kind": "test.validator_b"},
+            {"id": "c", "kind": "test.validator_b"},
+        ],
+        "edges": [
+            {"from_node": "a", "to_node": "b"},
+            {"from_node": "b", "to_node": "c"},
+            {"from_node": "c", "to_node": "b"},
+            {"from_node": "b", "to_node": "a"},
+        ],
+        "entry_node": "a",
+    }
+    r_cyc = validate_dag(dag_two_cycles_from_b)
+    cyc_findings = [f for f in r_cyc.findings if f.code == "cycle"]
+    assert len(cyc_findings) == 1
+    assert cyc_findings[0].node_id == "c"
+
+    dag_l241_propagation = {
+        "nodes": [
+            {"id": "a", "kind": "test.validator_a"},
+            {"id": "b", "kind": "test.validator_b"},
+            {"id": "c", "kind": "test.validator_b"},
+            {"id": "d", "kind": "test.validator_b"},
+        ],
+        "edges": [
+            {"from_node": "a", "to_node": "b"},
+            {"from_node": "b", "to_node": "c"},
+            {"from_node": "c", "to_node": "b"},
+            {"from_node": "d", "to_node": "a"},
+        ],
+        "entry_node": "a",
+    }
+    r_l241 = validate_dag(dag_l241_propagation)
+    assert [f.node_id for f in r_l241.findings if f.code == "cycle"] == ["c", "d"]
+
+    # L240: 2-node cycle reports node_id == "b" (kills not/!=/is-not/> WHITE)
+    dag_ab_cycle = {
+        "nodes": [
+            {"id": "a", "kind": "test.validator_a"},
+            {"id": "b", "kind": "test.validator_b"},
+        ],
+        "edges": [
+            {"from_node": "a", "to_node": "b"},
+            {"from_node": "b", "to_node": "a"},
+        ],
+        "entry_node": "a",
+    }
+    r_ab = validate_dag(dag_ab_cycle)
+    ab_cycles = [f for f in r_ab.findings if f.code == "cycle"]
+    assert len(ab_cycles) == 1
+    assert ab_cycles[0].node_id == "b"
+
+    # L260, L261, L263, L267, L271, L273: continue after empty endpoint, missing kind, unknown kind + role aliases
+    dag_schema_continues = {
+        "nodes": [
+            {"id": "a", "kind": "test.validator_a"},
+            {"id": "no_k"},
+            {"id": "bad_k", "kind": "does.not.exist"},
+            {"id": "c", "kind": "test.validator_c"},
+        ],
+        "edges": [
+            {"from_node": "", "to_node": "c"},  # L263 continue
+            {"from_node": "no_k", "to_node": "c"},  # L267 continue
+            {"from_node": "bad_k", "to_node": "c"},  # L271 KeyError + L273 continue
+            {"from_role": "a", "to_role": "c"},  # L260/L261 from_role & to_role mismatch
+        ],
+        "entry_node": "a",
+    }
+    r_sc = validate_dag(dag_schema_continues)
+    mismatches = [f for f in r_sc.findings if f.code == "schema_mismatch"]
+    assert len(mismatches) == 1
+    assert mismatches[0].edge_index == 3
+
+    # L280 (>=, is), L282 (break->continue), L284 (- -> ^)
+    target_id = "".join(["node", "-", "a", "-", "99"])
+    dag_static_exact = {
+        "nodes": [
+            {
+                "id": "node-z-99",
+                "kind": "test.validator_a",
+                "inputs": {"requires_a_field_a_doesnt_have": "wrong-node-static"},
+            },
+            {"id": "node-a-99", "kind": "test.validator_c"},
+        ],
+        "edges": [{"from_node": "node-z-99", "to_node": target_id}],
+        "entry_node": "node-z-99",
+    }
+    r_ge = validate_dag(dag_static_exact)
+    assert any(f.code == "schema_mismatch" for f in r_ge.findings)
+
+    dag_static_is_and_xor = {
+        "nodes": [
+            {"id": "src", "kind": "test.validator_a"},
+            {
+                "id": "node-a-99",
+                "kind": "test.validator_c",
+                "inputs": {
+                    "requires_a_field_a_doesnt_have": "ok",
+                    "extra_unused_static_key": "ignored",
+                },
+            },
+            {
+                "id": "node-a-99",
+                "kind": "test.validator_c",
+                "inputs": {},
+            },
+        ],
+        "edges": [{"from_node": "src", "to_node": target_id}],
+        "entry_node": "src",
+    }
+    r_static = validate_dag(dag_static_is_and_xor)
+    assert not any(f.code == "schema_mismatch" for f in r_static.findings)

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import pytest
@@ -16,6 +18,7 @@ from maistro.graph.durable_runs import (
     resume_durable_graph,
     run_durable_graph,
 )
+from maistro.graph.durable_runs.protocol import RecoveryInfrastructureError
 from maistro.graph.nodes import (
     BaseNode,
     NodeContext,
@@ -24,8 +27,25 @@ from maistro.graph.nodes import (
     compose_node,
     get_node,
 )
-from maistro.runs import Attempt, AttemptStatus, GraphSnapshot, NodeRun, Run
-from maistro.runtime import PythonExecutionRuntime
+from maistro.graph.nodes.base import (
+    PAUSE_AWAITING_HARNESS,
+    PAUSE_AWAITING_HUMAN_ANSWER,
+)
+from maistro.projects.scope_store import InMemoryProjectScopeStore
+from maistro.runs import (
+    Attempt,
+    AttemptStatus,
+    ExecutionLease,
+    GraphSnapshot,
+    InMemoryRunStore,
+    NodeRun,
+    Run,
+    RunIntegrityError,
+)
+from maistro.runtime import (
+    PythonExecutionRuntime,
+    RuntimeDeadlineExceeded,
+)
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 
 
@@ -691,3 +711,944 @@ async def test_a_timed_pause_needs_a_fresh_try_only_once_its_deadline_elapses(
     assert (
         attempt_executor._requires_continuation_redispatch(record, "wait-step", paused) is expected
     )
+
+
+def test_attempt_executor_constants_and_kwonly_signatures() -> None:
+    assert timedelta(seconds=30) == attempt_executor.GRAPH_ATTEMPT_LEASE_TTL
+    assert timedelta(seconds=60) == attempt_executor.GRAPH_RECOVERY_CLAIM_TTL
+    assert attempt_executor.DEFAULT_MAX_STEPS == 256
+
+    for fn, kw_name in (
+        (attempt_executor._validated_admitted_run, "run_store"),
+        (attempt_executor.run_durable_graph, "store"),
+        (attempt_executor.resume_durable_graph, "store"),
+        (attempt_executor._require_no_live_attempts, "now"),
+        (attempt_executor._reconcile_orphaned_attempts, "store"),
+        (attempt_executor._walk, "store"),
+        (attempt_executor._walk_until_settled, "graph"),
+        (attempt_executor._walk_frontier, "graph"),
+        (attempt_executor._reload_record, "store"),
+        (attempt_executor._persist_cancelled_run, "store"),
+        (attempt_executor._execute_frontier, "node_resolver"),
+        (attempt_executor._resolve_committed_result, "cause"),
+    ):
+        assert inspect.signature(fn).parameters[kw_name].kind is inspect.Parameter.KEYWORD_ONLY
+
+
+@pytest.mark.asyncio
+async def test_validated_admitted_run_and_canonical_run_store_launch() -> None:
+    graph_mid = Graph(
+        workspace_id="ws-m",
+        project_id="proj-m",
+        name="mid-graph",
+        nodes=[Node(node_id="start", node_type="test.attempt.start")],
+    )
+
+    class _StubRunStore:
+        def __init__(self, runs: dict[str, Run]) -> None:
+            self._runs = runs
+
+        async def get_run(self, run_id: str) -> Run | None:
+            return self._runs.get(run_id)
+
+    # L75: missing run_id -> RunIntegrityError.
+    with pytest.raises(RunIntegrityError, match="not on the canonical spine"):
+        await attempt_executor._validated_admitted_run(
+            graph_mid,
+            run_store=_StubRunStore({}),
+            run_id="missing",  # type: ignore[arg-type]
+        )
+
+    # L80: mismatched content_hash (< and >) -> RunIntegrityError.
+    graph_alt = Graph(
+        workspace_id="ws-m",
+        project_id="proj-m",
+        name="alt-graph-different-hash",
+        nodes=[Node(node_id="start", node_type="test.attempt.start")],
+    )
+    g_lo, g_hi = sorted([graph_mid, graph_alt], key=lambda g: g.content_hash)
+    stub = _StubRunStore(
+        {
+            "r-lo": Run(
+                run_id="r-lo",
+                workspace_id=g_lo.workspace_id,
+                project_id=g_lo.project_id,
+                graph=GraphSnapshot.from_graph(g_lo),
+                status=RunStatus.QUEUED,
+                actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+            ),
+            "r-hi": Run(
+                run_id="r-hi",
+                workspace_id=g_hi.workspace_id,
+                project_id=g_hi.project_id,
+                graph=GraphSnapshot.from_graph(g_hi),
+                status=RunStatus.QUEUED,
+                actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+            ),
+        }
+    )
+    with pytest.raises(RunIntegrityError, match="different Graph"):
+        await attempt_executor._validated_admitted_run(
+            g_hi,
+            run_store=stub,
+            run_id="r-lo",  # type: ignore[arg-type]
+        )
+    with pytest.raises(RunIntegrityError, match="different Graph"):
+        await attempt_executor._validated_admitted_run(
+            g_lo,
+            run_store=stub,
+            run_id="r-hi",  # type: ignore[arg-type]
+        )
+
+    # L85: workspace_id (< and >) and project_id (< and >) mismatches.
+    for idx, (ws, proj) in enumerate(
+        [("ws-a", "proj-m"), ("ws-z", "proj-m"), ("ws-m", "proj-a"), ("ws-m", "proj-z")]
+    ):
+        g_bad = Graph(
+            workspace_id=ws,
+            project_id=proj,
+            name="mid-graph",
+            nodes=[Node(node_id="start", node_type="test.attempt.start")],
+        )
+        rid = f"r-scope-{idx}"
+        s_scope = _StubRunStore(
+            {
+                rid: Run.model_construct(
+                    run_id=rid,
+                    workspace_id="ws-m",
+                    project_id="proj-m",
+                    graph=GraphSnapshot.from_graph(g_bad),
+                    status=RunStatus.QUEUED,
+                    actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+                )
+            }
+        )
+        with pytest.raises(RunIntegrityError, match="scoped to"):
+            await attempt_executor._validated_admitted_run(
+                g_bad,
+                run_store=s_scope,
+                run_id=rid,  # type: ignore[arg-type]
+            )
+
+    # L91: non-QUEUED statuses (< QUEUED: COMPLETED, > QUEUED: RUNNING) both rejected.
+    now = datetime.now(UTC)
+    for bad_status, fin in ((RunStatus.COMPLETED, now), (RunStatus.RUNNING, None)):
+        rid = f"r-status-{bad_status.value}"
+        s_stat = _StubRunStore(
+            {
+                rid: Run(
+                    run_id=rid,
+                    workspace_id="ws-m",
+                    project_id="proj-m",
+                    graph=GraphSnapshot.from_graph(graph_mid),
+                    status=bad_status,
+                    finished_at=fin,
+                    actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+                )
+            }
+        )
+        with pytest.raises(RunIntegrityError, match="must still be queued"):
+            await attempt_executor._validated_admitted_run(
+                graph_mid,
+                run_store=s_stat,
+                run_id=rid,  # type: ignore[arg-type]
+            )
+
+    # Fresh non-interned matching strings succeed, and real run_store launch sets version=1 (L166, L169).
+    projects = InMemoryProjectScopeStore()
+    root = await projects.create_root("ws-m")
+    proj = await projects.create(workspace_id="ws-m", parent_project_id=root.project_id, name="mid")
+    run_store = InMemoryRunStore(project_store=projects)
+    g_real = Graph(
+        workspace_id="ws-m",
+        project_id=proj.project_id,
+        name="mid-graph",
+        nodes=[Node(node_id="start", node_type="test.attempt.start")],
+    )
+    admitted = await run_store.create_run(
+        g_real,
+        initial_status=RunStatus.QUEUED,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    g_fresh = Graph(
+        workspace_id="".join(list("ws-m")),
+        project_id="".join(list(proj.project_id)),
+        name="mid-graph",
+        nodes=[Node(node_id="start", node_type="test.attempt.start")],
+    )
+    seen_versions: list[int] = []
+
+    class _SpyStore(InMemoryDurableRunStore):
+        async def create(self, record: DurableRunRecord) -> DurableRunRecord:
+            seen_versions.append(record.version)
+            return await super().create(record)
+
+    spy_store = _SpyStore()
+    completed = await run_durable_graph(
+        g_fresh,
+        store=spy_store,
+        node_resolver=_resolver,
+        run_id=admitted.run_id,
+        run_store=run_store,
+    )
+    assert seen_versions == [1]
+    assert completed.status is RunStatus.COMPLETED
+    canonical = await run_store.get_run(admitted.run_id)
+    assert canonical is not None and canonical.status is RunStatus.COMPLETED
+
+
+@pytest.mark.asyncio
+async def test_reconcile_before_resume_claims_reactivation_and_leases() -> None:
+    # L207: legacy store with reconcile_persistence gets limit=1.
+    limits: list[int] = []
+
+    class _LegacyStore:
+        async def reconcile_persistence(self, *, limit: int) -> None:
+            limits.append(limit)
+
+    await attempt_executor._reconcile_before_resume("r1", _LegacyStore())  # type: ignore[arg-type]
+    assert limits == [1]
+
+    # L235: PAUSED vs FAILED (< PAUSED) error messages.
+    store = InMemoryDurableRunStore()
+    paused_rec = _single_recovery_record(attempt_status=AttemptStatus.COMPLETED)
+    paused_rec = paused_rec.model_copy(
+        update={"run": paused_rec.run.model_copy(update={"status": RunStatus.PAUSED})}
+    )
+    await store.create(paused_rec)
+    with pytest.raises(ValueError, match="HITL run must receive an answer"):
+        await resume_durable_graph("recover-run", store=store, node_resolver=_resolver)
+
+    store_fail = InMemoryDurableRunStore()
+    failed_rec = _single_recovery_record(attempt_status=AttemptStatus.COMPLETED)
+    failed_rec = failed_rec.model_copy(
+        update={
+            "run": failed_rec.run.model_copy(
+                update={"status": RunStatus.FAILED, "finished_at": datetime.now(UTC)}
+            )
+        }
+    )
+    await store_fail.create(failed_rec)
+    with pytest.raises(ValueError, match="cannot resume run in status"):
+        await resume_durable_graph("recover-run", store=store_fail, node_resolver=_resolver)
+
+    # L258, L260, L261, L262, L276: recovery claim boundaries & claim_until = claim_now + 60s.
+    claim_now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
+    future = claim_now + timedelta(seconds=10)
+    # 1) RUNNING + future resume_at (no marker) -> LiveAttemptOwned.
+    s_run = InMemoryDurableRunStore()
+    rec_run = _single_recovery_record(attempt_status=AttemptStatus.COMPLETED).model_copy(
+        update={"resume_at": future}
+    )
+    await s_run.create(rec_run)
+    with pytest.raises(attempt_executor.LiveAttemptOwned):
+        await resume_durable_graph(
+            "recover-run", store=s_run, node_resolver=_resolver, now=claim_now
+        )
+
+    # 2) WAITING (> RUNNING) + matching fresh-string marker -> LiveAttemptOwned.
+    s_wait = InMemoryDurableRunStore()
+    ok_res = NodeResult(success=True, output={"seed": "go"}).model_dump(mode="json")
+    rec_wait = _single_recovery_record(
+        attempt_status=AttemptStatus.COMPLETED, attempt_result=ok_res
+    )
+    rec_wait = rec_wait.model_copy(
+        update={
+            "run": rec_wait.run.model_copy(update={"status": RunStatus.WAITING}),
+            "resume_at": future,
+            "graph_state": rec_wait.graph_state.model_copy(
+                update={
+                    "metadata": {
+                        attempt_executor.RECOVERY_CLAIM_UNTIL_KEY: "".join(list(future.isoformat()))
+                    }
+                }
+            ),
+        }
+    )
+    await s_wait.create(rec_wait)
+    with pytest.raises(attempt_executor.LiveAttemptOwned):
+        await resume_durable_graph(
+            "recover-run", store=s_wait, node_resolver=_resolver, now=claim_now
+        )
+
+    # 3) WAITING + non-matching marker (< and >) -> allowed, and claim_until == claim_now + 60s.
+    for stale_dt in (future - timedelta(seconds=5), future + timedelta(seconds=5)):
+        seen_resume_ats: list[datetime | None] = []
+
+        class _ClaimSpyStore(InMemoryDurableRunStore):
+            async def update(self, record: DurableRunRecord) -> DurableRunRecord:
+                seen_resume_ats.append(record.resume_at)
+                return await super().update(record)
+
+        s_ok = _ClaimSpyStore()
+        rec_ok = rec_wait.model_copy(
+            update={
+                "graph_state": rec_wait.graph_state.model_copy(
+                    update={
+                        "metadata": {
+                            attempt_executor.RECOVERY_CLAIM_UNTIL_KEY: stale_dt.isoformat()
+                        }
+                    }
+                )
+            }
+        )
+        await s_ok.create(rec_ok)
+        done = await resume_durable_graph(
+            "recover-run", store=s_ok, node_resolver=_resolver, now=claim_now
+        )
+        assert done.traversal_commits
+        assert seen_resume_ats[0] == claim_now + attempt_executor.GRAPH_RECOVERY_CLAIM_TTL
+
+    # 4) QUEUED (< RUNNING) + future resume_at (no marker) AND exact tie resume_at == claim_now (fresh & same) -> allowed.
+    for status, res_at in (
+        (RunStatus.QUEUED, future),
+        (RunStatus.RUNNING, claim_now),
+        (RunStatus.RUNNING, datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)),
+        (RunStatus.RUNNING, claim_now - timedelta(seconds=1)),
+    ):
+        s_steal = InMemoryDurableRunStore()
+        rec_s = _single_recovery_record(
+            attempt_status=AttemptStatus.COMPLETED, attempt_result=ok_res
+        )
+        rec_s = rec_s.model_copy(
+            update={
+                "run": rec_s.run.model_copy(update={"status": status}),
+                "resume_at": res_at,
+            }
+        )
+        await s_steal.create(rec_s)
+        out = await resume_durable_graph(
+            "recover-run", store=s_steal, node_resolver=_resolver, now=claim_now
+        )
+        assert out.traversal_commits
+
+    # L321/L322: _reactivate_for_walk with spine containing WAITING canonical vs missing canonical.
+    projects2 = InMemoryProjectScopeStore()
+    root2 = await projects2.create_root("ws-1")
+    proj2 = await projects2.create(
+        workspace_id="ws-1", parent_project_id=root2.project_id, name="react"
+    )
+    spine = InMemoryRunStore(project_store=projects2)
+    g_react = Graph(
+        workspace_id="ws-1",
+        project_id=proj2.project_id,
+        name="react-g",
+        nodes=[Node(node_id="start", node_type="test.attempt.start")],
+    )
+    admitted_w = await spine.create_run(
+        g_react,
+        initial_status=RunStatus.QUEUED,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    admitted_w = await spine.transition_run(admitted_w.run_id, RunStatus.RUNNING)
+    admitted_w = await spine.transition_run(admitted_w.run_id, RunStatus.WAITING)
+    wait_rec = DurableRunRecord(
+        run=admitted_w,
+        graph_state=GraphExecutionState(run_id=admitted_w.run_id),
+        version=1,
+    )
+    reactivated = await attempt_executor._reactivate_for_walk(wait_rec, spine)
+    assert reactivated.run.status is RunStatus.RUNNING
+    canon_after = await spine.get_run(admitted_w.run_id)
+    assert canon_after is not None and canon_after.status is RunStatus.RUNNING
+
+    empty_spine = InMemoryRunStore(project_store=InMemoryProjectScopeStore())
+    fallback_react = await attempt_executor._reactivate_for_walk(wait_rec, empty_spine)
+    assert fallback_react.run.status is RunStatus.RUNNING
+
+    # L335/L336/L337/L339 & L371/L376: _require_no_live_attempts & _reconcile_orphaned_attempts.
+    now = datetime.now(UTC)
+    base_rec = _single_recovery_record(attempt_status=AttemptStatus.COMPLETED)
+    nr_id = base_rec.node_runs[0].node_run_id
+    live_lease = ExecutionLease(
+        node_run_id=nr_id,
+        attempt_id="a-live",
+        holder="worker-live",
+        lease_epoch=1,
+        expires_at=now + timedelta(seconds=60),
+    )
+    expired_lease = ExecutionLease(
+        node_run_id=nr_id,
+        attempt_id="a-exp",
+        holder="worker-dead",
+        lease_epoch=1,
+        issued_at=now - timedelta(seconds=120),
+        expires_at=now - timedelta(seconds=10),
+    )
+    a_done = Attempt(
+        attempt_id="a-done",
+        node_run_id=nr_id,
+        ordinal=1,
+        status=AttemptStatus.COMPLETED,
+        started_at=now - timedelta(seconds=2),
+        finished_at=now - timedelta(seconds=1),
+    )
+    a_live = Attempt(
+        attempt_id="a-live",
+        node_run_id=nr_id,
+        ordinal=2,
+        status=AttemptStatus.RUNNING,
+        started_at=now - timedelta(seconds=1),
+        execution_lease=live_lease,
+    )
+    with pytest.raises(attempt_executor.LiveAttemptOwned):
+        attempt_executor._require_no_live_attempts(
+            base_rec.model_copy(update={"attempts": (a_done, a_live)}), now=now
+        )
+    a_exp = Attempt(
+        attempt_id="a-exp",
+        node_run_id=nr_id,
+        ordinal=1,
+        status=AttemptStatus.RUNNING,
+        started_at=now - timedelta(seconds=120),
+        execution_lease=expired_lease,
+    )
+    a_unleased = Attempt(
+        attempt_id="a-unleased",
+        node_run_id=nr_id,
+        ordinal=2,
+        status=AttemptStatus.RUNNING,
+        started_at=now - timedelta(seconds=60),
+        execution_lease=None,
+    )
+    attempt_executor._require_no_live_attempts(
+        base_rec.model_copy(update={"attempts": (a_exp,)}), now=now
+    )
+    s_orph = InMemoryDurableRunStore()
+    await s_orph.create(base_rec.model_copy(update={"attempts": (a_exp, a_unleased)}))
+    reconciled = await attempt_executor._reconcile_orphaned_attempts(
+        base_rec.model_copy(update={"attempts": (a_exp, a_unleased)}), store=s_orph
+    )
+    assert all(a.status is AttemptStatus.CANCELLED for a in reconciled.attempts)
+
+
+@pytest.mark.asyncio
+async def test_continuation_redispatch_budgets_frontier_errors_and_committed_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # L417-L431: _requires_continuation_redispatch all statuses, reasons & exact boundary.
+    fixed_now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
+
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return fixed_now
+
+    monkeypatch.setattr(attempt_executor, "datetime", _FixedDatetime)
+    rec = _single_recovery_record(attempt_status=AttemptStatus.COMPLETED)
+    rec = rec.model_copy(
+        update={
+            "graph_state": rec.graph_state.model_copy(
+                update={"metadata": {"hitl_answers": {"start": {"answer": "yes"}}}}
+            )
+        }
+    )
+    # Non-paused statuses (< "paused": "completed", > "paused": "running") -> False.
+    assert not attempt_executor._requires_continuation_redispatch(
+        rec, "start", NodeResult(success=True, status="completed")
+    )
+    assert not attempt_executor._requires_continuation_redispatch(
+        rec,
+        "start",
+        NodeResult.model_construct(success=True, status="running", resume_at=None, metadata={}),
+    )
+    fresh_paused = "".join(["p", "a", "u", "s", "e", "d"])
+    # RESUME_ON_ANSWER with fresh "paused" and metadata.
+    assert attempt_executor._requires_continuation_redispatch(
+        rec,
+        "start",
+        NodeResult(
+            success=True,
+            status=fresh_paused,
+            metadata={"paused_reason": PAUSE_AWAITING_HUMAN_ANSWER},
+        ),
+    )
+    assert not attempt_executor._requires_continuation_redispatch(
+        rec,
+        "other-node",
+        NodeResult(
+            success=True,
+            status=fresh_paused,
+            metadata={"paused_reason": PAUSE_AWAITING_HUMAN_ANSWER},
+        ),
+    )
+    # RESUME_ON_ELAPSED: None -> False, future -> False, exact tie == fixed_now -> True, past -> True.
+    for ra, exp in (
+        (None, False),
+        (fixed_now + timedelta(seconds=1), False),
+        (fixed_now, True),
+        (datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC), True),
+        (fixed_now - timedelta(seconds=1), True),
+    ):
+        assert (
+            attempt_executor._requires_continuation_redispatch(
+                rec,
+                "start",
+                NodeResult(
+                    success=True,
+                    status=fresh_paused,
+                    resume_at=ra,
+                    metadata={"paused_reason": PAUSE_AWAITING_HARNESS},
+                ),
+            )
+            is exp
+        )
+    # Empty reason exact tie == fixed_now -> True (L430 <= -> <); unknown reason -> False (L431).
+    assert attempt_executor._requires_continuation_redispatch(
+        rec, "start", NodeResult(success=True, status=fresh_paused, resume_at=fixed_now)
+    )
+    assert not attempt_executor._requires_continuation_redispatch(
+        rec,
+        "start",
+        NodeResult(
+            success=True,
+            status=fresh_paused,
+            resume_at=fixed_now - timedelta(seconds=1),
+            metadata={"paused_reason": "unrecognized_reason"},
+        ),
+    )
+    monkeypatch.undo()
+
+    # L452/L509/L510/L522: 3-step chain tests exact max_steps=3 vs max_steps=2 and cycle_budget=2 vs 3.
+    chain = Graph(
+        workspace_id="ws-1",
+        project_id="project-1",
+        name="chain-3",
+        nodes=[
+            Node(node_id="n1", node_type="test.attempt.start"),
+            Node(node_id="n2", node_type="test.attempt.start"),
+            Node(node_id="n3", node_type="test.attempt.start"),
+        ],
+        edges=[
+            Edge(from_node="n1", to_node="n2"),
+            Edge(from_node="n2", to_node="n3"),
+        ],
+    )
+    start_resolver = lambda _nid, _g: _Start()
+    ok3 = await run_durable_graph(
+        chain,
+        store=InMemoryDurableRunStore(),
+        node_resolver=start_resolver,
+        max_steps=3,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    assert ok3.status is RunStatus.COMPLETED
+    fail2 = await run_durable_graph(
+        chain,
+        store=InMemoryDurableRunStore(),
+        node_resolver=start_resolver,
+        max_steps=2,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    assert fail2.status is RunStatus.FAILED and "StepBudgetExhausted" in (fail2.run.error or "")
+
+    chain_cyc2 = chain.model_copy(update={"metadata": {"max_cycles": 2}})
+    cyc_fail = await run_durable_graph(
+        chain_cyc2,
+        store=InMemoryDurableRunStore(),
+        node_resolver=start_resolver,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    assert cyc_fail.status is RunStatus.FAILED
+    assert "CycleBudgetExhausted" in (cyc_fail.run.error or "")
+
+    # Pre-seeded cycle=3 > max_cycles=2 also fails (kills >= -> == / is / <= / <).
+    s_cyc_over = InMemoryDurableRunStore()
+    rec_over = DurableRunRecord(
+        run=Run(
+            run_id="cyc-over",
+            workspace_id="ws-1",
+            project_id="project-1",
+            graph=GraphSnapshot.from_graph(chain_cyc2),
+            status=RunStatus.RUNNING,
+            actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+        ),
+        graph_state=GraphExecutionState(run_id="cyc-over", active_node_ids=("n1",), cycle=3),
+        version=1,
+    )
+    await s_cyc_over.create(rec_over)
+    over_out = await attempt_executor._walk(
+        rec_over,
+        store=s_cyc_over,
+        node_resolver=start_resolver,
+        runtime=PythonExecutionRuntime(),
+    )
+    assert over_out.status is RunStatus.FAILED
+    assert "CycleBudgetExhausted" in (over_out.run.error or "")
+
+    # L533: WAITING (> RUNNING) exits _walk_until_settled immediately without _finish_walk.
+    class _PauseNode:
+        kind = "test.pause"
+        replay_semantics = ReplaySemantics.IDEMPOTENT
+
+        async def run(self, _inputs: Any, _ctx: Any) -> NodeResult:
+            return NodeResult(
+                success=True,
+                status="paused",
+                resume_at=datetime.now(UTC) + timedelta(hours=1),
+                metadata={"paused_reason": PAUSE_AWAITING_HARNESS},
+            )
+
+    single_g = Graph(
+        workspace_id="ws-1",
+        project_id="project-1",
+        name="pause-1",
+        nodes=[Node(node_id="p1", node_type="test.pause")],
+    )
+    paused_out = await run_durable_graph(
+        single_g,
+        store=InMemoryDurableRunStore(),
+        node_resolver=lambda _nid, _g: _PauseNode(),
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    assert paused_out.status is RunStatus.WAITING
+
+    # L595/L600/L612/L614/L619: _walk_frontier exception branches.
+    async def _run_frontier_with_exc(
+        exc: BaseException, *, leave_active: bool = False
+    ) -> DurableRunRecord:
+        s_err = InMemoryDurableRunStore()
+        g1 = Graph(
+            workspace_id="ws-1",
+            project_id="project-1",
+            name="err-g",
+            nodes=[Node(node_id="start", node_type="test.attempt.start")],
+        )
+        r0 = DurableRunRecord(
+            run=Run(
+                run_id="err-run",
+                workspace_id="ws-1",
+                project_id="project-1",
+                graph=GraphSnapshot.from_graph(g1),
+                status=RunStatus.RUNNING,
+                actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+            ),
+            graph_state=GraphExecutionState(run_id="err-run", active_node_ids=("start",)),
+            version=1,
+        )
+        await s_err.create(r0)
+
+        async def _boom(*_a: Any, **_k: Any) -> Any:
+            if leave_active:
+                cur = await s_err.get("err-run")
+                assert cur is not None
+                nr = cur.node_runs[0]
+                a = Attempt(
+                    attempt_id="a-act",
+                    node_run_id=nr.node_run_id,
+                    ordinal=1,
+                    status=AttemptStatus.RUNNING,
+                    started_at=datetime.now(UTC),
+                )
+                await s_err.update(
+                    cur.model_copy(update={"attempts": (a,), "version": cur.version + 1})
+                )
+            raise exc
+
+        monkeypatch.setattr(attempt_executor, "_execute_frontier", _boom)
+        es = attempt_executor.DurableRunExecutionStore(s_err, run_id="err-run")
+        svc = attempt_executor.AttemptExecutionService(store=es, runtime=PythonExecutionRuntime())
+        return await attempt_executor._walk_frontier(
+            r0,
+            graph=g1,
+            store=s_err,
+            node_resolver=_resolver,
+            execution_service=svc,
+            execution_store=es,
+        )
+
+    with pytest.raises(RecoveryInfrastructureError):
+        await _run_frontier_with_exc(RecoveryInfrastructureError("db down"))
+    dl_out = await _run_frontier_with_exc(RuntimeDeadlineExceeded("took too long"))
+    assert dl_out.status is RunStatus.FAILED and "AttemptDeadlineExceeded" in (
+        dl_out.run.error or ""
+    )
+    empty_err_out = await _run_frontier_with_exc(RuntimeError(""))
+    assert empty_err_out.status is RunStatus.FAILED
+    assert "RuntimeError" in (empty_err_out.run.error or "")
+    active_err_out = await _run_frontier_with_exc(RuntimeError("lost ack"), leave_active=True)
+    assert active_err_out.status is RunStatus.RUNNING
+    monkeypatch.undo()
+
+    # L637/L641: _frontier_has_active_attempt across COMPLETED (< RUNNING), WAITING (> RUNNING), RUNNING.
+    base_f = _single_recovery_record(attempt_status=AttemptStatus.RUNNING)
+    nr_base = base_f.node_runs[0]
+    a_run = base_f.attempts[0]
+    a_done2 = a_run.model_copy(update={"status": AttemptStatus.COMPLETED})
+    assert attempt_executor._frontier_has_active_attempt(base_f) is True
+    assert not attempt_executor._frontier_has_active_attempt(
+        base_f.model_copy(update={"attempts": (a_done2,)})
+    )
+    for nr_status in (RunStatus.COMPLETED, RunStatus.WAITING):
+        assert not attempt_executor._frontier_has_active_attempt(
+            base_f.model_copy(
+                update={"node_runs": (nr_base.model_copy(update={"status": nr_status}),)}
+            )
+        )
+
+    # L654: _reload_record with cause=None vs cause=RuntimeError.
+    empty_s = InMemoryDurableRunStore()
+    with pytest.raises(KeyError) as ei_none:
+        await attempt_executor._reload_record("nope", store=empty_s, cause=None)
+    assert ei_none.value.__cause__ is None
+    cause_exc = RuntimeError("root")
+    with pytest.raises(KeyError) as ei_cause:
+        await attempt_executor._reload_record("nope", store=empty_s, cause=cause_exc)
+    assert ei_cause.value.__cause__ is cause_exc
+
+    # L671: _persist_cancelled_run on RUNNING vs already-COMPLETED (< RUNNING).
+    s_can = InMemoryDurableRunStore()
+    done_rec = _single_recovery_record(attempt_status=AttemptStatus.COMPLETED)
+    done_rec = done_rec.model_copy(
+        update={
+            "run": done_rec.run.model_copy(
+                update={"status": RunStatus.COMPLETED, "finished_at": datetime.now(UTC)}
+            )
+        }
+    )
+    await s_can.create(done_rec)
+    kept_done = await attempt_executor._persist_cancelled_run("recover-run", store=s_can)
+    assert kept_done.run.status is RunStatus.COMPLETED
+
+    # L705/L708: _node_logical_effect_key non-callable + input_schema validation.
+    class _Schema(BaseModel):
+        x: int
+
+    class _KeyedNode:
+        input_schema = _Schema
+
+        def logical_effect_key(self, validated: _Schema, _ctx: Any) -> str:
+            return f"k-{validated.x}"
+
+    assert (
+        attempt_executor._node_logical_effect_key(
+            SimpleNamespace(logical_effect_key="not-callable"),
+            {},
+            None,  # type: ignore[arg-type]
+        )
+        is None
+    )
+    assert (
+        attempt_executor._node_logical_effect_key(_KeyedNode(), {"x": "42"}, None)  # type: ignore[arg-type]
+        == "k-42"
+    )
+
+    # L728: zip(..., strict=True) raises ValueError on mismatched frontier/node_runs lengths.
+    s_zip = InMemoryDurableRunStore()
+    await s_zip.create(base_f)
+    es_zip = attempt_executor.DurableRunExecutionStore(s_zip, run_id="recover-run")
+    svc_zip = attempt_executor.AttemptExecutionService(
+        store=es_zip, runtime=PythonExecutionRuntime()
+    )
+    with pytest.raises(ValueError):
+        await attempt_executor._execute_frontier(
+            base_f,
+            base_f.run.graph.materialize(),
+            ("start",),
+            (),
+            node_resolver=_resolver,
+            execution_service=svc_zip,
+            execution_store=es_zip,
+        )
+
+    # L744/L748/L749/L783/L791: multi-attempt [CANCELLED_0, COMPLETED_1] & [COMPLETED_0, FAILED_1].
+    s_multi1 = InMemoryDurableRunStore()
+    rec_m1 = _single_recovery_record(attempt_status=AttemptStatus.COMPLETED)
+    nr_m1 = rec_m1.node_runs[0]
+    res_p = NodeResult(success=True, output={"seed": "from-last"})
+    t_now = datetime.now(UTC)
+    rec_m1 = rec_m1.model_copy(
+        update={
+            "attempts": (
+                Attempt(
+                    attempt_id="a0",
+                    node_run_id=nr_m1.node_run_id,
+                    ordinal=1,
+                    status=AttemptStatus.CANCELLED,
+                    started_at=t_now,
+                    finished_at=t_now,
+                ),
+                Attempt(
+                    attempt_id="a1",
+                    node_run_id=nr_m1.node_run_id,
+                    ordinal=2,
+                    status=AttemptStatus.COMPLETED,
+                    started_at=t_now,
+                    finished_at=t_now,
+                    result=res_p.model_dump(mode="json"),
+                ),
+            )
+        }
+    )
+    await s_multi1.create(rec_m1)
+    folded = await resume_durable_graph("recover-run", store=s_multi1, node_resolver=_resolver)
+    assert folded.status is RunStatus.COMPLETED
+    assert folded.node_runs[0].result == {"seed": "from-last"}
+
+    # Continuation redispatch passes prior_completion_accepted=True (L744) on elapsed pause.
+    s_cont = InMemoryDurableRunStore()
+    rec_cont = _single_recovery_record(attempt_status=AttemptStatus.COMPLETED)
+    nr_cont = rec_cont.node_runs[0]
+    paused_due = NodeResult(
+        success=True,
+        status="paused",
+        resume_at=datetime.now(UTC) - timedelta(seconds=5),
+        metadata={"paused_reason": PAUSE_AWAITING_HARNESS},
+    )
+    rec_cont = rec_cont.model_copy(
+        update={
+            "attempts": (
+                Attempt(
+                    attempt_id="a-paused",
+                    node_run_id=nr_cont.node_run_id,
+                    ordinal=1,
+                    status=AttemptStatus.COMPLETED,
+                    started_at=t_now,
+                    finished_at=t_now,
+                    result=paused_due.model_dump(mode="json"),
+                ),
+            )
+        }
+    )
+    await s_cont.create(rec_cont)
+    resumed_cont = await resume_durable_graph("recover-run", store=s_cont, node_resolver=_resolver)
+    assert resumed_cont.status is RunStatus.COMPLETED and len(resumed_cont.attempts) == 2
+
+    # [COMPLETED_0, FAILED_1] (FAILED > COMPLETED) triggers ReplayRefused naming a-fail (L748/L783/L791).
+    s_m2 = InMemoryDurableRunStore()
+    rec_m2 = _single_recovery_record(attempt_status=AttemptStatus.COMPLETED, node_id="hard")
+    nr_m2 = rec_m2.node_runs[0]
+    rec_m2 = rec_m2.model_copy(
+        update={
+            "attempts": (
+                Attempt(
+                    attempt_id="a-ok-0",
+                    node_run_id=nr_m2.node_run_id,
+                    ordinal=1,
+                    status=AttemptStatus.CANCELLED,
+                    started_at=t_now,
+                    finished_at=t_now,
+                ),
+                Attempt(
+                    attempt_id="a-fail-1",
+                    node_run_id=nr_m2.node_run_id,
+                    ordinal=2,
+                    status=AttemptStatus.FAILED,
+                    started_at=t_now,
+                    finished_at=t_now,
+                ),
+            )
+        }
+    )
+    await s_m2.create(rec_m2)
+    refused = await resume_durable_graph(
+        "recover-run", store=s_m2, node_resolver=_hard_non_retryable_resolver
+    )
+    assert refused.status is RunStatus.FAILED
+    assert "a-fail-1" in (refused.run.error or "")
+
+    # L820: executor_id fallback chain (node.kind -> spec.node_type -> node_id).
+    class _NoKindNode:
+        replay_semantics = ReplaySemantics.IDEMPOTENT
+
+        async def run(self, _i: Any, _c: Any) -> NodeResult:
+            return NodeResult(success=True, output={"ok": True})
+
+    g_type = Graph(
+        workspace_id="ws-1",
+        project_id="project-1",
+        name="exec-id-type",
+        nodes=[Node(node_id="n-id", node_type="custom.type")],
+    )
+    r_type = await run_durable_graph(
+        g_type,
+        store=InMemoryDurableRunStore(),
+        node_resolver=lambda _nid, _g: _NoKindNode(),
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    assert r_type.attempts[0].executor_id == "custom.type"
+
+    g_empty_type = Graph(
+        workspace_id="ws-1",
+        project_id="project-1",
+        name="exec-id-node",
+        nodes=[Node(node_id="n-fallback", node_type="")],
+    )
+    r_node = await run_durable_graph(
+        g_empty_type,
+        store=InMemoryDurableRunStore(),
+        node_resolver=lambda _nid, _g: _NoKindNode(),
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    assert r_node.attempts[0].executor_id == "n-fallback"
+
+    # L876/L879: _resolve_committed_result all branches.
+    get_calls = 0
+
+    class _FakeExecStore:
+        def __init__(self, att: Attempt | None) -> None:
+            self._att = att
+
+        async def get_attempt(self, _aid: str) -> Attempt | None:
+            nonlocal get_calls
+            get_calls += 1
+            return self._att
+
+    infra = RecoveryInfrastructureError("down")
+    with pytest.raises(RecoveryInfrastructureError):
+        await attempt_executor._resolve_committed_result(
+            _FakeExecStore(None),
+            "a1",
+            cause=infra,  # type: ignore[arg-type]
+        )
+    assert get_calls == 0
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await attempt_executor._resolve_committed_result(
+            _FakeExecStore(None),
+            None,
+            cause=RuntimeError("boom"),  # type: ignore[arg-type]
+        )
+    assert get_calls == 0
+
+    for bad_att in (
+        None,
+        Attempt(
+            attempt_id="a1",
+            node_run_id="nr",
+            ordinal=1,
+            status=AttemptStatus.CANCELLED,
+            started_at=t_now,
+            finished_at=t_now,
+        ),
+        Attempt(
+            attempt_id="a1",
+            node_run_id="nr",
+            ordinal=1,
+            status=AttemptStatus.FAILED,
+            started_at=t_now,
+            finished_at=t_now,
+        ),
+    ):
+        with pytest.raises(RuntimeError, match="lost"):
+            await attempt_executor._resolve_committed_result(
+                _FakeExecStore(bad_att),
+                "a1",
+                cause=RuntimeError("lost"),  # type: ignore[arg-type]
+            )
+
+    good_att = Attempt(
+        attempt_id="a1",
+        node_run_id="nr",
+        ordinal=1,
+        status=AttemptStatus.COMPLETED,
+        started_at=t_now,
+        finished_at=t_now,
+        result=NodeResult(success=True, output={"v": 7}).model_dump(mode="json"),
+    )
+    resolved = await attempt_executor._resolve_committed_result(
+        _FakeExecStore(good_att),
+        "a1",
+        cause=RuntimeError("lost ack"),  # type: ignore[arg-type]
+    )
+    assert resolved.success is True and resolved.output == {"v": 7}

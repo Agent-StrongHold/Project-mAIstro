@@ -7,8 +7,16 @@ from typing import ClassVar
 
 import pytest
 
-from maistro.router.scarcity import OVER_QUOTA_FLOOR
-from maistro.router.scorer import _RAW_CEIL, _RAW_FLOOR, _normalize_cost, score_candidate
+import maistro.router.scorer as scorer_mod
+from maistro.router.scarcity import INELIGIBLE_COST, OVER_QUOTA_FLOOR
+from maistro.router.scorer import (
+    _NORM_CAP_IN_BUDGET,
+    _RAW_CEIL,
+    _RAW_FLOOR,
+    _normalize_cost,
+    score_candidate,
+)
+from maistro.router.speed import compute_speed_bonus
 
 # ─── _normalize_cost boundaries ──────────────────────────────────────────────
 #
@@ -289,3 +297,162 @@ class TestScoreCandidate:
         )
         assert cheap is not None and dear is not None
         assert cheap.score == pytest.approx(dear.score, abs=0.001)
+
+
+class TestScorerMutationHardening:
+    def test_module_constants_and_type_checking_guard(self) -> None:
+        assert "RoutingConfig" not in vars(scorer_mod)
+        assert 1.0 / math.log(1e9) == _RAW_FLOOR
+        assert 1.0 / math.log(100.0) == _RAW_CEIL
+        assert _NORM_CAP_IN_BUDGET == 3.0
+
+    def test_normalize_cost_exact_boundaries_and_over_quota_formula(self) -> None:
+        # Negative fraction between -1 and 0 kills `<= 0` -> `== 0` and `<= -1`.
+        assert _normalize_cost(-0.5) == 0.0
+        # Positive value below _RAW_FLOOR clamps to 0.0 (kills `max(scaled, -1.0)`).
+        assert _normalize_cost(0.01) == 0.0
+        # Deep in-budget exhaustion clamps at exact _NORM_CAP_IN_BUDGET (3.0, not 4.0).
+        assert _normalize_cost(1.0) == 3.0
+        # Over-quota paygo formula: _NORM_CAP_IN_BUDGET + (raw_cost - OVER_QUOTA_FLOOR).
+        assert _normalize_cost(OVER_QUOTA_FLOOR + 2.5) == pytest.approx(5.5)
+
+    def test_exact_formula_for_priority_default_exponent_strength_speed_and_rounding(self) -> None:
+        class CustomModel(FakeModelCfg):
+            def __init__(
+                self, *, quality: float, strengths: list[str], speed: int, litellm_id: str
+            ):
+                super().__init__(quality=quality)
+                self.strengths = strengths
+                self.speed = speed
+                self.litellm_id = litellm_id
+
+        class CustomIntent:
+            def __init__(self, tier: str, task_type: str, preferred: list[str]):
+                self.tier = tier
+                self.task_type = task_type
+                self.preferred_strengths = preferred
+
+        class CustomRouting:
+            def __init__(self, quality_weight: float, cost_weight: float, mults: dict[str, float]):
+                self.quality_weight = quality_weight
+                self.cost_weight = cost_weight
+                self.priority_multipliers = mults
+
+        # Missing tier falls back to priority_mult=1.0 (kills 2.0 and 0.0).
+        c_default = score_candidate(
+            "m-default",
+            CustomModel(quality=0.8, strengths=[], speed=0, litellm_id=""),
+            FakeProviderCfg(free_tokens=10_000),
+            CustomIntent("unknown-tier", "code", ["coding"]),
+            CustomRouting(quality_weight=1.0, cost_weight=0.0, mults={"standard": 3.0}),
+            usage_pct=0.123456,
+        )
+        assert c_default is not None
+        assert c_default.litellm_id == "m-default"
+        assert c_default.score == round(0.8**1.0, 4)
+        assert c_default.usage_pct == 0.1235
+
+        # Non-empty litellm_id is preserved (kills `or` -> `and`).
+        # Non-trivial quality_weight=1.5, priority_mult=2.5 -> exponent=3.75 (kills all binary ops).
+        # task_type="automation", speed=1000 -> speed_bonus=0.125 (kills speed_bonus math mutants).
+        # Matched strength -> 1.15x (kills 2.15, +, etc.).
+        expected_bonus = compute_speed_bonus("automation", 1000)
+        assert expected_bonus == pytest.approx(0.125)
+        adj_q = 0.713 * 1.15 * (1.0 + expected_bonus)
+        c_matched = score_candidate(
+            "m-matched",
+            CustomModel(quality=0.713, strengths=["coding"], speed=1000, litellm_id="lit-matched"),
+            FakeProviderCfg(free_tokens=10_000),
+            CustomIntent("high", "automation", ["coding"]),
+            CustomRouting(quality_weight=1.5, cost_weight=0.6, mults={"high": 2.5}),
+            usage_pct=0.34567,
+        )
+        assert c_matched is not None
+        assert c_matched.litellm_id == "lit-matched"
+        assert c_matched.quality == round(adj_q, 3)
+        raw_cost = 1.0 / math.log(10_000 * (1.0 - 0.34567))
+        norm_cost = _normalize_cost(raw_cost)
+        expected_score = (adj_q ** (1.5 * 2.5)) / ((1.0 + norm_cost) ** 0.6)
+        assert c_matched.score == round(expected_score, 4)
+        assert c_matched.effective_cost == round(raw_cost, 6)
+        assert c_matched.usage_pct == 0.3457
+
+        # Unmatched strength uses 1.0 (kills `else 0.0`).
+        c_unmatched = score_candidate(
+            "m-unmatched",
+            CustomModel(quality=0.713, strengths=["poetry"], speed=1000, litellm_id="lit-u"),
+            FakeProviderCfg(free_tokens=10_000),
+            CustomIntent("high", "automation", ["coding"]),
+            CustomRouting(quality_weight=1.0, cost_weight=0.0, mults={"high": 1.0}),
+            usage_pct=0.5,
+        )
+        assert c_unmatched is not None
+        assert c_unmatched.quality == round(0.713 * (1.0 + expected_bonus), 3)
+
+        # quality_exponent floor = 0.1 (kills 1.1 and -0.9).
+        c_floor = score_candidate(
+            "m-floor",
+            CustomModel(quality=0.5, strengths=[], speed=0, litellm_id="lit-f"),
+            FakeProviderCfg(free_tokens=10_000),
+            CustomIntent("standard", "code", []),
+            CustomRouting(quality_weight=0.0, cost_weight=0.0, mults={"standard": 1.0}),
+            usage_pct=0.5,
+        )
+        assert c_floor is not None
+        assert c_floor.score == round(0.5**0.1, 4)
+
+        # quality_exponent between 0.1 and 1.1 (0.5) kills `max(1.1, ...)`.
+        c_mid_exp = score_candidate(
+            "m-mid-exp",
+            CustomModel(quality=0.5, strengths=[], speed=0, litellm_id="lit-m"),
+            FakeProviderCfg(free_tokens=10_000),
+            CustomIntent("standard", "code", []),
+            CustomRouting(quality_weight=0.5, cost_weight=0.0, mults={"standard": 1.0}),
+            usage_pct=0.5,
+        )
+        assert c_mid_exp is not None
+        assert c_mid_exp.score == round(0.5**0.5, 4)
+
+    @pytest.mark.parametrize(
+        ("in_cost", "out_cost", "expected"),
+        [
+            (0.0, 0.0, False),
+            (0.5, 0.0, True),
+            (0.0, 0.5, True),
+            (-0.5, 0.0, False),
+            (0.0, -0.5, False),
+        ],
+    )
+    def test_has_paygo_boundary_truth_table(
+        self, in_cost: float, out_cost: float, expected: bool
+    ) -> None:
+        provider = FakeProviderCfg(free_tokens=10_000, paygo=False)
+        provider.overage_cost_per_1k_input = in_cost
+        provider.overage_cost_per_1k_output = out_cost
+        candidate = score_candidate(
+            "m1", FakeModelCfg(), provider, FakeIntent(), FakeRoutingCfg(), usage_pct=0.2
+        )
+        assert candidate is not None
+        assert candidate.has_paygo is expected
+
+    def test_ineligible_cost_uses_greater_or_equal_not_identity_or_equality(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Strictly greater than INELIGIBLE_COST kills `>=` -> `==` and `is`.
+        monkeypatch.setattr(scorer_mod, "compute_effective_cost", lambda *_: INELIGIBLE_COST + 1.0)
+        assert (
+            score_candidate(
+                "m1", FakeModelCfg(), FakeProviderCfg(), FakeIntent(), FakeRoutingCfg(), 0.5
+            )
+            is None
+        )
+        # Distinct float equal to INELIGIBLE_COST kills `>=` -> `is`.
+        fresh_equal = float(repr(INELIGIBLE_COST))
+        assert fresh_equal == INELIGIBLE_COST
+        monkeypatch.setattr(scorer_mod, "compute_effective_cost", lambda *_: fresh_equal)
+        assert (
+            score_candidate(
+                "m1", FakeModelCfg(), FakeProviderCfg(), FakeIntent(), FakeRoutingCfg(), 0.5
+            )
+            is None
+        )

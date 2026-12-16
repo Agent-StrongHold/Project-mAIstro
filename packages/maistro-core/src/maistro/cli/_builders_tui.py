@@ -144,6 +144,8 @@ class CodingScreen(Vertical):
         self.canonical_run_ids = list(canonical_run_ids or [])
         self._builder_session: object | None = None
         self._turn_runner: object | None = None
+        self._pending_diff: str = ""
+        self._accepted_hunk_indices: set[int] | None = None
 
     def compose(self) -> ComposeResult:
         yield Horizontal(
@@ -189,22 +191,17 @@ class CodingScreen(Vertical):
 
     async def _get_execution(self) -> tuple[object, object]:
         if self._builder_session is None or self._turn_runner is None:
-            from maistro_bootstrap.builders.agent_loop import (  # type: ignore[import-not-found]
-                AgentLoopConfig,
-                TurnRunner,
-            )
-            from maistro_bootstrap.builders.responses_callable import (  # type: ignore[import-not-found]
-                ResponsesAPICallable,
-            )
-            from maistro_bootstrap.builders.sandbox import (  # type: ignore[import-not-found]
-                LocalWorktreeSandbox,
-            )
-            from maistro_bootstrap.builders.session import (  # type: ignore[import-not-found]
-                BuilderSession,
-            )
+            from maistro.builders.agent_loop import AgentLoopConfig, TurnRunner
+            from maistro.builders.responses_callable import ResponsesAPICallable
+            from maistro.builders.sandbox import LocalWorktreeSandbox
+            from maistro.builders.session import BuilderSession
+            from maistro.builders.tool_dispatch import turn_context_from_env
 
             session = BuilderSession(sandbox=LocalWorktreeSandbox(self.work_dir))
-            runner = TurnRunner(session=session, config=AgentLoopConfig())
+            runner = TurnRunner(
+                session=session,
+                config=AgentLoopConfig(turn_context=turn_context_from_env()),
+            )
             runner.set_llm(ResponsesAPICallable())  # type: ignore[arg-type]
             self._builder_session = session
             self._turn_runner = runner
@@ -223,10 +220,7 @@ class CodingScreen(Vertical):
 
             session, runner = await self._get_execution()
             session.add_user(text)  # type: ignore[attr-defined]
-            messages = [
-                {"role": "system", "content": "You are a coding assistant."},
-                *session.messages,  # type: ignore[attr-defined]
-            ]
+            messages = list(session.messages)  # type: ignore[attr-defined]
             # The spine owns an aiosqlite connection (or a PostgreSQL pool
             # user). Open it for the turn and release it in `finally` so a
             # finished or failed turn never keeps the process alive.
@@ -252,23 +246,65 @@ class CodingScreen(Vertical):
                 chat.write(f"[red]Canonical run {result.run_id} failed: {result.error}[/red]")
                 return
             chat.write(f"\n[bold green]agent:[/bold green] {result.output or 'done'}")
+            self._refresh_pending_diff(session)  # type: ignore[arg-type]
         except ImportError:
-            chat.write("[yellow]Agent not available (maistro-bootstrap not installed).[/yellow]")
+            chat.write("[yellow]Agent not available (install maistro-core[builders,llm]).[/yellow]")
             chat.write(f"[dim]You said: {text}[/dim]")
         except Exception as exc:
             chat.write(f"[red]Error: {exc}[/red]")
 
+    def _refresh_pending_diff(self, session: object) -> None:
+        sandbox = getattr(session, "sandbox", None)
+        if sandbox is None or not hasattr(sandbox, "diff"):
+            self._pending_diff = ""
+            return
+        try:
+            self._pending_diff = str(sandbox.diff())
+        except Exception:
+            self._pending_diff = ""
+        self._accepted_hunk_indices = None
+
     def action_show_diff(self) -> None:
-        diff = self.query_one("#diff-viewer", RichLog)
-        diff.write("[dim]No diff yet.[/dim]")
+        viewer = self.query_one("#diff-viewer", RichLog)
+        viewer.clear()
+        if not self._pending_diff.strip():
+            viewer.write("[dim]No diff yet. Run a turn that edits files, then press Diff.[/dim]")
+            return
+        viewer.write(self._pending_diff)
 
     def action_apply_changes(self) -> None:
+        from maistro.builders.hunk_apply import apply_worktree_diff
+
         chat = self.query_one("#chat-log", RichLog)
-        chat.write("[dim]No changes to apply.[/dim]")
+        if not self._pending_diff.strip():
+            chat.write("[dim]No changes to apply.[/dim]")
+            return
+        try:
+            count = apply_worktree_diff(
+                self.work_dir,
+                self._pending_diff,
+                accepted_hunk_indices=self._accepted_hunk_indices,
+                confirmed=True,
+            )
+        except Exception as exc:
+            chat.write(f"[red]Apply failed: {exc}[/red]")
+            return
+        chat.write(f"[green]Applied {count} hunk(s).[/green]")
+        self._pending_diff = ""
+        self._accepted_hunk_indices = None
+        self.action_show_diff()
 
     def action_reject_changes(self) -> None:
         chat = self.query_one("#chat-log", RichLog)
-        chat.write("[dim]No changes to reject.[/dim]")
+        if not self._pending_diff.strip():
+            chat.write("[dim]No changes to reject.[/dim]")
+            return
+        self._pending_diff = ""
+        self._accepted_hunk_indices = None
+        viewer = self.query_one("#diff-viewer", RichLog)
+        viewer.clear()
+        viewer.write("[dim]Pending diff cleared (worktree files unchanged).[/dim]")
+        chat.write("[dim]Rejected pending diff view.[/dim]")
 
 
 class BuildersApp(App[None]):

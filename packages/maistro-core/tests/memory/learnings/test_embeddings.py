@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import inspect
+import math
 from datetime import UTC, datetime
+from typing import Any
+
+import pytest
 
 from maistro.memory.exposure import MemoryExposureMode
 from maistro.memory.learnings.embeddings import (
@@ -287,3 +293,178 @@ def test_weight_constants_have_expected_values() -> None:
     assert KEYWORD_WEIGHT == 1.0
     assert EMBEDDING_WEIGHT == 3.0
     assert MIN_COMBINED_SCORE == 0.3
+
+
+class TestEmbeddingsMutationContracts:
+    """Comprehensive mutation contracts for cosine_similarity, Fake/NoopEmbeddingClient, and HybridLearningStore."""
+
+    async def test_cosine_fake_noop_and_signatures(self) -> None:
+        # cosine_similarity: len(a) < len(b) -> 0.0; len==300 (non-interned int!) works; norm_b==0 -> 0.0; exact ratio
+        assert cosine_similarity([1.0], [1.0, 2.0]) == 0.0
+        assert cosine_similarity([1.0] * 300, [1.0] * 300) == pytest.approx(1.0)
+        assert cosine_similarity([1.0, 2.0], [0.0, 0.0]) == 0.0
+        assert cosine_similarity([3.0, 4.0], [5.0, 12.0]) == pytest.approx(63.0 / 65.0, abs=1e-12)
+
+        # Default dimensions
+        assert NoopEmbeddingClient().dimension == 384
+        assert FakeEmbeddingClient().dimension == 8
+
+        # FakeEmbeddingClient exact bit formula with dimension=40 (> sha256 32-byte digest length)
+        text = "hello-embedding-contract"
+        digest = hashlib.sha256(text.encode("utf-8")).digest()
+        expected = [float(((digest[i % len(digest)] >> (i % 8)) & 1) + 0.001) for i in range(40)]
+        assert await FakeEmbeddingClient(dimension=40).embed(text) == expected
+
+        # Keyword-only & default parameter signatures on HybridLearningStore
+        sig_fr = inspect.signature(HybridLearningStore.find_relevant)
+        assert sig_fr.parameters["agent_id"].kind is inspect.Parameter.KEYWORD_ONLY
+        assert sig_fr.parameters["max_results"].default == 10
+        assert inspect.signature(HybridLearningStore.produced_by).parameters["org_id"].kind is (
+            inspect.Parameter.KEYWORD_ONLY
+        )
+        assert (
+            inspect.signature(HybridLearningStore.check_auto_promotions)
+            .parameters["threshold"]
+            .default
+            == 5
+        )
+        assert inspect.signature(HybridLearningStore.promote_learning).parameters[
+            "org_id"
+        ].kind is (inspect.Parameter.KEYWORD_ONLY)
+        assert inspect.signature(HybridLearningStore.get_promoted).parameters["org_id"].kind is (
+            inspect.Parameter.KEYWORD_ONLY
+        )
+
+    async def test_hybrid_find_relevant_exact_math_caching_empty_and_errors(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # 1) Spy on underlying store max_results == max_results * 2 AND empty keyword_results skips embed
+        seen_max_results: list[int] = []
+        embed_calls: list[str] = []
+
+        class _SpyInnerStore:
+            def __init__(self, results: list[Learning]) -> None:
+                self._results = results
+
+            async def find_relevant(self, user_text: str, **kwargs: Any) -> list[Learning]:
+                seen_max_results.append(kwargs["max_results"])
+                return list(self._results)
+
+        class _DictEmbedder:
+            def __init__(
+                self, mapping: dict[str, list[float]], fail_on: set[str] | None = None
+            ) -> None:
+                self._map = mapping
+                self._fail = fail_on or set()
+
+            async def embed(self, text: str) -> list[float]:
+                embed_calls.append(text)
+                if text in self._fail:
+                    raise RuntimeError("embed failed")
+                return list(self._map[text])
+
+        # Empty keyword_results must NOT call embed (kills L148 or->and)
+        h_empty = HybridLearningStore(
+            _SpyInnerStore([]),  # type: ignore[arg-type]
+            _DictEmbedder({"q": [1.0, 0.0]}),  # type: ignore[arg-type]
+        )
+        assert await h_empty.find_relevant("q", max_results=3) == []
+        assert seen_max_results == [6]
+        assert embed_calls == []
+
+        # Non-zero query vectors ([1.0, 1.0] and [-1.0, -1.0]) must NOT short-circuit; [0.0, 0.0] MUST short-circuit!
+        l_zero = Learning(id=1, trigger_keys=["k"], learning="item1")
+        h_qzero = HybridLearningStore(
+            _SpyInnerStore([l_zero]),  # type: ignore[arg-type]
+            _DictEmbedder(
+                {"q0": [0.0, 0.0], "q1": [1.0, 1.0], "qn": [-1.0, -1.0], "item1": [1.0, 0.0]}
+            ),  # type: ignore[arg-type]
+        )
+        embed_calls.clear()
+        assert await h_qzero.find_relevant("q0") == [l_zero]
+        assert embed_calls == ["q0"]  # short-circuited before item1!
+
+        embed_calls.clear()
+        # With q1=[1.0, 1.0], does NOT short-circuit and embeds item1, then caches id=1
+        assert await h_qzero.find_relevant("q1") == [l_zero]
+        assert embed_calls == ["q1", "item1"]
+        # Second call hits cache for id=1 -> must NOT re-embed item1 (kills L165 AddNot & IsNot_Is)
+        embed_calls.clear()
+        assert await h_qzero.find_relevant("q1") == [l_zero]
+        assert embed_calls == ["q1"]
+        # Negative query vector [-1.0, -1.0] must NOT short-circuit either (kills L157 == 0 -> <= 0 / == -1.0)
+        h_qneg = HybridLearningStore(
+            _SpyInnerStore([Learning(id=2, trigger_keys=["k"], learning="item_neg")]),  # type: ignore[arg-type]
+            _DictEmbedder({"qn": [-1.0, -1.0], "item_neg": [1.0, 1.0]}),  # type: ignore[arg-type]
+        )
+        # cosine([-1,-1], [1,1]) == -1.0 -> combined = 1.0*1.0 + (-1.0)*3.0 = -2.0 < 0.3 -> filtered out!
+        assert await h_qneg.find_relevant("qn") == []
+
+        # Empty learning.learning="" skips embed (kills L167 and->or & L164 embed_score=1.0/-1.0)
+        # Failing item embed logs line=158 and keeps embed_score=0.0 (kills L177)
+        l_blank = Learning(id=10, trigger_keys=["k"], learning="")
+        l_fail = Learning(id=11, trigger_keys=["k"], learning="boom_item")
+
+        # 5 items so kw_scores = [1.0, 0.8, 0.6, 0.4, 0.2] -> l_blank at index 4 has kw=0.2 < 0.3 (filtered ONLY if embed_score==0.0!)
+        # l_fail at index 3 has kw=0.4 >= 0.3 (included with embed_score==0.0!)
+        # l_exact at index 4 (wait: put 4 items: kw_scores = [1.0, 0.75, 0.5, 0.25]):
+        #   i=0 (l_low):  kw=1.0,  embed=-0.2 -> combined = 1.0 - 0.6 = 0.40
+        #   i=1 (l_high): kw=0.75, embed=0.9  -> combined = 0.75 + 2.7 = 3.45 (wins #1!)
+        #   i=2 (l_fail): kw=0.5,  embed=FAIL(0.0) -> combined = 0.50 (ranks #2, above l_low!)
+        #   i=3 (l_exact):kw=0.25, embed=0.05/3 -> combined = 0.25 + 0.05 = 0.30 == MIN_COMBINED_SCORE (included #4!)
+        #   Wait: let's also have i=4 (5 items -> kw=[1.0, 0.8, 0.6, 0.4, 0.2]) where l_blank at i=4 has kw=0.2 + 0.0 = 0.2 < 0.3 (excluded!)
+        #   and for exact 0.30: with 10 items, or simply kw=0.2 + embed=(0.1/3)*3 = 0.30!
+        # Construct unit vectors for exact cosine similarity c: [c, sqrt(1 - c^2)] against query [1.0, 0.0]!
+        def vec_for_cos(c: float) -> list[float]:
+            return [c, math.sqrt(max(0.0, 1.0 - c * c))]
+
+        # L86 (digest[i % len(digest)] vs digest[i - len(digest)]: dimension=65 > 2*32=64 forces IndexError on i-32)
+        vec_65 = await FakeEmbeddingClient(dimension=65).embed("hello")
+        assert len(vec_65) == 65
+
+        # L183 (combined >= MIN_COMBINED_SCORE == 0.3 exact IEEE-754 boundary: 0.5 + (-0.2/3.0)*3.0 == 0.3)
+        c_exact = -0.2 / 3.0
+        l_pad = Learning(id=98, trigger_keys=["k"], learning="pad")
+        l_eq = Learning(id=99, trigger_keys=["k"], learning="exact_03")
+        h_eq = HybridLearningStore(
+            _SpyInnerStore([l_pad, l_eq]),  # type: ignore[arg-type]
+            _DictEmbedder(
+                {
+                    "q": [1.0, 0.0],
+                    "pad": [1.0, 0.0],
+                    "exact_03": [c_exact, math.sqrt(1.0 - c_exact * c_exact)],
+                }
+            ),  # type: ignore[arg-type]
+        )
+        res_eq = await h_eq.find_relevant("q")
+        assert [x.id for x in res_eq] == [98, 99]
+
+        l_a = Learning(id=20, trigger_keys=["k"], learning="a")  # i=0: kw=1.0, cos=-0.2 -> 0.40
+        l_b = Learning(id=21, trigger_keys=["k"], learning="b")  # i=1: kw=0.8, cos=0.8  -> 3.20
+        l_c = Learning(
+            id=22, trigger_keys=["k"], learning="boom_item"
+        )  # i=2: kw=0.6, fail->0.0 -> 0.60
+        l_d = Learning(
+            id=23, trigger_keys=["k"], learning="d_exact"
+        )  # i=3: kw=0.4, cos=-0.1/3 -> 0.30 exact!
+        l_e = Learning(
+            id=24, trigger_keys=["k"], learning=""
+        )  # i=4: kw=0.2, blank->0.0 -> 0.20 < 0.30 (excluded!)
+        embed_calls.clear()
+        caplog.set_level("WARNING", logger="maistro.memory.learnings.embeddings")
+        h_rank = HybridLearningStore(
+            _SpyInnerStore([l_a, l_b, l_c, l_d, l_e]),  # type: ignore[arg-type]
+            _DictEmbedder(
+                {
+                    "q": [1.0, 0.0],
+                    "a": vec_for_cos(-0.2),
+                    "b": vec_for_cos(0.8),
+                    "d_exact": vec_for_cos(-0.1 / 3.0),
+                },
+                fail_on={"boom_item"},
+            ),  # type: ignore[arg-type]
+        )
+        ranked = await h_rank.find_relevant("q", max_results=10)
+        assert [lr.id for lr in ranked] == [21, 22, 20, 23]
+        assert "" not in embed_calls
+        assert "line=158" in caplog.text

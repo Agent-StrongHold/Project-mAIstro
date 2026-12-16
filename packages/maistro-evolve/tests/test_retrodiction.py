@@ -17,7 +17,12 @@ Covers the five acceptance behaviors:
 
 from __future__ import annotations
 
+import hashlib
+import inspect
+import json
+
 import pytest
+from pydantic import ValidationError
 
 from maistro_evolve.audit import GenomeAuditTrail
 from maistro_evolve.cycle import EvolutionConfig, EvolutionCycle
@@ -28,12 +33,23 @@ from maistro_evolve.hyper_mutator import hyper_mutate, parse_fixer_proposal, spa
 from maistro_evolve.population import PopulationStore
 from maistro_evolve.reflect import _evaluate_candidates, spawn_challenger
 from maistro_evolve.retrodiction import (
+    TRACE_SCHEMA_VERSION,
     PrefilterConfig,
+    PrefilterDecision,
+    PrefilterStats,
     RetrodictionPrefilter,
     TraceLedger,
+    TraceRecord,
     genome_fingerprint,
 )
-from maistro_evolve.types import DAGTopology, EvalResult, EvalWeights, NodeGenome, PipelineGenome
+from maistro_evolve.types import (
+    DAGEdgeGenome,
+    DAGTopology,
+    EvalResult,
+    EvalWeights,
+    NodeGenome,
+    PipelineGenome,
+)
 
 _BENCHES = ["proxy_ifeval", "proxy_bfcl"]
 
@@ -617,3 +633,163 @@ async def test_hyper_mutate_skips_known_failure_proposals() -> None:
     # Only the novel proposal reached the sandbox; the known-failure repeat
     # was replayed away.
     assert len(harness.evaluated) == 1
+
+
+def test_retrodiction_mutation_contracts() -> None:
+    # L73/L80 genome_fingerprint canonical sort_keys on edges and payload
+    g_edges = _random_genome()
+    ids = [n.id for n in g_edges.topology.nodes]
+    if len(ids) < 2:
+        g_edges.topology.nodes.append(
+            g_edges.topology.nodes[0].model_copy(update={"id": "n_extra"})
+        )
+        ids = [n.id for n in g_edges.topology.nodes]
+    e1 = DAGEdgeGenome(id="e1", from_node=ids[0], to_node=ids[1], condition="z_cond")
+    e2 = DAGEdgeGenome(id="e2", from_node=ids[1], to_node=ids[0], condition="a_cond")
+    g_a = g_edges.model_copy(deep=True)
+    g_b = g_edges.model_copy(deep=True)
+    g_a.topology.edges = [e1, e2]
+    g_b.topology.edges = [e2, e1]
+    expected_payload = {
+        "schema": TRACE_SCHEMA_VERSION,
+        "nodes": sorted(
+            (node.model_dump() for node in g_a.topology.nodes),
+            key=lambda n: n["id"],
+        ),
+        "edges": sorted(
+            (edge.model_dump() for edge in g_a.topology.edges),
+            key=lambda e: json.dumps(e, sort_keys=True),
+        ),
+        "entry_node": g_a.topology.entry_node,
+        "max_cycles": g_a.topology.max_cycles,
+        "beam_width": g_a.topology.beam_width,
+        "use_scout": g_a.topology.use_scout,
+    }
+    expected_fp = hashlib.sha256(
+        json.dumps(expected_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    assert genome_fingerprint(g_a) == expected_fp
+    assert genome_fingerprint(g_b) == expected_fp
+
+    # L103 TraceRecord default stub=False
+    assert TraceRecord.model_fields["stub"].default is False
+
+    # L131/L262 keyword-only seams
+    assert (
+        inspect.signature(TraceLedger.record).parameters["cycle_index"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(PrefilterStats.record_verdict).parameters["evals_saved"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # L147 continue->break when stub precedes real result
+    ledger = TraceLedger()
+    g = _random_genome()
+    rec = ledger.record(
+        g,
+        [
+            EvalResult(benchmark="b_a", score=0.1, metadata={"stub": True}),
+            EvalResult(benchmark="b_a", score=0.8),
+            EvalResult(benchmark="b_m", score=0.8),
+            EvalResult(benchmark="b_z", score=0.8),
+        ],
+    )
+    assert len(rec) == 3
+
+    # L122/L148/L150 trace_id sequence starts at 1, increments by 1, uses fingerprint[:16]
+    fp = genome_fingerprint(g)
+    assert rec[0].trace_id == f"rt-v1-{fp[:16]}-b_a-1"
+    assert rec[1].trace_id == f"rt-v1-{fp[:16]}-b_m-2"
+
+    # L211/L212/L213 PrefilterDecision defaults
+    d_def = PrefilterDecision(
+        genome_id="g", fingerprint="fp", verdict="allow", mode="enforce", schema_version=1
+    )
+    assert d_def.evals_saved == 0
+    assert d_def.cost_saved_usd == 0.0
+    assert d_def.runtime_saved_seconds == 0.0
+
+    # L177 traces_for exact benchmark filter (kills >= and is)
+    bm = ledger.traces_for(fp, benchmark="".join(["b", "_m"]))
+    assert [t.benchmark for t in bm] == ["b_m"]
+
+    # L251/L255 PrefilterStats max_length=200 & filtered_outcomes_observed == 0 vs <= 0
+    assert len(PrefilterStats(false_negative_events=[{}] * 200).false_negative_events) == 200
+    with pytest.raises(ValidationError):
+        PrefilterStats(false_negative_events=[{}] * 201)
+    assert PrefilterStats(filtered_outcomes_observed=-1).false_negative_rate == 0.0
+
+    # L263-L275 PrefilterStats.record_verdict defaults, non-interned verdicts, and +1/+evals_saved (kills | and ^)
+    st = PrefilterStats()
+    st.record_verdict("".join(["a", "llow"]))  # type: ignore[arg-type]
+    st.record_verdict("allow")
+    st.record_verdict("".join(["depri", "oritize"]))  # type: ignore[arg-type]
+    st.record_verdict("deprioritize")
+    st.record_verdict("reject")
+    assert st.allowed == 2 and st.deprioritized == 2 and st.rejected == 1
+    assert st.evals_saved == 0 and st.cost_saved_usd == 0.0 and st.runtime_saved_seconds == 0.0
+    st.record_verdict("reject", evals_saved=2, cost_saved_usd=0.1, runtime_saved_seconds=1.5)
+    st.record_verdict("reject", evals_saved=2, cost_saved_usd=0.2, runtime_saved_seconds=2.5)
+    assert st.rejected == 3 and st.evals_saved == 4
+
+    # L312/L313 gap decision zeroes cost/runtime saved
+    pf = RetrodictionPrefilter(TraceLedger())
+    d_gap = pf.decide(_random_genome(), ["proxy_ifeval"])
+    assert d_gap.cost_saved_usd == 0.0 and d_gap.runtime_saved_seconds == 0.0
+
+    # L353 len(replayed) < len(set(benchmarks)) with 260 benchmarks (kills is not)
+    big_ledger = TraceLedger()
+    g_big = _random_genome()
+    big_benches = [f"bench-{i}" for i in range(260)]
+    big_ledger.record(g_big, [EvalResult(benchmark=b, score=0.9) for b in big_benches])
+    assert (
+        RetrodictionPrefilter._coverage_reason(big_ledger.replay(g_big, big_benches), big_benches)
+        is None
+    )
+
+    # L373 score == hard_gate_threshold is NOT below gate (kills < -> <=)
+    # L387 genome.eval_scores truthy with disjoint key does NOT claim repeat_already_scored (kills and->or)
+    # L414 non-reject full coverage zeroes cost/runtime saved
+    l_gate = TraceLedger()
+    g_gate = _random_genome()
+    g_gate.eval_scores = {"unrelated_bench": 0.9}
+    thresh = hard_gate_threshold("proxy_ifeval")
+    l_gate.record(
+        g_gate,
+        [EvalResult(benchmark="proxy_ifeval", score=thresh, cost_usd=1.0, duration_seconds=5.0)],
+    )
+    pf_gate = RetrodictionPrefilter(l_gate)
+    d_gate = pf_gate.decide(g_gate, ["proxy_ifeval"])
+    assert d_gate.verdict == "deprioritize"
+    assert d_gate.reasons[0].code == "duplicate_of_scored_payload"
+    assert (
+        d_gate.evals_saved == 0
+        and d_gate.cost_saved_usd == 0.0
+        and d_gate.runtime_saved_seconds == 0.0
+    )
+
+    # L435/L438 would_filter & deprioritizes across all mode x verdict combinations with non-interned strs
+    for mode in ("enforce", "shadow"):
+        for verdict in ("allow", "deprioritize", "reject"):
+            dec = PrefilterDecision(
+                genome_id="g",
+                fingerprint="fp",
+                verdict="".join([verdict[:2], verdict[2:]]),  # type: ignore[arg-type]
+                mode="".join([mode[:2], mode[2:]]),  # type: ignore[arg-type]
+                schema_version=1,
+            )
+            assert pf_gate.would_filter(dec) is (mode == "enforce" and verdict == "reject")
+            assert pf_gate.deprioritizes(dec) is (mode == "enforce" and verdict == "deprioritize")
+
+    # L456 false_negative_events cap at 200 (199 -> 200 -> stays 200)
+    pf_cap = RetrodictionPrefilter(TraceLedger())
+    pf_cap.stats.false_negative_events = [{"i": i} for i in range(199)]
+    dec_dep = PrefilterDecision(
+        genome_id="g", fingerprint="fp", verdict="deprioritize", mode="enforce", schema_version=1
+    )
+    assert pf_cap.observe_outcome(dec_dep, passed=True) is True
+    assert len(pf_cap.stats.false_negative_events) == 200
+    assert pf_cap.observe_outcome(dec_dep, passed=True) is True
+    assert len(pf_cap.stats.false_negative_events) == 200

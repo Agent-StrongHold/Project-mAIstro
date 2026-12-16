@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import inspect
 
 import pytest
 
+import maistro.tasks.runner as runner_mod
 from maistro.agents.types import CodeOutput, ConductorOutput
+from maistro.runs.consumer_claim import ConsumerClaimLost
 from maistro.tasks.lanes import Lane, LaneGate
 from maistro.tasks.models import TaskCreate, TaskResult, TaskStatus
 from maistro.tasks.queue import TaskQueue
@@ -455,3 +459,171 @@ class TestDispatcherDoesNotHeadOfLineBlock:
         finally:
             release.set()
             await runner.stop(drain_timeout=2.0)
+
+
+class TestTaskRunnerMutationHardening:
+    @pytest.mark.asyncio
+    async def test_defaults_slot_math_lifecycle_settle_work_webhook_and_claim_lost(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert runner_mod.DEFAULT_MAX_WORKERS == 4
+        assert runner_mod.DEFAULT_LIVE_SLOTS == 2
+        assert runner_mod.DEFAULT_BACKGROUND_SLOTS == 1
+        assert runner_mod.CANCELLED_SETTLE_TIMEOUT == 5.0
+        assert inspect.signature(TaskRunner.stop).parameters["drain_timeout"].default == 30.0
+        assert inspect.signature(TaskRunner.drain).parameters["timeout"].default == 30
+
+        q = TaskQueue()
+        r0 = TaskRunner(q, success_executor, max_workers=0)
+        assert r0._running is False
+        assert r0._draining is False
+        assert r0._live_slots == 0
+        assert r0._background_slots == 0
+
+        # Slot math killing L80 (-2, >> 1) and L87 (-1, +, &, |, ^, <<, *, >>)
+        r3 = TaskRunner(q, success_executor, max_workers=3)
+        assert r3._live_slots == 2
+        assert r3._background_slots == 0
+        assert TaskRunner(q, success_executor, max_workers=3, live_slots=3)._background_slots == 0
+        assert TaskRunner(q, success_executor, max_workers=3, live_slots=5)._background_slots == 0
+        assert TaskRunner(q, success_executor, max_workers=4, live_slots=2)._background_slots == 1
+
+        # stop() and drain() work when never started (_worker_task is None)
+        await r0.stop(drain_timeout=0.1)
+        await r0.drain(timeout=1)
+
+        # drain() sets _draining=True while draining and cancels _worker_task
+        draining_observed: list[bool] = []
+        r_drain = TaskRunner(TaskQueue(), success_executor, max_workers=2)
+
+        async def _observe_drain() -> None:
+            draining_observed.append(r_drain._draining)
+
+        await r_drain.start()
+        active_task = asyncio.create_task(_observe_drain())
+        r_drain._active_tasks.add(active_task)
+        worker_task = r_drain._worker_task
+        assert worker_task is not None
+        await r_drain.drain(timeout=1)
+        assert draining_observed == [True]
+        assert r_drain._draining is False
+        assert worker_task.done()
+
+        # _dispatcher_loop breaks on CancelledError even while _running is True
+        r_loop = TaskRunner(TaskQueue(), success_executor, max_workers=2)
+        r_loop._running = True
+
+        async def _raise_cancel() -> str:
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(r_loop._queue, "next_task", _raise_cancel)
+        await asyncio.wait_for(r_loop._dispatcher_loop(), timeout=1.0)
+
+        # _admit_and_run returns cleanly on CancelledError during acquire (does not re-raise)
+        r_admit = TaskRunner(TaskQueue(), success_executor, max_workers=1)
+        r_admit._gate = LaneGate(1, live_reserved=0, background_reserved=0)
+        await r_admit._gate.acquire(Lane.BACKGROUND, "P2")
+        admit_task = asyncio.create_task(r_admit._admit_and_run("t1", Lane.BACKGROUND, "P2"))
+        await asyncio.sleep(0.02)
+        admit_task.cancel()
+        assert await asyncio.wait_for(admit_task, timeout=1.0) is None
+        r_admit._gate.release(Lane.BACKGROUND)
+
+        # _settle_cancelled logs count=1 when 1 stuck task times out, and does NOT warn when 0 stuck
+        warns: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+        async def _rec_awarning(*args: object, **kwargs: object) -> None:
+            warns.append((args, kwargs))
+
+        monkeypatch.setattr(runner_mod.logger, "awarning", _rec_awarning)
+        monkeypatch.setattr(runner_mod, "CANCELLED_SETTLE_TIMEOUT", 0.02)
+        done_fast = asyncio.create_task(asyncio.sleep(10))
+        await r0._settle_cancelled({done_fast})
+        assert warns == []
+
+        release_stuck = asyncio.Event()
+
+        async def _ignore_cancel() -> None:
+            while not release_stuck.is_set():
+                try:
+                    await asyncio.sleep(5)
+                except asyncio.CancelledError:
+                    if release_stuck.is_set():
+                        return
+
+        stuck_task = asyncio.create_task(_ignore_cancel())
+        await asyncio.sleep(0.01)
+        await r0._settle_cancelled({stuck_task})
+        release_stuck.set()
+        stuck_task.cancel()
+        with contextlib.suppress(BaseException):
+            await stuck_task
+        assert len(warns) == 1
+        assert warns[0][0] == ("task_cancellation_did_not_settle",)
+        assert warns[0][1] == {"count": 1}
+
+        # _execute_work routing for all 3 combinations of (attempts, run_id)
+        exec_calls: list[str] = []
+        attempt_calls: list[str] = []
+
+        async def _spy_exec(req: TaskCreate) -> ConductorOutput:
+            exec_calls.append(req.user_id or "")
+            return ConductorOutput(success=True, final_answer="ok")
+
+        class _SpyAttempts:
+            async def execute(self, run_id: str, req: TaskCreate, fn: object) -> ConductorOutput:
+                attempt_calls.append(run_id)
+                return ConductorOutput(success=True, final_answer="ok")
+
+        req_sample = TaskCreate(description="d", user_id="u-42")
+        r_no_att = TaskRunner(TaskQueue(), _spy_exec, attempts=None)
+        await r_no_att._execute_work("run-1", req_sample)
+        assert exec_calls == ["u-42"] and attempt_calls == []
+
+        r_att = TaskRunner(TaskQueue(), _spy_exec, attempts=_SpyAttempts())  # type: ignore[arg-type]
+        await r_att._execute_work(None, req_sample)
+        assert len(exec_calls) == 2 and attempt_calls == []
+        await r_att._execute_work("run-99", req_sample)
+        assert attempt_calls == ["run-99"]
+
+        # _emit_progress_webhook logs exc_info=True on failure
+        debug_calls: list[dict[str, object]] = []
+
+        async def _rec_adebug(*args: object, **kwargs: object) -> None:
+            debug_calls.append(kwargs)
+
+        monkeypatch.setattr(runner_mod.logger, "adebug", _rec_adebug)
+
+        class _BoomWebhook:
+            async def notify(self, payload: object) -> None:
+                raise RuntimeError("hook down")
+
+            async def aclose(self) -> None:
+                return None
+
+        q_wh = TaskQueue()
+        tid_wh = (await q_wh.submit(TaskCreate(description="wh", user_id="u-77"))).task_id
+        r_wh = TaskRunner(q_wh, _spy_exec, progress_webhook=_BoomWebhook())  # type: ignore[arg-type]
+        await r_wh._emit_progress_webhook(tid_wh)
+        assert debug_calls[-1]["exc_info"] is True
+
+        # _execute_task forwards non-empty user_id and does NOT abandon receipt on normal success
+        abandoned: list[str] = []
+        monkeypatch.setattr(q_wh, "abandon_local_receipt", lambda tid: abandoned.append(tid))
+        exec_calls.clear()
+        await r_wh._execute_task(tid_wh)
+        assert exec_calls == ["u-77"]
+        assert abandoned == []
+
+        # ConsumerClaimLost sets claim_lost=True, skips _settle_outcome, and abandons local receipt
+        q_cl = TaskQueue()
+        tid_cl = (await q_cl.submit(TaskCreate(description="lost"))).task_id
+        abandoned_cl: list[str] = []
+        monkeypatch.setattr(q_cl, "abandon_local_receipt", lambda tid: abandoned_cl.append(tid))
+
+        async def _lose_claim(_req: TaskCreate) -> ConductorOutput:
+            raise ConsumerClaimLost("taken by peer")
+
+        r_cl = TaskRunner(q_cl, _lose_claim)
+        await r_cl._execute_task(tid_cl)
+        assert abandoned_cl == [tid_cl]

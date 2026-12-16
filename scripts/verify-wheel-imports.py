@@ -300,11 +300,11 @@ PACKAGES = [
     # them at module scope, and this check walks *every* module, so the bare
     # wheel cannot import it. Declaring the widest extra is the mechanism for
     # exactly this — same as maistro-canvas[export] and
-    # maistro-bootstrap[builders] above — not an exclusion.
+    # maistro-core[builders] — not an exclusion.
     Package("maistro-evolve", "maistro_evolve", widest_extra="ifeval"),
     Package("maistro-registry", "maistro_registry"),
     Package("maistro-rsi", "maistro_rsi"),
-    Package("maistro-bootstrap", "maistro_bootstrap", widest_extra="builders"),
+    Package("maistro-bootstrap", "maistro_bootstrap"),
     # The extension host harness (#974, #975). The whole point of the package
     # is third-party CI installability, so its wheel importing clean with zero
     # declared dependencies IS the acceptance surface — stdlib-only is not a

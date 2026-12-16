@@ -481,7 +481,9 @@ class RuntimeDispatcher:
         agent_name: str,
         prompt: str,
         context: RunContext,
+        attempt_id: str = "",
     ) -> DispatchResult:
+        del attempt_id
         worker = self._workers[agent_name]
         request = RunRequest(
             run_id=f"{run_id}-{node_name}",

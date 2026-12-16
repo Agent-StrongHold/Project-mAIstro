@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import sys
 from collections.abc import Callable
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
@@ -12,11 +14,13 @@ import pytest
 from maistro_ext_harness import (
     EntrypointMissing,
     ExtensionHost,
+    HandlerMissing,
     HandlerRaised,
     InvocationCancelled,
     ManifestRejected,
     SubjectNotDiscovered,
 )
+from maistro_ext_harness.lifecycle import _call
 
 
 def _load(root: Path) -> tuple[ExtensionHost, object, object, object]:
@@ -147,5 +151,143 @@ HANDLERS: dict[str, object] = {"observe": observe}
         seen = loaded.module._SEEN
         assert len(seen) == 1
         assert seen[0] is loaded.context
+    finally:
+        host.release(loaded)
+
+
+def test_discovered_extension_is_frozen_and_load_fixtures_is_keyword_only(
+    make_extension: Callable[..., Path],
+) -> None:
+    root = make_extension()
+    discovered = ExtensionHost().discover(root)
+    with pytest.raises(FrozenInstanceError):
+        discovered.root = root  # type: ignore[misc]
+
+    params = inspect.signature(ExtensionHost.load).parameters
+    assert params["fixtures"].kind is inspect.Parameter.KEYWORD_ONLY
+
+
+def test_resolve_handler_handles_non_dict_table_missing_and_non_callable(
+    make_extension: Callable[..., Path], valid_manifest: dict
+) -> None:
+    # Non-dict HANDLERS falls back to module attribute
+    non_dict_plugin = """
+PLUGIN = {"kind": "tool", "handler": "fallback_fn"}
+HANDLERS = "not-a-dict"
+def fallback_fn() -> str:
+    return "from-module-attr"
+"""
+    root1 = make_extension(
+        manifest={
+            **valid_manifest,
+            "entrypoint": {"module": "nondict_ext.plugin", "object": "PLUGIN"},
+        },
+        package="nondict_ext",
+        plugin_source=non_dict_plugin,
+    )
+    host, _, _, loaded1 = _load(root1)
+    try:
+        assert host.invoke(loaded1) == "from-module-attr"
+    finally:
+        host.release(loaded1)
+
+    # Missing handler raises HandlerMissing
+    missing_plugin = """
+PLUGIN = {"kind": "tool", "handler": "does_not_exist"}
+HANDLERS = {}
+"""
+    root2 = make_extension(
+        manifest={
+            **valid_manifest,
+            "entrypoint": {"module": "missing_handler_ext.plugin", "object": "PLUGIN"},
+        },
+        package="missing_handler_ext",
+        plugin_source=missing_plugin,
+    )
+    host2, _, _, loaded2 = _load(root2)
+    try:
+        with pytest.raises(HandlerMissing, match="does_not_exist"):
+            host2.invoke(loaded2)
+    finally:
+        host2.release(loaded2)
+
+    # Non-callable handler raises HandlerMissing
+    non_callable_plugin = """
+PLUGIN = {"kind": "tool", "handler": "bad_obj"}
+bad_obj = 12345
+"""
+    root3 = make_extension(
+        manifest={
+            **valid_manifest,
+            "entrypoint": {"module": "noncallable_ext.plugin", "object": "PLUGIN"},
+        },
+        package="noncallable_ext",
+        plugin_source=non_callable_plugin,
+    )
+    host3, _, _, loaded3 = _load(root3)
+    try:
+        with pytest.raises(HandlerMissing, match="not callable"):
+            host3.invoke(loaded3)
+    finally:
+        host3.release(loaded3)
+
+
+def test_call_handles_optional_defaults_eq_all_defaults_and_uninspectable_callables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _EqAll:
+        def __eq__(self, other: object) -> bool:
+            return True
+
+    # Defaulted positional arg must NOT receive context (kills L209 and -> or & is -> ==)
+    seen: list[object] = []
+
+    def optional_handler(ctx: object = _EqAll()) -> str:
+        seen.append(ctx)
+        return "optional"
+
+    assert _call(optional_handler, object()) == "optional"  # type: ignore[arg-type]
+    assert isinstance(seen[0], _EqAll)
+
+    # Uninspectable handlers raising TypeError or ValueError fall back to zero-arg call
+    for exc_cls in (TypeError, ValueError):
+        calls: list[str] = []
+
+        def _boom(_fn: object, _cls: type[Exception] = exc_cls) -> object:
+            raise _cls("no signature")
+
+        monkeypatch.setattr(inspect, "signature", _boom)
+        assert _call(lambda: (calls.append("ok"), "zero")[1], object()) == "zero"  # type: ignore[arg-type]
+        assert calls == ["ok"]
+
+
+def test_import_with_path_prepends_extension_root_at_index_zero(
+    tmp_path: Path,
+    make_extension: Callable[..., Path],
+    valid_manifest: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Create a decoy package earlier on sys.path; insert(0, package_root) must beat index 0
+    decoy_root = tmp_path / "decoy"
+    decoy_pkg = decoy_root / "shadow_pkg"
+    decoy_pkg.mkdir(parents=True)
+    (decoy_pkg / "__init__.py").write_text("", encoding="utf-8")
+    (decoy_pkg / "plugin.py").write_text(
+        'PLUGIN = {"kind": "tool", "handler": "run"}\ndef run(): return "DECOY"\n',
+        encoding="utf-8",
+    )
+    real_plugin = 'PLUGIN = {"kind": "tool", "handler": "run"}\ndef run(): return "REAL"\n'
+    root = make_extension(
+        manifest={
+            **valid_manifest,
+            "entrypoint": {"module": "shadow_pkg.plugin", "object": "PLUGIN"},
+        },
+        package="shadow_pkg",
+        plugin_source=real_plugin,
+    )
+    monkeypatch.syspath_prepend(str(decoy_root))
+    host, _, _, loaded = _load(root)
+    try:
+        assert host.invoke(loaded) == "REAL"
     finally:
         host.release(loaded)

@@ -3,14 +3,22 @@ in-memory sqlite3 DB (via aiosqlite)."""
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
+from typing import Any
 
 import aiosqlite
 import pytest
 
 from maistro.memory.exposure import MemoryExposureMode
-from maistro.persistence.sqlite_outcomes import SqliteOutcomeStore
+from maistro.persistence.sqlite_outcomes import (
+    _ADDED_COLUMNS,
+    SqliteOutcomeStore,
+    _load_tool_calls,
+    _row_to_outcome,
+    _utc_text,
+)
 from maistro.types.memory import Outcome
 
 
@@ -441,3 +449,249 @@ async def test_a_legacy_database_gains_the_scope_index(store: SqliteOutcomeStore
     )
     indexes = [row[0] for row in await cursor.fetchall()]
     assert "idx_outcomes_scope_task_time" in indexes
+
+
+@pytest.mark.asyncio
+async def test_sqlite_outcomes_mutation_contracts() -> None:
+    """Exact contracts for signatures, legacy schema upgrade, usage/timeseries math, windows, and decoders."""
+    kw = inspect.Parameter.KEYWORD_ONLY
+    assert inspect.signature(SqliteOutcomeStore.record).parameters["actor"].kind is kw
+    assert inspect.signature(SqliteOutcomeStore.get_usage_breakdown).parameters["days"].default == 7
+    assert (
+        inspect.signature(SqliteOutcomeStore.get_daily_timeseries).parameters["days"].default == 7
+    )
+    assert (
+        inspect.signature(SqliteOutcomeStore.get_experience_context).parameters["limit"].default
+        == 5
+    )
+    sig_list = inspect.signature(SqliteOutcomeStore.list_outcomes)
+    assert sig_list.parameters["days"].default == 7
+    assert sig_list.parameters["limit"].default == 50
+    assert inspect.signature(SqliteOutcomeStore.list_thumbs).parameters["dag_id"].kind is kw
+
+    # L130: legacy outcomes table without _ADDED_COLUMNS gets upgraded
+    conn = await aiosqlite.connect(":memory:")
+    try:
+        await conn.execute(
+            """CREATE TABLE outcomes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                request_id TEXT NOT NULL DEFAULT '',
+                task_type TEXT NOT NULL DEFAULT '',
+                model_used TEXT NOT NULL DEFAULT '',
+                provider TEXT NOT NULL DEFAULT '',
+                tool_calls TEXT NOT NULL DEFAULT '',
+                success INTEGER NOT NULL DEFAULT 1,
+                error_type TEXT NOT NULL DEFAULT '',
+                response_time_ms INTEGER NOT NULL DEFAULT 0,
+                team_id TEXT NOT NULL DEFAULT '',
+                user_id TEXT NOT NULL DEFAULT '',
+                agent_id TEXT NOT NULL DEFAULT '',
+                input_tokens INTEGER NOT NULL DEFAULT 0,
+                output_tokens INTEGER NOT NULL DEFAULT 0,
+                charged_microchips INTEGER NOT NULL DEFAULT 0,
+                pricing_version TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )"""
+        )
+        await conn.commit()
+        s = SqliteOutcomeStore(conn, exposure_mode=MemoryExposureMode.AGENT_MANAGED)
+        await s.ensure_schema()
+
+        cur = await conn.execute("PRAGMA table_info(outcomes)")
+        cols = {row[1] for row in await cur.fetchall()}
+        for col, _ddl in _ADDED_COLUMNS:
+            assert col in cols
+
+        now = datetime.now(UTC)
+
+        # L223, L265, L577: session_id persistence + total - succeeded (2 - 1 == 1, vs 2 ^ 1 == 3)
+        await s.record(
+            make_outcome(
+                user_id="u-main",
+                session_id="sess-42",
+                input_tokens=11,
+                output_tokens=23,
+                charged_microchips=47,
+                response_time_ms=89,
+                success=True,
+                org_id="org-x",
+                project_id="proj-x",
+                created_at=now - timedelta(hours=2),
+            )
+        )
+        await s.record(
+            make_outcome(
+                user_id="u-zero-rt",
+                session_id="",
+                input_tokens=5,
+                output_tokens=7,
+                charged_microchips=13,
+                response_time_ms=0,
+                success=False,
+                org_id="org-x",
+                project_id="proj-x",
+                created_at=now - timedelta(days=2),
+            )
+        )
+
+        # Verify session_id round-trip (kills L223 and L577)
+        listed = await s.list_outcomes(org_id="org-x", project_id="proj-x")
+        by_user = {o.user_id: o for o in listed}
+        assert by_user["u-main"].session_id == "sess-42"
+        assert by_user["u-zero-rt"].session_id == ""
+
+        # L265: 2 total, 1 succeeded -> failed == 1 (kills 2 ^ 1 == 3)
+        rate = await s.get_task_completion_rate(org_id="org-x", project_id="proj-x")
+        assert rate["total"] == 2
+        assert rate["succeeded"] == 1
+        assert rate["failed"] == 1
+
+        # L293 (days > 0 vs > 1, < 0, != 0), L309 (replace count=1), L321-327 exact breakdown columns
+        bd_1d = await s.get_usage_breakdown(
+            group_by="user_id", days=1, org_id="org-x", project_id="proj-x"
+        )
+        assert len(bd_1d) == 1
+        row_main = bd_1d[0]
+        assert row_main["group"] == "u-main"
+        assert row_main["input_tokens"] == 11
+        assert row_main["output_tokens"] == 23
+        assert row_main["total_tokens"] == 34
+        assert row_main["total_microchips"] == 47
+        assert row_main["request_count"] == 1
+        assert row_main["success_count"] == 1
+        assert row_main["avg_response_ms"] == 89.0
+
+        bd_all = await s.get_usage_breakdown(
+            group_by="user_id", days=0, org_id="org-x", project_id="proj-x"
+        )
+        assert len(bd_all) == 2
+        bd_by_u = {r["group"]: r for r in bd_all}
+        assert bd_by_u["u-zero-rt"]["avg_response_ms"] == 0.0
+        assert bd_by_u["u-zero-rt"]["request_count"] == 1
+        assert bd_by_u["u-zero-rt"]["success_count"] == 0
+
+        bd_neg = await s.get_usage_breakdown(
+            group_by="user_id", days=-1, org_id="org-x", project_id="proj-x"
+        )
+        assert len(bd_neg) == 2
+
+        # L377-395: daily timeseries both grouped and ungrouped with distinct column values
+        ts_grouped = await s.get_daily_timeseries(
+            group_by="user_id", days=1, org_id="org-x", project_id="proj-x"
+        )
+        assert len(ts_grouped) == 1
+        g0 = ts_grouped[0]
+        assert g0["date"] == (now - timedelta(hours=2)).date().isoformat()
+        assert g0["group"] == "u-main"
+        assert g0["input_tokens"] == 11
+        assert g0["output_tokens"] == 23
+        assert g0["total_tokens"] == 34
+        assert g0["total_microchips"] == 47
+        assert g0["request_count"] == 1
+
+        ts_plain = await s.get_daily_timeseries(
+            group_by="", days=1, org_id="org-x", project_id="proj-x"
+        )
+        assert len(ts_plain) == 1
+        p0 = ts_plain[0]
+        assert p0["date"] == (now - timedelta(hours=2)).date().isoformat()
+        assert p0["group"] is None
+        assert p0["input_tokens"] == 11
+        assert p0["output_tokens"] == 23
+        assert p0["total_tokens"] == 34
+        assert p0["total_microchips"] == 47
+        assert p0["request_count"] == 1
+
+        # L417 (exact 7-day window) & L457 (if lines: blank separator only when failures also exist)
+        await s.record(
+            make_outcome(
+                task_type="win7",
+                success=False,
+                error_type="in_window_err",
+                created_at=now - timedelta(days=6, hours=12),
+            )
+        )
+        await s.record(
+            make_outcome(
+                task_type="win7",
+                success=False,
+                error_type="too_old_err",
+                created_at=now - timedelta(days=7, hours=12),
+            )
+        )
+        ctx_win = await s.get_experience_context("win7")
+        assert "in_window_err" in ctx_win
+        assert "too_old_err" not in ctx_win
+
+        await s.record(
+            make_outcome(
+                task_type="thumb_only",
+                success=True,
+                thumb="down",
+                thumb_comment="bad tone",
+                created_at=now - timedelta(hours=1),
+            )
+        )
+        ctx_thumb_only = await s.get_experience_context("thumb_only")
+        assert not ctx_thumb_only.startswith("\n")
+        assert "bad tone" in ctx_thumb_only
+
+        await s.record(
+            make_outcome(
+                task_type="win7",
+                success=True,
+                thumb="down",
+                thumb_comment="also bad",
+                created_at=now - timedelta(hours=1),
+            )
+        )
+        ctx_both = await s.get_experience_context("win7")
+        assert "\n\n" in ctx_both
+
+        # L505: list_thumbs(dag_id=...) filters to dag_id + legacy '' vs unfiltered
+        await s.record(make_outcome(thumb="up", dag_id="dag-1", created_at=now))
+        await s.record(make_outcome(thumb="up", dag_id="dag-2", created_at=now))
+        await s.record(make_outcome(thumb="up", dag_id="", created_at=now))
+        t_dag1 = await s.list_thumbs(dag_id="dag-1")
+        assert {o.dag_id for o in t_dag1} == {"dag-1", ""}
+        t_all = await s.list_thumbs(dag_id="")
+        assert {"dag-1", "dag-2", ""} <= {o.dag_id for o in t_all}
+    finally:
+        await conn.close()
+
+    # L227: cursor.lastrowid None -> returns 0 (not 1 / -1)
+    class _FakeCursor:
+        lastrowid = None
+
+    class _FakeConn:
+        async def execute(self, *_a: Any, **_kw: Any) -> _FakeCursor:
+            return _FakeCursor()
+
+        async def commit(self) -> None:
+            return None
+
+    fake_store = SqliteOutcomeStore(
+        _FakeConn(),  # type: ignore[arg-type]
+        exposure_mode=MemoryExposureMode.AGENT_MANAGED,
+    )
+    assert await fake_store.record(make_outcome()) == 0
+
+    # L525: _utc_text handles both naive (treated as UTC) and aware non-UTC datetimes
+    assert _utc_text(datetime(2026, 1, 1, 12, 0)) == "2026-01-01T12:00:00+00:00"
+    assert (
+        _utc_text(datetime(2026, 1, 1, 12, 0, tzinfo=timezone(timedelta(hours=2))))
+        == "2026-01-01T10:00:00+00:00"
+    )
+
+    # L540, L542, L544: _load_tool_calls legacy bytes repr + UnicodeDecodeError + ValueError + SyntaxError
+    assert _load_tool_calls(b"[{'name': 'bash'}]") == [{"name": "bash"}]
+    assert _load_tool_calls(b"\xff\xfe") == []
+    assert _load_tool_calls("not_a_literal") == []
+    assert _load_tool_calls("[{'bad':") == []
+
+    # L584, L589, L590, L591: _row_to_outcome numeric defaults == 0
+    minimal = _row_to_outcome({"id": 9, "success": 1, "created_at": "2026-01-01T00:00:00+00:00"})
+    assert minimal.response_time_ms == 0
+    assert minimal.input_tokens == 0
+    assert minimal.output_tokens == 0
+    assert minimal.charged_microchips == 0

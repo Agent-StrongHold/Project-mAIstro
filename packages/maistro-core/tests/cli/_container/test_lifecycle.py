@@ -7,9 +7,11 @@ rather than mocks, per project convention.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
+import maistro.cli._container.lifecycle as lifecycle_mod
 from maistro.cli._container.lifecycle import SessionLifecycle
 from maistro.cli._container.runtime import (
     ContainerCreateConfig,
@@ -364,3 +366,194 @@ class TestMakeSessionId:
         session_id = SessionLifecycle.make_session_id("https://example.com/weird@name!.git")
         slug = session_id.rsplit("-", 2)[0]
         assert all(c.isalnum() or c == "-" for c in slug)
+
+
+class TestLifecycleMutationContracts:
+    def test_kwonly_ttl_env_and_staticmethod(self) -> None:
+        created_configs: list[ContainerCreateConfig] = []
+
+        class _SpyRuntime(FakeRuntime):
+            def create(self, config: ContainerCreateConfig) -> ContainerInfo:
+                created_configs.append(config)
+                return super().create(config)
+
+        rt = _SpyRuntime()
+        lc = SessionLifecycle(rt)
+
+        # L51: create_session keyword-only
+        with pytest.raises(TypeError):
+            lc.create_session("s", "https://example.com/r.git")  # type: ignore[misc]
+
+        # L55 (ttl_hours=72 default) + L71 (env=env or {} preserves non-empty env!)
+        info = lc.create_session(
+            session_id="s-env",
+            repo_url="https://example.com/r.git",
+            env={"FOO": "bar"},
+        )
+        assert info.labels["maistro.ttl"] == "72"
+        assert created_configs[-1].ttl_hours == 72
+        assert created_configs[-1].env == {"FOO": "bar"}
+
+        # L114: prune_sessions keyword-only
+        with pytest.raises(TypeError):
+            lc.prune_sessions(24)  # type: ignore[misc]
+
+        # L166: @staticmethod must work when called on an instance
+        inst_id = lc.make_session_id("https://example.com/my_repo.git")
+        assert inst_id.startswith("my-repo-")
+
+    def test_stop_archive_and_get_by_name_branches(self) -> None:
+        stop_calls: list[str] = []
+        archive_calls: list[tuple[str, str]] = []
+
+        class _SpyRuntime(FakeRuntime):
+            def stop(self, container_id: str) -> ContainerInfo:
+                stop_calls.append(container_id)
+                return super().stop(container_id)
+
+            def archive_to_volume(self, container_id: str, volume_name: str) -> str:
+                archive_calls.append((container_id, volume_name))
+                return super().archive_to_volume(container_id, volume_name)
+
+        rt = _SpyRuntime()
+        lc = SessionLifecycle(rt)
+
+        # L98: stop_session on STOPPED (> RUNNING) and ARCHIVED (< RUNNING) must NOT call runtime.stop
+        c_stop = lc.create_session(session_id="st", repo_url="https://example.com/r.git")
+        rt.containers[c_stop.container_id] = ContainerInfo(
+            container_id=c_stop.container_id,
+            name=c_stop.name,
+            image=c_stop.image,
+            status=ContainerStatus.STOPPED,
+            created=c_stop.created,
+            labels=c_stop.labels,
+        )
+        stop_calls.clear()
+        lc.stop_session("st")
+        assert stop_calls == []
+
+        c_arch = lc.create_session(session_id="ar", repo_url="https://example.com/r.git")
+        rt.containers[c_arch.container_id] = ContainerInfo(
+            container_id=c_arch.container_id,
+            name=c_arch.name,
+            image=c_arch.image,
+            status=ContainerStatus.ARCHIVED,
+            created=c_arch.created,
+            labels=c_arch.labels,
+        )
+        lc.stop_session("ar")
+        assert stop_calls == []
+
+        # L105 & L109: archive_session stops ONLY RUNNING, archives ONLY non-ARCHIVED
+        c_run = lc.create_session(session_id="rn", repo_url="https://example.com/r.git")
+        stop_calls.clear()
+        archive_calls.clear()
+        lc.archive_session("rn")
+        assert stop_calls == [c_run.container_id]
+        assert len(archive_calls) == 1
+
+        stop_calls.clear()
+        archive_calls.clear()
+        lc.archive_session("st")
+        assert stop_calls == []
+        assert len(archive_calls) == 1
+
+        stop_calls.clear()
+        archive_calls.clear()
+        lc.archive_session("ar")
+        assert stop_calls == []
+        assert archive_calls == []
+
+        # L151: _get_by_name returns containers[0], not containers[-1]
+        first = ContainerInfo(
+            container_id="c-first",
+            name="dup",
+            image="img",
+            status=ContainerStatus.RUNNING,
+            created=datetime.now(UTC),
+            labels={"maistro.session": "dup"},
+        )
+        second = ContainerInfo(
+            container_id="c-second",
+            name="dup",
+            image="img",
+            status=ContainerStatus.RUNNING,
+            created=datetime.now(UTC),
+            labels={"maistro.session": "dup"},
+        )
+        rt.containers["c-first"] = first
+        rt.containers["c-second"] = second
+        assert lc._get_by_name("dup").container_id == "c-first"
+
+    def test_prune_exact_168h_boundary_and_continue_guards(self) -> None:
+        rt = FakeRuntime()
+        lc = SessionLifecycle(rt)
+        now = datetime.now(UTC).timestamp()
+
+        def _add(sid: str, status: ContainerStatus, created_ts: str | None) -> None:
+            labels = {"maistro.session": sid}
+            if created_ts is not None:
+                labels["maistro.created_ts"] = created_ts
+            rt.containers[sid] = ContainerInfo(
+                container_id=sid,
+                name=sid,
+                image="img",
+                status=status,
+                created=datetime.now(UTC),
+                labels=labels,
+            )
+
+        # L120, L124, L129: skip RUNNING, missing created_ts, bad created_ts -> continue, NOT break!
+        _add("skip-running", ContainerStatus.RUNNING, "0")
+        _add("skip-no-ts", ContainerStatus.STOPPED, None)
+        _add("skip-bad-ts", ContainerStatus.STOPPED, "not-a-float")
+        # L114 (default 168), L131 (/ 3600 vs 3599/3601/floor/mod/mul/sub), L132 (> vs >=):
+        # 168h - 10s (604790s -> 167.997h): NOT pruned (kills 167, /3599 -> 168.04h!)
+        _add("keep-under-168h", ContainerStatus.STOPPED, str(now - (168 * 3600 - 10)))
+        # 168h + 60s (604860s -> 168.0167h): PRUNED (kills 169, /3601 -> 167.97h, //3600 -> 168 NOT > 168!)
+        _add("prune-over-168h", ContainerStatus.STOPPED, str(now - (168 * 3600 + 60)))
+
+        pruned = lc.prune_sessions()
+        assert pruned == ["prune-over-168h"]
+
+        # Exact boundary: age_hours == max_age_hours (0 == 0 with frozen now) -> NOT pruned (kills > -> >=)
+        fixed_now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
+        rt2 = FakeRuntime()
+        lc2 = SessionLifecycle(rt2)
+        rt2.containers["exact"] = ContainerInfo(
+            container_id="exact",
+            name="exact",
+            image="img",
+            status=ContainerStatus.STOPPED,
+            created=fixed_now,
+            labels={
+                "maistro.session": "exact",
+                "maistro.created_ts": str(fixed_now.timestamp() - 168 * 3600),
+            },
+        )
+        # Monkeypatch datetime inside lifecycle module is avoided by passing exact-diff via custom class?
+        # Wait: even simpler, test with monkeypatch in separate test below!
+
+    def test_prune_exact_equal_age_is_not_pruned(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        fixed_now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
+
+        class _FixedDatetime(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:
+                return fixed_now
+
+        monkeypatch.setattr(lifecycle_mod, "datetime", _FixedDatetime)
+        rt = FakeRuntime()
+        lc = SessionLifecycle(rt)
+        rt.containers["exact"] = ContainerInfo(
+            container_id="exact",
+            name="exact",
+            image="img",
+            status=ContainerStatus.STOPPED,
+            created=fixed_now,
+            labels={
+                "maistro.session": "exact",
+                "maistro.created_ts": str(fixed_now.timestamp() - 168 * 3600),
+            },
+        )
+        assert lc.prune_sessions() == []

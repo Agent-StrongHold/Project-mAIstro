@@ -44,9 +44,16 @@ def test_clamp_weight_refuses_non_finite_proposals() -> None:
 
 
 def test_ac_2_4_inheritance_priority_accomplishment_eq_5() -> None:
-    assert INHERITANCE_PRIORITY[MemoryTier.ACCOMPLISHMENT] == 5
-    assert INHERITANCE_PRIORITY[MemoryTier.REGRET] == 5
-    assert INHERITANCE_PRIORITY[MemoryTier.AFFIRMATION] == 5
+    assert INHERITANCE_PRIORITY == {
+        MemoryTier.OBSERVATION: 1,
+        MemoryTier.HYPOTHESIS: 2,
+        MemoryTier.OPINION: 3,
+        MemoryTier.LESSON: 4,
+        MemoryTier.REGRET: 5,
+        MemoryTier.AFFIRMATION: 5,
+        MemoryTier.ACCOMPLISHMENT: 5,
+        MemoryTier.WISDOM: 6,
+    }
 
 
 def test_ac_2_5_existing_tier_bounds_unchanged() -> None:

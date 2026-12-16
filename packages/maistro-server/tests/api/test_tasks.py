@@ -7,9 +7,18 @@ the TaskResponse model.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from fastapi.testclient import TestClient
 
+from maistro.runs.concurrency import RunConcurrencyExceeded
+from maistro.tasks.http_contract import (
+    WORKSPACE_ID_HEADER,
+    WORKSPACE_SCOPE_SIGNATURE_HEADER,
+    sign_workspace_scope,
+)
+from maistro.tasks.idempotency import IdempotencyKeyMismatch, InvalidIdempotencyKey
 from maistro.tasks.queue import get_task_queue
 from maistro_server.api.tasks import _owner_id
 from maistro_server.main import app
@@ -207,6 +216,91 @@ class TestListTasks:
     def test_list_rejects_out_of_range_limits(self, client: TestClient, limit: int) -> None:
         response = client.get(f"/tasks?limit={limit}")
         assert response.status_code == 422
+
+    def test_list_limit_boundaries_and_default_fifty(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert client.get("/tasks?limit=1").status_code == 200
+        assert client.get("/tasks?limit=200").status_code == 200
+
+        seen_limits: list[int] = []
+        queue = get_task_queue()
+
+        def _spy_list_tasks(
+            *, limit: int = 50, cursor: str | None = None, user_id: str | None = None
+        ) -> tuple[list[Any], str | None]:
+            seen_limits.append(limit)
+            return [], None
+
+        monkeypatch.setattr(queue, "list_tasks", _spy_list_tasks)
+        assert client.get("/tasks").status_code == 200
+        assert seen_limits == [50]
+
+
+class TestTaskWorkspaceScopeAndErrorMappings:
+    def test_workspace_scope_authorization_and_blank_id(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        body = {"description": "scoped task", "workspace": "/tmp/maistro-workspace/test"}
+
+        # Blank workspace_id -> 422
+        blank = client.post("/tasks", json=body, headers={WORKSPACE_ID_HEADER: "   "})
+        assert blank.status_code == 422
+
+        # Missing WORKSPACE_SCOPE_KEY -> 403
+        monkeypatch.delenv("WORKSPACE_SCOPE_KEY", raising=False)
+        no_key = client.post(
+            "/tasks",
+            json=body,
+            headers={WORKSPACE_ID_HEADER: "ws-1", WORKSPACE_SCOPE_SIGNATURE_HEADER: "sig"},
+        )
+        assert no_key.status_code == 403
+
+        # Key configured: missing sig -> 403, invalid sig -> 403, valid sig -> 202
+        monkeypatch.setenv("WORKSPACE_SCOPE_KEY", "test-scope-secret")
+        no_sig = client.post("/tasks", json=body, headers={WORKSPACE_ID_HEADER: "ws-1"})
+        assert no_sig.status_code == 403
+
+        bad_sig = client.post(
+            "/tasks",
+            json=body,
+            headers={WORKSPACE_ID_HEADER: "ws-1", WORKSPACE_SCOPE_SIGNATURE_HEADER: "bad-sig"},
+        )
+        assert bad_sig.status_code == 403
+
+        good_sig = sign_workspace_scope("ws-1", "test-scope-secret")
+        ok = client.post(
+            "/tasks",
+            json=body,
+            headers={WORKSPACE_ID_HEADER: "ws-1", WORKSPACE_SCOPE_SIGNATURE_HEADER: good_sig},
+        )
+        assert ok.status_code == 202
+
+    def test_queue_error_status_code_mappings(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        body = {"description": "err task", "workspace": "/tmp/maistro-workspace/test"}
+        queue = get_task_queue()
+
+        async def _raise_invalid(*_args: Any, **_kwargs: Any) -> Any:
+            raise InvalidIdempotencyKey("bad key")
+
+        monkeypatch.setattr(queue, "submit", _raise_invalid)
+        assert client.post("/tasks", json=body).status_code == 422
+
+        async def _raise_mismatch(*_args: Any, **_kwargs: Any) -> Any:
+            raise IdempotencyKeyMismatch("mismatch")
+
+        monkeypatch.setattr(queue, "submit", _raise_mismatch)
+        assert client.post("/tasks", json=body).status_code == 409
+
+        async def _raise_concurrency(*_args: Any, **_kwargs: Any) -> Any:
+            raise RunConcurrencyExceeded(scope="workspace", limit=4, active=4)
+
+        monkeypatch.setattr(queue, "submit", _raise_concurrency)
+        r429 = client.post("/tasks", json=body)
+        assert r429.status_code == 429
+        assert "Retry-After" in r429.headers
 
 
 class TestModelsEndpoint:

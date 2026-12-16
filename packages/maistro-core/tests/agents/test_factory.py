@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 from pathlib import Path
 from typing import Any
@@ -15,13 +16,21 @@ from maistro.agents.factory import (
     _build_identity_from_manifest,
     _build_persist_registry,
     _build_strategy,
+    _builtin_agent_row,
     _instantiate,
+    _load_agents_from_db,
     _load_preamble,
+    _manifest_sub_agents,
     _parse_agent_dir,
+    _persist_agent_record,
     _render_preamble,
     _safe_tuple,
+    _seed_agent_directory,
     _strict_str_tuple,
+    _upsert_agent_soul,
+    _wire_agent_runtime_extensions,
     create_agents,
+    instantiate_agent,
     register_strategy,
 )
 from maistro.agents.strategies.direct import DirectStrategy
@@ -833,3 +842,192 @@ class TestCreateAgentsAuditWiring:
 
         assert set(agents) == {"scribe"}
         assert all(agent._audit_log is None for agent in agents.values())
+
+
+async def test_factory_mutation_contracts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # L52/L182/L204/L341/L375/L519/L708 keyword-only seams
+    for fn, param in (
+        (_upsert_agent_soul, "label"),
+        (_strict_str_tuple, "field"),
+        (_manifest_sub_agents, "agent_name"),
+        (_instantiate, "agent_resolver"),
+        (instantiate_agent, "agent_resolver"),
+        (_seed_agent_directory, "preamble"),
+        (_wire_agent_runtime_extensions, "llm"),
+    ):
+        assert inspect.signature(fn).parameters[param].kind is inspect.Parameter.KEYWORD_ONLY
+
+    # L66/L68/L70/L77/L78 _upsert_agent_soul: sync & async get, None/"", == non-interned, < and > diffs + exact +adds -removes
+    info_logs: list[tuple[object, ...]] = []
+    monkeypatch.setattr(factory_mod.logger, "info", lambda *a, **kw: info_logs.append(a))
+
+    class _SyncPM:
+        def __init__(self, current: object) -> None:
+            self._current = current
+            self.upserted: list[tuple[str, str, str]] = []
+
+        def get(self, name: str, *, label: str = "production") -> object:
+            return self._current
+
+        async def upsert(self, name: str, content: str, *, label: str = "production") -> None:
+            self.upserted.append((name, content, label))
+
+    class _AsyncPM(_SyncPM):
+        async def get(self, name: str, *, label: str = "production") -> object:
+            return self._current
+
+    assert await _upsert_agent_soul(_SyncPM(None), "a", "new") is None
+    assert await _upsert_agent_soul(_SyncPM(""), "a", "new") is None
+    assert await _upsert_agent_soul(_SyncPM("same"), "a", "".join(["sa", "me"])) is None
+    info_logs.clear()
+    diff1 = await _upsert_agent_soul(_SyncPM("aaa\nbbb\n"), "a", "aaa\nzzz\nccc\n")
+    assert diff1 is not None and info_logs[-1][2] == 2 and info_logs[-1][3] == 1
+    info_logs.clear()
+    diff2 = await _upsert_agent_soul(_AsyncPM("zzz\n"), "a", "aaa\n")
+    assert diff2 is not None and info_logs[-1][2] == 1 and info_logs[-1][3] == 1
+
+    # L225 _manifest_sub_agents: equal non-interned, nested < flat, nested > flat
+    assert _manifest_sub_agents(
+        {"delegation": {"sub_agents": ["".join(["sub", "1"])]}, "sub_agents": ["sub1"]},
+        agent_name="a",
+    ) == ("sub1",)
+    with pytest.raises(ConfigError, match="conflicts"):
+        _manifest_sub_agents(
+            {"delegation": {"sub_agents": ["a"]}, "sub_agents": ["z"]}, agent_name="a"
+        )
+    with pytest.raises(ConfigError, match="conflicts"):
+        _manifest_sub_agents(
+            {"delegation": {"sub_agents": ["z"]}, "sub_agents": ["a"]}, agent_name="a"
+        )
+
+    # L244 model_constraints preserved when non-empty
+    ident_mc = _build_identity_from_manifest(
+        {"name": "mc-agent", "model_constraints": {"max_cost": 1}}
+    )
+    assert ident_mc.model_constraints == {"max_cost": 1}
+
+    # L287 _build_strategy non-interned "delegate"
+    ident_del = _build_identity_from_manifest(
+        {
+            "name": "del-agent",
+            "reasoning": {"strategy": "".join(["dele", "gate"])},
+            "sub_agents": ["s1"],
+        }
+    )
+    assert _build_strategy(ident_del).__class__.__name__ == "DelegateStrategy"
+
+    # L403 _build_persist_registry logs line 374 on constructor error
+    warn_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    monkeypatch.setattr(
+        factory_mod.logger, "warning", lambda *a, **kw: warn_calls.append((a, dict(kw)))
+    )
+
+    class _BoomReg:
+        def __init__(self, _engine: object) -> None:
+            raise RuntimeError("no db")
+
+    monkeypatch.setattr("maistro.persistence.pg_agents.PgAgentRegistry", _BoomReg)
+    assert _build_persist_registry(object()) is None
+    assert warn_calls and warn_calls[-1][0][2] == 374
+
+    # L421/L426/L433/L437 _load_agents_from_db: count 0 / -1 / 1 / exception with exc_info=True
+    ident_db = _build_identity_from_manifest({"name": "db-agent"})
+
+    def _make_reg_cls(cnt: int, *, fail: bool = False):
+        class _FakeReg:
+            def __init__(self, _engine: object) -> None:
+                pass
+
+            async def count(self) -> int:
+                if fail:
+                    raise RuntimeError("db down")
+                return cnt
+
+            async def list_active(self) -> list[Any]:
+                return [ident_db]
+
+            async def souls(self) -> dict[str, str]:
+                return {"db-agent": "soul text"}
+
+        return _FakeReg
+
+    base_deps = {
+        k: v
+        for k, v in _create_agents_kwargs(tmp_path).items()
+        if k
+        in {
+            "llm",
+            "context_builder",
+            "prompt_manager",
+            "warden",
+            "sentinel",
+            "learning_store",
+            "learning_extractor",
+            "outcome_store",
+            "session_store",
+            "quota_tracker",
+            "tracer",
+        }
+    }
+    monkeypatch.setattr("maistro.persistence.pg_agents.PgAgentRegistry", _make_reg_cls(0))
+    assert await _load_agents_from_db(object(), _SyncPM(None), base_deps) is None
+    monkeypatch.setattr("maistro.persistence.pg_agents.PgAgentRegistry", _make_reg_cls(-1))
+    assert await _load_agents_from_db(object(), _SyncPM(None), base_deps) is None
+    monkeypatch.setattr("maistro.persistence.pg_agents.PgAgentRegistry", _make_reg_cls(1))
+    loaded = await _load_agents_from_db(object(), _SyncPM(None), base_deps)
+    assert loaded is not None and list(loaded) == ["db-agent"]
+    assert loaded["db-agent"]._llm is base_deps["llm"]
+    warn_calls.clear()
+    monkeypatch.setattr(
+        "maistro.persistence.pg_agents.PgAgentRegistry", _make_reg_cls(1, fail=True)
+    )
+    assert await _load_agents_from_db(object(), _SyncPM(None), base_deps) is None
+    assert warn_calls and warn_calls[-1][1].get("exc_info") is True
+
+    # L483 _builtin_agent_row active is True
+    assert _builtin_agent_row(ident_db, "s", "r")["active"] is True
+
+    # L513 _persist_agent_record logs warning with exc_info=True on SQLAlchemyError
+    class _FailUpsert:
+        async def upsert(self, _row: dict[str, Any]) -> None:
+            raise SQLAlchemyError("upsert denied")
+
+    warn_calls.clear()
+    await _persist_agent_record(_FailUpsert(), ident_db, "s", "r")
+    assert warn_calls and warn_calls[-1][1].get("exc_info") is True
+
+    # L559 _seed_agent_directory logs db=False when persist_registry is None and db=True when set
+    (tmp_path / "PREAMBLE.md").write_text("# Preamble {{agent_name}}")
+    _write_agent_dir(tmp_path, "seed-a")
+    info_logs.clear()
+    await _seed_agent_directory(
+        tmp_path / "seed-a",
+        preamble="# Preamble {{agent_name}}",
+        prompt_manager=_SyncPM(None),
+        persist_registry=None,
+        deps=base_deps,
+        agents={},
+    )
+    assert info_logs[-1][-1] is False
+
+    class _OkUpsert:
+        async def upsert(self, _row: dict[str, Any]) -> None:
+            pass
+
+    info_logs.clear()
+    await _seed_agent_directory(
+        tmp_path / "seed-a",
+        preamble="# Preamble {{agent_name}}",
+        prompt_manager=_SyncPM(None),
+        persist_registry=_OkUpsert(),
+        deps=base_deps,
+        agents={},
+    )
+    assert info_logs[-1][-1] is True
+
+    # L664 create_agents skips _load_agents_from_db when sa_engine is None and uses it when truthy
+    monkeypatch.setattr("maistro.persistence.pg_agents.PgAgentRegistry", _make_reg_cls(1))
+    from_db = await create_agents(**_create_agents_kwargs(tmp_path, sa_engine=object()))
+    assert set(from_db) == {"db-agent"}
+    from_fs = await create_agents(**_create_agents_kwargs(tmp_path, sa_engine=None))
+    assert set(from_fs) == {"seed-a"}

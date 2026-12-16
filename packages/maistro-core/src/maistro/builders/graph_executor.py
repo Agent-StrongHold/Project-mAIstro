@@ -76,6 +76,7 @@ all 4:
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -119,6 +120,7 @@ class DispatchResult:
     ok: bool
     output: str = ""
     error: str = ""
+    attempt_evidence: dict[str, Any] = field(default_factory=dict)
 
 
 class PipelineDispatcher(Protocol):
@@ -136,6 +138,7 @@ class PipelineDispatcher(Protocol):
         agent_name: str,
         prompt: str,
         context: RunContext,
+        attempt_id: str = "",
     ) -> DispatchResult:
         """Execute one node and return its outcome."""
         ...
@@ -491,6 +494,16 @@ def _raise_with_retro(error: str, retro: AttemptRetro | None) -> RuntimeError:
     return exc
 
 
+def _dispatcher_accepts_attempt_id(dispatcher: PipelineDispatcher) -> bool:
+    try:
+        params = inspect.signature(dispatcher.run).parameters
+    except (TypeError, ValueError):
+        return False
+    return "attempt_id" in params or any(
+        param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
+    )
+
+
 async def _dispatch_stage(
     node: PipelineNode,
     run: Any,
@@ -498,15 +511,18 @@ async def _dispatch_stage(
     ctx: NodeContext,
 ) -> Any:
     prompt = _prepare_stage_prompt(node, run)
+    run_kwargs: dict[str, Any] = {
+        "run_id": ctx.run_id,
+        "node_name": node.name,
+        "agent_name": node.agent_name,
+        "prompt": prompt,
+        "context": run.context,
+    }
+    if _dispatcher_accepts_attempt_id(dispatcher):
+        run_kwargs["attempt_id"] = ctx.attempt_id
     try:
         async with asyncio.timeout(node.timeout_seconds):
-            result = await dispatcher.run(
-                run_id=ctx.run_id,
-                node_name=node.name,
-                agent_name=node.agent_name,
-                prompt=prompt,
-                context=run.context,
-            )
+            result = await dispatcher.run(**run_kwargs)
     except TimeoutError as exc:
         error = f"Stage timed out after {node.timeout_seconds:.0f}s"
         run.failed_stage_error = error
@@ -652,6 +668,8 @@ class _StageNode(BaseNode[_StageInput, _StageOutput]):
 
         _reserve_iteration(self._run, self._budget)
         result = await _dispatch_stage(self._node, self._run, self._dispatcher, ctx)
+        if result.attempt_evidence:
+            ctx.result_metadata.update(result.attempt_evidence)
         await _commit_stage_result(self._node, self._run, result)
         return _route_stage_result(self._graph, self._node, self._run, result, self._ledger, ctx)
 

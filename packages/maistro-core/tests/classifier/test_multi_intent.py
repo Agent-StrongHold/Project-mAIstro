@@ -129,3 +129,19 @@ def test_duplicate_type_across_parts_does_not_inflate_distinct_count():
     result = detect_multi_intent("turn on the lights and also turn on the lights again", task_types)
     # Same type detected twice -> only 1 distinct type -> not compound.
     assert result == []
+
+
+def test_split_exact_five_char_fragment_is_dropped_and_three_distinct_intents_returned():
+    # Exact boundary: len == 5 is dropped, len == 6 is kept (kills > 5 -> > 4 / >= 5)
+    assert _split_into_parts("abcde and abcdef") == ["abcdef"]
+
+    # Three distinct intents returned (kills >= 2 -> == 2)
+    task_types = {
+        "automation": TaskTypeConfig(keywords=["turn on the lights"]),
+        "trading": TaskTypeConfig(keywords=["buy some stock"]),
+    }
+    result = detect_multi_intent(
+        "write a function and then turn on the lights and also buy some stock",
+        task_types,
+    )
+    assert result == ["code", "automation", "trading"]

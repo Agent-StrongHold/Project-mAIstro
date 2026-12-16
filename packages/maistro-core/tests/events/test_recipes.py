@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import inspect
+
 from maistro.events.bus import EventBus
 from maistro.events.recipes import (
     BUILTIN_RECIPE_BUILDERS,
+    coinswarm_drawdown_alert,
+    coinswarm_fitness_alert,
     ha_device_triggers_conductor,
     install_builtin_recipes,
     turing_reflection_trigger,
@@ -46,3 +50,11 @@ class TestInstallBuiltinRecipes:
         bus = EventBus()
         installed = install_builtin_recipes(bus, enabled=True)
         assert all(trigger.enabled for trigger in installed)
+
+    def test_recipe_default_thresholds_and_kwonly_install_boundary(self) -> None:
+        assert coinswarm_fitness_alert().conditions[0].value == 0.3
+        assert coinswarm_drawdown_alert().conditions[0].value == 0.15
+        assert (
+            inspect.signature(install_builtin_recipes).parameters["builders"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
