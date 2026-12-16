@@ -19,9 +19,16 @@ Covers the acceptance criteria that live on the server side:
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
+from types import SimpleNamespace
 
+import httpx
 import pytest
 import stores
+from main import app
+from services.audit_bridge import bind_audit_event_loop
+from services.engine import get_engine
 
 
 @pytest.fixture(autouse=True)
@@ -63,7 +70,6 @@ def _create_item(client, workspace_id: str | None = None, title: str = "Ship the
 def test_anonymous_callers_fail_closed(authed_client) -> None:
     """No session: no list, no detail, no edit — before the service is reached."""
     from fastapi.testclient import TestClient
-    from main import app
 
     anon = TestClient(app)
     assert anon.get("/v1/backlog").status_code == 401
@@ -621,3 +627,65 @@ def test_route_mutations_are_visible_to_the_service_and_the_audit_log(
     )
     service_view = [i for i in asyncio.run(backlog_svc.list_items("admin")) if i.id == item["id"]]
     assert service_view[0].status == "in_progress"
+
+
+class _AsyncOnlyCoreAuditLog:
+    """Async-only AuditLog shaped like PgAuditLog (no sync SQLite/InMemory fast path)."""
+
+    def __init__(self) -> None:
+        self.entries: list[object] = []
+
+    async def log(self, entry: object) -> None:
+        await asyncio.sleep(0)
+        self.entries.append(entry)
+
+
+async def test_backlog_create_and_block_write_async_core_audit_without_loop_deadlock(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """POST /v1/backlog and /block must await core audit writes on the running loop.
+
+    Regression for the 10s event-loop self-deadlock where async backlog routes
+    called ``write_core_audit_sync`` -> ``future.result(timeout=10)`` on the
+    running ASGI loop whenever a Postgres-like async AuditLog was bound.
+    """
+    audit_log = _AsyncOnlyCoreAuditLog()
+    fake_container = SimpleNamespace(audit_log=audit_log)
+    monkeypatch.setattr(get_engine(), "_agent_port", SimpleNamespace(container=fake_container))
+    bind_audit_event_loop(asyncio.get_running_loop())
+
+    try:
+        with caplog.at_level(logging.ERROR, logger="services.audit_bridge"):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://testserver",
+            ) as client:
+                login = await client.post(
+                    "/v1/auth/login",
+                    json={"username": "testadmin", "password": "adminpass"},
+                )
+                assert login.status_code == 200, login.text
+
+                started = time.monotonic()
+                created = await client.post(
+                    "/v1/backlog",
+                    json={"title": "Async audit backlog item"},
+                )
+                assert created.status_code == 201, created.text
+                item = created.json()
+
+                blocked = await client.post(
+                    f"/v1/backlog/{item['id']}/block",
+                    json={"expected_version": item["version"], "reason": "waiting on review"},
+                )
+                assert blocked.status_code == 200, blocked.text
+                elapsed = time.monotonic() - started
+    finally:
+        bind_audit_event_loop(None)
+
+    assert elapsed < 2.0, f"backlog mutations stalled for {elapsed:.2f}s"
+    assert not [r for r in caplog.records if "core audit write failed" in r.getMessage()]
+    boundaries = [getattr(entry, "boundary", None) for entry in audit_log.entries]
+    assert "backlog.item.created" in boundaries
+    assert "backlog.item.blocked" in boundaries
