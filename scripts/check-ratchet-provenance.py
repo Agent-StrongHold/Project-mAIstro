@@ -184,11 +184,6 @@ CANDIDATE_AUTHORED: dict[tuple[str, str], str] = {
         "committed caller list is what the egress scan discovers against the current tree; "
         "the blocking two-way ratchet over this ledger is owned by check-model-egress.py"
     ),
-    ("capture-baseline-provenance.py", "quality/direct-effect-call-sites.json"): (
-        "derivation input of the delegated egress scan, named in the registered artifact's "
-        "derivation_paths so its drift stales the row (#2884); the census itself is "
-        "per-call-site reviewed policy ratcheted by check_direct_effects.py"
-    ),
 }
 
 # Adapter values are tooling identities (filename stems), not paths. Keeping the
