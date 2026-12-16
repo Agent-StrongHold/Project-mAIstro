@@ -35,7 +35,13 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from services import composition_modules, home_layouts, home_projections, worksurface_views
+from services import (
+    composition_modules,
+    github_worksurface,
+    home_layouts,
+    home_projections,
+    worksurface_views,
+)
 from services.home_layouts import (
     CompositionScope,
     HomeLayout,
@@ -610,6 +616,15 @@ async def project_widget_data(
     region = next((r for r in record.layout.regions if r.id == instance_id), None)
     if region is None:
         raise HTTPException(status_code=404, detail="no such widget instance")
+    if region.module in github_worksurface.GITHUB_WIDGET_MODULES:
+        req_id = getattr(request.state, "request_id", None)
+        return await github_worksurface.project_widget_data(
+            user_id,
+            workspace_id,
+            project_id,
+            region,
+            correlation_id=str(req_id) if req_id else None,
+        )
     if region.resource_type in ("none", None) or region.resource_id is None:
         return {
             "workspace_id": workspace_id,
@@ -1220,6 +1235,16 @@ async def project_view_widget_data(
     region = next((r for r in record.layout.regions if r.id == instance_id), None)
     if region is None:
         raise HTTPException(status_code=404, detail="no such widget instance")
+    if region.module in github_worksurface.GITHUB_WIDGET_MODULES:
+        req_id = getattr(request.state, "request_id", None)
+        gh_result = await github_worksurface.project_widget_data(
+            user_id,
+            workspace_id,
+            project_id,
+            region,
+            correlation_id=str(req_id) if req_id else None,
+        )
+        return {"view_id": view_id, **gh_result}
     if region.resource_type in ("none", None) or region.resource_id is None:
         return {
             "workspace_id": workspace_id,

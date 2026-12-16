@@ -99,6 +99,7 @@ RegionKind = Literal[
     "design",
     "attention",
     "note",
+    "github",
 ]
 
 REGION_KINDS: tuple[str, ...] = (
@@ -109,12 +110,24 @@ REGION_KINDS: tuple[str, ...] = (
     "design",
     "attention",
     "note",
+    "github",
 )
 
 #: Canonical resource types a region may reference. The type names the
 #: authority that owns the identity; Home never mints any of them.
 RESOURCE_TYPES: frozenset[str] = frozenset(
-    {"goal", "backlog_item", "run", "chat_session", "design_surface", "attention_item", "none"}
+    {
+        "goal",
+        "backlog_item",
+        "run",
+        "chat_session",
+        "design_surface",
+        "attention_item",
+        "github_repo",
+        "github_issue",
+        "github_pr",
+        "none",
+    }
 )
 
 #: The resize vocabulary. A size is a relative width in the responsive grid

@@ -11,6 +11,7 @@ import { useAuthorization } from "../context/AuthorizationContext";
 import { useToast } from "../components/shared";
 import { useAuthorizedAction } from "../components/Elevation";
 import { ProjectComposition } from "../components/ProjectComposition";
+import { ProjectCompositionSurface } from "../components/ProjectCompositionSurface";
 
 /** Canonical Project host (#2553).
 
@@ -43,6 +44,7 @@ export default function ProjectHost() {
   const [resolved, setResolved] = useState<ResolvedHost | null>(null);
   const [refusal, setRefusal] = useState<HostRefusal | null>(null);
   const [loading, setLoading] = useState(true);
+  const [compositionEpoch, setCompositionEpoch] = useState(0);
   // Rapid-switch and revocation isolation: only the newest resolve may
   // commit, and a stale answer never clears a newer one's refusal.
   const resolveSeq = useRef(0);
@@ -201,7 +203,7 @@ export default function ProjectHost() {
           Keyed by resolved context so switching Projects or reloading a changed
           tree remounts cleanly with zero cross-Project state leakage. */}
       <ProjectComposition
-        key={`${workspaceId}:${projectId}:${contextEpoch}`}
+        key={`${workspaceId}:${projectId}:${contextEpoch}:${compositionEpoch}`}
         workspaceId={workspaceId}
         projectId={projectId}
       />
@@ -211,6 +213,7 @@ export default function ProjectHost() {
         childProjects={resolved.childProjects}
         canManage={canManage}
         onChildCreated={() => void resolve()}
+        onCompositionUpdated={() => setCompositionEpoch((n) => n + 1)}
         onCreateChild={async (name: string, parentId: string) => {
           const created = await authorizedAction("workspaces.write", () =>
             createProject(name, parentId),
@@ -315,6 +318,7 @@ function ProjectBody({
   onOpenChild,
   onCreateChild,
   onChildCreated,
+  onCompositionUpdated,
 }: {
   workspaceId: string;
   project: Project;
@@ -323,6 +327,7 @@ function ProjectBody({
   onOpenChild: (childId: string) => void;
   onCreateChild: (name: string, parentId: string) => Promise<void>;
   onChildCreated: () => void;
+  onCompositionUpdated: () => void;
 }) {
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
@@ -432,6 +437,12 @@ function ProjectBody({
           </span>
         )}
       </section>
+      <ProjectCompositionSurface
+        workspaceId={workspaceId}
+        projectId={project.project_id}
+        canManage={canManage}
+        onCompositionUpdated={onCompositionUpdated}
+      />
     </div>
   );
 }
