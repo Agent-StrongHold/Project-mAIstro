@@ -5758,6 +5758,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/home/priorities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Home Priorities
+         * @description Personal Eisenhower priority matrix projection over canonical Workspace sources (#2807).
+         */
+        get: operations["get_home_priorities_v1_workspaces__workspace_id__home_priorities_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/home/priorities/override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set Home Priority Override
+         * @description Record a personal Eisenhower quadrant override (item-only or preference rule).
+         */
+        post: operations["set_home_priority_override_v1_workspaces__workspace_id__home_priorities_override_post"];
+        /**
+         * Reset Home Priority Override
+         * @description Reset a personal Eisenhower quadrant override back to computed ordering.
+         */
+        delete: operations["reset_home_priority_override_v1_workspaces__workspace_id__home_priorities_override_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/home/priorities/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Home Priority Preferences
+         * @description Persist personal Home Eisenhower widget visibility and matrix/list view mode.
+         */
+        put: operations["update_home_priority_preferences_v1_workspaces__workspace_id__home_priorities_preferences_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/home/priorities/snooze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Snooze Home Priority
+         * @description Record a personal snooze preference. Snooze != answer; severity escalation breaks through.
+         */
+        post: operations["snooze_home_priority_v1_workspaces__workspace_id__home_priorities_snooze_post"];
+        /**
+         * Unsnooze Home Priority
+         * @description Clear a personal snooze so the item resurfaces immediately.
+         */
+        delete: operations["unsnooze_home_priority_v1_workspaces__workspace_id__home_priorities_snooze_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/home/projections": {
         parameters: {
             query?: never;
@@ -6983,6 +7071,26 @@ export interface components {
             /** Workspace Id */
             workspace_id?: string | null;
         };
+        /** AgentSuggestionItem */
+        AgentSuggestionItem: {
+            /** Dismiss Key */
+            dismiss_key: string;
+            /** Explain */
+            explain: string;
+            /** Href */
+            href: string;
+            /** Item Type */
+            item_type: string;
+            /** Key */
+            key: string;
+            project_ref: components["schemas"]["AuthorizedProjectRef"];
+            /** Resource Id */
+            resource_id: string;
+            /** Resource Type */
+            resource_type: string;
+            /** Title */
+            title: string;
+        };
         /**
          * AgentToolBinding
          * @description Per-workspace Hive override on top of the persona's declared tools.
@@ -7137,6 +7245,53 @@ export interface components {
              * @enum {string}
              */
             scope: "deployment" | "own";
+        };
+        /** AuthorizedProjectRef */
+        AuthorizedProjectRef: {
+            /** Project Id */
+            project_id: string;
+            /** Project Name */
+            project_name: string;
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /** AuthorizedProjectSummary */
+        AuthorizedProjectSummary: {
+            /**
+             * Critical Count
+             * @default 0
+             */
+            critical_count: number;
+            /**
+             * Item Count
+             * @default 0
+             */
+            item_count: number;
+            /** Parent Project Id */
+            parent_project_id?: string | null;
+            /** Project Id */
+            project_id: string;
+            /** Project Name */
+            project_name: string;
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /** AxisAssessment */
+        AxisAssessment: {
+            /**
+             * Confidence
+             * @enum {string}
+             */
+            confidence: "high" | "medium" | "low";
+            /** Evidence Refs */
+            evidence_refs?: components["schemas"]["EvidenceRef"][];
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "high" | "low" | "unknown";
+            /** Summary */
+            summary: string;
         };
         /** BacklogBlock */
         BacklogBlock: {
@@ -7512,6 +7667,12 @@ export interface components {
             created_at: string;
             /** Id */
             id: string;
+            /**
+             * Kind
+             * @default chat
+             * @enum {string}
+             */
+            kind: "chat" | "workspace_agent";
             /** Messages */
             messages?: components["schemas"]["ChatMessage"][];
             /** Title */
@@ -7533,6 +7694,12 @@ export interface components {
         ChatSessionSummary: {
             /** Id */
             id: string;
+            /**
+             * Kind
+             * @default chat
+             * @enum {string}
+             */
+            kind: "chat" | "workspace_agent";
             /** Message Count */
             message_count: number;
             /** Title */
@@ -7909,6 +8076,12 @@ export interface components {
         /** CreateSessionBody */
         CreateSessionBody: {
             /**
+             * Kind
+             * @default chat
+             * @enum {string}
+             */
+            kind: "chat" | "workspace_agent";
+            /**
              * Title
              * @default New chat
              */
@@ -8194,6 +8367,134 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /** EisenhowerCounts */
+        EisenhowerCounts: {
+            /** By Quadrant */
+            by_quadrant: {
+                [key: string]: number;
+            };
+            /** Can Wait */
+            can_wait: number;
+            /** Critical Escalation */
+            critical_escalation: number;
+            /** Decisions Needing You */
+            decisions_needing_you: number;
+            /** Snoozed */
+            snoozed: number;
+            /** Total */
+            total: number;
+        };
+        /** EisenhowerItem */
+        EisenhowerItem: {
+            /** Action Verb */
+            action_verb: string;
+            /** Affected Work */
+            affected_work: string;
+            /** Answer Href */
+            answer_href?: string | null;
+            /**
+             * Computed Quadrant
+             * @enum {string}
+             */
+            computed_quadrant: "decide_now" | "schedule" | "delegate" | "defer";
+            /** Consequence Of Waiting */
+            consequence_of_waiting: string;
+            /**
+             * Critical Escalation
+             * @default false
+             */
+            critical_escalation: boolean;
+            /** Due At */
+            due_at?: string | null;
+            /**
+             * Escalation Broke Snooze
+             * @default false
+             */
+            escalation_broke_snooze: boolean;
+            /** Evidence */
+            evidence?: {
+                [key: string]: unknown;
+            };
+            freshness: components["schemas"]["ItemFreshness"];
+            /** Href */
+            href: string;
+            importance: components["schemas"]["AxisAssessment"];
+            /**
+             * Interruption
+             * @enum {string}
+             */
+            interruption: "blocking" | "popup" | "queued" | "waiting";
+            /**
+             * Is Suggestion
+             * @default false
+             */
+            is_suggestion: boolean;
+            /** Item Id */
+            item_id: string;
+            override_provenance?: components["schemas"]["OverrideProvenance"] | null;
+            /** Permitted Actions */
+            permitted_actions?: string[];
+            /**
+             * Priority Class
+             * @enum {string}
+             */
+            priority_class: "severity" | "time_sensitive" | "blocking" | "queued" | "follow_up" | "proactive";
+            project_ref: components["schemas"]["AuthorizedProjectRef"];
+            /** Promotion Reason */
+            promotion_reason?: string | null;
+            /**
+             * Quadrant
+             * @enum {string}
+             */
+            quadrant: "decide_now" | "schedule" | "delegate" | "defer";
+            /** Resource Id */
+            resource_id: string;
+            /** Resource Type */
+            resource_type: string;
+            /**
+             * Snoozed
+             * @default false
+             */
+            snoozed: boolean;
+            /** Source Id */
+            source_id: string;
+            /** Source Kind */
+            source_kind: string;
+            /** Source Revision */
+            source_revision: string;
+            /** Title */
+            title: string;
+            urgency: components["schemas"]["AxisAssessment"];
+            /** Who Can Act */
+            who_can_act: string;
+            /** Why */
+            why: string;
+        };
+        /** EisenhowerQuadrants */
+        EisenhowerQuadrants: {
+            /** Decide Now */
+            decide_now?: components["schemas"]["EisenhowerItem"][];
+            /** Defer */
+            defer?: components["schemas"]["EisenhowerItem"][];
+            /** Delegate */
+            delegate?: components["schemas"]["EisenhowerItem"][];
+            /** Schedule */
+            schedule?: components["schemas"]["EisenhowerItem"][];
+        };
+        /** EisenhowerUiPreferences */
+        EisenhowerUiPreferences: {
+            /**
+             * View Mode
+             * @default matrix
+             * @enum {string}
+             */
+            view_mode: "matrix" | "list";
+            /**
+             * Widget Hidden
+             * @default false
+             */
+            widget_hidden: boolean;
+        };
         /** ElevateBody */
         ElevateBody: {
             /** Password */
@@ -8212,6 +8513,17 @@ export interface components {
             evidence_id: string;
             /** Statement */
             statement: string;
+        };
+        /** EvidenceRef */
+        EvidenceRef: {
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Ref Id */
+            ref_id: string;
+            /** Value */
+            value: string;
         };
         /**
          * FamilyArtifact
@@ -8372,6 +8684,26 @@ export interface components {
             /** Workspace Id */
             workspace_id: string | null;
         };
+        /** GoalOutcomeGroup */
+        GoalOutcomeGroup: {
+            /** Active Count */
+            active_count: number;
+            /** Blocked Count */
+            blocked_count: number;
+            /** Disposition */
+            disposition: string;
+            /** Goal Id */
+            goal_id: string;
+            /** Href */
+            href: string;
+            project_ref: components["schemas"]["AuthorizedProjectRef"];
+            /** Run Count */
+            run_count: number;
+            /** Settled Count */
+            settled_count: number;
+            /** Title */
+            title: string;
+        };
         /**
          * GoalRunEvidence
          * @description Transport projection of canonical Run evidence, not a lifecycle owner.
@@ -8433,6 +8765,47 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HomeEisenhowerPayload */
+        HomeEisenhowerPayload: {
+            /** Active Project Id */
+            active_project_id?: string | null;
+            /** Agent Suggestions */
+            agent_suggestions?: components["schemas"]["AgentSuggestionItem"][];
+            /** Authorized Projects */
+            authorized_projects?: components["schemas"]["AuthorizedProjectSummary"][];
+            counts: components["schemas"]["EisenhowerCounts"];
+            /** Critical Items */
+            critical_items?: components["schemas"]["EisenhowerItem"][];
+            /** Generated At */
+            generated_at: string;
+            /** Goal Outcomes */
+            goal_outcomes?: components["schemas"]["GoalOutcomeGroup"][];
+            /** Items */
+            items?: components["schemas"]["EisenhowerItem"][];
+            /** Last Synced At */
+            last_synced_at: string;
+            /**
+             * Ordering Policy
+             * @default Preserves canonical Attention tiers (severity -> time-sensitive -> blocking -> queued -> follow-up -> proactive) with deterministic deadline and canonical ID tie-breaking. Quadrants are personal projections only; critical Attention items stay visible above the matrix even after a preference edit or when the matrix is hidden.
+             */
+            ordering_policy: string;
+            preferences: components["schemas"]["EisenhowerUiPreferences"];
+            quadrants: components["schemas"]["EisenhowerQuadrants"];
+            /** Sources */
+            sources?: components["schemas"]["SourceFreshness"][];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "empty" | "no_authorized_projects" | "degraded";
+            /**
+             * Viewer Can Pin
+             * @default false
+             */
+            viewer_can_pin: boolean;
+            /** Workspace Id */
+            workspace_id: string;
         };
         /** HomeLayoutBody */
         HomeLayoutBody: {
@@ -8574,6 +8947,24 @@ export interface components {
             subject: string;
             /** Ttl Seconds */
             ttl_seconds?: number | null;
+        };
+        /** ItemFreshness */
+        ItemFreshness: {
+            /** Source */
+            source: string;
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
+            /**
+             * Status
+             * @default ok
+             * @enum {string}
+             */
+            status: "ok" | "unavailable";
+            /** Synced At */
+            synced_at?: string | null;
         };
         /** LoginBody */
         LoginBody: {
@@ -8855,6 +9246,32 @@ export interface components {
             /** Position */
             position: number;
         };
+        /** OverrideProvenance */
+        OverrideProvenance: {
+            /**
+             * Quadrant
+             * @enum {string}
+             */
+            quadrant: "decide_now" | "schedule" | "delegate" | "defer";
+            /** Reason */
+            reason: string;
+            /** Recorded At */
+            recorded_at: string;
+            /** Recorded Revision */
+            recorded_revision: string;
+            /** Rule Key */
+            rule_key?: string | null;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "item" | "preference";
+            /**
+             * Stale Against Source
+             * @default false
+             */
+            stale_against_source: boolean;
+        };
         /** PatchCapabilityBody */
         PatchCapabilityBody: {
             /** Active Provider */
@@ -9021,6 +9438,62 @@ export interface components {
             id: string;
             /** Tagline */
             tagline: string;
+        };
+        /**
+         * PriorityOverrideBody
+         * @description Personal Eisenhower quadrant override (#2807). Default scope is item-only.
+         */
+        PriorityOverrideBody: {
+            /** Expectedrevision */
+            expectedRevision?: string | null;
+            /** Itemid */
+            itemId: string;
+            /**
+             * Quadrant
+             * @enum {string}
+             */
+            quadrant: "decide_now" | "schedule" | "delegate" | "defer";
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /**
+             * Scope
+             * @default item
+             * @enum {string}
+             */
+            scope: "item" | "preference";
+        };
+        /**
+         * PriorityPreferencesBody
+         * @description Personal Home Eisenhower presentation preferences (#2807).
+         */
+        PriorityPreferencesBody: {
+            /** Viewmode */
+            viewMode?: ("matrix" | "list") | null;
+            /** Widgethidden */
+            widgetHidden?: boolean | null;
+        };
+        /**
+         * PrioritySnoozeBody
+         * @description Personal snooze preference (#2807). Snooze != answer: never settles HITL.
+         */
+        PrioritySnoozeBody: {
+            /**
+             * Durationminutes
+             * @default 240
+             */
+            durationMinutes: number;
+            /** Expectedrevision */
+            expectedRevision?: string | null;
+            /** Itemid */
+            itemId: string;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
         };
         /** ProfileBody */
         ProfileBody: {
@@ -9589,6 +10062,20 @@ export interface components {
             user_id: string;
             /** Version */
             version: string;
+        };
+        /** SourceFreshness */
+        SourceFreshness: {
+            /** Reason */
+            reason?: string | null;
+            /** Source */
+            source: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "partial" | "unavailable";
+            /** Synced At */
+            synced_at?: string | null;
         };
         /** SpawnAgentSpec */
         SpawnAgentSpec: {
@@ -20535,6 +21022,222 @@ export interface operations {
                 "application/json": components["schemas"]["HomeLayoutBody"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_home_priorities_v1_workspaces__workspace_id__home_priorities_get: {
+        parameters: {
+            query?: {
+                project_id?: string | null;
+                include_snoozed?: boolean;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeEisenhowerPayload"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_home_priority_override_v1_workspaces__workspace_id__home_priorities_override_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PriorityOverrideBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_home_priority_override_v1_workspaces__workspace_id__home_priorities_override_delete: {
+        parameters: {
+            query: {
+                itemId: string;
+                scope?: "item" | "preference" | "all";
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_home_priority_preferences_v1_workspaces__workspace_id__home_priorities_preferences_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PriorityPreferencesBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    snooze_home_priority_v1_workspaces__workspace_id__home_priorities_snooze_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrioritySnoozeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unsnooze_home_priority_v1_workspaces__workspace_id__home_priorities_snooze_delete: {
+        parameters: {
+            query: {
+                itemId: string;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
