@@ -516,10 +516,12 @@ def _assert_losslessly_migrated() -> None:
     # additive), the referral attribution ledger (#2717) appends past that as
     # `076` — its own table, no ownership column touched — the task-scoped
     # elevation grant revision (#1239) appends past that as `077` on
-    # `elevation_grants`, and the discriminated invocation scope revision (#56)
-    # appends past that as `078` on `capability_invocations`, so none of them
-    # touches the ownership rows asserted above.
-    assert _versions() == {"078"}
+    # `elevation_grants`, the discriminated invocation scope revision (#56)
+    # appends past that as `078` on `capability_invocations`, and
+    # Workspace-scoped Workshop Agent delegation grants (#2882) append past
+    # that as `079` — its own table, no ownership column touched — so none of
+    # them touches the ownership rows asserted above.
+    assert _versions() == {"079"}
 
 
 class TestMixedDataMigratesLosslessly:
