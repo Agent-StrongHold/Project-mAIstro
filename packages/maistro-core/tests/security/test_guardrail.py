@@ -259,8 +259,10 @@ class TestGuardrailMutationHardening:
         # Odd thresholds (warn_after=3, block_after=5) separate +1 from every binary operator
         g = ToolGuardrail(GuardrailThresholds(warn_after=3, block_after=5))
 
-        # Populate distractors: tool_name < target, tool_name > target, args_hash < target, args_hash > target
-        for _ in range(6):
+        # Populate distractors (4 < block_after=5 so _dispatch_block does not latch,
+        # while 4 >= warn_after=3 still proves tool_name/args_hash filtering):
+        # tool_name < target, tool_name > target, args_hash < target, args_hash > target
+        for _ in range(4):
             _call(g, "tool_a", target_args)
             _call(g, "tool_z", target_args)
             _call(g, "tool_m", low_args)  # type: ignore[arg-type]

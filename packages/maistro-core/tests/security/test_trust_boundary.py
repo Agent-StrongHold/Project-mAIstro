@@ -10,8 +10,9 @@ from __future__ import annotations
 import time
 
 import maistro.security.trust_boundary as trust_boundary_mod
-from maistro.constants import PERMISSION_MAX_INPUT, PERMISSION_TTL
 from maistro.security.trust_boundary import (
+    DEFAULT_GRANT_TTL_SECONDS,
+    MAX_TASK_DESCRIPTION_CHARS,
     Action,
     PermissionGrant,
     TaskSpec,
@@ -189,7 +190,7 @@ class TestTrustBoundaryMutationHardening:
 
         grant = PermissionGrant(grantee="agent-1")
         assert grant.can_execute is False
-        assert grant.expires_at == 1_000_000.0 + PERMISSION_TTL
+        assert grant.expires_at == 1_000_000.0 + DEFAULT_GRANT_TTL_SECONDS
         assert seen_sizes == [6]
         assert grant.grant_id.startswith("grant-1000000-")
 
@@ -197,9 +198,9 @@ class TestTrustBoundaryMutationHardening:
         assert task_grant.expires_at == 1_000_120.0
 
     def test_description_at_exact_max_input_is_allowed(self) -> None:
-        spec = TaskSpec(task_id="t1", description="a" * PERMISSION_MAX_INPUT)
+        spec = TaskSpec(task_id="t1", description="a" * MAX_TASK_DESCRIPTION_CHARS)
         assert spec.validate_spec() == []
-        over = TaskSpec(task_id="t1", description="a" * (PERMISSION_MAX_INPUT + 1))
+        over = TaskSpec(task_id="t1", description="a" * (MAX_TASK_DESCRIPTION_CHARS + 1))
         assert len(over.validate_spec()) == 1
 
     def test_expiry_exact_boundary_and_action_dispatch_edges(self, monkeypatch) -> None:

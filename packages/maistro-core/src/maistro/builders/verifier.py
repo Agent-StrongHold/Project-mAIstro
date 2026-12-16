@@ -32,6 +32,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal, NoReturn, Protocol, runtime_checkable
 
+from maistro.builders.lane_permissions import intersect_permissions
+from maistro.security._types import PermissionTable
 from maistro.types.spec import Spec, VerificationResult
 
 VERIFICATION_REPORT_EVIDENCE_KEY = "builders_verification_report"
@@ -158,6 +160,30 @@ def intersect_read_only_permissions(
     }
 
 
+def read_only_permission_table(
+    roles: frozenset[str],
+    *,
+    allowed_tools: frozenset[str] = READ_ONLY_TOOLS,
+    denied_tools: frozenset[str] = MUTATING_TOOLS,
+) -> PermissionTable:
+    """Build a fail-closed :data:`PermissionTable` granting *roles* read-only tools only."""
+    # SECURITY-REVIEW: Any mutating tool in allowed_tools is rejected fail-closed,
+    # and all mutating/denied tools are explicitly bound to empty role sets so
+    # lane_permissions.intersect_permissions can never inherit parent grants.
+    forbidden = frozenset(allowed_tools) & MUTATING_TOOLS
+    if forbidden:
+        names = ", ".join(sorted(forbidden))
+        raise VerificationPermissionError(
+            f"read_only_permission_table refuses mutating tools: {names}"
+        )
+    grant_roles = frozenset(roles)
+    table: PermissionTable = dict.fromkeys(allowed_tools, grant_roles)
+    for denied in MUTATING_TOOLS | frozenset(denied_tools):
+        if denied not in table:
+            table[denied] = frozenset()
+    return table
+
+
 class ReadOnlyVerificationGate:
     """Authorizes read-only tools only and refuses mutations, effects, and checkpoints."""
 
@@ -167,6 +193,7 @@ class ReadOnlyVerificationGate:
         allowed_tools: frozenset[str] = READ_ONLY_TOOLS,
         parent_permissions: Mapping[str, frozenset[str]] | None = None,
         intersector: PermissionIntersector = intersect_read_only_permissions,
+        permission_table: PermissionTable | None = None,
     ) -> None:
         # SECURITY-REVIEW: Refuse mutating tool names even if supplied via a
         # caller-configured allowlist, and narrow further via PermissionIntersector.
@@ -185,11 +212,57 @@ class ReadOnlyVerificationGate:
         self._effective_tools = (
             frozenset(intersected.get("tools", frozenset())) & self._configured_tools
         ) - MUTATING_TOOLS
+        self._permission_table: PermissionTable | None = (
+            dict(permission_table) if permission_table is not None else None
+        )
+
+    @classmethod
+    def from_permission_table(
+        cls,
+        parent: PermissionTable,
+        *,
+        actor_roles: frozenset[str],
+        allowed_tools: frozenset[str] = READ_ONLY_TOOLS,
+    ) -> ReadOnlyVerificationGate:
+        """Construct a read-only gate directly from a Sentinel :data:`PermissionTable`.
+
+        Delegates permission narrowing to
+        :func:`maistro.builders.lane_permissions.intersect_permissions` while
+        explicitly binding every non-allowlisted and mutating tool to an empty
+        role set so a child verification lane can never widen a parent deny or
+        execute any mutating tool.
+        """
+        # SECURITY-REVIEW: Fail-closed intersection via lane_permissions.intersect_permissions;
+        # parent denies (absent keys or empty role sets) and all mutating tools stay denied.
+        non_allowlisted_parent_tools = frozenset(parent.keys()) - frozenset(allowed_tools)
+        lane_table = read_only_permission_table(
+            actor_roles,
+            allowed_tools=allowed_tools,
+            denied_tools=MUTATING_TOOLS | non_allowlisted_parent_tools,
+        )
+        effective_table = intersect_permissions(parent, lane_table)
+        effective_tools = frozenset(
+            tool
+            for tool, granted_roles in effective_table.items()
+            if tool in allowed_tools
+            and tool not in MUTATING_TOOLS
+            and bool(granted_roles & actor_roles)
+        )
+        return cls(
+            allowed_tools=allowed_tools,
+            parent_permissions={"tools": effective_tools},
+            permission_table=effective_table,
+        )
 
     @property
     def effective_tools(self) -> frozenset[str]:
         """Effective read-only tool names after parent/lane permission intersection."""
         return self._effective_tools
+
+    @property
+    def permission_table(self) -> PermissionTable | None:
+        """Effective intersected :data:`PermissionTable` when built from one."""
+        return dict(self._permission_table) if self._permission_table is not None else None
 
     def is_allowed(self, tool_name: str) -> bool:
         """Return True iff *tool_name* is authorized for read-only verification."""

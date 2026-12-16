@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import inspect
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -15,7 +14,6 @@ from maistro.runs import (
     RunExecutionService,
     RunStatus,
 )
-from maistro.runs import service as runs_service_mod
 from maistro.runs.execution import AttemptExecutionService
 from maistro.runs.lifecycle import InvalidLifecycleTransition
 from maistro.runtime import PythonExecutionRuntime
@@ -353,20 +351,20 @@ async def test_run_execution_service_mutation_contracts(
 
     reg_run_calls: list[str] = []
 
-    async def _spy_cancel_run(rid: str) -> bool:
+    async def _spy_cancel_run(rid: str) -> tuple[bool, dict[str, bool]]:
         reg_run_calls.append(rid)
-        return False
+        return False, {}
 
     monkeypatch.setattr(
-        AttemptExecutionService, "cancel_registered_run", staticmethod(_spy_cancel_run)
+        AttemptExecutionService, "cancel_registered_run_evidence", staticmethod(_spy_cancel_run)
     )
     out_comp = await svc_comp.cancel_run(r_comp.run_id)
     assert out_comp.status is RunStatus.COMPLETED
-    assert st_comp.get_after_reject == 1
+    assert st_comp.get_after_reject == 2
     assert reg_run_calls == []
 
-    # Case B: concurrent CANCELLED wins -> _fence_cancelled_run falls through (2 reads after reject)
-    # and cancel_run proceeds to cancel_registered_run
+    # Case B: concurrent CANCELLED wins -> _fence_cancelled_run falls through
+    # and cancel_run proceeds to cancel_registered_run_evidence
     st_can = _FenceRaceStore(project_store=project_store, winner_status=RunStatus.CANCELLED)
     r_can = await st_can.create_run(g2, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)
     await st_can.transition_run(r_can.run_id, RunStatus.QUEUED)
@@ -374,35 +372,58 @@ async def test_run_execution_service_mutation_contracts(
     svc_can = RunExecutionService(store=st_can, runtime=PythonExecutionRuntime())
     out_can = await svc_can.cancel_run(r_can.run_id)
     assert out_can.status is RunStatus.CANCELLED
-    assert st_can.get_after_reject >= 3
+    assert st_can.get_after_reject >= 2
     assert reg_run_calls == [r_can.run_id]
 
-    # L252 cancel_run calls cancel_registered iff owner_found is False (kills AddNot & Delete_Not)
-    for owner_found, expected_attempt_cancels in ((True, []), (False, ["att-1"])):
+
+@pytest.mark.asyncio
+async def test_run_execution_service_signal_local_owners_contracts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_store = InMemoryProjectScopeStore()
+    root = await project_store.create_root("workspace-1")
+    g2 = Graph(
+        graph_id="g-race",
+        workspace_id="workspace-1",
+        project_id=root.project_id,
+        name="n",
+        nodes=[Node(node_id="node-1", node_type="agent")],
+    )
+    # _signal_local_owners probes cancel_registered_evidence only for attempts not already signaled
+    for signaled_by_run, expected_attempt_cancels in (({"att-1": True}, []), ({}, ["att-1"])):
         st_own = InMemoryRunStore(project_store=project_store)
         r_own = await st_own.create_run(g2, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)
         await st_own.transition_run(r_own.run_id, RunStatus.QUEUED)
         await st_own.transition_run(r_own.run_id, RunStatus.RUNNING)
+        nr_own = await st_own.create_node_run(r_own.run_id, node_id="node-1")
+        await st_own.transition_node_run(nr_own.node_run_id, RunStatus.QUEUED)
+        await st_own.transition_node_run(nr_own.node_run_id, RunStatus.RUNNING)
+        att_own = await st_own.create_attempt(nr_own.node_run_id)
+        await st_own.transition_attempt(att_own.attempt_id, AttemptStatus.RUNNING)
         svc_own = RunExecutionService(store=st_own, runtime=PythonExecutionRuntime())
 
         att_calls: list[str] = []
+        run_signals = {att_own.attempt_id: True} if signaled_by_run else {}
+        expected = [att_own.attempt_id] if expected_attempt_cancels else []
 
-        async def _fake_active(_s: Any, _rid: str) -> list[Any]:
-            return [SimpleNamespace(attempt_id="att-1")]
+        async def _fake_run_cancel(
+            _rid: str, _sig: dict[str, bool] = run_signals
+        ) -> tuple[bool, dict[str, bool]]:
+            return bool(_sig), dict(_sig)
 
-        async def _fake_run_cancel(_rid: str, _of: bool = owner_found) -> bool:
-            return _of
-
-        async def _fake_att_cancel(aid: str) -> bool:
-            att_calls.append(aid)
+        async def _fake_att_cancel(aid: str, _calls: list[str] = att_calls) -> bool:
+            _calls.append(aid)
             return True
 
-        monkeypatch.setattr(runs_service_mod, "_active_run_attempts", _fake_active)
         monkeypatch.setattr(
-            AttemptExecutionService, "cancel_registered_run", staticmethod(_fake_run_cancel)
+            AttemptExecutionService,
+            "cancel_registered_run_evidence",
+            staticmethod(_fake_run_cancel),
         )
         monkeypatch.setattr(
-            AttemptExecutionService, "cancel_registered", staticmethod(_fake_att_cancel)
+            AttemptExecutionService,
+            "cancel_registered_evidence",
+            staticmethod(_fake_att_cancel),
         )
         await svc_own.cancel_run(r_own.run_id)
-        assert att_calls == expected_attempt_cancels
+        assert att_calls == expected

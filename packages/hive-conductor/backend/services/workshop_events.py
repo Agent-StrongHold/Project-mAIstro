@@ -46,6 +46,7 @@ from maistro.builders.ci_triage import (
     classify_cross_lane_failure,
 )
 from maistro.builders.context import AdmissionHold, check_admission_holds
+from maistro.builders.dag import default_builders_dag
 from maistro.builders.grants import (
     DelegationGrant,
     GrantRejectedError,
@@ -55,6 +56,9 @@ from maistro.builders.grants import (
     grant_digest as compute_grant_digest,
 )
 from maistro.builders.local_ci import CheckResult, LocalCiReport
+from maistro.builders.packs.refinery import harvest_pack_proposals_from_retros
+from maistro.builders.packs.registry import ModelPackRegistry
+from maistro.builders.retro import AttemptRetro
 from maistro.builders.verifier import VERIFICATION_REPORT_EVIDENCE_KEY
 from maistro.builders.worktree_resume import (
     WORKTREE_RESUME_EVIDENCE_KEY,
@@ -62,7 +66,7 @@ from maistro.builders.worktree_resume import (
     salvage_worktree,
 )
 from maistro.governance.promotion import ActivationStatus, PromotionLedger
-from maistro.governance.shadow import ShadowRecorder
+from maistro.governance.shadow import ShadowAgreementStats, ShadowRecorder
 from maistro.graph.definitions import Graph, Node
 from maistro.quota.pacing import QuotaPaceSnapshot, compute_quota_pace
 from maistro.router.scarcity import INELIGIBLE_COST, compute_shadow_price
@@ -167,6 +171,10 @@ class ModelPackStatus:
 @dataclass
 class _WorkspaceLibrarySources:
     model_packs: list[ModelPackStatus]
+    pack_registry: ModelPackRegistry | None = None
+    attempt_retros: tuple[AttemptRetro, ...] = ()
+    permission_denies: int = 0
+    compaction_events: int = 0
     shadow_recorder: ShadowRecorder | None = None
     shadow_points: tuple[str, ...] = ()
     promotion_ledger: PromotionLedger | None = None
@@ -240,13 +248,18 @@ async def _admit_canonical_builders_run(
 
     ws_store = await canonical_workspace_store()
     root_project = await ws_store.project_store.root_for_workspace(workspace_id)
+    builders_dag = default_builders_dag()
     graph = Graph(
         workspace_id=workspace_id,
         project_id=root_project.project_id,
         name=dag_template or "builders-verify-and-revise",
         nodes=[
-            Node(node_id="implement", node_type="builders.pipeline_stage", name="Implement"),
-            Node(node_id="verify", node_type="builders.pipeline_stage", name="Independent Verify"),
+            Node(
+                node_id=stage.name,
+                node_type="builders.pipeline_stage",
+                name=stage.name.title(),
+            )
+            for stage in builders_dag.stages
         ],
     )
     run = await run_store.create_run(graph, actor_principal_id=actor)
@@ -886,6 +899,10 @@ def set_workspace_library_sources(
     workspace_id: str,
     *,
     model_packs: Sequence[ModelPackStatus] = (),
+    pack_registry: ModelPackRegistry | None = None,
+    attempt_retros: Sequence[AttemptRetro] = (),
+    permission_denies: int = 0,
+    compaction_events: int = 0,
     shadow_recorder: ShadowRecorder | None = None,
     shadow_points: Sequence[str] = (),
     promotion_ledger: PromotionLedger | None = None,
@@ -893,31 +910,19 @@ def set_workspace_library_sources(
     """Attach read-only governance telemetry sources for a Workspace Library view."""
     _library_sources_by_workspace[workspace_id] = _WorkspaceLibrarySources(
         model_packs=list(model_packs),
+        pack_registry=pack_registry,
+        attempt_retros=tuple(attempt_retros),
+        permission_denies=max(0, int(permission_denies)),
+        compaction_events=max(0, int(compaction_events)),
         shadow_recorder=shadow_recorder,
         shadow_points=tuple(shadow_points),
         promotion_ledger=promotion_ledger,
     )
 
 
-def get_workspace_library_status(
-    workspace_id: str,
-    *,
-    now: datetime | None = None,
-) -> dict[str, Any]:
-    """Return read-only ModelPack trust tiers, PackRefinery shadow stats, and activation proof."""
-    moment = now or _now()
-    sources = _library_sources_by_workspace.get(workspace_id)
-    if sources is None:
-        return {
-            "workspace_id": workspace_id,
-            "model_packs": [],
-            "shadow_agreement": [],
-            "promotions": [],
-            "computed_at": moment.isoformat(),
-        }
-
-    packs = [
-        {
+def _project_library_model_packs(sources: _WorkspaceLibrarySources) -> list[dict[str, Any]]:
+    packs_by_id: dict[str, dict[str, Any]] = {
+        pack.pack_id: {
             "pack_id": pack.pack_id,
             "name": pack.name,
             "trust_tier": pack.trust_tier,
@@ -925,49 +930,137 @@ def get_workspace_library_status(
             "updated_at": pack.updated_at,
         }
         for pack in sources.model_packs
+    }
+    if sources.pack_registry is not None:
+        for profile in sources.pack_registry.list_active():
+            packs_by_id[profile.pack_id] = {
+                "pack_id": profile.pack_id,
+                "name": profile.pack_id,
+                "trust_tier": profile.trust.value,
+                "source": "pack_registry",
+                "updated_at": "",
+            }
+    return [packs_by_id[key] for key in sorted(packs_by_id)]
+
+
+def _project_library_shadow_rows(
+    sources: _WorkspaceLibrarySources,
+    *,
+    moment: datetime,
+) -> tuple[list[dict[str, Any]], list[ShadowAgreementStats]]:
+    if sources.shadow_recorder is None:
+        return [], []
+    points = list(sources.shadow_points) or sorted(
+        {sample.point for sample in sources.shadow_recorder.samples()}
+    )
+    shadow_rows: list[dict[str, Any]] = []
+    shadow_stats_list: list[ShadowAgreementStats] = []
+    for point in points:
+        stats = sources.shadow_recorder.agreement_stats(point, now=moment)
+        shadow_stats_list.append(stats)
+        shadow_rows.append(
+            {
+                "point": stats.point,
+                "total": stats.total,
+                "agree": stats.agree,
+                "rate": stats.rate,
+                "agreement_pct": round(stats.rate * 100.0, 2),
+                "candidate_errors": stats.candidate_errors,
+                "ready_for_cutover": stats.ready_for_cutover,
+            }
+        )
+    return shadow_rows, shadow_stats_list
+
+
+def _harvest_library_pack_proposals(
+    sources: _WorkspaceLibrarySources,
+    *,
+    packs: Sequence[Mapping[str, Any]],
+    shadow_stats: Sequence[ShadowAgreementStats],
+) -> list[dict[str, Any]]:
+    # SECURITY-REVIEW: Harvested proposals are strictly read-only candidates;
+    # promotion/activation always requires an explicit PromotionApproval.
+    has_refinery_input = bool(
+        sources.attempt_retros
+        or sources.permission_denies > 0
+        or sources.compaction_events > 0
+        or any(max(max(0, s.total - s.agree), max(0, s.candidate_errors)) > 0 for s in shadow_stats)
+    )
+    if not has_refinery_input:
+        return []
+    proposal_pack_ids = [str(pack["pack_id"]) for pack in packs] or ["workspace-default"]
+    return [
+        {
+            "pack_id": prop.pack_id,
+            "diff": prop.diff,
+            "derived_from": list(prop.derived_from),
+            "requires_approval": True,
+        }
+        for target_pack_id in proposal_pack_ids
+        for prop in harvest_pack_proposals_from_retros(
+            sources.attempt_retros,
+            pack_id=target_pack_id,
+            permission_denies=sources.permission_denies,
+            compaction_events=sources.compaction_events,
+            shadow_stats=shadow_stats,
+        )
     ]
 
-    shadow_rows: list[dict[str, Any]] = []
-    if sources.shadow_recorder is not None:
-        points = list(sources.shadow_points)
-        if not points:
-            points = sorted({sample.point for sample in sources.shadow_recorder.samples()})
-        for point in points:
-            stats = sources.shadow_recorder.agreement_stats(point, now=moment)
-            shadow_rows.append(
-                {
-                    "point": stats.point,
-                    "total": stats.total,
-                    "agree": stats.agree,
-                    "rate": stats.rate,
-                    "agreement_pct": round(stats.rate * 100.0, 2),
-                    "candidate_errors": stats.candidate_errors,
-                    "ready_for_cutover": stats.ready_for_cutover,
-                }
-            )
 
+def _project_library_promotions(sources: _WorkspaceLibrarySources) -> list[dict[str, Any]]:
+    effective_ledger = sources.promotion_ledger
+    if effective_ledger is None and sources.pack_registry is not None:
+        effective_ledger = sources.pack_registry.promotion_ledger
+    if effective_ledger is None:
+        return []
     promotions: list[dict[str, Any]] = []
-    if sources.promotion_ledger is not None:
-        for record in sources.promotion_ledger.records():
-            status = sources.promotion_ledger.activation_status(record.record_id)
-            receipts = sources.promotion_ledger.activation_receipts(record.record_id)
-            promotions.append(
-                {
-                    "record_id": record.record_id,
-                    "scope": record.scope.value,
-                    "subject": record.subject,
-                    "new_version": record.new_version,
-                    "activation_criteria": list(record.activation_criteria),
-                    "activation_status": _ACTIVATION_STATUS_LABELS[status],
-                    "raw_activation_status": status.value,
-                    "receipts_count": len(receipts),
-                    "promoted_at": record.promoted_at.isoformat(),
-                }
-            )
+    for record in effective_ledger.records():
+        status = effective_ledger.activation_status(record.record_id)
+        receipts = effective_ledger.activation_receipts(record.record_id)
+        promotions.append(
+            {
+                "record_id": record.record_id,
+                "scope": record.scope.value,
+                "subject": record.subject,
+                "new_version": record.new_version,
+                "activation_criteria": list(record.activation_criteria),
+                "activation_status": _ACTIVATION_STATUS_LABELS[status],
+                "raw_activation_status": status.value,
+                "receipts_count": len(receipts),
+                "promoted_at": record.promoted_at.isoformat(),
+            }
+        )
+    return promotions
 
+
+def get_workspace_library_status(
+    workspace_id: str,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Return read-only ModelPack trust tiers, harvested proposals, shadow stats, and activation proof."""
+    moment = now or _now()
+    sources = _library_sources_by_workspace.get(workspace_id)
+    if sources is None:
+        return {
+            "workspace_id": workspace_id,
+            "model_packs": [],
+            "pack_proposals": [],
+            "shadow_agreement": [],
+            "promotions": [],
+            "computed_at": moment.isoformat(),
+        }
+
+    packs = _project_library_model_packs(sources)
+    shadow_rows, shadow_stats_list = _project_library_shadow_rows(sources, moment=moment)
+    pack_proposals = _harvest_library_pack_proposals(
+        sources, packs=packs, shadow_stats=shadow_stats_list
+    )
+    promotions = _project_library_promotions(sources)
     return {
         "workspace_id": workspace_id,
         "model_packs": packs,
+        "pack_proposals": pack_proposals,
         "shadow_agreement": shadow_rows,
         "promotions": promotions,
         "computed_at": moment.isoformat(),

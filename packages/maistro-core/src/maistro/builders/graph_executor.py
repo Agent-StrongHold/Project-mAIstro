@@ -487,10 +487,18 @@ def _attach_stage_metadata(run: Any, ctx: NodeContext, retro: AttemptRetro | Non
         ctx.result_metadata[VERIFICATION_REPORT_EVIDENCE_KEY] = dict(report)
 
 
-def _raise_with_retro(error: str, retro: AttemptRetro | None) -> RuntimeError:
+def _raise_with_retro(
+    error: str,
+    retro: AttemptRetro | None,
+    *,
+    extra_metadata: Mapping[str, Any] | None = None,
+) -> RuntimeError:
     exc = RuntimeError(error)
+    metadata: dict[str, Any] = dict(extra_metadata) if extra_metadata else {}
     if retro is not None:
-        cast(Any, exc).result_metadata = {ATTEMPT_RETRO_EVIDENCE_KEY: retro.to_evidence_dict()}
+        metadata[ATTEMPT_RETRO_EVIDENCE_KEY] = retro.to_evidence_dict()
+    if metadata:
+        cast(Any, exc).result_metadata = metadata
     return exc
 
 
@@ -548,7 +556,11 @@ async def _dispatch_stage(
             error=error,
             force_mine=True,
         )
-        raise _raise_with_retro(error, retro)
+        raise _raise_with_retro(
+            error,
+            retro,
+            extra_metadata=result.attempt_evidence or None,
+        )
     return result
 
 
@@ -599,7 +611,11 @@ def _route_stage_result(
     if ctx is not None:
         _attach_stage_metadata(run, ctx, retro)
     if decision.halt_error is not None:
-        raise _raise_with_retro(decision.halt_error, retro)
+        raise _raise_with_retro(
+            decision.halt_error,
+            retro,
+            extra_metadata=ctx.result_metadata if ctx is not None else None,
+        )
     if decision.route == "proceed":
         # gate_exhausted == "continue": the gate never passed, but the run
         # moves on as if it had.

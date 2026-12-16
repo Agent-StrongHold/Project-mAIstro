@@ -127,14 +127,29 @@ class _ReActDispatcher:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            return DispatchResult(ok=False, error=str(exc) or type(exc).__name__)
+            evidence = (
+                journal_attempt_evidence(self._runner.op_journal)
+                if hasattr(self._runner, "op_journal")
+                else {}
+            )
+            return DispatchResult(
+                ok=False,
+                error=str(exc) or type(exc).__name__,
+                attempt_evidence=evidence,
+            )
 
         self.raw_result = result
+        evidence = (
+            journal_attempt_evidence(self._runner.op_journal)
+            if hasattr(self._runner, "op_journal")
+            else {}
+        )
         stop_reason = result.get("stop_reason")
         if stop_reason in _FAILED_TURN_STOP_REASONS:
             return DispatchResult(
                 ok=False,
                 error=str(result.get("error") or f"interactive turn stopped: {stop_reason}"),
+                attempt_evidence=evidence,
             )
         if stop_reason in _TRUNCATED_TURN_STOP_REASONS:
             # A truncated turn did not finish the work the operator asked for.
@@ -143,11 +158,9 @@ class _ReActDispatcher:
             return DispatchResult(
                 ok=False,
                 error=str(result.get("error") or f"interactive turn truncated: {stop_reason}"),
+                attempt_evidence=evidence,
             )
         self.output = _join_content(result.get("content", ""))
-        evidence: dict[str, Any] = {}
-        if hasattr(self._runner, "op_journal"):
-            evidence = journal_attempt_evidence(self._runner.op_journal)
         return DispatchResult(ok=True, output=self.output, attempt_evidence=evidence)
 
 

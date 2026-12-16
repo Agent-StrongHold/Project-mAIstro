@@ -585,6 +585,16 @@
     {
       "source": "packages/hive-conductor/backend/routes/dag_runs.py",
       "method": "POST",
+      "route": "/{run_id}/hunks/apply",
+      "handler": "apply_run_hunks",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "applies human-confirmed accepted/edited unified diff hunks strictly within a server-authorized worktree for a visible Run via maistro.builders.hunk_apply.apply_selected_hunks after canonical Workspace visibility and non-viewer role checks",
+      "effect_owner": "maistro.builders.hunk_apply.apply_selected_hunks (authorized worktree patch apply + audit log)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/dag_runs.py",
+      "method": "POST",
       "route": "/{run_id}/time-travel/{sequence}/fork",
       "handler": "fork_time_travel",
       "disposition": "canonical",

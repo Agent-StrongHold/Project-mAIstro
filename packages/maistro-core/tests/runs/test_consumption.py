@@ -47,7 +47,7 @@ from maistro.runs.consumption import (
 )
 from maistro.runs.execution import ExecutionYielded
 from maistro.runs.lifecycle import is_reclaimed_attempt, reclaimed_attempt_error
-from maistro.runs.model import AttemptStatus, RunStatus
+from maistro.runs.model import AttemptStatus, CancellationCause, RunStatus
 from maistro.runs.sources import ADMISSION_SOURCE, SCHEDULE_INPUTS_KEY, SCHEDULE_SOURCE
 from maistro.runs.store import run_cursor_key
 from maistro.scheduling.model import Schedule
@@ -810,6 +810,47 @@ async def test_schedule_executor_requires_physical_claim_capability() -> None:
         ScheduleAttemptExecutor(store)
 
 
+class _FakeClaimStore:
+    def __init__(self) -> None:
+        self.captured_deadlines: list[datetime | None] = []
+
+    async def claim_consumer_run(self, _run_id: str, **kwargs: Any) -> Any:
+        self.captured_deadlines.append(kwargs.get("deadline_at"))
+        return SimpleNamespace(
+            attempt=SimpleNamespace(
+                attempt_id="att-1",
+                node_run_id="nr-1",
+                run_id=_run_id,
+                status=AttemptStatus.RUNNING,
+            )
+        )
+
+    async def get_run(self, run_id: str) -> Any:
+        return SimpleNamespace(run_id=run_id, status=RunStatus.COMPLETED)
+
+
+def _fake_consumer_run(
+    *,
+    status: RunStatus = RunStatus.QUEUED,
+    source: str = SCHEDULE_SOURCE,
+    node_types: tuple[str, ...] = ("test.consumer.tick",),
+) -> Any:
+    nodes = [
+        SimpleNamespace(node_id=f"n{i}", node_type=nt, parameters={}, inputs={})
+        for i, nt in enumerate(node_types)
+    ]
+    graph = SimpleNamespace(graph_id="g-1", materialize=lambda: SimpleNamespace(nodes=nodes))
+    return SimpleNamespace(
+        run_id="r-1",
+        status=status,
+        provenance={ADMISSION_SOURCE: source},
+        graph=graph,
+        accounting_principal_id="u-1",
+        workspace_id="ws-1",
+        project_id="proj-1",
+    )
+
+
 @pytest.mark.asyncio
 async def test_consumption_mutation_contracts() -> None:
     """Exact contracts for executor bounds, deadlines, pause/failure translation, and recovery resume."""
@@ -820,24 +861,9 @@ async def test_consumption_mutation_contracts() -> None:
     assert inspect.signature(resumable_pause).parameters["now"].kind is kw
 
     # Minimal claim-capable store for constructor & deadline checks
-    captured_deadlines: list[datetime | None] = []
-
-    class _FakeClaimStore:
-        async def claim_consumer_run(self, _run_id: str, **kwargs: Any) -> Any:
-            captured_deadlines.append(kwargs.get("deadline_at"))
-            return SimpleNamespace(
-                attempt=SimpleNamespace(
-                    attempt_id="att-1",
-                    node_run_id="nr-1",
-                    run_id=_run_id,
-                    status=AttemptStatus.RUNNING,
-                )
-            )
-
-        async def get_run(self, run_id: str) -> Any:
-            return SimpleNamespace(run_id=run_id, status=RunStatus.COMPLETED)
-
     fake_store = _FakeClaimStore()
+    captured_deadlines = fake_store.captured_deadlines
+    _fake_run = _fake_consumer_run
     # timeout_s & lease_ttl validation (L95, L97)
     assert ScheduleAttemptExecutor(fake_store, timeout_s=0.5) is not None  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="timeout_s"):
@@ -848,28 +874,6 @@ async def test_consumption_mutation_contracts() -> None:
         ScheduleAttemptExecutor(fake_store, lease_ttl=timedelta(seconds=0))  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="lease_ttl"):
         ScheduleAttemptExecutor(fake_store, lease_ttl=timedelta(seconds=-1))  # type: ignore[arg-type]
-
-    # Helpers to build 0-, 1-, and 2-node fake Runs
-    def _fake_run(
-        *,
-        status: RunStatus = RunStatus.QUEUED,
-        source: str = SCHEDULE_SOURCE,
-        node_types: tuple[str, ...] = ("test.consumer.tick",),
-    ) -> Any:
-        nodes = [
-            SimpleNamespace(node_id=f"n{i}", node_type=nt, parameters={}, inputs={})
-            for i, nt in enumerate(node_types)
-        ]
-        graph = SimpleNamespace(graph_id="g-1", materialize=lambda: SimpleNamespace(nodes=nodes))
-        return SimpleNamespace(
-            run_id="r-1",
-            status=status,
-            provenance={ADMISSION_SOURCE: source},
-            graph=graph,
-            accounting_principal_id="u-1",
-            workspace_id="ws-1",
-            project_id="proj-1",
-        )
 
     # consumer_owns / unresolvable_reason / executable_by_consumer / parked_by_consumer / resumable_by_consumer
     assert consumer_owns(_fake_run(status=RunStatus.WAITING)) is False
@@ -1089,6 +1093,14 @@ async def test_consumption_mutation_contracts() -> None:
         is plain_ctx
     )
 
+
+def test_consumption_pause_and_recovery_mutation_contracts() -> None:
+    human_reason = next(iter(HUMAN_PAUSE_REASONS))
+    timer_reason = next(iter(TIMER_RESUMABLE_PAUSE_REASONS))
+    t_resume = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+    p_with_dt = ParkedPause("nr-1", "n0", timer_reason, t_resume, {"k": "v"})
+    p_no_dt = ParkedPause("nr-1", "n0", timer_reason, None, {})
+
     # ParkedPause dataclass (frozen + slots, L447) and elapsed() boundaries (L463)
     with pytest.raises(FrozenInstanceError):
         p_with_dt.reason = "x"  # type: ignore[misc]
@@ -1143,7 +1155,10 @@ async def test_consumption_mutation_contracts() -> None:
     )
 
     reclaimed_att = SimpleNamespace(
-        status=AttemptStatus.CANCELLED, result=None, error=reclaimed_attempt_error("worker-1")
+        status=AttemptStatus.CANCELLED,
+        cancellation_cause=CancellationCause.RECOVERED,
+        result=None,
+        error=reclaimed_attempt_error("worker-1"),
     )
     assert is_reclaimed_attempt(reclaimed_att) is True  # type: ignore[arg-type]
     behind = _pause_behind_recovery(nr_wait, [att_naive, reclaimed_att])  # type: ignore[arg-type,list-item]

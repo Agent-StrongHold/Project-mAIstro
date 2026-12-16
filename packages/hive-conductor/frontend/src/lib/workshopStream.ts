@@ -87,6 +87,14 @@ export type AttemptHeartbeatPayload = {
 export type AttemptOpPayload = {
   event_type?: string;
   op?: string;
+  step?: number;
+  attempt_id?: string | null;
+  tool?: string;
+  ok?: boolean;
+  error_code?: string | null;
+  args_digest?: string;
+  pack_id?: string;
+  trust?: string;
   role?: string;
   capability?: string;
   node_id?: string;
@@ -136,12 +144,65 @@ export type SecondaryVerifyLane = {
   findings_count?: number;
 };
 
+export type HunkDecisionValue = "accept" | "reject" | "edit";
+
+export type HunkDecisionInput =
+  | HunkDecisionValue
+  | "accepted"
+  | "rejected"
+  | "edited";
+
+function assertNeverHunkDecision(value: never): never {
+  throw new Error(`Unhandled hunk decision: ${String(value)}`);
+}
+
+/** Normalize UI or canonical hunk decisions into `maistro.builders.hunk_apply.HunkDecision`. */
+export function normalizeHunkDecision(decision: HunkDecisionInput): HunkDecisionValue {
+  switch (decision) {
+    case "accept":
+    case "accepted":
+      return "accept";
+    case "reject":
+    case "rejected":
+      return "reject";
+    case "edit":
+    case "edited":
+      return "edit";
+    default:
+      return assertNeverHunkDecision(decision);
+  }
+}
+
 export type DiffReviewHunk = {
   id: string;
   path: string;
   header: string;
   diff: string;
-  decision?: "pending" | "accepted" | "rejected" | "edited";
+  file_header?: string;
+  index?: number;
+  decision?: "pending" | HunkDecisionInput;
+};
+
+export type ApplyRunHunkSpec = {
+  index: number;
+  text: string;
+};
+
+export type ApplyRunHunksRequest = {
+  file_header: string;
+  hunks: ApplyRunHunkSpec[];
+  decisions: Record<number, HunkDecisionInput>;
+  confirmed: boolean;
+  worktree_root?: string | null;
+};
+
+export type ApplyRunHunksResponse = {
+  run_id: string;
+  applied: boolean;
+  applied_indices: number[];
+  rejected_indices: number[];
+  edited_indices: number[];
+  decisions: Record<string, HunkDecisionValue>;
 };
 
 export type LocalCiCheckStatus = "pass" | "fail" | "blocked" | "timeout" | "skip";
@@ -1413,13 +1474,82 @@ export type PromotionActivationRecord = {
   promoted_at: string;
 };
 
+export type PackDiffProposalRecord = {
+  pack_id: string;
+  diff: string;
+  derived_from: string[];
+  requires_approval: boolean;
+};
+
 export type WorkshopLibraryStatusResponse = {
   workspace_id: string;
   model_packs: ModelPackTrustStatus[];
+  pack_proposals?: PackDiffProposalRecord[];
   shadow_agreement: ShadowAgreementRecord[];
   promotions: PromotionActivationRecord[];
   computed_at: string;
 };
+
+export function buildApplyHunksRequest(
+  hunks: readonly DiffReviewHunk[],
+  decisionsById: Readonly<Record<string, HunkDecisionInput>>,
+  editedDiffsById: Readonly<Record<string, string>>,
+  confirmed: boolean,
+): ApplyRunHunksRequest | null {
+  if (hunks.length === 0) return null;
+  const first = hunks[0];
+  if (!first) return null;
+  const cleanPath = first.path.replace(/^\/+/, "");
+  const fileHeader =
+    first.file_header && first.file_header.trim()
+      ? first.file_header
+      : `--- a/${cleanPath}\n+++ b/${cleanPath}\n`;
+
+  const specs: ApplyRunHunkSpec[] = [];
+  const decisions: Record<number, HunkDecisionValue> = {};
+
+  for (let idx = 0; idx < hunks.length; idx++) {
+    const hunk = hunks[idx];
+    if (!hunk) continue;
+    const hunkIndex = typeof hunk.index === "number" && Number.isInteger(hunk.index) && hunk.index >= 0 ? hunk.index : idx;
+    const body = editedDiffsById[hunk.id] ?? hunk.diff;
+    const text = body.endsWith("\n") ? body : `${body}\n`;
+    specs.push({ index: hunkIndex, text });
+
+    const rawDecision = decisionsById[hunk.id] ?? (hunk.decision && hunk.decision !== "pending" ? hunk.decision : undefined);
+    if (rawDecision) {
+      decisions[hunkIndex] = normalizeHunkDecision(rawDecision);
+    }
+  }
+
+  return {
+    file_header: fileHeader,
+    hunks: specs,
+    decisions,
+    confirmed,
+  };
+}
+
+export async function applyRunHunks(
+  runId: string,
+  payload: ApplyRunHunksRequest,
+  poster: <T>(path: string, body?: unknown) => Promise<T> = apiPost,
+): Promise<ApplyRunHunksResponse> {
+  const normalizedDecisions: Record<number, HunkDecisionValue> = {};
+  for (const [rawIdx, decision] of Object.entries(payload.decisions)) {
+    const numericIdx = Number(rawIdx);
+    if (Number.isInteger(numericIdx) && numericIdx >= 0) {
+      normalizedDecisions[numericIdx] = normalizeHunkDecision(decision);
+    }
+  }
+  return poster<ApplyRunHunksResponse>(
+    `/v1/dag-runs/${encodeURIComponent(runId)}/hunks/apply`,
+    {
+      ...payload,
+      decisions: normalizedDecisions,
+    },
+  );
+}
 
 export async function fetchWorkshopAutoActions(
   workspaceId: string,

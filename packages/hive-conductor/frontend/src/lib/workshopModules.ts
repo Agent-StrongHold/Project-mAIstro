@@ -26,6 +26,9 @@ import type {
 import type { AssistPreferences } from "./assist.ts";
 import type { AttentionItem } from "./attention.ts";
 import type {
+  ApplyRunHunksRequest,
+  ApplyRunHunksResponse,
+  HunkDecisionInput,
   RunEvidenceBundle,
   WorkshopAutoActionRule,
   WorkshopLibraryStatusResponse,
@@ -514,7 +517,12 @@ export function deriveRetroConsensus(retros: readonly WorkshopRetroRecord[]): st
 
 /* ── Shared Phase 1 & Phase 2 Module Prop Types (kept in src/lib/ for typed-client ratchet) ── */
 
-export type HunkDecisionKind = "accepted" | "rejected" | "edited";
+export type HunkDecisionKind = HunkDecisionInput;
+
+export type HunkApplyFeedback = {
+  kind: "ok" | "error";
+  message: string;
+};
 
 export type TrunkIncidentActionKind = "pause_affected" | "resume_when_green";
 
@@ -553,6 +561,10 @@ export type DiffReviewModuleProps = {
     decision: HunkDecisionKind,
     editedDiff?: string,
   ) => Promise<void> | void;
+  onApplyHunks?: (
+    runId: string,
+    payload: ApplyRunHunksRequest,
+  ) => Promise<ApplyRunHunksResponse> | ApplyRunHunksResponse;
   mountedModules?: readonly WorkshopModuleId[];
 };
 
@@ -796,6 +808,10 @@ export type WorkshopModuleSlotProps = {
     decision: HunkDecisionKind,
     editedDiff?: string,
   ) => Promise<void> | void;
+  onApplyHunks?: (
+    runId: string,
+    payload: ApplyRunHunksRequest,
+  ) => Promise<ApplyRunHunksResponse> | ApplyRunHunksResponse;
   onSettleGate?: (req: GateSettlementRequest) => Promise<void> | void;
   onTrunkIncidentAction?: (
     signature: string,

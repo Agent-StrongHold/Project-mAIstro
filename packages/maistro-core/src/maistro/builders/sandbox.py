@@ -1,11 +1,9 @@
 """Ephemeral git-worktree sandbox for the builders DAG (SPEC-200).
 
-DEPRECATED (#2824): frozen legacy coding loop. No new consumers. Retirement target: 2026-06-30 (or when consumer migrations land). Migrate to pack-driven lanes / governed one-shot completions; delete once existing consumers are migrated.
-
-
 The sandbox creates a throwaway git worktree at /tmp/maistro-ws-{id}/,
 gives the agent a SandboxedShell locked to that directory, and tears it
-down on exit.  Nothing runs on the root filesystem.
+down on exit (optionally salvaging dirty edits for 3-way resume). Nothing
+runs on the root filesystem.
 """
 
 from __future__ import annotations
@@ -15,6 +13,7 @@ import logging
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import tempfile
 import warnings
@@ -28,6 +27,12 @@ from maistro.builders.errors import (
     OutputTruncatedWarning,
     SandboxEscapeError,
     WorkspaceTeardownError,
+)
+from maistro.builders.worktree_resume import (
+    ResumeResult,
+    SalvageBundle,
+    restore_worktree_with_salvage,
+    salvage_worktree,
 )
 
 logger = logging.getLogger(__name__)
@@ -316,12 +321,29 @@ class GitWorktreeWorkspace:
             patch = ws.diff()
     """
 
-    def __init__(self, repo_root: Path, *, base_ref: str = "HEAD") -> None:
+    def __init__(
+        self,
+        repo_root: Path,
+        *,
+        base_ref: str = "HEAD",
+        salvage_dir: Path | None = None,
+        salvage_on_error: bool = True,
+        salvage_always: bool = False,
+    ) -> None:
         self._repo_root = repo_root.resolve()
         self._base_ref = base_ref
+        self._salvage_dir = salvage_dir
+        self._salvage_on_error = salvage_on_error
+        self._salvage_always = salvage_always
         self._branch: str | None = None
         self._path: Path | None = None
         self._shell: SandboxedShell | None = None
+        self.last_salvage: SalvageBundle | None = None
+        self.last_resume: ResumeResult | None = None
+
+    @property
+    def branch(self) -> str | None:
+        return self._branch
 
     @property
     def path(self) -> Path:
@@ -335,10 +357,65 @@ class GitWorktreeWorkspace:
             raise RuntimeError("Workspace not entered")
         return self._shell
 
+    @classmethod
+    def resume_from_salvage(
+        cls,
+        repo_root: Path,
+        *,
+        branch: str,
+        salvage: SalvageBundle | None = None,
+        pr_head: str | None = None,
+        default_base: str = "origin/develop",
+        allow_fetch: bool = False,
+        worktree_path: Path | None = None,
+        salvage_dir: Path | None = None,
+        salvage_on_error: bool = True,
+        salvage_always: bool = False,
+    ) -> GitWorktreeWorkspace:
+        """Restore an interrupted Builders worktree onto *branch* with 3-way salvage re-apply."""
+        # SECURITY-REVIEW: Delegates ref validation, non-destructive 3-way apply,
+        # and symlink-confined archive extraction to worktree_resume.restore_worktree_with_salvage.
+        resolved_repo = repo_root.resolve()
+        target_path = (
+            worktree_path
+            if worktree_path is not None
+            else Path(tempfile.gettempdir()) / f"maistro-ws-resume-{uuid4().hex[:12]}"
+        )
+        resume_result = restore_worktree_with_salvage(
+            resolved_repo,
+            target_path,
+            branch,
+            salvage=salvage,
+            pr_head=pr_head,
+            default_base=default_base,
+            allow_fetch=allow_fetch,
+        )
+        ws = cls(
+            resolved_repo,
+            base_ref=resume_result.resolution.base_ref,
+            salvage_dir=salvage_dir,
+            salvage_on_error=salvage_on_error,
+            salvage_always=salvage_always,
+        )
+        ws._branch = resume_result.resolution.branch
+        ws._path = resume_result.worktree
+        ws._shell = SandboxedShell(resume_result.worktree)
+        ws.last_resume = resume_result
+        logger.info(
+            "worktree resumed path=%s branch=%s source=%s patch_applied=%s",
+            ws._path,
+            ws._branch,
+            resume_result.resolution.source.value,
+            resume_result.patch_applied,
+        )
+        return ws
+
     def __enter__(self) -> GitWorktreeWorkspace:
+        if self._path is not None and self._shell is not None:
+            return self
         uid = uuid4().hex[:12]
         self._branch = f"builders/{uid}"
-        self._path = Path(tempfile.mkdtemp(prefix=f"maistro-ws-{uid}-"))
+        self._path = Path(tempfile.mkdtemp(prefix=f"maistro-ws-{uid}-")).resolve()
         subprocess.run(  # nosec B603
             [
                 "git",
@@ -357,23 +434,36 @@ class GitWorktreeWorkspace:
         logger.info("worktree created path=%s branch=%s", self._path, self._branch)
         return self
 
-    def __exit__(self, *_: object) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None = None,
+        exc_val: BaseException | None = None,
+        exc_tb: object = None,
+    ) -> None:
+        del exc_val, exc_tb
         if self._path is None:
             return
+        should_salvage = self._salvage_dir is not None and (
+            self._salvage_always or (self._salvage_on_error and exc_type is not None)
+        )
         try:
-            subprocess.run(  # nosec B603
-                ["git", "worktree", "remove", "--force", str(self._path)],
-                cwd=self._repo_root,
-                check=True,
-                capture_output=True,
-            )
-        except subprocess.CalledProcessError as exc:
-            raise WorkspaceTeardownError(f"Worktree removal failed: {exc}") from exc
+            if should_salvage and self._salvage_dir is not None and self._path.is_dir():
+                # SECURITY-REVIEW: Capture dirty worktree diff & untracked files
+                # via fail-closed quarantine salvage before forced worktree removal.
+                self.last_salvage = salvage_worktree(self._path, self._salvage_dir)
         finally:
-            with contextlib.suppress(Exception):
-                import shutil
-
-                shutil.rmtree(self._path, ignore_errors=True)
+            try:
+                subprocess.run(  # nosec B603
+                    ["git", "worktree", "remove", "--force", str(self._path)],
+                    cwd=self._repo_root,
+                    check=True,
+                    capture_output=True,
+                )
+            except subprocess.CalledProcessError as exc:
+                raise WorkspaceTeardownError(f"Worktree removal failed: {exc}") from exc
+            finally:
+                with contextlib.suppress(Exception):
+                    shutil.rmtree(self._path, ignore_errors=True)
         logger.info("worktree removed path=%s", self._path)
 
     def diff(self) -> str:
@@ -403,22 +493,96 @@ class LocalWorktreeSandbox:
     this interface; they never touch the host filesystem directly.
     """
 
-    def __init__(self, repo_root: Path, *, base_ref: str = "HEAD") -> None:
+    def __init__(
+        self,
+        repo_root: Path,
+        *,
+        base_ref: str = "HEAD",
+        salvage_dir: Path | None = None,
+        salvage_on_error: bool = True,
+        salvage_always: bool = False,
+    ) -> None:
         self._repo_root = repo_root.resolve()
         self._base_ref = base_ref
+        self._salvage_dir = salvage_dir
+        self._salvage_on_error = salvage_on_error
+        self._salvage_always = salvage_always
         self._ws: GitWorktreeWorkspace | None = None
         self._shell: SandboxedShell | None = None
 
+    @property
+    def last_salvage(self) -> SalvageBundle | None:
+        return self._ws.last_salvage if self._ws is not None else None
+
+    @property
+    def last_resume(self) -> ResumeResult | None:
+        return self._ws.last_resume if self._ws is not None else None
+
+    @property
+    def branch(self) -> str | None:
+        return self._ws.branch if self._ws is not None else None
+
+    @classmethod
+    def resume_from_salvage(
+        cls,
+        repo_root: Path,
+        *,
+        branch: str,
+        salvage: SalvageBundle | None = None,
+        pr_head: str | None = None,
+        default_base: str = "origin/develop",
+        allow_fetch: bool = False,
+        worktree_path: Path | None = None,
+        salvage_dir: Path | None = None,
+        salvage_on_error: bool = True,
+        salvage_always: bool = False,
+    ) -> LocalWorktreeSandbox:
+        """Resume a LocalWorktreeSandbox from a quarantined SalvageBundle."""
+        ws = GitWorktreeWorkspace.resume_from_salvage(
+            repo_root,
+            branch=branch,
+            salvage=salvage,
+            pr_head=pr_head,
+            default_base=default_base,
+            allow_fetch=allow_fetch,
+            worktree_path=worktree_path,
+            salvage_dir=salvage_dir,
+            salvage_on_error=salvage_on_error,
+            salvage_always=salvage_always,
+        )
+        sandbox = cls(
+            repo_root,
+            base_ref=ws._base_ref,
+            salvage_dir=salvage_dir,
+            salvage_on_error=salvage_on_error,
+            salvage_always=salvage_always,
+        )
+        sandbox._ws = ws
+        sandbox._shell = ws.shell
+        return sandbox
+
     def __enter__(self) -> LocalWorktreeSandbox:
-        self._ws = GitWorktreeWorkspace(self._repo_root, base_ref=self._base_ref)
-        self._ws.__enter__()
+        if self._ws is None:
+            self._ws = GitWorktreeWorkspace(
+                self._repo_root,
+                base_ref=self._base_ref,
+                salvage_dir=self._salvage_dir,
+                salvage_on_error=self._salvage_on_error,
+                salvage_always=self._salvage_always,
+            )
+            self._ws.__enter__()
         self._shell = self._ws.shell
         return self
 
-    def __exit__(self, *args: object) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None = None,
+        exc_val: BaseException | None = None,
+        exc_tb: object = None,
+    ) -> None:
         if self._ws is not None:
             with contextlib.suppress(WorkspaceTeardownError):
-                self._ws.__exit__(*args)
+                self._ws.__exit__(exc_type, exc_val, exc_tb)
 
     def _require_shell(self) -> SandboxedShell:
         if self._shell is None:
@@ -427,7 +591,7 @@ class LocalWorktreeSandbox:
         return self._shell
 
     def _resolve(self, path: str) -> Path:
-        root = self._ws.path if self._ws else self._repo_root
+        root = (self._ws.path if self._ws else self._repo_root).resolve()
         resolved = (root / path).resolve()
         try:
             resolved.relative_to(root)
