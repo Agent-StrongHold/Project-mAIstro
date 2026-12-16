@@ -94,6 +94,7 @@ class _FakePgInvocationPool:
                 "revision": args[8],
                 "created_at": args[9],
                 "payload": args[10],
+                "scope_kind": args[11],
             }
             if self._claim_conflicts(row):
                 # Emulates migration 035's partial unique index
@@ -116,10 +117,21 @@ class _FakePgInvocationPool:
                 and row["binding_id"] == binding_id
                 and row["effect_key"] == effect_key
             ]
-            return _Row(payload=matches[-1]["payload"]) if matches else None
-        if "SELECT payload FROM capability_invocations WHERE invocation_id" in query:
+            return (
+                _Row(payload=matches[-1]["payload"], scope_kind=matches[-1]["scope_kind"])
+                if matches
+                else None
+            )
+        if (
+            "SELECT payload, scope_kind FROM capability_invocations WHERE invocation_id" in query
+            or "SELECT payload FROM capability_invocations WHERE invocation_id" in query
+        ):
             row = self._rows.get(args[0])
-            return _Row(payload=row["payload"]) if row is not None else None
+            return (
+                _Row(payload=row["payload"], scope_kind=row["scope_kind"])
+                if row is not None
+                else None
+            )
         raise AssertionError(f"unexpected query: {query!r}")
 
     _CLAIM_STATUSES = frozenset({"created", "running", "completed", "unknown"})
@@ -142,7 +154,7 @@ class _FakePgInvocationPool:
 
     async def execute(self, query: str, *args: Any) -> str:
         if "UPDATE capability_invocations" in query:
-            invocation_id, revision = args[-2], args[-1]
+            invocation_id, revision, scope_kind = args[9], args[10], args[11]
             existing = self._rows.get(invocation_id)
             if existing is None or existing["revision"] != revision:
                 return "UPDATE 0"
@@ -161,6 +173,7 @@ class _FakePgInvocationPool:
                 "revision": args[6],
                 "created_at": args[7],
                 "payload": args[8],
+                "scope_kind": scope_kind,
             }
             return "UPDATE 1"
         raise AssertionError(f"unexpected query: {query!r}")
@@ -182,7 +195,7 @@ class _FakePgInvocationPool:
                 and row["effect_key"] == effect_key
             ]
             # Insertion order stands in for the real query's `ORDER BY created_at`.
-            return [_Row(payload=row["payload"]) for row in matches]
+            return [_Row(payload=row["payload"], scope_kind=row["scope_kind"]) for row in matches]
         else:
             run_id, scope_value, binding_id, effect_key = args
             scope_field = "node_run_id"
@@ -195,7 +208,7 @@ class _FakePgInvocationPool:
             and row["effect_key"] == effect_key
         ]
         # Insertion order stands in for the real query's `ORDER BY created_at`.
-        return [_Row(payload=row["payload"]) for row in matches]
+        return [_Row(payload=row["payload"], scope_kind=row["scope_kind"]) for row in matches]
 
     def seed(self, invocation: Invocation) -> None:
         self._rows[invocation.invocation_id] = {
@@ -210,6 +223,7 @@ class _FakePgInvocationPool:
             "revision": invocation.revision,
             "created_at": invocation.created_at.timestamp(),
             "payload": invocation.model_dump_json(),
+            "scope_kind": invocation.scope_kind,
         }
 
 

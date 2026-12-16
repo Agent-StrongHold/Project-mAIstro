@@ -645,6 +645,7 @@ class MaistroYamlConfig(BaseModel):
     # -- see `maistro.types.config.ModelBindingConfig` for the shape and the
     # fail-closed default (empty authorizes nothing).
     model_bindings: list[ModelBindingConfig] = Field(default_factory=list)
+    evaluator_binding: str = ""
     # Where the provider catalog (tiers, fallback chains, cost rates, declared
     # quota allocations) is loaded from (#2614). Empty keeps the shipped
     # fail-closed default: an empty InMemoryProviderRegistry and a router
