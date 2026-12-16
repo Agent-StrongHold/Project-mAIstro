@@ -11,6 +11,7 @@ import asyncio
 import getpass
 import os
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,11 @@ from maistro.builders.graph_executor import (
     DispatchResult,
 )
 from maistro.builders.pipeline import PipelineRun, PipelineStage
+from maistro.builders.retro import (
+    DEFAULT_RETRO_MAX_CHARS,
+    AttemptRetro,
+    render_prior_attempts_context,
+)
 from maistro.config.database import resolve_database_url, to_asyncpg_dsn
 from maistro.graph.durable_runs import CanonicalDurableRunStore
 from maistro.runs.model import RunStatus
@@ -84,6 +90,7 @@ class InteractiveTurnResult:
     output: str
     raw_result: dict[str, Any] | None
     error: str = ""
+    retro: AttemptRetro | None = None
 
 
 class _ReActDispatcher:
@@ -167,6 +174,9 @@ class CanonicalInteractiveTurnExecutor:
         prompt: str,
         messages: list[dict[str, Any]],
         runner: Any,
+        prior_retros: Sequence[AttemptRetro] = (),
+        retro_max_chars: int = DEFAULT_RETRO_MAX_CHARS,
+        worktree: Path | None = None,
     ) -> InteractiveTurnResult:
         """Execute a bounded ReAct continuation as one canonical Run."""
         domain_run = PipelineRun(
@@ -182,15 +192,31 @@ class CanonicalInteractiveTurnExecutor:
                 )
             ],
         )
+        prior_ctx = (
+            render_prior_attempts_context(prior_retros, max_chars=retro_max_chars)
+            if prior_retros
+            else ""
+        )
+        effective_messages = (
+            [{"role": "system", "content": prior_ctx}, *messages] if prior_ctx else list(messages)
+        )
         domain_run.context.update(
             {
                 "prompt": prompt,
                 "repo": repo,
                 "session_id": session_id,
                 "interactive": True,
+                "capture_retros": bool(prior_retros or worktree is not None),
             }
         )
-        dispatcher = _ReActDispatcher(runner, messages)
+        if prior_ctx:
+            domain_run.context["prior_attempts_context"] = prior_ctx
+        if prior_retros:
+            domain_run.context["prior_attempt_retros"] = list(prior_retros)
+        if worktree is not None:
+            domain_run.context["worktree"] = worktree
+
+        dispatcher = _ReActDispatcher(runner, effective_messages)
         graph = PipelineGraph(
             [
                 PipelineNode(
@@ -208,12 +234,19 @@ class CanonicalInteractiveTurnExecutor:
             project_id=self._project_id,
             actor_principal_id=self._actor_principal_id,
         ).execute(graph, domain_run)
+        captured = domain_run.context.get("attempt_retros")
+        latest_retro = (
+            captured[-1]
+            if isinstance(captured, list) and captured and isinstance(captured[-1], AttemptRetro)
+            else None
+        )
         return InteractiveTurnResult(
             run_id=record.run_id,
             status=record.run.status,
             output=dispatcher.output,
             raw_result=dispatcher.raw_result,
             error=domain_run.failed_stage_error,
+            retro=latest_retro,
         )
 
 

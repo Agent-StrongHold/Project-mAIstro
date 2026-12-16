@@ -77,12 +77,25 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, cast
 
 from pydantic import BaseModel, ConfigDict
 
+from maistro.builders.retro import (
+    ATTEMPT_RETRO_EVIDENCE_KEY,
+    DEFAULT_RETRO_MAX_CHARS,
+    AttemptRetro,
+    mine_attempt_retro,
+    parse_attempt_retro,
+    render_prior_attempts_context,
+)
+from maistro.builders.verifier import (
+    VERIFICATION_REPORT_EVIDENCE_KEY,
+    VerificationReport,
+)
 from maistro.graph.definitions import Edge, Graph, Node
 from maistro.graph.durable_runs import DurableRunRecord, run_durable_graph
 from maistro.graph.node import IterationBudget
@@ -361,13 +374,130 @@ def _reserve_iteration(run: Any, budget: IterationBudget) -> None:
     raise RuntimeError(error)
 
 
+def _collect_prior_retros(context: Mapping[str, Any]) -> list[AttemptRetro]:
+    collected: list[AttemptRetro] = []
+    for key in ("prior_attempt_retros", "attempt_retros"):
+        raw = context.get(key)
+        if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+            continue
+        for item in raw:
+            if isinstance(item, AttemptRetro):
+                collected.append(item)
+            elif isinstance(item, Mapping):
+                collected.append(AttemptRetro.from_evidence_dict(item))
+    return collected
+
+
+def _prepare_stage_prompt(node: PipelineNode, run: Any) -> str:
+    retros = _collect_prior_retros(run.context)
+    if retros:
+        max_chars_raw = run.context.get("retro_max_chars", DEFAULT_RETRO_MAX_CHARS)
+        max_chars = (
+            int(max_chars_raw) if isinstance(max_chars_raw, int) else DEFAULT_RETRO_MAX_CHARS
+        )
+        prior_ctx = render_prior_attempts_context(retros, max_chars=max_chars)
+        run.context["prior_attempts_context"] = prior_ctx
+    else:
+        prior_ctx = str(run.context.get("prior_attempts_context") or "")
+
+    prompt = _build_prompt(node.prompt_template, run.context)
+    if (
+        prior_ctx
+        and "{prior_attempts_context}" not in node.prompt_template
+        and run.context.get("inject_prior_attempts", True)
+    ):
+        return f"{prior_ctx}\n\n{prompt}"
+    return prompt
+
+
+def _worktree_from_context(context: Mapping[str, Any]) -> Path | None:
+    raw = context.get("worktree")
+    if isinstance(raw, Path):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        return Path(raw)
+    return None
+
+
+def _verdict_findings_from_context(context: Mapping[str, Any]) -> tuple[str, ...]:
+    report = context.get("verification_report")
+    if isinstance(report, VerificationReport):
+        return report.findings
+    if isinstance(report, Mapping):
+        raw = report.get("findings")
+        if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)):
+            return tuple(str(item) for item in raw if str(item))
+    return ()
+
+
+def _capture_stage_retro(
+    run: Any,
+    ctx: NodeContext,
+    *,
+    stage_name: str,
+    outcome: str,
+    output: str = "",
+    error: str | None = None,
+    force_mine: bool = False,
+) -> AttemptRetro | None:
+    attempt_id = ctx.attempt_id or f"{stage_name}-{int(run.revisions.get(stage_name, 0)) + 1}"
+    retro = (
+        parse_attempt_retro(
+            output,
+            run_id=ctx.run_id,
+            attempt_id=attempt_id,
+            outcome=outcome,
+        )
+        if output
+        else None
+    )
+    if retro is None and (force_mine or error or run.context.get("capture_retros")):
+        raw_events = run.context.get("event_tail")
+        events: Sequence[Mapping[str, Any]] = (
+            raw_events
+            if isinstance(raw_events, Sequence) and not isinstance(raw_events, (str, bytes))
+            else ()
+        )
+        retro = mine_attempt_retro(
+            run_id=ctx.run_id,
+            attempt_id=attempt_id,
+            outcome=outcome,
+            worktree=_worktree_from_context(run.context),
+            event_tail=events,
+            error=error,
+            verdict_findings=_verdict_findings_from_context(run.context),
+        )
+    if retro is not None:
+        existing = run.context.setdefault("attempt_retros", [])
+        if isinstance(existing, list):
+            existing.append(retro)
+    return retro
+
+
+def _attach_stage_metadata(run: Any, ctx: NodeContext, retro: AttemptRetro | None) -> None:
+    if retro is not None:
+        ctx.result_metadata[ATTEMPT_RETRO_EVIDENCE_KEY] = retro.to_evidence_dict()
+    report = run.context.get("verification_report")
+    if isinstance(report, VerificationReport):
+        ctx.result_metadata[VERIFICATION_REPORT_EVIDENCE_KEY] = report.to_dict()
+    elif isinstance(report, Mapping) and "verdict" in report:
+        ctx.result_metadata[VERIFICATION_REPORT_EVIDENCE_KEY] = dict(report)
+
+
+def _raise_with_retro(error: str, retro: AttemptRetro | None) -> RuntimeError:
+    exc = RuntimeError(error)
+    if retro is not None:
+        cast(Any, exc).result_metadata = {ATTEMPT_RETRO_EVIDENCE_KEY: retro.to_evidence_dict()}
+    return exc
+
+
 async def _dispatch_stage(
     node: PipelineNode,
     run: Any,
     dispatcher: PipelineDispatcher,
     ctx: NodeContext,
 ) -> Any:
-    prompt = _build_prompt(node.prompt_template, run.context)
+    prompt = _prepare_stage_prompt(node, run)
     try:
         async with asyncio.timeout(node.timeout_seconds):
             result = await dispatcher.run(
@@ -380,11 +510,29 @@ async def _dispatch_stage(
     except TimeoutError as exc:
         error = f"Stage timed out after {node.timeout_seconds:.0f}s"
         run.failed_stage_error = error
-        raise RuntimeError(error) from exc
+        retro = _capture_stage_retro(
+            run,
+            ctx,
+            stage_name=node.name,
+            outcome="timed_out",
+            error=error,
+            force_mine=True,
+        )
+        raise _raise_with_retro(error, retro) from exc
 
     if not result.ok:
         run.failed_stage_error = result.error
-        raise RuntimeError(result.error or f"{node.name} failed")
+        error = result.error or f"{node.name} failed"
+        retro = _capture_stage_retro(
+            run,
+            ctx,
+            stage_name=node.name,
+            outcome="failed",
+            output=result.output,
+            error=error,
+            force_mine=True,
+        )
+        raise _raise_with_retro(error, retro)
     return result
 
 
@@ -402,15 +550,40 @@ def _route_stage_result(
     run: Any,
     result: Any,
     ledger: _RevisionLedger,
+    ctx: NodeContext | None = None,
 ) -> _StageOutput:
     if node.gate is None or node.gate(run.context):
         _unmark_skipped(run, node.name)
         ledger.mark_satisfied(node.name)
+        if ctx is not None:
+            retro = _capture_stage_retro(
+                run,
+                ctx,
+                stage_name=node.name,
+                outcome="completed",
+                output=result.output,
+            )
+            _attach_stage_metadata(run, ctx, retro)
         return _StageOutput(stage_name=node.name, text=result.output)
 
     decision = _gate_decision(graph, node, run, ledger)
+    retro = (
+        _capture_stage_retro(
+            run,
+            ctx,
+            stage_name=node.name,
+            outcome="failed" if decision.halt_error is not None else "needs_repair",
+            output=result.output,
+            error=decision.halt_error,
+            force_mine=True,
+        )
+        if ctx is not None
+        else None
+    )
+    if ctx is not None:
+        _attach_stage_metadata(run, ctx, retro)
     if decision.halt_error is not None:
-        raise RuntimeError(decision.halt_error)
+        raise _raise_with_retro(decision.halt_error, retro)
     if decision.route == "proceed":
         # gate_exhausted == "continue": the gate never passed, but the run
         # moves on as if it had.
@@ -480,7 +653,7 @@ class _StageNode(BaseNode[_StageInput, _StageOutput]):
         _reserve_iteration(self._run, self._budget)
         result = await _dispatch_stage(self._node, self._run, self._dispatcher, ctx)
         await _commit_stage_result(self._node, self._run, result)
-        return _route_stage_result(self._graph, self._node, self._run, result, self._ledger)
+        return _route_stage_result(self._graph, self._node, self._run, result, self._ledger, ctx)
 
 
 def _roots(graph: PipelineGraph) -> list[PipelineNode]:

@@ -45,6 +45,16 @@ from maistro.builders.pipeline import (
     RuntimeDispatcher,
     StageStatus,
 )
+from maistro.builders.retro import (
+    ATTEMPT_RETRO_EVIDENCE_KEY,
+    DEFAULT_RETRO_MAX_CHARS,
+    AttemptRetro,
+    dedupe_retros,
+    mine_attempt_retro,
+    parse_attempt_retro,
+    render_prior_attempts_context,
+    retro_telemetry_counts,
+)
 from maistro.builders.runtime import BuildersRuntime
 from maistro.builders.services import (
     InMemoryArtifactStore,
@@ -83,12 +93,15 @@ from maistro.builders.verifier import (
 )
 
 __all__ = [
+    "ATTEMPT_RETRO_EVIDENCE_KEY",
     "BUILDER_PIPELINE",
+    "DEFAULT_RETRO_MAX_CHARS",
     "MUTATING_TOOLS",
     "READ_ONLY_TOOLS",
     "SECONDARY_VERIFY_LANES",
     "VERIFICATION_REPORT_EVIDENCE_KEY",
     "ArtifactRef",
+    "AttemptRetro",
     "BuilderAction",
     "BuilderPipeline",
     "BuildersDAG",
@@ -147,10 +160,15 @@ __all__ = [
     "check_spec_coverage",
     "compute_tree_digest",
     "coverage_gate",
+    "dedupe_retros",
     "default_builders_dag",
     "derive_acceptance_criteria",
     "intersect_read_only_permissions",
+    "mine_attempt_retro",
+    "parse_attempt_retro",
     "parse_verification_result",
+    "render_prior_attempts_context",
+    "retro_telemetry_counts",
     "review_gate",
     "run_builders_dag",
     "to_pipeline_graph",
