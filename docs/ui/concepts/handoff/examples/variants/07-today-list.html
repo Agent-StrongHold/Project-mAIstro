@@ -1,0 +1,885 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Maistro Workspaces · Concept variant 07 · Today list</title>
+<style>
+:root{
+  --bg:#ffffff; --fg:#1c1c1e; --muted:#6c6c70; --faint:#8e8e93; --line:#e5e5ea; --soft:#f2f2f7;
+  --accent:#007aff; --accent-soft:#e8f1ff; --on-accent:#ffffff; --warn:#c4291c; --warn-soft:#fdeceb;
+  --board:#eef0f4; --focus:#007aff;
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display",system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --ease:cubic-bezier(.2,.8,.2,1);
+}
+@media (prefers-color-scheme:dark){
+  :root[data-theme=system]{--pickline:#8e8e93;--bg:#000;--fg:#f2f2f7;--muted:#a1a1a6;--faint:#8e8e93;--line:#2c2c2e;--soft:#1c1c1e;--accent:#0a84ff;--accent-soft:#0d2340;--warn:#ff6961;--warn-soft:#3a1513;--board:#111214;--focus:#409cff}
+}
+:root[data-theme=dark]{--pickline:#8e8e93;--bg:#000;--fg:#f2f2f7;--muted:#a1a1a6;--faint:#8e8e93;--line:#2c2c2e;--soft:#1c1c1e;--accent:#0a84ff;--accent-soft:#0d2340;--warn:#ff6961;--warn-soft:#3a1513;--board:#111214;--focus:#409cff}
+
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.4 var(--font);letter-spacing:-.01em;overflow-x:hidden}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px;border-radius:8px}
+.vh{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:absolute;left:12px;top:-60px;background:var(--accent);color:var(--on-accent);padding:8px 14px;border-radius:10px;z-index:50}
+.skip:focus{top:10px}
+
+/* ---------- shell ---------- */
+.top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 94%,transparent);border-bottom:1px solid transparent}
+.top.scrolled{border-bottom-color:var(--line)}
+.top-in{max-width:680px;margin:0 auto;padding:10px 20px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.biz{display:flex;flex-direction:column;min-width:0;margin-right:auto}
+.biz b{font-size:15px;font-weight:600}
+.biz span{font-size:13px;color:var(--muted)}
+.seg{display:inline-flex;background:var(--soft);border-radius:10px;padding:2px;gap:2px;flex-wrap:wrap}
+.seg button{border:0;background:transparent;padding:6px 12px;border-radius:8px;font-size:14px;font-weight:500;color:var(--muted);min-height:32px}
+.seg button[aria-pressed=true],.seg button[aria-selected=true]{background:var(--bg);color:var(--fg);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.txt{border:0;background:none;color:var(--accent);font-size:15px;font-weight:500;padding:6px 8px;border-radius:8px;min-height:32px}
+.txt:hover{background:var(--accent-soft)}
+.tabs-wrap{max-width:680px;margin:0 auto;padding:6px 20px 0}
+.tabs{display:flex;gap:4px;flex-wrap:wrap}
+.tabs button{border:0;background:none;padding:8px 12px;border-radius:10px;font-size:15px;font-weight:500;color:var(--muted);min-height:36px}
+.tabs button[aria-selected=true]{color:var(--accent);background:var(--accent-soft)}
+.tabs button:hover{color:var(--fg)}
+.lockbar{max-width:680px;margin:0 auto;padding:8px 20px 0;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.crumb{font-size:14px;color:var(--muted)}
+.crumb b{color:var(--fg);font-weight:600}
+
+main{display:block}
+.col{max-width:680px;margin:0 auto;padding:8px 20px 40px}
+.pagehead{padding:18px 0 6px}
+.pagehead h1{font-size:40px;line-height:1.1;margin:0;font-weight:700;letter-spacing:-.025em}
+.pagehead .date{color:var(--muted);font-size:17px;margin-top:4px}
+
+/* Sorrel line */
+.sorrel-line{display:flex;gap:10px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.sorrel-line p{margin:0;flex:1 1 240px;min-width:0;font-size:16px}
+.sorrel-line .txt{flex:none}
+
+/* actors: shape + word, never colour alone */
+.actor{display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:600;color:var(--fg);white-space:nowrap}
+.actor::before{content:"";display:inline-block;width:10px;height:10px;flex:none}
+.a-you::before{border-radius:50%;background:var(--fg)}
+.a-sorrel::before{border-radius:3px;border:2px solid var(--fg);width:11px;height:11px}
+.a-gate::before{transform:rotate(45deg);border:2px solid var(--fg);width:8px;height:8px;margin:0 2px}
+.a-sys::before{content:"[ ]";width:auto;height:auto;font:600 11px var(--mono);color:var(--muted)}
+.a-sys{font-family:var(--mono);font-weight:500;color:var(--muted)}
+
+/* quick add */
+.qa{margin:16px 0 4px;display:flex;align-items:center;gap:10px;background:var(--soft);border-radius:14px;padding:6px 6px 6px 14px}
+.qa .plus{width:26px;height:26px;border-radius:50%;border:2px dashed var(--faint);flex:none;display:grid;place-items:center;color:var(--faint);font-size:18px;line-height:1}
+.qa input{flex:1;min-width:0;border:0;background:transparent;padding:10px 0;font-size:17px;outline:none}
+.qa input::placeholder{color:var(--faint)}
+.qa:focus-within{box-shadow:0 0 0 3px var(--focus)}
+.btn{border:0;border-radius:10px;padding:8px 14px;font-size:15px;font-weight:600;min-height:36px;background:var(--soft);color:var(--fg)}
+.btn.primary{background:var(--accent);color:var(--on-accent)}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.quiet{background:transparent;color:var(--accent);padding:8px 10px}
+.btn.quiet:hover{background:var(--accent-soft)}
+.btn.danger{background:transparent;color:var(--warn);padding:8px 10px}
+.btn:disabled{opacity:.5;cursor:default}
+.qa-preview{font-size:14px;color:var(--muted);min-height:20px;padding:4px 4px 0;overflow-wrap:anywhere}
+.qa-preview b{color:var(--fg);font-weight:600}
+.qa-preview .ex{white-space:nowrap}
+
+/* sections */
+section.list{margin-top:26px}
+.sh{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:0 0 4px}
+.sh h2{font-size:22px;font-weight:700;margin:0;letter-spacing:-.02em}
+.sh .count{font-size:15px;color:var(--muted)}
+.sh .txt{margin-left:auto}
+.sub{color:var(--muted);font-size:15px;margin:0 0 8px}
+ul.rows{list-style:none;margin:0;padding:0}
+.row{display:flex;gap:14px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--line);transition:opacity .35s var(--ease),transform .35s var(--ease)}
+.row:last-child{border-bottom:0}
+.row .body{flex:1;min-width:0}
+.row .title{font-size:17px;overflow-wrap:anywhere}
+.meta{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-size:14px;color:var(--muted);margin-top:3px}
+.meta .sep{color:var(--faint)}
+.row-acts{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}
+.row .pinbtn{flex:none;opacity:0;transition:opacity .15s}
+.row:hover .pinbtn,.row:focus-within .pinbtn{opacity:1}
+@media (hover:none){.row .pinbtn{opacity:1}}
+
+/* big round checkbox */
+.check{position:relative;flex:none;width:44px;height:44px;margin:-9px -7px -7px -7px;border:0;border-radius:50%;background:transparent;display:grid;place-items:center;padding:0;transition:transform .2s var(--ease)}
+.check::before{content:"";position:absolute;left:7px;top:7px;width:30px;height:30px;box-sizing:border-box;border-radius:50%;border:2px solid var(--faint);transition:background .2s var(--ease),border-color .2s}
+.check svg{position:relative;width:16px;height:16px;stroke:var(--on-accent);stroke-width:3;fill:none;stroke-dasharray:24;stroke-dashoffset:24;transition:stroke-dashoffset .3s .05s var(--ease)}
+.check:hover::before{border-color:var(--accent)}
+.check:focus-visible{outline-offset:-4px}
+.check[aria-checked=true]::before{background:var(--accent);border-color:var(--accent)}
+.check[aria-checked=true] svg{stroke-dashoffset:0}
+.row.checking .check{transform:scale(1.15)}
+.row.checking .title{text-decoration:line-through;color:var(--muted)}
+.row.leaving{opacity:0;transform:translateX(16px)}
+.done .title{text-decoration:line-through;color:var(--muted)}
+.justdone{display:flex;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);color:var(--muted);font-size:15px;flex-wrap:wrap}
+.justdone span{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+
+/* tier labels: word + mark */
+.tier{display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:600;white-space:nowrap}
+.tier::before{content:"";width:8px;height:8px;flex:none}
+.t-alone{color:var(--muted)} .t-alone::before{border-radius:50%;border:2px solid var(--muted)}
+.t-appr{color:var(--accent)} .t-appr::before{border-radius:2px;background:var(--accent)}
+.t-urgent{color:var(--warn)} .t-urgent::before{width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid var(--warn)}
+.age{font-variant-numeric:tabular-nums}
+
+/* needs-you items */
+.item-mark{flex:none;width:30px;height:30px;display:grid;place-items:center;margin-top:-2px}
+.item-mark i{display:block}
+.m-decision i{width:16px;height:16px;transform:rotate(45deg);border:2.5px solid var(--accent);border-radius:3px}
+.m-urgent i{width:0;height:0;border-left:10px solid transparent;border-right:10px solid transparent;border-bottom:17px solid var(--warn)}
+.m-goal i{width:22px;height:22px;border-radius:50%;border:2.5px dashed var(--accent)}
+.m-doing i{width:22px;height:22px;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--accent);animation:spin 1.4s linear infinite}
+.m-doing.fin i{animation:none;border-color:var(--muted)}
+@keyframes spin{to{transform:rotate(360deg)}}
+.why{margin-top:10px;padding:10px 12px;background:var(--soft);border-radius:12px;font-size:15px}
+.why .q{font-weight:600;margin-bottom:2px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.why p{margin:4px 0 0;overflow-wrap:anywhere}
+.why + .why{margin-top:6px}
+.ask-row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.ask-row input{flex:1 1 180px;min-width:0;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:8px 12px;font-size:15px}
+.ask-row input:focus{outline:none;box-shadow:0 0 0 3px var(--focus)}
+.decided{font-size:14px;color:var(--muted)}
+
+/* inline confirm */
+.confirm{margin-top:10px;padding:12px 14px;border-radius:12px;background:var(--soft);font-size:15px}
+.confirm.deny{background:var(--warn-soft)}
+.confirm p{margin:0 0 8px;overflow-wrap:anywhere}
+.confirm .row-acts{margin-top:0}
+.btn.warnfill{background:var(--warn);color:#fff}
+.doing-sum{font-size:15px;color:var(--muted)}
+/* trust offer */
+.offer{margin-top:14px;border:1.5px solid var(--accent);border-radius:16px;padding:14px 16px}
+.offer h3{margin:0 0 4px;font-size:17px}
+.offer p{margin:0 0 10px;font-size:15px;color:var(--muted)}
+.offer .row-acts{margin-top:0}
+
+/* top of today: pin + Sorrel fills */
+.slots{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:10px}
+.slot{display:flex;gap:12px;align-items:flex-start;padding:14px 14px 12px;border-radius:16px;min-width:0}
+.slot.pinned{background:var(--accent-soft)}
+.slot.pick{border:1.5px dashed var(--pickline,var(--faint))}
+.slot-acts{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}
+.slot.pick{flex-wrap:wrap}.slot.pick .slot-acts{flex-basis:100%;padding-left:40px;margin-top:0}
+@media (min-width:640px){.slot.pick{align-items:center;flex-wrap:nowrap}.slot.pick .slot-acts{flex-basis:auto;padding-left:0}.slot.pick .slot-acts{margin-top:0;flex:none;flex-direction:column;align-items:stretch}.slot.pick .slot-acts .btn{min-width:92px}}
+.slot.empty{border:1.5px dashed var(--line);color:var(--muted);font-size:15px}
+.slot .n{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;background:var(--bg);color:var(--muted);border:1.5px solid var(--line)}
+.slot.pinned .n{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.slot .body{flex:1;min-width:0}
+.slot .st{font-size:17px;font-weight:600;overflow-wrap:anywhere}
+.label-pin,.label-pick{display:inline-flex;align-items:center;gap:5px;font-size:13px;font-weight:700;letter-spacing:.01em}
+.label-pin{color:var(--accent)}
+.label-pin::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--accent)}
+.label-pick{color:var(--fg)}
+.label-pick::before{content:"";width:9px;height:9px;border-radius:3px;border:2px solid var(--fg)}
+.reason{font-size:15px;color:var(--muted);margin-top:4px;overflow-wrap:anywhere}
+.reason b{color:var(--fg);font-weight:600}
+.slot.fresh{animation:fresh .5s var(--ease)}
+.slot.stayed{animation:stay .7s var(--ease)}
+@keyframes fresh{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+@keyframes stay{0%,100%{box-shadow:0 0 0 0 transparent}40%{box-shadow:0 0 0 3px var(--accent)}}
+
+details.fold{margin-top:26px}
+details.fold>summary{list-style:none;cursor:pointer;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;border-radius:10px}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary h2{font-size:22px;margin:0;font-weight:700;letter-spacing:-.02em}
+details.fold>summary .chev{display:inline-block;transition:transform .2s;color:var(--faint);font-size:15px}
+details.fold[open]>summary .chev{transform:rotate(90deg)}
+.dayhead{font-size:15px;font-weight:600;color:var(--muted);margin:16px 0 0;padding-bottom:4px;border-bottom:1px solid var(--line)}
+.dayhead .rel{font-weight:500;color:var(--faint)}
+
+/* goals / know / make */
+.card-row{padding:14px 0;border-bottom:1px solid var(--line)}
+.card-row:last-child{border-bottom:0}
+.progress{height:6px;border-radius:3px;background:var(--soft);margin-top:8px;overflow:hidden}
+.progress i{display:block;height:100%;background:var(--accent);border-radius:3px}
+.src{padding:10px 0 10px 14px;border-left:2px solid var(--line);margin:8px 0 0 4px}
+.src .title{font-size:16px;font-weight:500}
+.prov{font-size:14px;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}
+.kind{font:600 12px var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
+.preview{margin-top:10px;background:var(--soft);border-radius:12px;padding:12px 14px;font-size:15px}
+.preview ol,.preview ul{margin:4px 0 0;padding-left:20px}
+.policy li{padding:8px 0;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.policy li span{flex:1 1 220px;min-width:0}
+.log-e{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid var(--line);align-items:flex-start}
+.log-e time{flex:none;width:68px;font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums;padding-top:2px}
+.log-e .body{flex:1;min-width:0}
+.log-e .what{font-size:16px;overflow-wrap:anywhere}
+.log-e.undone .what{text-decoration:line-through;color:var(--muted)}
+.inline-ask{margin-top:8px;padding:12px;background:var(--soft);border-radius:14px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:6px 12px;font-size:14px;color:var(--fg);min-height:32px}
+.chip:hover{border-color:var(--accent);color:var(--accent)}
+
+/* canvas mode */
+.canvas-wrap{max-width:none;padding:0}
+.canvas-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 20px;max-width:680px;margin:0 auto}
+.canvas-tools .hint{font-size:14px;color:var(--muted);margin-right:auto;min-width:0;flex:1 1 220px}
+.zoomval{font-size:14px;font-variant-numeric:tabular-nums;color:var(--muted);min-width:46px;text-align:center}
+.viewport{position:relative;overflow:hidden;background:var(--board);height:calc(100vh - 150px);min-height:380px;touch-action:none;cursor:grab;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.viewport:active{cursor:grabbing}
+.board{position:absolute;left:0;top:0;transform-origin:0 0}
+.board.anim{transition:transform .45s var(--ease)}
+.cpage{position:absolute;width:720px}
+.cpage .clabel{font-size:64px;font-weight:700;letter-spacing:-.03em;margin:0;color:var(--fg);line-height:1}
+.cpage .csum{font-size:40px;line-height:1.2;color:var(--muted);margin:10px 0 22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;height:48px}
+.cpage .sheet{height:900px;overflow:hidden;background:var(--bg);border-radius:28px;box-shadow:0 2px 10px rgba(0,0,0,.08);position:relative}
+.cpage .sheet::after{content:"";position:absolute;left:0;right:0;bottom:0;height:140px;background:linear-gradient(transparent,var(--bg))}
+.cpage .open{position:absolute;inset:0;z-index:2;border:0;background:transparent;border-radius:28px;cursor:zoom-in}
+.cpage .open:hover + .sheet,.cpage:hover .sheet{box-shadow:0 0 0 6px var(--accent)}
+.cpage .open:focus-visible{outline:10px solid var(--focus);outline-offset:8px}
+.cpage .inner{pointer-events:none;padding:8px 20px 0}
+
+footer{border-top:1px solid var(--line);margin-top:20px}
+.foot{max-width:680px;margin:0 auto;padding:16px 20px 28px;display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.foot .tag{font:500 12px var(--mono);letter-spacing:.02em;border:1px solid var(--line);border-radius:6px;padding:3px 8px;color:var(--muted)}
+.foot .txt{font-size:13px}
+
+/* dialogs */
+dialog{border:0;border-radius:20px;padding:0;max-width:min(520px,calc(100vw - 32px));width:100%;background:var(--bg);color:var(--fg);box-shadow:0 20px 60px rgba(0,0,0,.25)}
+dialog::backdrop{background:rgba(0,0,0,.35)}
+.dlg{padding:22px 22px 18px;max-height:calc(100vh - 60px);overflow:auto}
+.dlg h2{margin:0 0 6px;font-size:24px;letter-spacing:-.02em}
+.dlg p,.dlg li{font-size:16px}
+.dlg .muted{color:var(--muted)}
+.dlg-acts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+.keys{list-style:none;padding:0;margin:8px 0 0}
+.keys li{display:flex;gap:12px;padding:6px 0;border-bottom:1px solid var(--line);align-items:center}
+kbd{font:600 13px var(--mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 7px;min-width:28px;text-align:center;background:var(--soft)}
+.steps{display:flex;gap:6px;margin:4px 0 12px}
+.steps i{width:28px;height:4px;border-radius:2px;background:var(--line)}
+.steps i.on{background:var(--accent)}
+.legend{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:6px}
+.legend li{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:15px}
+
+@media (max-width:560px){
+  body{font-size:16px}
+  .pagehead h1{font-size:34px}
+  .top-in{padding:8px 14px;gap:8px}
+  .tabs-wrap,.col,.lockbar,.foot{padding-left:14px;padding-right:14px}
+  .canvas-tools{padding:8px 14px}
+  .tabs button{padding:8px 10px}
+  .log-e time{width:56px}
+  .biz span{display:none}
+  .top-in>.txt[data-act=about]{display:none}
+  .canvas-tools .hint{flex-basis:100%}
+  .canvas-tools .btn{padding:8px 10px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top" id="top">
+  <div class="top-in">
+    <div class="biz"><b>Rooted Craft Co</b><span>Plants and pottery · Saturday market and Etsy</span></div>
+    <div class="seg" role="group" aria-label="How pages are shown">
+      <button type="button" data-act="view" data-v="list" aria-pressed="true" title="One page at a time, with tabs (shortcut V)">List view</button>
+      <button type="button" data-act="view" data-v="canvas" aria-pressed="false" title="See every page on a zoomable board, then open one (shortcut V)">Canvas</button>
+    </div>
+    <button class="txt" type="button" data-act="help" title="Shortcuts and the intro (shortcut ?)">Help</button>
+    <button class="txt" type="button" data-act="about" title="About this direction (also in the footer)">About</button>
+  </div>
+  <nav class="tabs-wrap" id="tabsWrap" aria-label="Pages">
+    <div class="tabs" role="tablist" id="tabs"></div>
+  </nav>
+  <div class="lockbar" id="lockbar" hidden></div>
+</header>
+
+<main id="main" tabindex="-1"></main>
+
+<footer>
+  <div class="foot">
+    <span class="tag">Concept variant 07 · Today list</span>
+    <span>Scripted sample data. Nothing is sent anywhere.</span>
+    <button class="txt" type="button" data-act="about">About this direction</button>
+    <button class="txt" type="button" data-act="theme" id="themeBtn" title="Light, dark, or match your system">Theme: light</button>
+    <button class="txt" type="button" data-act="reset">Reset demo</button>
+  </div>
+</footer>
+
+<div class="vh" aria-live="polite" id="live"></div>
+
+<dialog id="dlgIntro" aria-labelledby="introH">
+  <div class="dlg" id="introBody"></div>
+</dialog>
+
+<dialog id="dlgHelp" aria-labelledby="helpH">
+  <div class="dlg">
+    <h2 id="helpH">Help</h2>
+    <p class="muted">Everything here works with a mouse, touch or keyboard.</p>
+    <ul class="keys">
+      <li><kbd>N</kbd><span>Jump to quick add</span></li>
+      <li><kbd>1</kbd>–<kbd>5</kbd><span>Today, Goals, Know, Make, Log</span></li>
+      <li><kbd>V</kbd><span>Switch between List view and Canvas</span></li>
+      <li><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd><span>On the canvas: zoom in, zoom out, fit all pages</span></li>
+      <li><kbd>Arrows</kbd><span>On the canvas: move around</span></li>
+      <li><kbd>?</kbd><span>Open this help</span></li>
+      <li><kbd>Esc</kbd><span>Close a panel, or go back to the canvas from an opened page</span></li>
+    </ul>
+    <h3 style="font-size:17px;margin:18px 0 4px">Who did what</h3>
+    <ul class="legend">
+      <li><span class="actor a-you">You</span><span class="muted">filled circle</span></li>
+      <li><span class="actor a-sorrel">Sorrel</span><span class="muted">open square, your helper</span></li>
+      <li><span class="actor a-gate">Policy gate</span><span class="muted">diamond, the rules you set</span></li>
+      <li><span class="actor a-sys">System</span><span class="muted">brackets, automatic housekeeping</span></li>
+    </ul>
+    <h3 style="font-size:17px;margin:18px 0 4px">What Sorrel may do</h3>
+    <ul class="legend">
+      <li><span class="tier t-alone">Acts alone</span><span class="muted">logged, and undoable where possible</span></li>
+      <li><span class="tier t-appr">Needs approval</span><span class="muted">waits for you; shows how long</span></li>
+      <li><span class="tier t-urgent">Urgent</span><span class="muted">has a real deadline</span></li>
+    </ul>
+    <div class="dlg-acts">
+      <button class="btn" type="button" data-act="replay">Replay the intro</button>
+      <button class="btn primary" type="button" data-act="close">Done</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dlgAbout" aria-labelledby="aboutH">
+  <div class="dlg">
+    <h2 id="aboutH">About this direction</h2>
+    <p><b>Concept variant 07 · Today list.</b> Task-first simplicity in the spirit of Things and Apple Reminders: one calm column, big round checkboxes, almost no chrome. A shop owner who is not technical should be able to live in Today all day.</p>
+    <ul>
+      <li><b>Today</b> is home: Top of Today (your pins, plus Sorrel's picks with reasons), Needs you, Sorrel is doing, your to-dos and Done today.</li>
+      <li><b>Upcoming</b> only lists work with a real due date. Undated work lives in <b>Someday</b>.</li>
+      <li><b>Know</b> and <b>Make</b> are plain secondary lists, not workspaces.</li>
+      <li><b>Canvas</b> is an optional way in: every page on one zoomable board. Open a page and you are locked into it as a normal page. People who do not want a canvas never see it; List view is the default.</li>
+    </ul>
+    <p class="muted">Trade-off: a single list hides structure. Big projects with many parts will feel flat here. This is for the owner's daily rhythm, not for planning a season.</p>
+    <div class="dlg-acts"><button class="btn primary" type="button" data-act="close">Close</button></div>
+  </div>
+</dialog>
+
+<script>
+(function(){
+'use strict';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const RM=matchMedia('(prefers-reduced-motion: reduce)');
+const NOW0=new Date(2026,11,15,10,30).getTime(), T0=Date.now();
+const now=()=>NOW0+(Date.now()-T0);
+const at=(h,m,d)=>new Date(2026,11,d||15,h,m).getTime();
+const TODAY='2026-12-15';
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const fromIso=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const addDays=(s,n)=>{const d=fromIso(s);d.setDate(d.getDate()+n);return iso(d)};
+const DAYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const fmtDate=s=>{const d=fromIso(s);return DAYS[d.getDay()]+', '+MON[d.getMonth()]+' '+d.getDate()};
+const relDay=s=>{const n=Math.round((fromIso(s)-fromIso(TODAY))/864e5);return n===0?'Today':n===1?'Tomorrow':n<7?'in '+n+' days':(w=>'in about '+w+' week'+(w>1?'s':''))(Math.round(n/7))};
+const clock=t=>{const d=new Date(t);let h=d.getHours(),m=d.getMinutes();const ap=h>=12?'PM':'AM';h=h%12||12;return h+':'+String(m).padStart(2,'0')+' '+ap};
+const ago=t=>{const m=Math.max(0,Math.floor((now()-t)/6e4));if(m<1)return 'just now';if(m<60)return m+' min';const h=Math.floor(m/60),r=m%60;if(h<24)return h+' h'+(r?' '+r+' min':'');const d=Math.floor(h/24);return d+' day'+(d>1?'s':'')};
+const until=t=>{const m=Math.max(0,Math.floor((t-now())/6e4));const h=Math.floor(m/60),r=m%60;return h?h+' h '+r+' min':r+' min'};
+const actor=a=>({you:'<span class="actor a-you">You</span>',sorrel:'<span class="actor a-sorrel">Sorrel</span>',gate:'<span class="actor a-gate">Policy gate</span>',sys:'<span class="actor a-sys">System</span>'}[a]);
+const say=msg=>{const l=$('#live');l.textContent='';setTimeout(()=>l.textContent=msg,30)};
+let uid=100;const nid=p=>p+(uid++);
+
+/* ---------------- data ---------------- */
+function fresh(){return {
+  tab:'today', view:'list', locked:false, openWhy:{}, openPreview:{}, openTopic:{k1:true}, askOpen:false, askReply:null,
+  todos:[
+    {id:'t1',title:'Water the propagation shelf',date:TODAY,done:false},
+    {id:'t2',title:'Price the new speckled planters (small, medium, large)',date:TODAY,done:false},
+    {id:'t3',title:'Call Mo about borrowing the market canopy',date:TODAY,done:false},
+    {id:'t4',title:'Pack 3 Etsy orders',date:TODAY,done:true,doneAt:at(8,40)},
+    {id:'t5',title:'Pick up the glaze order from Kiln Supply',date:'2026-12-17',done:false},
+    {id:'t6',title:'Load the van for the market',date:'2026-12-18',done:false},
+    {id:'t7',title:'Saturday market, stall 14, set up by 7:30 AM',date:'2026-12-19',done:false},
+    {id:'t8',title:'Last Etsy ship-by date for Christmas delivery',date:'2026-12-21',done:false},
+    {id:'t9',title:'Order January shipping boxes',date:'2026-12-28',done:false},
+    {id:'t10',title:'Try a terrarium workshop for spring',date:null,done:false},
+    {id:'t11',title:'Photograph the full mug range on the white backdrop',date:null,done:false},
+    {id:'t12',title:'Look into wholesale with the garden centre on Elm Street',date:null,done:false}
+  ],
+  needs:[
+    {id:'n1',type:'decision',urgent:true,title:'Reorder 40 lb of stoneware clay before the price goes up',since:at(7,20),due:at(17,0),gate:'Purchases over $150 need your OK',kind:'purchase',ok:'Sorrel places the $186 order with Kiln Supply right away. It cannot be undone here: Kiln Supply only takes cancellations by phone, until 6:00 PM today.',
+      detail:'$186 from Kiln Supply, same clay as last time. Picked up Thursday with the glaze.',
+      why:'You have about 9 lb left. The planters and mugs for Saturday use roughly 12 lb, and Kiln Supply raises the price 14% tomorrow (their email from Dec 11).',
+      wait:'If you wait until tomorrow it costs about $26 more. If you wait past Thursday you miss the pickup you already have and would pay $18 delivery.'},
+    {id:'n2',type:'decision',title:'Post the updated Etsy listing for Fern mugs (new photos, same price)',since:at(9,50),gate:'Public listing changes need your OK',kind:'listing',ok:'Sorrel posts the new photos right away. You can revert it from the Log.',
+      detail:'Replaces 3 old photos with the 5 from Sunday. Title and price unchanged.',
+      why:'The new photos show the glaze colour truer. Listings with 5+ photos in your shop get about twice the favourites.',
+      wait:'Nothing breaks. The old photos stay up. Holiday traffic peaks this week, so sooner is better.'},
+    {id:'n3',type:'goal',title:'Sell out the succulent trays at Saturday\'s market',since:at(11,10,14),
+      reason:'Last two markets you brought 30 trays and sold 21 and 24. Sorrel thinks 26 trays priced at $12 would sell out by noon.'},
+    {id:'n4',type:'decision',title:'Email 12 market regulars your holiday hours',since:at(8,25),gate:'Messages to customers need your OK',kind:'message',ok:'Sorrel sends the email to 12 people right away. Sent emails cannot be unsent.',
+      detail:'Short note: open Dec 19 and Dec 23, closed Dec 26. Sent from your shop email.',
+      why:'Three regulars asked last week whether you are open the week of Christmas.',
+      wait:'People plan their market trips on Friday. After Friday the note is less useful.'}
+  ],
+  doing:[
+    {id:'d1',title:'Tagging 14 new Etsy photos with plant names',since:at(9,50),state:'running',undo:true},
+    {id:'d2',title:'Answered an Etsy buyer\'s shipping question (Order #4471)',since:at(10,5),state:'done',undo:false,note:'Sent messages cannot be unsent. Policy lets Sorrel answer routine shipping questions.'},
+    {id:'d3',title:'Moved 3 low-stock items to your Restock list',since:at(10,12),state:'done',undo:true}
+  ],
+  slots:[{kind:'pin',title:'Market prep checklist',from:'Make · Doc'},null,null],
+  pool:[
+    {id:'p1',title:'Decide on the clay reorder',reason:'The price rises tomorrow and you have <b>until 5:00 PM today</b>.',go:'today'},
+    {id:'p2',title:'Last Etsy ship-by date is Monday, Dec 21',reason:'That is <b>6 days away</b>. 4 orders are open.',go:'today'},
+    {id:'p3',title:'Fern mugs: 2 left in stock',reason:'They are your best seller this month and <b>sell about 3 a week</b>.',go:'make'},
+    {id:'p4',title:'Sorrel\'s goal idea has waited a day',reason:'It is about <b>Saturday\'s market</b>, so it matters before Friday.',go:'goals'},
+    {id:'p5',title:'2 new sources in Holiday pricing',reason:'They change your <b>planter price range</b>, which you price today.',go:'know'}
+  ],
+  dismissed:[],
+  goals:[
+    {id:'g1',title:'Be ready for the Saturday market',by:'2026-12-19',owner:'you',done:2,total:5},
+    {id:'g2',title:'Ship every Christmas Etsy order on time',by:'2026-12-21',owner:'you',done:7,total:11},
+    {id:'g3',title:'Grow the Etsy shop to 50 listings',by:null,owner:'you',done:38,total:50}
+  ],
+  proposedGoals:[
+    {id:'pg2',title:'Start a simple restock alert for best sellers',reason:'You ran out of Fern mugs twice this autumn. Sorrel could warn you at 3 left.',since:at(16,0,13)}
+  ],
+  topics:[
+    {id:'k1',title:'Holiday pricing for handmade planters',by:'sorrel',updated:at(9,15),sources:[
+      {t:'Etsy search: speckled stoneware planter, 6 inch',where:'etsy.com · 9 listings compared',who:'sorrel',when:'Dec 12',why:'Prices ranged $28 to $46, median $34.'},
+      {t:'Your own sales, Oct to Nov',where:'Your Etsy and market records',who:'sys',when:'Dec 14',why:'Medium planters sold fastest at $32.'},
+      {t:'Craft Fair Pricing Guide (blog post)',where:'makersbiz blog · read Dec 15',who:'sorrel',when:'Today',why:'Suggests pricing at 4x materials for wheel-thrown work.',isNew:true},
+      {t:'Note from Lena at stall 9',where:'You typed this',who:'you',when:'Dec 5',why:'"People balk above $40 at the market."'},
+      {t:'Garden centre price list photo',where:'Photo you saved · Elm Street',who:'you',when:'Today',why:'Machine-made planters at $19 to $24.',isNew:true}
+    ]},
+    {id:'k2',title:'Which succulents sell best in winter',by:'you',updated:at(14,0,10),sources:[
+      {t:'Market sales notebook, last 8 Saturdays',where:'Your notes',who:'you',when:'Dec 10',why:'Echeveria and haworthia outsell jade 2 to 1.'},
+      {t:'Succulent care in low light (article)',where:'gardening extension service',who:'sorrel',when:'Dec 9',why:'Haworthia tolerates indoor winter light best.'}
+    ]}
+  ],
+  makes:[
+    {id:'m1',kind:'Doc',title:'Market prep checklist',status:'Yours · edited yesterday',outline:['Canopy and weights (ask Mo)','Price cards: planters, mugs, succulents','Card reader charged','Float: $120 in small notes','Wrapping paper and boxes']},
+    {id:'m2',kind:'Deck',title:'Holiday lookbook for the Etsy shop banner',status:'Sorrel is drafting · 6 of 9 slides',by:'sorrel',outline:['Cover: "Gifts that grow"','Fern mugs','Speckled planters','Succulent trays','Gift wrap option']},
+    {id:'m3',kind:'Video',title:'30-second repotting reel',status:'Rough cut ready for you to watch',by:'sorrel',outline:['0:00 hands and soil','0:08 lift the plant','0:16 into a speckled planter','0:24 shop name and Etsy link']}
+  ],
+  trust:{listing:2,message:0,purchase:0}, trustOffer:null, earned:[],
+  log:[
+    {id:'l1',t:at(8,40),actor:'you',text:'Checked off "Pack 3 Etsy orders"'},
+    {id:'l2',t:at(9,50),actor:'sorrel',text:'Started tagging 14 new Etsy photos',by:'Policy: acts alone'},
+    {id:'l3',t:at(10,5),actor:'sorrel',text:'Answered a shipping question on Order #4471',by:'Policy: routine shipping answers'},
+    {id:'l4',t:at(10,12),actor:'sorrel',text:'Moved 3 low-stock items to Restock',by:'Policy: acts alone',undo:'d3'},
+    {id:'l0',t:at(6,0),actor:'sys',text:'Synced 2 new Etsy orders'},
+    {id:'lp',t:at(15,20,14),actor:'you',text:'Approved a listing update: Speckled planter photos',by:'Decided by you'},
+    {id:'lq',t:at(11,2,12),actor:'you',text:'Approved a listing update: Succulent tray price card',by:'Decided by you'}
+  ],
+  recent:null
+};}
+let S=load()||fresh();
+function load(){try{const v=localStorage.getItem('v07-view');const s=fresh();if(v==='canvas')s.view='canvas';return s}catch(e){return null}}
+function persistView(){try{localStorage.setItem('v07-view',S.view)}catch(e){}}
+function log(actor,text,by,undo){S.log.unshift({id:nid('l'),t:now(),actor,text,by,undo})}
+
+/* fill empty slots from the pool, never touching pins */
+function refill(){
+  const used=new Set(S.slots.filter(Boolean).map(s=>s.id));
+  S.slots=S.slots.map(s=>{
+    if(s)return s;
+    const next=S.pool.find(p=>!used.has(p.id)&&!S.dismissed.includes(p.id)&&!(p.cond&&!p.cond()));
+    if(!next)return null;used.add(next.id);return Object.assign({kind:'pick',fresh:true},next);
+  });
+}
+S.pool[0].cond=()=>S.needs.some(n=>n.id==='n1');
+S.pool[3].cond=()=>S.needs.some(n=>n.id==='n3');
+refill();S.slots.forEach(s=>s&&(s.fresh=false));
+
+/* ---------------- quick add parser ---------------- */
+function parseQuick(raw){
+  let t=raw.trim(),owner='you',date=TODAY,m,matched=null;
+  if((m=t.match(/^(?:ask\s+)?sorrel(?:\s+to)?\s*[,:]?\s+/i))){owner='sorrel';t=t.slice(m[0].length)}
+  const take=re=>{const mm=t.match(re);if(mm){t=(t.slice(0,mm.index)+' '+t.slice(mm.index+mm[0].length));return mm}return null};
+  if(take(/\b(?:on\s+)?someday\b/i)){date=null;matched='someday'}
+  else if(take(/\b(today|tonight)\b/i)){date=TODAY;matched='date'}
+  else if(take(/\b(?:on\s+|by\s+)?tomorrow\b/i)){date=addDays(TODAY,1);matched='date'}
+  else if(take(/\bnext week\b/i)){let d=TODAY;do{d=addDays(d,1)}while(fromIso(d).getDay()!==1);date=d;matched='date'}
+  else if((m=take(/\b(?:(?:on|by|this|next|due)\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday|sun|mon|tues|tue|wed|thurs|thu|fri|sat)\b/i))){
+    const k=m[1].slice(0,3).toLowerCase();const target=['sun','mon','tue','wed','thu','fri','sat'].indexOf(k);
+    let d=TODAY;do{d=addDays(d,1)}while(fromIso(d).getDay()!==target);date=d;matched='date'}
+  else if((m=take(/\b(?:(?:on|by|due)\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b/i))){
+    const mo=MON.map(x=>x.toLowerCase()).indexOf(m[1].slice(0,3).toLowerCase());let d=new Date(2026,mo,+m[2]);if(iso(d)<TODAY)d=new Date(2027,mo,+m[2]);date=iso(d);matched='date'}
+  else if((m=take(/\b(?:(?:on|by|due)\s+)?(\d{1,2})\/(\d{1,2})\b/))){let d=new Date(2026,+m[1]-1,+m[2]);if(iso(d)<TODAY)d=new Date(2027,+m[1]-1,+m[2]);date=iso(d);matched='date'}
+  t=t.replace(/\s{2,}/g,' ').replace(/\s+(by|on|due)\s*$/i,'').trim();
+  if(t)t=t[0].toUpperCase()+t.slice(1);
+  return {title:t,owner,date,matched};
+}
+function previewText(p){
+  if(!p.title)return 'Try: <b class="ex">Repot the ferns Friday</b>, <b class="ex">Sorrel, draft a thank-you note</b>, or <b class="ex">Workshop idea someday</b>.';
+  const when=p.date===null?'<b>Someday</b> (no date)':p.date===TODAY?'<b>Today</b>':'<b>'+esc(fmtDate(p.date))+'</b>';
+  const who=p.owner==='sorrel'?' · for <b>Sorrel</b>, who will ask your OK first':' · for <b>you</b>';
+  const tip=p.matched?'':(p.date===TODAY?' · add a day like "Friday", or "someday" to leave it undated':'');
+  return 'Adds “'+esc(p.title)+'” to '+when+who+tip+'. Press Return.';
+}
+
+/* ---------------- render: pieces ---------------- */
+function sorrelLine(text,fid){
+  return `<div class="sorrel-line">${actor('sorrel')}<p>${text}</p><button class="txt" type="button" data-act="ask" data-fid="${fid||'ask'}" aria-expanded="${S.askOpen}">Ask Sorrel</button></div>${S.askOpen?askPanel():''}`;
+}
+const ASKS={
+  today:[['What should I do first?','Decide the clay reorder first: it is the only thing with a deadline today (5:00 PM). Then price the speckled planters, because the new sources in Know change the range.'],['What did you do this morning?','I tagged photos (still going), answered one shipping question, and moved 3 low-stock items to Restock. All of it is in the Log, and the Restock move can be undone.']],
+  goals:[['Why did you propose that goal?','Your last two markets left 6 to 9 trays unsold. A clear target helps me plan how many to pot this week.'],['Can you track progress for me?','Yes. I count checked-off to-dos linked to each goal. I never mark a goal done myself.']],
+  know:[['Summarise holiday pricing','Most similar planters sell for $28 to $46 online. Your own medium size moved fastest at $32. At the market, people hesitate above $40.'],['Which source is weakest?','The blog post: it is general advice, not about planters. I kept it, but I lean on your own sales first.']],
+  make:[['Is the reel ready to post?','It is a rough cut. You need to watch it and approve before anything is posted; posting publicly always asks you first.'],['What is left on the lookbook?','3 slides: gift wrap, shipping dates, and a closing slide. About an hour of my time.']],
+  log:[['What can you do without asking?','Tag photos, answer routine shipping questions, and move low-stock items. Anything public, any purchase, and any message to customers asks you first unless you choose otherwise.'],['Can I undo everything?','Not everything. Sent messages and completed orders cannot be taken back, so those always say so instead of showing Undo.']]
+};
+function askPanel(){
+  const a=ASKS[S.tab]||ASKS.today;
+  return `<div class="inline-ask"><div class="chips">${a.map((x,i)=>`<button class="chip" type="button" data-act="askq" data-i="${i}" data-fid="askq${i}">${esc(x[0])}</button>`).join('')}</div>
+  <form class="ask-row" data-form="askfree"><label class="vh" for="askfree">Ask Sorrel anything about this page</label><input id="askfree" placeholder="Or ask in your own words" autocomplete="off"><button class="btn" type="submit">Ask</button></form>
+  ${S.askReply?`<div class="why" style="background:var(--bg);margin-top:10px"><div class="q">${actor('sorrel')}<span class="muted" style="font-weight:500;color:var(--muted)">${esc(S.askReply.q)}</span></div><p>${esc(S.askReply.a)}</p></div>`:''}</div>`;
+}
+function tierOf(n){
+  if(n.urgent)return `<span class="tier t-urgent">Urgent · due ${clock(n.due)} today</span>`;
+  if(n.type==='goal')return `<span class="tier t-appr">Proposed goal · your call</span>`;
+  return `<span class="tier t-appr">Needs approval</span>`;
+}
+function slotsHtml(){
+  return `<section class="list" aria-label="Top of Today">
+    <div class="sh"><h2>Top of Today</h2><button class="txt" type="button" data-act="repick" data-fid="repick" title="Sorrel re-fills the open spots. Your pins stay exactly where they are.">Sorrel, re-pick</button></div>
+    <p class="sub">Pin what you want up here. Any spot you leave open, Sorrel fills with what matters now and tells you why.</p>
+    <ol class="slots">${S.slots.map((s,i)=>{
+      if(!s)return `<li class="slot empty"><span class="n" aria-hidden="true">${i+1}</span><div class="body">Open spot. Sorrel has nothing else worth your attention right now. Use <b>Pin</b> on any to-do to put it here.</div></li>`;
+      if(s.kind==='pin')return `<li class="slot pinned${s.stayed?' stayed':''}"><span class="n" aria-hidden="true">${i+1}</span><div class="body"><div class="st">${esc(s.title)}</div><div class="meta"><span class="label-pin">Pinned by you</span><span class="sep">·</span><span>${esc(s.from)}</span><span class="sep">·</span><span>stays put</span></div></div><button class="btn quiet" type="button" data-act="unpin" data-i="${i}" data-fid="unpin${i}" aria-label="Unpin ${esc(s.title)}">Unpin</button></li>`;
+      return `<li class="slot pick${s.fresh?' fresh':''}"><span class="n" aria-hidden="true">${i+1}</span><div class="body"><div class="meta" style="margin-top:0"><span class="label-pick">Sorrel picked</span></div><div class="st" style="margin-top:2px">${esc(s.title)}</div><div class="reason">Why: ${s.reason}</div></div>
+        <div class="slot-acts"><button class="btn" type="button" data-act="pinpick" data-i="${i}" data-fid="pinpick${i}" title="Keep this here. Sorrel will not move it.">Pin</button><button class="btn quiet" type="button" data-act="notthis" data-i="${i}" data-fid="notthis${i}" title="Sorrel offers the next most useful thing">Not this</button>${s.go!=='today'?`<button class="btn quiet" type="button" data-act="tab" data-t="${s.go}">Open</button>`:''}</div></li>`;
+    }).join('')}</ol></section>`;
+}
+function confirmHtml(n,actsHtml){
+  const c=S.confirm;if(!c||c.id!==n.id)return actsHtml;
+  const msg=c.ok?(n.ok||(n.type==='sorreltask'?'Sorrel starts right away. You can stop and undo it from Sorrel is doing.':'Sorrel goes ahead.')):'Sorrel will not do this. It is noted in the Log, and Sorrel may ask again if something changes.';
+  return `<div class="confirm${c.ok?'':' deny'}" role="group" aria-label="${c.ok?'Confirm approval':'Confirm denial'}"><p><b>${c.ok?'Approve':'Deny'} this?</b> ${esc(msg)}</p><div class="row-acts"><button class="btn ${c.ok?'primary':'warnfill'}" type="button" data-act="${c.ok?'approve-yes':'deny-yes'}" data-id="${n.id}" data-fid="cf${n.id}">${c.ok?'Yes, approve':'Yes, deny'}</button><button class="btn quiet" type="button" data-act="confirm-cancel" data-id="${n.id}" data-fid="cc${n.id}">Cancel</button></div></div>`;
+}
+function needsHtml(){
+  const items=S.needs.slice().sort((a,b)=>(b.urgent?1:0)-(a.urgent?1:0));
+  const offer=S.trustOffer?`<div class="offer" role="region" aria-label="Offer from Sorrel"><h3>You have approved 3 listing updates in a row.</h3><p>Want Sorrel to post listing updates on its own from now on? Each one is logged, can be reverted from the Log, and you can take this back any time.</p><div class="row-acts"><button class="btn primary" type="button" data-act="trust-yes" data-fid="trusty">Yes, Sorrel can do these</button><button class="btn quiet" type="button" data-act="trust-no">Keep asking me</button></div></div>`:'';
+  return `<section class="list" aria-label="Needs you">
+    <div class="sh"><h2>Needs you</h2><span class="count">${items.length||'Nothing waiting'}</span></div>
+    ${items.length?'<p class="sub">Things Sorrel or your rules are waiting on. Each shows how long it has waited.</p>':'<p class="sub">You are all caught up. Sorrel will put anything new here.</p>'}
+    ${offer}
+    <ul class="rows">${items.map(n=>{
+      const ow=S.openWhy[n.id]||{};
+      if(n.type==='goal')return `<li class="row"><span class="item-mark m-goal" aria-hidden="true"><i></i></span><div class="body"><div class="title">${esc(n.title)}</div>
+        <div class="meta">${actor('sorrel')}<span>proposes a goal</span><span class="sep">·</span>${tierOf(n)}<span class="sep">·</span><span class="age">waiting ${ago(n.since)}</span></div>
+        <div class="reason">${esc(n.reason)}</div>
+        <div class="row-acts"><button class="btn primary" type="button" data-act="goal-yes" data-id="${n.id}" data-fid="gy${n.id}">Accept goal</button><button class="btn quiet" type="button" data-act="goal-no" data-id="${n.id}">Not now</button></div></div></li>`;
+      if(n.type==='sorreltask')return `<li class="row"><span class="item-mark m-decision" aria-hidden="true"><i></i></span><div class="body"><div class="title">${esc(n.title)}</div>
+        <div class="meta">${actor('sorrel')}<span>will do this</span><span class="sep">·</span>${actor('gate')}<span>new kinds of work ask first</span><span class="sep">·</span>${tierOf(n)}<span class="sep">·</span><span class="age">waiting ${ago(n.since)}</span>${n.date?`<span class="sep">·</span><span>due ${esc(fmtDate(n.date))}</span>`:'<span class="sep">·</span><span>no date</span>'}</div>
+        ${confirmHtml(n,`<div class="row-acts"><button class="btn primary" type="button" data-act="approve" data-id="${n.id}" data-fid="ap${n.id}">Approve</button><button class="btn danger" type="button" data-act="deny" data-id="${n.id}" data-fid="dn${n.id}">Deny</button></div>`)}</div></li>`;
+      return `<li class="row"><span class="item-mark ${n.urgent?'m-urgent':'m-decision'}" aria-hidden="true"><i></i></span><div class="body"><div class="title">${esc(n.title)}</div>
+        <div class="meta">${tierOf(n)}<span class="sep">·</span><span class="age">waiting ${ago(n.since)}</span>${n.urgent?`<span class="sep">·</span><span class="age">${until(n.due)} left</span>`:''}</div>
+        <div class="meta">${actor('sorrel')}<span>asks</span><span class="sep">·</span>${actor('gate')}<span>${esc(n.gate)}</span></div>
+        <div class="reason">${esc(n.detail)}</div>
+        ${ow.why?`<div class="why"><div class="q">You asked: Why this?</div><p>${actor('sorrel')} ${esc(n.why)}</p></div>`:''}
+        ${ow.wait?`<div class="why"><div class="q">You asked: What if I wait?</div><p>${actor('sorrel')} ${esc(n.wait)}</p></div>`:''}
+        ${(ow.free||[]).map(f=>`<div class="why"><div class="q">You asked: ${esc(f)}</div><p>${actor('sorrel')} Good question. In short: ${esc(n.why)} If you want, deny it and tell me what to change.</p></div>`).join('')}
+        ${confirmHtml(n,`<div class="row-acts">
+          <button class="btn quiet" type="button" data-act="why" data-k="why" data-id="${n.id}" data-fid="why${n.id}" aria-expanded="${!!ow.why}">Why this?</button>
+          <button class="btn quiet" type="button" data-act="why" data-k="wait" data-id="${n.id}" data-fid="wait${n.id}" aria-expanded="${!!ow.wait}">What if I wait?</button>
+          <button class="btn quiet" type="button" data-act="why" data-k="ask" data-id="${n.id}" data-fid="ask${n.id}" aria-expanded="${!!ow.ask}">Ask something else</button>
+          <button class="btn primary" type="button" data-act="approve" data-id="${n.id}" data-fid="ap${n.id}">Approve</button>
+          <button class="btn danger" type="button" data-act="deny" data-id="${n.id}" data-fid="dn${n.id}">Deny</button>
+        </div>`)}
+        ${ow.ask?`<form class="ask-row" data-form="nask" data-id="${n.id}"><label class="vh" for="nask${n.id}">Your question about this decision</label><input id="nask${n.id}" data-fid="naskin${n.id}" placeholder="e.g. Is there a cheaper supplier?" autocomplete="off"><button class="btn" type="submit">Ask</button></form>`:''}
+      </div></li>`;
+    }).join('')}</ul></section>`;
+}
+function doingHtml(){
+  const run=S.doing.filter(d=>d.state==='running').length,fin=S.doing.length-run;
+  return `<details class="fold" data-fold="doing"${S.foldDoing?' open':''}><summary data-fid="sumdoing"><span class="chev" aria-hidden="true">›</span><h2>Sorrel is doing</h2><span class="doing-sum">${run} working · ${fin} finished${S.foldDoing?'':' · show'}</span></summary>
+    <p class="sub" style="margin-top:6px">Work your rules let Sorrel do alone. Every step is logged, and Undo shows where it really works.</p>
+    <ul class="rows">${S.doing.map(d=>`<li class="row"><span class="item-mark m-doing${d.state!=='running'?' fin':''}" aria-hidden="true"><i></i></span><div class="body"><div class="title">${esc(d.title)}</div>
+      <div class="meta"><span class="tier t-alone">Acts alone</span><span class="sep">·</span><span class="age">${d.state==='running'?'working for '+ago(d.since):'done '+ago(d.since)+' ago'}</span>${d.state==='undone'?'<span class="sep">·</span><span>undone by you</span>':''}</div>
+      ${d.note?`<div class="reason">${esc(d.note)}</div>`:''}
+      ${d.undo&&d.state!=='undone'?`<div class="row-acts"><button class="btn quiet" type="button" data-act="undo-doing" data-id="${d.id}" data-fid="ud${d.id}">${d.state==='running'?'Stop and undo':'Undo'}</button></div>`:''}
+    </div></li>`).join('')}</ul></details>`;
+}
+function todoRow(t,opts){
+  opts=opts||{};
+  if(S.recent&&S.recent.id===t.id&&t.done&&!opts.inDone)return `<li class="justdone" data-fid="jd${t.id}"><span>Done: ${esc(t.title)}. Moved to Done today.</span><button class="btn quiet" type="button" data-act="uncheck" data-id="${t.id}" data-fid="un${t.id}">Undo</button></li>`;
+  const metaBits=[];
+  if(opts.showDate&&t.date)metaBits.push(esc(fmtDate(t.date)));
+  if(t.owner==='sorrel')metaBits.push('Sorrel');
+  if(t.done&&t.doneAt)metaBits.push('Done at '+clock(t.doneAt));
+  const pinned=S.slots.some(s=>s&&s.kind==='pin'&&s.ref===t.id);
+  return `<li class="row${t.done?' done':''}" data-row="${t.id}">
+    <button class="check" type="button" role="checkbox" aria-checked="${t.done}" data-act="check" data-id="${t.id}" data-fid="ck${t.id}" aria-label="${t.done?'Mark not done':'Mark done'}: ${esc(t.title)}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg></button>
+    <div class="body"><div class="title">${esc(t.title)}</div>${metaBits.length?`<div class="meta">${metaBits.map(b=>`<span>${b}</span>`).join('<span class="sep">·</span>')}</div>`:''}</div>
+    ${!t.done&&!opts.noPin?`<button class="btn quiet pinbtn" type="button" data-act="pintodo" data-id="${t.id}" data-fid="pt${t.id}" aria-label="${pinned?'Pinned':'Pin to Top of Today'}: ${esc(t.title)}" ${pinned?'disabled':''}>${pinned?'Pinned':'Pin'}</button>`:''}
+  </li>`;
+}
+function todayHtml(){
+  const mine=S.todos.filter(t=>t.date===TODAY&&(!t.done||(S.recent&&S.recent.id===t.id)));
+  const done=S.todos.filter(t=>t.done&&t.doneAt&&iso(new Date(t.doneAt))===TODAY).sort((a,b)=>b.doneAt-a.doneAt);
+  const up=S.todos.filter(t=>t.date&&t.date>TODAY&&!t.done).sort((a,b)=>a.date<b.date?-1:1);
+  const some=S.todos.filter(t=>t.date===null&&!t.done);
+  const groups={};up.forEach(t=>(groups[t.date]=groups[t.date]||[]).push(t));
+  const urgent=S.needs.find(n=>n.urgent);
+  const line=urgent?`Morning. <b>${S.needs.length} thing${S.needs.length>1?'s':''} need${S.needs.length>1?'':'s'} you</b>, and the clay reorder has a deadline at ${clock(urgent.due)}. Everything else can wait for your coffee.`:S.needs.length?`Nothing urgent. ${S.needs.length} thing${S.needs.length>1?'s':''} waiting on you when you have a minute.`:`Nothing is waiting on you. I will keep going on the photos.`;
+  return `<div class="pagehead"><h1>Today</h1><div class="date">${fmtDate(TODAY)}</div></div>
+  ${sorrelLine(line,'askToday')}
+  <form class="qa" data-form="quick" autocomplete="off"><span class="plus" aria-hidden="true">+</span><label class="vh" for="quick">Quick add a to-do. Write it naturally, with a day if it has one.</label><input id="quick" data-fid="quick" placeholder="Add a to-do…" aria-describedby="qaPrev"><button class="btn primary" type="submit">Add</button></form>
+  <div class="qa-preview" id="qaPrev">${previewText(parseQuick(''))}</div>
+  ${slotsHtml()}
+  ${needsHtml()}
+  ${doingHtml()}
+  <section class="list" aria-label="Your to-dos today"><div class="sh"><h2>Your to-dos</h2><span class="count">${mine.filter(t=>!t.done).length} left today</span></div>
+    ${mine.length?`<ul class="rows">${mine.map(t=>todoRow(t)).join('')}</ul>`:'<p class="sub">All done for today. Nice.</p>'}</section>
+  <details class="fold"${S.foldDone===false?'':' open'} data-fold="done"><summary data-fid="sumdone"><span class="chev" aria-hidden="true">›</span><h2>Done today</h2><span class="count" style="color:var(--muted);font-size:15px">${done.length}</span></summary>
+    ${done.length?`<ul class="rows">${done.map(t=>todoRow(t,{inDone:true,noPin:true})).join('')}</ul>`:'<p class="sub">Nothing yet.</p>'}</details>
+  <section class="list" aria-label="Upcoming"><div class="sh"><h2>Upcoming</h2><span class="count">by due date</span></div>
+    <p class="sub">Only things with a real date. Undated work is in Someday below.</p>
+    ${Object.keys(groups).map(d=>`<h3 class="dayhead">${esc(fmtDate(d))} <span class="rel">· ${relDay(d)}</span></h3><ul class="rows">${groups[d].map(t=>todoRow(t)).join('')}</ul>`).join('')||'<p class="sub">Nothing dated ahead.</p>'}
+  </section>
+  <details class="fold" data-fold="some"${S.foldSome?' open':''}><summary data-fid="sumsome"><span class="chev" aria-hidden="true">›</span><h2>Someday</h2><span class="count" style="color:var(--muted);font-size:15px">${some.length} · no date</span></summary>
+    <p class="sub" style="margin-top:6px">Ideas and to-dos without a date. They never show up on a day until you give them one.</p>
+    <ul class="rows">${some.map(t=>todoRow(t)).join('')}</ul></details>`;
+}
+function goalsHtml(){
+  const gl=S.goals;
+  return `<div class="pagehead"><h1>Goals</h1><div class="date">What you are working toward</div></div>
+  ${sorrelLine(S.proposedGoals.length||S.needs.some(n=>n.type==='goal')?'I only <b>propose</b> goals. They become goals when you accept them.':'No proposals waiting. Your goals are below.','askGoals')}
+  <section class="list" aria-label="Your goals"><div class="sh"><h2>Your goals</h2><span class="count">${gl.length}</span></div>
+    ${gl.map(g=>`<div class="card-row"><div class="title" style="font-size:18px;font-weight:600;overflow-wrap:anywhere">${esc(g.title)}</div>
+      <div class="meta">${g.owner==='you'?actor('you'):`${actor('sorrel')}<span>proposed</span><span class="sep">·</span>${actor('you')}<span>accepted</span>`}<span class="sep">·</span><span>${g.by?'by '+esc(fmtDate(g.by)):'No date'}</span><span class="sep">·</span><span>${g.done} of ${g.total} done</span></div>
+      <div class="progress" role="progressbar" aria-label="${esc(g.title)} progress" aria-valuemin="0" aria-valuemax="${g.total}" aria-valuenow="${g.done}"><i style="width:${Math.round(g.done/g.total*100)}%"></i></div></div>`).join('')}
+  </section>
+  <section class="list" aria-label="Sorrel proposes"><div class="sh"><h2>Sorrel proposes</h2><span class="count">${S.proposedGoals.length+S.needs.filter(n=>n.type==='goal').length}</span></div>
+    <ul class="rows">${S.needs.filter(n=>n.type==='goal').concat(S.proposedGoals).map(p=>`<li class="row"><span class="item-mark m-goal" aria-hidden="true"><i></i></span><div class="body"><div class="title">${esc(p.title)}</div>
+      <div class="meta">${actor('sorrel')}<span>proposes</span><span class="sep">·</span><span class="age">waiting ${ago(p.since)}</span></div><div class="reason">${esc(p.reason)}</div>
+      <div class="row-acts"><button class="btn primary" type="button" data-act="goal-yes" data-id="${p.id}" data-fid="gy${p.id}">Accept goal</button><button class="btn quiet" type="button" data-act="goal-no" data-id="${p.id}">Not now</button></div></div></li>`).join('')||'<p class="sub">No proposals.</p>'}</ul>
+  </section>`;
+}
+function knowHtml(){
+  const who={you:'Saved by you',sorrel:'Found by Sorrel',sys:'Pulled in by System'};
+  return `<div class="pagehead"><h1>Know</h1><div class="date">Research and saved sources</div></div>
+  ${sorrelLine('Every source says <b>where it came from</b>, who saved it and why. Two new ones today in Holiday pricing.','askKnow')}
+  <form class="qa" data-form="research" autocomplete="off"><span class="plus" aria-hidden="true">?</span><label class="vh" for="research">Ask Sorrel to look something up</label><input id="research" data-fid="research" placeholder="Ask Sorrel to look into… e.g. market stall fees in spring"><button class="btn primary" type="submit">Ask</button></form>
+  <section class="list" aria-label="Research topics">${S.topics.map(k=>`<div class="card-row">
+    <div class="sh" style="margin:0"><h2 style="font-size:19px;flex:1 1 220px;min-width:0;overflow-wrap:anywhere">${esc(k.title)}</h2><button class="txt" type="button" data-act="topic" data-id="${k.id}" data-fid="tp${k.id}" aria-expanded="${!!S.openTopic[k.id]}">${S.openTopic[k.id]?'Hide sources':'Show '+k.sources.length+' sources'}</button></div>
+    <div class="meta">${k.pending?`${actor('sorrel')}<span>is researching · started ${ago(k.updated)} ago</span>`:`${actor(k.by)}<span>started it</span><span class="sep">·</span><span>updated ${ago(k.updated)} ago</span>`}</div>
+    ${S.openTopic[k.id]?k.sources.map(s=>`<div class="src"><div class="title">${esc(s.t)}${s.isNew?' <span class="kind" style="margin-left:4px">New</span>':''}</div><div class="prov">${esc(s.where)} · ${who[s.who]} · ${esc(s.when)}</div><div class="prov">Why it is here: ${esc(s.why)}</div></div>`).join('')||'<p class="sub" style="margin-top:8px">Sorrel will add sources here as it finds them, each with where it came from.</p>':''}
+  </div>`).join('')}</section>`;
+}
+function makeHtml(){
+  return `<div class="pagehead"><h1>Make</h1><div class="date">Documents, decks and videos</div></div>
+  ${sorrelLine('The repotting reel is ready for you to watch. Nothing gets posted without your OK.','askMake')}
+  <section class="list" aria-label="Things you are making"><ul class="rows">${S.makes.map(m=>`<li class="card-row">
+    <div class="meta" style="margin:0 0 4px"><span class="kind">${m.kind}</span>${m.by?actor('sorrel'):actor('you')}</div>
+    <div class="title" style="font-size:18px;font-weight:600;overflow-wrap:anywhere">${esc(m.title)}</div>
+    <div class="meta">${esc(m.status)}</div>
+    <div class="row-acts"><button class="btn" type="button" data-act="preview" data-id="${m.id}" data-fid="pv${m.id}" aria-expanded="${!!S.openPreview[m.id]}">${S.openPreview[m.id]?'Close':'Open'}</button>
+      <button class="btn quiet" type="button" data-act="pinmake" data-id="${m.id}" data-fid="pm${m.id}" ${S.slots.some(s=>s&&s.kind==='pin'&&s.title===m.title)?'disabled':''}>${S.slots.some(s=>s&&s.kind==='pin'&&s.title===m.title)?'Pinned to Today':'Pin to Today'}</button></div>
+    ${S.openPreview[m.id]?`<div class="preview"><b>${m.kind==='Video'?'Shot list':m.kind==='Deck'?'Slides so far':'Checklist'}</b><ol>${m.outline.map(o=>`<li>${esc(o)}</li>`).join('')}</ol></div>`:''}
+  </li>`).join('')}</ul></section>`;
+}
+function logHtml(){
+  const rows=S.log.slice().sort((a,b)=>b.t-a.t);
+  const byDay={};rows.forEach(e=>{const d=iso(new Date(e.t));(byDay[d]=byDay[d]||[]).push(e)});
+  return `<div class="pagehead"><h1>Log</h1><div class="date">What happened, and who decided</div></div>
+  ${sorrelLine('Undo appears only where it really works. Sent messages and placed orders say so instead.','askLog')}
+  <section class="list" aria-label="What Sorrel can do alone"><div class="sh"><h2>What Sorrel can do alone</h2></div>
+    <ul class="policy" style="list-style:none;padding:0;margin:0">
+      <li><span>Tag and describe product photos</span>${actor('gate')}<span class="tier t-alone" style="flex:none">set by policy</span></li>
+      <li><span>Answer routine shipping questions</span>${actor('gate')}<span class="tier t-alone" style="flex:none">set by policy</span></li>
+      <li><span>Move low-stock items to Restock</span>${actor('gate')}<span class="tier t-alone" style="flex:none">set by policy</span></li>
+      ${S.earned.map(e=>`<li><span>${esc(e.label)}</span>${actor('you')}<span class="decided">allowed ${ago(e.t)} ago</span><button class="btn danger" type="button" data-act="revoke" data-k="${e.kind}" data-fid="rv${e.kind}">Take back</button></li>`).join('')}
+    </ul></section>
+  <section class="list" aria-label="History">${Object.keys(byDay).sort().reverse().map(d=>`<h3 class="dayhead">${d===TODAY?'Today':esc(fmtDate(d))}</h3>${byDay[d].map(e=>`<div class="log-e${e.undone?' undone':''}"><time>${clock(e.t)}</time><div class="body"><div class="meta" style="margin:0 0 2px">${actor(e.actor)}${e.by?`<span class="sep">·</span><span>${esc(e.by)}</span>`:''}</div><div class="what">${esc(e.text)}</div>
+    ${e.undo&&!e.undone?`<div class="row-acts"><button class="btn quiet" type="button" data-act="undo-log" data-id="${e.id}" data-fid="ul${e.id}">Undo</button></div>`:''}${e.undone?'<div class="decided">Undone</div>':''}${e.cant?`<div class="decided">${esc(e.cant)}</div>`:''}</div></div>`).join('')}`).join('')}</section>`;
+}
+const PAGES=[['today','Today'],['goals','Goals'],['know','Know'],['make','Make'],['log','Log']];
+const RENDER={today:todayHtml,goals:goalsHtml,know:knowHtml,make:makeHtml,log:logHtml};
+
+/* ---------------- canvas ---------------- */
+const CV={s:.25,x:0,y:0,layout:[]};
+function canvasLayout(){
+  const vw=$('#main').clientWidth||innerWidth;const cols=vw<700?2:3,W=720,H=900+144,G=90;
+  CV.layout=PAGES.map((p,i)=>({id:p[0],x:G+(i%cols)*(W+G),y:G+Math.floor(i/cols)*(H+G)}));
+  CV.bw=G+cols*(W+G);CV.bh=G+Math.ceil(PAGES.length/cols)*(H+G);
+}
+function pageSummary(id){
+  const left=S.todos.filter(t=>t.date===TODAY&&!t.done).length;
+  return {today:S.needs.length+' need you · '+left+' to-dos left',goals:S.goals.length+' goals · '+(S.proposedGoals.length+S.needs.filter(n=>n.type==='goal').length)+' proposed',know:S.topics.length+' topics · '+S.topics.reduce((a,k)=>a+k.sources.length,0)+' sources',make:S.makes.length+' items · reel ready to watch',log:S.log.length+' entries · who decided what'}[id];
+}
+function canvasHtml(){
+  canvasLayout();
+  const askWas=S.askOpen;S.askOpen=false;
+  const html=`<div class="canvas-tools"><p class="hint" id="cvHint">Every page on one board. Drag or use arrow keys to move, zoom with the buttons, then <b>click a page to open it</b>. It opens as a normal page.</p>
+    <button class="btn" type="button" data-act="zoom" data-z="out" aria-label="Zoom out" title="Zoom out (-)">Zoom out</button><span class="zoomval" id="zoomval" aria-live="polite">25%</span><button class="btn" type="button" data-act="zoom" data-z="in" aria-label="Zoom in" title="Zoom in (+)">Zoom in</button><button class="btn" type="button" data-act="zoom" data-z="fit" title="Fit all pages (0)">Fit all</button></div>
+    <div class="viewport" id="viewport" tabindex="0" role="region" aria-label="Canvas of all pages. Arrow keys move, plus and minus zoom." aria-describedby="cvHint" data-clip-ok>
+      <div class="board" id="board" style="width:${CV.bw}px;height:${CV.bh}px">${CV.layout.map(l=>`<div class="cpage" style="left:${l.x}px;top:${l.y}px"><div class="clabel" aria-hidden="true">${PAGES.find(p=>p[0]===l.id)[1]}</div><div class="csum" aria-hidden="true">${esc(pageSummary(l.id))}</div><div style="position:relative"><button class="open" type="button" data-act="openpage" data-t="${l.id}" aria-label="Open the ${PAGES.find(p=>p[0]===l.id)[1]} page: ${esc(pageSummary(l.id))}"></button><div class="sheet" aria-hidden="true" inert><div class="inner">${RENDER[l.id]().replace(/\sid="[^"]*"/g,'').replace(/\sdata-fid="[^"]*"/g,'').replace(/\saria-describedby="[^"]*"/g,'').replace(/\sfor="[^"]*"/g,'')}</div></div></div></div>`).join('')}</div></div>`;
+  S.askOpen=askWas;return html;
+}
+function applyCV(anim){const b=$('#board');if(!b)return;b.classList.toggle('anim',!!anim&&!RM.matches);b.style.transform=`translate(${CV.x}px,${CV.y}px) scale(${CV.s})`;const z=$('#zoomval');if(z)z.textContent=Math.round(CV.s*100)+'%'}
+function fitCV(anim){const v=$('#viewport');if(!v)return;const s=Math.min(v.clientWidth/CV.bw,v.clientHeight/CV.bh)*.98;CV.s=Math.max(.05,s);CV.x=(v.clientWidth-CV.bw*CV.s)/2;CV.y=(v.clientHeight-CV.bh*CV.s)/2;applyCV(anim)}
+function zoomCV(f,cx,cy){const v=$('#viewport');if(!v)return;cx=cx==null?v.clientWidth/2:cx;cy=cy==null?v.clientHeight/2:cy;const ns=Math.min(1.5,Math.max(.08,CV.s*f));CV.x=cx-(cx-CV.x)*(ns/CV.s);CV.y=cy-(cy-CV.y)*(ns/CV.s);CV.s=ns;applyCV(true)}
+function openPage(t){
+  const v=$('#viewport'),l=CV.layout.find(x=>x.id===t);
+  const go=()=>{S.tab=t;S.locked=true;S.askOpen=false;S.askReply=null;render();scrollTo(0,0);$('#main').focus({preventScroll:true});say('Opened '+t+'. Press Escape or Back to canvas to return.')};
+  if(!v||!l||RM.matches){go();return}
+  const s=Math.min(1,v.clientWidth/760);CV.s=s;CV.x=(v.clientWidth-720*s)/2-l.x*s;CV.y=20-(l.y+144)*s;applyCV(true);setTimeout(go,460);
+}
+function bindCanvas(){
+  const v=$('#viewport');if(!v)return;
+  if(S.cvBack){const l=CV.layout.find(x=>x.id===S.cvBack);const s=Math.min(1,v.clientWidth/760);CV.s=s;CV.x=(v.clientWidth-720*s)/2-l.x*s;CV.y=20-(l.y+144)*s;applyCV(false);S.cvBack=null;requestAnimationFrame(()=>requestAnimationFrame(()=>fitCV(true)))}
+  else fitCV(false);
+  let drag=null,moved=false;
+  v.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,ox:CV.x,oy:CV.y};moved=false});
+  addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>5)moved=true;if(moved){CV.x=drag.ox+dx;CV.y=drag.oy+dy;applyCV(false)}});
+  addEventListener('pointerup',()=>{drag=null});
+  v.addEventListener('click',e=>{if(moved){e.stopPropagation();e.preventDefault();moved=false}},true);
+  v.addEventListener('wheel',e=>{e.preventDefault();const r=v.getBoundingClientRect();if(e.ctrlKey||e.metaKey)zoomCV(Math.exp(-e.deltaY*.01),e.clientX-r.left,e.clientY-r.top);else{CV.x-=e.deltaX;CV.y-=e.deltaY;applyCV(false)}},{passive:false});
+  v.addEventListener('keydown',e=>{const k=e.key,st=60;if(k==='ArrowLeft')CV.x+=st;else if(k==='ArrowRight')CV.x-=st;else if(k==='ArrowUp')CV.y+=st;else if(k==='ArrowDown')CV.y-=st;else return;e.preventDefault();applyCV(false)});
+}
+
+/* ---------------- main render ---------------- */
+function render(){
+  const ae=document.activeElement;const fid=ae&&ae.dataset?ae.dataset.fid:null;const qv=$('#quick')?$('#quick').value:'';
+  document.querySelectorAll('[data-act=view]').forEach(b=>b.setAttribute('aria-pressed',String((S.view==='canvas')===(b.dataset.v==='canvas'))));
+  const canvasOn=S.view==='canvas'&&!S.locked;
+  $('#tabsWrap').hidden=S.view==='canvas';
+  const lb=$('#lockbar');lb.hidden=!(S.view==='canvas'&&S.locked);
+  if(!lb.hidden){const name=PAGES.find(p=>p[0]===S.tab)[1];lb.innerHTML=`<button class="btn" type="button" data-act="backcanvas" data-fid="backcv" title="Back to the board (Esc)">‹ Back to canvas</button><span class="crumb">Canvas / <b>${name}</b> · opened as a page</span>`}
+  $('#tabs').innerHTML=PAGES.map((p,i)=>`<button type="button" role="tab" aria-selected="${S.tab===p[0]}" data-act="tab" data-t="${p[0]}" data-fid="tab${p[0]}" title="Shortcut ${i+1}">${p[1]}${p[0]==='today'&&S.needs.length?` <span class="vh">, </span><span aria-label="${S.needs.length} need you" style="font-size:13px;color:var(--muted)">${S.needs.length}</span>`:''}</button>`).join('');
+  const m=$('#main');
+  if(canvasOn){m.className='canvas-wrap';m.innerHTML=canvasHtml();bindCanvas()}
+  else{m.className='';m.innerHTML=`<div class="col">${RENDER[S.tab]()}</div>`}
+  const q=$('#quick');if(q&&qv){q.value=qv;$('#qaPrev').innerHTML=previewText(parseQuick(qv))}
+  if(fid){const el=document.querySelector(`[data-fid="${fid}"]`);if(el)el.focus({preventScroll:true})}
+  S.slots.forEach(s=>{if(s){s.fresh=false;s.stayed=false}});
+  if(S.recent&&!S.recent.timer){S.recent.timer=setTimeout(()=>{const rid=S.recent&&S.recent.id;S.recent=null;if(S.tab==='today'&&!(S.view==='canvas'&&!S.locked)){const hadFocus=document.activeElement&&document.activeElement.dataset&&document.activeElement.dataset.fid==='un'+rid;render();if(hadFocus){const f=document.querySelector('.rows .check[aria-checked=false]')||$('#quick');f&&f.focus({preventScroll:true})}}},5000)}
+  document.title='Maistro Workspaces · Concept variant 07 · Today list';
+}
+
+/* ---------------- actions ---------------- */
+function addPinRef(item){
+  const i=S.slots.findIndex(s=>!s||s.kind==='pick');
+  if(i<0){say('Top of Today is full of your pins. Unpin one first.');alertOnce='full';return false}
+  const old=S.slots[i];if(old&&old.kind==='pick'){/* goes back to the pool order */}
+  S.slots[i]=Object.assign({kind:'pin'},item);say('Pinned to spot '+(i+1)+'. Sorrel will not move it.');return true;
+}
+let alertOnce=null;
+function decide(id,ok){
+  const n=S.needs.find(x=>x.id===id);if(!n)return;S.needs=S.needs.filter(x=>x!==n);
+  const labels={purchase:['Approved the clay reorder ($186, Kiln Supply)','Denied the clay reorder'],listing:['Approved a listing update: Fern mugs photos','Denied the Fern mugs listing update'],message:['Approved emailing 12 regulars the holiday hours','Denied the holiday hours email']};
+  const l=labels[n.kind]||[(ok?'Approved: ':'Denied: ')+n.title,(ok?'Approved: ':'Denied: ')+n.title];
+  log('you',ok?l[0]:l[1],'Decided by you');
+  if(ok){
+    if(n.kind==='purchase'){S.doing.unshift({id:nid('d'),title:'Placed the clay order with Kiln Supply for Thursday pickup',since:now(),state:'done',undo:false,note:'Kiln Supply lets you cancel until 6:00 PM today by phone; Sorrel cannot cancel it for you.'});log('sorrel','Placed the clay order, pickup Thursday','Approved by you');S.log[0].cant='Cannot be undone here. Kiln Supply accepts cancellations by phone until 6:00 PM.'}
+    if(n.kind==='listing'){S.doing.unshift({id:nid('d'),title:'Posted the updated Fern mugs listing',since:now(),state:'done',undo:true});log('sorrel','Posted the updated Fern mugs listing','Approved by you',S.doing[0].id)}
+    if(n.kind==='message'){S.doing.unshift({id:nid('d'),title:'Emailed 12 regulars your holiday hours',since:now(),state:'done',undo:false,note:'Sent emails cannot be unsent.'});log('sorrel','Emailed 12 regulars your holiday hours','Approved by you');S.log[0].cant='Cannot be undone: the emails were sent.'}
+    if(n.type==='sorreltask'){S.doing.unshift({id:nid('d'),title:n.title,since:now(),state:'running',undo:true});log('sorrel','Started: '+n.title,'Approved by you',S.doing[0].id)}
+    if(n.kind){S.trust[n.kind]=(S.trust[n.kind]||0)+1;if(n.kind==='listing'&&S.trust.listing>=3&&!S.earned.some(e=>e.kind==='listing'))S.trustOffer='listing'}
+  }else if(n.kind){S.trust[n.kind]=0}
+  S.slots=S.slots.map(s=>s&&s.kind==='pick'&&s.cond&&!s.cond()?null:s);refill();
+  say(ok?'Approved. It is in the Log.':'Denied. Sorrel will not do it.');
+}
+function check(id){
+  const t=S.todos.find(x=>x.id===id);if(!t)return;
+  if(t.done){t.done=false;t.doneAt=null;if(S.recent&&S.recent.id===id){clearTimeout(S.recent.timer);S.recent=null}log('you','Marked "'+t.title+'" not done');say('Marked not done.');render();return}
+  const row=document.querySelector(`[data-row="${id}"]`);
+  const finish=()=>{t.done=true;t.doneAt=now();if(!t.date)t.date=TODAY;if(t.date!==TODAY)t.date=TODAY;
+    if(S.recent)clearTimeout(S.recent.timer);S.recent={id};log('you','Checked off "'+t.title+'"');say('Done: '+t.title+'. Undo is available for a few seconds, and in Done today.');
+    const f=document.activeElement&&document.activeElement.dataset.fid;render();const jd=document.querySelector(`[data-fid="un${id}"]`);if(jd&&f===('ck'+id))jd.focus({preventScroll:true})};
+  if(row&&!RM.matches){const cb=row.querySelector('.check');cb.setAttribute('aria-checked','true');row.classList.add('checking');setTimeout(()=>row.classList.add('leaving'),380);setTimeout(finish,700)}else finish();
+}
+function addQuick(raw){
+  const p=parseQuick(raw);if(!p.title)return;
+  if(p.owner==='sorrel'){S.needs.push({id:nid('n'),type:'sorreltask',title:p.title,since:now(),date:p.date});log('you','Asked Sorrel: '+p.title);say('Sent to Sorrel. It is in Needs you until you approve.')}
+  else{S.todos.push({id:nid('t'),title:p.title,date:p.date,done:false});log('you','Added "'+p.title+'" to '+(p.date===null?'Someday':p.date===TODAY?'Today':fmtDate(p.date)));say('Added to '+(p.date===null?'Someday':p.date===TODAY?'Today':fmtDate(p.date))+'.');if(p.date===null)S.foldSome=true}
+  render();const q=$('#quick');if(q){q.value='';$('#qaPrev').innerHTML=previewText(parseQuick(''));q.focus()}
+}
+
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act,id=b.dataset.id;
+  switch(a){
+    case 'tab':S.tab=b.dataset.t;S.askOpen=false;S.askReply=null;if(S.view==='canvas')S.locked=true;render();break;
+    case 'view':S.view=b.dataset.v;S.locked=false;persistView();render();say(S.view==='canvas'?'Canvas: every page on one board. Click one to open it.':'List view with tabs.');break;
+    case 'openpage':openPage(b.dataset.t);break;
+    case 'backcanvas':S.cvBack=S.tab;S.locked=false;render();$('#viewport')&&$('#viewport').focus({preventScroll:true});break;
+    case 'zoom':if(b.dataset.z==='fit')fitCV(true);else zoomCV(b.dataset.z==='in'?1.25:.8);break;
+    case 'help':$('#dlgHelp').showModal();break;
+    case 'about':$('#dlgAbout').showModal();break;
+    case 'close':b.closest('dialog').close();break;
+    case 'replay':$('#dlgHelp').close();intro(0);break;
+    case 'theme':{const r=document.documentElement,c=r.dataset.theme,n=!c?'dark':c==='dark'?'system':'';if(n)r.dataset.theme=n;else delete r.dataset.theme;$('#themeBtn').textContent='Theme: '+({dark:'dark',system:'match system'}[n]||'light');break}
+    case 'reset':{const v=S.view;S=fresh();S.view=v;S.pool[0].cond=()=>S.needs.some(n=>n.id==='n1');S.pool[3].cond=()=>S.needs.some(n=>n.id==='n3');refill();render();say('Demo reset.');break}
+    case 'ask':S.askOpen=!S.askOpen;S.askReply=null;render();break;
+    case 'askq':{const x=(ASKS[S.tab]||ASKS.today)[+b.dataset.i];S.askReply={q:x[0],a:x[1]};render();say('Sorrel: '+x[1]);break}
+    case 'check':case 'uncheck':check(id);break;
+    case 'pintodo':{const t=S.todos.find(x=>x.id===id);if(addPinRef({title:t.title,from:'To-do',ref:t.id})){S.slots.forEach(s=>s&&s.kind==='pin'&&(s.stayed=false));}render();break}
+    case 'pinmake':{const m=S.makes.find(x=>x.id===id);addPinRef({title:m.title,from:'Make · '+m.kind});render();break}
+    case 'pinpick':{const i=+b.dataset.i,s=S.slots[i];S.slots[i]={kind:'pin',title:s.title,from:'Sorrel picked, kept by you',id:s.id};log('you','Pinned "'+s.title+'" to Top of Today');say('Pinned. It stays in spot '+(i+1)+'.');render();break}
+    case 'notthis':{const i=+b.dataset.i,s=S.slots[i];S.dismissed.push(s.id);S.slots[i]=null;refill();const n=S.slots[i];render();say(n?'Sorrel offered instead: '+n.title:'Sorrel has nothing else to suggest. The spot stays open.');const f=document.querySelector(`[data-fid="notthis${i}"]`)||document.querySelector('[data-fid="repick"]');f&&f.focus({preventScroll:true});break}
+    case 'unpin':{const i=+b.dataset.i;S.slots[i]=null;refill();render();say('Unpinned. Sorrel filled the spot with something useful.');break}
+    case 'repick':{S.dismissed=[];S.slots=S.slots.map(s=>s&&s.kind==='pin'?Object.assign(s,{stayed:true}):null);
+      S.pool.push(S.pool.shift());refill();render();say('Sorrel re-picked the open spots. Your pins stayed put.');break}
+    case 'why':{const o=S.openWhy[id]=S.openWhy[id]||{};o[b.dataset.k]=!o[b.dataset.k];render();if(b.dataset.k==='ask'&&o.ask){const inp=document.querySelector(`[data-fid="naskin${id}"]`);inp&&inp.focus()}break}
+    case 'approve':case 'deny':S.confirm={id,ok:a==='approve'};render();{const f=document.querySelector(`[data-fid="cf${id}"]`);f&&f.focus({preventScroll:true})}break;
+    case 'confirm-cancel':S.confirm=null;render();{const f=document.querySelector(`[data-fid="ap${id}"]`);f&&f.focus({preventScroll:true})}say('Cancelled. Nothing changed.');break;
+    case 'approve-yes':case 'deny-yes':S.confirm=null;decide(id,a==='approve-yes');render();{const f=document.querySelector('[data-fid="trusty"]')||document.querySelector('.rows [data-act=approve]')||$('#quick');f&&f.focus({preventScroll:true})}break;
+    case 'goal-yes':case 'goal-no':{const ok=a==='goal-yes';let p=S.needs.find(n=>n.id===id)||S.proposedGoals.find(n=>n.id===id);S.needs=S.needs.filter(n=>n.id!==id);S.proposedGoals=S.proposedGoals.filter(n=>n.id!==id);
+      if(ok){S.goals.push({id:nid('g'),title:p.title,by:id==='n3'?'2026-12-19':null,owner:'sorrel',done:0,total:id==='n3'?3:4});log('you','Accepted Sorrel\'s goal: '+p.title,'Decided by you')}else log('you','Turned down Sorrel\'s goal: '+p.title,'Decided by you');
+      S.slots=S.slots.map(s=>s&&s.kind==='pick'&&s.cond&&!s.cond()?null:s);refill();render();say(ok?'Goal accepted. It is in Goals.':'Not now. Sorrel will not raise it again this week.');break}
+    case 'trust-yes':S.earned.push({kind:'listing',label:'Post listing updates (photos and text, not prices)',t:now()});S.trustOffer=null;log('you','Let Sorrel post listing updates on its own','Decided by you · can be taken back in Log');render();say('Done. You can take this back in the Log.');break;
+    case 'trust-no':S.trustOffer=null;S.trust.listing=0;log('you','Kept approving listing updates myself');render();break;
+    case 'revoke':S.earned=S.earned.filter(x=>x.kind!==b.dataset.k);S.trust[b.dataset.k]=0;log('you','Took back: Sorrel posting listing updates alone','Decided by you');render();say('Taken back. Sorrel will ask again.');break;
+    case 'undo-doing':{const d=S.doing.find(x=>x.id===id);d.state='undone';const le=S.log.find(x=>x.undo===id);if(le)le.undone=true;log('you','Undid: '+d.title);log('sys','Restored the previous state');render();say('Undone.');break}
+    case 'undo-log':{const le=S.log.find(x=>x.id===id);le.undone=true;const d=S.doing.find(x=>x.id===le.undo);if(d)d.state='undone';log('you','Undid: '+le.text);log('sys','Restored the previous state');render();say('Undone.');break}
+    case 'topic':S.openTopic[id]=!S.openTopic[id];render();break;
+    case 'preview':S.openPreview[id]=!S.openPreview[id];render();break;
+    case 'intro-next':intro(+b.dataset.i);break;
+    case 'intro-skip':$('#dlgIntro').close();try{localStorage.setItem('v07-intro','1')}catch(err){}break;
+  }
+});
+document.addEventListener('submit',e=>{
+  const f=e.target.closest('form[data-form]');if(!f)return;e.preventDefault();const k=f.dataset.form;
+  if(k==='quick')addQuick($('#quick').value);
+  if(k==='research'){const v=$('#research').value.trim();if(!v)return;S.topics.unshift({id:nid('k'),title:v[0].toUpperCase()+v.slice(1),by:'sorrel',updated:now(),pending:true,sources:[]});log('you','Asked Sorrel to research: '+v);render();say('Sorrel is researching. Sources will appear with where they came from.')}
+  if(k==='nask'){const id=f.dataset.id,inp=f.querySelector('input'),v=inp.value.trim();if(!v)return;const o=S.openWhy[id];(o.free=o.free||[]).push(v);o.ask=false;render();say('Sorrel answered below.')}
+  if(k==='askfree'){const v=$('#askfree').value.trim();if(!v)return;S.askReply={q:v,a:'Here is what I know from this page: '+((ASKS[S.tab]||ASKS.today)[0][1])};render();say('Sorrel answered.')}
+});
+document.addEventListener('input',e=>{if(e.target.id==='quick')$('#qaPrev').innerHTML=previewText(parseQuick(e.target.value))});
+document.addEventListener('toggle',e=>{const d=e.target;if(d.dataset&&d.dataset.fold==='done')S.foldDone=d.open;if(d.dataset&&d.dataset.fold==='some')S.foldSome=d.open;if(d.dataset&&d.dataset.fold==='doing'){S.foldDoing=d.open;const sm=d.querySelector('.doing-sum');if(sm)sm.textContent=sm.textContent.replace(/ · show$/,'')+(d.open?'':' · show')}},true);
+document.addEventListener('keydown',e=>{
+  const tag=(e.target.tagName||'').toLowerCase();const typing=tag==='input'||tag==='textarea';
+  if(e.key==='Escape'){if(document.querySelector('dialog[open]'))return;if(S.view==='canvas'&&S.locked){S.cvBack=S.tab;S.locked=false;render();return}if(typing)e.target.blur();return}
+  if(typing||e.metaKey||e.ctrlKey||e.altKey||document.querySelector('dialog[open]'))return;
+  const k=e.key;
+  if(k==='?'){$('#dlgHelp').showModal();e.preventDefault()}
+  else if(k==='n'||k==='N'){if(S.view==='canvas'&&!S.locked){S.locked=true}S.tab='today';render();const q=$('#quick');q&&q.focus();e.preventDefault()}
+  else if(/^[1-5]$/.test(k)){S.tab=PAGES[+k-1][0];S.askOpen=false;if(S.view==='canvas')S.locked=true;render()}
+  else if(k==='v'||k==='V'){S.view=S.view==='canvas'?'list':'canvas';S.locked=false;persistView();render()}
+  else if(S.view==='canvas'&&!S.locked){if(k==='+'||k==='=')zoomCV(1.25);else if(k==='-')zoomCV(.8);else if(k==='0')fitCV(true)}
+});
+addEventListener('scroll',()=>$('#top').classList.toggle('scrolled',scrollY>4),{passive:true});
+let rz;addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>{if(S.view==='canvas'&&!S.locked)render()},150)});
+setInterval(()=>{const ae=document.activeElement;if(ae&&(ae.tagName==='INPUT'))return;if(S.view==='canvas'&&!S.locked)return;if(document.querySelector('dialog[open]'))return;render()},60000);
+
+/* ---------------- first run ---------------- */
+const INTRO=[
+  ['Welcome to Today','This is the one list you can live in. Check things off with the big circles. Type to add, naturally: "Repot the ferns Friday".'],
+  ['You pin, Sorrel fills the gaps','Pin anything to <b>Top of Today</b>. Spots you leave open are filled by Sorrel, your helper, marked <b>Sorrel picked</b> with the reason. Press <b>Pin</b> to keep a pick or <b>Not this</b> for the next one. Your pins never move.'],
+  ['Sorrel asks before it acts','Anything public, any purchase and any customer message lands in <b>Needs you</b>, with how long it has waited. Ask "Why this?" before you decide. Everything is in the <b>Log</b>.'],
+  ['Prefer a big picture?','Switch to <b>Canvas</b> at the top to see every page on one zoomable board. Click a page to open it as a normal page. List view stays the default. Shortcuts are in <b>Help</b>.']
+];
+function intro(i){
+  const d=$('#dlgIntro'),s=INTRO[i];
+  $('#introBody').innerHTML=`<div class="steps" aria-hidden="true">${INTRO.map((_,j)=>`<i class="${j<=i?'on':''}"></i>`).join('')}</div><h2 id="introH">${s[0]}</h2><p>${s[1]}</p><p class="muted" style="font-size:14px">Step ${i+1} of ${INTRO.length}. You can replay this from Help.</p>
+  <div class="dlg-acts"><button class="btn quiet" type="button" data-act="intro-skip">${i<INTRO.length-1?'Skip':'Close'}</button>${i<INTRO.length-1?`<button class="btn primary" type="button" data-act="intro-next" data-i="${i+1}">Next</button>`:`<button class="btn primary" type="button" data-act="intro-skip">Start my day</button>`}</div>`;
+  if(!d.open)d.showModal();const p=d.querySelector('.btn.primary');p&&p.focus();
+}
+
+render();
+let seen=false;try{seen=localStorage.getItem('v07-intro')==='1'}catch(e){}
+if(!seen&&!/intro=0/.test(location.search))intro(0);
+if(/theme=dark/.test(location.search)){document.documentElement.dataset.theme='dark';$('#themeBtn').textContent='Theme: dark'}
+if(/view=canvas/.test(location.search)){S.view='canvas';render()}
+if(/open=all/.test(location.search)){S.foldSome=true;S.foldDoing=true;S.openWhy.n1={why:true,wait:true};S.trustOffer='listing';render()}
+})();
+</script>
+</body>
+</html>

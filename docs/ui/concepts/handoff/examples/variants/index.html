@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Maistro Workspaces · Concept variants · Design review</title>
+<meta name="claude:search" content="Ten clickable concept variants of the Maistro Workspaces UI, from calm everyday layouts to a zoomable canvas, timeline and voice-native control, all on one shared product model.">
+<style>
+:root{
+  --bg:#131312; --bg2:#181816; --surface:#1c1c1a; --line:#2e2d2a; --line2:#3b3a36;
+  --text:#ecebe6; --muted:#a8a59c; --faint:#8a877f;
+  --accent:#d9a25f;
+  --serif:"Iowan Old Style","Charter","Palatino Linotype",Palatino,Georgia,serif;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --wrap:1240px;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 var(--sans);font-feature-settings:"kern","liga"}
+a{color:inherit;text-decoration-color:var(--line2);text-underline-offset:3px}
+a:hover{text-decoration-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+.skip{position:absolute;left:16px;top:-60px;background:var(--text);color:var(--bg);padding:8px 14px;font-size:14px;font-weight:600;z-index:10;text-decoration:none}
+.skip:focus{top:12px}
+.wrap{max-width:var(--wrap);margin:0 auto;padding:0 40px}
+
+/* masthead */
+.mast{border-bottom:1px solid var(--line);padding:56px 0 48px}
+.kicker{font:500 12px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 28px;display:flex;gap:18px;flex-wrap:wrap}
+.kicker span+span::before{content:"";display:inline-block;width:4px;height:4px;border-radius:50%;background:var(--line2);vertical-align:middle;margin-right:18px}
+h1{font:400 clamp(36px,5vw,60px)/1.05 var(--serif);letter-spacing:-.015em;margin:0 0 24px;max-width:19ch}
+.lede{font:400 20px/1.55 var(--serif);color:#d6d4cd;max-width:62ch;margin:0 0 40px}
+.intro{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:48px;align-items:start}
+.intro h2{font:600 12px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 14px}
+.model{margin:0;padding:0;list-style:none;border-top:1px solid var(--line)}
+.model li{display:grid;grid-template-columns:9.5em minmax(0,1fr);gap:16px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px;line-height:1.5;color:var(--muted)}
+.model b{color:var(--text);font-weight:600}
+.note{font-size:15px;color:var(--muted);margin:0 0 20px}
+.note strong{color:var(--text);font-weight:600}
+.request{border-left:2px solid var(--accent);padding:4px 0 4px 18px;margin:0 0 28px;font:italic 400 18px/1.5 var(--serif);color:var(--text)}
+.request cite{display:block;font:normal 12px/1.4 var(--mono);color:var(--muted);letter-spacing:.04em;margin-top:8px}
+
+/* contents */
+.toc{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px;margin:0;padding:0;list-style:none}
+.toc>li>a{display:block;font:600 12px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);text-decoration:none;padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:6px}
+.toc>li>a:hover{color:var(--text)}
+.toc ol{list-style:none;margin:0;padding:0}
+.toc ol a{display:block;padding:5px 0;font-size:15px;text-decoration:none}
+.toc ol a:hover{color:var(--accent)}
+.tn{font:500 13px var(--mono);color:var(--accent);margin-right:8px;font-variant-numeric:tabular-nums}
+.contents{padding:40px 0 8px}
+.contents p{font-size:14px;color:var(--muted);margin:24px 0 0}
+
+/* groups */
+.group{padding-top:72px}
+.ghead{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:56px;align-items:baseline;border-top:1px solid var(--line2);padding-top:20px;margin-bottom:8px}
+.ghead h2{font:400 32px/1.15 var(--serif);margin:0;letter-spacing:-.01em}
+.ghead p{margin:0;color:var(--muted);font-size:15px;max-width:58ch}
+.g-exp .ghead{border-top-style:dashed}
+
+/* entries */
+.entry{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:56px;padding:48px 0;border-bottom:1px solid var(--line);align-items:start}
+.entry:last-child{border-bottom:0}
+.num{font:400 15px/1 var(--mono);color:var(--accent);margin:0 0 14px;letter-spacing:.04em;font-variant-numeric:tabular-nums}
+.entry h3{font:400 34px/1.1 var(--serif);margin:0 0 16px;letter-spacing:-.01em}
+.tag{display:inline-block;vertical-align:middle;margin-left:10px;font:500 12px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);border:1px dashed var(--line2);padding:6px 8px;border-radius:3px;position:relative;top:-3px}
+.tagline{font:400 18px/1.5 var(--serif);color:#dcdad3;margin:0 0 24px}
+dl{margin:0 0 20px}
+dl>div{padding:12px 0;border-top:1px solid var(--line)}
+dt{font:600 12px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+dd{margin:0;font-size:15px;line-height:1.6;color:#cfccc4}
+.sig{border-top:1px solid var(--line);padding-top:12px}
+.sig summary{cursor:pointer;font:600 12px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);list-style:none;display:flex;align-items:center;gap:10px;padding:2px 0;width:max-content}
+.sig summary::-webkit-details-marker{display:none}
+.sig summary::before{content:"";width:7px;height:7px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s}
+.sig[open] summary::before{transform:rotate(45deg) translate(-2px,-1px)}
+.sig summary:hover{color:var(--text)}
+.sigbody{font-size:15px;line-height:1.65;color:#cfccc4;padding-top:6px}
+.sigbody p{margin:0 0 12px}
+.sigbody ul{margin:0 0 12px;padding-left:18px}
+.sigbody li{margin:0 0 6px}
+.sigbody li::marker{color:var(--faint)}
+.actions{display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin:24px 0 0}
+.open{display:inline-flex;align-items:center;gap:8px;background:var(--text);color:var(--bg);text-decoration:none;font-weight:600;font-size:15px;padding:10px 16px;border-radius:4px}
+.open:hover{background:#fff}
+.file{font:12px var(--mono);color:var(--faint)}
+
+/* previews */
+.preview{margin:0;position:sticky;top:24px}
+.frame{position:relative;width:100%;aspect-ratio:calc(var(--vw) / var(--vh));overflow:hidden;border:1px solid var(--line2);border-radius:6px;background:var(--surface);box-shadow:0 1px 0 rgba(255,255,255,.03) inset,0 18px 40px -24px rgba(0,0,0,.7)}
+.frame::before{content:"Loading preview";position:absolute;inset:0;display:grid;place-items:center;font:12px var(--mono);color:var(--faint);letter-spacing:.06em}
+.frame iframe{position:absolute;left:0;top:0;border:0;width:calc(var(--vw) * 1px);height:calc(var(--vh) * 1px);transform-origin:0 0;transform:scale(var(--s,.5));pointer-events:none;background:transparent}
+.preview figcaption{font:12px/1.5 var(--mono);color:var(--faint);margin-top:10px}
+.preview.phone{display:flex;flex-direction:column;align-items:center}
+.preview.phone .frame{width:min(300px,100%);border-radius:22px;border-width:6px;border-color:#2a2926}
+.preview.phone figcaption{text-align:center}
+
+/* comparison */
+.compare{padding:88px 0 40px}
+.compare .ghead{margin-bottom:24px}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:6px}
+table{border-collapse:collapse;width:100%;min-width:900px;font-size:14px}
+caption{text-align:left;font-size:13px;color:var(--muted);padding:0 0 14px;caption-side:top}
+thead th{font:600 12px/1.4 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);text-align:left;padding:14px 14px;border-bottom:1px solid var(--line2);background:var(--bg2);white-space:nowrap}
+tbody th,tbody td{padding:12px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+tbody tr:last-child>*{border-bottom:0}
+tbody th{font-weight:500;white-space:nowrap}
+tbody th a{text-decoration:none}
+tbody th a:hover{color:var(--accent)}
+.grow th{font:600 12px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);background:var(--bg2);padding:10px 14px}
+.best{color:#cfccc4;width:26%;min-width:200px}
+.meter{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.dots{display:inline-flex;gap:3px}
+.dots i{width:6px;height:13px;border-radius:1.5px;background:var(--line2)}
+.dots i.on{background:var(--text)}
+.mw{font-size:12px;color:var(--muted)}
+.legend{font-size:13px;color:var(--muted);margin:14px 0 0;max-width:80ch}
+
+footer{border-top:1px solid var(--line);margin-top:48px;padding:28px 0 56px;font-size:13px;color:var(--faint)}
+footer p{margin:0 0 6px}
+
+@media (max-width:1000px){
+  .entry,.ghead,.intro{grid-template-columns:minmax(0,1fr);gap:28px}
+  .preview{position:static}
+  .toc{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:560px){
+  .wrap{padding:0 20px}
+  .mast{padding-top:36px}
+  .model li{grid-template-columns:minmax(0,1fr);gap:2px}
+  .entry h3{font-size:28px}
+}
+@media (forced-colors:active){.dots i.on{background:CanvasText}.dots i{border:1px solid CanvasText}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the variants</a>
+
+<header class="mast">
+  <div class="wrap">
+    <p class="kicker"><span>Maistro Workspaces</span><span>Concept variants</span><span>Design review &middot; 15 Dec 2026</span></p>
+    <h1>Ten ways to run the same workspace</h1>
+    <p class="lede">Each variant below is a clickable concept, not a mock-up. They all run on the same scripted data and share one product model, so differences you notice are differences in design, not in what the product does.</p>
+    <div class="intro">
+      <div>
+        <h2>The shared product model</h2>
+        <ul class="model">
+          <li><b>The business</b><span>Rooted Craft Co, a plant and pottery maker selling at a Saturday market and on Etsy.</span></li>
+          <li><b>Five places</b><span>Home, Know (research and sources), Do (goals, to-dos, decisions), Make (documents and designs), Log.</span></li>
+          <li><b>Sorrel</b><span>The agent. It proposes goals, works on to-dos and asks before acting where policy requires.</span></li>
+          <li><b>Four actors</b><span>You, Sorrel, the Policy gate and the System, always told apart.</span></li>
+          <li><b>Three tiers</b><span>Acts alone, Needs approval, Urgent (only for a real deadline). Waits are always shown.</span></li>
+          <li><b>Home spaces</b><span>Pin what you want; Sorrel fills open spaces, says why, and offers Not this. Pins never move.</span></li>
+          <li><b>Earned trust</b><span>After three similar approvals Sorrel offers to act alone; you can take it back from the Log.</span></li>
+          <li><b>Honest undo</b><span>Confirm before approving or denying. Undo only where it truly works.</span></li>
+        </ul>
+      </div>
+      <div>
+        <h2>What changed this round</h2>
+        <blockquote class="request">A zoomable canvas as a mode, which then locks into a page. Some people won&rsquo;t like it, so they get the normal tab view.<cite>Owner feedback, paraphrased</cite></blockquote>
+        <p class="note">Every variant except the voice experiment now has a <strong>canvas or map mode</strong> that zooms out over all pages and locks into one ordinary page when you open it, plus a <strong>plain tabs or pages view</strong> as the default. The choice is remembered per person.</p>
+        <p class="note">Previews below are live but not interactive. Use <strong>Open</strong> to try a variant full screen. The order runs from the safest bets to the most speculative.</p>
+      </div>
+    </div>
+  </div>
+</header>
+
+<nav class="contents" aria-label="Variants">
+  <div class="wrap">
+    <ol class="toc">
+<li><a href="#friendly">Friendly best practice</a><ol><li><a href="#v06"><span class="tn">06</span> Calm sidebar</a></li><li><a href="#v07"><span class="tn">07</span> Today list</a></li><li><a href="#v08"><span class="tn">08</span> Guided and plain</a></li><li><a href="#v09"><span class="tn">09</span> Mobile cards</a></li><li><a href="#v10"><span class="tn">10</span> Team board</a></li></ol></li>
+<li><a href="#cutting">Cutting edge</a><ol><li><a href="#v01"><span class="tn">01</span> Spatial canvas</a></li><li><a href="#v03"><span class="tn">03</span> Generative UI</a></li><li><a href="#v04"><span class="tn">04</span> Timeline river</a></li><li><a href="#v05"><span class="tn">05</span> Calm focus</a></li></ol></li>
+<li><a href="#experimental">Experimental: voice-native control</a><ol><li><a href="#v02"><span class="tn">02</span> Voice-native control</a></li></ol></li>
+    </ol>
+    <p><a href="#compare">Jump to the comparison table</a></p>
+  </div>
+</nav>
+
+<main id="main" class="wrap">
+
+<section class="group" id="friendly" aria-labelledby="g-friendly">
+  <header class="ghead">
+    <h2 id="g-friendly">Friendly best practice</h2>
+    <p>Familiar patterns people already know from good productivity tools. Low learning cost, ready to build on.</p>
+  </header>
+  
+<article class="entry" id="v06" aria-labelledby="h06">
+  <div class="copy">
+    <p class="num" aria-hidden="true">06</p>
+    <h3 id="h06"><span class="sr">Variant 06: </span>Calm sidebar</h3>
+    <p class="tagline">A calm, ordinary productivity app on warm paper. Every idea explains itself in place, Sorrel sits in a right panel you can hide, and a Pages or Canvas choice lets people zoom out over every page and open one into the normal view, or never see a canvas at all.</p>
+    <dl>
+      <div><dt>Who it is for</dt><dd>Small-business owners and less technical users who want an assistant inside a familiar, quiet tool (Notion or Basecamp habits) and learn by doing, not by studying a new interface. Spatial thinkers get Canvas as an opt-in way to move around.</dd></div>
+      <div><dt>Status after review</dt><dd>The calm, familiar option, and now one that works properly: warm paper, serif titles and hairlines with no AI look. Every concept explains itself in place. Approve and Deny now ask you to confirm, the Pages/Canvas choice is remembered properly, and the checker reports no overlap or overflow at all four sizes. It is excellent at being ordinary, though not memorable.</dd></div>
+    </dl>
+    <details class="sig" open>
+      <summary>Signature interaction</summary>
+      <div class="sigbody"><p>Home&#x27;s six hairline spaces. A space you pin shows a black dot and &quot;Pinned by you, stays put&quot;. Sorrel fills every empty space and labels it &quot;Sorrel picked&quot; with a serif &quot;Why:&quot; line, plus Pin (keep it in this space) and Not this (the next pick slides in and a toast names it). Pinned spaces never move when Sorrel refills the others. Two things teach the product alongside it. First, a &quot;Getting started&quot; checklist of 8 steps, each with &quot;Show me&quot;, that ticks itself off as you do each idea once: tour, pin, Not this, decide, goal, source, undo, canvas. Second, a &quot;What is this?&quot; link beside every page title and key concept. Your request is answered by a &quot;How do you move around? Pages | Canvas&quot; switch in the sidebar, which is remembered. Canvas shows every page as a live paper sheet you can zoom and pan (labelled Zoom in, Zoom out and Fit all buttons, drag, Ctrl+scroll, arrow and +/- keys). Opening a sheet zooms into it and then locks into the normal page, with a &quot;Canvas&quot; breadcrumb and a &quot;Back to Canvas&quot; button that zooms back out. People who don&#x27;t like canvases stay in Pages and never see one.</p></div>
+    </details>
+    <p class="actions"><a class="open" href="06-calm-sidebar.html">Open Calm sidebar<span class="sr"> (variant 06, full screen)</span> <span aria-hidden="true">&#8599;</span></a><span class="file">06-calm-sidebar.html</span></p>
+  </div>
+  <figure class="preview">
+    <div class="frame" style="--vw:1440;--vh:900" inert>
+      <iframe src="06-calm-sidebar.html" loading="lazy" tabindex="-1" title="Live preview of variant 06, Calm sidebar" width="1440" height="900"></iframe>
+    </div>
+    <figcaption>Live preview at 1440&times;900, scaled. Open it to interact.</figcaption>
+  </figure>
+</article>
+<article class="entry" id="v07" aria-labelledby="h07">
+  <div class="copy">
+    <p class="num" aria-hidden="true">07</p>
+    <h3 id="h07"><span class="sr">Variant 07: </span>Today list</h3>
+    <p class="tagline">One calm, bright-white column you can live in all day: check things off with big round circles, decide what Sorrel is waiting on, and let Sorrel fill whatever you leave open at the top. Canvas is there as an option for anyone who wants it.</p>
+    <dl>
+      <div><dt>Who it is for</dt><dd>The non-technical owner of Rooted Craft Co who runs a market stall and an Etsy shop between pottery and plants. They want one list they can glance at between customers, not a dashboard. They should never have to learn what an agent, a policy or a canvas is to get through the day. Canvas mode is for the few who like to see the whole picture first and then settle into one page.</dd></div>
+      <div><dt>Status after review</dt><dd>The most fully realised calm variant, and the one most clearly different from the others: bright, Things-like and learnable. Pin plus Sorrel-fills is the first thing below quick add, the optional canvas opens a page and locks you into it as asked, and the overlap/overflow script finds nothing at 1440, 1024, 768 and 500px (390px checked by eye). Its main weakness is that Today is long and checkboxes sit below the first screen.</dd></div>
+    </dl>
+    <details class="sig" open>
+      <summary>Signature interaction</summary>
+      <div class="sigbody"><p>&quot;Top of Today&quot;: three numbered spots at the top of the list. Your pins sit in solid blue and never move. Any spot you leave open is filled by Sorrel in a dashed box marked &quot;Sorrel picked&quot;, with a &quot;Why: ...&quot; line and two buttons, Pin (keep it) and Not this (Sorrel offers the next one, or leaves the spot open and says so). &quot;Sorrel, re-pick&quot; refills only the open spots and briefly outlines your pins to show they stayed put. Any to-do or Make item can be pinned into a spot. The second piece, which comes from your request, is an optional Canvas: a header switch between &quot;List view&quot; and &quot;Canvas&quot;. Canvas shows all five pages (Today, Goals, Know, Make, Log) on one zoomable board, with Zoom out, Zoom in and Fit all buttons, dragging, arrow keys, and Ctrl or Cmd plus the scroll wheel. Clicking a page zooms into it and locks you into that page as a normal page, with &quot;Back to canvas&quot; (or Esc) and a &quot;Canvas / Today&quot; label. List view with tabs is the default; the choice is remembered, and people who don&#x27;t want a canvas never see it. Supporting pieces: natural-language quick add with a live preview (&quot;Adds &#x27;Repot the ferns&#x27; to Friday, Dec 18 · for you&quot;; &quot;Sorrel, ...&quot; sends the task to Needs you for approval; &quot;someday&quot; leaves it undated). Check-off fills the circle, draws a tick and slides the row into Done today, with an inline Undo instead of a floating toast; with reduced motion it happens instantly. Needs you shows tier, wait time, the policy-gate reason, and &quot;Why this?&quot; / &quot;What if I wait?&quot; / &quot;Ask something else&quot; before Approve or Deny. Approving a third listing update triggers the earned-trust offer, which you can take back from the Log. Undo appears only where it really works; sent emails and placed orders say why there is none.</p></div>
+    </details>
+    <p class="actions"><a class="open" href="07-today-list.html">Open Today list<span class="sr"> (variant 07, full screen)</span> <span aria-hidden="true">&#8599;</span></a><span class="file">07-today-list.html</span></p>
+  </div>
+  <figure class="preview">
+    <div class="frame" style="--vw:1440;--vh:900" inert>
+      <iframe src="07-today-list.html" loading="lazy" tabindex="-1" title="Live preview of variant 07, Today list" width="1440" height="900"></iframe>
+    </div>
+    <figcaption>Live preview at 1440&times;900, scaled. Open it to interact.</figcaption>
+  </figure>
+</article>
+<article class="entry" id="v08" aria-labelledby="h08">
+  <div class="copy">
+    <p class="num" aria-hidden="true">08</p>
+    <h3 id="h08"><span class="sr">Variant 08: </span>Guided and plain</h3>
+    <p class="tagline">A black-on-cream, large-type workspace where Sorrel asks you one plain question per screen, and you choose how to move around: normal tabs (the default) or a zoomable map that locks onto a page.</p>
+    <dl>
+      <div><dt>Who it is for</dt><dd>Owners who are busy, not technical, older, or use screen readers, magnifiers or only a keyboard: people who want to be asked plainly rather than scan a dashboard. The optional map is for people who like to see everything at once. Everyone else keeps normal tabs.</dd></div>
+      <div><dt>Status after review</dt><dd>I left the look alone, since the ink-on-cream, slab-heading, big-button style was already its own. The map is now a real canvas you drag, pinch and zoom that locks onto a page, with tabs still the default, which is what the owner asked for. Decisions now ask you to confirm, and the scripted check found no overlaps, overflow or JS errors at all four sizes.</dd></div>
+    </dl>
+    <details class="sig" open>
+      <summary>Signature interaction</summary>
+      <div class="sigbody"><p>&quot;Walk me through it&quot;. It goes through every waiting decision one screen at a time: urgent ones first (real supplier cutoff Thu 17 Dec, 2:00 pm), then the oldest. Each screen has a progress strip, &quot;Sorrel asks&quot; plus how long it has waited, a policy-gate line, a &quot;What will happen&quot; box, big &quot;Yes, that is OK&quot; and &quot;No, don&#x27;t&quot; buttons, and &quot;Why?&quot;, &quot;What if I wait?&quot; and &quot;Ask me later&quot;. Your questions and Sorrel&#x27;s answers stay on the screen as a thread. When you say yes to a third photo post, Sorrel offers to post photos on its own (revocable in Help and with Undo in the Log). At the end you get a summary. Per the user&#x27;s request there is also a &quot;Move around with: Tabs / Map&quot; switch. Tabs is the normal one-page-at-a-time view. Map zooms by adding detail (level 1: whole business, level 2: a closer look) and never makes text smaller. &quot;Zoom in and lock here&quot; (or zooming past level 2) locks onto one page, with a &quot;Back to the map&quot; button. The choice is remembered.</p></div>
+    </details>
+    <p class="actions"><a class="open" href="08-guided-plain.html">Open Guided and plain<span class="sr"> (variant 08, full screen)</span> <span aria-hidden="true">&#8599;</span></a><span class="file">08-guided-plain.html</span></p>
+  </div>
+  <figure class="preview">
+    <div class="frame" style="--vw:1440;--vh:900" inert>
+      <iframe src="08-guided-plain.html" loading="lazy" tabindex="-1" title="Live preview of variant 08, Guided and plain" width="1440" height="900"></iframe>
+    </div>
+    <figcaption>Live preview at 1440&times;900, scaled. Open it to interact.</figcaption>
+  </figure>
+</article>
+<article class="entry" id="v09" aria-labelledby="h09">
+  <div class="copy">
+    <p class="num" aria-hidden="true">09</p>
+    <h3 id="h09"><span class="sr">Variant 09: </span>Mobile cards</h3>
+    <p class="tagline">A phone you can read at the market stall: a sunny, high-contrast workspace with chunky ink-outlined cards, one terracotta accent and a bottom tab bar, where everything waiting on you comes as a stack of decision cards you can swipe through with one thumb.</p>
+    <dl>
+      <div><dt>Who it is for</dt><dd>Solo makers and small shop owners (Rooted Craft Co: plants and pottery, sold at a Saturday market and on Etsy) who check Maistro on a phone between customers, outdoors in daylight, with one hand. They want to clear what is waiting on them in seconds, without learning a dense desktop tool, and to see exactly what the agent did on its own.</dd></div>
+      <div><dt>Status after review</dt><dd>The most distinct and most honest of the light variants: a sunny, ink-outlined phone workspace whose decision stack, pin-or-Sorrel-picks Home and optional zoom-out-then-lock-in Canvas all work and are easy to learn, and after these fixes it passes the overlap and overflow checks at all four sizes.</dd></div>
+    </dl>
+    <details class="sig" open>
+      <summary>Signature interaction</summary>
+      <div class="sigbody"><p>Decision card stack (Do &gt; Decisions). Urgent cards come first, then the rest in a fixed order. Drag the top card right to approve or left for &quot;Not now&quot;; an APPROVE or NOT NOW stamp appears as you drag past the threshold. Two equal-size buttons under the card do the same thing, and when the card has focus the right and left arrow keys work too. Every card shows its kind, its tier (Acts alone has a dashed outline, Needs approval a solid one, Urgent is filled and shows its real deadline, plus a dotted &quot;Your choice&quot; tier for the trust offer), a monospace &quot;Waiting 6h 30m&quot; age, and &quot;Asked by Sorrel · Tier set by Policy gate&quot;. &quot;Why this?&quot; and &quot;What if I wait?&quot; add a discussion thread inside the card before you answer, and a separate Deny / Reject goal / Cash only instead link is always there. &quot;Not now&quot; sends the card to the back of the stack and it keeps its age. Every answer brings up an Undo toast for 6.5 seconds, in a row that has its own space between the content and the tab bar, so it never covers anything. Approving the third Etsy listing publish puts an earned-trust card (&quot;Let Sorrel publish listings on its own?&quot;) on top of the stack; if you accept, the log gets a Revoke button. Home has four spaces: pinned ones are solid with a black &quot;Pinned by you&quot; tag; the rest have a dashed terracotta outline, a &quot;Sorrel picked&quot; tag, a &quot;Why now:&quot; reason, and Open / Pin / Not this. &quot;Not this&quot; flips only that space to Sorrel&#x27;s next pick, and pinned spaces never move. Following the relayed user request, the phone header also has an optional Canvas view: all five pages on one zoomable board (34/50/72%, with Zoom out and Zoom in buttons or ctrl+scroll), and tapping a page or its &quot;Lock in&quot; label goes back to the normal tab view on that page. Tabs are the default and each person&#x27;s choice is remembered.</p></div>
+    </details>
+    <p class="actions"><a class="open" href="09-mobile-cards.html">Open Mobile cards<span class="sr"> (variant 09, full screen)</span> <span aria-hidden="true">&#8599;</span></a><span class="file">09-mobile-cards.html</span></p>
+  </div>
+  <figure class="preview phone">
+    <div class="frame" style="--vw:390;--vh:844" inert>
+      <iframe src="09-mobile-cards.html" loading="lazy" tabindex="-1" title="Live preview of variant 09, Mobile cards" width="390" height="844"></iframe>
+    </div>
+    <figcaption>Live preview at 390&times;844, scaled. Open it to interact.</figcaption>
+  </figure>
+</article>
+<article class="entry" id="v10" aria-labelledby="h10">
+  <div class="copy">
+    <p class="num" aria-hidden="true">10</p>
+    <h3 id="h10"><span class="sr">Variant 10: </span>Team board</h3>
+    <p class="tagline">A kanban board like Trello or GitHub Projects where Sorrel is one more teammate: goals are rows, work moves left to right, and Sorrel always stops at a column called &quot;Needs you&quot;.</p>
+    <dl>
+      <div><dt>Who it is for</dt><dd>Small-business owners and teams who already know Trello, Asana or GitHub Projects and want nothing new to learn. People who dislike boards get the Tabs view, and people who want the big picture get Overview, from which they can open one goal as a page.</dd></div>
+      <div><dt>Status after review</dt><dd>A crafted, clearly Trello-like board that looks like none of the other variants, and it now does what you asked: a real zoomable canvas that locks into one goal as its own page, plus a plain Tabs view, with every required behaviour working and no overlap or JS errors.</dd></div>
+    </dl>
+    <details class="sig" open>
+      <summary>Signature interaction</summary>
+      <div class="sigbody"><p>Press &quot;+1 hour&quot; (or H) and Sorrel moves its own cards in an animated slide. Work it can do alone goes from To do to Sorrel doing to Done, and each step is logged with Undo. Anything that needs approval or is urgent stops in Needs you, where its wait time keeps counting. A strip under the toolbar (part of the page, not floating) says what moved at that hour and offers Undo. Your request is built in as the View switch. Overview zooms out to every goal, and clicking a goal locks you into it as its own page, with a breadcrumb back. Tabs is a plain tab-per-column list with no board, for people who don&#x27;t like the canvas, and the app remembers which one you picked.</p></div>
+    </details>
+    <p class="actions"><a class="open" href="10-team-board.html">Open Team board<span class="sr"> (variant 10, full screen)</span> <span aria-hidden="true">&#8599;</span></a><span class="file">10-team-board.html</span></p>
+  </div>
+  <figure class="preview">
+    <div class="frame" style="--vw:1440;--vh:900" inert>
+      <iframe src="10-team-board.html" loading="lazy" tabindex="-1" title="Live preview of variant 10, Team board" width="1440" height="900"></iframe>
+    </div>
+    <figcaption>Live preview at 1440&times;900, scaled. Open it to interact.</figcaption>
+  </figure>
+</article>
+</section>
+
+<section class="group" id="cutting" aria-labelledby="g-cutting">
+  <header class="ghead">
+    <h2 id="g-cutting">Cutting edge</h2>
+    <p>New ways of looking at the same workspace. Each one keeps a plain tabbed fallback for people who don&#x27;t want the new idea.</p>
+  </header>
+  
+<article class="entry" id="v01" aria-labelledby="h01">
+  <div class="copy">
+    <p class="num" aria-hidden="true">01</p>
+    <h3 id="h01"><span class="sr">Variant 01: </span>Spatial canvas</h3>
+    <p class="tagline">A light, dotted whiteboard to get your bearings, with sticky notes and pencil connectors; zoom into an area, or click it, and it locks into an ordinary page where you do the work.</p>
+    <dl>
+      <div><dt>Who it is for</dt><dd>Owners who think spatially and want one glance at everything: what waits, how long it has waited, where Sorrel is. They then drop into a calm, normal page to act. People who dislike canvases choose Tabs once and get the same Home, Know, Do, Make and Log pages as plain tabs, and never see the canvas.</dd></div>
+      <div><dt>Status after review</dt><dd>The strongest and most distinct of the canvas ideas: a light whiteboard that teaches itself, hands off cleanly to normal pages, and lets people who dislike canvases choose Tabs; now complete, with real approve/deny confirmation and a steady Sorrel cursor.</dd></div>
+    </dl>
+    <details class="sig" open>
+      <summary>Signature interaction</summary>
+      <div class="sigbody"><p>Semantic zoom that hands off to a page. From far away each frame (Home, Know, Do, Make, Log) shows a big marker label and a live summary such as &quot;5 waiting on you · oldest 3h 0m&quot;. Notes show only as large &quot;far labels&quot; like &quot;Approve? waiting 3h 0m&quot;. Zoom in and titles, tiers and pencil lines between goals, to-dos and decisions appear. Past about 120% the footer says &quot;Keep zooming to open Do as a page&quot;, and at 150% the canvas locks into the full Do page, where nothing pans. &quot;Back to canvas&quot; or Esc zooms back out one level, with a smooth camera move, or instantly under reduced motion. The breadcrumb &quot;Overview › Do › Decide&quot; follows the camera, and on pages it follows the scroll; click it to zoom out. Also included:</p>
+<ul><li>Sorrel is a named blue cursor sitting beside the to-do it is working on.</li><li>Its proposals are dashed notes you drag onto a goal, or Accept.</li><li>Home spaces are yellow &quot;Pinned by you&quot; notes and dashed &quot;Sorrel picked&quot; notes, each with its reason plus Pin and Not this. Pin and Not this work right on the canvas.</li><li>A &quot;Canvas | Tabs&quot; switch in the header is saved in localStorage inside try/catch. The first-run card offers the same choice before the 3-step tour (Zoom, Pan, Dive in), which is replayable from Help.</li></ul></div>
+    </details>
+    <p class="actions"><a class="open" href="01-spatial-canvas.html">Open Spatial canvas<span class="sr"> (variant 01, full screen)</span> <span aria-hidden="true">&#8599;</span></a><span class="file">01-spatial-canvas.html</span></p>
+  </div>
+  <figure class="preview">
+    <div class="frame" style="--vw:1440;--vh:900" inert>
+      <iframe src="01-spatial-canvas.html" loading="lazy" tabindex="-1" title="Live preview of variant 01, Spatial canvas" width="1440" height="900"></iframe>
+    </div>
+    <figcaption>Live preview at 1440&times;900, scaled. Open it to interact.</figcaption>
+  </figure>
+</article>
+<article class="entry" id="v03" aria-labelledby="h03">
+  <div class="copy">
+    <p class="num" aria-hidden="true">03</p>
+    <h3 id="h03"><span class="sr">Variant 03: </span>Generative UI</h3>
+    <p class="tagline">Sorrel lays out your workspace each morning like a newspaper front page. The one urgent thing leads, every story has a small italic line saying why it was placed there, and you stay the editor: you can pin a story, move it, or say &quot;Not this&quot;.</p>
+    <dl>
+      <div><dt>Who it is for</dt><dd>An owner who reads their day top-down and wants the agent to set priorities but keep the final say, for example the Rooted Craft Co maker checking in over coffee before market day. Spread is for people who like to see everything at once and dive in. Tabs is for people who dislike canvases and want the familiar one-section-at-a-time view.</dd></div>
+      <div><dt>Status after review</dt><dd>The most clearly distinct of the ten. It reads as a crafted newsprint front page, not an AI dashboard, and it now meets every hard requirement: confirm before approve/deny, a Spread canvas that locks into a page with a plain Tabs alternative, and Pin plus &#x27;Sorrel picked&#x27;. All four sizes checked clean with no overlap or overflow.</dd></div>
+    </dl>
+    <details class="sig" open>
+      <summary>Signature interaction</summary>
+      <div class="sigbody"><p>There are three parts. (1) Editing the page: every story has labelled &quot;Pin here&quot;, &quot;Move to&quot; (a select listing the four spaces) and &quot;Not this&quot; controls. Sorrel refills only the spaces you have not pinned and marks each pick &quot;Sorrel picked&quot; with its reason. &quot;Not this&quot; leaves an in-place note with Undo, and pinned stories never move. (2) &quot;Why this layout&quot; (W key or the button): a red-outlined key explains the six composition rules. Each space gets a numbered note saying why it sits where it does and what Sorrel weighed. (3) Your request, two ways to read the same pages. Spread is a zoomable canvas with all five pages on a desk: drag or scroll to pan, zoom with +, - and 0 or the labelled buttons, and opening a page zooms into it and locks it as a normal page (&quot;Back to the spread&quot; or Esc returns you at the zoom you left). Tabs is the plain section view. You choose one in step 3 of the first-run introduction and can switch any time with the View buttons or the V key. Reduced-motion users get no animation anywhere.</p></div>
+    </details>
+    <p class="actions"><a class="open" href="03-generative-ui.html">Open Generative UI<span class="sr"> (variant 03, full screen)</span> <span aria-hidden="true">&#8599;</span></a><span class="file">03-generative-ui.html</span></p>
+  </div>
+  <figure class="preview">
+    <div class="frame" style="--vw:1440;--vh:900" inert>
+      <iframe src="03-generative-ui.html" loading="lazy" tabindex="-1" title="Live preview of variant 03, Generative UI" width="1440" height="900"></iframe>
+    </div>
+    <figcaption>Live preview at 1440&times;900, scaled. Open it to interact.</figcaption>
+  </figure>
+</article>
+<article class="entry" id="v04" aria-labelledby="h04">
+  <div class="copy">
+    <p class="num" aria-hidden="true">04</p>
+    <h3 id="h04"><span class="sr">Variant 04: </span>Timeline river</h3>
+    <p class="tagline">A calm map of the workspace laid out like a transit map: each goal is a line, work becomes a station only at its real due date, undated work waits in a labelled siding, and you can zoom the map or lock into a plain page (or skip the map entirely with Tabs).</p>
+    <dl>
+      <div><dt>Who it is for</dt><dd>Owners whose week is set by fixed dates, like markets, shipping cut-offs and renewals, who want what&#x27;s coming and what already happened (and who decided) on one surface. The Tabs mode covers teammates who just want lists.</dd></div>
+      <div><dt>Status after review</dt><dd>Variant 04 now has the full product model working: a calm, clearly human-made light cartographic identity (serif labels, monospace time axis, thin transit lines, one signal orange) that looks nothing like the dark card grid, with confirmed decisions, all four actors visible on the map and no overlap or overflow at any of the four sizes. What still holds it back from excellent is that the river starts below too much chrome at 1440x900.</dd></div>
+    </dl>
+    <details class="sig" open>
+      <summary>Signature interaction</summary>
+      <div class="sigbody"><p>Drag the NOW tag back (or use Step back / [ ]) and the map, the siding, the departure board and the details panel all show the workspace as it was at that moment. Each past station shows who did it (circle = You, diamond = Sorrel, square = Policy gate, triangle = System), and things that happened after that moment are hatched out. Decisions stay disabled until you go &quot;Back to now&quot;, but Undo still works. It goes with the change you asked for: the River map is a zoomable canvas (Zoom in/out/Fit, drag to pan, Ctrl+scroll, clusters you click to zoom into). &quot;Open ›&quot; on any line locks into that line&#x27;s ordinary page with &quot;Locked to this page · zoom is off&quot; and &quot;Unlock · back to map (Esc)&quot;. A top-level &quot;River map | Tabs&quot; switch, remembered in local storage, gives people who don&#x27;t want a canvas a normal Home/Know/Do/Make/Log tab view built from the same page code.</p></div>
+    </details>
+    <p class="actions"><a class="open" href="04-timeline-river.html">Open Timeline river<span class="sr"> (variant 04, full screen)</span> <span aria-hidden="true">&#8599;</span></a><span class="file">04-timeline-river.html</span></p>
+  </div>
+  <figure class="preview">
+    <div class="frame" style="--vw:1440;--vh:900" inert>
+      <iframe src="04-timeline-river.html" loading="lazy" tabindex="-1" title="Live preview of variant 04, Timeline river" width="1440" height="900"></iframe>
+    </div>
+    <figcaption>Live preview at 1440&times;900, scaled. Open it to interact.</figcaption>
+  </figure>
+</article>
+<article class="entry" id="v05" aria-labelledby="h05">
+  <div class="copy">
+    <p class="num" aria-hidden="true">05</p>
+    <h3 id="h05"><span class="sr">Variant 05: </span>Calm focus</h3>
+    <p class="tagline">A quiet linen-and-ink workspace where whatever needs you next fills the page with everything you need to decide it, while the rest waits in a short list at the edge, and a zoomable canvas is there for people who want it.</p>
+    <dl>
+      <div><dt>Who it is for</dt><dd>An owner who runs the business alone (Rooted Craft Co) and wants to clear what needs them in ten minutes without a dashboard competing for attention. Also for people who prefer reading to scanning. The canvas is there for spatial thinkers, and anyone who dislikes canvases can stay on Pages.</dd></div>
+      <div><dt>Status after review</dt><dd>The most grown-up of the set: a crafted linen-and-ink reading layout with an unmistakable serif identity, nothing that looks AI-generic, an honest confirm and take-down model, and the Pages or zoom-and-lock Canvas choice the user asked for, now clean at all four sizes.</dd></div>
+    </dl>
+    <details class="sig" open>
+      <summary>Signature interaction</summary>
+      <div class="sigbody"><p>Focus, then Next. The item that most needs you fills the page: a serif title, a tier line saying who set it (&quot;Urgent · real deadline 16:30 today, tier set by the Policy gate, not by Sorrel&quot;), three ruled columns (Why this / If you wait / Cost), a context preview with numbered sources, and the actions: Approve or Deny, Accept or Reject for proposed goals, or &quot;I have signed in&quot; for the Square login, plus &quot;Not now&quot;. Beside the actions sits &quot;Next →&quot; with the next item&#x27;s title. Below them is a &quot;Not sure yet? Talk it through&quot; thread with &quot;Why this?&quot; and &quot;What if I wait?&quot; (and &quot;Walk me through it&quot; for the login), plus a free-text box. Once you decide, the page shows what happened and when it was logged, with Undo and Next. The edge column holds &quot;Up next&quot; (each item shows how long it has waited) and &quot;Kept close&quot;: four spaces you pin, and Sorrel fills the open ones, marked &quot;Sorrel picked · Because: …&quot;, each with Pin or Not this. Pinned spaces never move, and Sorrel never picks the item already on screen.</p>
+<p>Layout choice, built from the user&#x27;s request: the top bar has a &quot;Layout: Pages | Canvas&quot; switch (shortcut C). Pages is the normal tabbed view. Canvas puts all six areas on one table as paper sheets with big labels. You drag to pan, zoom with buttons, Ctrl+scroll, pinch or the keyboard (+, −, 0), and &quot;Open &lt;area&gt;&quot; or a click zooms in. That page then locks: a bar reads &quot;Canvas › Do · locked to this page&quot;, it scrolls like a normal page, and &quot;Zoom out to canvas&quot; (Z or Esc) animates back to the table.</p>
+<p>Everything else that was asked for is in:</p>
+<ul><li>Home with four spaces.</li><li>Know: a brief with clickable citations and sources showing who found them and when; save to a folder, then make a goal from the folder.</li><li>Do: your goals and Sorrel&#x27;s proposed goals (dashed, Accept / Reject / Discuss). To-dos are grouped by tier with plain labels: Acts alone, Needs approval, Urgent. A &quot;Real dates&quot; list shows only real dates; everything undated stays in the lists.</li><li>Make: a booth-plan document with Sorrel&#x27;s dashed suggestion (Accept / Reject). Share puts an approval into Focus.</li><li>The trust offer appears after 3 publishing approvals. Accepting is logged, and it can be taken back from the Log.</li><li>Log with actor filters and Undo where an action is truly reversible.</li><li>The four actors are told apart by shape and word: You is a filled circle, Sorrel a leaf, the Policy gate a diamond, the System a square.</li><li>Sorrel shows as one line of text with a small static mark, e.g. &quot;Sorrel · working on the Etsy listing&quot;, plus what it is weighting (&quot;Paying most attention to what you are looking at: …&quot;).</li><li>A skippable 3-step intro you can replay from Help. Help lists the shortcuts: 1–6, N, A, D, Y, W, C, Z, +/−/0, /, ?, Esc.</li><li>An About panel, the &quot;Concept variant 05 · Calm focus&quot; label, a light default with a dark scheme, &quot;Let 1 hour pass&quot;, and Reset.</li></ul></div>
+    </details>
+    <p class="actions"><a class="open" href="05-calm-focus.html">Open Calm focus<span class="sr"> (variant 05, full screen)</span> <span aria-hidden="true">&#8599;</span></a><span class="file">05-calm-focus.html</span></p>
+  </div>
+  <figure class="preview">
+    <div class="frame" style="--vw:1440;--vh:900" inert>
+      <iframe src="05-calm-focus.html" loading="lazy" tabindex="-1" title="Live preview of variant 05, Calm focus" width="1440" height="900"></iframe>
+    </div>
+    <figcaption>Live preview at 1440&times;900, scaled. Open it to interact.</figcaption>
+  </figure>
+</article>
+</section>
+
+<section class="group g-exp" id="experimental" aria-labelledby="g-experimental">
+  <header class="ghead">
+    <h2 id="g-experimental">Experimental: voice-native control</h2>
+    <p>Kept for the ideas it surfaces, not as a direction. Review this last.</p>
+  </header>
+  
+<article class="entry exp" id="v02" aria-labelledby="h02">
+  <div class="copy">
+    <p class="num" aria-hidden="true">02</p>
+    <h3 id="h02"><span class="sr">Variant 02: </span>Voice-native control <span class="tag">Lowest priority</span></h3>
+    <p class="tagline">Voice is the baseline input, the way keyboard and mouse are today. You speak to the interface itself, not to a chatbot, and it brings what you need into focus; asking Sorrel something is just one command among many.</p>
+    <dl>
+      <div><dt>Who it is for</dt><dd>Owners whose hands are busy (potting, packing, serving at the stall) and people for whom pointing and typing is hard. It also serves as a probe of how far speakable names, numbered disambiguation and spoken confirmation can go before a screen is needed.</dd></div>
+      <div><dt>Status after review</dt><dd>Experimental and lowest priority. The parser and browser speech work, but the open questions are big: on-device versus cloud recognition, wake-word false positives at a shared stall, how speakable names stay unique and stable, and whether a spoken confirm is enough for money and external sends. Worth keeping as a source of ideas (numbered disambiguation, everything addressable) rather than as a direction.</dd></div>
+    </dl>
+    <details class="sig" open>
+      <summary>Signature interaction</summary>
+      <div class="sigbody"><p>Focus follows voice. Say a place or a thing (&quot;decisions&quot;, &quot;the Etsy listing&quot;) and it moves to the front while the rest recedes, listing the commands it accepts. Every actionable thing has a speakable name, and &quot;show numbers&quot; adds badges so &quot;click 3&quot; or &quot;approve 2&quot; works when names are unclear. When a command fits several things they light up 1, 2, 3 and the interface asks which one. Try it: say or tap &quot;approve&quot;, then &quot;two&quot;, then &quot;confirm&quot;. A real grammar sits underneath (verbs, targets, ordinals and pronouns, as in &quot;deny the second one&quot; or &quot;move it to Friday&quot;), not a list of fixed phrases. Approvals and anything external need a spoken or tapped confirm, and urgent items are announced but never approved for you. Listening is honest: the mic is opt-in, push-to-talk is the default, the listening state is always in the header, and everything is captioned. Home has six spots; &quot;pin the Etsy listing here&quot; pins one and Sorrel fills the rest with its reasons.</p></div>
+    </details>
+    <p class="actions"><a class="open" href="02-voice-first.html">Open Voice-native control<span class="sr"> (variant 02, full screen)</span> <span aria-hidden="true">&#8599;</span></a><span class="file">02-voice-first.html</span></p>
+  </div>
+  <figure class="preview">
+    <div class="frame" style="--vw:1440;--vh:900" inert>
+      <iframe src="02-voice-first.html" loading="lazy" tabindex="-1" title="Live preview of variant 02, Voice-native control" width="1440" height="900"></iframe>
+    </div>
+    <figcaption>Live preview at 1440&times;900, scaled. Open it to interact.</figcaption>
+  </figure>
+</article>
+</section>
+
+<section class="compare" id="compare" aria-labelledby="g-compare">
+  <header class="ghead">
+    <h2 id="g-compare">Side by side</h2>
+    <p>Reviewer estimates on a five-step scale, to start the conversation rather than end it. Density is how much fits on one screen; higher is not better for everyone.</p>
+  </header>
+  <div class="tablewrap" role="region" aria-labelledby="g-compare" tabindex="0">
+    <table>
+      <caption class="sr">Comparison of the ten variants by density, learnability, novelty, accessibility, mobile fit and who each is best for</caption>
+      <thead><tr><th scope="col">Variant</th><th scope="col">Density</th><th scope="col">Learnability</th><th scope="col">Novelty</th><th scope="col">Accessibility</th><th scope="col">Mobile</th><th scope="col">Best for</th></tr></thead>
+      <tbody>
+<tr class="grow"><th colspan="7" scope="colgroup">Friendly best practice</th></tr>
+<tr><th scope="row"><a href="#v06"><span class="tn">06</span> Calm sidebar</a></th>
+<td><span class="meter" role="img" aria-label="Density: medium, 3 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Medium</span></span></td><td><span class="meter" role="img" aria-label="Learnability: very high, 5 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="mw" aria-hidden="true">Very high</span></span></td><td><span class="meter" role="img" aria-label="Novelty: low, 2 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Low</span></span></td>
+<td><span class="meter" role="img" aria-label="Accessibility: high, 4 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i></span><span class="mw" aria-hidden="true">High</span></span></td><td><span class="meter" role="img" aria-label="Mobile: medium, 3 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Medium</span></span></td><td class="best">People with Notion or Basecamp habits who learn by doing</td></tr>
+<tr><th scope="row"><a href="#v07"><span class="tn">07</span> Today list</a></th>
+<td><span class="meter" role="img" aria-label="Density: medium, 3 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Medium</span></span></td><td><span class="meter" role="img" aria-label="Learnability: very high, 5 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="mw" aria-hidden="true">Very high</span></span></td><td><span class="meter" role="img" aria-label="Novelty: low, 2 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Low</span></span></td>
+<td><span class="meter" role="img" aria-label="Accessibility: high, 4 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i></span><span class="mw" aria-hidden="true">High</span></span></td><td><span class="meter" role="img" aria-label="Mobile: high, 4 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i></span><span class="mw" aria-hidden="true">High</span></span></td><td class="best">One list to glance at between customers</td></tr>
+<tr><th scope="row"><a href="#v08"><span class="tn">08</span> Guided and plain</a></th>
+<td><span class="meter" role="img" aria-label="Density: very low, 1 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Very low</span></span></td><td><span class="meter" role="img" aria-label="Learnability: very high, 5 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="mw" aria-hidden="true">Very high</span></span></td><td><span class="meter" role="img" aria-label="Novelty: very low, 1 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Very low</span></span></td>
+<td><span class="meter" role="img" aria-label="Accessibility: very high, 5 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="mw" aria-hidden="true">Very high</span></span></td><td><span class="meter" role="img" aria-label="Mobile: high, 4 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i></span><span class="mw" aria-hidden="true">High</span></span></td><td class="best">Screen-reader, magnifier and keyboard-only users; anyone who wants to be asked plainly</td></tr>
+<tr><th scope="row"><a href="#v09"><span class="tn">09</span> Mobile cards</a></th>
+<td><span class="meter" role="img" aria-label="Density: low, 2 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Low</span></span></td><td><span class="meter" role="img" aria-label="Learnability: high, 4 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i></span><span class="mw" aria-hidden="true">High</span></span></td><td><span class="meter" role="img" aria-label="Novelty: medium, 3 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Medium</span></span></td>
+<td><span class="meter" role="img" aria-label="Accessibility: high, 4 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i></span><span class="mw" aria-hidden="true">High</span></span></td><td><span class="meter" role="img" aria-label="Mobile: very high, 5 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="mw" aria-hidden="true">Very high</span></span></td><td class="best">One-handed use outdoors, at the stall</td></tr>
+<tr><th scope="row"><a href="#v10"><span class="tn">10</span> Team board</a></th>
+<td><span class="meter" role="img" aria-label="Density: high, 4 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i></span><span class="mw" aria-hidden="true">High</span></span></td><td><span class="meter" role="img" aria-label="Learnability: high, 4 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i></span><span class="mw" aria-hidden="true">High</span></span></td><td><span class="meter" role="img" aria-label="Novelty: low, 2 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Low</span></span></td>
+<td><span class="meter" role="img" aria-label="Accessibility: medium, 3 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Medium</span></span></td><td><span class="meter" role="img" aria-label="Mobile: low, 2 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Low</span></span></td><td class="best">Teams who already live in Trello, Asana or GitHub Projects</td></tr>
+<tr class="grow"><th colspan="7" scope="colgroup">Cutting edge</th></tr>
+<tr><th scope="row"><a href="#v01"><span class="tn">01</span> Spatial canvas</a></th>
+<td><span class="meter" role="img" aria-label="Density: high, 4 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i></span><span class="mw" aria-hidden="true">High</span></span></td><td><span class="meter" role="img" aria-label="Learnability: medium, 3 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Medium</span></span></td><td><span class="meter" role="img" aria-label="Novelty: high, 4 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i></span><span class="mw" aria-hidden="true">High</span></span></td>
+<td><span class="meter" role="img" aria-label="Accessibility: medium, 3 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Medium</span></span></td><td><span class="meter" role="img" aria-label="Mobile: low, 2 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Low</span></span></td><td class="best">Spatial thinkers who want the whole picture before acting</td></tr>
+<tr><th scope="row"><a href="#v03"><span class="tn">03</span> Generative UI</a></th>
+<td><span class="meter" role="img" aria-label="Density: high, 4 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i></span><span class="mw" aria-hidden="true">High</span></span></td><td><span class="meter" role="img" aria-label="Learnability: medium, 3 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Medium</span></span></td><td><span class="meter" role="img" aria-label="Novelty: very high, 5 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="mw" aria-hidden="true">Very high</span></span></td>
+<td><span class="meter" role="img" aria-label="Accessibility: medium, 3 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Medium</span></span></td><td><span class="meter" role="img" aria-label="Mobile: medium, 3 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Medium</span></span></td><td class="best">Reading the day top-down, with Sorrel setting priorities</td></tr>
+<tr><th scope="row"><a href="#v04"><span class="tn">04</span> Timeline river</a></th>
+<td><span class="meter" role="img" aria-label="Density: very high, 5 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="mw" aria-hidden="true">Very high</span></span></td><td><span class="meter" role="img" aria-label="Learnability: low, 2 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Low</span></span></td><td><span class="meter" role="img" aria-label="Novelty: very high, 5 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="mw" aria-hidden="true">Very high</span></span></td>
+<td><span class="meter" role="img" aria-label="Accessibility: medium, 3 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Medium</span></span></td><td><span class="meter" role="img" aria-label="Mobile: low, 2 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Low</span></span></td><td class="best">Weeks shaped by fixed dates: markets, cut-offs, renewals</td></tr>
+<tr><th scope="row"><a href="#v05"><span class="tn">05</span> Calm focus</a></th>
+<td><span class="meter" role="img" aria-label="Density: low, 2 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Low</span></span></td><td><span class="meter" role="img" aria-label="Learnability: high, 4 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i></span><span class="mw" aria-hidden="true">High</span></span></td><td><span class="meter" role="img" aria-label="Novelty: medium, 3 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Medium</span></span></td>
+<td><span class="meter" role="img" aria-label="Accessibility: high, 4 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i></span><span class="mw" aria-hidden="true">High</span></span></td><td><span class="meter" role="img" aria-label="Mobile: medium, 3 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Medium</span></span></td><td class="best">Clearing what needs you in ten minutes, one thing at a time</td></tr>
+<tr class="grow"><th colspan="7" scope="colgroup">Experimental: voice-native control</th></tr>
+<tr><th scope="row"><a href="#v02"><span class="tn">02</span> Voice-native control</a></th>
+<td><span class="meter" role="img" aria-label="Density: low, 2 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Low</span></span></td><td><span class="meter" role="img" aria-label="Learnability: low, 2 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Low</span></span></td><td><span class="meter" role="img" aria-label="Novelty: very high, 5 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span class="mw" aria-hidden="true">Very high</span></span></td>
+<td><span class="meter" role="img" aria-label="Accessibility: medium, 3 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Medium</span></span></td><td><span class="meter" role="img" aria-label="Mobile: medium, 3 of 5"><span class="dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="mw" aria-hidden="true">Medium</span></span></td><td class="best">Hands-busy moments and people for whom pointing is hard</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="legend">Accessibility reflects the default view. Every canvas variant also offers a tabs or pages view that is easier with a keyboard or screen reader.</p>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Concept variants for design review. All data, Sorrel&rsquo;s answers, policy tiers and the clock are scripted. Nothing here is wired to a backend.</p>
+    <p>Files live alongside this page in <code>docs/ui/concepts/variants/</code>.</p>
+  </div>
+</footer>
+
+<script>
+(function(){
+  var frames = document.querySelectorAll('.frame');
+  function fit(f){
+    var vw = parseFloat(getComputedStyle(f).getPropertyValue('--vw')) || 1440;
+    var w = f.clientWidth;
+    if (w) f.style.setProperty('--s', (w / vw).toFixed(5));
+  }
+  /* The previews are live pages. Their first-run dialogs call focus() and scrollIntoView(),
+     which would scroll this page. Undo any scroll that did not come from the reader. */
+  var userAt = Date.now(), lastY = window.scrollY, held = false;
+  function mark(){ userAt = Date.now(); }
+  ['wheel','touchstart','touchmove','keydown'].forEach(function(t){ window.addEventListener(t, mark, {passive:true, capture:true}); });
+  window.addEventListener('pointerdown', function(){ held = true; mark(); }, true);
+  window.addEventListener('pointerup', function(){ held = false; mark(); }, true);
+  document.addEventListener('click', function(ev){ if (ev.target.closest && ev.target.closest('a[href^="#"]')) userAt = Date.now() + 1200; }, true);
+  window.addEventListener('hashchange', function(){ userAt = Date.now() + 1200; });
+  window.addEventListener('scroll', function(){
+    if (held || Date.now() - userAt < 900) { lastY = window.scrollY; return; }
+    if (Math.abs(window.scrollY - lastY) > 2) window.scrollTo(window.scrollX, lastY);
+  }, {passive:true});
+  if (location.hash){
+    var t = document.getElementById(location.hash.slice(1));
+    if (t){ userAt = Date.now() + 1500; t.scrollIntoView({behavior:'instant', block:'start'}); lastY = window.scrollY; }
+  }
+  if ('ResizeObserver' in window){
+    var ro = new ResizeObserver(function(es){ es.forEach(function(en){ fit(en.target); }); });
+    frames.forEach(function(f){ ro.observe(f); });
+  } else {
+    frames.forEach(fit);
+    window.addEventListener('resize', function(){ frames.forEach(fit); });
+  }
+})();
+</script>
+</body>
+</html>

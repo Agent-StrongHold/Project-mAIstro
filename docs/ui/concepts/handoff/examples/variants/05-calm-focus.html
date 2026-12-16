@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Maistro Workspaces · Concept 05 · Calm focus</title>
+<style>
+:root{
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,"Helvetica Neue",Arial,sans-serif;
+  --serif:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Charter,"Bitstream Charter",Georgia,serif;
+  --bg:#f2eee6;--paper:#fbf9f4;--sunk:#ebe6dc;
+  --line:#d8d0c1;--line2:#e5dfd3;
+  --ink:#23211e;--ink2:#4f4a42;--ink3:#665f55;
+  --acc:#1d3a5e;--acc-ink:#ffffff;--acc-soft:#e1e6ee;
+  --shadow:0 1px 2px rgba(35,33,30,.06),0 12px 32px -18px rgba(35,33,30,.28);
+  --r:3px;
+}
+[data-theme="dark"]{
+  --bg:#1a1917;--paper:#22211e;--sunk:#2a2926;
+  --line:#3d3a35;--line2:#312f2b;
+  --ink:#ece7dd;--ink2:#c9c2b6;--ink3:#ada597;
+  --acc:#a9bfdf;--acc-ink:#14181f;--acc-soft:#2a3240;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 12px 32px -16px rgba(0,0,0,.7);
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;background:var(--bg)}
+body{margin:0;font-family:var(--sans);font-size:15px;line-height:1.5;color:var(--ink);background:var(--bg);overflow-x:hidden;padding-bottom:24px;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:var(--acc)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+[tabindex="-1"]:focus{outline:none}
+.sr{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.serif{font-family:var(--serif)}
+h1,h2,h3{margin:0;font-weight:600}
+p{margin:0}
+.wrapx{max-width:1240px;margin:0 auto;padding:0 32px}
+
+/* ---------- top ---------- */
+.top{border-bottom:1px solid var(--line);background:var(--bg)}
+.top-row{display:flex;align-items:center;gap:12px 28px;flex-wrap:wrap;padding-top:18px;padding-bottom:14px}
+.brand{display:flex;flex-direction:column;line-height:1.2;min-width:0}
+.brand b{font-family:var(--serif);font-size:19px;font-weight:600;letter-spacing:.005em}
+.brand span{font-size:12px;color:var(--ink3)}
+nav.areas{display:flex;gap:2px 20px;flex-wrap:wrap;flex:1 1 auto;min-width:0}
+nav.areas button{background:none;border:0;padding:6px 0 5px;font-size:15px;color:var(--ink2);border-bottom:2px solid transparent;display:inline-flex;align-items:baseline;gap:6px;white-space:nowrap}
+nav.areas button:hover{color:var(--ink)}
+nav.areas button[aria-current="page"]{color:var(--ink);border-bottom-color:var(--acc);font-weight:600}
+.count{font-size:12px;font-variant-numeric:tabular-nums;color:var(--ink3);font-weight:500}
+nav.areas button[aria-current="page"] .count{color:var(--acc)}
+.tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--paper)}
+.seg button{border:0;background:none;padding:6px 12px;font-size:13px;color:var(--ink2);white-space:nowrap}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+.seg-label{font-size:12px;color:var(--ink3);margin-right:2px}
+.sorrel-row{display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;padding-top:10px;padding-bottom:12px;border-top:1px solid var(--line2)}
+.presence{display:flex;align-items:center;gap:9px;min-width:0;flex:1 1 320px}
+.presence p{min-width:0}
+.presence .who{font-weight:600}
+#status{display:inline-block}
+.presence .ctx{display:block;font-size:12.5px;color:var(--ink3)}
+.mark{width:18px;height:18px;flex:none;color:var(--ink)}
+.ask{display:flex;gap:6px;flex:1 1 300px;max-width:480px;min-width:0}
+.ask input{flex:1;min-width:0;border:1px solid var(--line);background:var(--paper);border-radius:var(--r);padding:7px 10px;font-size:14px}
+.ask input::placeholder{color:var(--ink3)}
+.demo{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--ink3)}
+.reply{display:none;padding:12px 0 16px;border-top:1px solid var(--line2)}
+.reply.on{display:block}
+.reply .q{font-size:13px;color:var(--ink3)}
+.reply .a{margin-top:4px;max-width:72ch;display:flex;gap:10px;align-items:flex-start}
+.reply .a .mark{margin-top:3px}
+.reply .row{margin-top:8px}
+
+/* ---------- buttons ---------- */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:var(--r);padding:7px 13px;font-size:14px;line-height:1.3;text-align:center;min-height:34px}
+.btn:hover{border-color:var(--ink3)}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+.btn.pri:hover{filter:brightness(1.08)}
+.btn.sm{padding:4px 10px;font-size:13px;min-height:30px}
+.btn.quiet{background:none;border-color:transparent;color:var(--ink2);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--line);padding-left:4px;padding-right:4px}
+.btn.quiet:hover{color:var(--ink);text-decoration-color:var(--ink3)}
+.btn[disabled]{opacity:.5;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+kbd{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;border:1px solid var(--line);border-bottom-width:2px;border-radius:3px;padding:0 5px;background:var(--paper)}
+
+/* ---------- actor tags (shape + word) ---------- */
+.actor{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:var(--ink2);white-space:nowrap}
+.actor svg{width:11px;height:11px;flex:none}
+.eyebrow{font-size:12.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3);font-weight:600}
+.meta{font-size:13px;color:var(--ink3)}
+.page{padding-top:36px}
+.page-h{font-family:var(--serif);font-size:34px;font-weight:500;line-height:1.15;letter-spacing:-.005em}
+.page-sub{color:var(--ink2);margin-top:6px;max-width:68ch}
+.rule{border:0;border-top:1px solid var(--line);margin:28px 0}
+.sec-h{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3);font-weight:600;margin:0 0 12px}
+
+/* ---------- focus (signature) ---------- */
+.focus{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:56px;padding-top:36px}
+.f-main{min-width:0;max-width:760px}
+.f-eyebrow{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline}
+.f-title{font-family:var(--serif);font-weight:500;font-size:42px;line-height:1.1;letter-spacing:-.01em;margin-top:12px;overflow-wrap:anywhere}
+.f-lead{font-size:18px;color:var(--ink2);margin-top:14px;max-width:62ch}
+.f-tier{margin-top:18px;padding:10px 14px;border-left:3px solid var(--ink);background:var(--paper);font-size:14px;display:flex;gap:6px 12px;flex-wrap:wrap;align-items:center}
+.f-tier.urgent{border-left-width:6px}
+.f-ctx{margin-top:24px}
+.preview{border:1px solid var(--line);background:var(--paper);padding:18px 20px;display:grid;grid-template-columns:120px minmax(0,1fr);gap:18px;align-items:start}
+.photo{aspect-ratio:1/1;background:var(--sunk);border:1px solid var(--line2);display:flex;align-items:flex-end;padding:6px;font-size:12px;color:var(--ink3)}
+.preview h3{font-family:var(--serif);font-weight:500;font-size:20px}
+.preview .price{font-variant-numeric:tabular-nums;font-weight:600;margin-top:2px}
+.preview p{margin-top:6px;color:var(--ink2);font-size:14.5px}
+.cite{border:0;background:none;padding:0 2px;color:var(--acc);font-size:12.5px;vertical-align:super;line-height:1;text-decoration:underline;text-underline-offset:2px}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:24px 0 0;border-top:1px solid var(--line)}
+.facts>div{padding:16px 20px 4px 0;min-width:0}
+.facts>div+div{padding-left:20px;border-left:1px solid var(--line2)}
+.facts dt{font-family:var(--serif);font-size:18px;font-weight:600;margin-bottom:6px}
+.facts dd{margin:0;color:var(--ink2);font-size:14.5px}
+.disc{margin-top:32px;border-top:1px solid var(--line);padding-top:20px}
+.thread{display:flex;flex-direction:column;gap:12px;margin:12px 0}
+.msg{display:flex;gap:10px;align-items:flex-start;max-width:66ch}
+.msg .body{min-width:0}
+.msg .by{font-size:12.5px;color:var(--ink3)}
+.msg.you .body{padding-left:10px;border-left:2px solid var(--line)}
+.disc form{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap}
+.disc input{flex:1 1 240px;min-width:0;border:1px solid var(--line);background:var(--paper);border-radius:var(--r);padding:7px 10px;font-size:14px}
+.acts{margin-top:24px;padding-top:0;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.acts .btn{min-height:42px;padding:9px 18px;font-size:15px}
+.acts .spacer{flex:1 1 0;min-width:0}
+.acts .next-btn{margin-left:auto}
+.confirm{flex:1 1 100%;border:1px solid var(--ink);background:var(--paper);padding:14px 16px}
+.confirm p{max-width:62ch;margin-bottom:12px}
+.next-btn{border:0;background:none;padding:6px 0;display:inline-flex;flex-direction:column;align-items:flex-end;text-align:right;max-width:100%;color:var(--ink)}
+.next-btn .lbl{font-size:12.5px;color:var(--ink3);letter-spacing:.06em;text-transform:uppercase;font-weight:600}
+.next-btn .t{font-family:var(--serif);font-size:18px;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:4px;overflow-wrap:anywhere}
+.next-btn:hover .t{text-decoration-color:var(--acc)}
+.done-box{margin-top:32px;padding:18px 20px;border:1px solid var(--line);background:var(--paper)}
+.done-box p{font-family:var(--serif);font-size:20px}
+.offer{margin:0 0 28px;padding:16px 18px;border:1px solid var(--acc);background:var(--acc-soft)}
+.offer p{margin:6px 0 12px;max-width:62ch}
+.empty{padding:40px 0}
+.empty h1{font-family:var(--serif);font-weight:500;font-size:40px;line-height:1.15}
+.empty p{color:var(--ink2);margin-top:10px;max-width:58ch}
+
+/* edge column */
+.edge{min-width:0;border-left:1px solid var(--line);padding-left:28px}
+.edge h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3);font-weight:600;margin:0 0 8px;display:flex;justify-content:space-between;gap:8px}
+.queue{list-style:none;margin:0 0 32px;padding:0}
+.queue li{border-top:1px solid var(--line2)}
+.queue li:last-child{border-bottom:1px solid var(--line2)}
+.queue button{width:100%;text-align:left;background:none;border:0;padding:10px 0 10px 12px;display:block;border-left:2px solid transparent}
+.queue button:hover .qt{text-decoration:underline;text-decoration-color:var(--line)}
+.queue button[aria-current="true"]{border-left-color:var(--acc)}
+.queue .qt{display:block;font-size:14.5px;line-height:1.35;overflow-wrap:anywhere}
+.queue button[aria-current="true"] .qt{font-weight:600}
+.queue .qm{display:block;font-size:12.5px;color:var(--ink3);margin-top:2px}
+
+/* slots (pin + Sorrel fills gaps) */
+.slots{display:flex;flex-direction:column;gap:0}
+.slot{border-top:1px solid var(--line2);padding:12px 0}
+.slot:last-child{border-bottom:1px solid var(--line2)}
+.slot-tag{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink3);flex-wrap:wrap}
+.slot-tag b{color:var(--ink2);font-weight:600}
+.pinmark,.slot-tag svg{width:11px;height:11px;flex:none}
+.slot.picked .slot-why{font-size:13px;color:var(--ink2);font-style:italic;font-family:var(--serif);margin-top:2px}
+.slot.picked{border-left:1px dashed var(--ink3);padding-left:12px}
+.slot.pinned{border-left:2px solid var(--ink);padding-left:12px}
+.slot h3{font-family:var(--serif);font-weight:500;font-size:17px;margin-top:6px;line-height:1.25;overflow-wrap:anywhere}
+.slot .sd{font-size:13.5px;color:var(--ink2);margin-top:2px}
+.slot .row{margin-top:8px}
+.bar{height:3px;background:var(--line2);margin-top:8px;position:relative}
+.bar i{position:absolute;left:0;top:0;bottom:0;background:var(--acc)}
+.slot.fresh{animation:settle .6s ease-out}
+@keyframes settle{from{background:var(--acc-soft)}to{background:transparent}}
+
+/* home grid */
+.home-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 48px;margin-top:28px}
+.home-grid .slot{padding:20px 0 20px 18px}
+.home-grid .slot h3{font-size:24px}
+.home-grid .slot .sd{font-size:15px}
+.home-grid .slot:last-child{border-bottom:0}
+.home-grid .slot:nth-last-child(-n+2){border-bottom:1px solid var(--line2)}
+.callout{display:flex;gap:10px 20px;align-items:center;flex-wrap:wrap;margin-top:24px;padding:14px 18px;background:var(--paper);border:1px solid var(--line)}
+.callout p{flex:1 1 260px;min-width:0}
+
+/* lists */
+.list{list-style:none;margin:0;padding:0}
+.list>li{border-top:1px solid var(--line2);padding:14px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 20px;align-items:start}
+.list>li:last-child{border-bottom:1px solid var(--line2)}
+.list .t{font-size:15.5px;overflow-wrap:anywhere}
+.list .m{font-size:13px;color:var(--ink3);margin-top:2px;display:flex;flex-wrap:wrap;gap:2px 12px;align-items:center}
+.list .side{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.list .proposed{border-left:1px dashed var(--ink3);padding-left:14px}
+.state{font-size:12.5px;color:var(--ink3);white-space:nowrap}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:48px}
+.cols>section{min-width:0}
+.tierh{font-family:var(--serif);font-size:18px;font-weight:600;margin:24px 0 2px}
+.tierh+.meta{margin-bottom:10px}
+.dated{display:grid;grid-template-columns:130px minmax(0,1fr);gap:8px 18px;margin:0;padding:0}
+.dated dt{font-variant-numeric:tabular-nums;font-weight:600;font-size:14px}
+.dated dd{margin:0;color:var(--ink2);font-size:14.5px;overflow-wrap:anywhere}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 14px}
+.chip{border:1px solid var(--line);padding:3px 9px;font-size:13px;background:var(--paper);border-radius:var(--r);max-width:100%;overflow-wrap:anywhere}
+.brief p{font-family:var(--serif);font-size:19px;line-height:1.6;max-width:62ch;margin-top:12px}
+.brief p.eyebrow{font-family:var(--sans);font-size:12.5px;line-height:1.5;margin:0}
+
+/* make */
+.shelf .thumb{width:56px;height:40px;border:1px solid var(--line);background:var(--paper);flex:none;position:relative}
+.shelf .thumb.deck::after{content:"";position:absolute;inset:6px 10px;border:1px solid var(--line)}
+.shelf .thumb.doc::after{content:"";position:absolute;left:8px;right:8px;top:8px;height:1px;background:var(--line);box-shadow:0 6px 0 var(--line),0 12px 0 var(--line),0 18px 0 var(--line)}
+.shelf .thumb.video::after{content:"";position:absolute;left:22px;top:12px;border-left:12px solid var(--line);border-top:8px solid transparent;border-bottom:8px solid transparent}
+.shelf li{grid-template-columns:auto minmax(0,1fr) auto!important;align-items:center!important}
+.paperdoc{background:var(--paper);border:1px solid var(--line);box-shadow:var(--shadow);padding:48px 56px;max-width:760px;margin-top:20px}
+.paperdoc h2{font-family:var(--serif);font-weight:500;font-size:30px}
+.paperdoc p{font-family:var(--serif);font-size:17px;line-height:1.65;margin-top:14px}
+.sugg{margin-top:14px;border:1px dashed var(--ink3);padding:12px 14px}
+.sugg p{margin-top:6px!important}
+
+/* log */
+.log li{grid-template-columns:64px minmax(0,1fr) auto!important}
+.log .tm{font-variant-numeric:tabular-nums;color:var(--ink3);font-size:13px;padding-top:2px}
+.log .undone .t{text-decoration:line-through;color:var(--ink3)}
+.filters{margin:16px 0}
+.filters .btn[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+
+/* lock bar + canvas */
+.lockbar{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding:10px 14px;margin-top:20px;background:var(--paper);border:1px solid var(--line);font-size:14px}
+.lockbar .where{flex:1 1 240px;min-width:0}
+.cv-tools{display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;padding-top:18px;padding-bottom:12px}
+.cv-tools .hint{font-size:13px;color:var(--ink3);flex:1 1 260px;min-width:0}
+.cv-view{position:relative;overflow:hidden;height:calc(100vh - 250px);min-height:420px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--sunk);touch-action:none;cursor:grab}
+.cv-view.drag{cursor:grabbing}
+.cv-world{position:absolute;left:0;top:0;transform-origin:0 0;display:grid;grid-template-columns:repeat(3,760px);gap:64px;padding:64px;align-items:start;width:max-content}
+.cv-sheet{background:var(--paper);border:1px solid var(--line);box-shadow:var(--shadow);cursor:pointer}
+.cv-sheet:hover{outline:3px solid var(--acc);outline-offset:6px}
+.cv-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding:26px 36px;border-bottom:2px solid var(--ink)}
+.cv-head b{font-family:var(--serif);font-size:76px;font-weight:500;line-height:1}
+.cv-head span{font-size:34px;color:var(--ink2)}
+.cv-body{padding:0 36px 24px;pointer-events:none;max-height:1080px;overflow:hidden}
+.cv-more{border-top:1px solid var(--line);padding:18px 36px;font-size:26px;color:var(--ink3)}
+.cv-body .focus{grid-template-columns:1fr;gap:24px}
+.cv-body .edge{display:none}
+.cv-body .cols,.cv-body .home-grid{grid-template-columns:1fr}
+.zl{font-variant-numeric:tabular-nums;font-size:13px;color:var(--ink2);min-width:44px;text-align:center}
+
+/* toast */
+.toast{background:var(--ink);color:var(--bg);padding:8px 10px 8px 14px;border-radius:var(--r);display:none;align-items:center;gap:8px 12px;flex-wrap:wrap;font-size:14px;margin:0 0 12px}
+.toast.on{display:flex}
+.toast span{min-width:0;flex:1 1 220px}
+.toast button{background:none;border:1px solid currentColor;color:inherit;border-radius:var(--r);padding:3px 10px;font-size:13px;flex:none}
+
+/* dialogs */
+dialog{border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:var(--r);padding:0;max-width:min(620px,calc(100vw - 32px));width:100%;box-shadow:var(--shadow);max-height:calc(100vh - 48px)}
+dialog::backdrop{background:rgba(26,25,23,.42)}
+.dlg{padding:28px 32px 24px;overflow:auto;max-height:calc(100vh - 50px)}
+.dlg h2{font-family:var(--serif);font-weight:500;font-size:28px}
+.dlg h3{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3);margin:20px 0 6px}
+.dlg p{margin-top:8px;color:var(--ink2)}
+.dlg ul{margin:8px 0 0;padding-left:20px;color:var(--ink2)}
+.dlg .row{margin-top:20px;justify-content:flex-end}
+.keys{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;font-size:14px;margin-top:8px}
+.steps{font-size:12.5px;color:var(--ink3)}
+.footer{margin-top:56px;padding-top:16px;padding-bottom:16px;border-top:1px solid var(--line);display:flex;gap:8px 20px;flex-wrap:wrap;align-items:center;font-size:12.5px;color:var(--ink3)}
+.footer .label{font-weight:600;color:var(--ink2)}
+.footer .demo{display:none}
+
+/* responsive */
+@media (max-width:1100px){
+  .focus{grid-template-columns:minmax(0,1fr);gap:40px}
+  .edge{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:24px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 40px}
+  .edge>div{min-width:0}
+}
+@media (max-width:820px){
+  .wrapx{padding:0 20px}
+  .cols,.home-grid{grid-template-columns:minmax(0,1fr);gap:0}
+  .home-grid .slot:nth-last-child(2){border-bottom:0}
+  .cols>section+section{margin-top:32px}
+  .facts{grid-template-columns:minmax(0,1fr)}
+  .facts>div+div{padding-left:0;border-left:0;border-top:1px solid var(--line2)}
+  .f-title{font-size:34px}
+  .paperdoc{padding:28px 22px}
+}
+@media (max-width:640px){
+  .edge{grid-template-columns:minmax(0,1fr)}
+  .f-title{font-size:30px}
+  .page-h{font-size:28px}
+  .preview{grid-template-columns:minmax(0,1fr)}
+  .photo{max-width:140px}
+  .list>li{grid-template-columns:minmax(0,1fr)}
+  .list .side{justify-content:flex-start}
+  .log li{grid-template-columns:52px minmax(0,1fr)!important}
+  .log li .side{grid-column:2}
+  .shelf li{grid-template-columns:auto minmax(0,1fr)!important}
+  .shelf li .side{grid-column:2}
+  .dated{grid-template-columns:minmax(0,1fr);gap:2px}
+  .dated dd{margin-bottom:10px}
+  .top-row{gap:10px 16px}
+  .seg-label{display:none}
+  nav.areas{order:3;flex-basis:100%;gap:2px 16px}
+  .acts .spacer{flex-basis:100%;height:0}
+  .acts .next-btn{align-items:flex-start;text-align:left;margin-left:0}
+  .sorrel-row>.demo{display:none}
+  .footer .demo{display:flex;flex-basis:100%}
+  .top-row{padding-top:14px}
+  .dlg{padding:22px 20px 18px}
+  .cv-view{height:calc(100vh - 330px)}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body>
+<a href="#main" class="sr" id="skip">Skip to content</a>
+<header class="top">
+  <div class="wrapx top-row">
+    <div class="brand"><b>Rooted Craft Co</b><span>Workspace · plants and pottery</span></div>
+    <nav class="areas" id="areas" aria-label="Areas"></nav>
+    <div class="tools">
+      <span class="seg-label" id="lay-l">Layout</span>
+      <div class="seg" role="group" aria-labelledby="lay-l">
+        <button data-act="layout" data-id="pages" title="Normal tabbed pages (C toggles)">Pages</button>
+        <button data-act="layout" data-id="canvas" title="Zoomable canvas: zoom in to lock into a page (C toggles)">Canvas</button>
+      </div>
+      <button class="btn sm" data-act="help" title="Help and shortcuts (?)">Help</button>
+      <button class="btn sm" data-act="theme" id="themeBtn" title="Switch light or dark">Dark</button>
+      <button class="btn sm" data-act="about">About</button>
+    </div>
+  </div>
+  <div class="wrapx sorrel-row">
+    <div class="presence">
+      <svg class="mark" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 12.5C5 8 8 5.5 13 5.5 13 10 10.5 12.5 5 12.5Z" fill="currentColor"/></svg>
+      <p><span class="who">Sorrel</span> · <span id="status"></span><span class="ctx" id="ctx"></span></p>
+    </div>
+    <form class="ask" id="askForm" role="search" aria-label="Ask Sorrel">
+      <label for="askIn" class="sr">Ask Sorrel</label>
+      <input id="askIn" autocomplete="off" placeholder="Ask Sorrel about what's on screen">
+      <button class="btn sm" type="submit">Ask</button>
+    </form>
+    <div class="demo"><span>Demo:</span><button class="btn sm" data-act="hour" title="Let one hour pass to see Sorrel act while you are away">Let 1 hour pass</button><button class="btn sm" data-act="reset">Reset</button></div>
+  </div>
+  <div class="wrapx"><div class="reply" id="reply" aria-live="polite"></div><div class="toast" id="toast" role="status" aria-live="polite"><span id="toastT"></span><button id="toastU" type="button">Undo</button><button id="toastX" type="button" aria-label="Dismiss message">Dismiss</button></div></div>
+</header>
+<main id="main" tabindex="-1"></main>
+<div class="wrapx"><footer class="footer"><span class="label">Concept variant 05 · Calm focus</span><span>Scripted sample data. No backend. Nothing here is sent anywhere.</span><span id="clockF"></span><span class="demo"><span>Demo:</span><button class="btn sm" data-act="hour">Let 1 hour pass</button><button class="btn sm" data-act="reset">Reset</button></span></footer></div>
+
+<dialog id="dHelp" aria-labelledby="hH"><div class="dlg">
+  <h2 id="hH">How this works</h2>
+  <h3>Focus</h3><p>The next thing that needs you fills the page, with what you need to decide it: context, why, what happens if you wait, and what it costs. Ask Sorrel about it, decide, then press <b>Next</b>. Everything else waits quietly in the list at the edge, with how long it has waited.</p>
+  <h3>Kept close</h3><p>Four spaces, on Home and beside Focus. <b>Pin</b> something to keep it in its space. Any space you leave open is filled by Sorrel, marked <i>Sorrel picked</i> with the reason. <b>Not this</b> asks for the next pick. Pinned things never move.</p>
+  <h3>Pages or Canvas</h3><p><b>Pages</b> is the usual tabbed view. <b>Canvas</b> lays every area out on one table: drag to move, zoom with the buttons, Ctrl or pinch on a trackpad, then open a page to zoom in and lock into it. Zoom out returns you to the table.</p>
+  <h3>Who did what</h3><ul><li><b>You</b>, shown with a filled circle</li><li><b>Sorrel</b>, shown with the leaf mark</li><li><b>Policy gate</b>, shown with a diamond: sets each to-do's tier</li><li><b>System</b>, shown with a square: things that happened without a decision</li></ul>
+  <h3>Shortcuts</h3>
+  <div class="keys"><kbd>1</kbd><span>Focus</span><kbd>2 – 6</kbd><span>Home, Know, Do, Make, Log</span><kbd>N</kbd><span>Next item in Focus</span><kbd>A</kbd><span>Approve or accept the item in Focus. Publishing or sending asks you to confirm first</span><kbd>D</kbd><span>Deny or reject the item in Focus</span><kbd>Y</kbd><span>Ask "Why this?"</span><kbd>W</kbd><span>Ask "What if I wait?"</span><kbd>C</kbd><span>Switch between Pages and Canvas</span><kbd>Z</kbd><span>Canvas: zoom out to the table</span><kbd>+ − 0</kbd><span>Canvas: zoom in, out, fit all</span><kbd>/</kbd><span>Ask Sorrel</span><kbd>?</kbd><span>This help</span><kbd>Esc</kbd><span>Close, or zoom out of a locked page</span></div>
+  <div class="row"><button class="btn" data-act="replay">Replay the intro</button><button class="btn pri" data-act="close">Close</button></div>
+</div></dialog>
+
+<dialog id="dAbout" aria-labelledby="aH"><div class="dlg">
+  <h2 id="aH">About this direction</h2>
+  <p><b>Calm focus.</b> Most work tools show you everything at once and ask you to find the next thing. This one does the finding. One item fills the page with what you need to decide it, set in a quiet serif; the rest stays in a slim, readable list at the edge.</p>
+  <h3>Identity</h3><ul><li>Warm stone and linen neutrals, charcoal text, one deep ink-blue accent.</li><li>A book serif for the single focused item and page titles, a plain system sans for everything else.</li><li>Hairline rules instead of cards. Depth only for paper you can hold: documents and canvas sheets.</li><li>Sorrel is a line of text with a small static mark. No orb, no glow.</li></ul>
+  <h3>Layout choice</h3><p>The canvas is a way to see everything as pages on a table and zoom into one, which then locks so it behaves like a normal page. People who do not want a canvas keep Pages, the ordinary tabbed view. Both show the same content.</p>
+  <h3>Who it is for</h3><p>An owner who runs the business alone and wants to clear what needs them in ten minutes, without a dashboard demanding attention.</p>
+  <div class="row"><button class="btn pri" data-act="close">Close</button></div>
+</div></dialog>
+
+<dialog id="dIntro" aria-labelledby="iH"><div class="dlg" id="introBody"></div></dialog>
+
+<script>
+(function(){
+'use strict';
+var T0=14*60+30;
+var RM=window.matchMedia('(prefers-reduced-motion: reduce)');
+var AREAS=[['focus','Focus'],['home','Home'],['know','Know'],['do','Do'],['make','Make'],['log','Log']];
+
+function fresh(){return{
+ area:'focus',layout:'pages',zoomed:false,clock:T0,cur:null,did:null,later:[],
+ approvals:{publish:2},trusted:{},offer:false,offerDeclined:false,
+ slots:[{pin:'goal'},{pin:null},{pin:null},{pin:'research'}],hidden:[],lastPick:{},
+ threads:{},logFilter:'all',
+ goals:[
+  {id:'g1',t:'Sell out Saturday market',owner:'you',st:'active',p:62,due:'Sat 19 Dec'},
+  {id:'g2',t:'Rebuild the shop site',owner:'you',st:'active',p:30},
+  {id:'g3',t:'Plan the spring catalog',owner:'you',st:'active',p:8},
+  {id:'g4',t:'Add a booth sign that names each plant',owner:'sorrel',st:'proposed',parent:'g1',since:T0-360,
+   lead:'Sorrel proposes a new goal under "Sell out Saturday market". It starts only if you accept.',
+   why:'At the last two markets, shoppers kept asking what the plants were. A sign answers that without a conversation, so you can keep selling.',
+   wait:'Nothing breaks. You would answer the same question at the table again on Saturday.',
+   cost:'No money. About 20 minutes of your time to approve the design.'},
+  {id:'g5',t:'Run a 24-hour preorder before the market',owner:'sorrel',st:'proposed',parent:'g1',since:T0-372,lapse:'Fri 18 Dec, 12:00',
+   lead:'Sorrel proposes a preorder so you bring only what is already sold. It starts only if you accept.',
+   why:'Preorders let you bring only what is already sold, so less goes home unsold. Your September preorder sold 9 pots.',
+   wait:'After Friday at noon a preorder is too short to matter, so this proposal lapses on its own.',
+   cost:'About $4 of ad budget.'}],
+ todos:[
+  {id:'t1',g:'g1',t:'Write the care-card text for the albo listing',owner:'sorrel',tier:'alone',st:'open'},
+  {id:'t2',g:'g1',t:'Publish the Etsy listing for the albo cutting at $85',owner:'sorrel',tier:'approval',st:'pending',kind:'publish',since:T0-95,
+   lead:'The draft is ready. Sorrel wants to put it live on Etsy.',
+   why:'Publishing is visible to customers and cannot be fully unsent, so the policy gate asks you. Your price floor is $70; similar cuttings sold for $80 to $95 last month.',
+   wait:'The listing stays a draft. Etsy traffic peaks on Saturday morning, so you would miss some of it.',
+   cost:'Etsy charges a $0.20 listing fee.'},
+  {id:'t3',g:'g1',t:'Renew the expired Square login',owner:'sorrel',tier:'urgent',st:'pending',kind:'credential',since:T0-28,due:16*60+30,
+   lead:'Card sales have stopped reaching your books. Only you can fix this: Sorrel never handles passwords.',
+   why:'Square stopped syncing at 14:02. Card sales will not reach your books until you sign in again.',
+   wait:'After 16:30 the weekend sync window closes, and Saturday card sales stay out of your books until Monday.',
+   cost:'No cost. About two minutes.'},
+  {id:'t8',g:'g1',t:'Post the market-day story to Instagram',owner:'sorrel',tier:'approval',st:'pending',kind:'publish',since:T0-41,
+   lead:'A story announcing Saturday, using your booth photo. Sorrel wants to post it.',
+   why:'Your last two market-day stories brought about a dozen people to the booth each time. The draft uses the care-card line you liked.',
+   wait:'Nothing is lost. You can still post it yourself on Saturday morning.',
+   cost:'No cost.'},
+  {id:'t4',g:'g1',t:'Photograph the new albo',owner:'you',st:'open'},
+  {id:'t5',g:'g1',t:'Pay the booth fee',owner:'you',st:'done'},
+  {id:'t6',g:'g2',t:'Shortlist three site themes',owner:'sorrel',tier:'alone',st:'open'},
+  {id:'t7',g:'g3',t:'Collect supplier clay prices',owner:'sorrel',tier:'alone',st:'open'}],
+ sources:[
+  {id:'s1',n:1,t:'Market vendor survey 2026',ty:'Web page',from:'craftmarkets.example',got:'Tue 15 Dec, 09:12',by:'sorrel',note:'212 vendors, published this autumn',saved:false},
+  {id:'s2',n:2,t:'Booth layout photo, 14 Sep market',ty:'Image',from:'your camera roll',got:'14 Sep',by:'you',note:'Your own photo',saved:false},
+  {id:'s3',n:3,t:'Pricing guide',ty:'PDF',from:'file you uploaded',got:'2 Aug',by:'you',note:'Sets your $70 floor for rare cuttings',saved:true},
+  {id:'s4',n:4,t:'Care card template',ty:'Web page',from:'makersguild.example',got:'Mon 14 Dec, 16:05',by:'sorrel',note:'Free to reuse with credit',saved:true},
+  {id:'s5',n:5,t:'Soil mix recipe',ty:'Note',from:'your notes',got:'30 Jul',by:'you',note:'Your own recipe',saved:true},
+  {id:'s6',n:6,t:'Etsy search trends: rare pothos',ty:'Export',from:'Etsy trends export',got:'Mon 14 Dec, 18:40',by:'sorrel',note:'Older and thinner, so Sorrel weighted it lower',saved:false}],
+ folderGoal:false,
+ make:{open:false,sugg:'pending',shared:false},
+ log:[
+  {c:'gate',x:'Policy gate marked "Renew the expired Square login" urgent: real deadline 16:30 today',m:T0-28},
+  {c:'sys',x:'Square login expired. Card sync paused.',m:14*60+2},
+  {c:'gate',x:'Policy gate held "Post the market-day story" for your approval: visible to customers',m:T0-41},
+  {c:'gate',x:'Policy gate held "Publish the Etsy listing" for your approval: visible to customers',m:T0-95},
+  {c:'sorrel',x:'Sorrel drafted the Etsy listing text (acted alone: policy allows drafts)',m:12*60+40},
+  {c:'you',x:'You approved: Post the "new pots this week" story to Instagram',m:11*60+20},
+  {c:'you',x:'You approved: Publish the Etsy listing for the terracotta mini set',m:10*60+5},
+  {c:'you',x:'You paid the booth fee',m:9*60+15}]
+}}
+var S=fresh();
+var dark=false;try{var st=localStorage.getItem('rc05-theme');if(st)dark=st==='dark'}catch(e){}
+var cv={x:0,y:0,z:.3};
+var $=function(s,r){return (r||document).querySelector(s)};
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function G(id){return S.goals.filter(function(g){return g.id===id})[0]}
+function TD(id){return S.todos.filter(function(t){return t.id===id})[0]}
+function hm(m){m=((m%1440)+1440)%1440;var h=Math.floor(m/60),mm=m%60;return (h<10?'0':'')+h+':'+(mm<10?'0':'')+mm}
+function dayOf(m){return m>=1440?'Wed 16 Dec':'Tue 15 Dec'}
+function age(m){m=Math.max(0,Math.round(m));if(m<60)return m+' min';var h=Math.floor(m/60),r=m%60;return h+' h'+(r?' '+r+' min':'')}
+function lc(t){return t.charAt(0).toLowerCase()+t.slice(1)}
+
+/* actor glyphs: shape + word, never colour alone */
+var GLY={
+ you:'<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg>',
+ sorrel:'<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 10.5C1.5 5 5 1.5 10.5 1.5 10.5 7 7 10.5 1.5 10.5Z" fill="currentColor"/></svg>',
+ gate:'<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1 11 6 6 11 1 6Z" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
+ sys:'<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>'
+};
+var NAME={you:'You',sorrel:'Sorrel',gate:'Policy gate',sys:'System'};
+function actor(c,label){return '<span class="actor">'+GLY[c]+esc(label||NAME[c])+'</span>'}
+var PIN='<svg class="pinmark" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 1h4l-.6 4L9.5 7h-7L4.6 5z M6 7v4.5" fill="currentColor" stroke="currentColor" stroke-width="1"/></svg>';
+
+function undoLbl(e){if(e&&e.undo&&e.undo.k==='unA'){var t=TD(e.undo.id);if(t&&t.kind==='publish')return t.id==='t2'?'Take the listing down':'Delete the story'}return 'Undo'}
+function note(c,x,undo){var e={c:c,x:x,m:S.clock,undo:undo||null,undone:false};S.log.unshift(e);return e}
+
+/* ---------- the queue of things that need you ---------- */
+function queue(){
+ var q=[];
+ S.todos.forEach(function(t){if(t.st==='pending')q.push({key:'t:'+t.id,o:t,kind:t.kind,urgent:t.tier==='urgent'})});
+ S.goals.forEach(function(g){if(g.st==='proposed')q.push({key:'g:'+g.id,o:g,kind:'goal',urgent:false})});
+ q.sort(function(a,b){
+  if(a.urgent!==b.urgent)return a.urgent?-1:1;
+  var la=S.later.indexOf(a.key),lb=S.later.indexOf(b.key);
+  if((la>=0)!==(lb>=0))return la>=0?1:-1;
+  if(la>=0)return la-lb;
+  return a.o.since-b.o.since});
+ return q}
+function item(key){return queue().filter(function(x){return x.key===key})[0]}
+function tierText(x){
+ if(x.kind==='goal')return 'Proposed goal · waits for your yes or no';
+ if(x.urgent)return 'Urgent · real deadline '+hm(x.o.due)+' today';
+ return 'Needs approval';
+}
+function curItem(){var q=queue();if(!q.length)return null;var c=S.cur&&item(S.cur);if(c)return c;S.cur=q[0].key;return q[0]}
+
+/* ---------- modules Sorrel can pick for open spaces ---------- */
+var MOD={
+ goal:{rank:function(){return 55},why:function(){return 'Your main goal this week. The market is on Saturday.'},
+  h:function(){var g=G('g1');var d=S.todos.filter(function(t){return t.g==='g1'&&t.st==='done'}).length,n=S.todos.filter(function(t){return t.g==='g1'}).length;
+   return '<h3>Sell out Saturday market</h3><p class="sd">'+g.p+'% of stock sold or reserved · Sat 19 Dec</p><div class="bar" role="img" aria-label="'+g.p+' percent"><i style="width:'+g.p+'%"></i></div><p class="sd">'+d+' of '+n+' to-dos done</p>'},
+  go:['go','do','Open in Do']},
+ urgent:{rank:function(){return TD('t3').st==='pending'?100:0},why:function(){return 'It has a real deadline at 16:30 today.'},
+  h:function(){var t=TD('t3');return '<h3>Square login expired</h3><p class="sd">Due '+hm(t.due)+' today · waiting '+age(S.clock-t.since)+'</p>'},go:['focusOn','t:t3','Open in Focus']},
+ listing:{rank:function(){return TD('t2').st==='pending'?80:0},why:function(){return 'Saturday is four days out and the listing is still a draft.'},
+  h:function(){var t=TD('t2');return '<h3>Etsy listing: albo cutting, $85</h3><p class="sd">Waiting for your approval · '+age(S.clock-t.since)+'</p>'},go:['focusOn','t:t2','Open in Focus']},
+ proposals:{rank:function(){return S.goals.filter(function(g){return g.st==='proposed'}).length?62:0},why:function(){return 'Two of Sorrel\'s ideas are waiting, and one lapses on Friday.'},
+  h:function(){var n=S.goals.filter(function(g){return g.st==='proposed'}).length;return '<h3>'+n+' goal'+(n===1?'':'s')+' Sorrel proposed</h3><p class="sd">Only proposals. Nothing starts unless you accept.</p>'},go:['focusOn','g:g5','Open in Focus']},
+ booth:{rank:function(){return S.make.sugg==='pending'?70:20},why:function(){return S.make.sugg==='pending'?'Sorrel left one suggestion in it, from the vendor survey.':'You edited it today.'},
+  h:function(){return '<h3>Saturday booth plan</h3><p class="sd">'+(S.make.sugg==='pending'?'1 suggestion from Sorrel waiting':'Document · up to date')+'</p>'},go:['go','make','Open in Make']},
+ research:{rank:function(){return 60},why:function(){return 'You asked about winter markets this morning; three sources are new since.'},
+  h:function(){var n=S.sources.filter(function(s){return s.saved}).length;return '<h3>Market research</h3><p class="sd">'+n+' saved sources · 3 new today</p>'},go:['go','know','Open in Know']},
+ sales:{rank:function(){return 40},why:function(){return 'You opened it four times last week.'},
+  h:function(){return '<h3>Sales this week</h3><p class="sd">$1,240 from 31 orders: Etsy 18, market 13. Through Mon 14 Dec.</p>'},go:null},
+ clay:{rank:function(){return TD('t7').st==='open'?32:10},why:function(){return 'Sorrel is working on it alone, and the spring catalog depends on it.'},
+  h:function(){var t=TD('t7');return '<h3>Supplier clay prices</h3><p class="sd">'+(t.st==='open'?'Sorrel is collecting these on its own. Logged.':'Collected: 3 suppliers, cheapest $1.10/lb.')+'</p>'},go:['go','log','See in Log']}
+};
+function fills(){
+ var used={},out=[];
+ S.slots.forEach(function(s){if(s.pin)used[s.pin]=1});
+ var onScreen=S.area==='focus'&&!S.did&&S.cur;var pool=Object.keys(MOD).filter(function(k){return !used[k]&&S.hidden.indexOf(k)<0&&MOD[k].rank()>0&&!(onScreen&&MOD[k].go&&MOD[k].go[1]===S.cur)}).sort(function(a,b){return MOD[b].rank()-MOD[a].rank()});
+ /* keep each open space's current pick where it is if it still qualifies, so "Not this" changes only that space */
+ var keep={};S.assign=S.assign||{};
+ S.slots.forEach(function(s,i){var a=S.assign[i];if(!s.pin&&a&&pool.indexOf(a)>=0){keep[i]=a;pool.splice(pool.indexOf(a),1)}});
+ S.slots.forEach(function(s,i){
+  if(s.pin){out.push({i:i,id:s.pin,pinned:true});return}
+  var id=keep[i]||pool.shift()||null;S.assign[i]=id;out.push({i:i,id:id,pinned:false})});
+ return out}
+function slotHTML(f,big){
+ var tag,cls='slot';
+ if(!f.id)return '<div class="slot picked"><p class="slot-tag">'+GLY.sorrel+'<b>Open space</b></p><h3>Nothing else is worth your attention here.</h3><div class="row"><button class="btn sm" data-act="unhide">Bring back what I set aside</button></div></div>';
+ var m=MOD[f.id];
+ if(f.pinned){cls+=' pinned';tag='<p class="slot-tag">'+PIN+'<b>Pinned by you</b> · stays here</p>'}
+ else{cls+=' picked';tag='<p class="slot-tag">'+GLY.sorrel+'<b>Sorrel picked</b></p><p class="slot-why">Because: '+esc(m.why())+'</p>'}
+ var fresh=S.lastPick[f.i]===f.id&&S.lastPick.flash===f.i?' fresh':'';
+ var acts='<div class="row">';
+ if(m.go)acts+='<button class="btn sm" data-act="'+m.go[0]+'" data-id="'+m.go[1]+'">'+m.go[2]+'</button>';
+ if(f.pinned)acts+='<button class="btn sm quiet" data-act="unpin" data-id="'+f.i+'" data-fk="unpin'+f.i+'">Unpin</button>';
+ else acts+='<button class="btn sm" data-act="pin" data-id="'+f.i+'" data-fk="pin'+f.i+'" title="Keep this in this space">'+PIN+' Pin</button><button class="btn sm quiet" data-act="notthis" data-id="'+f.i+'" data-fk="not'+f.i+'" title="Sorrel offers the next thing">Not this</button>';
+ acts+='</div>';
+ return '<div class="'+cls+fresh+'" aria-label="Space '+(f.i+1)+'">'+tag+m.h()+acts+'</div>'}
+
+/* ---------- pages ---------- */
+function focusHTML(){
+ var q=queue(),x=curItem(),h='';
+ h+='<div class="focus"><article class="f-main" aria-labelledby="fT">';
+ if(S.offer)h+=offerHTML();
+ if(S.did){
+  var d=S.did;var nx=q.filter(function(y){return y.key!==d.key})[0];
+  h+='<p class="eyebrow">Done</p><h1 class="f-title" id="fT" tabindex="-1">'+esc(d.title)+'</h1><div class="done-box"><p>'+esc(d.text)+'</p><p class="meta" style="font-family:var(--sans);font-size:13px;margin-top:6px">Logged at '+hm(S.clock)+'. '+(d.logged&&d.logged.undo?(undoLbl(d.logged)==='Undo'?'You can undo it.':'It is public now; you can still take it down.'):'It cannot be undone.')+'</p><div class="row" style="margin-top:12px">'+(d.logged&&d.logged.undo&&!d.logged.undone?'<button class="btn" data-act="undo" data-id="'+S.log.indexOf(d.logged)+'" data-fk="didundo">'+undoLbl(d.logged)+'</button>':'')+'</div></div>';
+  h+='<div class="acts"><span class="spacer"></span>'+(nx?nextBtn(nx):'<span class="meta">Nothing else needs you.</span>')+'</div>';
+ } else if(!x){
+  h+='<div class="empty"><p class="eyebrow">Focus</p><h1 id="fT" tabindex="-1">Nothing needs you right now.</h1><p>Sorrel is '+esc(status())+'. Anything it does alone is logged and can be undone. Take the afternoon.</p><div class="row" style="margin-top:20px"><button class="btn" data-act="go" data-id="home">Go to Home</button><button class="btn quiet" data-act="go" data-id="log">See what Sorrel did</button></div></div>';
+ } else {
+  var o=x.o,xi=0;q.forEach(function(y,j){if(y.key===x.key)xi=j});var pos=xi+1,th=S.threads[x.key]||[];
+  var nx2=q.length>1?q[(xi+1)%q.length]:null;
+  h+='<p class="f-eyebrow"><span class="eyebrow">Needs you · '+pos+' of '+q.length+'</span><span class="meta">Waiting '+age(S.clock-o.since)+'</span>'+(x.urgent?'<span class="meta"><b style="color:var(--ink)">'+(o.due-S.clock>0?age(o.due-S.clock)+' left':'Deadline passed')+'</b></span>':'')+(o.lapse?'<span class="meta">Lapses '+o.lapse+'</span>':'')+'</p>';
+  h+='<h1 class="f-title" id="fT" tabindex="-1">'+esc(o.t)+'</h1><p class="f-lead">'+esc(o.lead)+'</p>';
+  h+='<p class="f-tier'+(x.urgent?' urgent':'')+'"><b>'+tierText(x)+'</b><span class="meta">'+(x.kind==='goal'?'Proposed by '+actor('sorrel'):'Tier set by '+actor('gate')+', not by Sorrel')+'</span></p>';
+  h+='<dl class="facts"><div><dt>Why this</dt><dd>'+esc(o.why)+'</dd></div><div><dt>If you wait</dt><dd>'+esc(o.wait)+'</dd></div><div><dt>Cost</dt><dd>'+esc(o.cost)+'</dd></div></dl>';
+  h+='<section class="f-ctx" aria-label="Context"><h2 class="sec-h">Context</h2>'+contextHTML(x)+'</section>';
+  h+='<div class="acts">'+actionsHTML(x)+'<span class="spacer"></span>'+(nx2?nextBtn(nx2):'')+'</div>';
+  h+='<section class="disc" aria-label="Talk it through"><h2 class="sec-h">Not sure yet? Talk it through with Sorrel</h2>';
+  if(th.length)h+='<div class="thread" aria-live="polite">'+th.map(function(m){return '<div class="msg '+m.r+'">'+(m.r==='sorrel'?GLY.sorrel.replace('<svg','<svg style="width:14px;height:14px;margin-top:4px;flex:none"'):'')+'<div class="body"><p class="by">'+(m.r==='you'?'You asked':'Sorrel')+'</p><p>'+esc(m.x)+'</p></div></div>'}).join('')+'</div>';
+  h+='<div class="row"><button class="btn sm" data-act="disc" data-id="why" data-fk="dwhy" title="Shortcut Y">Why this?</button><button class="btn sm" data-act="disc" data-id="wait" data-fk="dwait" title="Shortcut W">What if I wait?</button>'+(x.kind==='credential'?'<button class="btn sm" data-act="disc" data-id="walk" data-fk="dwalk">Walk me through it</button>':'')+'</div>';
+  h+='<form data-form="disc"><label class="sr" for="discIn">Ask Sorrel about this item</label><input id="discIn" autocomplete="off" placeholder="Ask about this, for example: could it be $90?" data-fk="discIn"><button class="btn sm" type="submit">Ask</button></form></section>';
+ }
+ h+='</article><aside class="edge" aria-label="Up next and kept close"><div><h2><span>Up next</span><span>'+q.length+'</span></h2>';
+ h+=q.length?'<ol class="queue">'+q.map(function(y){return '<li><button data-act="focusOn" data-id="'+y.key+'" data-fk="q'+y.key+'" aria-current="'+(x&&y.key===x.key&&!S.did?'true':'false')+'"><span class="qt">'+esc(y.o.t)+'</span><span class="qm">'+(y.urgent?'Urgent, due '+hm(y.o.due)+' · ':y.kind==='goal'?'Proposed goal · ':'Approval · ')+'waiting '+age(S.clock-y.o.since)+'</span></button></li>'}).join('')+'</ol>':'<p class="meta" style="margin-bottom:32px">Nothing waiting.</p>';
+ h+='</div><div><h2><span>Kept close</span></h2><p class="meta" style="margin:-4px 0 10px">Pin to keep. Sorrel fills the rest.</p><div class="slots">'+fills().map(function(f){return slotHTML(f,false)}).join('')+'</div></div></aside></div>';
+ return h}
+function nextBtn(nx){return '<button class="next-btn" data-act="next" data-fk="next" title="Shortcut N"><span class="lbl">Next →</span><span class="t">'+esc(nx.o.t)+'</span></button>'}
+function actionsHTML(x){
+ if(x.kind==='goal')return '<button class="btn pri" data-act="approve" data-fk="ap" title="Shortcut A">Accept goal</button><button class="btn" data-act="deny" data-fk="dn" title="Shortcut D">Reject</button><button class="btn quiet" data-act="later" data-fk="lt">Not now</button>';
+ if(x.kind==='credential')return '<button class="btn pri" data-act="approve" data-fk="ap" title="Shortcut A">I have signed in to Square</button><button class="btn" data-act="deny" data-fk="dn" title="Shortcut D">Skip: Saturday is cash only</button>';
+ var lbl=x.kind==='share'?'Approve and send':'Approve and publish';
+ if(S.confirm===x.key){
+  var what=x.kind==='share'?'Send this message to Ana now? Once sent it cannot be unsent.':x.o.id==='t2'?'Put this listing live on Etsy now? Customers can see it at once. You can take it down later, but not unsee it.':'Post this story to Instagram now? Followers can see it at once. You can delete it later, but not unsee it.';
+  return '<div class="confirm" role="group" aria-labelledby="cfQ"><p id="cfQ"><b>Are you sure?</b> '+what+'</p><div class="row"><button class="btn pri" data-act="confirmYes" data-fk="cfy" title="Enter">'+(x.kind==='share'?'Yes, send it':'Yes, publish it')+'</button><button class="btn" data-act="confirmNo" data-fk="cfn" title="Esc">Cancel</button></div></div>'}
+ return '<button class="btn pri" data-act="approve" data-fk="ap" title="Shortcut A">'+lbl+'</button><button class="btn" data-act="deny" data-fk="dn" title="Shortcut D">Deny</button><button class="btn quiet" data-act="later" data-fk="lt">Not now</button>'}
+function src(n){return '<button class="cite" data-act="go" data-id="know" aria-label="Source '+n+', open in Know">['+n+']</button>'}
+function contextHTML(x){
+ var id=x.o.id;
+ if(id==='t2')return '<div class="preview"><div class="photo">Your photo, 12 Dec</div><div><h3>Albo pothos cutting, rooted, in a 3-inch Rooted Craft pot</h3><p class="price">$85.00</p><p>"Rooted in our studio for six weeks. Ships with a hand-lettered care card." Price sits above your $70 floor '+src(3)+' and inside last month\'s $80–$95 range '+src(6)+'.</p><p class="meta">Draft written by '+actor('sorrel')+' at 12:40 · '+(TD('t1').st==='open'?'care-card text still being written':'care-card text ready')+'</p></div></div>';
+ if(id==='t8')return '<div class="preview"><div class="photo">Booth photo, 14 Sep</div><div><h3>Instagram story</h3><p>"Saturday, 9 to 2, Riverside Market. New albo cuttings and small pots under $20." Uses your booth photo '+src(2)+'.</p><p class="meta">Drafted by '+actor('sorrel')+'</p></div></div>';
+ if(id==='t3')return '<div class="preview" style="grid-template-columns:minmax(0,1fr)"><div><h3>Square → your books</h3><p>Last successful sync: '+hm(14*60+2)+' today. Since then, card sales from the shop are waiting to be recorded. Sign in at squareup.com in your own browser; Sorrel will notice when sync resumes.</p><p class="meta">Detected by '+actor('sys')+' · marked urgent by '+actor('gate')+'</p></div></div>';
+ if(id==='g4')return '<div class="preview" style="grid-template-columns:minmax(0,1fr)"><div><h3>Under: Sell out Saturday market</h3><p>Sorrel would draft the sign from your plant list and care card template '+src(4)+', then ask you before printing.</p></div></div>';
+ if(id==='g5')return '<div class="preview" style="grid-template-columns:minmax(0,1fr)"><div><h3>Under: Sell out Saturday market</h3><p>A 24-hour preorder on Etsy, picked up at the booth. The vendor survey '+src(1)+' says preorder vendors carried 30% less stock home.</p></div></div>';
+ if(id==='t9')return '<div class="preview" style="grid-template-columns:minmax(0,1fr)"><div><h3>To Ana, your market partner</h3><p>"Here is the Saturday booth plan. Can you bring the second table?" Attachment: Saturday booth plan.</p><p class="meta">Message drafted by '+actor('sorrel')+' from your request in Make</p></div></div>';
+ return ''}
+function offerHTML(){return '<div class="offer" role="region" aria-label="Trust offer"><p class="slot-tag">'+GLY.sorrel+'<b>Sorrel asks</b> · after 3 approvals in a row</p><p>You have approved '+S.approvals.publish+' publishing actions in a row. Should Sorrel publish posts and listings on its own from now on? Each one is still logged and can be undone, and you can take this back any time in the Log.</p><div class="row"><button class="btn pri" data-act="trust" data-fk="trust">Yes, let Sorrel publish these</button><button class="btn" data-act="keep" data-fk="keep">Keep asking me</button></div></div>'}
+
+function homeHTML(){
+ var q=queue();var hr=Math.floor(S.clock/60)%24;
+ return '<div class="page"><h1 class="page-h" tabindex="-1" id="pT">Good '+(hr<12?'morning':hr<18?'afternoon':'evening')+'.</h1><p class="page-sub">Four spaces. Pin what you want to keep where it is; Sorrel fills any space you leave open with what matters now, and tells you why.</p>'+
+ (q.length?'<div class="callout"><p><b>'+q.length+' thing'+(q.length===1?'':'s')+' need'+(q.length===1?'s':'')+' you.</b> '+esc(q[0].o.t)+(q[0].urgent?' has a real deadline at '+hm(q[0].o.due)+'.':' is first.')+'</p><button class="btn pri" data-act="go" data-id="focus">Start Focus</button></div>':'<div class="callout"><p>Nothing needs you. Sorrel is '+esc(status())+'.</p></div>')+
+ '<div class="home-grid">'+fills().map(function(f){return slotHTML(f,true)}).join('')+'</div>'+
+ (S.hidden.length?'<p class="meta" style="margin-top:16px">You set aside: '+S.hidden.map(function(k){return esc(MOD[k].h().match(/<h3>(.*?)<\/h3>/)[1])}).join(', ')+'. <button class="btn sm quiet" data-act="unhide">Bring them back</button></p>':'')+'</div>'}
+
+function knowHTML(){
+ var sv=S.sources.filter(function(s){return s.saved});
+ return '<div class="page"><h1 class="page-h" tabindex="-1" id="pT">Know</h1><p class="page-sub">Research Sorrel did for you, with where every claim came from.</p>'+
+ '<div class="cols" style="margin-top:28px"><section class="brief" aria-labelledby="bH"><p class="eyebrow" id="bH">Brief · What sells at winter markets</p>'+
+ '<p>Small, giftable pots under $20 sell first '+src(1)+'. Rare cuttings draw people to the table even when they don\'t buy '+src(1)+src(6)+'. Buyers ask for care instructions, so a card with every plant helps '+src(4)+'. Your own photos show the front of the booth is where people stop '+src(2)+'.</p>'+
+ '<p class="meta" style="font-family:var(--sans);font-size:13px">Written by '+actor('sorrel')+' at 09:30 from 6 sources. The Etsy export is older and thinner, so it counts for less.</p>'+
+ '<form data-form="know" style="display:flex;gap:6px;margin-top:20px;flex-wrap:wrap"><label class="sr" for="kIn">Ask a follow-up</label><input id="kIn" data-fk="kIn" autocomplete="off" placeholder="Ask a follow-up about this research" style="flex:1 1 220px;min-width:0;border:1px solid var(--line);background:var(--paper);border-radius:3px;padding:7px 10px"><button class="btn sm" type="submit">Ask</button></form>'+
+ '<div id="kRep" aria-live="polite">'+(S.kRep?'<div class="msg" style="margin-top:14px">'+GLY.sorrel.replace('<svg','<svg style="width:14px;height:14px;margin-top:4px;flex:none"')+'<div class="body"><p class="by">Sorrel</p><p style="font-family:var(--sans);font-size:15px;margin:0">'+esc(S.kRep)+'</p></div></div>':'')+'</div>'+
+ '<hr class="rule"><h2 class="sec-h">Saved folder · Market research</h2><div class="chips">'+(sv.length?sv.map(function(s){return '<span class="chip">'+esc(s.t)+'</span>'}).join(''):'<span class="meta">Nothing saved yet.</span>')+'</div>'+
+ (S.folderGoal?'<p class="meta">Goal created from this folder: "Bring giftable pots under $20 to every market". It stays linked, so new saved sources reach it.</p>':'<button class="btn" data-act="folderGoal" data-fk="fg"'+(sv.length?'':' disabled')+'>Create a goal from this folder</button>')+
+ '</section><section aria-labelledby="sH"><h2 class="sec-h" id="sH">Sources</h2><ol class="list">'+S.sources.map(function(s){
+   return '<li><div><p class="t">['+s.n+'] '+esc(s.t)+'</p><p class="m"><span>'+esc(s.ty)+' · from '+esc(s.from)+'</span><span>Found '+esc(s.got)+' by</span>'+actor(s.by)+'</p><p class="m">'+esc(s.note)+'</p></div><div class="side"><button class="btn sm" data-act="star" data-id="'+s.id+'" data-fk="star'+s.id+'" aria-pressed="'+s.saved+'">'+(s.saved?'Saved · remove':'Save to folder')+'</button></div></li>'}).join('')+'</ol></section></div></div>'}
+
+function todoRow(t){
+ var side='',st='';
+ if(t.st==='pending')side='<button class="btn sm" data-act="focusOn" data-id="t:'+t.id+'">Decide in Focus</button>',st=(t.due?'due '+hm(t.due)+' today · ':'')+'waiting '+age(S.clock-t.since);
+ else if(t.st==='open'&&t.owner==='you')side='<button class="btn sm" data-act="mine" data-id="'+t.id+'" data-fk="mine'+t.id+'">Mark done</button>',st='to do';
+ else st={open:'in progress',done:'done',denied:'denied by you',missed:'deadline passed',approved:'approved'}[t.st]||t.st;
+ return '<li><div><p class="t">'+esc(t.t)+'</p><p class="m">'+actor(t.owner)+'<span>'+esc((G(t.g)||{}).t||'')+'</span><span class="state">'+st+'</span></p></div><div class="side">'+side+'</div></li>'}
+function doHTML(){
+ var mine=S.goals.filter(function(g){return g.owner==='you'&&g.st==='active'}),prop=S.goals.filter(function(g){return g.owner==='sorrel'});
+ var ag=S.todos.filter(function(t){return t.owner==='sorrel'}),yt=S.todos.filter(function(t){return t.owner==='you'});
+ function tierBlock(tier,h,sub){var l=ag.filter(function(t){return t.tier===tier});return '<h3 class="tierh">'+h+'</h3><p class="meta">'+sub+'</p>'+(l.length?'<ul class="list">'+l.map(todoRow).join('')+'</ul>':'<p class="meta">None.</p>')}
+ var t3=TD('t3'),g5=G('g5');
+ return '<div class="page"><h1 class="page-h" tabindex="-1" id="pT">Do</h1><p class="page-sub">Your goals, Sorrel\'s proposals, and every to-do with who owns it and how much freedom the policy gate gave it.</p>'+
+ (S.offer?'<div style="margin-top:24px">'+offerHTML()+'</div>':'')+
+ '<div class="cols" style="margin-top:28px"><section aria-labelledby="gH"><h2 class="sec-h" id="gH">Goals</h2><h3 class="tierh" style="margin-top:0">Yours</h3><p class="meta">Set by you.</p><ul class="list">'+mine.map(function(g){return '<li><div><p class="t">'+esc(g.t)+'</p><p class="m">'+actor('you')+'<span>'+g.p+'% done</span>'+(g.due?'<span>Date: '+g.due+'</span>':'<span>No date</span>')+'</p></div><div class="side"></div></li>'}).join('')+'</ul>'+
+ '<h3 class="tierh">Proposed by Sorrel</h3><p class="meta">Dashed: only a proposal until you accept.</p><ul class="list">'+prop.map(function(g){var side=g.st==='proposed'?'<button class="btn sm" data-act="focusOn" data-id="g:'+g.id+'">Discuss</button><button class="btn sm" data-act="acceptG" data-id="'+g.id+'" data-fk="acc'+g.id+'">Accept</button><button class="btn sm quiet" data-act="rejectG" data-id="'+g.id+'" data-fk="rej'+g.id+'">Reject</button>':'<span class="state">'+(g.st==='active'?'accepted by you':'rejected by you')+'</span>';
+   return '<li class="'+(g.st==='proposed'?'proposed':'')+'"><div><p class="t">'+esc(g.t)+'</p><p class="m">'+actor('sorrel','Sorrel proposed')+(g.st==='proposed'?'<span>waiting '+age(S.clock-g.since)+'</span>':'')+'</p></div><div class="side">'+side+'</div></li>'}).join('')+'</ul>'+
+ '<hr class="rule"><h2 class="sec-h">Real dates</h2><p class="meta" style="margin:-6px 0 12px">Only things with a real date appear here. Undated work stays in the lists, never on a made-up time.</p><dl class="dated">'+
+   (t3.st==='pending'?'<dt>Today, '+hm(t3.due)+'</dt><dd>Square sync window closes</dd>':'')+
+   (g5.st!=='rejected'?'<dt>Fri 18 Dec, 12:00</dt><dd>Preorder proposal lapses'+(g5.st==='active'?' (accepted: preorder must start by then)':'')+'</dd>':'')+
+   '<dt>Sat 19 Dec, 09:00</dt><dd>Riverside Market opens</dd></dl>'+
+ '</section><section aria-labelledby="tH"><h2 class="sec-h" id="tH">To-dos</h2><p class="meta">Sorrel creates its own to-dos; the policy gate decides how much freedom each gets. Most have no date. Ones with a real date say so, and also appear under Real dates.</p>'+
+ tierBlock('urgent','Urgent','Real deadline. Raised in Focus first.')+
+ tierBlock('approval','Needs your approval','Queued in Focus. Shows how long it has waited.')+
+ tierBlock('alone','Acts alone','Sorrel does these without asking. Each is logged and can be undone.')+
+ '<h3 class="tierh">Yours</h3><p class="meta">Things only you can do.</p><ul class="list">'+yt.map(todoRow).join('')+'</ul></section></div></div>'}
+
+function makeHTML(){
+ var m=S.make;
+ if(!m.open)return '<div class="page"><h1 class="page-h" tabindex="-1" id="pT">Make</h1><p class="page-sub">Documents, decks and videos. Sorrel\'s edits arrive as suggestions you accept or reject, never as silent changes.</p><ul class="list shelf" style="margin-top:28px">'+
+  [['doc','Saturday booth plan','Document · edited 12:40',m.sugg==='pending'?'1 suggestion from Sorrel':'',true],['deck','Market pitch deck','Deck · edited Mon 14 Dec','',false],['video','Booth walkthrough','Video · edited Mon 7 Dec','',false]].map(function(it){
+   return '<li><span class="thumb '+it[0]+'" aria-hidden="true"></span><div><p class="t">'+it[1]+'</p><p class="m"><span>'+it[2]+'</span><span>Goal: Sell out Saturday market</span>'+(it[3]?actor('sorrel',it[3]):'')+'</p></div><div class="side">'+(it[4]?'<button class="btn sm" data-act="mkopen" data-fk="mkopen">Open</button>':'<span class="state">Sample only</span>')+'</div></li>'}).join('')+'</ul></div>';
+ var sg='';
+ if(m.sugg==='pending')sg='<div class="sugg" role="group" aria-label="Sorrel suggestion"><p class="slot-tag" style="font-family:var(--sans)">'+GLY.sorrel+'<b>Sorrel suggests</b> · from the vendor survey [1]</p><p>Bring at least 40 pots under $20 and put them at the front edge of the table, where people stop.</p><div class="row" style="margin-top:8px"><button class="btn sm pri" data-act="mkacc" data-fk="mkacc">Accept</button><button class="btn sm" data-act="mkrej" data-fk="mkrej">Reject</button></div></div>';
+ else if(m.sugg==='accepted')sg='<p>Bring at least 40 pots under $20 and put them at the front edge of the table, where people stop.</p>';
+ return '<div class="page"><div class="row" style="justify-content:space-between"><button class="btn sm quiet" data-act="mkclose" data-fk="mkclose">← Back to Make</button><div class="row">'+(m.sugg==='pending'?actor('sorrel','1 suggestion waiting'):'<span class="meta">Saved</span>')+'<button class="btn sm" data-act="mkshare" data-fk="mkshare"'+(m.shared?' disabled':'')+'>'+(m.shared?'Share is waiting for you in Focus':'Share with market partner')+'</button></div></div>'+
+ '<article class="paperdoc"><h1 class="sr" tabindex="-1" id="pT">Saturday booth plan</h1><h2>Saturday booth plan</h2><p>Two tables in an L. Rare cuttings in the corner, where the light is best, each with its care card.</p>'+sg+'<p>Card reader on the right; cash box under the second table. Ana covers 11:00 to 11:30.</p></article></div>'}
+
+function logHTML(){
+ var f=S.logFilter,l=S.log.filter(function(e){return f==='all'||e.c===f});
+ return '<div class="page"><h1 class="page-h" tabindex="-1" id="pT">Log</h1><p class="page-sub">What happened, and who decided. Anything that can really be reversed has Undo.</p>'+
+ (S.trusted.publish?'<div class="callout"><p><b>Rule you set:</b> Sorrel may publish posts and listings on its own. Each one is still logged here.</p><button class="btn" data-act="untrust" data-fk="untrust">Take this back</button></div>':'')+
+ '<div class="row filters" role="group" aria-label="Show entries by">'+[['all','Everyone'],['you','You'],['sorrel','Sorrel'],['gate','Policy gate'],['sys','System']].map(function(b){return '<button class="btn sm" data-act="lf" data-id="'+b[0]+'" aria-pressed="'+(f===b[0])+'">'+(b[0]==='all'?'':GLY[b[0]].replace('<svg','<svg style="width:11px;height:11px"'))+b[1]+'</button>'}).join('')+'</div>'+
+ '<ol class="list log">'+l.map(function(e){var i=S.log.indexOf(e);return '<li class="'+(e.undone?'undone':'')+'"><span class="tm">'+hm(e.m)+'</span><div><p class="t">'+esc(e.x)+'</p><p class="m">'+actor(e.c)+(e.undone?'<span>undone</span>':'')+'</p></div><div class="side">'+(e.undo&&!e.undone?'<button class="btn sm" data-act="undo" data-id="'+i+'" data-fk="undo'+i+'">'+undoLbl(e)+'</button>':'')+'</div></li>'}).join('')+'</ol></div>'}
+
+function pageHTML(a){return a==='focus'?focusHTML():a==='home'?homeHTML():a==='know'?knowHTML():a==='do'?doHTML():a==='make'?makeHTML():logHTML()}
+function sheetSub(a){var q=queue().length;return {focus:q+' waiting',home:'4 spaces',know:S.sources.length+' sources',do:S.goals.length+' goals',make:'3 items',log:S.log.length+' entries'}[a]}
+
+/* ---------- canvas ---------- */
+function canvasHTML(){
+ return '<div class="wrapx cv-tools"><h1 class="sr" tabindex="-1" id="pT">Canvas</h1><div class="row" role="group" aria-label="Zoom"><button class="btn sm" data-act="zout" title="Zoom out (−)">Zoom out</button><span class="zl" id="zl" aria-live="polite"></span><button class="btn sm" data-act="zin" title="Zoom in (+)">Zoom in</button><button class="btn sm" data-act="zfit" title="Fit all (0)">Fit all</button></div><p class="hint">Drag to move. Ctrl + scroll or pinch to zoom. Open a page to zoom in and lock into it.</p><div class="row" role="group" aria-label="Open a page">'+AREAS.map(function(a){return '<button class="btn sm quiet" data-act="cvopen" data-id="'+a[0]+'">Open '+a[1]+'</button>'}).join('')+'</div></div>'+
+ '<div class="cv-view" id="cvView" aria-label="Canvas of all pages. Use the Open buttons above to lock into one."><div class="cv-world" id="cvWorld">'+AREAS.map(function(a){return '<div class="cv-sheet" data-sheet="'+a[0]+'"><div class="cv-head"><b>'+a[1]+'</b><span>'+sheetSub(a[0])+'</span></div><div class="cv-body" inert aria-hidden="true">'+pageHTML(a[0]).replace(/ id="[^"]*"/g,'').replace(/ for="[^"]*"/g,'')+'</div><p class="cv-more">Preview. Open it to see the whole page.</p></div>'}).join('')+'</div></div>'}
+function cvApply(anim){var w=$('#cvWorld');if(!w)return;w.style.transition=anim&&!RM.matches?'transform .5s cubic-bezier(.2,.7,.2,1)':'none';w.style.transform='translate('+cv.x+'px,'+cv.y+'px) scale('+cv.z+')';var zl=$('#zl');if(zl)zl.textContent=Math.round(cv.z*100)+'%'}
+function cvFit(anim){var v=$('#cvView'),w=$('#cvWorld');if(!v||!w)return;w.style.gridTemplateColumns='repeat('+(v.clientWidth<700?2:3)+',760px)';var vw=v.clientWidth,vh=v.clientHeight,ww=w.offsetWidth,wh=w.offsetHeight;cv.z=Math.min(vw/ww,vh/wh);cv.x=(vw-ww*cv.z)/2;cv.y=(vh-wh*cv.z)/2;cvApply(anim)}
+function cvSheetT(a){var v=$('#cvView'),s=$('[data-sheet="'+a+'"]');if(!v||!s)return null;var vw=v.clientWidth;var z=Math.min(1,(vw-24)/s.offsetWidth);return{z:z,x:(vw-s.offsetWidth*z)/2-s.offsetLeft*z,y:16-s.offsetTop*z}}
+function cvZoom(f,px,py){var v=$('#cvView');if(!v)return;if(px==null){px=v.clientWidth/2;py=v.clientHeight/2}var nz=Math.max(.08,Math.min(1.5,cv.z*f));cv.x=px-(px-cv.x)*(nz/cv.z);cv.y=py-(py-cv.y)*(nz/cv.z);cv.z=nz;cvApply(false)}
+function cvOpen(a){
+ var t=cvSheetT(a);
+ function lock(){S.area=a;S.zoomed=true;render(true)}
+ if(!t||RM.matches){lock();return}
+ cv.x=t.x;cv.y=t.y;cv.z=t.z;cvApply(true);setTimeout(lock,480)}
+function cvBack(){var from=S.area;S.zoomed=false;render(true);var t=cvSheetT(from);if(t&&!RM.matches){cv.x=t.x;cv.y=t.y;cv.z=t.z;cvApply(false);requestAnimationFrame(function(){requestAnimationFrame(function(){cvFit(true)})})}else cvFit(false)}
+function cvBind(){
+ var v=$('#cvView');if(!v)return;var drag=null;
+ v.addEventListener('pointerdown',function(e){if(e.button!==0)return;drag={x:e.clientX,y:e.clientY,cx:cv.x,cy:cv.y,moved:false,id:e.pointerId}});
+ v.addEventListener('pointermove',function(e){if(!drag)return;var dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(!drag.moved&&Math.abs(dx)+Math.abs(dy)>5){drag.moved=true;v.classList.add('drag');try{v.setPointerCapture(drag.id)}catch(_){}}if(drag.moved){cv.x=drag.cx+dx;cv.y=drag.cy+dy;cvApply(false)}});
+ v.addEventListener('pointerup',function(e){if(!drag)return;var d=drag;drag=null;v.classList.remove('drag');if(!d.moved){var s=e.target.closest&&e.target.closest('[data-sheet]');if(s)cvOpen(s.getAttribute('data-sheet'))}});
+ v.addEventListener('pointercancel',function(){drag=null;v.classList.remove('drag')});
+ v.addEventListener('wheel',function(e){e.preventDefault();var r=v.getBoundingClientRect();if(e.ctrlKey||e.metaKey)cvZoom(Math.exp(-e.deltaY*.01),e.clientX-r.left,e.clientY-r.top);else{cv.x-=e.deltaX;cv.y-=e.deltaY;cvApply(false)}},{passive:false});
+}
+
+/* ---------- Sorrel presence ---------- */
+function status(){
+ if(TD('t1').st==='open')return 'working on the Etsy listing';
+ if(TD('t7').st==='open')return 'collecting supplier clay prices';
+ if(TD('t6').st==='open')return 'shortlisting site themes';
+ return 'watching for changes, nothing in progress'}
+function ctxLine(){
+ var a=S.area,x=curItem();
+ var on={focus:x&&!S.did?'"'+x.o.t+'"':'Focus',home:'your four spaces',know:'the market research brief',do:'your goals and to-dos',make:S.make.open?'Saturday booth plan':'the Make shelf',log:'the log'}[a];
+ if(S.layout==='canvas'&&!S.zoomed)on='the whole canvas';
+ return 'Paying most attention to what you are looking at: '+on}
+
+/* ---------- render ---------- */
+var lastKey=null;
+function render(moveFocus){
+ if(S.confirm&&(S.area!=='focus'||S.cur!==S.confirm||S.did))S.confirm=null;
+ var ae=document.activeElement,fk=ae&&ae.getAttribute&&ae.getAttribute('data-fk');
+ var q=queue();
+ $('#areas').innerHTML=AREAS.map(function(a,i){return '<button data-act="go" data-id="'+a[0]+'" aria-current="'+(S.area===a[0]&&(S.layout==='pages'||S.zoomed)?'page':'false')+'" title="Shortcut '+(i+1)+'">'+a[1]+(a[0]==='focus'&&q.length?'<span class="count">'+q.length+' waiting</span>':'')+'</button>'}).join('');
+ document.querySelectorAll('[data-act="layout"]').forEach(function(b){b.setAttribute('aria-pressed',String(b.getAttribute('data-id')===S.layout))});
+ $('#status').textContent=status();$('#ctx').textContent=ctxLine();
+ $('#clockF').textContent='Sample time: '+dayOf(S.clock)+', '+hm(S.clock);
+ var m=$('#main');
+ if(S.layout==='canvas'&&!S.zoomed){m.innerHTML=canvasHTML();cvBind();cvFit(false)}
+ else{
+  var lb=S.layout==='canvas'?'<div class="lockbar"><p class="where">Canvas › <b>'+AREAS.filter(function(a){return a[0]===S.area})[0][1]+'</b> · locked to this page, it scrolls like a normal page</p><button class="btn sm" data-act="zback" data-fk="zback" title="Z or Esc">Zoom out to canvas</button></div>':'';
+  m.innerHTML='<div class="wrapx">'+lb+pageHTML(S.area)+'</div>';
+ }
+ var key=S.layout+S.zoomed+S.area+(S.area==='focus'?(S.did?'did':S.cur):'')+S.make.open;
+ if(moveFocus||key!==lastKey&&moveFocus!==false){var t=$('#fT')||$('#pT');if(t&&moveFocus){t.focus({preventScroll:true});if(t.getBoundingClientRect().top<0||t.getBoundingClientRect().top>innerHeight*.6)window.scrollTo(0,Math.max(0,t.getBoundingClientRect().top+scrollY-24))}}
+ else if(fk){var el=m.querySelector('[data-fk="'+fk+'"]');if(el)el.focus({preventScroll:true})}
+ lastKey=key;S.lastPick.flash=null}
+
+/* ---------- toast ---------- */
+var tt=null;
+function toast(msg,e){var t=$('#toast');$('#toastT').textContent=msg;var u=$('#toastU');if(e&&e.undo){u.style.display='';u.textContent=undoLbl(e);u.onclick=function(){doUndo(S.log.indexOf(e));hideToast()}}else u.style.display='none';t.classList.add('on');clearTimeout(tt);tt=setTimeout(hideToast,9000)}
+function hideToast(){$('#toast').classList.remove('on')}
+$('#toastX').onclick=hideToast;
+
+/* ---------- actions ---------- */
+function decide(yes,confirmed){
+ var x=curItem();if(!x||S.did)return;var o=x.o,e,txt;
+ if(yes&&!confirmed&&(x.kind==='publish'||x.kind==='share')){S.confirm=x.key;render();var cy=$('[data-fk="cfy"]');if(cy)cy.focus({preventScroll:true});if(cy&&cy.getBoundingClientRect().bottom>innerHeight)cy.scrollIntoView({block:'center'});return}
+ S.confirm=null;
+ if(x.kind==='goal'){
+  if(yes){o.st='active';o.owner='sorrel';o.p=0;e=note('you','You accepted Sorrel\'s proposed goal: '+o.t,{k:'unG',id:o.id});txt='Accepted. Sorrel will add to-dos under it, each with a tier.'}
+  else{o.st='rejected';e=note('you','You rejected Sorrel\'s proposed goal: '+o.t+'. Sorrel won\'t propose it again.',{k:'unG',id:o.id});txt='Rejected. Sorrel won\'t propose it again.'}
+ } else if(x.kind==='credential'){
+  if(yes){o.st='approved';note('you','You signed in to Square yourself');e=note('sys','Square sync resumed. Card sales are reaching your books again.');txt='Square is syncing again. Nothing urgent is left.'}
+  else{o.st='denied';e=note('you','You chose to skip the Square login. Saturday will be cash only.',{k:'unD',id:o.id});txt='Skipped. Saturday will be cash only. You can change your mind until 16:30.'}
+ } else {
+  if(yes){o.st='approved';e=note('you','You approved: '+o.t,x.kind==='share'?null:{k:'unA',id:o.id});note('sorrel',x.kind==='share'?'Sorrel sent the booth plan to Ana':'Sorrel '+(o.id==='t2'?'published the Etsy listing':'posted the story')+' after your approval');
+   txt=x.kind==='share'?'Approved. Sorrel sent it to Ana.':'Approved. Sorrel '+(o.id==='t2'?'published the listing':'posted the story')+'.';
+   if(x.kind==='publish'){S.approvals.publish++;if(S.approvals.publish>=3&&!S.trusted.publish&&!S.offerDeclined)S.offer=true}}
+  else{o.st='denied';e=note('you','You denied: '+o.t,{k:'unD',id:o.id});txt='Denied. Sorrel will not do it.';if(x.kind==='publish')S.approvals.publish=0}
+ }
+ S.did={key:x.key,title:o.t,text:txt,logged:e};S.later=S.later.filter(function(k){return k!==x.key});
+ render(true);toast(txt,e)}
+function doUndo(i){
+ var e=S.log[i];if(!e||!e.undo||e.undone)return;var u=e.undo;e.undone=true;
+ if(u.k==='unA'||u.k==='unD'){var t=TD(u.id);t.st='pending';if(u.k==='unA'&&t.kind==='publish'){S.approvals.publish=Math.max(0,S.approvals.publish-1);if(S.approvals.publish<3)S.offer=false;note('sorrel','Sorrel '+(t.id==='t2'?'took the Etsy listing down':'deleted the Instagram story')+' at your request. It is back in your list, waiting for approval.')}else note('you','You undid your decision on: '+t.t)}
+ else if(u.k==='unG'){var g=G(u.id);g.st='proposed';note('you','You undid your answer to: '+g.t)}
+ else if(u.k==='unMk'){S.make.sugg='pending';note('you','You undid your answer to Sorrel\'s suggestion in Saturday booth plan')}
+ else if(u.k==='unTrust'){S.trusted.publish=false;note('you','You took back the rule: Sorrel must ask before publishing again')}
+ else if(u.k==='reopen'){var r=TD(u.id);r.st='open';note('you','You undid Sorrel\'s work on: '+r.t+'. Sorrel will redo it only if you ask.');r.st='open'}
+ else if(u.k==='unPub'){var p=TD(u.id);p.st='denied';note('you','You undid: '+p.t+'. It was taken down.')}
+ else if(u.k==='unMine'){TD(u.id).st='open';note('you','You reopened: '+TD(u.id).t)}
+ else if(u.k==='unFolder'){S.folderGoal=false;S.goals=S.goals.filter(function(g){return g.id!=='g7'});note('you','You removed the goal made from the Market research folder')}
+ if(S.did&&S.did.logged===e)S.did=null;
+ render();toast('Undone. Logged.')}
+function hour(){
+ S.clock+=60;var did=[];
+ ['t1','t7','t6'].some(function(id){var t=TD(id);if(t.st==='open'){t.st='done';var e=note('sorrel','Sorrel finished on its own: '+t.t+' (acts alone: logged, undoable)',{k:'reopen',id:id});did.push(e);return true}});
+ if(S.trusted.publish&&!TD('t10')){S.todos.push({id:'t10',g:'g1',t:'Publish a restock note on Etsy',owner:'sorrel',tier:'alone',st:'done',kind:'publish'});var e2=note('gate','Published on its own under your rule: restock note on Etsy',{k:'unPub',id:'t10'});did.push(e2)}
+ S.todos.forEach(function(t){if(t.tier==='urgent'&&t.st==='pending'&&S.clock>t.due){t.st='missed';note('sys','Deadline passed: '+t.t+'. Saturday card sales will sync on Monday.');did.push(null)}});
+ S.goals.forEach(function(g){});
+ render();toast('An hour passed. '+(did.length?did.length+' thing'+(did.length>1?'s':'')+' happened; see the Log.':'Nothing changed.'),did.filter(Boolean)[0])}
+
+function reply(q){
+ var s=q.toLowerCase(),d=queue(),top=d[0];
+ if(/focus|one thing|overwhelm/.test(s))return{x:top?'One thing: '+top.o.t+'. I\'ll keep everything else quiet until you\'re done.':'Nothing needs you right now. Enjoy it.',b:top?['focusOn',top.key,'Open in Focus']:null};
+ if(/square|login|sync|urgent|deadline/.test(s)){var t3=TD('t3');return{x:t3.st==='pending'?'Square stopped syncing at 14:02. Sign in again before 16:30, or Saturday card sales stay out of your books until Monday. I never handle passwords, so it has to be you, but I can walk you through it.':'Square is synced. Nothing urgent is left.',b:t3.st==='pending'?['focusOn','t:t3','Open in Focus']:null}}
+ if(/price|\$|85|90|cost/.test(s))return{x:'Your pricing guide sets a $70 floor for rare cuttings. Similar albo cuttings sold for $80 to $95 last month, so I proposed $85. $90 is inside the range too; it would likely sell a day or two later.',b:['go','know','See sources']};
+ if(/first|next|now|priorit|today|saturday|what should/.test(s))return{x:d.length?'In order: '+d.slice(0,3).map(function(x,i){return (i+1)+', '+lc(x.o.t)}).join('; ')+'. '+(d[0].urgent?'The first has a real deadline; the rest only wait.':'None has a hard deadline today.'):'You\'re clear. I\'m working on my own in the meantime, and every step is logged.',b:d.length?['go','focus','Start Focus']:null};
+ if(/goal|propos|idea/.test(s)){var p=S.goals.filter(function(g){return g.st==='proposed'});return{x:p.length?'I have '+p.length+' proposal'+(p.length>1?'s':'')+' waiting: '+p.map(function(g){return lc(g.t)}).join(', and ')+'. Nothing starts unless you accept.':'No proposals are waiting. I propose goals only when your data points to one.'}}
+ if(/undo|log|who|happen/.test(s))return{x:'Everything is in the log with who decided: you, me, the policy gate, or the system. Anything reversible has Undo.',b:['go','log','Open the Log']};
+ if(/canvas|zoom|tab|page/.test(s))return{x:'Canvas shows every area as a page on one table; open one and it locks, so it behaves like a normal page. If you prefer plain tabs, keep Pages. Both show the same things.',b:null};
+ if(/sell|market|research|source|know/.test(s))return{x:'Small pots under $20 sell first, rare cuttings draw people in, and buyers ask for care cards. Two sources agree; I weighted the older Etsy export lower.',b:['go','know','Open the brief']};
+ var x=curItem();
+ return{x:S.area==='focus'&&x?'On screen is "'+x.o.t+'". '+x.o.why:S.area==='make'?'In the booth plan, my one suggestion is about how many pots under $20 to bring.':'I weight what you are looking at most. Ask me about anything on this page.',b:null}}
+function ask(q){q=q.trim();if(!q)return;var r=reply(q),el=$('#reply');
+ el.innerHTML='<p class="q">You asked: '+esc(q)+'</p><div class="a"><svg class="mark" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 12.5C5 8 8 5.5 13 5.5 13 10 10.5 12.5 5 12.5Z" fill="currentColor"/></svg><p>'+esc(r.x)+'</p></div><div class="row">'+(r.b?'<button class="btn sm" data-act="'+r.b[0]+'" data-id="'+r.b[1]+'">'+r.b[2]+'</button>':'')+'<button class="btn sm quiet" data-act="closeReply">Close</button></div>';el.classList.add('on')}
+function discuss(kind,free){
+ var x=curItem();if(!x||S.did)return;var th=S.threads[x.key]=S.threads[x.key]||[];var o=x.o;
+ if(kind==='why'){th.push({r:'you',x:'Why this?'});th.push({r:'sorrel',x:o.why+(o.id==='t2'?' I also checked that the care card matches your template.':'')})}
+ else if(kind==='wait'){th.push({r:'you',x:'What if I wait?'});th.push({r:'sorrel',x:o.wait+(x.urgent?' I\'ll remind you at 16:00.':' It will keep its place in your list, and the wait time stays visible.')})}
+ else if(kind==='walk'){th.push({r:'you',x:'Walk me through it.'});th.push({r:'sorrel',x:'1. Open squareup.com in your own browser. 2. Sign in as usual. 3. Open Settings, then Connected apps, and press Reconnect next to Books. I\'ll see the sync resume and mark this done for you.'})}
+ else{th.push({r:'you',x:free});th.push({r:'sorrel',x:/90|price|\$/.test(free)?'Yes, $90 is inside last month\'s range and above your floor. It would probably sell a day or two later. Deny this one and I\'ll draft it at $90.':'Good question. Here is what I know: '+o.why})}
+ render();var b=$('#main .thread .msg:last-child');if(b)b.scrollIntoView({block:'nearest',behavior:RM.matches?'auto':'smooth'})}
+
+var H={
+ go:function(id){if(S.layout==='canvas'){if(S.zoomed){S.area=id;render(true)}else cvOpen(id);return}S.area=id;if(id!=='make')S.make.open=S.make.open&&false;render(true);window.scrollTo(0,0)},
+ layout:function(id){if(S.layout===id)return;S.layout=id;S.zoomed=false;render(true)},
+ focusOn:function(id){S.cur=id;S.did=null;H.go('focus')},
+ next:function(){var q=queue();var base=S.did?S.did.key:S.cur;S.did=null;if(!q.length){S.cur=null;render(true);return}var i=-1;q.forEach(function(x,j){if(x.key===base)i=j});var n=q[(i+1)%q.length];S.cur=(n&&n.key!==base)?n.key:q[0].key;render(true)},
+ later:function(){var x=curItem();if(!x)return;S.later=S.later.filter(function(k){return k!==x.key});S.later.push(x.key);var q=queue();S.cur=q[0].key===x.key&&q[1]?q[1].key:q[0].key;render(true);toast('Moved to the end of your list. It keeps counting how long it waits.')},
+ approve:function(){decide(true)},deny:function(){S.confirm=null;decide(false)},
+ confirmYes:function(){decide(true,true)},confirmNo:function(){S.confirm=null;render();var a=$('[data-fk="ap"]');if(a)a.focus({preventScroll:true})},
+ disc:function(id){discuss(id)},
+ pin:function(i){i=+i;var f=fills()[i];if(!f.id)return;S.slots[i].pin=f.id;note('you','You pinned "'+MOD[f.id].h().match(/<h3>(.*?)<\/h3>/)[1]+'" to space '+(i+1));render();toast('Pinned. It stays in this space.')},
+ unpin:function(i){i=+i;S.slots[i].pin=null;var f=fills()[i];S.lastPick[i]=f.id;S.lastPick.flash=i;render();toast('Unpinned. Sorrel filled the space.')},
+ notthis:function(i){i=+i;var f=fills()[i];if(!f.id)return;S.hidden.push(f.id);var n=fills()[i];S.lastPick[i]=n.id;S.lastPick.flash=i;render();toast(n.id?'Sorrel offered the next thing. Pinned spaces did not move.':'Sorrel has nothing else worth showing here.')},
+ unhide:function(){S.hidden=[];render()},
+ trust:function(){S.trusted.publish=true;S.offer=false;var e=note('you','You let Sorrel publish posts and listings on its own (each still logged and undoable)',{k:'unTrust'});note('gate','Policy gate now lets Sorrel publish without asking: your rule');render();toast('Done. You can take this back in the Log.',e)},
+ keep:function(){S.offer=false;S.offerDeclined=true;note('you','You chose to keep approving publishing yourself');render();toast('Sorrel will keep asking.')},
+ untrust:function(){var e=S.log.filter(function(x){return x.undo&&x.undo.k==='unTrust'&&!x.undone})[0];if(e)doUndo(S.log.indexOf(e))},
+ undo:function(i){doUndo(+i)},
+ acceptG:function(id){S.cur='g:'+id;S.did=null;decide(true);S.did=null;render()},
+ rejectG:function(id){S.cur='g:'+id;S.did=null;decide(false);S.did=null;render()},
+ mine:function(id){var t=TD(id);t.st='done';var e=note('you','You marked done: '+t.t,{k:'unMine',id:id});render();toast('Marked done.',e)},
+ star:function(id){var s=S.sources.filter(function(x){return x.id===id})[0];s.saved=!s.saved;note('you',(s.saved?'You saved ':'You removed ')+s.t+(s.saved?' to':' from')+' Market research');render()},
+ folderGoal:function(){S.folderGoal=true;S.goals.push({id:'g7',t:'Bring giftable pots under $20 to every market',owner:'you',st:'active',p:0});var e=note('you','You created a goal from the Market research folder',{k:'unFolder'});note('sorrel','Sorrel linked the folder to the new goal');render();toast('Goal created and linked to the folder.',e)},
+ mkopen:function(){S.make.open=true;render(true)},mkclose:function(){S.make.open=false;render(true)},
+ mkacc:function(){S.make.sugg='accepted';var e=note('you','You accepted Sorrel\'s suggestion in Saturday booth plan',{k:'unMk'});render();toast('Accepted.',e)},
+ mkrej:function(){S.make.sugg='rejected';var e=note('you','You rejected Sorrel\'s suggestion in Saturday booth plan',{k:'unMk'});render();toast('Rejected. Sorrel won\'t repeat it.',e)},
+ mkshare:function(){if(S.make.shared)return;S.make.shared=true;S.todos.push({id:'t9',g:'g1',t:'Send the Saturday booth plan to Ana',owner:'sorrel',tier:'approval',st:'pending',kind:'share',since:S.clock,lead:'Sorrel drafted a message to your market partner with the plan attached.',why:'Sending a message on your behalf goes to someone outside the business, so the policy gate asks you first.',wait:'Ana won\'t know about the second table until you tell her.',cost:'No cost.'});note('gate','Policy gate held "Send the Saturday booth plan to Ana" for your approval: a message to someone else');render();toast('Waiting for your approval in Focus.')},
+ lf:function(id){S.logFilter=id;render()},
+ zin:function(){cvZoom(1.25)},zout:function(){cvZoom(.8)},zfit:function(){cvFit(true)},
+ cvopen:function(id){if(S.layout!=='canvas'){S.layout='canvas'}if(S.zoomed){S.area=id;render(true)}else cvOpen(id)},
+ zback:function(){cvBack()},
+ hour:hour,
+ reset:function(){S=fresh();cv={x:0,y:0,z:.3};$('#reply').classList.remove('on');render(true);toast('Demo reset.')},
+ theme:function(){dark=!dark;applyTheme();try{localStorage.setItem('rc05-theme',dark?'dark':'light')}catch(e){}},
+ help:function(){openD('dHelp')},about:function(){openD('dAbout')},
+ replay:function(){$('#dHelp').close();intro(0)},
+ close:function(el){var d=el.closest('dialog');if(d)d.close()},
+ closeReply:function(){$('#reply').classList.remove('on');$('#askIn').focus()}
+};
+function applyTheme(){document.documentElement.setAttribute('data-theme',dark?'dark':'light');$('#themeBtn').textContent=dark?'Light':'Dark'}
+var opener=null;
+function openD(id){var d=$('#'+id);opener=document.activeElement;if(!d.open)d.showModal()}
+document.querySelectorAll('dialog').forEach(function(d){d.addEventListener('close',function(){if(opener&&opener.focus&&document.contains(opener))opener.focus()})});
+
+/* intro */
+var STEPS=[
+ ['One thing at a time','Focus puts the next thing that needs you on the whole page: what it is, why, what happens if you wait, and what it costs. Ask Sorrel about it, decide, then press Next. The rest waits in a short list at the edge, with how long each has waited.'],
+ ['Pin it, or let Sorrel fill it','You have four spaces, on Home and beside Focus. Pin anything to keep it where it is. Any space you leave open, Sorrel fills with what matters now and says why. Press "Not this" and it offers the next thing. Pinned things never move.'],
+ ['Pages or Canvas: your choice','Pages is the usual tabbed view. Canvas lays every area out on one table to zoom around; open a page and it locks, so it reads like a normal page. Switch any time with Layout at the top, or press C.']];
+function intro(i){var b=$('#introBody');var s=STEPS[i];
+ b.innerHTML='<p class="steps">Step '+(i+1)+' of '+STEPS.length+'</p><h2 id="iH">'+s[0]+'</h2><p>'+s[1]+'</p><div class="row">'+(i===2?'<button class="btn" data-act="introCanvas">Try Canvas</button>':'<button class="btn quiet" data-act="introEnd">Skip intro</button>')+(i>0?'<button class="btn" data-act="introGo" data-id="'+(i-1)+'">Back</button>':'')+(i<2?'<button class="btn pri" data-act="introGo" data-id="'+(i+1)+'">Next</button>':'<button class="btn pri" data-act="introEnd">Start with Pages</button>')+'</div>';
+ var d=$('#dIntro');if(!d.open){opener=document.activeElement;d.showModal()}var p=b.querySelector('.btn.pri');if(p)p.focus()}
+H.introGo=function(i){intro(+i)};
+H.introEnd=function(){$('#dIntro').close();try{localStorage.setItem('rc05-intro','1')}catch(e){}};
+H.introCanvas=function(){H.introEnd();H.layout('canvas')};
+
+document.addEventListener('click',function(e){var b=e.target.closest('[data-act]');if(!b||b.disabled)return;if(b.closest('[inert]'))return;var a=b.getAttribute('data-act');if(H[a]){e.preventDefault();H[a](a==='close'?b:b.getAttribute('data-id'))}});
+document.addEventListener('submit',function(e){e.preventDefault();var f=e.target;
+ if(f.id==='askForm'){ask($('#askIn').value);$('#askIn').value=''}
+ else if(f.getAttribute('data-form')==='disc'){var v=f.querySelector('input').value.trim();if(v)discuss('free',v);var i=$('#discIn');if(i)i.focus()}
+ else if(f.getAttribute('data-form')==='know'){var v2=f.querySelector('input').value.trim();if(v2){S.kRep=reply(v2).x;render();var k=$('#kIn');if(k)k.focus()}}});
+document.addEventListener('keydown',function(e){
+ var tg=e.target,typing=tg&&(tg.tagName==='INPUT'||tg.tagName==='TEXTAREA');
+ if(document.querySelector('dialog[open]'))return;
+ if(e.key==='Escape'){if(S.confirm){H.confirmNo();return}if($('#reply').classList.contains('on')){$('#reply').classList.remove('on');return}if(S.layout==='canvas'&&S.zoomed&&!typing){cvBack();return}}
+ if(typing||e.metaKey||e.ctrlKey||e.altKey)return;
+ var k=e.key;
+ if(k>='1'&&k<='6'){H.go(AREAS[+k-1][0]);return}
+ if(k==='?'){openD('dHelp');return}
+ if(k==='/'){e.preventDefault();$('#askIn').focus();return}
+ if(k==='c'||k==='C'){H.layout(S.layout==='pages'?'canvas':'pages');return}
+ if(S.layout==='canvas'&&!S.zoomed){if(k==='+'||k==='='){cvZoom(1.25);return}if(k==='-'){cvZoom(.8);return}if(k==='0'){cvFit(true);return}
+  if(k.indexOf('Arrow')===0){var d=60;if(k==='ArrowLeft')cv.x+=d;if(k==='ArrowRight')cv.x-=d;if(k==='ArrowUp')cv.y+=d;if(k==='ArrowDown')cv.y-=d;cvApply(false);e.preventDefault();return}}
+ if((k==='z'||k==='Z')&&S.layout==='canvas'&&S.zoomed){cvBack();return}
+ if(S.area==='focus'&&(S.layout==='pages'||S.zoomed)){
+  if(k==='n'||k==='N')H.next();else if(k==='a'||k==='A'){if(!S.confirm)decide(true)}else if(k==='d'||k==='D')decide(false);else if(k==='y'||k==='Y')discuss('why');else if(k==='w'||k==='W')discuss('wait')}});
+var rt=null;window.addEventListener('resize',function(){clearTimeout(rt);rt=setTimeout(function(){if(S.layout==='canvas'&&!S.zoomed)cvFit(false)},120)});
+
+/* boot (hash options are for testing: #canvas, #area=do, #nointro, #dark) */
+var hs=location.hash;
+if(/dark/.test(hs))dark=true;
+applyTheme();
+if(/canvas/.test(hs))S.layout='canvas';
+var am=hs.match(/area=(\w+)/);if(am){S.area=am[1];if(S.layout==='canvas')S.zoomed=true}
+if(/makeopen/.test(hs))S.make.open=true;
+render(false);
+var seen=false;try{seen=localStorage.getItem('rc05-intro')==='1'}catch(e){}
+if(!seen&&!/nointro/.test(hs))intro(0);
+})();
+</script>
+</body>
+</html>

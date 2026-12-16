@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conductor UX concept demo</title>
+<meta name="claude:search" content="Interactive concept demo of a workspace app where one persistent AI agent bar sits above four modes: Home, Know (research and saved knowledge), Do (goals, to-dos and decisions in a resizable accordion) and Make (documents, decks and video in a Canva-style editor). Click through scripted data, approve or deny agent proposals, drag panel dividers and fast-forward time. Soft glass panels with a green accent; also called a UX prototype or concept art.">
+<style>
+:root{--bg:#eff4ec;--surface:#f7faf5;--card:#ffffff;--fg:#161b26;--fg2:#333b4c;--muted:#5a6376;--line:rgba(20,30,50,.12);--soft:rgba(20,30,50,.06);
+--accent:#2f7d4f;--accent-on:#fff;--human:#1d49b0;--agent:#5c4396;--gate:#14604c;--system:#4d5867;--warn:#784d0e;--danger:#a41f15;
+--human-s:rgba(29,73,176,.14);--agent-s:rgba(92,67,150,.16);--gate-s:rgba(20,96,76,.16);--system-s:rgba(77,88,103,.16);--warn-s:rgba(120,77,14,.15);--danger-s:rgba(164,31,21,.14);--accent-s:rgba(47,125,79,.14)}
+[data-dark]{--bg:#12170f;--surface:#1a2116;--card:#1f2619;--fg:#eef2ea;--fg2:#cfd6c9;--muted:#a1ab9b;--line:rgba(255,255,255,.14);--soft:rgba(255,255,255,.07);
+--accent:#6fcf97;--accent-on:#0d1a11;--human:#8fb0ff;--agent:#c3adf5;--gate:#6fd6b8;--system:#b3bdca;--warn:#f0c27a;--danger:#ff9a90;
+--human-s:rgba(143,176,255,.18);--agent-s:rgba(195,173,245,.18);--gate-s:rgba(111,214,184,.18);--system-s:rgba(179,189,202,.16);--warn-s:rgba(240,194,122,.18);--danger-s:rgba(255,154,144,.18);--accent-s:rgba(111,207,151,.16)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 "Bricolage Grotesque",system-ui,-apple-system,Segoe UI,sans-serif}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+.app{max-width:1240px;margin:0 auto;padding:14px 18px 40px}
+.top{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+.brand{font-weight:600;display:flex;gap:8px;align-items:center}
+.logo{width:24px;height:24px;border-radius:8px;background:var(--accent);color:var(--accent-on);display:grid;place-items:center;font-size:13px}
+.ws{padding:5px 12px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:13px}
+.sp{flex:1}
+.btn{border:1px solid var(--line);background:var(--card);border-radius:99px;padding:7px 14px;font-size:13px;min-height:36px}
+.btn:hover{border-color:var(--muted)}
+.btn.pri{background:var(--accent);color:var(--accent-on);border-color:transparent}
+.btn.sm{padding:4px 11px;min-height:30px;font-size:12px}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--muted)}
+.bar{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:8px 10px;display:flex;align-items:center;gap:10px}
+.avatar{width:30px;height:30px;border-radius:50%;background:var(--agent-s);color:var(--agent);display:grid;place-items:center;flex:none}
+.bar input{flex:1;min-width:0;border:0;background:transparent;outline:0;font-size:15px;min-height:36px}
+.bar:focus-within{border-color:var(--accent)}
+.pill{font-size:12px;padding:2px 9px;border-radius:99px;white-space:nowrap;border:0}
+.p-human{background:var(--human-s);color:var(--human)}.p-agent{background:var(--agent-s);color:var(--agent)}.p-gate{background:var(--gate-s);color:var(--gate)}.p-system{background:var(--system-s);color:var(--system)}
+.p-warn{background:var(--warn-s);color:var(--warn)}.p-danger{background:var(--danger-s);color:var(--danger)}.p-acc{background:var(--accent-s);color:var(--accent)}.p-soft{background:var(--soft);color:var(--muted)}
+.ctx{display:flex;gap:6px;flex-wrap:wrap;margin:8px 2px 0;align-items:center;font-size:12px;color:var(--muted)}
+.modes{display:flex;gap:6px;margin:14px 0}
+.mode{border:0;background:transparent;padding:7px 16px;border-radius:99px;color:var(--muted);font-size:14px;min-height:38px}
+.mode.on{background:var(--accent);color:var(--accent-on)}
+.mode .n{margin-left:6px;font-size:11px;padding:0 6px;border-radius:99px;background:var(--danger);color:#fff}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px 16px}
+h2{font-size:15px;margin:0 0 8px;font-weight:600}
+h1{font-size:34px;line-height:1.1;margin:6px 0 6px;font-weight:500;letter-spacing:-.01em}
+.sub{color:var(--muted);margin:0 0 16px;font-size:14px}
+.meta{font-size:12px;color:var(--muted)}
+.mono{font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-size:12px}
+.row{display:flex;align-items:center;gap:8px}
+.bar-track{height:6px;border-radius:3px;background:var(--soft);margin:7px 0}
+.bar-fill{height:6px;border-radius:3px;background:var(--accent)}
+.acc{display:grid;gap:4px;min-height:480px}
+.pane{background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden;min-width:0}
+.pane.open{flex:1 1 0}.pane.open.wide{flex:1.7 1 0}
+.pane.shut{flex:0 0 54px;background:var(--surface);cursor:pointer}
+.pane .hd{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--soft);font-weight:600;font-size:14px}
+.pane .bd{padding:12px 14px}
+.strip{display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px 0;height:100%}
+.strip .vt{writing-mode:vertical-rl;font-weight:600;font-size:14px}
+.goal{border:1px solid var(--line);border-radius:12px;padding:9px 12px;margin-bottom:8px;cursor:pointer}
+.goal.sel{border:2px solid var(--accent);padding:8px 11px}
+.goal.prop{border:1.5px dashed var(--agent);cursor:default}
+.kids{margin:0 0 8px 16px;border-left:1.5px solid var(--line);padding-left:12px}
+.kids.prop{border-left:1.5px dashed var(--agent)}
+.todo{display:flex;align-items:center;gap:8px;padding:7px 8px;border-bottom:1px solid var(--soft);font-size:14px;border-radius:8px}
+.todo.two{flex-wrap:wrap;row-gap:2px}.todo.two .t{flex:1 1 calc(100% - 30px)}.todo.two .tp{flex:0 0 100%;padding-left:26px;display:flex;gap:6px;align-items:center}
+.todo.hl{background:var(--accent-s)}
+.todo.done .t{text-decoration:line-through;color:var(--muted)}
+.todo .t{flex:1;min-width:0}
+.chk{width:18px;height:18px;border-radius:5px;border:1.5px solid var(--muted);flex:none;display:grid;place-items:center;font-size:12px;background:transparent;padding:0;min-height:0}
+.done .chk{background:var(--accent);border-color:var(--accent);color:var(--accent-on)}
+.dec{border:1px solid var(--line);border-radius:12px;padding:9px 12px;margin-bottom:8px;cursor:pointer}
+.dec.sel{border:2px solid var(--gate);padding:8px 11px}
+.dec.hl{background:var(--accent-s)}
+.chat{display:flex;flex-direction:column;gap:8px;max-height:340px;overflow:auto;padding:4px 2px}
+.msg{max-width:88%;padding:8px 12px;border-radius:14px;font-size:14px}
+.msg.u{align-self:flex-end;background:var(--human-s);color:var(--fg)}
+.msg.a{align-self:flex-start;background:var(--surface);border:1px solid var(--line)}
+.composer{display:flex;gap:8px;margin-top:10px}
+.composer input{flex:1;min-width:0;border:1px solid var(--line);border-radius:99px;background:var(--surface);padding:8px 14px;min-height:40px;outline:0}
+.composer input:focus{border-color:var(--accent)}
+.qchips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.know{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.1fr) minmax(0,.9fr);gap:10px}
+.src{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--soft);font-size:14px}
+.src .t{flex:1;min-width:0}
+.bm{border:0;background:transparent;padding:4px;min-height:32px;min-width:32px;color:var(--accent);border-radius:8px}
+.bm:hover{background:var(--accent-s)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px;align-items:start}
+.banner{background:var(--gate-s);color:var(--gate);border-radius:12px;padding:10px 12px;font-size:13px;margin-bottom:10px}
+.log{margin-top:16px}
+.le{display:flex;gap:8px;align-items:center;padding:7px 0;border-top:1px solid var(--soft);font-size:13px;flex-wrap:wrap}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:99px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9}
+.toast.on{opacity:1}
+.doc{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px 22px;font-size:15px;line-height:1.7}
+.del{background:var(--danger-s);text-decoration:line-through;border-radius:3px;padding:0 2px}
+.ins{background:var(--agent-s);border-bottom:2px solid var(--agent);border-radius:3px;padding:0 2px}
+.slides{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.slide{aspect-ratio:16/10;border-radius:10px;border:1px solid var(--line);background:var(--surface);padding:10px;font-size:13px;display:flex;flex-direction:column;justify-content:space-between}
+.lane{display:flex;align-items:center;gap:6px;margin:6px 0;height:34px}
+.lane .lb{width:30px;font-size:11px;color:var(--muted)}
+.clip{height:30px;border-radius:7px;padding:5px 8px;font-size:12px;white-space:nowrap;overflow:hidden}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.acc.three{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:0}
+.acc.three .pane.open{flex:none}
+.acc.three .pane:last-child{grid-column:1/-1}
+.grip{cursor:col-resize;position:relative;touch-action:none;border-radius:6px}
+.grip::after{content:'';position:absolute;left:50%;top:50%;width:4px;height:44px;margin:-22px 0 0 -2px;border-radius:2px;background:var(--line)}
+.grip:hover::after,.grip:focus-visible::after,.grip.drag::after{background:var(--accent)}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:14px;align-items:start}
+@keyframes none{}
+.mk-top{background:var(--accent);color:var(--accent-on);border-bottom:0}
+.mk-top .tb{background:transparent;border:0;color:inherit;font-size:14px;border-radius:8px;padding:6px 10px;min-height:36px}
+.mk-top .tb:hover{background:rgba(255,255,255,.18)}
+.mk-top select.tb option{color:#161b26}
+.mk-top .share{background:#fff;color:#161b26;font-weight:600;border-radius:10px}
+.mk-top .ttl{color:inherit}.mk-top .ttl:hover,.mk-top .ttl:focus{border-color:rgba(255,255,255,.5)}
+.mk-top .meta2{font-size:12px;opacity:.85}
+.mk-top .pw{background:rgba(255,255,255,.2);color:inherit}
+.mk-top .p-agent{background:#fff;color:#5c4396}
+.sbar{display:flex;align-items:center;gap:10px;padding:4px 14px;background:var(--card);border-top:1px solid var(--line)}
+.mpanel{position:relative}
+.hdl{position:absolute;right:-1px;top:50%;width:18px;height:48px;min-height:0;padding:0;border:1px solid var(--line);border-radius:10px 0 0 10px;background:var(--card);font-size:18px;line-height:1;transform:translateY(-50%);z-index:3}
+.mpanel.shutp{padding:0;width:0;border-right:0;overflow:visible}
+.mpanel.shutp .hdl{right:auto;left:0;border-radius:0 10px 10px 0}
+.mk.nopanel{grid-template-columns:76px 0 minmax(0,1fr)}
+.mk.viewing .ftb,.mk.viewing .pchip{display:none}
+.mk.viewing .blk{pointer-events:none}
+.ctxchip{display:flex;gap:8px;align-items:center;background:var(--agent-s);border-radius:10px;padding:6px 10px;margin-bottom:10px;font-size:13px}
+.ctxchip .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tpls{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tp2{display:flex;flex-direction:column;gap:6px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--surface);font-size:12px;min-height:0}
+.tp2:hover{border-color:var(--accent)}
+.tpm{display:block;width:100%;aspect-ratio:16/9;border-radius:5px;background:var(--card);border:1px solid var(--line);position:relative}
+.tpm::before{content:'';position:absolute;left:10%;top:18%;width:50%;height:12%;background:var(--muted);border-radius:2px}
+.t-text::after{content:'';position:absolute;left:10%;top:44%;width:60%;height:28%;background:var(--line);border-radius:2px}
+.t-image::after{content:'';position:absolute;right:10%;top:40%;width:34%;height:44%;background:var(--accent-s);border-radius:2px}
+.t-title::before{top:38%;height:16%}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.tile{display:flex;flex-direction:column;gap:6px;align-items:flex-start;text-align:left;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--surface)}
+.tile:hover{border-color:var(--accent)}
+.tg{font-size:12px;padding:2px 10px;border-radius:99px;background:var(--accent-s);color:var(--accent)}
+.recs{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.rec{padding:0;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--card);text-align:left}
+.rec:hover{border-color:var(--accent)}
+.thumb{height:100px;display:grid;place-items:center;font-size:13px;color:var(--muted)}
+.t-doc{background:var(--soft)}.t-deck{background:var(--accent-s)}.t-video{background:var(--agent-s)}
+.mk{display:grid;grid-template-columns:76px 290px minmax(0,1fr);grid-template-rows:auto minmax(560px,1fr);border:1px solid var(--line);border-radius:18px;overflow:hidden;background:var(--card)}
+.mk-top{grid-column:1/-1;display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.ttl{border:1px solid transparent;background:transparent;font-weight:600;font-size:15px;border-radius:8px;padding:4px 8px;min-height:34px;min-width:180px}
+.ttl:hover,.ttl:focus{border-color:var(--line);outline:0}
+.rail{display:flex;flex-direction:column;gap:4px;padding:8px 6px;background:var(--surface);border-right:1px solid var(--line)}
+.rt{display:flex;flex-direction:column;align-items:center;gap:2px;border:0;background:transparent;padding:8px 2px;border-radius:12px;font-size:12px;color:var(--muted);min-height:58px}
+.rt .g{font-size:18px;line-height:1}
+.rt:hover{background:var(--soft)}.rt.on{background:var(--accent-s);color:var(--accent)}
+.mpanel{padding:14px;border-right:1px solid var(--line);overflow:auto;max-height:720px}
+.ph{font-weight:600;margin-bottom:6px}
+.mstage{display:flex;flex-direction:column;min-width:0;background:var(--soft)}
+.stage{flex:1;display:grid;place-items:center;padding:28px 20px;overflow:auto}
+.cv{container-type:inline-size;position:relative;width:min(100%,calc(760px*var(--z,1)));border-radius:6px;border:1px solid var(--line);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.cv.deck,.cv.vid{aspect-ratio:16/9}.cv.vid{background:#000;overflow:hidden}
+.cv.doc{padding:44px 52px;min-height:520px;font-size:15px;line-height:1.65;width:min(100%,calc(620px*var(--z,1)))}
+.blk{position:relative;border-radius:4px}
+.cv.deck .blk{position:absolute;line-height:1.2;padding:.4cqw}
+.cv.doc .blk{padding:3px 6px;margin:2px -6px}
+.k-h{font-size:26px;font-weight:600;line-height:1.2}.k-title{font-weight:600}.k-sub{opacity:.85}.bold .ed{font-weight:700}
+.blk:hover{outline:1px solid var(--accent)}
+.blk.sel{outline:2px solid var(--accent)}
+.blk .ed{outline:0;min-height:1em;cursor:text}
+.imgph{height:100%;min-height:60px;display:grid;place-items:center;text-align:center;font-size:1.8cqw;background:var(--accent-s);border:1.5px dashed var(--accent);border-radius:8px;color:var(--accent);padding:6px}
+.cv.doc .imgph{font-size:13px}
+.ftb{position:absolute;left:0;bottom:calc(100% + 6px);display:flex;gap:2px;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:3px;z-index:5;font-size:13px;line-height:1.2;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.14);font-weight:400}
+.ftb button{border:0;background:transparent;border-radius:7px;padding:5px 9px;min-height:30px;font-size:13px}
+.ftb button:hover{background:var(--soft)}.ftb .ask{color:var(--agent);font-weight:600}
+.pchip{position:absolute;left:0;top:calc(100% + 4px);display:flex;gap:6px;align-items:center;background:var(--card);color:var(--fg);border:1px solid var(--agent);border-radius:12px;padding:5px 8px;z-index:5;font-size:12px;line-height:1.2;white-space:nowrap;font-weight:400}
+.blk.hasp{outline:1.5px dashed var(--agent)}
+.strip2{display:flex;gap:10px;padding:12px 16px;background:var(--card);border-top:1px solid var(--line);align-items:center;overflow:auto}
+.th{flex:none;width:128px;aspect-ratio:16/9;border-radius:8px;border:2px solid var(--line);font-size:10px;text-align:left;padding:6px;display:flex;flex-direction:column;justify-content:space-between;min-height:0}
+.th.on{border-color:var(--accent)}
+.th.pend{border:2px dashed var(--agent);background:var(--agent-s);color:var(--agent);font-size:12px;justify-content:center;text-align:center}
+.th.add{width:48px;display:grid;place-items:center;font-size:20px;background:var(--soft);color:var(--muted)}
+.tl{background:var(--card);border-top:1px solid var(--line);padding:12px 16px}
+.tlgrid{display:grid;grid-template-columns:70px minmax(0,1fr);gap:8px}
+.tlbl .lane2,.tlin .lane2{height:34px;margin:0 0 4px;display:flex;align-items:center;font-size:12px;color:var(--muted)}
+.tlbl{padding-top:24px}
+.tlin{position:relative;cursor:pointer}
+.tlin .lt{background:var(--soft);border-radius:7px;position:relative}
+.ruler{position:relative;height:20px;font-size:11px;color:var(--muted);margin-bottom:4px}
+.ruler span{position:absolute;transform:translateX(-30%)}
+.clip2{position:absolute;top:3px;bottom:3px;border-radius:7px;padding:3px 8px;font-size:12px;white-space:nowrap;overflow:hidden;display:flex;align-items:center}
+.ch{background:var(--human-s);color:var(--human);border:1px solid var(--human)}
+.ca{background:var(--agent-s);color:var(--agent);border:1px solid var(--agent)}
+.cp{border-style:dashed}.cs{outline:2px solid var(--accent);outline-offset:1px}
+.phd{position:absolute;top:0;bottom:0;width:2px;background:var(--danger);pointer-events:none}
+.sw{display:flex;gap:8px;flex-wrap:wrap}.swb{width:38px;height:38px;border-radius:10px;border:1px solid var(--line);padding:0;min-height:0}
+@media(max-width:900px){.mk{grid-template-columns:1fr;grid-template-rows:auto}.rail{flex-direction:row;overflow:auto}.rt{min-width:70px}.mpanel{max-height:none;border-right:0;border-bottom:1px solid var(--line)}.cv.doc{padding:24px}}
+@media(max-width:900px){.grip{display:none}.acc,.acc.three{display:flex}.split{grid-template-columns:1fr}.acc{flex-direction:column;min-height:0}.pane.open{overflow:visible;flex:0 0 auto!important}.pane.shut{flex:0 0 auto}.strip{flex-direction:row;padding:10px 14px}.strip .vt{writing-mode:horizontal-tb}.know{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="top">
+    <div class="brand"><span class="logo">M</span>Conductor</div>
+    <span class="ws">Rooted Craft Co</span>
+    <span class="sp"></span>
+    <button class="btn sm" data-act="time" title="Simulate an hour passing while you are away">Let 1 hour pass</button>
+    <button class="btn sm" data-act="dark">Dark</button>
+    <button class="btn sm" data-act="reset">Reset demo</button>
+  </div>
+  <div class="bar" role="search">
+    <span class="avatar" aria-hidden="true">&#10022;</span>
+    <input id="ask" aria-label="Ask Sorrel" placeholder="Ask Sorrel about this screen" autocomplete="off">
+    <button class="pill p-acc" id="intent" data-act="intent" title="Click to change what Sorrel does with this">Know</button>
+    <span id="alert"></span>
+    <button class="btn pri sm" data-act="ask">Send</button>
+  </div>
+  <div class="ctx" id="ctx"></div>
+  <div class="modes" id="modes" role="tablist"></div>
+  <main id="main"></main>
+  <section class="card log" id="log" aria-label="What happened"></section>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ACTOR={human:'You',agent:'Sorrel',gate:'Gate',system:'System'};
+const fresh=()=>({
+ mode:'do',dark:S0.dark||false,w:{goals:1,todos:1,decide:1.7},pins:['goals','research',null,null,null,null],hidden:[],intent:'know',autoIntent:true,
+ open:{goals:true,todos:true,decide:false},sel:'g1',dsel:null,hours:0,clock:14*60+30,
+ approvals:{publish:2},trusted:{},offer:null,offerDeclined:{},
+ sugCount:2,rejected:[],queue:['Bundle care cards with every pot','Offer a market-day loyalty stamp'],
+ passN:0,make:{ed:null,tool:'sorrel',sel:null,cur:0,ph:0,playing:false,zoom:100,panel:true,view:'edit',designs:mkDesigns()},
+ goals:[
+  {id:'g1',t:'Sell out Saturday market',owner:'user',st:'active',p:62},
+  {id:'g2',t:'Rebuild shop site',owner:'user',st:'active',p:30},
+  {id:'g3',t:'Plan spring catalog',owner:'user',st:'active',p:8},
+  {id:'g4',t:'Add a booth-sign design',owner:'agent',st:'proposed',parent:'g1',why:'At the last two markets, shoppers asked what the plants were. A sign answers that without a conversation.',cost:'No cost'},
+  {id:'g5',t:'Run a 24-hour preorder',owner:'agent',st:'proposed',parent:'g1',why:'Preorders let you bring only what is sold. Waiting 6 hours.',cost:'About $4 of ad budget'}],
+ todos:[
+  {id:'t1',g:'g1',t:'Draft Etsy listing',owner:'agent',tier:'alone',st:'open',kind:'draft'},
+  {id:'t2',g:'g1',t:'Publish listing at $85',owner:'agent',tier:'approval',st:'pending',kind:'publish',why:'Publishing is visible to customers and cannot be fully unsent. Your price floor ($70) allows $85.',alt:'Schedule it for 08:00 Saturday instead.'},
+  {id:'t3',g:'g1',t:'Renew expired Square login',owner:'agent',tier:'urgent',st:'pending',kind:'credential',due:2,why:'Square sync fails until the login is renewed. Sales taken at the market would not reach your books.',alt:'Take cash only and reconnect Sunday.'},
+  {id:'t4',g:'g1',t:'Photograph new albo',owner:'user',st:'open'},
+  {id:'t5',g:'g1',t:'Book booth fee',owner:'user',st:'done'},
+  {id:'t6',g:'g2',t:'Shortlist three site themes',owner:'agent',tier:'alone',st:'open',kind:'draft'},
+  {id:'t7',g:'g3',t:'Collect supplier prices',owner:'agent',tier:'alone',st:'open',kind:'draft'}],
+ briefs:[{id:'b1',q:'What sells best at fall craft markets?',text:'Small giftable pots under $20 move fastest, and rare cuttings anchor the table. Buyers ask for care cards. Three vendors report selling out of propagation kits by noon.',cites:[1,2],src:['s1','s2','s3'],at:'14:21'}],
+ pool:{s1:{ty:'web',t:'Market vendor survey'},s2:{ty:'img',t:'Booth layout photo'},s3:{ty:'pdf',t:'Pricing guide'},s4:{ty:'web',t:'Care card template'},s5:{ty:'rec',t:'Soil mix recipe'}},
+ saved:['s3','s4','s5'],
+ know:[{r:'u',x:'What sells best at fall craft markets?'},{r:'a',x:'I found 3 sources and wrote a brief. Save what looks useful, then create a goal from the folder when you are ready.'}],
+ dthread:{},
+ log:[{c:'system',x:'Square token expired',m:'14:02'},{c:'agent',x:'Sorrel drafted the Etsy listing text',m:'12:40'}]
+});
+const S0={};
+let S=fresh();
+const time=m=>{m=Math.floor(m);return String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+const G=id=>S.goals.find(g=>g.id===id),T=id=>S.todos.find(t=>t.id===id);
+const kids=id=>S.goals.filter(g=>g.parent===id);
+function note(c,x,undo){S.log.unshift({c,x,m:time(S.clock),undo});S.log=S.log.slice(0,40)}
+function toast(x){const e=$('#toast');e.textContent=x;e.classList.add('on');clearTimeout(toast.h);toast.h=setTimeout(()=>e.classList.remove('on'),2600)}
+function decisions(){
+ const d=[];
+ S.goals.filter(g=>g.st==='proposed').forEach(g=>d.push({k:'g:'+g.id,type:'goal',g:g.parent,t:g.t,by:'agent',why:g.why,cost:g.cost,tag:'Suggested goal',alt:'Not now. Sorrel will not suggest this again.'}));
+ S.todos.filter(t=>t.st==='pending'||t.st==='missed').forEach(t=>d.push({k:'t:'+t.id,type:'todo',g:t.g,t:t.t,by:'gate',tier:t.tier,st:t.st,due:t.due,why:t.why,alt:t.alt,tag:t.tier==='urgent'?'Urgent':'Needs approval',id:t.id}));
+ return d;
+}
+function urgent(){return S.todos.find(t=>t.tier==='urgent'&&t.st==='pending')}
+function related(gid){const ids=[gid,...kids(gid).map(k=>k.id)];return ids}
+function detect(x){
+ const s=x.trim().toLowerCase();
+ if(!s)return 'know';
+ if(/^(make|write|draft|design|create a (doc|deck|video)|build a (doc|deck|video))/.test(s))return 'make';
+ if(/^(what|how|why|who|which|when|where|find|compare|research|is |are |does |can )|\?$/.test(s))return 'know';
+ return 'do';
+}
+function ctxChips(){
+ const hi=[],mid=[];
+ if(S.mode==='home'){hi.push('Home layout','Needs you');mid.push('Your pinned spaces')}
+ if(S.mode==='know'){hi.push('Research thread','Brief','Folder')}
+ if(S.mode==='make'){if(!S.make.ed)hi.push('Make home');else{const d=curD();hi.push(({doc:'Document',deck:'Deck',video:'Video'})[d.type]+': '+d.title);if(S.make.sel)hi.push('Selection');mid.push('Sorrel suggestions')}}
+ if(S.mode==='do'){
+  [['goals','Goals'],['todos','To-do'],['decide','Decide']].forEach(([k,l])=>(S.open[k]?hi:mid).push(l));
+ }
+ const out=hi.map(x=>`<span class="pill p-acc">${esc(x)} in focus</span>`);
+ mid.forEach(x=>out.push(`<span class="pill p-soft">${esc(x)} peeking</span>`));
+ out.push('<span class="pill p-soft">Rest of workspace in background</span>');
+ return out.join('');
+}
+function bar(p){return `<div class="bar-track"><div class="bar-fill" style="width:${p}%"></div></div>`}
+function tierPill(t){
+ if(t.owner==='user')return '<span class="pill p-human">Yours</span>';
+ const a='<span class="pill p-agent">Sorrel</span> ';
+ if(t.st==='missed')return a+'<span class="pill p-danger">Missed</span>';
+ if(t.tier==='alone')return a+'<span class="pill p-soft">'+(t.st==='done'?'Done on its own':'Acts alone')+'</span>';
+ if(t.tier==='urgent')return a+`<span class="pill p-danger">${t.st==='done'?'Approved':'Urgent, '+t.due+' h left'}</span>`;
+ return a+`<span class="pill p-warn">${t.st==='done'?'Approved':'Needs approval'}</span>`;
+}
+function goalsPane(){
+ const top=S.goals.filter(g=>!g.parent);
+ const item=(g,sub)=>{
+  const tc=S.todos.filter(t=>t.g===g.id).length,dc=decisions().filter(d=>d.g===g.id).length;
+  if(g.st==='proposed')return `<div class="goal prop"><div class="meta" style="color:var(--agent)">Sorrel suggests, waiting for you</div><div>${esc(g.t)}</div><div class="meta">${esc(g.why)}</div><div class="row" style="margin-top:8px"><button class="btn pri sm" data-act="acc" data-id="${g.id}">Accept</button><button class="btn sm" data-act="rej" data-id="${g.id}">Not now</button></div></div>`;
+  const by=g.owner==='agent'?'<span class="pill p-agent">Suggested by Sorrel, approved by you</span>':'<span class="pill p-human">Yours</span>';
+  return `<div class="goal ${S.sel===g.id?'sel':''}" data-act="sel" data-id="${g.id}" tabindex="0"><div class="row" style="flex-wrap:wrap">${by}<strong style="font-weight:500">${esc(g.t)}</strong></div>${bar(g.p)}<div class="row" style="flex-wrap:wrap;gap:6px">
+   <span class="pill p-human">${tc} to-dos</span>${dc?`<span class="pill p-gate">${dc} decision${dc>1?'s':''}</span>`:''}${g.folder?'<span class="pill p-soft">Linked: Market research</span>':''}<span class="meta">${Math.round(g.p)}%</span></div></div>`;
+ };
+ return top.map(g=>{
+  const ks=kids(g.id);
+  const act=ks.filter(k=>k.st==='active'),pr=ks.filter(k=>k.st==='proposed');
+  return item(g)+(act.length?`<div class="kids">${act.map(k=>item(k)).join('')}</div>`:'')+(pr.length?`<div class="kids prop">${pr.map(k=>item(k)).join('')}</div>`:'');
+ }).join('');
+}
+function todosPane(){
+ const rel=related(S.sel);
+ const gs=S.goals.filter(g=>g.st==='active');
+ return gs.map(g=>{
+  const ts=S.todos.filter(t=>t.g===g.id);
+  if(!ts.length)return '';
+  return `<div class="meta" style="margin:8px 0 2px">${esc(g.t)}</div>`+ts.map(t=>`<div class="todo two ${t.st==='done'?'done':''} ${rel.includes(t.g)&&S.sel?'hl':''}">
+   ${t.owner==='user'?`<button class="chk" data-act="utoggle" data-id="${t.id}" aria-label="Toggle ${esc(t.t)}">${t.st==='done'?'&#10003;':''}</button>`:`<span class="chk" aria-hidden="true">${t.st==='done'?'&#10003;':''}</span>`}
+   <span class="t">${esc(t.t)}</span><span class="tp">${tierPill(t)}</span></div>`).join('');
+ }).join('');
+}
+function decidePane(){
+ const ds=decisions();
+ const rel=related(S.sel);
+ const sel=ds.find(d=>d.k===S.dsel)||null;
+ let h='';
+ if(S.offer)h+=`<div class="banner">You have approved ${S.approvals[S.offer]} ${esc(S.offer)} actions. Want Sorrel to do these on its own? Each one is logged and can be undone.<div class="row" style="margin-top:8px"><button class="btn pri sm" data-act="trust" data-id="${esc(S.offer)}">Yes, let Sorrel do these</button><button class="btn sm" data-act="keep" data-id="${esc(S.offer)}">Keep asking me</button></div></div>`;
+ h+=`<div class="meta" style="margin-bottom:8px">${S.sugCount} of 3 goal suggestions used today</div>`;
+ if(!ds.length)h+='<p class="sub">Nothing is waiting on you. Sorrel will raise things here, never act on them.</p>';
+ let list=ds.map(d=>`<div class="dec ${S.dsel===d.k?'sel':''} ${S.sel&&rel.includes(d.g)?'hl':''}" data-act="dsel" data-id="${d.k}" tabindex="0">
+  <div class="row" style="flex-wrap:wrap"><span class="pill ${d.tag==='Urgent'?'p-danger':d.tag==='Suggested goal'?'p-agent':'p-warn'}">${d.st==='missed'?'Missed':d.tag}</span><span style="flex:1">${esc(d.t)}</span>${d.type==='todo'&&d.tier==='urgent'&&d.st!=='missed'?`<span class="meta">${d.due} h left</span>`:''}</div></div>`).join('');
+ let detail='';
+ if(sel){
+  const th=S.dthread[sel.k]||[];
+  const qs=sel.type==='todo'?['Why this?','What if I wait?','Another option?']:['Why this?','What does it cost?','Another option?'];
+  detail=`<div class="card" style="margin-top:6px;background:var(--surface)"><h2>${esc(sel.t)}</h2>
+   <div class="chat">${th.map(m=>`<div class="msg ${m.r}">${esc(m.x)}</div>`).join('')||'<div class="meta">Ask Sorrel anything about this decision before you answer.</div>'}</div>
+   <div class="qchips">${qs.map(q=>`<button class="btn sm" data-act="dq" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+   <div class="composer"><input id="dc" aria-label="Discuss this decision" placeholder="Ask about this decision"><button class="btn sm" data-act="dsend">Ask</button></div>
+   ${sel.st==='missed'?'<p class="meta">This one ran out of time. Sorrel logged it and moved on.</p>':`<div class="row" style="margin-top:10px">${sel.type==='goal'?`<button class="btn pri sm" data-act="acc" data-id="${sel.k.slice(2)}">Accept</button><button class="btn sm" data-act="rej" data-id="${sel.k.slice(2)}">Not now</button>`:`<button class="btn pri sm" data-act="appr" data-id="${sel.id}">Approve</button><button class="btn sm" data-act="deny" data-id="${sel.id}">Deny</button>`}</div>`}</div>`;
+ }
+
+ return three()?`${h}<div class="split"><div>${list}</div><div>${detail||'<p class="meta">Pick a decision to discuss it with Sorrel.</p>'}</div></div>`:h+list+detail;
+}
+function cols(){
+ if(three())return `minmax(0,${S.w.goals}fr) 10px minmax(0,${S.w.todos}fr)`;
+ const parts=[];let prev=false;
+ ['goals','todos','decide'].forEach(id=>{const o=S.open[id];if(o&&prev)parts.push('10px');parts.push(o?`minmax(0,${S.w[id]}fr)`:'54px');prev=o});
+ return parts.join(' ');
+}
+function three(){return S.open.goals&&S.open.todos&&S.open.decide}
+function doView(){
+ const P=(k,label,count,body,wide)=>S.open[k]?
+  `<section class="pane open ${wide?'wide':''}" data-pid="${k}"><div class="hd" data-act="tog" data-id="${k}" style="cursor:pointer" tabindex="0" role="button" aria-expanded="true">${label}<span class="sp"></span>${count}<span class="meta">Collapse</span></div><div class="bd">${body}</div></section>`:
+  `<section class="pane shut" data-pid="${k}" data-act="tog" data-id="${k}" tabindex="0" role="button" aria-expanded="false"><div class="strip">${count}<span class="vt">${label}</span></div></section>`;
+ const d=decisions().length;
+ const gr=(a,b)=>S.open[a]&&S.open[b]?`<div class="grip" role="separator" aria-orientation="vertical" tabindex="0" data-a="${a}" data-b="${b}" aria-label="Resize ${a} and ${b}. Arrow keys adjust, double-click resets."></div>`:'';
+ return `<div class="acc ${three()?'three':''}" style="grid-template-columns:${cols()}">${P('goals','Goals',`<span class="pill p-soft">${S.goals.filter(g=>g.st==='active').length}</span>`,goalsPane())}${gr('goals','todos')}
+ ${P('todos','To-do',`<span class="pill p-soft">${S.todos.filter(t=>t.st==='open').length} open</span>`,todosPane())}${three()?'':gr('todos','decide')}
+ ${P('decide','Decide',`<span class="pill ${d?'p-gate':'p-soft'}">${d}</span>`,decidePane(),true)}</div>
+ <p class="meta">Up to three panels open at once. Click a goal to light up its linked to-dos and decisions.</p>`;
+}
+function knowView(){
+ const lastQ=S.briefs[0];
+ const chat=S.know.map(m=>`<div class="msg ${m.r}">${esc(m.x)}</div>`).join('');
+ const brief=S.briefs.map((b,i)=>`<div style="${i?'margin-top:16px;padding-top:14px;border-top:1px solid var(--soft)':''}"><div class="row"><strong style="font-weight:600">${esc(b.q)}</strong></div><p style="font-size:14px;color:var(--fg2)">${esc(b.text)} <span class="meta">[${b.cites.join('][')}]</span></p><div class="meta">${b.src.length} sources, checked ${b.at}</div>
+  ${b.src.map(id=>{const s=S.pool[id],on=S.saved.includes(id);return `<div class="src"><span class="pill p-soft">${s.ty}</span><span class="t">${esc(s.t)}</span><button class="bm" data-act="bm" data-id="${id}" aria-label="${on?'Remove from':'Save to'} knowledge: ${esc(s.t)}" title="${on?'Saved':'Save to knowledge'}">${on?'&#9733;':'&#9734;'}</button></div>`}).join('')}</div>`).join('');
+ const items=S.saved.map(id=>`<div class="src"><span class="pill p-soft">${S.pool[id].ty}</span><span class="t">${esc(S.pool[id].t)}</span></div>`).join('')||'<p class="meta">Nothing saved yet. Star a source or any message.</p>';
+ const linked=S.goals.find(g=>g.folder==='f1');
+ return `<div class="know"><section class="card"><h2>Research thread</h2><div class="chat" id="kchat" style="max-height:420px;min-height:300px">${chat}</div>
+  <div class="qchips">${['Compare pricing for rare cuttings','What do buyers ask most?','Find booth layouts that worked'].map(q=>`<button class="btn sm" data-act="kq" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+  <div class="composer"><input id="kc" aria-label="Ask a research question" placeholder="Ask anything you want to know"><button class="btn pri sm" data-act="ksend">Send</button></div></section>
+  <section class="card"><h2>Briefs</h2>${brief}</section>
+  <section class="card" style="background:var(--surface)"><h2>Market research <span class="meta">${S.saved.length} items</span></h2>${items}
+  <div style="margin-top:14px"><button class="btn pri" style="width:100%" data-act="mkgoal">${linked?'Open linked goal':'Create goal from this folder'}</button><p class="meta" style="text-align:center">${linked?'Linked, so new items reach the goal.':'Stays linked, so new items reach the goal.'}</p></div></section></div>`;
+}
+let UID=100;const uid=()=>'u'+(UID++);
+let PLAY=null;
+function stopPlay(){if(PLAY){clearInterval(PLAY);PLAY=null}if(S&&S.make)S.make.playing=false}
+function mkDesigns(){
+ return [
+  {id:'d1',type:'doc',title:'Saturday booth plan',goal:'g1',edited:'Today 12:40',
+   pages:[{bg:'#ffffff',fg:'#161b26',blocks:[{id:'b1',k:'h',t:'Saturday booth plan'},{id:'b2',k:'p',t:'Open at 08:00 and set the rare table nearest the entrance. Keep care cards in a stack by the till.'},{id:'b3',k:'p',t:'Prices start at $12 and every pot comes with a care card.'},{id:'b4',k:'p',t:'Photograph the new albo before doors open.'}]}],
+   props:[{id:'p1',type:'text',b:'b3',to:'Prices start at $14, matching the pricing guide, and every pot comes with a care card.',src:'Pricing guide',st:'pending'}]},
+  {id:'d2',type:'deck',title:'Market deck',goal:'g1',edited:'Yesterday',
+   pages:[
+    {bg:'#2f7d4f',fg:'#ffffff',blocks:[{id:'s1t',k:'title',t:'Rooted Craft Co at the market',x:8,y:32,w:84,size:6},{id:'s1s',k:'sub',t:'Saturday, booth C12',x:8,y:60,w:84,size:3}]},
+    {bg:'#f7faf5',fg:'#161b26',blocks:[{id:'s2t',k:'title',t:'What sells',x:8,y:10,w:84,size:5},{id:'s2b',k:'body',t:'Small pots under $20 sell fastest. Rare cuttings anchor the table.',x:8,y:30,w:50,size:2.8},{id:'s2i',k:'img',t:'Booth layout photo',x:62,y:28,w:30,h:46}]},
+    {bg:'#f7faf5',fg:'#161b26',blocks:[{id:'s3t',k:'title',t:'Pricing and care cards',x:8,y:10,w:84,size:5},{id:'s3b',k:'body',t:'Start at $12. Every pot gets a care card.',x:8,y:30,w:60,size:2.8}]}],
+   props:[{id:'p2',type:'text',b:'s2b',to:'Small giftable pots under $20 sell fastest, and rare cuttings anchor the table.',src:'Market vendor survey',st:'pending'}]},
+  {id:'d3',type:'video',title:'Booth walkthrough',goal:'g1',edited:'Mon',
+   clips:[{id:'c1',tr:'V1',t:'Booth wide shot',s:0,d:14,c:'human'},{id:'c2',tr:'V1',t:'Albo close-up',s:14,d:10,c:'human'},{id:'c3',tr:'C1',t:'Come see the rare table',s:2,d:9,c:'human'}],props:[]}
+ ];
+}
+const isDark=c=>['#2f7d4f','#5c4396','#1d49b0','#161b26'].includes(c);
+function curD(){return S.make.designs.find(x=>x.id===S.make.ed)}
+function findBlock(d,id){for(const p of d.pages||[]){const b=p.blocks.find(x=>x.id===id);if(b)return b}return null}
+function newDesign(ty,title,bySorrel){
+ const id='d'+uid();
+ const d={id,type:ty,title,goal:S.sel||'g1',edited:'Just now',props:[]};
+ if(ty==='doc'){d.pages=[{bg:'#ffffff',fg:'#161b26',blocks:[{id:uid(),k:'h',t:title},{id:uid(),k:'p',t:'Start writing, or ask Sorrel to draft from your Market research folder.'}]}]}
+ if(ty==='deck'){d.pages=[{bg:'#2f7d4f',fg:'#ffffff',blocks:[{id:uid(),k:'title',t:title,x:8,y:32,w:84,size:6},{id:uid(),k:'sub',t:'Add a subtitle',x:8,y:60,w:84,size:3}]}]}
+ if(ty==='video'){d.clips=[]}
+ if(bySorrel)addDraftProp(d);
+ S.make.designs.unshift(d);S.make.ed=id;S.make.sel=null;S.make.cur=0;S.make.ph=0;S.make.tool='sorrel';
+ return d;
+}
+function addDraftProp(d){
+ if(d.type==='doc')d.props.push({id:uid(),type:'append',to:'Care cards: every pot comes with a note on light, water, and soil, written from your Pricing guide and Soil mix recipe.',src:'Market research folder',st:'pending'});
+ if(d.type==='deck')d.props.push({id:uid(),type:'page',src:'Pricing guide',st:'pending',page:{bg:'#f7faf5',fg:'#161b26',blocks:[{id:uid(),k:'title',t:'Care cards',x:8,y:10,w:84,size:5},{id:uid(),k:'body',t:'Every pot gets a card: light, water, and a note from the maker.',x:8,y:30,w:60,size:2.8}]}});
+ if(d.type==='video'){
+  d.clips.push({id:uid(),tr:'V1',t:'Pots and care cards',s:24,d:14,c:'agent',st:'pending'},{id:uid(),tr:'A1',t:'Voiceover from your plan',s:0,d:38,c:'agent',st:'pending'});
+  d.props.push({id:uid(),type:'clips',src:'Saturday booth plan',st:'pending'});
+ }
+}
+function acceptProp(d,p,quiet){
+ if(p.type==='text'){const b=findBlock(d,p.b);p.from=b.t;b.t=p.to}
+ if(p.type==='append')d.pages[0].blocks.push({id:uid(),k:'p',t:p.to});
+ if(p.type==='page'){d.pages.push(p.page)}
+ if(p.type==='clips')d.clips.forEach(c=>{if(c.st==='pending')delete c.st});
+ p.st='accepted';
+ if(!quiet)note('human','You accepted Sorrel\'s suggestion in "'+d.title+'"',p.type==='text'?{k:'mktext',d:d.id,p:p.id}:null);
+}
+function rejectProp(d,p,quiet){
+ if(p.type==='clips')d.clips=d.clips.filter(c=>c.st!=='pending');
+ p.st='rejected';
+ if(!quiet)note('human','You rejected a suggestion in "'+d.title+'". Sorrel will not repeat it.');
+}
+function propLabel(d,p){
+ if(p.type==='text'){const b=findBlock(d,p.b);return 'Reword: "'+(b?b.t.slice(0,34):'')+'..."'}
+ if(p.type==='append')return 'Add a section on care cards';
+ if(p.type==='page')return 'Add a page: Care cards';
+ return 'Rough cut: 2 clips from your plan';
+}
+function makeHome(){
+ const M=S.make;
+ const ico={doc:'Doc',deck:'Deck',video:'Video'};
+ const tiles=[['doc','Document','Write plans, listings, handouts'],['deck','Deck','Slides for markets and pitches'],['video','Video','Clips, captions and voiceover']].map(([k,t,s])=>`<button class="tile" data-act="mknew" data-id="${k}"><span class="tg">${ico[k]}</span><strong style="font-weight:600">${t}</strong><span class="meta">${s}</span></button>`).join('');
+ const rec=M.designs.map(d=>{
+  const n=(d.props||[]).filter(p=>p.st==='pending').length;
+  return `<button class="rec" data-act="mkopen" data-id="${d.id}"><div class="thumb t-${d.type}"><span>${ico[d.type]}</span></div><div style="padding:10px 12px;text-align:left"><div style="font-weight:500">${esc(d.title)}</div><div class="meta">${d.edited}</div><div class="row" style="margin-top:6px;flex-wrap:wrap;gap:6px"><span class="pill p-human">Yours</span>${n?`<span class="pill p-agent">${n} suggestion${n>1?'s':''}</span>`:''}</div></div></button>`}).join('');
+ return `<div class="card"><h1 style="font-size:30px;margin-top:0">What will you make?</h1><p class="sub">Start blank, or let Sorrel start from your Market research folder (${S.saved.length} items).</p>
+ <div class="tiles">${tiles}</div>
+ <div class="goal prop" style="margin-top:18px;cursor:default"><div class="meta" style="color:var(--agent)">Sorrel suggests, waiting for you</div><div>Draft a care card handout from your Pricing guide and Soil mix recipe</div><div class="row" style="margin-top:8px"><button class="btn pri sm" data-act="mksorrel">Let Sorrel draft it</button><span class="meta">It opens as suggestions you accept or reject.</span></div></div>
+ <h2 style="margin-top:22px">Recent</h2><div class="recs">${rec}</div></div>`;
+}
+function frameAt(d,ph){
+ const at=tr=>d.clips.find(c=>c.tr===tr&&c.st!=='pending'&&ph>=c.s&&ph<c.s+c.d);
+ const v=at('V2')||at('V1'),cap=at('C1');
+ return `<div style="position:absolute;inset:0;display:grid;place-items:center;font-size:2.4cqw;color:#fff;background:${v?'#2f4a3a':'#1d2420'}">${v?esc(v.t):'No clip here'}</div>${cap?`<div style="position:absolute;left:10%;right:10%;bottom:8%;text-align:center;font-size:2.6cqw;color:#fff;background:rgba(0,0,0,.55);padding:.6cqw 1.2cqw;border-radius:6px;width:fit-content;margin:0 auto">${esc(cap.t)}</div>`:''}`;
+}
+const fmt=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+function blockHTML(d,b,pg,deck){
+ const M=S.make,sel=M.sel===b.id;
+ const prop=(d.props||[]).find(p=>p.type==='text'&&p.b===b.id&&p.st==='pending');
+ const ftb=sel&&b.k!=='img'?`<div class="ftb"><button data-act="mkfmt" data-id="down" aria-label="Smaller text">A-</button><button data-act="mkfmt" data-id="up" aria-label="Larger text">A+</button><button data-act="mkfmt" data-id="bold" aria-label="Bold"><b>B</b></button><button data-act="mkfmt" data-id="ask" class="ask">Ask Sorrel</button><button data-act="mkfmt" data-id="del" aria-label="Delete">Delete</button></div>`:(sel?`<div class="ftb"><button data-act="mkfmt" data-id="ask" class="ask">Ask Sorrel</button><button data-act="mkfmt" data-id="del">Delete</button></div>`:'');
+ let inner;
+ if(b.k==='img')inner=`<div class="imgph">${esc(b.t)}</div>`;
+ else if(prop)inner=`<div class="ed"><span class="del">${esc(b.t)}</span> <span class="ins">${esc(prop.to)}</span></div><div class="pchip"><span class="pill p-agent">Sorrel, from ${esc(prop.src)}</span><button class="btn pri sm" data-act="mkaccept" data-id="${prop.id}">Accept</button><button class="btn sm" data-act="mkreject" data-id="${prop.id}">Reject</button></div>`;
+ else inner=`<div class="ed" ${sel?'contenteditable="true" spellcheck="false"':''} data-b="${b.id}">${esc(b.t)}</div>`;
+ const cls='blk '+(sel?'sel ':'')+(prop?'hasp ':'')+(b.bold?'bold ':'')+'k-'+b.k;
+ if(deck){
+  const st=`left:${b.x}%;top:${b.y}%;width:${b.w}%;${b.k==='img'?`height:${b.h}%;`:`font-size:${b.size}cqw;`}color:${pg.fg}`;
+  return `<div class="${cls}" style="${st}" data-act="mksel" data-b="${b.id}">${ftb}${inner}</div>`;
+ }
+ return `<div class="${cls}" data-act="mksel" data-b="${b.id}" style="${b.size?'font-size:'+b.size+'px':''}">${ftb}${inner}</div>`;
+}
+function panelHTML(d){
+ const M=S.make,t=M.tool;
+ const pend=(d.props||[]).filter(p=>p.st==='pending');
+ const selB=M.sel?findBlock(d,M.sel):null;
+ if(t==='sorrel'){
+  const quick=d.type==='video'?[['rough','Rough cut from my plan']]:[['short','Make it shorter'],['warm','Make it warmer'],[d.type==='deck'?'page':'append',d.type==='deck'?'Draft a care card page':'Draft the next section']];
+  return `<div class="ph">Sorrel</div>${selB&&selB.k!=='img'?`<div class="ctxchip"><span class="meta">Selected</span><span class="t">"${esc(selB.t.slice(0,44))}"</span></div>`:`<p class="meta" style="margin:0 0 8px">${d.type==='video'?'Working on: this timeline':'Select text on the page and it becomes context here.'}</p>`}
+  <div class="qchips" style="margin:0 0 10px">${quick.map(([k,l])=>`<button class="btn sm" data-act="mkq" data-id="${k}">${l}</button>`).join('')}</div>
+  <div class="composer" style="margin-bottom:12px"><input id="mkp" aria-label="Tell Sorrel what to change" placeholder="Tell Sorrel what to change"><button class="btn pri sm" data-act="mkask">Send</button></div>
+  <div class="row"><strong style="font-weight:600;font-size:13px">Suggestions</strong><span class="pill ${pend.length?'p-agent':'p-soft'}">${pend.length}</span><span class="sp"></span>${pend.length>1?'<button class="btn sm ghost" data-act="mkacceptall">Accept all</button>':''}</div>
+  ${pend.map(p=>`<div class="goal prop" style="margin-top:8px;cursor:default"><div style="font-size:13px">${esc(propLabel(d,p))}</div><div class="meta">Source: ${esc(p.src)}</div><div class="row" style="margin-top:6px"><button class="btn pri sm" data-act="mkaccept" data-id="${p.id}">Accept</button><button class="btn sm" data-act="mkreject" data-id="${p.id}">Reject</button></div></div>`).join('')||'<p class="meta">Nothing waiting. Sorrel will offer edits here and on the page.</p>'}`;
+ }
+ if(t==='tpl'){
+  if(d.type!=='deck')return `<div class="ph">Templates</div><p class="meta">${d.type==='doc'?'Ask Sorrel to draft a section instead.':'Ask Sorrel for a rough cut instead.'}</p>`;
+  return `<div class="ph">Page layouts</div><div class="tpls">${[['title','Title'],['text','Title and text'],['image','Title and image']].map(([k,l])=>`<button class="tp2" data-act="mktpl" data-id="${k}"><span class="tpm t-${k}"></span>${l}</button>`).join('')}</div>`;
+ }
+ if(t==='media'){
+  return `<div class="ph">Your knowledge</div><p class="meta" style="margin:0 0 8px">From Market research. Add anything to this ${d.type}.</p>${S.saved.map(id=>`<div class="src"><span class="pill p-soft">${S.pool[id].ty}</span><span class="t">${esc(S.pool[id].t)}</span><button class="btn sm" data-act="mkmedia" data-id="${id}">Add</button></div>`).join('')||'<p class="meta">Nothing saved yet.</p>'}<p style="margin-top:12px"><button class="btn sm ghost" data-act="go" data-id="know">Find more in Know</button></p>`;
+ }
+ if(t==='text'){
+  return `<div class="ph">Text</div><div class="qchips" style="flex-direction:column;align-items:stretch">${d.type==='video'?'<button class="btn" data-act="mktext" data-id="cap">Add a caption at the playhead</button>':'<button class="btn" data-act="mktext" data-id="h" style="font-size:20px;text-align:left">Add a heading</button><button class="btn" data-act="mktext" data-id="p" style="text-align:left">Add body text</button>'}</div>`;
+ }
+ const sw=['#2f7d4f','#5c4396','#1d49b0','#161b26','#eff4ec','#f7faf5','#ffffff'];
+ return `<div class="ph">Brand</div><p class="meta" style="margin:0 0 8px">${d.type==='video'?'Brand colors apply to captions soon.':'Click a color to set this page background.'}</p><div class="sw">${sw.map(c=>`<button class="swb" style="background:${c}" data-act="mkbrand" data-id="${c}" aria-label="Use ${c}"></button>`).join('')}</div><p class="meta" style="margin-top:12px">Font: Bricolage Grotesque<br>Voice: warm, plain, no hype</p>`;
+}
+function editor(d){
+ const M=S.make,pend=(d.props||[]).filter(p=>p.st==='pending').length;
+ const tools=[['sorrel','&#10022;','Sorrel'],['tpl','&#9707;','Templates'],['media','&#9638;','Media'],['text','T','Text'],['brand','&#9680;','Brand']];
+ const top=`<div class="mk-top"><button class="tb" data-act="mkback" aria-label="Back to Make home">&larr; Make</button><select class="tb" id="mkmode" aria-label="Mode"><option value="edit" ${M.view==='edit'?'selected':''}>Editing</option><option value="view" ${M.view==='view'?'selected':''}>Viewing</option></select><input id="mktitle" class="ttl" value="${esc(d.title)}" aria-label="Title"><span class="tb meta2">Saved</span><span class="sp"></span>${pend?`<span class="pill p-agent">Sorrel has ${pend} suggestion${pend>1?'s':''}</span>`:'<span class="pill pw">Sorrel is idle</span>'}<span class="pill pw">Goal: ${esc((G(d.goal)||{t:'none'}).t)}</span><button class="tb" data-act="mkpresent">Present</button><button class="tb share" data-act="mkshare">Share</button></div>`;
+ const rail=`<nav class="rail" aria-label="Tools">${tools.map(([k,g,l])=>`<button class="rt ${M.tool===k?'on':''}" data-act="mktool" data-id="${k}"><span class="g">${g}</span><span>${l}</span></button>`).join('')}</nav>`;
+ const panel=M.panel?`<aside class="mpanel">${panelHTML(d)}<button class="hdl" data-act="mkpanel" aria-label="Collapse panel">&lsaquo;</button></aside>`:`<aside class="mpanel shutp"><button class="hdl" data-act="mkpanel" aria-label="Expand panel">&rsaquo;</button></aside>`;
+ let stage,strip;
+ if(d.type==='doc'){
+  const pg=d.pages[0];
+  stage=`<div class="stage"><div class="cv doc" style="background:${pg.bg};color:${pg.fg}">${pg.blocks.map(b=>blockHTML(d,b,pg,false)).join('')}</div></div>`;
+  const words=pg.blocks.reduce((n,b)=>n+(b.t?b.t.split(/\s+/).length:0),0);
+  strip=`<div class="strip2"><span class="meta">Page 1 of 1</span><span class="meta">${words} words</span></div>`;
+ }else if(d.type==='deck'){
+  const pg=d.pages[Math.min(M.cur,d.pages.length-1)];
+  stage=`<div class="stage"><div class="cv deck" style="background:${pg.bg}">${pg.blocks.map(b=>blockHTML(d,b,pg,true)).join('')}</div></div>`;
+  const sp=(d.props||[]).find(p=>p.type==='page'&&p.st==='pending');
+  strip=`<div class="strip2">${d.pages.map((p,i)=>{const tt=p.blocks.find(b=>b.k==='title');return `<button class="th ${i===M.cur?'on':''}" data-act="mkpage" data-i="${i}" style="background:${p.bg};color:${p.fg}" aria-label="Page ${i+1}"><span>${i+1}</span>${tt?esc(tt.t.slice(0,22)):''}</button>`}).join('')}${sp?`<button class="th pend" data-act="mkaccept" data-id="${sp.id}">Sorrel suggests a page. Accept</button>`:''}<button class="th add" data-act="mkaddpage" aria-label="Add page">+</button></div>`;
+ }else{
+  const trs=['V1','V2','A1','C1'],names={V1:'Video',V2:'Overlay',A1:'Audio',C1:'Captions'};
+  const T=40;
+  stage=`<div class="stage"><div class="cv vid"><div id="frame" style="position:absolute;inset:0">${frameAt(d,M.ph)}</div></div></div>`;
+  strip=`<div class="tl"><div class="row" style="margin-bottom:8px;flex-wrap:wrap"><button class="btn pri sm" data-act="mkplay">${M.playing?'Pause':'Play'}</button><span class="mono" id="tm">${fmt(M.ph)} / ${fmt(T)}</span><span class="sp"></span><button class="btn sm" data-act="mksplit">Split</button><button class="btn sm" data-act="mkdelclip">Delete clip</button></div>
+  <div class="tlgrid"><div class="tlbl">${trs.map(t=>`<div class="lane2">${names[t]}</div>`).join('')}</div><div class="tlin" id="tlin"><div class="ruler">${[0,5,10,15,20,25,30,35,40].map(s=>`<span style="left:${s/T*100}%">${fmt(s)}</span>`).join('')}</div>
+  ${trs.map(t=>`<div class="lane2 lt">${d.clips.filter(c=>c.tr===t).map(c=>`<div class="clip2 ${c.c==='agent'?'ca':'ch'} ${c.st==='pending'?'cp':''} ${M.sel===c.id?'cs':''}" style="left:${c.s/T*100}%;width:${c.d/T*100}%" data-act="mkclip" data-id="${c.id}">${esc(c.t)}</div>`).join('')}</div>`).join('')}
+  <div class="phd" id="ph" style="left:${M.ph/T*100}%"></div></div></div>
+  ${d.props.some(p=>p.type==='clips'&&p.st==='pending')?'<p class="meta" style="margin:8px 0 0">Dashed clips are Sorrel suggestions. Accept them in the Sorrel panel.</p>':''}</div>`;
+ }
+ const total=d.type==='deck'?d.pages.length:1;
+ const sbar=`<div class="sbar"><span class="meta">Notes</span><span class="sp"></span><button class="btn sm ghost" data-act="mkzoom" data-id="-" aria-label="Zoom out">-</button><span class="meta" style="min-width:44px;text-align:center">${M.zoom}%</span><button class="btn sm ghost" data-act="mkzoom" data-id="+" aria-label="Zoom in">+</button><span class="meta">${d.type==='deck'?(Math.min(M.cur,total-1)+1)+' / '+total:d.type==='doc'?'Page 1 / 1':'Timeline'}</span></div>`;
+ return `<div class="mk ${M.panel?'':'nopanel'} ${M.view==='view'?'viewing':''}">${top}${rail}${panel}<div class="mstage" style="--z:${M.zoom/100}">${stage}${strip}${sbar}</div></div>`;
+}
+function makeView(){const M=S.make;if(!M.ed)return makeHome();return editor(curD())}
+function textFromProp(b,kind,q){
+ const t=b.t;
+ if(kind==='short'){const f=t.split(/(?<=[.!?])\s/)[0];return f.length<t.length?f:t.split(' ').slice(0,Math.max(4,Math.ceil(t.split(' ').length*.6))).join(' ')+'.'}
+ if(kind==='warm')return t.replace(/\.$/,'')+'. Come say hello.';
+ return t.replace(/\.$/,'')+' ('+q+').';
+}
+
+function homeMods(){
+ const ds=decisions();
+ return {
+  needs:{t:'Needs you',rank:ds.length?100:0,b:()=>ds.slice(0,3).map(d=>`<div class="todo"><span class="t">${esc(d.t)}</span><button class="btn sm" data-act="godec" data-id="${d.k}">Review</button></div>`).join('')},
+  suggests:{t:'Sorrel suggests',rank:S.goals.some(g=>g.st==='proposed')?80:0,b:()=>S.goals.filter(g=>g.st==='proposed').map(g=>`<div class="todo"><span class="t">${esc(g.t)}</span><button class="btn sm" data-act="godec" data-id="g:${g.id}">Look</button></div>`).join('')},
+  quota:{t:'Token budget',rank:70,b:()=>`<p class="sub" style="margin:0">82% of the month used. At this pace it runs out around the 24th.</p>${bar(82)}`},
+  away:{t:'While you were away',rank:S.log.length?60:0,b:()=>S.log.filter(l=>l.c!=='human').slice(0,3).map(l=>`<div class="le" style="border:0;padding:3px 0"><span class="pill p-${l.c}">${ACTOR[l.c]}</span>${esc(l.x)}</div>`).join('')},
+  todos:{t:'Your to-dos',rank:S.todos.some(t=>t.owner==='user'&&t.st==='open')?50:0,b:()=>S.todos.filter(t=>t.owner==='user'&&t.st==='open').map(t=>`<div class="todo"><span class="t">${esc(t.t)}</span></div>`).join('')},
+  goals:{t:'Goals',rank:40,b:()=>S.goals.filter(g=>!g.parent&&g.st==='active').map(g=>`<div class="meta" style="margin-top:6px">${esc(g.t)}</div>${bar(g.p)}`).join('')},
+  research:{t:'Market research',rank:30,b:()=>`<p class="sub" style="margin:0 0 8px">${S.saved.length} saved items.</p><button class="btn sm" data-act="go" data-id="know">Open Know</button>`}
+ };
+}
+function homeView(){
+ const M=homeMods(),ds=decisions();
+ const used=S.pins.filter(Boolean);
+ const pool=Object.keys(M).filter(k=>!used.includes(k)&&!S.hidden.includes(k)&&M[k].rank>0).sort((a,b)=>M[b].rank-M[a].rank);
+ const cells=S.pins.map((pin,i)=>{
+  if(pin)return `<section class="card"><div class="row"><h2>${M[pin].t}</h2><span class="sp"></span><span class="pill p-human">You pinned</span><button class="btn sm ghost" data-act="unpin" data-i="${i}" aria-label="Unpin ${M[pin].t}">Unpin</button></div>${M[pin].b()}</section>`;
+  const k=pool.shift();
+  if(!k)return `<section class="card" style="border-style:dashed;background:transparent"><p class="meta" style="margin:0">Nothing to surface here, so Sorrel leaves this space empty.</p></section>`;
+  return `<section class="card" style="border-style:dashed"><div class="row"><h2>${M[k].t}</h2><span class="sp"></span><span class="pill p-agent">Sorrel picked</span></div>${M[k].b()}<div class="row" style="margin-top:10px"><button class="btn sm" data-act="pin" data-id="${k}" data-i="${i}">Pin here</button><button class="btn sm ghost" data-act="hide" data-id="${k}">Not this</button></div></section>`;
+ });
+ return `<h1>Thursday, two days to market.</h1><p class="sub">${ds.length} thing${ds.length===1?'':'s'} need${ds.length===1?'s':''} you. Sorrel kept working overnight and stopped where it needed you.</p>
+ <p class="meta" style="margin:0 0 12px">Pin what you always want to see. Any space you leave open, Sorrel fills with what matters most right now.${S.hidden.length?` <button class="btn sm ghost" data-act="unhide">Show ${S.hidden.length} hidden</button>`:''}</p>
+ <div class="cols">${cells.join('')}</div>`;
+}
+function logView(){
+ return `<div class="row"><h2 style="margin:0">What happened, and who decided</h2><span class="sp"></span><span class="meta">${S.log.length} entries</span></div>`+
+ S.log.slice(0,7).map((l,i)=>`<div class="le"><span class="meta mono">${l.m}</span><span class="pill p-${l.c}">${ACTOR[l.c]}</span><span style="flex:1">${esc(l.x)}</span>${l.undo?`<button class="btn sm" data-act="undo" data-i="${i}">Undo</button>`:''}</div>`).join('');
+}
+function render(){
+ document.documentElement.toggleAttribute('data-dark',S.dark);
+ $('#ctx').innerHTML='<span>Sorrel is weighting:</span>'+ctxChips();
+ const n=decisions().length;
+ $('#modes').innerHTML=[['home','Home'],['know','Know'],['do','Do'],['make','Make']].map(([k,l])=>`<button class="mode ${S.mode===k?'on':''}" data-act="go" data-id="${k}" role="tab" aria-selected="${S.mode===k}">${l}${k==='do'&&n?`<span class="n">${n}</span>`:''}</button>`).join('');
+ const u=urgent();
+ $('#alert').innerHTML=u?`<button class="pill p-danger" data-act="godec" data-id="t:${u.id}">Urgent: ${esc(u.t)}, ${u.due} h</button>`:'';
+ $('#main').innerHTML={home:homeView,know:knowView,do:doView,make:makeView}[S.mode]();
+ $('#log').innerHTML=logView();
+ if(!(S.mode==='make'&&S.make.ed&&curD().type==='video'))stopPlay();
+ if(S.make.focus){S.make.focus=false;const el=document.querySelector('.blk.sel .ed[contenteditable]');if(el){el.focus();const r=document.createRange();r.selectNodeContents(el);r.collapse(false);const se=getSelection();se.removeAllRanges();se.addRange(r)}}
+ const k=$('#kchat');if(k)k.scrollTop=k.scrollHeight;
+ const ph={home:'Ask Sorrel about your workspace',know:'Ask anything you want to know',do:'Tell Sorrel what you want done',make:'Tell Sorrel what to make'}[S.mode];
+ $('#ask').placeholder=ph;
+}
+function runTodo(t){
+ t.st='done';const g=G(t.g);if(g)g.p=Math.min(100,g.p+6);
+ note('agent','Sorrel did it on its own: '+t.t,{k:'reopen',id:t.id});
+}
+function approve(id){
+ const t=T(id);if(!t)return;
+ t.st='done';const g=G(t.g);if(g)g.p=Math.min(100,g.p+6);
+ S.approvals[t.kind]=(S.approvals[t.kind]||0)+1;
+ note('gate','Approved by you: '+t.t,{k:'unapprove',id:t.id});
+ if(S.approvals[t.kind]>=3&&!S.trusted[t.kind]&&!S.offerDeclined[t.kind])S.offer=t.kind;
+ S.dsel=null;
+}
+function ask(text,src){
+ text=text.trim();if(!text)return;
+ const it=S.autoIntent?detect(text):S.intent;
+ if(it==='know'){
+  S.mode='know';know(text);
+ }else if(it==='make'){
+  S.mode='make';
+  const ty=/deck|slide/i.test(text)?'deck':/video/i.test(text)?'video':'doc';
+  const title=text.replace(/^(make|write|draft|design|create|build)( me)?( a| an)?\s*(doc|document|deck|video|slides?)?\s*(for|about|on)?\s*/i,'').slice(0,50)||'Untitled';
+  newDesign(ty,title,true);
+  note('agent','Sorrel started a '+ty+': '+title);toast('Sorrel started it. Review its suggestions.');
+ }else{
+  const id='g'+(S.goals.length+10);
+  S.goals.push({id,t:text.slice(0,70),owner:'user',st:'active',p:0});
+  const a=['Research options','Draft a plan','Book what is needed'];
+  S.todos.push({id:'t'+(S.todos.length+10),g:id,t:a[0],owner:'agent',tier:'alone',st:'open',kind:'draft'},{id:'t'+(S.todos.length+11),g:id,t:a[1],owner:'agent',tier:'alone',st:'open',kind:'draft'},{id:'t'+(S.todos.length+12),g:id,t:a[2],owner:'agent',tier:'approval',st:'pending',kind:'spend',why:'This spends money, so the gate holds it for you.',alt:'Do it yourself.'});
+  S.mode='do';S.sel=id;S.open.goals=true;S.open.todos=true;
+  note('human','You set a goal: '+text);note('agent','Sorrel added 3 to-dos under it');toast('Goal added. Sorrel made a plan.');
+ }
+ render();
+}
+function know(text){
+ const n=S.briefs.length+1,tag='x'+n;
+ const ty=['web','pdf','img'];
+ const ids=[tag+'a',tag+'b',tag+'c'];
+ const names=[text.replace(/\?$/,'')+': overview',text.replace(/\?$/,'')+': buyer notes','Related photo set'];
+ ids.forEach((id,i)=>S.pool[id]={ty:ty[i],t:names[i].slice(0,52)});
+ S.briefs.unshift({id:'b'+n,q:text,text:'Across the sources, the same pattern shows up: start simple, price clearly, and show how to care for what you sell. Two of three sources agree; one is older and I marked it lower.',cites:[1,2],src:ids,at:time(S.clock)});
+ S.know.push({r:'u',x:text},{r:'a',x:'I found 3 sources and added a brief. One is older than the others, so I weighted it lower.'});
+}
+function decideReply(d,q){
+ const l=q.toLowerCase();
+ if(/wait/.test(l))return d.type==='todo'?(d.tier==='urgent'?'If you wait, it expires in '+d.due+' hours and I will log it as missed.':'Nothing breaks if you wait. It stays here with its age shown.'):'Nothing happens. It stays as a suggestion and gets older.';
+ if(/cost|cheap/.test(l)&&d.cost)return d.cost+'.';
+ if(/other|option|alternative|cheap/.test(l))return d.alt||'I do not have a better option yet.';
+ return d.why||'The policy gate asked for your decision here.';
+}
+const A={
+ go(e){S.mode=e.id},
+ godec(e){S.mode='do';S.open.decide=true;S.dsel=e.id;const d=decisions().find(x=>x.k===e.id);if(d&&d.g)S.sel=d.g;fixOpen()},
+ dark(){S.dark=!S.dark;S0.dark=S.dark},
+ reset(){const d=S.dark;S=fresh();S.dark=d;toast('Demo reset')},
+ intent(){const o=['know','do','make'];S.autoIntent=false;S.intent=o[(o.indexOf(S.intent)+1)%3];setIntent()},
+ ask(){const i=$('#ask');const x=i.value;i.value='';S.autoIntent=true;setIntent();ask(x)},
+ pin(e){S.pins[+e.i]=e.id;toast('Pinned. It stays here until you unpin it.')},
+ unpin(e){S.pins[+e.i]=null},
+ hide(e){S.hidden.push(e.id)},
+ unhide(){S.hidden=[]},
+ tog(e){const k=e.id;if(S.open[k]){if(Object.values(S.open).filter(Boolean).length>1)S.open[k]=false}else S.open[k]=true;fixOpen()},
+ sel(e){S.sel=S.sel===e.id?null:e.id},
+ dsel(e){S.dsel=S.dsel===e.id?null:e.id},
+ utoggle(e){const t=T(e.id);t.st=t.st==='done'?'open':'done';note('human',(t.st==='done'?'You finished: ':'You reopened: ')+t.t)},
+ acc(e){const g=G(e.id);g.st='active';g.owner='agent';g.p=0;S.dsel=null;note('human','You accepted: '+g.t+' (suggested by Sorrel)',{k:'unaccept',id:g.id});toast('Accepted')},
+ rej(e){const g=G(e.id);S.rejected.push(g.t);S.goals=S.goals.filter(x=>x.id!==g.id);S.dsel=null;note('human','You said not now to: '+g.t+'. Sorrel will not suggest it again.')},
+ appr(e){approve(e.id)},
+ deny(e){const t=T(e.id);t.st='rejected';S.dsel=null;note('human','You denied: '+t.t)},
+ trust(e){S.trusted[e.id]=true;S.offer=null;note('gate','Policy changed: '+e.id+' actions now run on their own',{k:'untrust',id:e.id});toast('Sorrel will do these on its own')},
+ keep(e){S.offerDeclined[e.id]=true;S.offer=null},
+ dq(e){dsend(e.q)},
+ dsend(){const i=$('#dc');if(i&&i.value.trim()){const v=i.value;dsend(v)}},
+ bm(e){const i=S.saved.indexOf(e.id);if(i>=0)S.saved.splice(i,1);else{S.saved.push(e.id);const g=S.goals.find(g=>g.folder==='f1');if(g){S.todos.push({id:'t'+(S.todos.length+20),g:g.id,t:'Use: '+S.pool[e.id].t,owner:'agent',tier:'alone',st:'open',kind:'draft'});note('agent','Sorrel added a to-do from a new folder item under: '+g.t)}toast('Saved to knowledge')}},
+ mkgoal(){
+  const ex=S.goals.find(g=>g.folder==='f1');
+  if(ex){S.mode='do';S.sel=ex.id;return}
+  const id='g'+(S.goals.length+50);
+  S.goals.push({id,t:'Spring market push',owner:'user',st:'active',p:0,folder:'f1'});
+  S.saved.forEach(sid=>S.todos.push({id:'t'+(S.todos.length+60),g:id,t:'Use: '+S.pool[sid].t,owner:'agent',tier:'alone',st:'open',kind:'draft'}));
+  S.mode='do';S.sel=id;S.open.goals=true;S.open.todos=true;
+  note('human','You created a goal from the Market research folder');note('agent','Sorrel imported '+S.saved.length+' folder items as to-dos and linked the folder');
+  toast('Goal created. The folder stays linked.');
+ },
+ kq(e){ask(e.q)},
+ ksend(){const i=$('#kc');if(i&&i.value.trim()){const v=i.value;know(v)}},
+ mknew(e){newDesign(e.id,{doc:'Untitled document',deck:'Untitled deck',video:'Untitled video'}[e.id],false);note('human','You started a new '+e.id)},
+ mksorrel(){newDesign('doc','Care card handout',true);note('agent','Sorrel started a document: Care card handout')},
+ mkopen(e){S.make.ed=e.id;S.make.sel=null;S.make.cur=0;S.make.ph=0;S.make.tool='sorrel'},
+ mkback(){stopPlay();S.make.ed=null;S.make.sel=null},
+ mktool(e){S.make.tool=e.id},
+ mksel(e,el){const M=S.make;if(M.sel===el.dataset.b)return false;M.sel=el.dataset.b;M.focus=true},
+ mkpage(e){S.make.cur=+e.i;S.make.sel=null},
+ mkaddpage(){const d=curD();if(d.type!=='deck'){return}d.pages.push({bg:'#f7faf5',fg:'#161b26',blocks:[{id:uid(),k:'title',t:'New page',x:8,y:10,w:84,size:5}]});S.make.cur=d.pages.length-1;S.make.sel=null},
+ mkfmt(e){const d=curD(),M=S.make;const b=findBlock(d,M.sel);if(!b)return;
+  if(e.id==='up'){if(d.type==='deck')b.size=Math.min(9,(b.size||3)+.5);else b.size=Math.min(40,(b.size||(b.k==='h'?26:15))+2)}
+  if(e.id==='down'){if(d.type==='deck')b.size=Math.max(1.5,(b.size||3)-.5);else b.size=Math.max(11,(b.size||(b.k==='h'?26:15))-2)}
+  if(e.id==='bold')b.bold=!b.bold;
+  if(e.id==='ask'){M.tool='sorrel'}
+  if(e.id==='del'){d.pages.forEach(p=>p.blocks=p.blocks.filter(x=>x.id!==b.id));M.sel=null}},
+ mkq(e){const d=curD(),M=S.make;
+  if(e.id==='rough'||e.id==='page'||e.id==='append'){
+   if((d.props||[]).some(p=>p.st==='pending'&&((e.id==='rough'&&p.type==='clips')||(e.id==='page'&&p.type==='page')||(e.id==='append'&&p.type==='append')))){toast('Sorrel already has one waiting for you');return}
+   addDraftProp(d);note('agent','Sorrel drafted a suggestion in "'+d.title+'"');return}
+  const b=M.sel&&findBlock(d,M.sel);
+  if(!b||b.k==='img'){toast('Select some text first');return}
+  d.props.push({id:uid(),type:'text',b:b.id,to:textFromProp(b,e.id),src:'Your request',st:'pending'});note('agent','Sorrel suggested an edit in "'+d.title+'"')},
+ mkask(){const i=$('#mkp');const q=i&&i.value.trim();if(!q)return;const d=curD(),M=S.make;
+  const b=M.sel&&findBlock(d,M.sel);
+  if(b&&b.k!=='img'){d.props.push({id:uid(),type:'text',b:b.id,to:textFromProp(b,'x',q),src:'Your request',st:'pending'});note('agent','Sorrel suggested an edit in "'+d.title+'"')}
+  else{addDraftProp(d);note('agent','Sorrel drafted a suggestion in "'+d.title+'"')}},
+ mkaccept(e){const d=curD(),p=d.props.find(x=>x.id===e.id);if(p)acceptProp(d,p)},
+ mkreject(e){const d=curD(),p=d.props.find(x=>x.id===e.id);if(p)rejectProp(d,p)},
+ mkacceptall(){const d=curD();d.props.filter(p=>p.st==='pending').forEach(p=>acceptProp(d,p,true));note('human','You accepted all of Sorrel\'s suggestions in "'+d.title+'"')},
+ mkmedia(e){const d=curD(),M=S.make,it=S.pool[e.id];
+  if(d.type==='doc')d.pages[0].blocks.push({id:uid(),k:'p',t:'[Image] '+it.t});
+  if(d.type==='deck')d.pages[Math.min(M.cur,d.pages.length-1)].blocks.push({id:uid(),k:'img',t:it.t,x:60,y:30,w:32,h:44});
+  if(d.type==='video'){const end=Math.max(0,...d.clips.filter(c=>c.tr==='V2').map(c=>c.s+c.d));d.clips.push({id:uid(),tr:'V2',t:it.t,s:Math.min(30,end),d:8,c:'human'})}
+  toast('Added: '+it.t)},
+ mktext(e){const d=curD(),M=S.make;
+  if(d.type==='video'){d.clips.push({id:uid(),tr:'C1',t:'New caption',s:Math.floor(M.ph),d:6,c:'human'});return}
+  const pg=d.type==='doc'?d.pages[0]:d.pages[Math.min(M.cur,d.pages.length-1)];
+  const nb=d.type==='doc'?{id:uid(),k:e.id==='h'?'h':'p',t:e.id==='h'?'New heading':'New text'}:{id:uid(),k:e.id==='h'?'title':'body',t:e.id==='h'?'New heading':'New text',x:10,y:e.id==='h'?20:45,w:60,size:e.id==='h'?5:2.8};
+  pg.blocks.push(nb);M.sel=nb.id;M.focus=true},
+ mkbrand(e){const d=curD(),M=S.make;if(d.type==='video'){toast('Video brand colors are not in this demo');return}
+  const pg=d.type==='doc'?d.pages[0]:d.pages[Math.min(M.cur,d.pages.length-1)];pg.bg=e.id;pg.fg=isDark(e.id)?'#ffffff':'#161b26'},
+ mkplay(){const M=S.make;if(M.playing){stopPlay();return}
+  if(M.ph>=40)M.ph=0;M.playing=true;
+  PLAY=setInterval(()=>{M.ph=Math.min(40,M.ph+.1);const d=curD();const ph=$('#ph'),tm=$('#tm'),fr=$('#frame');if(!ph||!d){stopPlay();return}
+   ph.style.left=(M.ph/40*100)+'%';tm.textContent=fmt(M.ph)+' / '+fmt(40);fr.innerHTML=frameAt(d,M.ph);
+   if(M.ph>=40){stopPlay();render()}},100)},
+ mkclip(e){S.make.sel=S.make.sel===e.id?null:e.id},
+ mksplit(){const d=curD(),M=S.make;const c=d.clips.find(x=>x.id===M.sel);if(!c){toast('Select a clip first');return}
+  if(M.ph<=c.s+.5||M.ph>=c.s+c.d-.5){toast('Move the playhead inside the clip');return}
+  const a=M.ph-c.s;d.clips.push({id:uid(),tr:c.tr,t:c.t,s:c.s+a,d:c.d-a,c:c.c});c.d=a},
+ mkdelclip(){const d=curD(),M=S.make;if(!d.clips.some(c=>c.id===M.sel)){toast('Select a clip first');return}d.clips=d.clips.filter(c=>c.id!==M.sel);M.sel=null},
+ mkpanel(){S.make.panel=!S.make.panel},
+ mkzoom(e){S.make.zoom=Math.max(50,Math.min(150,S.make.zoom+(e.id==='+'?10:-10)))},
+ mkpresent(){toast('Present mode is not in this demo')},
+ mktpl(e){const d=curD(),M=S.make;const t=e.id;const bl=[{id:uid(),k:'title',t:'New page',x:8,y:10,w:84,size:5}];if(t==='title'){bl[0].y=36;bl[0].size=6;bl.push({id:uid(),k:'sub',t:'Add a subtitle',x:8,y:62,w:84,size:3})}if(t==='text')bl.push({id:uid(),k:'body',t:'Add your text here',x:8,y:30,w:70,size:2.8});if(t==='image'){bl.push({id:uid(),k:'body',t:'Add your text here',x:8,y:30,w:44,size:2.8},{id:uid(),k:'img',t:'Image',x:58,y:28,w:34,h:50})}d.pages.push({bg:'#f7faf5',fg:'#161b26',blocks:bl});M.cur=d.pages.length-1;M.sel=null},
+ mkshare(){const d=curD();const g=G(d.goal)||G('g1');
+  const t={id:'t'+uid(),g:g.id,t:'Share "'+d.title+'"',owner:'agent',kind:'publish',tier:S.trusted.publish?'alone':'approval',st:S.trusted.publish?'done':'pending',why:'Sharing sends this outside your workspace, so the gate holds it for you.',alt:'Export a private copy instead.'};
+  S.todos.push(t);note('gate',S.trusted.publish?'Shared, because you let Sorrel do these on its own: '+d.title:'Sharing is held for your approval: '+d.title);toast(S.trusted.publish?'Shared':'Sharing is waiting in Decide')},
+ undo(e){const l=S.log[+e.i];if(!l||!l.undo)return;const u=l.undo;
+  if(u.k==='reopen'){const t=T(u.id);t.st='open';const g=G(t.g);if(g)g.p=Math.max(0,g.p-6)}
+  if(u.k==='unapprove'){const t=T(u.id);t.st='pending';S.approvals[t.kind]--;if(S.approvals[t.kind]<3)S.offer=null;const g=G(t.g);if(g)g.p=Math.max(0,g.p-6)}
+  if(u.k==='unaccept'){G(u.id).st='proposed'}
+  if(u.k==='untrust'){delete S.trusted[u.id]}
+  if(u.k==='mktext'){const d=S.make.designs.find(x=>x.id===u.d),p=d&&d.props.find(x=>x.id===u.p);if(p){const b=findBlock(d,p.b);if(b)b.t=p.from;p.st='pending'}}
+  l.undo=null;note('human','You undid: '+l.x)},
+ time(){
+  S.hours++;S.clock+=60;S.passN++;
+  const out=[];
+  S.todos.filter(t=>t.tier==='urgent'&&t.st==='pending').forEach(t=>{t.due--;if(t.due<=0){t.st='missed';note('system','Urgent item ran out of time: '+t.t)}});
+  S.todos.filter(t=>t.owner==='agent'&&t.tier==='alone'&&t.st==='open').slice(0,2).forEach(t=>{runTodo(t);out.push(t.t)});
+  if(S.passN%2===0){
+   const g=G('g1');
+   const t={id:'t'+(S.todos.length+30),g:'g1',t:'Post carousel to Instagram',owner:'agent',kind:'publish',st:'open',tier:S.trusted.publish?'alone':'approval',why:'Posting is public. This matches an action you approved before.',alt:'Post it tomorrow morning.'};
+   if(!S.trusted.publish)t.st='pending';
+   S.todos.push(t);note('agent','Sorrel added a to-do under: '+g.t);
+   if(S.trusted.publish)runTodo(t);
+  }
+  if(S.passN===1&&S.queue.length&&S.sugCount<3){
+   const title=S.queue.shift();
+   if(!S.rejected.includes(title)){S.sugCount++;S.goals.push({id:'g'+(S.goals.length+40),t:title,owner:'agent',st:'proposed',parent:'g1',why:'Matches what shoppers asked about at the last market.',cost:'No cost'});note('agent','Sorrel suggested a goal: '+title)}
+  }
+  toast('One hour later: '+(out.length?'Sorrel did '+out.length+' thing'+(out.length>1?'s':'')+' on its own':'nothing new on its own'));
+ }
+};
+function dsend(q){
+ const d=decisions().find(x=>x.k===S.dsel);if(!d)return;
+ const th=S.dthread[d.k]=S.dthread[d.k]||[];
+ th.push({r:'u',x:q},{r:'a',x:decideReply(d,q)});
+}
+function fixOpen(){}
+function setIntent(){const b=$('#intent');b.textContent={know:'Know',do:'Do',make:'Make'}[S.intent];b.className='pill '+({know:'p-acc',do:'p-human',make:'p-agent'}[S.intent])}
+document.addEventListener('click',ev=>{
+ const tl=ev.target.closest('#tlin');
+ if(tl&&!ev.target.closest('[data-act]')){const r=tl.getBoundingClientRect(),M=S.make;M.ph=Math.max(0,Math.min(40,(ev.clientX-r.left)/r.width*40));stopPlay();render();return}
+ const el=ev.target.closest('[data-act]');if(!el)return;
+ const fn=A[el.dataset.act];if(!fn)return;
+ ev.stopPropagation();
+ const r=fn({id:el.dataset.id,q:el.dataset.q,i:el.dataset.i},el);
+ if(r!==false)render();
+});
+document.addEventListener('focusout',ev=>{
+ const t=ev.target;if(t.matches&&t.matches('.ed[contenteditable]')&&S.make.ed){const b=findBlock(curD(),t.dataset.b);if(b)b.t=t.innerText.replace(/\n+$/,'')}
+});
+document.addEventListener('change',ev=>{if(ev.target.id==='mktitle'&&S.make.ed){curD().title=ev.target.value}if(ev.target.id==='mkmode'){S.make.view=ev.target.value;S.make.sel=null;render()}});
+document.addEventListener('pointerdown',ev=>{
+ const g=ev.target.closest('.grip');if(!g)return;
+ ev.preventDefault();
+ const a=g.dataset.a,b=g.dataset.b,acc=$('.acc');
+ const pa=acc.querySelector('.pane[data-pid="'+a+'"]'),pb=acc.querySelector('.pane[data-pid="'+b+'"]');
+ const wa=pa.offsetWidth,tot=wa+pb.offsetWidth,sum=S.w[a]+S.w[b],x0=ev.clientX;
+ g.classList.add('drag');
+ const mv=e=>{const nw=Math.max(150,Math.min(tot-150,wa+e.clientX-x0));S.w[a]=sum*nw/tot;S.w[b]=sum-S.w[a];acc.style.gridTemplateColumns=cols()};
+ const up=()=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);render()};
+ addEventListener('pointermove',mv);addEventListener('pointerup',up);
+});
+document.addEventListener('dblclick',ev=>{if(ev.target.closest('.grip')){S.w={goals:1,todos:1,decide:1.7};render()}});
+document.addEventListener('keydown',ev=>{
+ const g=ev.target.closest&&ev.target.closest('.grip');
+ if(g&&(ev.key==='ArrowLeft'||ev.key==='ArrowRight')){
+  ev.preventDefault();const a=g.dataset.a,b=g.dataset.b,sum=S.w[a]+S.w[b],d=(ev.key==='ArrowRight'?.1:-.1)*sum;
+  S.w[a]=Math.max(.25*sum,Math.min(.75*sum,S.w[a]+d));S.w[b]=sum-S.w[a];render();
+  const ng=document.querySelector('.grip[data-a="'+a+'"]');if(ng)ng.focus();return;
+ }
+ if(ev.key==='Enter'&&ev.target.id==='ask'){A.ask();render()}
+ else if(ev.key==='Enter'&&ev.target.id==='kc'){A.ksend();render()}
+ else if(ev.key==='Enter'&&ev.target.id==='mkp'){A.mkask();render()}
+ else if(ev.key==='Enter'&&ev.target.id==='dc'){A.dsend();render()}
+ else if((ev.key==='Enter'||ev.key===' ')&&ev.target.dataset&&ev.target.dataset.act&&ev.target.tagName!=='BUTTON'&&ev.target.tagName!=='INPUT'){ev.preventDefault();ev.target.click()}
+});
+document.addEventListener('input',ev=>{
+ if(ev.target.id==='ask'&&S.autoIntent){S.intent=detect(ev.target.value);setIntent()}
+});
+setIntent();render();
+</script>
+</body>
+</html>

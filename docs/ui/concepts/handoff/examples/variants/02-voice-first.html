@@ -1,0 +1,1812 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Maistro Workspaces · Concept variant 02 · Voice-native control</title>
+<meta name="description" content="Clickable concept prototype: a workspace you operate by voice. Focus follows what you say, everything has a speakable name, ambiguous commands light up numbered choices, and anything external needs an explicit confirm.">
+<style>
+/* Look: a printed ledger, not a dashboard. Warm paper, ink, hairline rules, square-ish corners,
+   one accent (forest green) for voice, focus and the primary action. Amber and red are kept only
+   for their meaning (needs approval, urgent). No gradients, glows, blur or tinted shadows. */
+:root{
+ color-scheme:light;
+ --bg:#f3efe6;--bg2:#e9e3d6;--panel:#fbf9f4;--panel2:#f6f2ea;--ink:#1d1b17;--ink2:#47423a;--ink3:#665f53;--line:#dcd4c4;--line2:#c3b9a6;
+ --accent:#2c5a44;--accent-soft:#e2ebe3;--accent-ink:#fff;
+ --voice:var(--accent);--voice-2:var(--accent);--voice-soft:var(--accent-soft);--voice-ink:var(--accent-ink);
+ --you:#1d1b17;--you-soft:#e8e2d5;--sorrel:var(--accent);--sorrel-soft:var(--accent-soft);--gate:#8a4a0e;--gate-soft:#f5e9d6;--system:#57534e;--system-soft:#ebe7df;
+ --urgent:#a5311e;--urgent-soft:#f7e4de;
+ --shadow:none;
+ --shadow-hi:0 1px 0 rgba(29,27,23,.06),0 10px 30px rgba(29,27,23,.10);
+ --r:5px;
+ --serif:"Iowan Old Style","Palatino Linotype",Palatino,ui-serif,Georgia,serif;
+ --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+ --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
+ color-scheme:dark;
+ --bg:#1b1a17;--bg2:#24221e;--panel:#222019;--panel2:#1f1d19;--ink:#ece6da;--ink2:#c5bdae;--ink3:#a1998b;--line:#36332c;--line2:#4a463d;
+ --accent:#97c3a6;--accent-soft:#25332a;--accent-ink:#11201a;
+ --you:#ece6da;--you-soft:#302d27;--gate:#e3a55a;--gate-soft:#3a2c18;--system:#cfc9bf;--system-soft:#2d2b26;
+ --urgent:#f08b78;--urgent-soft:#3e221c;
+ --shadow-hi:0 10px 30px rgba(0,0,0,.45);
+}}
+:root[data-theme=dark]{
+ color-scheme:dark;
+ --bg:#1b1a17;--bg2:#24221e;--panel:#222019;--panel2:#1f1d19;--ink:#ece6da;--ink2:#c5bdae;--ink3:#a1998b;--line:#36332c;--line2:#4a463d;
+ --accent:#97c3a6;--accent-soft:#25332a;--accent-ink:#11201a;
+ --you:#ece6da;--you-soft:#302d27;--gate:#e3a55a;--gate-soft:#3a2c18;--system:#cfc9bf;--system-soft:#2d2b26;
+ --urgent:#f08b78;--urgent-soft:#3e221c;
+ --shadow-hi:0 10px 30px rgba(0,0,0,.45);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;font:14px/1.45 var(--sans);background:var(--bg);color:var(--ink);display:grid;grid-template-rows:auto minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr);height:100vh;height:100dvh;overflow:hidden;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
+.sr{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.muted{color:var(--ink3)}
+.sp{flex:1}
+h1,h2,h3,h4,p{margin:0}
+.kick,.rail-h,.col-h h2,.side-h h2,.spot,.lab{font-family:var(--mono);font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+
+/* ---------- header ---------- */
+header.top{display:flex;align-items:center;gap:10px;padding:8px 18px;border-bottom:1px solid var(--ink);background:var(--bg);min-width:0}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.logo{width:28px;height:28px;border-radius:3px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;flex:none}
+.logo svg{width:17px;height:17px}
+.brand b{font-family:var(--serif);font-weight:600;font-size:16px;white-space:nowrap;letter-spacing:-.005em}
+.brand .biz{font-size:12px;color:var(--ink3);white-space:nowrap}
+.variant{font:600 11.5px/1 var(--mono);letter-spacing:.04em;text-transform:uppercase;padding:6px 8px;border-radius:3px;border:1px solid var(--line2);color:var(--ink2);white-space:nowrap}
+.hbtn{border:1px solid var(--line2);background:var(--panel);border-radius:4px;padding:5px 10px;font-size:13px;min-height:34px;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.hbtn:hover{border-color:var(--ink3)}
+.listen{display:inline-flex;align-items:center;gap:8px;border-radius:4px;padding:5px 11px 5px 9px;font-size:13px;min-height:34px;border:1px solid var(--line2);background:var(--panel);white-space:nowrap}
+.listen .dot{width:10px;height:10px;border-radius:50%;border:2px solid var(--ink3);flex:none}
+.listen[data-s=ready] .dot{border-color:var(--accent)}
+.listen[data-s=listening],.listen[data-s=armed]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.listen[data-s=listening] .dot,.listen[data-s=armed] .dot{background:var(--accent-ink);border-color:var(--accent-ink);animation:blink 1s infinite}
+.listen[data-s=wake]{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
+.listen[data-s=wake] .dot{border-color:var(--accent);border-style:dotted}
+.brand,.listen,.urgchip,.hbtn{flex:none}
+.urgchip{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--urgent);background:var(--urgent-soft);color:var(--urgent);border-radius:4px;padding:5px 10px;font-size:13px;font-weight:600;min-height:34px;white-space:nowrap}
+[hidden]{display:none!important}
+@keyframes blink{50%{opacity:.35}}
+
+/* ---------- shell ---------- */
+main.shell{display:grid;grid-template-columns:200px minmax(0,1fr) 320px;min-height:0}
+#rail{border-right:1px solid var(--line);overflow:auto;padding:14px 10px;display:flex;flex-direction:column;gap:1px;background:var(--bg)}
+.rail-h{font-size:11px;color:var(--ink3);padding:4px 10px 8px}
+.place{flex:none;position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;text-align:left;border:0;border-left:3px solid transparent;background:transparent;border-radius:0 3px 3px 0;padding:7px 10px;min-height:44px}
+.place:hover{background:var(--panel2)}
+.place .pn{font-weight:600;font-size:14px;display:flex;align-items:center;gap:7px;width:100%}
+.place .pn .cnt{margin-left:auto;font:600 12px var(--mono);color:var(--ink3)}
+.place .pn .cnt.hot{color:var(--urgent)}
+.place .say{font-size:12px;color:var(--ink3);font-style:italic;font-family:var(--serif)}
+.place.sub{padding-left:22px;min-height:40px}
+.place.on{background:var(--panel);border-left-color:var(--ink)}
+.place.onsec{background:var(--panel);border-left-color:var(--accent)}
+.place.onsec .pn,.place.on .pn{color:var(--ink)}
+.legend{flex:none;margin-top:auto;padding:12px 10px 2px;border-top:1px solid var(--line);font-size:12px;color:var(--ink2);display:grid;gap:5px;justify-items:start}
+.legend .lh{font:600 11px var(--mono);color:var(--ink3);text-transform:uppercase;letter-spacing:.04em;margin-top:4px}
+
+#stageWrap{position:relative;min-height:0;display:flex;flex-direction:column;min-width:0}
+#stage{overflow:auto;padding:16px 28px 40px;flex:1;scroll-behavior:smooth;min-width:0}
+.crumb{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink3);flex-wrap:wrap;font-family:var(--mono)}
+.crumb b{color:var(--ink2);font-weight:600}
+.crumb .sepc{opacity:.6}
+.st-head{display:flex;align-items:baseline;gap:6px 16px;margin:8px 0 18px;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.st-head h1{font-family:var(--serif);font-weight:500;font-size:34px;line-height:1.08;letter-spacing:-.01em}
+.st-head .sum{color:var(--ink2);font-size:14px;flex:1 1 260px;min-width:0}
+.enter #stageInner{animation:enter .32s cubic-bezier(.2,.7,.2,1)}
+@keyframes enter{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* prompt banner (which one / confirm) — sits in the flow above the stage, never over it */
+#prompt{display:none;margin:12px 28px 0;border-radius:var(--r);padding:12px 14px;gap:12px;align-items:center;flex-wrap:wrap;border:1px solid var(--accent);border-left:5px solid var(--accent);background:var(--panel);position:relative;z-index:3}
+#prompt.on{display:flex;animation:enter .25s ease-out}
+#prompt:focus{outline:none}#prompt:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#prompt .prow{display:flex;align-items:center;gap:12px;flex:1 1 100%;min-width:0;flex-wrap:wrap}
+#prompt .prow>div{min-width:0}
+#prompt .choices{display:flex;gap:8px;flex-wrap:wrap;flex:1 1 100%}
+#prompt .q{font-family:var(--serif);font-weight:600;font-size:17px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#prompt .mhint{display:none;font-size:13px;color:var(--ink2)}
+#prompt .hint{font-size:13px;color:var(--ink2)}
+#prompt.confirm{border-color:var(--gate);border-left-color:var(--gate)}
+.choice{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line2);background:var(--panel2);border-radius:4px;padding:4px 11px 4px 4px;font-size:13px;min-height:36px;max-width:100%;text-align:left}
+.choice .k{width:26px;height:26px;border-radius:3px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;font:700 13px var(--mono);flex:none}
+.choice span:last-child{min-width:0}
+
+/* ---------- generic cards ---------- */
+.card{scroll-margin:28px 0;position:relative;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;transition:opacity .3s,filter .3s,box-shadow .3s,border-color .3s}
+.card h3{font-size:15px;font-weight:620;line-height:1.3}
+.ttl{all:unset;cursor:pointer;border-radius:2px;overflow-wrap:anywhere}
+.ttl:hover{text-decoration:underline;text-underline-offset:3px}
+.ttl:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.meta{font-size:12px;color:var(--ink3)}
+.btn{border:1px solid var(--line2);background:var(--panel);border-radius:4px;padding:5px 12px;font-size:13px;min-height:34px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn:hover{border-color:var(--ink3)}
+.btn.pri,.btn.vo{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.btn.gate{background:var(--gate);border-color:var(--gate);color:#fff;font-weight:600}
+:root[data-theme=dark] .btn.gate{color:#1d1204}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .btn.gate{color:#1d1204}}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--ink2);text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
+.btn.ghost:hover{background:var(--bg2);text-decoration-color:currentColor}
+.btn.sm{min-height:32px;padding:3px 10px;font-size:12.5px}
+.acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px}
+
+/* focus follows voice */
+.stage-focus .ent:not(.is-focus):not(.is-match):not(.is-sel){opacity:.5;filter:saturate(.5)}
+.stage-pick .ent:not(.is-match){opacity:.34;filter:saturate(.3)}
+/* while choosing, matched cards collapse to their essentials so every numbered choice is on screen at once */
+.stage-pick .ent.is-match{cursor:pointer}
+.stage-pick .ent.is-match :is(.why,.by,.acts,.thread,.accepts,.confirmbox,.reason,.body){display:none}
+.stage-pick .ent.is-match .tierline{margin-bottom:4px}
+.stage-pick .hc{min-height:0}
+.stage-pick .ent.is-match:hover{box-shadow:0 0 0 2px var(--accent)}
+.pickhint{display:none;font-size:12px;font-weight:650;color:var(--accent);margin-top:6px}
+.stage-pick .ent.is-match .pickhint{display:block}
+.ent.is-focus{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),var(--shadow-hi);z-index:2}
+.refocus .ent.is-focus{animation:pop .4s cubic-bezier(.2,.8,.2,1)}
+@keyframes pop{0%{box-shadow:0 0 0 6px var(--accent-soft)}100%{box-shadow:0 0 0 1px var(--accent),var(--shadow-hi)}}
+.ent.is-match{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent);z-index:2}
+.ent.is-sel{border-color:var(--accent);box-shadow:inset 4px 0 0 var(--accent)}
+/* number badges sit inside the card's padding, so they never cover a neighbour */
+.nb{position:absolute;top:6px;right:6px;min-width:24px;height:22px;padding:0 6px;border-radius:3px;background:var(--ink);color:var(--panel);font:700 12px/22px var(--mono);text-align:center;z-index:4;pointer-events:none}
+.nb.big{min-width:34px;height:30px;line-height:30px;font-size:17px;background:var(--accent);color:var(--accent-ink);top:8px;right:8px;animation:nbIn .35s cubic-bezier(.2,.8,.2,1.2) both}
+.has-nb{padding-right:52px!important}
+@keyframes nbIn{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}
+.place .nb{top:50%;margin-top:-11px;right:4px}
+.place.has-nb{padding-right:34px!important}
+.accepts{margin-top:12px;padding-top:10px;border-top:1px dashed var(--line2);display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.accepts .al{font:600 11px var(--mono);letter-spacing:.04em;text-transform:uppercase;color:var(--accent);margin-right:2px;display:inline-flex;align-items:center;gap:5px}
+/* a "say" chip reads like a quoted phrase you can speak or tap */
+.say-chip{border:1px solid var(--line2);background:var(--panel);color:var(--ink);border-radius:3px;padding:3px 9px;font:italic 14px/1.3 var(--serif);min-height:30px;white-space:nowrap}
+.say-chip:hover{border-color:var(--accent);color:var(--accent)}
+.say-chip::before{content:"\201C";color:var(--ink3)}.say-chip::after{content:"\201D";color:var(--ink3)}
+
+/* actor shapes: meaning by shape + text, not colour alone */
+.sh{display:inline-block;width:10px;height:10px;flex:none;vertical-align:-1px}
+.sh.sq{background:var(--you);border-radius:1px}
+.sh.ci{background:var(--sorrel);border-radius:50%}
+.sh.di{background:var(--gate);transform:rotate(45deg) scale(.82);border-radius:1px}
+.sh.tr{background:var(--system);clip-path:polygon(50% 0,100% 100%,0 100%)}
+.actor{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:1px 7px 1px 6px;border-radius:3px;white-space:nowrap}
+.a-you{background:var(--you-soft);color:var(--you)}
+.a-sorrel{background:var(--sorrel-soft);color:var(--sorrel)}
+.a-gate{background:var(--gate-soft);color:var(--gate)}
+.a-system{background:var(--system-soft);color:var(--system)}
+/* tiers */
+.tier{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:1px 7px 1px 6px;border-radius:3px;border:1px solid var(--line2);white-space:nowrap;color:var(--ink2);background:transparent}
+.tsh{display:inline-block;width:10px;height:10px;flex:none}
+.tsh.alone{border:2px solid var(--sorrel);border-radius:50%}
+.tsh.approval{border:2px solid var(--gate);transform:rotate(45deg) scale(.8)}
+.tsh.urgent{background:var(--urgent);clip-path:polygon(50% 0,100% 100%,0 100%)}
+.tier.t-urgent{color:var(--urgent);border-color:var(--urgent);background:var(--urgent-soft)}
+.tier.t-approval{color:var(--gate);border-color:color-mix(in srgb,var(--gate) 50%,transparent)}
+.tier.t-alone{color:var(--sorrel);border-color:color-mix(in srgb,var(--sorrel) 50%,transparent)}
+.age{display:inline-flex;align-items:center;gap:5px;font:12px var(--mono);color:var(--ink2);white-space:nowrap}
+.age::before{content:"";width:9px;height:9px;border:1.5px solid currentColor;border-radius:50%;flex:none}
+.age.due{color:var(--urgent);font-weight:600;border:0;padding:0;border-radius:0}
+
+/* ---------- Do ---------- */
+.do-grid{display:grid;gap:18px;align-items:start;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.35fr);transition:grid-template-columns .4s cubic-bezier(.2,.7,.2,1)}
+.do-grid.f-goals{grid-template-columns:minmax(0,2.1fr) minmax(0,.8fr) minmax(0,.9fr)}
+.do-grid.f-todos{grid-template-columns:minmax(0,.8fr) minmax(0,2.1fr) minmax(0,.9fr)}
+.do-grid.f-decisions{grid-template-columns:minmax(0,.75fr) minmax(0,.75fr) minmax(0,2.1fr)}
+.col{min-width:0;transition:opacity .3s}
+.do-grid.sec .col:not(.fsec){opacity:.62}
+.col-h{display:flex;align-items:baseline;gap:8px;margin:0 0 10px;padding-bottom:6px;border-bottom:1px solid var(--ink);flex-wrap:wrap}
+.col-h h2{font-size:12px;color:var(--ink)}
+.col-h .meta{margin-left:auto;font-style:italic;font-family:var(--serif);font-size:13px}
+.stack{display:grid;gap:10px}
+.sub-h{font-size:12px;font-weight:650;color:var(--ink3);margin:10px 0 0;display:flex;align-items:center;gap:6px}
+.prog{height:4px;border-radius:0;background:var(--bg2);margin:9px 0 4px;overflow:hidden}
+.prog i{display:block;height:100%;background:var(--accent)}
+.card.proposal{border-style:dashed;background:transparent}
+.why{font-size:13px;color:var(--ink2);margin-top:6px}
+.by{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:var(--ink3)}
+.todo{display:flex;gap:10px;align-items:flex-start;padding:11px 13px}
+.todo .chk{width:18px;height:18px;border-radius:2px;border:1.5px solid var(--ink3);flex:none;margin-top:1px;display:grid;place-items:center;background:var(--panel);font-size:12px}
+.todo.done .chk{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.todo.done h3{text-decoration:line-through;color:var(--ink3);font-weight:500}
+.todo .tb{flex:1;min-width:0}
+.due{font:600 12px var(--mono);color:var(--ink2);border:1px solid var(--line2);border-radius:3px;padding:0 6px}
+.dec .tierline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.dec.urg{border-left:4px solid var(--urgent)}
+.thread{margin-top:10px;display:grid;gap:6px}
+.msg{font-size:13px;padding:7px 10px;border-radius:4px;background:var(--panel2);border:1px solid var(--line);display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}
+.msg .actor{flex:none}
+.msg span:last-child{flex:1 1 180px;min-width:0}
+.msg.you{background:var(--you-soft);border-color:transparent}
+.confirmbox{margin-top:12px;border:1px solid var(--gate);border-left:4px solid var(--gate);border-radius:4px;padding:10px 12px;background:var(--gate-soft)}
+.confirmbox p{font-size:13px;color:var(--ink);margin:4px 0 8px}
+.offer{border:1px solid var(--sorrel);border-left:4px solid var(--sorrel)}
+.empty{font-size:13px;color:var(--ink3);padding:14px;border:1px dashed var(--line2);border-radius:var(--r);text-align:center}
+
+/* ---------- Home: a board of six numbered spots ---------- */
+.home-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;counter-reset:spot}
+.hc{display:flex;flex-direction:column;min-height:196px;padding:12px 14px 12px}
+.hc-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--line)}
+.spot{font-size:11px;color:var(--ink3)}
+.hc h3{font-family:var(--serif);font-size:18px;font-weight:600;line-height:1.2}
+.hc .body{flex:1;margin-top:8px;font-size:13.5px;color:var(--ink2)}
+.hc.pinned{border-color:var(--line2);border-top:3px solid var(--ink)}
+.hc.picked{border-top:3px solid var(--accent)}
+.hc.fresh{animation:fresh 1.2s ease-out}
+@keyframes fresh{0%{background:var(--accent-soft)}100%{background:var(--panel)}}
+.hc .offered{font-size:12px;color:var(--ink3);font-style:italic;font-family:var(--serif);margin-top:4px}
+.hc.vacant{border-style:dashed;background:transparent;justify-content:flex-start}
+.hc.vacant p{font-size:13px;color:var(--ink3);margin-top:4px}
+.reason{font-size:13px;color:var(--ink2);border-left:2px solid var(--accent);padding:1px 0 1px 9px;margin-top:8px}
+.reason b{color:var(--accent);font-weight:650}
+.mini{list-style:none;padding:0;margin:0;display:grid;gap:7px}
+.mini li{display:grid;grid-template-columns:12px minmax(0,1fr);column-gap:8px;align-items:center;font-size:13.5px}
+.mini li .age{grid-column:2;font-size:12px;white-space:normal}
+.wx{display:flex;align-items:center;gap:14px}
+.wx svg{width:40px;height:40px;flex:none;color:var(--gate)}
+.big-n{font-family:var(--serif);font-size:30px;line-height:1.1;display:inline-block}
+.wx .big-n{display:block;margin-bottom:2px}
+.homefoot{margin-top:14px;display:flex;gap:8px 16px;flex-wrap:wrap;font-size:12.5px;color:var(--ink3)}
+
+/* ---------- Know ---------- */
+.know-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:18px;align-items:start}
+.brief .q{font-family:var(--serif);font-size:21px;line-height:1.25}
+.brief .a{font-size:14.5px;line-height:1.6;margin-top:10px;color:var(--ink)}
+.cite{font:700 11px var(--mono);color:var(--accent);vertical-align:super;line-height:0}
+.src{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.src .ty{font:600 11px var(--mono);text-transform:uppercase;border:1px solid var(--line2);border-radius:3px;padding:1px 5px;color:var(--ink2);flex:none;margin-top:2px;min-width:46px;text-align:center}
+.src .sb{flex:1 1 160px;min-width:0}
+.src-in{margin-left:18px}
+.prov{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;font-size:12px;color:var(--ink3);margin-top:6px}
+.prov dt{font-weight:600;color:var(--ink3)}.prov dd{margin:0;color:var(--ink2);overflow-wrap:anywhere}
+.star{border:1px solid var(--line2);background:var(--panel);border-radius:4px;min-height:32px;padding:3px 10px;font-size:12.5px;white-space:nowrap}
+.star.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
+
+/* ---------- Make ---------- */
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.tile .thumb{height:120px;border-radius:3px;margin-bottom:12px;display:grid;place-items:center;color:#fff;font-family:var(--serif);font-size:19px;padding:12px;text-align:center}
+.editor{display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:18px;align-items:start}
+.slide-wrap{container-type:inline-size}
+.slide{position:relative;aspect-ratio:16/9;border-radius:3px;overflow:hidden;background:#2c5a44;color:#fff;padding:5.5cqw 6cqw;display:flex;flex-direction:column;justify-content:flex-end;border:1px solid var(--line2)}
+.slide.light{background:#f7f3ea;color:#1d2420}
+.slide .pot{position:absolute;right:6cqw;top:6cqw;width:22cqw;aspect-ratio:1;}
+.pot .leaf{position:absolute;left:50%;bottom:44%;width:22%;height:52%;background:#7cc49a;border-radius:100% 0 100% 0;transform-origin:bottom left}
+.pot .l1{transform:rotate(-30deg)}.pot .l2{transform:rotate(18deg) scale(.9);background:#5aa87c}.pot .l3{transform:rotate(-70deg) scale(.75);background:#9ad3b0}
+.pot .base{position:absolute;left:24%;right:24%;bottom:0;height:44%;background:#c76b44;clip-path:polygon(0 0,100% 0,86% 100%,14% 100%);border-radius:4px}
+.pot .rim{position:absolute;left:20%;right:20%;bottom:40%;height:10%;background:#d9805a;border-radius:3px}
+.el{position:relative;border-radius:2px;padding:2px 6px;margin:0 -6px;outline:2px solid transparent;transition:outline-color .25s,font-size .3s}
+.el.is-focus,.el.is-match{outline:2px solid #e9c46a;outline-offset:2px}
+.slide.light .el.is-focus,.slide.light .el.is-match{outline-color:#2c5a44}
+.el .nb{top:-12px;right:auto;left:-10px}
+.el-title{font-family:var(--serif);font-weight:500;line-height:1.05;max-width:70%}
+.el-title.bold{font-weight:800}
+.el-body{margin-top:1.6cqw;opacity:.92;max-width:66%}
+.fmtbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px;padding:6px 8px;border-radius:4px;background:var(--panel);border:1px solid var(--line)}
+.fmtbar .lab{font-size:11px;color:var(--accent);margin-right:4px}
+.strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}
+.th{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;border:0;background:transparent;padding:0;text-align:left;min-width:0;color:var(--ink2);font-size:12px;line-height:1.3}
+.th .mini-slide{width:100%;aspect-ratio:16/9;border-radius:3px;border:2px solid var(--line);background:#2c5a44;color:#fff;font:700 12px var(--mono);padding:5px 7px;display:block}
+.th.light .mini-slide{background:#f7f3ea;color:#1d2420}
+.th.on .mini-slide{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.th.on .cap-t{color:var(--ink);font-weight:600}
+.sugg{border:1px dashed var(--sorrel);border-left:4px solid var(--sorrel)}
+.del{text-decoration:line-through;color:var(--ink3)}
+.ins{color:var(--sorrel);font-weight:600}
+.docpage{background:#fffdf9;color:#1d2420;border-radius:3px;padding:34px 44px;border:1px solid var(--line2);max-width:720px;font-size:15px;line-height:1.6}
+.docpage h2{font-family:var(--serif);font-size:28px;font-weight:500;margin-bottom:10px}
+.docpage h4{margin:16px 0 4px;font-size:15px}
+.video{display:grid;gap:12px}
+.frame{aspect-ratio:16/9;border-radius:3px;background:#2a3d33;position:relative;overflow:hidden;max-height:340px;display:grid;place-items:center;color:#e8f2ec;font-family:var(--serif);font-size:22px;padding:12px;text-align:center}
+.tl{position:relative;border-radius:4px;background:var(--panel);border:1px solid var(--line);padding:10px 12px;display:grid;gap:6px}
+.trk{display:grid;grid-template-columns:70px minmax(0,1fr);gap:8px;align-items:center}
+.trk .lbl{font:600 11px var(--mono);text-transform:uppercase;color:var(--ink3)}
+.trk .lane{position:relative;height:24px;background:var(--bg2);border-radius:2px}
+.clip{position:absolute;top:2px;bottom:2px;border-radius:2px;font-size:11.5px;padding:0 6px;line-height:20px;color:#fff;overflow:hidden;white-space:nowrap;text-overflow:clip}
+.ph{position:absolute;top:4px;bottom:4px;width:2px;background:var(--urgent);left:calc(90px + 8%);border-radius:1px}
+.playing .ph{animation:ph 8s linear infinite}
+@keyframes ph{from{left:90px}to{left:calc(100% - 14px)}}
+
+/* ---------- Log ---------- */
+.log{display:grid;gap:0;border-top:1px solid var(--ink)}
+.log .card{border-radius:0;border-width:0 0 1px 0;background:transparent}
+.logrow{display:grid;grid-template-columns:62px 110px minmax(0,1fr) auto;gap:12px;align-items:center;padding:11px 6px}
+.logrow .t{font:12px var(--mono);color:var(--ink3)}
+.logrow .x{font-size:14px}
+.logrow .d{font-size:12px;color:var(--ink3);margin-top:2px}
+.logrow.undone .x{text-decoration:line-through;color:var(--ink3)}
+.noundo{font-size:12px;color:var(--ink3);max-width:200px;text-align:right}
+
+/* ---------- side ---------- */
+aside.side{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
+.side-sec{padding:14px 16px 8px;min-height:0;display:flex;flex-direction:column}
+.side-sec.try{flex:0 1 auto;max-height:56%;border-bottom:1px solid var(--line)}
+.side-sec.hist{flex:1 1 auto}
+.side-h{display:flex;align-items:baseline;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+.side-h h2{font-size:12px;color:var(--ink)}
+.side-scroll{overflow:auto;min-height:0;margin:0 -6px;padding:0 6px 8px}
+.tg{margin-bottom:10px}
+.tg h3{font-size:12px;font-weight:650;color:var(--ink3);margin:6px 0 5px}
+.tg .ut{display:flex;flex-wrap:wrap;gap:5px}
+.ut button{border:1px solid var(--line2);background:var(--panel);border-radius:3px;padding:3px 8px;font:italic 14px/1.3 var(--serif);min-height:30px;text-align:left}
+.ut button:hover{border-color:var(--accent);color:var(--accent)}
+.ut button.sig{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:600}
+.hitem{border-bottom:1px solid var(--line);padding:8px 0;display:grid;gap:2px}
+.hitem .hs{font:italic 15px/1.35 var(--serif)}
+.hitem .hm{font-size:12px;color:var(--ink3);display:flex;gap:6px;align-items:center;font-family:var(--mono)}
+.hitem .ho{font-size:13px;color:var(--ink2)}
+.hitem.err .ho{color:var(--urgent)}
+.hitem.ask .ho{color:var(--accent)}
+.mode-tag{font:600 11px var(--mono);text-transform:uppercase;border-radius:3px;padding:0 5px;border:1px solid var(--line2);color:var(--ink2)}
+.mode-tag.voice{border-color:var(--accent);color:var(--accent)}
+
+/* ---------- dock ---------- */
+footer.dock{border-top:1px solid var(--ink);background:var(--panel);padding:10px 18px;display:grid;gap:8px;position:relative;z-index:5}
+.dock-main{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(240px,330px);gap:16px;align-items:center}
+.micwrap{display:flex;align-items:center;gap:12px}
+.mic{position:relative;width:58px;height:58px;border-radius:50%;border:0;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;flex:none;touch-action:none;-webkit-user-select:none;user-select:none}
+.mic svg{width:25px;height:25px}
+.mic[data-s=off],.mic[data-s=unsupported]{background:var(--panel);color:var(--accent);border:2px solid var(--accent)}
+.mic[data-s=listening]::after,.mic[data-s=armed]::after{content:"";position:absolute;inset:-5px;border-radius:50%;border:2px solid var(--accent);animation:ring 1.2s ease-out infinite}
+.mic[data-s=wake]::after{content:"";position:absolute;inset:-5px;border-radius:50%;border:2px dotted var(--accent)}
+@keyframes ring{from{transform:scale(.95);opacity:.9}to{transform:scale(1.2);opacity:0}}
+.micmeta{display:grid;gap:3px;font-size:12px;color:var(--ink3);min-width:118px;justify-items:start}
+.micmeta b{color:var(--ink);font-size:13px;font-weight:650}
+.switch{display:inline-flex;align-items:center;gap:7px;border:0;background:transparent;padding:2px 0;font-size:12px;color:var(--ink2);min-height:26px;text-align:left}
+.switch .tr{width:30px;height:18px;border-radius:9px;background:var(--line2);position:relative;flex:none;transition:background .2s}
+.switch .tr::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:transform .2s}
+.switch[aria-checked=true] .tr{background:var(--accent)}
+.switch[aria-checked=true] .tr::after{transform:translateX(12px)}
+.cap{min-width:0;display:grid;gap:4px;padding:8px 14px;border-left:3px solid var(--line2);min-height:58px;align-content:center}
+.capturing.cap{border-left-color:var(--accent)}
+.cl{display:flex;align-items:baseline;gap:9px;min-width:0}
+.cl .who{font:600 11px var(--mono);text-transform:uppercase;letter-spacing:.04em;color:var(--ink3);white-space:nowrap;display:inline-flex;align-items:center;gap:5px;flex:none;min-width:80px}
+.cl .txt{font-size:15px;min-width:0;overflow-wrap:anywhere}
+#heard{font-family:var(--serif);font-size:16px}
+#heard.interim{color:var(--ink3);font-style:italic}
+#heard.final{font-style:italic}
+#did{font-size:14px;color:var(--ink2)}
+.wave{display:inline-flex;gap:2px;align-items:center;height:14px;margin-left:2px}
+.wave i{width:3px;height:4px;border-radius:1px;background:var(--accent);opacity:.4}
+.capturing .wave i{animation:wv .9s ease-in-out infinite;opacity:1}
+.wave i:nth-child(2){animation-delay:.1s}.wave i:nth-child(3){animation-delay:.2s}.wave i:nth-child(4){animation-delay:.3s}.wave i:nth-child(5){animation-delay:.15s}
+@keyframes wv{50%{height:14px}}
+.cmd{display:flex;gap:6px;align-items:center;border:1px solid var(--line2);border-radius:4px;padding:4px 4px 4px 12px;background:var(--bg)}
+.cmd:focus-within{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.cmd input{flex:1;min-width:0;border:0;background:transparent;outline:0;font-size:14px;min-height:34px}
+.cmd kbd{font:600 12px var(--mono);border:1px solid var(--line2);border-radius:3px;padding:0 5px;color:var(--ink3)}
+.cansay{display:flex;align-items:center;gap:10px;min-width:0}
+.cansay .lbl{font:600 11px var(--mono);text-transform:uppercase;letter-spacing:.04em;color:var(--ink3);white-space:nowrap}
+.chips{display:flex;gap:6px;flex-wrap:wrap;min-width:0;flex:1}
+.trybtn{display:none}
+/* the urgent announcement sits in the stage flow (never over content) and leaves when you act or dismiss it */
+#announce{margin:12px 28px 0;flex-wrap:wrap;display:none;align-items:center;gap:10px 12px;background:var(--urgent-soft);border:1px solid var(--urgent);border-left:5px solid var(--urgent);border-radius:var(--r);padding:10px 14px;font-size:14px;position:relative;z-index:3}
+#announce.on{display:flex;animation:enter .3s ease-out}
+#announce .amsg{flex:1 1 300px;min-width:0}
+#announce .ai{color:var(--urgent);font:700 11px var(--mono);text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;display:inline-flex;gap:6px;align-items:center}
+
+/* dialogs */
+dialog{border:1px solid var(--ink);border-radius:6px;background:var(--panel);color:var(--ink);padding:0;max-width:min(680px,94vw);width:680px;box-shadow:var(--shadow-hi)}
+dialog::backdrop{background:rgba(20,18,15,.5)}
+.dlg{padding:22px 26px 20px;max-height:86vh;overflow:auto}
+.dlg h2{font-family:var(--serif);font-weight:500;font-size:27px;line-height:1.15;margin-bottom:8px}
+.dlg h3{font:600 12px var(--mono);text-transform:uppercase;letter-spacing:.04em;color:var(--ink3);margin:16px 0 6px}
+.dlg p,.dlg li{font-size:14px;color:var(--ink2);line-height:1.55}
+.dlg ul{padding-left:20px;margin:6px 0}
+.dlg li{margin:3px 0}
+.dlg .acts{margin-top:18px;justify-content:flex-end}
+.dlg .kick{font-size:11px;color:var(--accent)}
+.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
+.cwake{display:flex;gap:10px;align-items:flex-start;margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:4px;background:var(--panel2);font-size:14px;color:var(--ink2);line-height:1.5;cursor:pointer}
+.cwake input{width:18px;height:18px;margin-top:2px;accent-color:var(--accent);flex:none}
+.fact{border-top:2px solid var(--ink);padding:8px 2px 4px}
+.fact b{display:block;font-size:13.5px;margin-bottom:2px}
+.fact span{font-size:13px;color:var(--ink2)}
+
+@media (max-width:1500px){
+ .brand .biz{display:none}
+}
+@media (max-width:1380px){
+ .hide-md{display:none}
+}
+@media (max-width:1180px){
+ .hide-lg{display:none}
+ main.shell{grid-template-columns:184px minmax(0,1fr) 290px}
+ .home-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .editor{grid-template-columns:minmax(0,1fr)}
+ #stage{padding:16px 20px 36px}
+ #prompt,#announce{margin-left:20px;margin-right:20px}
+ /* Do stacks: the section you name comes first, then decisions, then the rest */
+ .do-grid,.do-grid.sec{grid-template-columns:minmax(0,1fr)!important}
+ .do-grid .col.dec-col{order:-1}
+ .do-grid.sec .col{opacity:1}
+ .do-grid.sec .col.fsec{order:-2}
+ .know-grid{grid-template-columns:minmax(0,1fr)}
+ .tiles{grid-template-columns:1fr 1fr}
+ .dock-main{grid-template-columns:auto minmax(0,1fr) minmax(220px,280px)}
+ /* the strip stays one line; it scrolls sideways instead of pushing the stage up */
+ .chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+ .chips::-webkit-scrollbar{display:none}
+}
+@media (max-width:980px){
+ header.top .variant{display:none}
+ header.top{padding:8px 12px;gap:8px}
+ .hbtn{padding:5px 8px}
+ .listen{padding:5px 9px 5px 8px}
+ .dock-main{grid-template-columns:auto minmax(0,1fr)}
+ .cmd{grid-column:1/-1}
+ main.shell{grid-template-columns:164px minmax(0,1fr)}
+ /* Try saying opens in place of the stage, so it never floats over content */
+ aside.side{display:none;border-left:0}
+ aside.side.open{display:flex;grid-column:2;grid-row:1}
+ main.shell.side-open #stageWrap{display:none}
+ .side-sec.try{max-height:none;flex:1 1 auto}
+ .side-sec.hist{flex:0 0 auto;max-height:34%}
+ .trybtn{display:inline-flex}
+ .home-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:760px){
+ body{font-size:14px}
+ header.top{padding:8px 12px;gap:8px;flex-wrap:wrap}
+ .brand .biz,.hide-sm{display:none}
+ header.top::before{content:"";flex-basis:100%;order:4;height:0}
+ header.top .variant{display:inline-block;font-size:11px;padding:5px 7px;order:5;min-width:0;white-space:normal}
+ .listen{order:7;margin-left:auto;font-size:12px;padding:5px 10px 5px 8px}
+ .hbtn{padding:5px 9px}
+ #announce{margin:10px 12px 0;padding:9px 12px;font-size:13.5px}
+ #announce .amsg{flex-basis:100%;order:-1}
+ .urgchip{order:6;min-height:32px;padding:3px 9px;font-size:12px;gap:5px}
+ #prompt{padding:10px 12px}
+ #prompt .prow .hint{display:none}
+ #prompt.confirm .prow .hint{display:block}
+ /* on a phone the lit cards are the choices: the banner keeps only the question, so all matches fit on screen */
+ #prompt .choices{display:none}
+ #prompt .prow .mhint{display:block}
+ .stage-pick .crumb,.stage-pick .st-head,.stage-pick .col-h,.stage-pick .sub-h{display:none}
+ .stage-pick .ent.is-match{padding:10px 52px 10px 14px}
+ .stage-pick .ent.is-match .pickhint{display:none}
+ main.shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+ aside.side.open{grid-column:1;grid-row:2}
+ #rail{flex-direction:row;overflow-x:auto;overflow-y:hidden;border-right:0;border-bottom:1px solid var(--line);padding:8px 10px;gap:6px;scrollbar-width:none}
+ #rail::-webkit-scrollbar{display:none}
+ .rail-h,.legend,.place .say{display:none}
+ .place{width:auto;flex:none;padding:5px 11px;min-height:36px;border:1px solid var(--line2);border-radius:3px;background:var(--panel);justify-content:center}
+ .place.on{border-color:var(--ink);box-shadow:inset 0 -3px 0 var(--ink)}
+ .place.onsec{border-color:var(--accent);box-shadow:inset 0 -3px 0 var(--accent)}
+ .place.sub{padding-left:11px}
+ .place .pn{font-size:13px;width:auto}
+ .place .pn .cnt{margin-left:4px}
+ .place .nb{position:static;margin:0 0 0 2px;display:inline-block}
+ .place.has-nb{padding-right:11px!important;flex-direction:row;align-items:center}
+ #stage{padding:12px 14px 28px}
+ #prompt{margin:10px 12px 0}
+ .st-head{margin:6px 0 12px;padding-bottom:10px}
+ .st-head h1{font-size:26px}
+ .home-grid,.tiles{grid-template-columns:minmax(0,1fr)}
+ .hc{min-height:0}
+ .src-in{margin-left:10px}
+ .logrow{grid-template-columns:minmax(0,1fr) auto;gap:4px 10px}
+ .logrow .t{grid-column:1/-1}
+ .logrow>div:nth-child(2){grid-column:1/-1}
+ footer.dock{padding:8px 10px calc(8px + env(safe-area-inset-bottom));gap:6px}
+ .dock-main{grid-template-columns:auto minmax(0,1fr);gap:10px}
+ .mic{width:50px;height:50px}
+ .micmeta{display:none}
+ .cmd{grid-column:1/-1}
+ .cap{min-height:50px;padding:4px 0 4px 10px}
+ .cl{gap:7px}
+ .cl .who{min-width:0}
+ .cl .txt,#heard{font-size:14px}
+ #did{font-size:13px}
+ .cansay{align-items:flex-start}
+ .cansay .lbl{display:none}
+ .chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+ .chips::-webkit-scrollbar{display:none}
+ .docpage{padding:22px 20px}
+ .facts{grid-template-columns:1fr}
+ .trk{grid-template-columns:56px minmax(0,1fr)}
+}
+@media (prefers-reduced-motion:reduce){
+ *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
+ .mic[data-s=listening]::after,.mic[data-s=armed]::after{animation:none;transform:scale(1.1);opacity:1}
+}
+</style>
+</head>
+<body>
+<header class="top">
+ <div class="brand">
+  <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 21V11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M12 13c0-4 3-7 8-7 0 5-3 8-8 7Z" fill="currentColor"/><path d="M12 15c0-3-2.5-5.5-7-5.5 0 4 2.5 6.5 7 5.5Z" fill="currentColor" opacity=".7"/></svg></span>
+  <div><b>Maistro Workspaces</b><div class="biz">Rooted Craft Co · plants &amp; pottery</div></div>
+ </div>
+ <span class="variant"><span class="hide-md">Concept variant 02 · </span>Voice-native<span class="hide-sm"> control</span></span>
+ <span class="sp"></span>
+ <button id="urgchip" class="urgchip" type="button" data-say="open the urgent one" hidden></button>
+ <button id="listen" class="listen" type="button" data-s="off" aria-describedby="listenHelp"><span class="dot" aria-hidden="true"></span><span id="listenTxt">Mic off</span></button>
+ <span id="listenHelp" class="sr">Microphone status. Activate to change voice settings.</span>
+ <button id="mute" class="hbtn" type="button" aria-pressed="false" title="Spoken replies"><span aria-hidden="true">&#128264;</span><span class="hide-md" id="muteTxt">Replies on</span><span class="sr">Spoken replies</span></button>
+ <button id="themeBtn" class="hbtn" type="button" aria-label="Toggle dark mode"><span aria-hidden="true">&#9680;</span><span class="hide-md">Theme</span></button>
+ <button id="aboutBtn" class="hbtn" type="button">About<span class="hide-md">&nbsp;this direction</span></button>
+ <button id="resetBtn" class="hbtn hide-sm" type="button">Reset</button>
+</header>
+
+<main class="shell">
+ <nav id="rail" aria-label="Places"></nav>
+ <div id="stageWrap">
+  <div id="announce" role="alert"></div>
+  <div id="prompt" role="status" aria-live="polite" tabindex="-1"></div>
+  <section id="stage" aria-label="Focus stage" tabindex="-1"><div id="stageInner"></div></section>
+ </div>
+ <aside class="side" id="side" aria-label="Try saying and command history">
+  <div class="side-sec try">
+   <div class="side-h"><h2>Try saying</h2><span class="meta">tap to "say" it</span><span class="sp"></span><button class="btn ghost sm trybtn" id="closeSide" type="button">Close</button></div>
+   <div class="side-scroll" id="try"></div>
+  </div>
+  <div class="side-sec hist">
+   <div class="side-h"><h2>Heard &amp; did</h2><span class="sp"></span><button class="btn sm" type="button" data-say="undo">Undo last</button></div>
+   <div class="side-scroll" id="history" aria-live="off"></div>
+  </div>
+ </aside>
+</main>
+
+<footer class="dock" aria-label="Voice control">
+ <div class="dock-main">
+  <div class="micwrap">
+   <button id="mic" class="mic" type="button" data-s="off" aria-pressed="false" aria-label="Microphone: hold to talk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+   <div class="micmeta">
+    <b id="micLabel">Hold Space to talk</b>
+    <span id="micSub">or hold the mic</span>
+    <button id="wakeSw" class="switch" type="button" role="switch" aria-checked="false"><span class="tr" aria-hidden="true"></span><span id="wakeTxt">Hands-free “Hey Sorrel”</span></button>
+   </div>
+  </div>
+  <div class="cap" id="cap">
+   <div class="cl"><span class="who" id="heardWho"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>Heard</span><span id="heard" class="txt final">Nothing yet. Try “approve”.</span></div>
+   <div class="cl"><span class="who" id="didWho">Did</span><span id="did" class="txt" aria-live="polite">Voice is how you drive this workspace. Keyboard and mouse still do everything.</span></div>
+  </div>
+  <form id="cmdForm" class="cmd" autocomplete="off">
+   <label for="cmd" class="sr">Type a command (same grammar as voice)</label>
+   <input id="cmd" placeholder="Type what you would say…" enterkeyhint="go">
+   <kbd aria-hidden="true">/</kbd>
+   <button class="btn vo sm" type="submit">Run</button>
+  </form>
+ </div>
+ <div class="cansay"><span class="lbl" id="cansayLbl">You can say…</span><div class="chips" id="cansay" role="group" aria-labelledby="cansayLbl"></div><button class="btn sm trybtn" type="button" id="openSide">Try saying</button></div>
+</footer>
+
+
+<dialog id="consent" aria-labelledby="consentH">
+ <div class="dlg">
+  <div class="kick">Microphone · opt in</div>
+  <h2 id="consentH">Turn on voice control?</h2>
+  <p id="consentSupport"></p>
+  <ul>
+   <li><b>Voice is the main way to operate this workspace.</b> Keyboard, mouse and the text box still do everything, through the same commands.</li>
+   <li><b>Push-to-talk is the default.</b> The mic listens only while you hold Space (when you are not typing) or hold the mic button.</li>
+   <li><b>Hands-free is optional and off.</b> It listens all the time but acts only after “Hey Sorrel” (or “Computer”). The header always shows which mode is on.</li>
+   <li><b>Where audio goes:</b> your browser’s speech service turns audio into text. In Chrome that service runs on Google’s servers. This page keeps only the text, and only until you reload.</li>
+   <li><b>Nothing is audio-only.</b> Everything heard and everything done is captioned and listed under “Heard &amp; did”, with Undo.</li>
+  </ul>
+  <label class="cwake"><input type="checkbox" id="consentWakeCb"> <span><b>Also turn on hands-free.</b> The mic stays on and acts only after “Hey Sorrel” or “Computer”. You can switch it off any time from the header or by saying “push to talk”.</span></label>
+  <div class="acts"><button class="btn" type="button" id="consentNo">Not now, I will tap and type</button><button class="btn vo" type="button" id="consentYes">Turn on microphone</button></div>
+ </div>
+</dialog>
+
+<dialog id="about" aria-labelledby="aboutH">
+ <div class="dlg">
+  <div class="kick">About this direction · Concept variant 02</div>
+  <h2 id="aboutH">Voice-native control: you operate the interface by speaking</h2>
+  <p>Voice is the baseline input here, the way keyboard and mouse are today. This is not a chat with the agent. You speak to the interface itself, and it brings what you need into focus. Sorrel, the agent, is still present, but asking it something is one command among many.</p>
+  <div class="facts">
+   <div class="fact"><b>Focus follows voice</b><span>Say a place or a thing (“decisions”, “the Etsy listing”). It moves to the front, the rest recedes, and it lists the commands it accepts.</span></div>
+   <div class="fact"><b>Everything is addressable</b><span>Every actionable thing has a name you can say. “Show numbers” adds badges so “click 3” or “approve 2” works when names are unclear.</span></div>
+   <div class="fact"><b>Numbered disambiguation</b><span>When a command fits several things they light up 1, 2, 3 and the interface asks which one. Say a number or a name.</span></div>
+   <div class="fact"><b>Safety</b><span>Approvals and anything external need a spoken or tapped confirm. Urgent items are announced and never approved for you.</span></div>
+   <div class="fact"><b>Honest listening</b><span>Opt-in mic, push-to-talk by default, optional wake word, listening state always in the header, captions for everything.</span></div>
+   <div class="fact"><b>Pin, and Sorrel fills the gaps</b><span>Home has six spots. Pin things where you want them (“pin the Etsy listing here”). Every spot you leave open, Sorrel fills with what matters now and says why. Pins never move.</span></div>
+   <div class="fact"><b>A real grammar</b><span>Verbs × targets × ordinals × pronouns (“deny the second one”, “move it to Friday”), not a list of fixed phrases.</span></div>
+  </div>
+  <h3>Try this first</h3>
+  <p>Say or tap <b>“approve”</b>. Three decisions light up 1, 2, 3. Say <b>“two”</b>, then <b>“confirm”</b>. After that, Sorrel offers to handle listings like that on its own. You can decline, or accept and revoke later.</p>
+  <h3>What is real in this file</h3>
+  <ul>
+   <li>Browser speech recognition (with interim results) and spoken replies, when the browser has them and you opt in.</li>
+   <li>The command parser. The mic, “Try saying” and the text box all feed it the same way.</li>
+  </ul>
+  <h3>What is scripted</h3>
+  <ul>
+   <li>All data, Sorrel’s answers, the policy tiers, the trust offer and the clock. Nothing leaves this page except audio sent to your browser’s speech service, if you turn the mic on.</li>
+  </ul>
+  <h3>Open questions</h3>
+  <ul>
+   <li>On-device versus cloud recognition, and what a shared market stall does to wake-word false positives.</li>
+   <li>How speakable names get made, kept unique and kept stable as content changes.</li>
+   <li>Whether voice confirm is enough for money and external sends, or whether those should need a passkey tap.</li>
+   <li>How one voice-driven screen works when a partner is talking in the same booth.</li>
+  </ul>
+  <div class="acts"><button class="btn vo" type="button" id="aboutClose">Close</button></div>
+ </div>
+</dialog>
+
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const RM=window.matchMedia('(prefers-reduced-motion: reduce)');
+const START=14*60+30;
+const clock=m=>{m=Math.round(m);const d=Math.floor(m/1440);m=((m%1440)+1440)%1440;const s=String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');return d<0?'Yest. '+s:s};
+const dur=m=>{m=Math.max(0,Math.round(m));const h=Math.floor(m/60),mm=m%60;return h?h+'h '+mm+'m':mm+'m'};
+const cap1=s=>s.charAt(0).toUpperCase()+s.slice(1);
+
+/* ================= state ================= */
+function fresh(){return{
+ now:START,place:'home',section:null,focus:null,open:null,slide:0,playing:false,hours:0,selection:[],
+ goals:[
+  {id:'g1',t:'Sell out Saturday market',owner:'you',st:'active',p:62,names:['saturday market goal','saturday market','market goal','sell out saturday','saturday goal']},
+  {id:'g2',t:'Rebuild the shop site',owner:'you',st:'active',p:30,names:['shop site','website','site goal','rebuild the shop site']},
+  {id:'g3',t:'Plan spring catalog',owner:'you',st:'active',p:8,names:['spring catalog','catalog','plan spring catalog']},
+  {id:'g4',t:'Add a booth-sign design',owner:'sorrel',st:'proposed',parent:'g1',since:START-95,why:'At the last two markets shoppers asked what the plants were. A sign answers that without a conversation.',wait:'Nothing breaks. You would answer the same questions by hand on Saturday.',cost:'No cost. About 20 minutes of your review.',names:['booth sign','booth sign design','sign design','sign']},
+  {id:'g5',t:'Run a 24-hour preorder',owner:'sorrel',st:'proposed',parent:'g1',since:START-364,why:'Preorders let you bring only what is already sold, so fewer pots ride home on Saturday.',wait:'After Thursday there is not enough time for a 24-hour window before the market.',cost:'About $4 of ad budget.',names:['preorder','pre order','24 hour preorder','24 hour pre order']}],
+ todos:[
+  {id:'t1',g:'g1',t:'Draft the Etsy listing copy',owner:'sorrel',tier:'alone',st:'done',names:['listing copy','listing draft','draft listing']},
+  {id:'t4',g:'g1',t:'Photograph the new albo',owner:'you',st:'open',due:'Thu',names:['photo','photograph','albo','photo to do','the photo']},
+  {id:'t8',g:'g1',t:'Print 40 care cards',owner:'you',st:'open',due:'Fri',names:['print care cards','printing','care card printing','print']},
+  {id:'t6',g:'g2',t:'Shortlist three site themes',owner:'sorrel',tier:'alone',st:'open',names:['site themes','themes','shortlist']},
+  {id:'t7',g:'g3',t:'Collect supplier prices',owner:'sorrel',tier:'alone',st:'open',names:['supplier prices','suppliers','collect prices']}],
+ decisions:[
+  {id:'d1',t:'Publish the Etsy listing at $85',g:'g1',tier:'approval',kind:'publish',since:START-190,st:'pending',ext:'Customers will see it. It can be taken down later, but not unseen.',why:'The copy is drafted and your price floor is $70, so $85 is inside your policy. Publishing is visible to customers, so the policy gate holds it for you.',wait:'Each day unlisted costs about 40 shop views going into the weekend. Nothing breaks.',cost:'Etsy charges a $0.20 listing fee.',alt:'Schedule it for 08:00 Saturday instead.',names:['etsy listing','publish listing','listing','publish','85','the 85 one','etsy']},
+  {id:'d2',t:'Renew the expired Square login',g:'g1',tier:'urgent',kind:'credential',since:START-28,due:16*60+30,st:'pending',ext:'Opens Square’s own sign-in page. You sign in there; Sorrel never sees your password.',why:'Square sync stopped when the login expired at 14:02. Card sales taken at the market would not reach your books.',wait:'After 16:30 the cached session ends too. Saturday card payments would fail until you reconnect.',cost:'No cost.',alt:'Take cash only and reconnect on Sunday.',names:['square login','square','renew','renew square','login','urgent one','urgent','the urgent one']},
+  {id:'d3',t:'Send the market deck to Juniper Co-op',g:'g1',tier:'approval',kind:'share',since:START-52,st:'pending',ext:'Sends an email to Juniper Co-op’s buyer. Sent mail cannot be unsent.',why:'Juniper asked for your wholesale deck on Monday. The deck is final except one suggested title change.',wait:'Juniper fills spring shelf space this week. Waiting past Thursday likely means next season.',cost:'No cost.',alt:'Accept Sorrel’s title change first, then send.',names:['juniper','juniper co op','send the deck','deck send','co op','send deck','share the deck','email']}],
+ trust:{counts:{publish:2,share:0,credential:0},granted:{},offer:null,declined:{}},
+ /* Home is six fixed spots. A spot is either pinned by you (it never moves) or open; Sorrel fills open spots with
+    what matters now, ranked, and says why. "Not this" hides a pick and Sorrel offers its next one in the same spot. */
+ home:{slots:[{pin:'hm-dec'},null,null,null,{pin:'hm-goal'},null],picks:{},hidden:[],offered:{},fresh:{}},
+ saved:['src-pricing','src-care'],
+ briefs:[{id:'br1',q:'What sells best at fall craft markets?',a:'Small giftable pots under $20 move fastest, and rare cuttings anchor the table [1][2]. Buyers ask for care cards [1][3]. Three vendors sold out of propagation kits by noon [1].',src:['src-survey','src-photo','src-pricing'],at:START-9,conf:'Medium. Two of three sources agree; the pricing guide is from 2023 and counts for less.'}],
+ slides:[{t:'Rooted Craft Co · Saturday market',b:'Small pots, rare cuttings, and a care card in every bag.',size:44,bsize:18,bold:false,dark:true},{t:'Care cards in every bag',b:'Buyers asked at the last three markets. The template is ready to print.',size:40,bsize:18,bold:false,dark:false},{t:'Prices that move',b:'Pots under $20 up front. Rare cuttings as the anchor at the back.',size:40,bsize:18,bold:false,dark:true}],
+ sugg:{id:'sg1',slide:1,st:'pending',to:'Every pot goes home with a care card'},
+ threads:{},
+ log:[
+  {id:'l1',who:'system',x:'Square login expired; card sync paused',d:'Detected by System',m:START-28},
+  {id:'l2',who:'sorrel',x:'Drafted the Etsy listing copy',d:'Policy gate: acts-alone tier (a draft, reversible)',m:START-110,undo:{k:'agentDone',id:'t1'}},
+  {id:'l0',who:'you',x:'Booked the Saturday booth ($35)',d:'You, by tapping',m:START-1440-270,noundo:'Paid to the market; refunds go through the organiser.'}],
+ extraSrc:{},
+}}
+const SRC={
+ 'src-survey':{t:'Fall market vendor survey',ty:'Web',pub:'craftmarketnotes.example · Nov 2026',by:'Found by Sorrel · Dec 14',conf:'High',names:['survey','vendor survey','market survey']},
+ 'src-photo':{t:'Booth layout photo, October market',ty:'Image',pub:'Your camera roll · Oct 19',by:'Added by you',conf:'Your own',names:['booth photo','layout photo','photo source']},
+ 'src-pricing':{t:'Makers pricing guide',ty:'PDF',pub:'Makers Guild · 2023 edition',by:'Found by Sorrel · Dec 14',conf:'Lower: older source',names:['pricing guide','pricing','guide']},
+ 'src-care':{t:'Care card template',ty:'Doc',pub:'Your Drive · edited Dec 9',by:'Added by you',conf:'Your own',names:['care card template','template','care cards']},
+ 'src-soil':{t:'Soil mix for succulents',ty:'Web',pub:'greenbench-nursery.example · Sep 2026',by:'Found by Sorrel · Dec 14',conf:'Medium',names:['soil recipe','soil mix','soil','recipe']}};
+let S=fresh();
+const U={numbers:false,pick:null,confirm:null,history:[],nav:[],order:[],numMap:[],mic:'off',consented:false,wake:false,wakeWord:'hey sorrel',armedUntil:0,muted:false,gestured:false,lastPlace:null,lastFocus:null,mode:'tapped',raw:'',announced:{}};
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition||null;
+if(!SR)U.mic='unsupported';
+
+/* ================= helpers ================= */
+const G=id=>S.goals.find(g=>g.id===id),T=id=>S.todos.find(t=>t.id===id),D=id=>S.decisions.find(d=>d.id===id);
+function srcOf(id){return SRC[id]||S.extraSrc[id]}
+function pendingDecisions(){return S.decisions.filter(d=>d.st==='pending').sort((a,b)=>(a.tier==='urgent'?0:1)-(b.tier==='urgent'?0:1)||a.since-b.since)}
+const ageText=x=>x.tier==='urgent'&&x.due!=null?(x.due-S.now>0?'due '+clock(x.due)+' · '+dur(x.due-S.now)+' left':'deadline passed '+dur(S.now-x.due)+' ago'):'waiting '+dur(S.now-x.since);
+const ageAttr=x=>x.tier==='urgent'&&x.due!=null?'data-due="'+x.due+'"':'data-since="'+x.since+'"';
+function note(who,x,d,undo,extra){const e=Object.assign({id:'l'+Math.random().toString(36).slice(2,8),who,x,d,m:S.now,undo,s:1},extra||{});S.log.unshift(e);return e}
+const modeWord=()=>({voice:'by voice',sim:'by voice (demo)',typed:'by typing',tapped:'by tapping'})[U.mode]||'by tapping';
+const ACT={you:['You','sq','a-you'],sorrel:['Sorrel','ci','a-sorrel'],gate:['Policy gate','di','a-gate'],system:['System','tr','a-system']};
+const actor=w=>{const a=ACT[w];return '<span class="actor '+a[2]+'"><i class="sh '+a[1]+'" aria-hidden="true"></i>'+a[0]+'</span>'};
+const TIERS={alone:['Acts alone','logged, undoable'],approval:['Needs approval','policy gate holds it'],urgent:['Urgent','real deadline']};
+const tier=(t,extra)=>'<span class="tier t-'+t+'"><i class="tsh '+t+'" aria-hidden="true"></i>'+TIERS[t][0]+(extra?' · '+esc(extra):'')+'</span>';
+
+const PLACES=[
+ {id:'home',place:'home',label:'Home',names:['home','home screen','start','dashboard','overview']},
+ {id:'know',place:'know',label:'Know',names:['know','research','knowledge','sources','research folder']},
+ {id:'do',place:'do',label:'Do',names:['do','do space','work']},
+ {id:'goals',place:'do',section:'goals',label:'Goals',names:['goals','my goals','goal list']},
+ {id:'todos',place:'do',section:'todos',label:'To-dos',names:['to dos','todos','to do','tasks','to do list','task list']},
+ {id:'decisions',place:'do',section:'decisions',label:'Decisions',names:['decisions','decide','approvals','decision queue','decision','queue']},
+ {id:'make',place:'make',label:'Make',names:['make','studio','designs','make space']},
+ {id:'log',place:'log',label:'Log',names:['log','the log','activity','what happened','audit','audit log']}];
+
+const HOMEDEF={
+ 'hm-dec':{t:'Decisions waiting',names:['decisions card','decisions waiting'],go:'pl-decisions'},
+ 'hm-goal':{t:'Sell out Saturday market',names:['market progress','goal card','progress card'],go:'g1'},
+ 'pk-square':{t:'Square login runs out at 16:30',reason:'It has a real deadline today and blocks card sales at the market.',names:['square card','square reminder','login reminder'],go:'d2',when:()=>D('d2').st==='pending'},
+ 'pk-juniper':{t:'Juniper Co-op is waiting on your deck',reason:'Their buyer fills spring shelves this week; after Thursday it likely slips a season.',names:['juniper card','juniper reminder','co op card'],go:'d3',when:()=>D('d3').st==='pending'},
+ 'pk-care':{t:'Buyers keep asking for care cards',reason:'All three research sources mention them, and your template is saved.',names:['care cards','care card tip','care'],go:'src-care'},
+ 'pk-preorder':{t:'A preorder has to start by Thursday',reason:'Sorrel proposed it for the market goal; after Thursday a 24-hour window no longer fits.',names:['preorder card','preorder reminder'],go:'g5',when:()=>G('g5').st==='proposed'},
+ 'pk-weather':{t:'Saturday: dry, 14°C, light wind',reason:'The market is outdoors and you asked about tent weights last week.',names:['weather','forecast','saturday weather'],go:null},
+ 'pk-etsy':{t:'Etsy shop views up 18% this week',reason:'Your listing is about to go live, so traffic matters now.',names:['etsy views','shop views','views'],go:'d1'},
+ 'pk-photo':{t:'The albo photo is due Thursday',reason:'The Etsy listing and the market deck both wait on that one photo.',names:['photo card','albo card','photo reminder'],go:'t4',when:()=>T('t4').st==='open'},
+ 'pk-supplier':{t:'Terracotta supplier raised prices 6%',reason:'It changes the numbers for your spring catalog goal.',names:['supplier','terracotta','supplier news'],go:'t7'}};
+/* Sorrel's ranking of what matters now, highest first. Only candidates whose `when` holds are offered. */
+const RANK=['pk-square','pk-juniper','pk-care','pk-preorder','pk-weather','pk-etsy','pk-photo','pk-supplier'];
+const SPOTW=['one','two','three','four','five','six'];
+const PINNABLE=['decision','goal','proposal','todo','source','brief','design'];
+/* what a pinned thing from elsewhere looks like on Home (kept on the spot, so it survives the thing being decided) */
+function pinMeta(id){const e=ents().find(x=>x.id===id);if(!e)return null;return {pin:'h:'+id,go:id,kind:e.kind,t:e.kind==='brief'?e.label.replace(/^Brief:\s+/,''):e.label,names:e.names.slice()}}
+function homeDef(id){if(HOMEDEF[id])return HOMEDEF[id];const sl=S.home.slots.find(x=>x&&x.pin===id);return sl?{t:sl.t,names:sl.names,go:sl.go,kind:sl.kind}:{t:id,names:[],go:null}}
+const pinnedIds=()=>S.home.slots.filter(Boolean).map(x=>x.pin);
+const spotOf=id=>{const i=S.home.slots.findIndex(x=>x&&x.pin===id);if(i>=0)return i;for(const k in S.home.picks)if(S.home.picks[k]===id)return +k;return -1};
+/* Refill: pinned spots are never touched. A pick stays in its spot while it still matters; open spots get the next ranked candidate. */
+function homeRefill(){
+ const H=S.home,pinned=pinnedIds(),pinnedGo=H.slots.filter(Boolean).map(x=>x.go||homeDef(x.pin).go).filter(Boolean);
+ const ok=id=>{const d=HOMEDEF[id];return d&&!H.hidden.includes(id)&&!pinned.includes(id)&&!(d.go&&pinnedGo.includes(d.go))&&(!d.when||d.when())};
+ for(let i=0;i<H.slots.length;i++){if(H.slots[i]||(H.picks[i]&&!ok(H.picks[i]))){delete H.picks[i]}}
+ const used=new Set(Object.values(H.picks));
+ for(let i=0;i<H.slots.length;i++){if(H.slots[i]||H.picks[i])continue;const nx=RANK.find(id=>ok(id)&&!used.has(id));if(nx){H.picks[i]=nx;used.add(nx)}}
+}
+function homeCards(){homeRefill();const L=[];S.home.slots.forEach((sl,i)=>{if(sl)L.push({id:sl.pin,slot:i,pinned:true});else if(S.home.picks[i])L.push({id:S.home.picks[i],slot:i,pinned:false})});return L}
+
+const DESIGNS={deck:{t:'Market deck',names:['deck','market deck','slides','presentation','the deck']},doc:{t:'Saturday booth plan',names:['doc','document','booth plan','saturday booth plan']},video:{t:'Booth walkthrough',names:['video','booth walkthrough','walkthrough']}};
+
+/* ================= entity registry (everything addressable) ================= */
+function ents(){
+ const L=[];
+ PLACES.forEach(p=>L.push({id:'pl-'+p.id,kind:'place',place:p.place,section:p.section||null,label:p.label,names:p.names,verbs:['open']}));
+ pendingDecisions().forEach(d=>L.push({id:d.id,kind:'decision',place:'do',section:'decisions',label:d.t,names:d.names,verbs:['open','approve','accept','deny','why','wait','ask','read','select']}));
+ if(S.trust.offer)L.push({id:'offer',kind:'offer',place:'do',section:'decisions',label:'Trust offer: let Sorrel publish listings on its own',names:['offer','trust offer','trust'],verbs:['open','approve','accept','deny','why','read']});
+ S.goals.filter(g=>g.st==='proposed').forEach(g=>L.push({id:g.id,kind:'proposal',place:'do',section:'goals',label:g.t,names:g.names,verbs:['open','accept','deny','why','wait','read','select']}));
+ S.goals.filter(g=>g.st==='active').forEach(g=>L.push({id:g.id,kind:'goal',place:'do',section:'goals',label:g.t,names:g.names,verbs:['open','read','select']}));
+ S.todos.forEach(t=>L.push({id:t.id,kind:'todo',place:'do',section:'todos',label:t.t,names:t.names,verbs:t.st==='done'?['open','read','why']:['open','done','move','read','select','why']}));
+ homeCards().forEach(c=>{const def=homeDef(c.id);L.push({id:c.id,kind:'home',place:'home',slot:c.slot,label:def.t,names:def.names.concat(['spot '+(c.slot+1),'spot '+SPOTW[c.slot]]),verbs:c.pinned?['open','unpin','read','why']:['open','pin','notthis','read','why']})});
+ Object.keys(SRC).concat(Object.keys(S.extraSrc)).forEach(id=>{const s=srcOf(id);L.push({id,kind:'source',place:'know',label:s.t,names:s.names,verbs:S.saved.includes(id)?['open','unsave','read','why']:['open','save','read','why']})});
+ S.briefs.forEach(b=>L.push({id:b.id,kind:'brief',place:'know',label:'Brief: '+b.q,names:['brief','the brief','research brief',b.q.toLowerCase().replace(/[^a-z0-9 ]/g,'')],verbs:['open','read']}));
+ Object.keys(DESIGNS).forEach(k=>L.push({id:'mk-'+k,kind:'design',place:'make',label:DESIGNS[k].t,names:DESIGNS[k].names,verbs:k==='deck'?['open','read','share']:['open','read']}));
+ if(S.open==='deck'){
+  L.push({id:'el-title',kind:'element',place:'make',label:'Slide '+(S.slide+1)+' title',names:['title','heading','headline','slide title'],verbs:['open','read']});
+  L.push({id:'el-body',kind:'element',place:'make',label:'Slide '+(S.slide+1)+' text',names:['body','body text','text','subtitle'],verbs:['open','read']});
+  if(S.sugg.st==='pending')L.push({id:'sg1',kind:'suggestion',place:'make',label:'Sorrel’s suggested title for slide 2',names:['suggestion','sorrels suggestion','suggested title','the suggestion'],verbs:['open','approve','accept','deny','read','why']});
+ }
+ S.log.filter(e=>e.undo&&!e.undone).forEach(e=>L.push({id:e.id,kind:'logentry',place:'log',label:e.x,names:[e.x.toLowerCase().replace(/[^a-z0-9 ]/g,' ')],verbs:['undo','read']}));
+ /* anything you can open elsewhere can be pinned to Home ("pin this", "pin the Etsy listing here") */
+ const pinned=pinnedIds();L.forEach(e=>{if(PINNABLE.includes(e.kind))e.verbs=e.verbs.concat(pinned.includes('h:'+e.id)?['unpin']:['pin'])});
+ return L;
+}
+const entById=id=>ents().find(e=>e.id===id);
+
+/* ================= grammar ================= */
+const ORD={one:1,first:1,won:1,two:2,second:2,to:2,too:2,three:3,third:3,tree:3,free:3,four:4,fourth:4,for:4,five:5,fifth:5,six:6,sixth:6,seven:7,seventh:7,eight:8,eighth:8,nine:9,ninth:9,ten:10,tenth:10};
+const ORDW=['zeroth','first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth'];
+const KINDN={decision:['decision','decisions','approval'],source:['source','sources'],goal:['goal','goals'],proposal:['proposal','suggested goal'],todo:['to do','todo','task'],home:['card','cards'],design:['design','file']};
+const STOP=new Set(['the','a','an','my','our','to','of','for','on','in','one','that','this','please','item','thing','about','with','and']);
+const PRON=/^(it|that|this|this one|that one|the one|them|those|these|those ones|these ones|those three|these three)$/;
+const VERBS=[
+ ['approve',/^(approve|okay|ok|allow|greenlight|green light|sign off on|authorize|authorise|go ahead with)\b/],
+ ['accept',/^(accept|adopt)\b/],
+ ['deny',/^(deny|decline|refuse|reject|not now|no thanks|turn down)\b/],
+ ['notthis',/^(not this|not that|not the|less like this|dismiss|hide|something else|show me something else|another one)\b/],
+ ['why',/^(why|explain|whats the reason for)\b/],
+ ['done',/^(mark|complete|finish|check off|tick off|done with)\b/],
+ ['move',/^(move|reschedule|push|postpone|shift)\b/],
+ ['unsave',/^(unsave|unstar|remove)\b/],
+ ['save',/^(save|star|bookmark|keep)\b/],
+ ['unpin',/^(unpin)\b/],
+ ['pin',/^(pin|stick)\b/],
+ ['share',/^(share|send)\b/],
+ ['select',/^(select|highlight|choose)\b/],
+ ['undo',/^(undo)\b/],
+ ['open',/^(open up|open|show me|show|go to|goto|take me to|switch to|focus on|focus|bring up|jump to|find|where is|wheres|view|look at|zoom in on|zoom to|go|navigate to|bring)\b/]];
+const PAST={approve:'approved',accept:'accepted',deny:'denied',notthis:'hidden',why:'explained',done:'marked done',move:'moved',save:'saved',unsave:'unsaved',pin:'pinned',unpin:'unpinned',share:'shared',select:'selected',open:'opened',read:'read aloud',undo:'undone',wait:'asked about waiting',ask:'asked about',cost:'priced',alt:'given alternatives'};
+const VW={approve:'approve',accept:'accept',deny:'deny',notthis:'hide',why:'explain',done:'mark done',move:'move',save:'save',unsave:'unsave',pin:'pin',unpin:'unpin',share:'share',select:'select',open:'open',read:'read',undo:'undo',wait:'ask about waiting',ask:'ask about'};
+
+function norm(s){
+ s=' '+String(s).toLowerCase().replace(/[’']/g,'').replace(/[“”"?!.,;:()]/g,' ').replace(/-/g,' ').replace(/\s+/g,' ').trim();
+ s=s.trim();
+ s=s.replace(/^(hey |ok |okay )?(sorrel|computer)\b ?/,'');
+ for(let i=0;i<3;i++)s=s.replace(/^(please |can you |could you |would you |will you |i want to |id like to |i would like to |lets |let us |go ahead and |now |and |then |um |uh |so )/,'');
+ s=s.replace(/ (please|for me|now|thanks|thank you)$/,'');
+ return s.trim();
+}
+function clean(p){p=(p||'').trim();for(let i=0;i<3;i++)p=p.replace(/^(the|a|an|my|on|to|at|about|up|me|of)\s+/,'');return p.replace(/\s+(please|now|for me|up|again)$/,'').trim()}
+function ordinalOnly(s){
+ let t=s.replace(/^(the |number |option |no |pick |choice |#)+/,'').replace(/( one| please| thanks)$/,'').trim();
+ if(/^\d{1,2}$/.test(t))return +t;
+ if(ORD[t])return ORD[t];
+ if((t==='last'||t==='the last')&&U.pick)return U.pick.ids.length;
+ return null;
+}
+function parseOrd(p){
+ let m=p.match(/^(?:the )?(?:number |no )?(\d{1,2}|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|one|two|three|four|five|six|seven|eight|nine|ten)(?: (.+))?$/);
+ let n,rest;
+ if(m){n=m[1];rest=(m[2]||'').trim()}
+ else{m=p.match(/^(.+?) (?:number )?(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)$/);if(!m)return null;n=m[2];rest=m[1]}
+ if(rest==='one'||rest==='ones')rest='';
+ let kind=null;
+ if(rest){for(const k in KINDN){if(KINDN[k].includes(rest)){kind=k;break}}if(!kind)return null}
+ return {n:/^\d+$/.test(n)?+n:(n==='last'?-1:ORD[n]),kind};
+}
+const wb=(hay,needle)=>new RegExp('(^| )'+needle.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'( |$)').test(hay);
+const toks=s=>s.split(/\s+/).filter(w=>w&&!STOP.has(w));
+const nn=s=>s.toLowerCase().replace(/[’']/g,'').replace(/[^a-z0-9$ ]/g,' ').replace(/\s+/g,' ').trim();
+function score(phrase,list){
+ const p=nn(phrase),pt=toks(p);if(!pt.length)return [];
+ const res=[];
+ for(const e of list){let best=0;
+  for(const n0 of [e.label].concat(e.names)){const n=nn(n0);if(!n)continue;
+   if(n===p)best=Math.max(best,100);
+   else if(wb(p,n))best=Math.max(best,50+n.length);
+   else if(wb(n,p))best=Math.max(best,48+p.length);
+   else{const nt=toks(n);const hit=pt.filter(w=>nt.some(x=>x===w||(x.length>3&&w.length>3&&(x.startsWith(w)||w.startsWith(x))))).length;const r=hit/pt.length;if(r>=.5)best=Math.max(best,Math.round(r*36))}}
+  if(best>0){if(e.place===S.place)best+=3;res.push([e.id,best])}}
+ res.sort((a,b)=>b[1]-a[1]);if(!res.length)return [];
+ const top=res[0][1];score.top=top;return res.filter(r=>r[1]>=top-2).map(r=>r[0]);
+}
+function contextList(verb,kind){
+ const E=ents(),ok=e=>e&&e.verbs.includes(verb)&&(!kind||e.kind===kind||(kind==='decision'&&e.kind==='decision'))&&(e.kind!=='place'||verb==='open')&&e.kind!=='logentry'||(e&&e.kind==='logentry'&&verb==='undo');
+ let L=U.order.map(id=>E.find(e=>e.id===id)).filter(ok);
+ if(S.section&&S.place==='do'){const sec=L.filter(e=>e.section===S.section);if(sec.length)L=sec}
+ if(!L.length)L=E.filter(e=>ok(e)&&e.kind!=='place');
+ return [...new Set(L.map(e=>e.id))];
+}
+function resolve(verb,phrase){
+ const E=ents(),ok=e=>e&&e.verbs.includes(verb);
+ const by=id=>E.find(e=>e.id===id);
+ /* a Home card stands in for the thing it points at: "the Etsy listing" on Home, then "approve it" */
+ const via=f=>{if(f&&f.kind==='home'&&!ok(f)){const g=by(homeDef(f.id).go);if(g&&ok(g))return g}return null};
+ if(!phrase){
+  const f=by(S.focus);if(f&&ok(f)&&f.kind!=='place')return {ids:[f.id]};
+  const vg=via(f);if(vg)return {ids:[vg.id]};
+  const L=contextList(verb);
+  if(!L.length)return {err:{out:'Nothing here can be '+PAST[verb]+'.',kind:'err'}};
+  return {ids:L};
+ }
+ if(PRON.test(phrase)){
+  if(/them|those|these/.test(phrase)&&S.selection.length)return {ids:S.selection.filter(id=>ok(by(id))),all:true};
+  const f=by(S.focus);if(f&&ok(f))return {ids:[f.id]};
+  const vg=via(f);if(vg)return {ids:[vg.id]};
+  return resolve(verb,'');
+ }
+ if(/^(all|everything|all of them|all three|them all|every one|all decisions|all of it)$/.test(phrase))return {ids:contextList(verb),all:true};
+ const o=parseOrd(phrase);
+ if(o){
+  if(U.numbers&&!o.kind){const id=U.numMap[o.n-1];if(!id)return {err:{out:'There is no number '+o.n+' on screen.',kind:'err'}};const e=by(id);if(!ok(e)){if(verb==='pin'&&e.verbs.includes('unpin'))return {err:{out:'Number '+o.n+', “'+e.label+'”, is already pinned. Pinned things stay put.'}};return {err:{out:'Number '+o.n+' is “'+e.label+'”. It can’t be '+PAST[verb]+'.',kind:'err'}}}return {ids:[id]}}
+  const L=contextList(verb,o.kind);const n=o.n===-1?L.length:o.n;const id=L[n-1];
+  if(!id)return {err:{out:'There is no '+(ORDW[n]||n+'th')+' one to '+(VW[verb]||verb)+' here.',kind:'err'}};
+  return {ids:[id]};
+ }
+ const sc=score(phrase,E.filter(ok));const top=score.top||0;
+ if(!sc.length){
+  const gone=score(phrase,S.decisions.filter(d=>d.st!=='pending').map(d=>({id:d.id,label:d.t,names:d.names,place:'do'})));
+  if(gone.length){const d=D(gone[0]);return {err:{out:'“'+d.t+'” was already '+(d.st==='withdrawn'?'published and then taken down':d.st)+'. It is in the Log.',kind:'err'}}}
+  const any=score(phrase,E);
+  if(any.length){const e=by(any[0]);return {err:{out:'“'+e.label+'” can’t be '+PAST[verb]+'. It accepts: '+e.verbs.map(v=>VW[v]||v).join(', ')+'.',kind:'err',focus:e.id}}}
+  return {err:{out:'I didn’t find “'+phrase+'”. Say “show numbers”, or pick from Try saying.',kind:'err'}};
+ }
+ return {ids:sc,fuzzy:top<40};
+}
+
+/* ================= command rules ================= */
+const RULES=[
+ [/^(help|what can i say|what can i do|commands|show commands|options)$/,()=>{openSide();return {out:'Opened Try saying. The strip under the captions also changes with what is in focus.',say:'Here is what you can say.'}}],
+ [/^((show|turn on|add) (the )?numbers|numbers( on)?|number (them|everything)|show labels)$/,()=>{U.numbers=true;return {out:'Numbers on. Say “click 3”, or a verb and a number, like “pin 4”.',say:'Numbers on.'}}],
+ [/^((hide|turn off|remove|clear) (the )?numbers|numbers off|hide labels)$/,()=>{U.numbers=false;return {out:'Numbers off.',say:'Numbers off.'}}],
+ [/^(undo|undo that|undo it|undo last|take that back|revert|revert that|undo the last one)$/,()=>undoLast()],
+ [/^(go back|back|previous screen|return)$/,()=>goBack()],
+ [/^(scroll|page) (down|up)( a bit| more)?$|^(scroll)$/,m=>{const d=/up/.test(m[0])?-1:1;scrollStage(d);return {out:'Scrolled '+(d>0?'down':'up')+'.'}}],
+ [/^(dark mode|go dark|lights off|turn on dark mode|dark theme)$/,()=>{setTheme('dark');return {out:'Dark mode on.',say:'Dark mode.'}}],
+ [/^(light mode|lights on|turn on light mode|light theme)$/,()=>{setTheme('light');return {out:'Light mode on.',say:'Light mode.'}}],
+ [/^(mute|be quiet|quiet|voice off|mute replies|stop talking|silence)$/,()=>{setMuted(true);return {out:'Spoken replies muted. Captions continue.'}}],
+ [/^(unmute|voice on|replies on|talk to me|speak up)$/,()=>{setMuted(false);return {out:'Spoken replies on.',say:'Replies on.'}}],
+ [/^(stop listening|mic off|microphone off|turn off the mic|turn off the microphone)$/,()=>{micOff();return {out:'Microphone off. Tap and type still work.',say:'Mic off.'}}],
+ [/^(hands free( on)?|turn on hands free|wake word on|always listen)$/,()=>setWake(true)],
+ [/^(hands free off|turn off hands free|wake word off|push to talk)$/,()=>setWake(false)],
+ [/^(let an hour pass|skip (ahead )?an hour|fast forward( an hour)?|wait an hour|an hour later)$/,()=>passHour()],
+ [/^stop$/,()=>{if(S.playing){S.playing=false;return {out:'Paused.'}}if(window.speechSynthesis)speechSynthesis.cancel();return {out:'Stopped.'}}],
+ [/^(read|read it|read that|read this|read it out|read aloud|read it to me|read that to me|read this to me|read to me|read me that|read it out loud)$/,()=>readTarget(null)],
+ [/^read (?:me )?(?:out )?(.+?)(?: to me| out| aloud| out loud)?$/,m=>readTarget(m[1])],
+ [/^(?:click|tap|press|pick|choose|hit|activate|select number|open number|number) (?:on )?(?:number )?(\w+)$/,m=>clickNum(m[1])],
+ [/^(select|choose|highlight) (all|everything|all three|all of them|them all|all decisions|all the decisions)$/,()=>selectAll()],
+ [/^(clear|deselect|unselect)( the)?( selection| all)?$|^clear selection$/,()=>{S.selection=[];return {out:'Selection cleared.'}}],
+ [/^(next|next slide|forward|next page|go forward)$/,()=>slideStep(1)],
+ [/^(previous|previous slide|prev slide|back a slide|last slide|previous page|slide back)$/,()=>slideStep(-1)],
+ [/^(?:go to |show |open )?(?:the )?slide (\w+)$/,m=>slideGo(m[1])],
+ [/^make (?:the |it |that |this )?(?:(title|heading|headline|body|text|body text|subtitle) )?(bigger|larger|smaller|bold|not bold|unbold|plain|huge|tiny|regular)$/,m=>formatEl(m[1],m[2])],
+ [/^(bigger|larger|smaller|bolder)$/,m=>formatEl(null,m[1]==='bolder'?'bold':m[1])],
+ [/^(?:change|set|rename|retitle|update) (?:the )?(?:slide )?(?:title|heading|headline)(?: to| as)? (.+)$/,m=>renameTitle(m[1])],
+ [/^(?:play|pause)(?: the)?(?: video| playback| it)?$/,m=>togglePlay(/pause/.test(m[0]))],
+ [/^(?:ask sorrel|ask)\b ?(.*)$/,m=>askSorrel(m[1].trim())],
+ [/^(why|why this|why that|why is this here|explain|explain this|explain that|whats the reason|why this one)$/,()=>verbOn('why','')],
+ [/^why (?:is |are |did |does |do )?(.+?)(?: here| there| needed| waiting| happening)?$/,m=>verbOn('why',m[1])],
+ [/^(what if i wait|what happens if i wait|what if we wait|can it wait|what if i dont|what if i say no|what if i leave it)$/,()=>verbOn('wait','')],
+ [/^(what does it cost|how much|what will it cost|cost)$/,()=>verbOn('cost','')],
+ [/^(another option|other options|alternatives?|any other option|is there another way)$/,()=>verbOn('alt','')],
+ [/^((revoke|cancel|take back|withdraw) (the )?trust|stop publishing on your own)$/,()=>revokeTrust()],
+ [/^(yes trust it|trust it|yes trust sorrel|let sorrel do it|accept the offer|accept trust|turn on trust|yes let sorrel do it)$/,()=>S.trust.offer?perform('accept',['offer']):{out:'There is no trust offer right now.',kind:'err'}],
+ [/^(cancel|never mind|nevermind)$/,()=>({out:'Nothing to cancel.'})],
+ [/^(yes|yeah|yep|no|nope|confirm|confirmed)$/,()=>({out:'Nothing is waiting for a yes or no right now.',kind:'err'})],
+ [/^(mark|finish|complete) (.+?) (?:as )?(done|complete|finished)$/,m=>verbOn('done',m[2])],
+ /* Home: "pin the deck to spot 3", "put the Etsy listing here" */
+ [/^(?:pin|stick|put) (.+?) (?:to|in|on|at|into) (?:spot|slot|space|position|place) (?:number )?(\w+)$/,m=>{const n=/^\d+$/.test(m[2])?+m[2]:ORD[m[2]];if(!n)return null;return verbOn('pin',m[1],{spot:n})}],
+ [/^(?:pin|stick) (?:it|this|that) (?:to|in|on|at|into) (?:spot|slot|space|position|place) (?:number )?(\w+)$/,m=>{const n=/^\d+$/.test(m[1])?+m[1]:ORD[m[1]];if(!n)return null;return verbOn('pin','',{spot:n})}],
+ [/^put (.+?) (?:here|on home|on the home screen|on my home screen)$/,m=>verbOn('pin',m[1])],
+];
+
+/* ================= interpret ================= */
+function interpret(s){
+ if(!s)return {out:'Heard only the wake word. Go ahead.',kind:'ask'};
+ if(U.confirm){
+  if(/^(confirm|confirmed|yes|yes confirm|yes please|yep|yeah|do it|go ahead|confirm it|i confirm|yes approve|yes approve it|ok confirm|okay confirm)$/.test(s))return doConfirm();
+  /* a repeated "approve" (or a recogniser echo of it) is never taken as the confirm: the confirm is a different word on purpose */
+  if(/^(approve|approve it|approve that|approve this|send it|publish it|ok|okay)$/.test(s))return {out:'Still waiting: say “confirm” to approve “'+U.confirm.label+'”, or “cancel”. A second “approve” does not count as the confirm.',kind:'ask',say:'Say confirm, or cancel.'};
+  if(/^(cancel|no|nope|stop|never mind|nevermind|dont|not yet|wait|hold on|deny|no dont)$/.test(s)){const l=U.confirm.label;U.confirm=null;return {out:'Cancelled. “'+l+'” is still waiting, unchanged.',say:'Cancelled.'}}
+  if(!/^(why|what if|ask|read|how much|what does|another)/.test(s))U.confirm=null;
+ }
+ if(U.pick){
+  if(/^(cancel|never mind|nevermind|none|none of them|stop|no|neither)$/.test(s)){U.pick=null;return {out:'Cancelled. Nothing changed.',say:'Cancelled.'}}
+  const n=ordinalOnly(s);
+  if(n){if(n<1||n>U.pick.ids.length)return {out:'There are '+U.pick.ids.length+' matches. Say a number from 1 to '+U.pick.ids.length+'.',kind:'ask'};const p=U.pick;U.pick=null;return perform(p.verb,[p.ids[n-1]],p.args)}
+  if(!VERBS.some(v=>v[1].test(s))&&!RULES.some(r=>r[0].test(s))){
+   const E=ents().filter(e=>U.pick.ids.includes(e.id));const sc=score(clean(s),E);
+   if(sc.length===1){const p=U.pick;U.pick=null;return perform(p.verb,sc,p.args)}
+   if(sc.length>1&&sc.length<U.pick.ids.length){U.pick.ids=sc;return {out:'Still '+sc.length+' matches. Which one?',kind:'ask',say:'Still '+sc.length+'. Which one?'}}
+  }
+  U.pick=null;
+ }
+ for(const r of RULES){const m=s.match(r[0]);if(m){const o=r[1](m,s);if(o)return o}}
+ for(const [v,re] of VERBS){const m=s.match(re);if(m)return verbOn(v,s.slice(m[0].length).trim())}
+ return verbOn('open',s);
+}
+function verbOn(verb,phrase,a0){
+ const args=Object.assign({},a0||{});phrase=(phrase||'').trim();
+ if(verb==='pin'||verb==='unpin')phrase=phrase.replace(/\s+(up here|here|there|to home|on home|to the home screen|on the home screen|to my home screen|from home|off home|from the home screen)$/,'').replace(/^(here|it here|this here|that here)$/,'this');
+ if(verb==='move'){const m=phrase.match(/^(.*?)\s*(?:to|until|till|for|on)\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|today|next week)$/);if(!m)return {out:'Move it to when? Try “move it to Friday”.',kind:'ask'};phrase=m[1];args.day=m[2]}
+ if(verb==='done')phrase=phrase.replace(/\s+(as )?(done|complete|completed|finished)$/,'');
+ if(verb==='notthis'){if(/^not the /.test(phrase))phrase=phrase.slice(8);if(/^(this|that|it|one)?$/.test(clean(phrase)))phrase=''}
+ if(verb==='share'&&/deck|it|that|this|juniper|^$/.test(phrase)){const d=D('d3');if(d&&d.st==='pending')return perform('approve',['d3']);return {out:'The deck was already '+(d.st==='approved'?'sent to Juniper Co-op':d.st)+'. Details are in the Log.',kind:'err'}}
+ phrase=clean(phrase);
+ if(phrase==='')phrase='';
+ if(verb==='cost'||verb==='alt'){const f=entById(S.focus);if(f&&['decision','proposal'].includes(f.kind))return explain(f,verb);return {out:'Focus a decision first, for example “the Etsy listing”.',kind:'ask'}}
+ if(verb==='wait'||verb==='why'){if(!phrase){const f=entById(S.focus);if(f&&f.verbs.includes('why'))return explain(f,verb);if(verb==='wait'){const r=resolve('wait','');if(r.err)return r.err;if(r.ids.length===1)return explain(entById(r.ids[0]),verb);return askWhich('wait',r.ids,args)}const r=resolve('why','');if(r.err)return r.err;if(r.ids.length===1)return explain(entById(r.ids[0]),'why');return askWhich('why',r.ids,args)}}
+ /* "pin X" where X is already pinned: say so, instead of pinning the next-best name match */
+ let already=null;if((verb==='pin'||verb==='notthis')&&phrase&&!PRON.test(phrase)&&!parseOrd(phrase)){const u=score(phrase,ents().filter(e=>e.verbs.includes('unpin')));if(u.length)already={id:u[0],top:score.top}}
+ const r=resolve(verb,phrase);
+ if(already&&(r.err||already.top>(score.top||0))){const e=entById(already.id);const hid=e.kind==='home'?e.id:'h:'+e.id;if(verb==='notthis')return {out:'You pinned “'+homeDef(hid).t+'”, so Sorrel won’t swap it. Say “unpin” to give the spot back to Sorrel.',kind:'err'};return {out:'“'+homeDef(hid).t+'” is already pinned in '+spotName(spotOf(hid))+'. Pinned things stay put.'}}
+ if(r.err){if(r.err.focus){S.focus=r.err.focus;moveTo(entById(r.err.focus))}return r.err}
+ if((verb==='pin'||verb==='unpin')&&r.ids){const pn=pinnedIds();r.ids=[...new Set(r.ids.map(id=>{if(pn.includes('h:'+id))return 'h:'+id;if(verb==='pin'){for(const k in S.home.picks){if(HOMEDEF[S.home.picks[k]].go===id)return S.home.picks[k]}}return id}))]}
+ if(r.fuzzy&&['approve','accept','deny','done','notthis','undo','share','move','pin','unpin','save','unsave'].includes(verb))return askWhich(verb,r.ids,args,true);
+ if(r.ids.length===1)return perform(verb,r.ids,args);
+ if(r.all)return perform(verb,r.ids,args);
+ return askWhich(verb,r.ids,args);
+}
+function askWhich(verb,ids,args,fuzzy){
+ U.pick={verb,ids,args};
+ const E=ents();const es=ids.map(id=>E.find(e=>e.id===id)).filter(Boolean);
+ const places=[...new Set(es.map(e=>e.place))],secs=[...new Set(es.map(e=>e.section))];
+ pushNav();
+ if(places.length===1){S.place=places[0];S.section=places[0]==='do'&&secs.length===1?secs[0]:(places[0]==='do'?null:S.section);}
+ S.focus=null;
+ if(fuzzy&&es.length===1)return {out:'Not sure I heard that right. Did you mean “'+es[0].label+'”? Say “one” to '+(VW[verb]||verb)+' it, or “cancel”.',kind:'ask',say:'Did you mean '+shortLabel(es[0].label)+'? Say one, or cancel.',pick:true};
+ return {out:(verb==='wait'?es.length+' things are waiting on you':es.length+' things can be '+PAST[verb])+'. Which one? Say a number or a name.',kind:'ask',say:'Which one? '+es.map((e,i)=>(i+1)+': '+shortLabel(e.label)).join('. '),pick:true};
+}
+const SHORT={'Publish the Etsy listing at $85':'Etsy listing at $85','Renew the expired Square login':'Square login (urgent)','Send the market deck to Juniper Co-op':'Deck to Juniper Co-op'};
+const shortLabel=l=>SHORT[l]||l.replace(/^Brief:\s+/,'').split(' · ')[0].slice(0,44);
+
+/* ================= perform ================= */
+function perform(verb,ids,args){
+ args=args||{};
+ const E=ents();
+ if(ids.length>1){
+  if(verb==='approve'||verb==='accept')return batchApprove(ids);
+  if(verb==='select'){S.selection=ids.slice();return {out:'Selected '+ids.length+'. Say “approve them”, “deny them” or “clear selection”.'}}
+  if(verb==='deny'){const done=ids.map(id=>perform('deny',[id])).length;S.selection=[];return {out:'Denied '+done+'. Each is in the Log with Undo.',say:'Denied '+done+'.'}}
+  return askWhich(verb,ids,args);
+ }
+ const e=E.find(x=>x.id===ids[0]);if(!e)return {out:'That is no longer here.',kind:'err'};
+ switch(verb){
+  case 'open':return openEnt(e);
+  case 'select':{const i=S.selection.indexOf(e.id);if(i>=0)S.selection.splice(i,1);else S.selection.push(e.id);moveTo(e,true);return {out:(i>=0?'Unselected: ':'Selected: ')+e.label+'. '+S.selection.length+' selected.'}}
+  case 'approve':case 'accept':
+   if(e.kind==='decision')return askConfirm(D(e.id));
+   if(e.kind==='proposal')return acceptProposal(G(e.id));
+   if(e.kind==='offer')return acceptOffer();
+   if(e.kind==='suggestion')return acceptSugg();
+   break;
+  case 'deny':
+   if(e.kind==='decision')return denyDecision(D(e.id));
+   if(e.kind==='proposal')return rejectProposal(G(e.id));
+   if(e.kind==='offer')return declineOffer();
+   if(e.kind==='suggestion')return rejectSugg();
+   break;
+  case 'why':case 'wait':return explain(e,verb);
+  case 'read':return readEnt(e);
+  case 'done':return todoDone(T(e.id));
+  case 'move':return todoMove(T(e.id),args.day);
+  case 'save':case 'unsave':return toggleSave(e.id,verb==='save');
+  case 'pin':return pinCard(e.id,args.spot);
+  case 'unpin':return unpinCard(e.id);
+  case 'notthis':return hideCard(e.id);
+  case 'share':return perform('approve',['d3']);
+  case 'undo':{const le=S.log.find(x=>x.id===e.id);return le?applyUndo(le):{out:'Nothing to undo.'}}
+ }
+ return {out:'“'+e.label+'” can’t do that.',kind:'err'};
+}
+function pushNav(){U.nav.push({place:S.place,section:S.section,focus:S.focus,open:S.open,slide:S.slide});if(U.nav.length>30)U.nav.shift()}
+function moveTo(e,keep){
+ if(!e)return;
+ if(!keep)pushNav();
+ S.place=e.place;
+ if(e.kind==='place'){S.section=e.section||null;S.focus=null;if(e.place==='make'&&e.id==='pl-make')S.open=null;return}
+ S.section=e.section||(e.place==='do'?S.section:null);
+ if(e.kind==='design')S.open=e.id.slice(3);
+ if(e.kind==='element'||e.kind==='suggestion')S.open='deck';
+ S.focus=e.id;
+}
+const ACCEPTS={
+ decision:['approve that','deny it','why this?','what if I wait?','read it to me'],
+ proposal:['accept it','not now','why this?','what if I wait?'],
+ goal:['read it to me','go back'],
+ todo:['mark it done','move it to Friday','why this?','read it to me'],
+ todoDone:['why this?','read it to me','undo'],
+ home:['pin it','not this','why this?','open it'],
+ homePinned:['open it','unpin it','why this?','read it to me'],
+ source:['save it','why this?','read it to me'],
+ sourceSaved:['unsave it','why this?','read it to me'],
+ brief:['read it to me','ask Sorrel what sells in winter'],
+ design:['open it','read it to me'],
+ deck:['next slide','make the title bigger','share it'],
+ element:['make it bigger','make it smaller','make it bold','read it to me'],
+ suggestion:['accept it','reject it','why this?'],
+ offer:['yes, trust it','not now','why this?'],
+ logentry:['undo it','read it to me'],
+ place:[]};
+function acceptsFor(e){
+ if(!e)return [];
+ if(e.kind==='todo'&&T(e.id).st==='done')return ACCEPTS.todoDone;
+ if(e.kind==='home')return pinnedIds().includes(e.id)?ACCEPTS.homePinned:ACCEPTS.home;
+ if(PINNABLE.includes(e.kind)){const a=(ACCEPTS[e.kind]||[]).slice();if(e.kind==='todo'&&T(e.id).st==='done')return ACCEPTS.todoDone;if(e.kind==='source'&&S.saved.includes(e.id))return ACCEPTS.sourceSaved.concat(pinnedIds().includes('h:'+e.id)?[]:['pin it to Home']);if(e.kind==='design'&&e.id==='mk-deck')return ACCEPTS.deck;return a.concat(pinnedIds().includes('h:'+e.id)?[]:['pin it to Home'])}
+ if(e.kind==='source')return S.saved.includes(e.id)?ACCEPTS.sourceSaved:ACCEPTS.source;
+ if(e.kind==='design'&&e.id==='mk-deck')return ACCEPTS.deck;
+ return ACCEPTS[e.kind]||[];
+}
+function openEnt(e){
+ if(e.kind==='home'&&S.focus===e.id&&homeDef(e.id).go){const g=homeDef(e.id).go,t=entById(g);if(t)return openEnt(t);const d=D(g);if(d){moveTo(entById('pl-log'));return {out:'“'+d.t+'” was '+d.st+'. It is in the Log; the pin stays on Home until you unpin it.'}}}
+ moveTo(e);
+ if(e.kind==='place'){
+  const sum=placeSummary(e);
+  return {out:e.label+(sum?': '+sum:'')+'.',say:e.label+'.'};
+ }
+ const acc=acceptsFor(e);
+ return {out:'In focus: '+e.label+'.'+(acc.length?' You can say '+acc.slice(0,3).map(a=>'“'+a+'”').join(', ')+'.':''),say:shortLabel(e.label)+'.'};
+}
+function placeSummary(e){
+ const pd=pendingDecisions();
+ if(e.id==='pl-decisions'||e.id==='pl-do')return pd.length+' waiting'+(pd.length?', oldest '+dur(S.now-Math.min.apply(null,pd.map(d=>d.since))):'');
+ if(e.id==='pl-goals'){const pr=S.goals.filter(g=>g.st==='proposed').length;return S.goals.filter(g=>g.st==='active').length+' active'+(pr?', '+pr+' proposed by Sorrel':'')}
+ if(e.id==='pl-todos')return S.todos.filter(t=>t.st==='open').length+' open';
+ if(e.id==='pl-know')return S.saved.length+' saved sources';
+ if(e.id==='pl-log')return S.log.length+' entries';
+ return '';
+}
+
+/* ---- decisions ---- */
+function askConfirm(d){
+ if(!d||d.st!=='pending')return {out:'That decision is no longer waiting.',kind:'err'};
+ const e=entById(d.id);moveTo(e,S.focus===d.id);
+ U.confirm={ids:[d.id],label:d.t,ext:d.ext};
+ return {out:'Confirm needed: approve “'+d.t+'”? '+d.ext+' Say “confirm” or “cancel”.',kind:'ask',say:'Approve '+shortLabel(d.t)+'? '+(d.tier==='urgent'?'This is urgent. ':'')+'Say confirm, or cancel.'};
+}
+function batchApprove(ids){
+ const ds=ids.map(D).filter(d=>d&&d.st==='pending');
+ const urg=ds.filter(d=>d.tier==='urgent'),rest=ds.filter(d=>d.tier!=='urgent');
+ const others=ids.filter(id=>!D(id));
+ others.forEach(id=>{const e=entById(id);if(e&&e.kind==='proposal')acceptProposal(G(id),true)});
+ if(!rest.length){if(urg.length)return askConfirm(urg[0]);return {out:'Accepted '+others.length+'.'}}
+ if(rest.length===1){const r=askConfirm(rest[0]);if(urg.length)r.out+=' Urgent items are confirmed one at a time, so “'+urg[0].t+'” stays waiting.';return r}
+ pushNav();S.place='do';S.section='decisions';S.focus=null;
+ U.confirm={ids:rest.map(d=>d.id),label:rest.length+' decisions',ext:rest.map(d=>d.ext).join(' ')};
+ const u=urg.length?' Urgent items are confirmed one at a time, so “'+urg[0].t+'” stays waiting.':'';
+ return {out:'Confirm needed: approve '+rest.length+' decisions ('+rest.map(d=>shortLabel(d.t)).join(', ')+')? Each acts outside this workspace.'+u+' Say “confirm” or “cancel”.',kind:'ask',say:'Approve '+rest.length+' decisions?'+(urg.length?' The urgent one stays separate.':'')+' Say confirm, or cancel.'};
+}
+function doConfirm(){
+ const c=U.confirm;U.confirm=null;
+ const outs=c.ids.map(id=>approveDecision(D(id)));
+ S.selection=[];
+ let out=outs.map(o=>o.out).join(' ');
+ if(S.trust.offer&&!S.trust.offerShown){S.trust.offerShown=true;S.focus='offer';out+=' Sorrel is offering to handle listings like this on its own. Say “yes, trust it” or “not now”.'}
+ return {out,say:outs.length>1?'Approved '+outs.length+'.':outs[0].say,who:'ui'};
+}
+function approveDecision(d){
+ if(!d||d.st!=='pending')return {out:'',say:''};
+ d.st='approved';d.at=S.now;
+ const by='You approved '+modeWord()+' · Policy gate: '+(d.tier==='urgent'?'urgent, needs you':'needs approval');
+ let out='';
+ if(d.kind==='publish'){note('sorrel','Published the Etsy listing at $85',by,{k:'unpublish',id:d.id});const t=T('t1');out='Approved. Sorrel published the listing at $85. Undo takes it down.'}
+ else if(d.kind==='credential'){note('system','Opened Square’s sign-in page. Waiting for you to sign in there.',by,null,{noundo:'A sign-in page opened; nothing to reverse.'});S.todos.unshift({id:'t9',g:'g1',t:'Sign in on Square’s page (only you can)',owner:'you',st:'open',due:'16:30',names:['sign in','square sign in','sign in on square']});out='Approved. Square’s sign-in page is open. Only you can sign in; Sorrel never sees the password.'}
+ else if(d.kind==='share'){note('sorrel','Sent the market deck to Juniper Co-op',by,null,{noundo:'Sent mail can’t be unsent.'});out='Approved. Sorrel sent the deck to Juniper Co-op. Sent mail can’t be unsent.'}
+ const k=d.kind;S.trust.counts[k]=(S.trust.counts[k]||0)+1;
+ if(S.trust.counts[k]>=3&&!S.trust.granted[k]&&!S.trust.declined[k]&&k==='publish'){S.trust.offer={kind:k,since:S.now};S.trust.offerShown=false}
+ S.focus=null;
+ return {out,say:'Approved. '+(d.kind==='publish'?'Listing published.':d.kind==='share'?'Deck sent.':'Sign-in page open.')};
+}
+function denyDecision(d){
+ d.st='denied';
+ if(U.confirm&&U.confirm.ids.includes(d.id))U.confirm=null;
+ note('you','Denied: '+d.t,'You '+modeWord()+' · Sorrel will not do it',{k:'restoreDec',id:d.id});
+ moveTo(entById('pl-decisions'),true);S.place='do';S.section='decisions';S.focus=null;
+ return {out:'Denied “'+d.t+'”. Sorrel won’t do it. Say “undo” to bring it back.',say:'Denied.'};
+}
+/* ---- proposals ---- */
+function acceptProposal(g,quiet){g.st='active';g.p=0;g.owner='sorrel';note('you','Accepted Sorrel’s proposed goal: '+g.t,'You '+modeWord(),{k:'unaccept',id:g.id});if(!quiet){S.place='do';S.section='goals';S.focus=g.id}return {out:'Accepted “'+g.t+'”. It is now an active goal, marked as suggested by Sorrel.',say:'Goal accepted.'}}
+function rejectProposal(g){g.st='rejected';note('you','Said not now to Sorrel’s goal: '+g.t,'You '+modeWord()+' · Sorrel will not suggest it again',{k:'unreject',id:g.id});S.focus=null;return {out:'Not now: “'+g.t+'”. Sorrel won’t suggest it again. Say “undo” to bring it back.',say:'Okay, not now.'}}
+/* ---- trust ---- */
+function acceptOffer(){const k=S.trust.offer.kind;S.trust.granted[k]=true;S.trust.offer=null;note('you','Let Sorrel publish listings within your $70 price floor without asking','You '+modeWord()+' · earned after 3 approvals · revocable',{k:'revoke',kind:k});S.focus=null;return {out:'Done. Sorrel now publishes listings inside your price floor on its own. Each one is logged with Undo. Say “revoke trust” any time.',say:'Trust granted. You can revoke it any time.'}}
+function declineOffer(){const k=S.trust.offer.kind;S.trust.declined[k]=true;S.trust.offer=null;note('you','Declined the offer to let Sorrel publish listings on its own','You '+modeWord()+' · Sorrel keeps asking',{k:'reoffer',kind:k});S.focus=null;return {out:'Okay. Sorrel will keep asking before it publishes.',say:'Okay, it will keep asking.'}}
+function revokeTrust(){if(!S.trust.granted.publish)return {out:'Sorrel has no earned trust to revoke right now.',kind:'err'};delete S.trust.granted.publish;note('you','Revoked Sorrel’s permission to publish listings alone','You '+modeWord());return {out:'Revoked. Publishing goes back to needing your approval.',say:'Trust revoked.'}}
+/* ---- suggestions & slides ---- */
+function acceptSugg(){const sl=S.slides[S.sugg.slide];const prev=sl.t;sl.t=S.sugg.to;S.sugg.st='accepted';note('you','Accepted Sorrel’s title for slide 2','You '+modeWord(),{k:'sugg',prev});S.slide=S.sugg.slide;S.focus='el-title';return {out:'Slide 2 title is now “'+sl.t+'”.',say:'Accepted.'}}
+function rejectSugg(){S.sugg.st='rejected';note('you','Rejected Sorrel’s title for slide 2','You '+modeWord(),{k:'suggr'});S.focus=null;return {out:'Rejected. Slide 2 keeps its title.',say:'Rejected.'}}
+function ensureDeck(){if(S.open!=='deck'){pushNav();S.place='make';S.open='deck';S.section=null}S.place='make'}
+function slideStep(d){ensureDeck();const n=Math.max(0,Math.min(S.slides.length-1,S.slide+d));const edge=n===S.slide;S.slide=n;S.focus=null;return {out:edge?'Already on slide '+(n+1)+' of '+S.slides.length+'.':'Slide '+(n+1)+' of '+S.slides.length+': '+S.slides[n].t+'.',say:'Slide '+(n+1)+'.'}}
+function slideGo(w){const n=/^\d+$/.test(w)?+w:ORD[w];if(!n)return null;ensureDeck();if(n<1||n>S.slides.length)return {out:'The deck has '+S.slides.length+' slides.',kind:'err'};S.slide=n-1;S.focus=null;return {out:'Slide '+n+': '+S.slides[n-1].t+'.',say:'Slide '+n+'.'}}
+function formatEl(which,how){
+ ensureDeck();
+ const body=(which&&/body|text|subtitle/.test(which))||(!which&&S.focus==='el-body');
+ const sl=S.slides[S.slide];const field=body?'bsize':'size';
+ if(/bold|plain|regular/.test(how)){if(body)return {out:'Bold applies to titles in this demo.',kind:'err'};const prev=sl.bold;sl.bold=!/not|un|plain|regular/.test(how);note('you','Slide '+(S.slide+1)+' title '+(sl.bold?'bold':'regular'),'You '+modeWord(),{k:'fmt',slide:S.slide,field:'bold',prev});S.focus='el-title';return {out:'Title is '+(sl.bold?'bold':'regular weight')+' now.',say:sl.bold?'Bold.':'Regular.'}}
+ const step=body?2:6,max=body?28:72,min=body?14:24;let d=/bigger|larger|huge/.test(how)?step:-step;if(how==='huge')d=step*2;if(how==='tiny')d=-step*2;
+ const prev=sl[field];sl[field]=Math.max(min,Math.min(max,prev+d));
+ S.focus=body?'el-body':'el-title';
+ if(sl[field]===prev)return {out:'That is as '+(d>0?'big':'small')+' as it goes ('+prev+'px).',kind:'err'};
+ note('you','Slide '+(S.slide+1)+' '+(body?'text':'title')+' size '+prev+' → '+sl[field]+'px','You '+modeWord(),{k:'fmt',slide:S.slide,field,prev});
+ return {out:(body?'Text':'Title')+' '+(d>0?'bigger':'smaller')+': '+prev+' → '+sl[field]+'px. Say “undo” to put it back.',say:d>0?'Bigger.':'Smaller.'};
+}
+function renameTitle(t){ensureDeck();const m=U.raw.match(/(?:title|heading|headline)\s+(?:to|as)\s+(.+)$/i);let txt=(m?m[1]:t).trim().replace(/[.!?]+$/,'');txt=cap1(txt);const sl=S.slides[S.slide];const prev=sl.t;sl.t=txt;note('you','Slide '+(S.slide+1)+' title → “'+txt+'”','You '+modeWord(),{k:'rename',slide:S.slide,prev});S.focus='el-title';return {out:'Title changed to “'+txt+'”.',say:'Title changed.'}}
+function togglePlay(pause){if(S.open!=='video'){pushNav();S.place='make';S.open='video'}S.playing=pause?false:!S.playing;return {out:S.playing?'Playing the booth walkthrough (a mock timeline).':'Paused.'}}
+/* ---- todos, sources, home ---- */
+function todoDone(t){if(t.st==='done')return {out:'“'+t.t+'” is already done.'};t.st='done';const g=G(t.g);if(g)g.p=Math.min(100,g.p+6);note('you','Finished: '+t.t,'You '+modeWord(),{k:'reopen',id:t.id});S.focus=t.id;S.place='do';S.section='todos';return {out:'Done: “'+t.t+'”.'+(g?' '+g.t+' is at '+g.p+'%.':''),say:'Marked done.'}}
+const DAYS={monday:'Mon',tuesday:'Tue',wednesday:'Wed',thursday:'Thu',friday:'Fri',saturday:'Sat',sunday:'Sun',tomorrow:'Wed',today:'Today','next week':'Next week'};
+function todoMove(t,day){const prev=t.due||'none';t.due=DAYS[day]||cap1(day);note(t.owner==='you'?'you':'you','Moved “'+t.t+'” to '+t.due,'You '+modeWord(),{k:'move',id:t.id,prev:t.due&&prev==='none'?null:prev});S.focus=t.id;S.place='do';S.section='todos';return {out:'Moved “'+t.t+'” from '+prev+' to '+t.due+'.',say:'Moved to '+(day==='tomorrow'?'tomorrow':cap1(day))+'.'}}
+function toggleSave(id,on){const s=srcOf(id);const i=S.saved.indexOf(id);if(on&&i<0){S.saved.push(id);note('you','Saved “'+s.t+'” to Market research','You '+modeWord(),{k:'unsave',id})}else if(!on&&i>=0){S.saved.splice(i,1);note('you','Removed “'+s.t+'” from Market research','You '+modeWord(),{k:'resave',id})}else return {out:'“'+s.t+'” is already '+(on?'saved':'not saved')+'.'};S.place='know';S.focus=id;return {out:(on?'Saved':'Removed')+' “'+s.t+'”'+(on?' to Market research, with where it came from.':'.'),say:on?'Saved.':'Removed.'}}
+const spotName=i=>'spot '+(i+1);
+const homeSnap=()=>JSON.stringify(S.home);
+const pickLabel=id=>id&&HOMEDEF[id]?HOMEDEF[id].t:'';
+/* Pin: a Sorrel pick is pinned where it stands; anything else takes the spot you name, the focused pick's spot,
+   or the open spot / lowest-ranked pick. Pinned spots are never taken. */
+function pinCard(id,spot){
+ const H=S.home;homeRefill();const snap=homeSnap();
+ if(pinnedIds().includes(id))return {out:'“'+homeDef(id).t+'” is already pinned in '+spotName(spotOf(id))+'. Pinned things stay put.'};
+ let i=-1,from='';
+ const pickSpot=Object.keys(H.picks).find(k=>H.picks[k]===id);
+ let meta;
+ if(pickSpot!=null&&!spot){i=+pickSpot;meta={pin:id}}
+ else{
+  meta=HOMEDEF[id]?{pin:id}:pinMeta(id);if(!meta)return {out:'That can’t be pinned.',kind:'err'};
+  if(spot){if(spot<1||spot>H.slots.length)return {out:'Home has spots 1 to '+H.slots.length+'.',kind:'err'};i=spot-1;if(H.slots[i])return {out:spotName(i)+' holds “'+homeDef(H.slots[i].pin).t+'”, which you pinned. Pins don’t move each other: unpin it first, or pick another spot.',kind:'err',say:'That spot is pinned.'}}
+  else{const f=S.place==='home'&&S.focus&&Object.keys(H.picks).find(k=>H.picks[k]===S.focus);
+   if(f!=null&&f!==false)i=+f;
+   else{const open=H.slots.findIndex((x,k)=>!x&&!H.picks[k]);
+    if(open>=0)i=open;
+    else{const ks=Object.keys(H.picks).map(Number).sort((a,b)=>RANK.indexOf(H.picks[b])-RANK.indexOf(H.picks[a]));if(ks.length)i=ks[0]}}}
+  if(i<0)return {out:'All '+H.slots.length+' spots are pinned. Unpin one first, for example “unpin the goal card”.',kind:'err',say:'Every spot is pinned. Unpin one first.'};
+  from=H.picks[i]&&H.picks[i]!==id?H.picks[i]:'';
+ }
+ if(pickSpot!=null&&+pickSpot!==i)delete H.picks[pickSpot];
+ H.slots[i]=meta;delete H.picks[i];delete H.offered[i];
+ homeRefill();
+ const t=homeDef(meta.pin).t;
+ note('you','Pinned “'+t+'” to Home, '+spotName(i),'You '+modeWord()+' · pinned things never move',{k:'homeSnap',snap});
+ const stay=S.place!=='home';
+ if(!stay){S.focus=meta.pin}
+ return {out:'Pinned “'+t+'” in '+spotName(i)+'. It stays there until you unpin it.'+(from?' Sorrel’s pick “'+pickLabel(from)+'” went back in its queue.':'')+(stay?' You are still here; it is waiting on Home.':''),say:'Pinned to '+spotName(i)+'.'};
+}
+function unpinCard(id){
+ const H=S.home;if(!id.startsWith('h:')&&!HOMEDEF[id]&&pinnedIds().includes('h:'+id))id='h:'+id;
+ const i=H.slots.findIndex(x=>x&&x.pin===id);if(i<0)return {out:'That is not pinned.',kind:'err'};
+ const snap=homeSnap(),t=homeDef(id).t;
+ H.slots[i]=null;homeRefill();const nw=H.picks[i];if(nw)H.fresh[i]=Date.now();
+ note('you','Unpinned “'+t+'” from '+spotName(i),'You '+modeWord(),{k:'homeSnap',snap});
+ if(S.place==='home')S.focus=nw||null;
+ return {out:'Unpinned “'+t+'”. '+(nw?'Sorrel filled '+spotName(i)+' with “'+pickLabel(nw)+'”: '+HOMEDEF[nw].reason:spotName(i)+' is open; nothing else needs you right now.'),say:'Unpinned.'};
+}
+function hideCard(id){
+ const H=S.home;const k=Object.keys(H.picks).find(x=>H.picks[x]===id);
+ if(k==null)return {out:pinnedIds().includes(id)?'You pinned that one, so it stays. Say “unpin” to let Sorrel use the spot.':'Only Sorrel’s picks can be hidden.',kind:'err'};
+ const i=+k,snap=homeSnap();
+ H.hidden.push(id);delete H.picks[i];homeRefill();const nw=H.picks[i];
+ if(nw){H.offered[i]=id;H.fresh[i]=Date.now()}
+ note('you','Not this: “'+HOMEDEF[id].t+'”','You '+modeWord()+' · Sorrel offered '+(nw?'“'+HOMEDEF[nw].t+'”':'nothing else'),{k:'homeSnap',snap});
+ S.place='home';S.focus=nw||null;
+ return {out:nw?'Okay, not that. Sorrel offers “'+HOMEDEF[nw].t+'” in '+spotName(i)+' instead, because: '+HOMEDEF[nw].reason:'Okay. '+cap1(spotName(i))+' is open: Sorrel has nothing else that matters right now.',say:nw?'Okay. How about: '+HOMEDEF[nw].t+'?':'Okay. Nothing else right now.'};
+}
+/* ---- explain / ask ---- */
+function explain(e,verb){
+ let who='sorrel',ans='',q={why:'Why this?',wait:'What if I wait?',cost:'What does it cost?',alt:'Another option?'}[verb]||'Why this?';
+ if(e.kind==='decision'){const d=D(e.id);ans=verb==='wait'?d.wait:verb==='cost'?d.cost:verb==='alt'?d.alt:d.why}
+ else if(e.kind==='proposal'){const g=G(e.id);ans=verb==='wait'?g.wait:verb==='cost'?g.cost:verb==='alt'?'Or I could fold it into the next goal review instead.':g.why+' Cost: '+g.cost}
+ else if(e.kind==='offer'&&verb==='wait'){ans='Nothing changes. I keep asking before each publish, and the offer stays here.'}
+ else if(e.kind==='offer'){ans='You approved 3 listing publishes in a row, each inside your $70 floor. I would publish only listings at or above the floor, log each one, and you can undo any of them or revoke this.'}
+ else if(e.kind==='todo'){const t=T(e.id);if(t.owner==='sorrel'){who='gate';ans='Tier: acts alone. It is a draft or a lookup, nothing leaves the workspace, and it can be undone, so policy lets Sorrel do it and log it.'}else{ans='This is your to-do for “'+(G(t.g)||{t:''}).t+'”. Sorrel does not act on your to-dos.'}}
+ else if(e.kind==='home'){const def=homeDef(e.id);ans=pinnedIds().includes(e.id)?'You pinned this in '+spotName(spotOf(e.id))+', so it stays put. Sorrel only fills the spots you leave open.':def.reason+(S.home.offered[spotOf(e.id)]?' I offered it after you said not this to “'+pickLabel(S.home.offered[spotOf(e.id)])+'”.':'')}
+ else if(e.kind==='source'){const s=srcOf(e.id);ans=s.by+'. '+s.pub+'. Confidence: '+s.conf+'.'}
+ else if(e.kind==='suggestion'){ans='The deck goes to Juniper next. A buyer reads titles first, and this one says what they get.'}
+ else {return {out:'Nothing to explain about “'+e.label+'”.',kind:'err'}}
+ (S.threads[e.id]=S.threads[e.id]||[]).push({who:'you',x:q},{who,x:ans});
+ moveTo(e,S.focus===e.id);
+ return {out:(who==='gate'?'Policy gate: ':'Sorrel: ')+ans,say:ans,who};
+}
+function askSorrel(q){
+ q=q.replace(/^(sorrel )/,'').trim();
+ if(!q)return {out:'What should I ask Sorrel? Try “ask Sorrel why” or “ask Sorrel what sells in winter”.',kind:'ask'};
+ if(/^(why|about)\b/.test(q)){const rest=clean(q.replace(/^(why|about)\b/,'').replace(/^(is|are|did|does|this|that|it)\b/,'').trim());if(!rest||PRON.test(rest))return verbOn('why','');return verbOn('why',rest)}
+ if(/wait/.test(q))return verbOn('wait','');
+ if(/cost|how much/.test(q))return verbOn('cost','');
+ if(/(another|other) (option|way)|alternative|instead/.test(q))return verbOn('alt','');
+ const n=S.briefs.length+1,id='br'+n,a='x'+n;
+ const topic=q.replace(/^(what|which|how|where|when|who)\s+/,'');
+ S.extraSrc[a+'1']={t:cap1(topic)+': market reports',ty:'Web',pub:'makersalmanac.example · Dec 2026',by:'Found by Sorrel · just now',conf:'Medium',names:[topic+' report']};
+ S.extraSrc[a+'2']={t:'Your own sales, last winter',ty:'Data',pub:'Your Square history · Dec 2025 to Feb 2026',by:'Read by Sorrel · just now',conf:'High: your data',names:['last winter sales','sales history']};
+ S.briefs.unshift({id,q:cap1(q.replace(/\s+$/,''))+'?',a:'Last winter your best sellers were small succulents and gift sets, and the reports agree: gift-ready bundles under $25 lead from December to February [1][2]. Bigger plants slow down when it is cold out [1].',src:[a+'1',a+'2'],at:S.now,conf:'Medium. One report and your own sales agree.'});
+ note('sorrel','Researched “'+q+'” and wrote a brief','Policy gate: acts-alone tier (read-only research)');
+ pushNav();S.place='know';S.focus=id;
+ return {out:'Sorrel: I wrote a brief in Know with 2 sources. Gift bundles under $25 led last winter.',say:'Gift bundles under 25 dollars led last winter. The brief is in Know.',who:'sorrel'};
+}
+/* ---- read ---- */
+function textOf(e){
+ switch(e.kind){
+  case 'decision':{const d=D(e.id);return d.t+'. '+TIERS[d.tier][0]+', '+ageText(d)+'. '+d.why}
+  case 'proposal':{const g=G(e.id);return 'Sorrel proposes: '+g.t+'. '+g.why+' Waiting '+dur(S.now-g.since)+'.'}
+  case 'goal':{const g=G(e.id);return g.t+'. '+g.p+' percent done. '+S.todos.filter(t=>t.g===g.id&&t.st==='open').length+' open to-dos.'}
+  case 'todo':{const t=T(e.id);return t.t+'. '+(t.owner==='you'?'Yours':'Sorrel’s, acts alone')+'. '+(t.st==='done'?'Done.':t.due?'Due '+t.due+'.':'')}
+  case 'home':{const d=homeDef(e.id);return cap1(spotName(spotOf(e.id)))+'. '+d.t+'. '+(pinnedIds().includes(e.id)?'Pinned by you.':'Sorrel picked it: '+d.reason)}
+  case 'source':{const s=srcOf(e.id);return s.t+'. '+s.ty+'. '+s.pub+'. '+s.by+'.'}
+  case 'brief':{const b=S.briefs.find(x=>x.id===e.id);return b.q+' '+b.a.replace(/\[\d\]/g,'')}
+  case 'design':return e.id==='mk-doc'?'Saturday booth plan. Setup at 7. Front table: pots under 20 dollars. Back shelf: rare cuttings. A care card goes in every bag.':e.id==='mk-deck'?'Market deck, 3 slides. '+S.slides.map((s,i)=>'Slide '+(i+1)+': '+s.t).join('. '):'Booth walkthrough, 40 seconds, 4 tracks.'
+  case 'element':{const sl=S.slides[S.slide];return e.id==='el-title'?sl.t:sl.b}
+  case 'suggestion':return 'Sorrel suggests changing slide 2’s title to: '+S.sugg.to
+  case 'offer':return 'Sorrel offers to publish listings within your price floor without asking. You can revoke it.'
+  default:return e.label
+ }
+}
+function readEnt(e){const t=textOf(e);if(e.kind!=='place')moveTo(e,S.focus===e.id);return {out:'Reading: '+t,say:t,who:e.kind==='brief'?'sorrel':'ui'}}
+function readTarget(phrase){
+ if(phrase){phrase=clean(phrase);if(PRON.test(phrase))phrase='';}
+ if(phrase){const r=resolve('read',phrase);if(r.err)return r.err;if(r.ids.length>1)return askWhich('read',r.ids,{});return readEnt(entById(r.ids[0]))}
+ const f=entById(S.focus);if(f)return readEnt(f);
+ if(S.place==='make'&&S.open==='deck')return readEnt(entById('mk-deck'));
+ if(S.place==='do'){const pd=pendingDecisions();const t=pd.length+' decisions waiting. '+pd.map((d,i)=>(i+1)+': '+d.t+', '+ageText(d)).join('. ');return {out:'Reading: '+t,say:t}}
+ const t={home:'Home. '+homeCards().map(c=>spotName(c.slot)+', '+(c.pinned?'pinned':'Sorrel picked')+': '+homeDef(c.id).t).join('. '),know:'Know. '+S.briefs[0].q+' '+S.briefs[0].a.replace(/\[\d\]/g,''),make:'Make. Market deck, Saturday booth plan, booth walkthrough.',log:'Log. '+S.log.slice(0,3).map(l=>ACT[l.who][0]+': '+l.x).join('. '),do:'Do.'}[S.place];
+ return {out:'Reading: '+t,say:t};
+}
+/* ---- numbers, select, nav ---- */
+function clickNum(w){
+ const n=/^\d+$/.test(w)?+w:ORD[w];if(!n)return null;
+ if(!U.numbers){U.numbers=true;return {out:'Numbers were hidden, so here they are. Say “click '+n+'” again.',kind:'ask',say:'Numbers on. Say it again.'}}
+ const id=U.numMap[n-1];if(!id)return {out:'There is no number '+n+' on screen.',kind:'err'};
+ return openEnt(entById(id));
+}
+function selectAll(){
+ let ids;
+ if(S.place==='do'&&S.section&&S.section!=='decisions')ids=ents().filter(e=>e.section===S.section&&e.verbs.includes('select')).map(e=>e.id);
+ else ids=pendingDecisions().map(d=>d.id);
+ if(!ids.length)return {out:'Nothing to select here.',kind:'err'};
+ S.selection=ids;
+ if(!(S.place==='do'&&S.section)){pushNav();S.place='do';S.section='decisions'}
+ S.focus=null;
+ return {out:'Selected '+ids.length+'. Say “approve them”, “deny them” or “clear selection”.',say:ids.length+' selected.'};
+}
+function goBack(){const p=U.nav.pop();if(!p)return {out:'Nothing to go back to.'};Object.assign(S,p);return {out:'Back.',say:'Back.'}}
+function scrollStage(d){const st=$('#stage');st.scrollBy({top:d*st.clientHeight*.6,behavior:RM.matches?'auto':'smooth'})}
+/* ---- time ---- */
+function passHour(){
+ S.now+=60;S.hours++;let did='';
+ const t=S.todos.find(x=>x.owner==='sorrel'&&x.st==='open'&&x.tier==='alone');
+ if(t){t.st='done';note('sorrel',(t.id==='t6'?'Shortlisted three site themes':'Collected supplier prices from 4 vendors'),'Policy gate: acts-alone tier (lookup, nothing external)',{k:'agentDone',id:t.id});did=' Sorrel finished “'+t.t+'” on its own: acts-alone tier, logged, undoable.'}
+ else did=' Sorrel had nothing it is allowed to do alone, so it waited.';
+ const pd=pendingDecisions();const old=pd.length?Math.max.apply(null,pd.map(d=>S.now-d.since)):0;
+ const r={out:'An hour passed.'+did+(pd.length?' Waits got older: the oldest is now '+dur(old)+'.':''),say:'An hour passed.'};
+ setTimeout(checkUrgent,400);
+ return r;
+}
+/* ---- undo ---- */
+function undoLast(){
+ /* "undo" means the most recent thing done in this session. If that can't be reversed, say so instead of silently reaching further back. */
+ const last=S.log.find(x=>x.s&&!x.undone&&!/^Undid: /.test(x.x));
+ if(last&&!last.undo)return {out:'The last action, “'+last.x+'”, can’t be undone'+(last.noundo?': '+last.noundo.replace(/\.$/,'')+'.':'.')+' To undo something older, say “show the log”, then “undo” and its name or number.',kind:'err',say:'That one can’t be undone.'};
+ if(last)return applyUndo(last);
+ const e=S.log.find(x=>x.undo&&!x.undone);
+ if(!e)return {out:'Nothing left that can be undone. Some actions, like sent mail, can’t be.',kind:'err'};
+ return {out:'Nothing you did this session is left to undo. Older entries, like “'+e.x+'”, can be undone from the Log by name or number.',kind:'err',say:'Nothing left to undo from this session.'}}
+function applyUndo(e){
+ const u=e.undo;let msg='';
+ switch(u.k){
+  case 'agentDone':{const t=T(u.id);t.st='open';msg='“'+t.t+'” is open again.';break}
+  case 'unpublish':{const d=D(u.id);d.st='withdrawn';msg='Listing taken down. Anyone who already viewed it saw it.';break}
+  case 'restoreDec':{const d=D(u.id);d.st='pending';msg='“'+d.t+'” is waiting again.';break}
+  case 'unaccept':case 'unreject':{const g=G(u.id);g.st='proposed';msg='“'+g.t+'” is back as a proposal.';break}
+  case 'revoke':{delete S.trust.granted[u.kind];msg='Trust revoked. Publishing needs approval again.';break}
+  case 'reoffer':{delete S.trust.declined[u.kind];S.trust.offer={kind:u.kind,since:S.now};msg='The trust offer is back.';break}
+  case 'sugg':{S.slides[S.sugg.slide].t=u.prev;S.sugg.st='pending';msg='Slide 2 title restored; the suggestion is back.';break}
+  case 'suggr':{S.sugg.st='pending';msg='The suggestion is back.';break}
+  case 'reopen':{const t=T(u.id);t.st='open';const g=G(t.g);if(g)g.p=Math.max(0,g.p-6);msg='“'+t.t+'” is open again.';break}
+  case 'move':{const t=T(u.id);t.due=u.prev;msg='“'+t.t+'” is due '+(u.prev||'whenever')+' again.';break}
+  case 'unsave':{S.saved=S.saved.filter(x=>x!==u.id);msg='Removed from Market research.';break}
+  case 'resave':{S.saved.push(u.id);msg='Saved again.';break}
+  case 'homeSnap':{S.home=JSON.parse(u.snap);S.home.fresh={};msg='Home is back the way it was.';break}
+  case 'fmt':{S.slides[u.slide][u.field]=u.prev;S.slide=u.slide;msg='Formatting restored.';break}
+  case 'rename':{S.slides[u.slide].t=u.prev;S.slide=u.slide;msg='Title restored to “'+u.prev+'”.';break}
+ }
+ e.undone={m:S.now};
+ note('you','Undid: '+e.x,'You '+modeWord());
+ return {out:'Undone: '+e.x+'. '+msg,say:'Undone.'};
+}
+
+/* ================= run pipeline ================= */
+function run(raw,mode){
+ const said=String(raw||'').trim();if(!said)return;
+ U.mode=mode||'typed';U.raw=said;U.gestured=true;
+ dismissAnnounce();
+ let res;
+ try{res=interpret(norm(said))}catch(err){console.error(err);res={out:'Something went wrong with that command.',kind:'err'}}
+ if(!res)res={out:'I didn’t catch a command in that.',kind:'err'};
+ U.history.unshift({said,mode:U.mode,at:S.now,out:res.out,kind:res.kind||'ok'});U.history=U.history.slice(0,50);
+ setHeard(said,false,mode);setDid(res.out,res.who||'ui',res.kind);
+ render();
+ if(res.say)speak(res.say);
+}
+function tap(verb,id){
+ const e=entById(id);
+ U.mode='tapped';U.gestured=true;
+ /* a tap elsewhere ends a pending choice; a pending confirm survives only questions about it (same rule as voice) */
+ U.pick=null;if(U.confirm&&!['why','wait'].includes(verb))U.confirm=null;
+ dismissAnnounce();
+ let res;
+ try{res=perform(verb,[id],{})}catch(err){console.error(err);res={out:'Something went wrong.',kind:'err'}}
+ const label=(VW[verb]||verb);
+ U.history.unshift({said:cap1(label)+(e?' · '+shortLabel(e.label):''),mode:'tapped',at:S.now,out:res.out,kind:res.kind||'ok'});
+ setHeard('(tapped) '+cap1(label)+(e?': '+e.label:''),false,'tapped');setDid(res.out,res.who||'ui',res.kind);
+ render();
+ if(res.say)speak(res.say);
+}
+let simT=null;
+function simulate(text){
+ clearTimeout(simT);
+ if(RM.matches){run(text,'sim');return}
+ const w=text.split(' ');let i=0;$('#cap').classList.add('capturing');
+ const step=()=>{i++;setHeard(w.slice(0,i).join(' '),i<w.length,'sim');if(i<w.length)simT=setTimeout(step,95);else simT=setTimeout(()=>{$('#cap').classList.remove('capturing');run(text,'sim')},160)};
+ step();
+}
+
+/* ================= captions & speech out ================= */
+function setHeard(t,interim,mode){const h=$('#heard');h.textContent=interim?t+' …':'“'+t+'”';h.className='txt '+(interim?'interim':'final');$('#heardWho').lastChild.textContent=mode==='typed'?'Typed':mode==='tapped'?'Tapped':'Heard'}
+function setDid(t,who,kind){const w=who==='sorrel'?'<i class="sh ci" aria-hidden="true"></i>Sorrel':who==='gate'?'<i class="sh di" aria-hidden="true"></i>Policy gate':who==='system'?'<i class="sh tr" aria-hidden="true"></i>System':kind==='ask'?'Asks':'Did';$('#didWho').innerHTML=w;const d=$('#did');d.textContent=t;d.style.color=kind==='err'?'var(--urgent)':kind==='ask'?'var(--voice)':''}
+function speak(t){
+ if(U.muted||!U.gestured||!('speechSynthesis' in window))return;
+ try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.rate=1.04;u.pitch=1;speechSynthesis.speak(u)}catch(e){}
+}
+
+/* ================= rendering ================= */
+let ORDER=[];
+function tag(id){
+ ORDER.push(id);let b='',p='';
+ if(U.pick){const i=U.pick.ids.indexOf(id);if(i>=0){b='<span class="nb big"><span class="sr">Choice </span>'+(i+1)+'</span>';p='<p class="pickhint">Say “'+(['one','two','three','four','five','six'][i]||i+1)+'” or tap this card</p>'}}
+ else if(U.numbers)b='<span class="nb"><span class="sr">Number </span>'+ORDER.length+'</span>';
+ const c=[];if(b)c.push('has-nb');if(S.focus===id)c.push('is-focus');if(U.pick&&U.pick.ids.includes(id))c.push('is-match');if(S.selection.includes(id))c.push('is-sel');
+ return {a:'data-ent="'+id+'"',b,c:c.join(' '),p};
+}
+function acceptsHTML(id){
+ if(S.focus!==id||U.pick||(U.confirm&&U.confirm.ids.includes(id)))return '';
+ const acc=acceptsFor(entById(id));if(!acc.length)return '';
+ return '<div class="accepts"><span class="al"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/></svg>Say</span>'+acc.map(a=>'<button type="button" class="say-chip" data-say="'+esc(a.replace(/[,?]/g,''))+'" data-fk="acc-'+esc(id+'-'+a)+'">'+esc(a)+'</button>').join('')+'</div>';
+}
+const btn=(verb,id,label,cls)=>'<button type="button" class="btn sm '+(cls||'')+'" data-do="'+verb+'" data-id="'+id+'" data-fk="'+verb+'-'+id+'">'+label+'</button>';
+const ttl=(id,t)=>'<button type="button" class="ttl" data-do="open" data-id="'+id+'" data-fk="open-'+id+'">'+esc(t)+'</button>';
+
+function renderStage(){
+ const crumbs=[];const P={home:'Home',know:'Know',do:'Do',make:'Make',log:'Log'};
+ crumbs.push(P[S.place]);
+ if(S.place==='do'&&S.section)crumbs.push({goals:'Goals',todos:'To-dos',decisions:'Decisions'}[S.section]);
+ if(S.place==='make'&&S.open)crumbs.push(DESIGNS[S.open].t);
+ const f=S.focus&&entById(S.focus);if(f&&f.kind!=='place'&&f.kind!=='design')crumbs.push(f.label);
+ const crumb='<div class="crumb"><span>Focus</span><span class="sepc">›</span>'+crumbs.map((c,i)=>i===crumbs.length-1?'<b>'+esc(c)+'</b>':esc(c)).join('<span class="sepc">›</span>')+(U.nav.length?'<span class="sp"></span><button type="button" class="say-chip" data-say="go back">go back</button>':'')+'</div>';
+ let body='';
+ if(S.place==='home')body=renderHome();
+ else if(S.place==='know')body=renderKnow();
+ else if(S.place==='do')body=renderDo();
+ else if(S.place==='make')body=renderMake();
+ else body=renderLog();
+ return crumb+body;
+}
+function head(title,sum){return '<div class="st-head"><h1>'+title+'</h1><span class="sum">'+sum+'</span></div>'}
+
+const SUN='<svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="20" cy="20" r="7"/><path d="M20 4v5M20 31v5M4 20h5M31 20h5M8.7 8.7l3.5 3.5M27.8 27.8l3.5 3.5M8.7 31.3l3.5-3.5M27.8 12.2l3.5-3.5"/></svg>';
+function homeBody(id){
+ const pd=pendingDecisions();
+ if(id==='hm-dec')return pd.length?'<ul class="mini">'+pd.map(d=>'<li><i class="tsh '+d.tier+'" aria-hidden="true"></i><span>'+esc(shortLabel(d.t))+'</span><span class="age'+(d.tier==='urgent'?' due':'')+'" '+ageAttr(d)+'>'+ageText(d)+'</span></li>').join('')+'</ul>':'<p>Nothing waiting on you.</p>';
+ if(id==='hm-goal'){const g=G('g1');return '<div class="row"><span class="big-n">'+g.p+'%</span><span class="meta">of the plan done</span></div><div class="prog"><i style="width:'+g.p+'%"></i></div><p class="meta">Next: '+esc(S.todos.filter(x=>x.g==='g1'&&x.st==='open').slice(0,2).map(x=>x.t).join(' · ')||'nothing open')+'</p>'}
+ if(id==='pk-square'){const d=D('d2');return '<p>Card sales at the market will not reach your books until you renew.</p><p class="age due" '+ageAttr(d)+' style="margin-top:6px">'+ageText(d)+'</p>'}
+ if(id==='pk-juniper'){const d=D('d3');return '<p>The deck is final except one suggested title. Sending it needs your confirm.</p><p class="age" '+ageAttr(d)+' style="margin-top:6px">'+ageText(d)+'</p>'}
+ if(id==='pk-care')return '<p>Every source in your research mentions them. Your template is saved in Know.</p>';
+ if(id==='pk-preorder')return '<p>About $4 of ad budget. You would bring only what is already sold.</p>';
+ if(id==='pk-weather')return '<div class="wx">'+SUN+'<div><span class="big-n">14°</span><div class="meta">Dry · wind 9 km/h · sunset 16:52</div></div></div>';
+ if(id==='pk-etsy')return '<div class="row"><span class="big-n">+18%</span><span class="meta">412 views this week</span></div>';
+ if(id==='pk-photo')return '<p>Natural light before noon works best for the variegation.</p>';
+ if(id==='pk-supplier')return '<p>Bloom &amp; Clay’s 6-inch pots go from $4.10 to $4.35 in January.</p>';
+ /* something you pinned from another place */
+ const sl=S.home.slots.find(x=>x&&x.pin===id);if(!sl)return '';const g=sl.go;
+ if(sl.kind==='decision'){const d=D(g);return d.st==='pending'?'<div class="row">'+tier(d.tier)+'<span class="age'+(d.tier==='urgent'?' due':'')+'" '+ageAttr(d)+'>'+ageText(d)+'</span></div><p style="margin-top:6px">'+esc(d.cost)+'</p>':'<p>'+esc(cap1(d.st))+(d.at!=null?' at '+clock(d.at):'')+'. It is in the Log.</p>'}
+ if(sl.kind==='goal'||sl.kind==='proposal'){const x=G(g);return x.st==='proposed'?'<p>Proposed by Sorrel, waiting for you.</p>':'<div class="row"><span class="big-n">'+x.p+'%</span><span class="meta">done</span></div><div class="prog"><i style="width:'+x.p+'%"></i></div>'}
+ if(sl.kind==='todo'){const t=T(g);return '<p>'+(t.st==='done'?'Done.':t.due?'Due '+esc(t.due)+'.':'No due date.')+' '+(t.owner==='you'?'Yours.':'Sorrel’s.')+'</p>'}
+ if(sl.kind==='source'){const x=srcOf(g);return '<p>'+esc(x.pub)+'</p><p class="meta" style="margin-top:4px">'+(S.saved.includes(g)?'Saved in Market research':'Not saved')+'</p>'}
+ if(sl.kind==='brief'){const b=S.briefs.find(x=>x.id===g);return b?'<p>'+esc(b.a.replace(/\s*\[\d\]/g,'')).slice(0,140)+'…</p>':''}
+ if(sl.kind==='design')return '<p>'+({'mk-deck':'3 slides · 1 Sorrel suggestion','mk-doc':'Doc · edited today 12:40','mk-video':'Video · 40 s'}[g]||'')+'</p>';
+ return '';
+}
+function renderHome(){
+ let h=head('Good afternoon.','Pin things where you want them. Every spot you leave open, Sorrel fills with what matters now and says why.');
+ h+='<div class="home-grid" role="list" aria-label="Home spots">';
+ const cards=homeCards();
+ S.home.slots.forEach((_,i)=>{
+  const c=cards.find(x=>x.slot===i);
+  if(!c){h+='<div class="card hc vacant" role="listitem"><div class="hc-top"><span class="spot">Spot '+(i+1)+'</span><span class="meta">open</span></div><p>Nothing else needs you right now. Say “pin” and a name to put something here, for example “pin the deck to spot '+(i+1)+'”.</p></div>';return}
+  const id=c.id,def=homeDef(id),pinned=c.pinned,t=tag(id);
+  const fresh=S.home.fresh[i]&&Date.now()-S.home.fresh[i]<1500;
+  const offered=!pinned&&S.home.offered[i];
+  const go=def.go&&(entById(def.go)||D(def.go))?def.go:null;
+  h+='<article role="listitem" class="card hc ent '+(pinned?'pinned ':'picked ')+(fresh?'fresh ':'')+t.c+'" '+t.a+' data-slot="'+i+'">'+t.b+
+   '<div class="hc-top"><span class="spot">Spot '+(i+1)+'</span>'+(pinned?'<span class="actor a-you"><i class="sh sq" aria-hidden="true"></i>Pinned by you</span>':'<span class="actor a-sorrel"><i class="sh ci" aria-hidden="true"></i>Sorrel picked</span>')+'</div>'+
+   '<h3>'+ttl(id,def.t)+'</h3>'+t.p+
+   (!pinned&&def.reason?'<div class="reason"><b>Why it’s here:</b> '+esc(def.reason)+'</div>':'')+
+   (offered?'<p class="offered">Offered after you said “not this” to '+esc(pickLabel(offered))+'.</p>':'')+
+   '<div class="body">'+homeBody(id)+'</div>'+
+   '<div class="acts">'+(go?btn('open',go,'Open'):'')+(pinned?btn('unpin',id,'Unpin','ghost'):btn('pin',id,'Pin','ghost')+btn('notthis',id,'Not this','ghost'))+'</div>'+
+   acceptsHTML(id)+'</article>';
+ });
+ h+='</div>';
+ const foot=[];
+ foot.push('<span><i class="sh sq" aria-hidden="true"></i> Pinned spots never move when Sorrel refills.</span>');
+ if(S.home.hidden.length)foot.push('<span>Not this: '+S.home.hidden.map(x=>esc(HOMEDEF[x].t)).join(', ')+'. Say “undo” to bring the last one back.</span>');
+ h+='<div class="homefoot">'+foot.join('')+'</div>';
+ return h;
+}
+
+function renderKnow(){
+ let h=head('Know','Research with sources you can trace. Sorrel writes briefs; you decide what to keep.');
+ h+='<div class="know-grid"><div class="stack">';
+ S.briefs.forEach(b=>{
+  const t=tag(b.id);
+  h+='<article class="card brief ent '+t.c+'" '+t.a+'>'+t.b+'<div class="row"><span class="actor a-sorrel"><i class="sh ci" aria-hidden="true"></i>Sorrel</span><span class="meta">Brief · written '+clock(b.at)+' · '+b.src.length+' sources</span></div>'+
+   '<h3 class="q" style="margin-top:8px">'+ttl(b.id,b.q)+'</h3><p class="a">'+esc(b.a).replace(/\[(\d)\]/g,'<span class="cite">[$1]</span>')+'</p><p class="meta" style="margin-top:8px">Confidence: '+esc(b.conf)+'</p>'+acceptsHTML(b.id)+'</article>';
+  b.src.forEach((sid,i)=>{const s=srcOf(sid),on=S.saved.includes(sid),t2=tag(sid);
+   h+='<article class="card src src-in ent '+t2.c+'" '+t2.a+'>'+t2.b+'<span class="ty">'+esc(s.ty)+'</span><div class="sb"><div class="row"><span class="cite" style="vertical-align:0">['+(i+1)+']</span><h3>'+ttl(sid,s.t)+'</h3></div><dl class="prov"><dt>From</dt><dd>'+esc(s.pub)+'</dd><dt>How</dt><dd>'+esc(s.by)+'</dd><dt>Trust</dt><dd>'+esc(s.conf)+'</dd></dl>'+acceptsHTML(sid)+'</div><button type="button" class="star '+(on?'on':'')+'" data-do="'+(on?'unsave':'save')+'" data-id="'+sid+'" data-fk="save-'+sid+'" aria-pressed="'+on+'">'+(on?'&#9733; Saved':'&#9734; Save')+'</button></article>'});
+ });
+ h+='</div><div class="stack"><div class="col-h"><h2>Market research folder</h2><span class="meta">'+S.saved.length+' saved</span></div>';
+ const unsavedOthers=Object.keys(SRC).filter(id=>!S.saved.includes(id)&&!S.briefs.some(b=>b.src.includes(id)));
+ S.saved.forEach(sid=>{const s=srcOf(sid);if(S.briefs.some(b=>b.src.includes(sid)))return;const t=tag(sid);h+='<article class="card src ent '+t.c+'" '+t.a+'>'+t.b+'<span class="ty">'+esc(s.ty)+'</span><div class="sb"><h3>'+ttl(sid,s.t)+'</h3><dl class="prov"><dt>From</dt><dd>'+esc(s.pub)+'</dd><dt>How</dt><dd>'+esc(s.by)+'</dd></dl>'+acceptsHTML(sid)+'</div><button type="button" class="star on" data-do="unsave" data-id="'+sid+'" data-fk="save-'+sid+'" aria-pressed="true">&#9733; Saved</button></article>'});
+ const inBrief=S.saved.filter(sid=>S.briefs.some(b=>b.src.includes(sid)));
+ if(inBrief.length)h+='<p class="meta">Also saved from briefs: '+inBrief.map(x=>esc(srcOf(x).t)).join(', ')+'.</p>';
+ if(unsavedOthers.length){h+='<div class="sub-h">Found by Sorrel, not saved</div>';unsavedOthers.forEach(sid=>{const s=srcOf(sid),t=tag(sid);h+='<article class="card src ent '+t.c+'" '+t.a+'>'+t.b+'<span class="ty">'+esc(s.ty)+'</span><div class="sb"><h3>'+ttl(sid,s.t)+'</h3><dl class="prov"><dt>From</dt><dd>'+esc(s.pub)+'</dd><dt>How</dt><dd>'+esc(s.by)+'</dd></dl>'+acceptsHTML(sid)+'</div><button type="button" class="star" data-do="save" data-id="'+sid+'" data-fk="save-'+sid+'" aria-pressed="false">&#9734; Save</button></article>'})}
+ h+='</div></div>';
+ return h;
+}
+
+function renderDo(){
+ const pd=pendingDecisions();
+ const sum=pd.length+' decisions waiting'+(pd.length?' · oldest '+dur(Math.max.apply(null,pd.map(d=>S.now-d.since))):'')+(pd.some(d=>d.tier==='urgent')?' · 1 urgent':'');
+ let h=head(S.section?{goals:'Goals',todos:'To-dos',decisions:'Decisions'}[S.section]:'Do',sum);
+ h+='<div class="do-grid '+(S.section?'sec':'')+'">';
+ // goals
+ const sel=s=>S.section===s?' fsec':'';
+ h+='<section class="col'+sel('goals')+'" aria-label="Goals"><div class="col-h"><h2>Goals</h2><span class="meta">say “goals”</span></div><div class="stack">';
+ S.goals.filter(g=>g.st==='active').forEach(g=>{const t=tag(g.id);const open=S.todos.filter(x=>x.g===g.id&&x.st==='open').length;
+  h+='<article class="card ent '+t.c+'" '+t.a+'>'+t.b+'<div class="row">'+(g.owner==='you'?actor('you').replace('>You<','>Your goal<'):'<span class="actor a-sorrel"><i class="sh ci" aria-hidden="true"></i>Suggested by Sorrel, accepted by you</span>')+'</div><h3 style="margin-top:7px">'+ttl(g.id,g.t)+'</h3><div class="prog"><i style="width:'+g.p+'%"></i></div><div class="meta">'+g.p+'% · '+open+' open to-do'+(open===1?'':'s')+'</div>'+acceptsHTML(g.id)+'</article>'});
+ const props=S.goals.filter(g=>g.st==='proposed');
+ if(props.length){h+='<div class="sub-h"><i class="sh ci" aria-hidden="true"></i>Proposed by Sorrel · not goals until you accept</div>';
+  props.forEach(g=>{const t=tag(g.id);h+='<article class="card proposal ent '+t.c+'" '+t.a+'>'+t.b+'<div class="row"><span class="actor a-sorrel"><i class="sh ci" aria-hidden="true"></i>Sorrel proposes</span><span class="age" data-since="'+g.since+'">waiting '+dur(S.now-g.since)+'</span></div><h3 style="margin-top:7px">'+ttl(g.id,g.t)+'</h3><p class="why">'+esc(g.why)+'</p><p class="meta" style="margin-top:4px">Under: '+esc(G(g.parent).t)+' · '+esc(g.cost)+'</p>'+thread(g.id)+'<div class="acts">'+btn('why',g.id,'Why this?','ghost')+'<span class="sp"></span>'+btn('deny',g.id,'Not now')+btn('accept',g.id,'Accept','pri')+'</div>'+acceptsHTML(g.id)+'</article>'})}
+ h+='</div></section>';
+ // todos
+ h+='<section class="col'+sel('todos')+'" aria-label="To-dos"><div class="col-h"><h2>To-dos</h2><span class="meta">say “to-dos”</span></div><div class="stack">';
+ const td=(x)=>{const t=tag(x.id);const done=x.st==='done';return '<article class="card todo ent '+(done?'done ':'')+t.c+'" '+t.a+'>'+t.b+'<span class="chk" aria-hidden="true">'+(done?'&#10003;':'')+'</span><div class="tb"><h3>'+ttl(x.id,x.t)+'</h3><div class="row" style="margin-top:5px">'+(x.owner==='sorrel'?tier(x.tier):'')+(x.due&&!done?'<span class="due">Due '+esc(x.due)+'</span>':'')+(done?'<span class="meta">Done</span>':'')+'</div>'+thread(x.id)+(done?'':'<div class="acts">'+btn('done',x.id,'Mark done','ghost')+'</div>')+acceptsHTML(x.id)+'</div></article>'};
+ h+='<div class="sub-h"><i class="sh sq" aria-hidden="true"></i>Yours</div>'+S.todos.filter(x=>x.owner==='you').map(td).join('');
+ h+='<div class="sub-h"><i class="sh ci" aria-hidden="true"></i>Sorrel’s · tier set by the policy gate</div>'+S.todos.filter(x=>x.owner==='sorrel').map(td).join('');
+ h+='<p class="meta">Sorrel’s to-dos that need approval or are urgent wait in Decisions.</p></div></section>';
+ // decisions
+ h+='<section class="col dec-col'+sel('decisions')+'" aria-label="Decisions"><div class="col-h"><h2>Decisions</h2><span class="meta">say “approve” or “deny”</span></div><div class="stack">';
+ if(S.trust.offer){const t=tag('offer');h+='<article class="card offer ent '+t.c+'" '+t.a+'>'+t.b+'<div class="row"><span class="actor a-sorrel"><i class="sh ci" aria-hidden="true"></i>Sorrel offers · earned trust</span><span class="age" data-since="'+S.trust.offer.since+'">waiting '+dur(S.now-S.trust.offer.since)+'</span></div><h3 style="margin-top:7px">'+ttl('offer','Let Sorrel publish listings on its own?')+'</h3><p class="why">You approved 3 listing publishes. Sorrel would publish only at or above your $70 floor, log each one with Undo, and you can revoke this at any time.</p>'+thread('offer')+'<div class="acts">'+btn('why','offer','Why this?','ghost')+'<span class="sp"></span>'+btn('deny','offer','Not now')+btn('accept','offer','Yes, trust it','pri')+'</div>'+acceptsHTML('offer')+'</article>'}
+ if(!pd.length)h+='<div class="empty">Nothing waiting on you. Sorrel will ask when the policy gate needs you.</div>';
+ pd.forEach(d=>{const t=tag(d.id);const conf=U.confirm&&U.confirm.ids.includes(d.id);
+  h+='<article class="card dec ent '+(d.tier==='urgent'?'urg ':'')+t.c+'" '+t.a+'>'+t.b+
+   '<div class="tierline">'+tier(d.tier)+'<span class="age'+(d.tier==='urgent'?' due':'')+'" '+ageAttr(d)+'>'+ageText(d)+'</span>'+(d.tier==='urgent'?'':'')+'</div>'+
+   '<h3>'+ttl(d.id,d.t)+'</h3>'+t.p+'<p class="why">'+esc(d.why)+'</p>'+
+   '<div class="by">'+actor('sorrel')+'<span>asked</span>'+actor('gate')+'<span>'+(d.tier==='urgent'?'raised it as urgent; it is never approved for you':'holds it for you')+'</span></div>'+
+   thread(d.id)+
+   (conf?'<div class="confirmbox" role="group" aria-label="Confirm approval"><div class="row">'+actor('gate')+'<b style="font-size:13px">Confirm required</b></div><p>'+esc(d.ext)+'</p><div class="row"><button type="button" class="btn gate sm" data-say="confirm" data-fk="confirm-'+d.id+'">Confirm approve</button><button type="button" class="btn sm" data-say="cancel" data-fk="cancel-'+d.id+'">Cancel</button><span class="meta">or say “confirm” / “cancel”</span></div></div>':
+   '<div class="acts">'+btn('why',d.id,'Why this?','ghost')+btn('wait',d.id,'What if I wait?','ghost')+'<span class="sp"></span>'+btn('deny',d.id,'Deny')+btn('approve',d.id,'Approve…','pri')+'</div>')+
+   acceptsHTML(d.id)+'</article>'});
+ const doneD=S.decisions.filter(d=>d.st!=='pending');
+ if(doneD.length)h+='<p class="meta">Decided: '+doneD.map(d=>esc(shortLabel(d.t))+' ('+d.st+')').join(' · ')+'. Details in the Log.</p>';
+ h+='</div></section></div>';
+ return h;
+}
+function thread(id){const th=S.threads[id];if(!th||!th.length)return '';return '<div class="thread">'+th.slice(-4).map(m=>'<div class="msg '+(m.who==='you'?'you':'')+'">'+actor(m.who)+'<span>'+esc(m.x)+'</span></div>').join('')+'</div>'}
+
+function renderMake(){
+ if(!S.open){
+  let h=head('Make','Documents, decks and video. Say “open the deck” to start editing by voice.');
+  h+='<div class="tiles">';
+  [['deck','#2d6a4f','Market deck','3 slides · edited yesterday · 1 Sorrel suggestion'],['doc','#8a5a3c','Saturday booth plan','Doc · edited today 12:40'],['video','#30473b','Booth walkthrough','Video · 40 s · edited Monday']].forEach(([k,c,tt,m])=>{const t=tag('mk-'+k);h+='<article class="card tile ent '+t.c+'" '+t.a+'>'+t.b+'<div class="thumb" style="background:'+c+'">'+esc(tt)+'</div><h3>'+ttl('mk-'+k,tt)+'</h3><p class="meta" style="margin-top:4px">'+m+'</p>'+acceptsHTML('mk-'+k)+'</article>'});
+  return h+'</div>';
+ }
+ if(S.open==='doc'){
+  const t=tag('mk-doc');
+  return head('Saturday booth plan','Doc · say “read it to me” or “go back”')+'<div class="docpage ent '+t.c+'" '+t.a+' style="position:relative">'+t.b+'<h2>Saturday booth plan</h2><p>Market opens at 8. Arrive at 7 to set up the tent and weights.</p><h4>Front table</h4><p>Pots under $20, grouped by colour. Propagation kits at the corner where people stop.</p><h4>Back shelf</h4><p>Rare cuttings, priced on cards, with the albo as the anchor.</p><h4>Every bag</h4><p>A care card with watering, light and the shop link.</p></div>';
+ }
+ if(S.open==='video'){
+  const t=tag('mk-video');
+  return head('Booth walkthrough','Video · say “play” or “pause”')+'<div class="video ent '+t.c+(S.playing?' playing':'')+'" '+t.a+' style="position:relative">'+t.b+'<div class="frame">'+(S.playing?'Playing · booth walkthrough':'Booth walkthrough · 0:08 / 0:40')+'</div><div class="tl">'+
+  [['Video',[[0,45,'#2d6a4f','Arrival'],[46,52,'#3d7a5f','Front table']]],['Overlay',[[20,30,'#9a6a1f','Price card']]],['Audio',[[0,98,'#8a5a3c','Market ambience']]],['Captions',[[2,40,'#57534e','Pots under $20…'],[50,40,'#57534e','Rare cuttings…']]]].map(([n,cs])=>'<div class="trk"><span class="lbl">'+n+'</span><div class="lane">'+cs.map(c=>'<span class="clip" style="left:'+c[0]+'%;width:'+c[1]+'%;background:'+c[2]+'" title="'+esc(c[3])+'"></span>').join('')+'</div></div>').join('')+'<span class="ph" aria-hidden="true"></span></div></div>';
+ }
+ // deck
+ const sl=S.slides[S.slide];const tt=tag('el-title'),tb=tag('el-body');
+ const fEl=S.focus==='el-title'||S.focus==='el-body';
+ let h=head('Market deck','Slide '+(S.slide+1)+' of '+S.slides.length+' · say “next slide”, “make the title bigger”, “change the title to …”');
+ h+='<div class="editor"><div>';
+ h+='<div class="fmtbar" role="toolbar" aria-label="Formatting for the selection"><span class="lab">'+(S.focus==='el-body'?'Text':'Title')+' · '+(S.focus==='el-body'?sl.bsize:sl.size)+'px</span><button type="button" class="btn sm ghost" data-say="make it smaller" aria-label="Smaller">A−</button><button type="button" class="btn sm ghost" data-say="make it bigger" aria-label="Bigger">A+</button><button type="button" class="btn sm ghost" data-say="make the title bold" aria-label="Bold" aria-pressed="'+sl.bold+'"><b>B</b></button><span class="sp"></span><button type="button" class="btn sm ghost" data-say="previous slide">‹ Prev</button><button type="button" class="btn sm ghost" data-say="next slide">Next ›</button><button type="button" class="btn sm" data-say="share the deck">Share…</button></div>';
+ h+='<div class="slide-wrap"><div class="slide '+(sl.dark?'':'light')+'"><div class="pot" aria-hidden="true"><i class="leaf l1"></i><i class="leaf l2"></i><i class="leaf l3"></i><i class="rim"></i><i class="base"></i></div>'+
+  '<div class="el el-title '+(sl.bold?'bold ':'')+tt.c+'" '+tt.a+' style="font-size:max(16px,calc('+sl.size+' / 960 * 100cqw))">'+tt.b+esc(sl.t)+'</div>'+
+  '<div class="el el-body '+tb.c+'" '+tb.a+' style="font-size:max(12px,calc('+sl.bsize+' / 960 * 100cqw))">'+tb.b+esc(sl.b)+'</div></div></div>';
+ h+='<div class="strip" role="group" aria-label="Slides">'+S.slides.map((s,i)=>'<button type="button" class="th '+(s.dark?'':'light')+' '+(i===S.slide?'on':'')+'" data-say="slide '+(i+1)+'" aria-current="'+(i===S.slide)+'"><span class="mini-slide" aria-hidden="true">'+(i+1)+'</span><span class="cap-t"><span class="sr">Slide '+(i+1)+': </span>'+esc(s.t)+'</span></button>').join('')+'</div>';
+ if(fEl)h+=acceptsHTML(S.focus).replace('class="accepts"','class="accepts" style="border-top:0"');
+ h+='</div><div class="stack">';
+ if(S.sugg.st==='pending'){const t=tag('sg1');h+='<article class="card sugg ent '+t.c+'" '+t.a+'>'+t.b+'<div class="row"><span class="actor a-sorrel"><i class="sh ci" aria-hidden="true"></i>Sorrel suggests</span><span class="meta">slide 2 title</span></div><p style="margin-top:8px;font-size:14px"><span class="del">'+esc(S.slides[1].t)+'</span><br><span class="ins">'+esc(S.sugg.to)+'</span></p>'+thread('sg1')+'<div class="acts">'+btn('deny','sg1','Reject')+btn('accept','sg1','Accept','pri')+'</div>'+acceptsHTML('sg1')+'</article>'}
+ else h+='<div class="empty">No pending suggestions from Sorrel.</div>';
+ const d3=D('d3');h+='<div class="card"><div class="row">'+actor('gate')+'</div><p class="why">Sharing this deck sends email outside the workspace, so it needs your confirm. '+(d3.st==='pending'?'It is waiting in Decisions.':'Status: '+d3.st+'.')+'</p></div>';
+ h+='</div></div>';
+ return h;
+}
+
+function renderLog(){
+ let h=head('Log','What happened and who decided. Undo appears only where undoing is real.');
+ h+='<div class="log">';
+ S.log.forEach(e=>{
+  const undoable=e.undo&&!e.undone;const t=undoable?tag(e.id):{a:'',b:'',c:''};
+  h+='<div class="card logrow '+(undoable?'ent ':'')+(e.undone?'undone ':'')+t.c+'" '+t.a+'>'+t.b+'<span class="t">'+clock(e.m)+'</span><div>'+actor(e.who)+'</div><div><div class="x">'+esc(e.x)+'</div><div class="d">'+esc(e.d||'')+(e.undone?' · undone at '+clock(e.undone.m):'')+'</div></div>'+
+   (undoable?btn('undo',e.id,'Undo','ghost'):e.undone?'<span class="noundo">Undone</span>':e.noundo?'<span class="noundo">Can’t undo: '+esc(e.noundo)+'</span>':'<span class="noundo"></span>')+'</div>';
+ });
+ return h+'</div>';
+}
+
+function renderRail(){
+ const pd=pendingDecisions();
+ const cnt={home:'',know:S.saved.length,do:'',goals:S.goals.filter(g=>g.st==='proposed').length?S.goals.filter(g=>g.st==='proposed').length+' new':'',todos:S.todos.filter(t=>t.st==='open').length,decisions:pd.length,make:S.sugg.st==='pending'?'1':'' ,log:''};
+ let h='<div class="rail-h">Places · say the name</div>';
+ PLACES.forEach(p=>{
+  const id='pl-'+p.id,t=tag(id);
+  const on=(S.place===p.place&&!p.section&&(p.place!=='do'||!S.section))?' on':'';
+  const onsec=(p.section&&S.place==='do'&&S.section===p.section)?' onsec':'';
+  const ondo=(p.id==='do'&&S.place==='do')?' on':'';
+  const hot=p.id==='decisions'&&pd.some(d=>d.tier==='urgent');
+  h+='<button type="button" class="place'+(p.section?' sub':'')+on+onsec+(p.id==='do'?ondo:'')+' '+t.c+'" '+t.a+' data-do="open" data-id="'+id+'" data-fk="rail-'+p.id+'" aria-current="'+(!!(on||onsec))+'">'+t.b+'<span class="pn">'+p.label+(cnt[p.id]!==''&&cnt[p.id]!==0?'<span class="cnt'+(hot?' hot':'')+'">'+cnt[p.id]+'</span>':'')+'</span><span class="say">say “'+p.names[0].replace('to dos','to-dos')+'”</span></button>';
+ });
+ h+='<div class="legend"><div class="lh">Who did it</div><div>'+actor('you')+'</div><div>'+actor('sorrel')+'</div><div>'+actor('gate')+'</div><div>'+actor('system')+'</div><div class="lh">Sorrel’s tiers</div><div>'+tier('alone')+'</div><div>'+tier('approval')+'</div><div>'+tier('urgent')+'</div></div>';
+ return h;
+}
+
+function renderPrompt(){
+ const p=$('#prompt');
+ if(U.pick){
+  const E=ents();
+  p.className='on';
+  const vq=U.pick.verb==='wait'?'Which one?':'Which one'+(PAST[U.pick.verb]?' to '+(VW[U.pick.verb]||U.pick.verb):'')+'?';
+  p.innerHTML='<div class="prow"><div><div class="q">'+esc(vq)+'</div><div class="hint">Say a number, or part of the name. “Cancel” stops.</div><div class="mhint">Say 1 to '+U.pick.ids.length+', or tap a numbered card.</div></div><span class="sp"></span><button type="button" class="btn sm" data-say="cancel" data-fk="pickcancel">Cancel</button></div><div class="choices" role="group" aria-label="Choices">'+U.pick.ids.map((id,i)=>{const e=E.find(x=>x.id===id);return '<button type="button" class="choice" data-say="'+(i+1)+'" data-fk="pick-'+i+'"><span class="k">'+(i+1)+'</span><span>'+esc(e?shortLabel(e.label):id)+'</span></button>'}).join('')+'</div>';
+ }else if(U.confirm){
+  p.className='on confirm';
+  p.innerHTML='<div class="prow" style="flex-wrap:wrap"><div style="flex:1 1 260px"><div class="q">'+actor('gate')+' Confirm: approve '+esc(U.confirm.ids.length>1?U.confirm.label:'“'+U.confirm.label+'”')+'?</div><div class="hint">'+esc(U.confirm.ext)+' Nothing happens until you say “confirm” or tap it.</div></div><div class="row" style="flex-wrap:nowrap"><button type="button" class="btn gate" data-say="confirm" data-fk="pconfirm">Confirm</button><button type="button" class="btn" data-say="cancel" data-fk="pcancel">Cancel</button></div></div>';
+ }else{p.className='';p.innerHTML=''}
+}
+
+function canSay(){
+ if(U.confirm)return ['confirm','cancel','why this?','what if I wait?'];
+ if(U.pick)return U.pick.ids.map((_,i)=>['one','two','three','four','five','six'][i]||String(i+1)).concat(['cancel']);
+ const f=S.focus&&entById(S.focus);
+ const base=f?acceptsFor(f).slice():[];
+ if(S.place==='home')base.push(S.focus&&Object.values(S.home.picks).includes(S.focus)?'pin this':!pinnedIds().includes('h:d1')?'pin the Etsy listing here':'pin the deck here','not the care cards','pin the deck to spot 3','unpin the goal card','something else','decisions');
+ else if(S.place==='do'){base.push('approve','deny the second one','select all three','move the photo to-do to Friday','Saturday market goal','accept the booth sign')}
+ else if(S.place==='know')base.push('save the soil recipe','read the brief','ask Sorrel what sells in winter','open source two');
+ else if(S.place==='make')base.push(S.open==='deck'?'next slide':'open the deck','make the title bigger','change the title to Every pot gets a care card','go back');
+ else base.push('undo','undo number 1','go home');
+ base.push(U.numbers?'hide numbers':'show numbers','undo','go back');
+ return [...new Set(base)].slice(0,9);
+}
+function renderHistory(){
+ const h=U.history;
+ if(!h.length)return '<p class="meta">Commands you say, type or tap show up here with what they did. Nothing here is audio-only.</p>';
+ return h.map(x=>'<div class="hitem '+x.kind+'"><div class="hm"><span class="mode-tag '+(x.mode==='voice'||x.mode==='sim'?'voice':'')+'">'+({voice:'voice',sim:'voice · demo',typed:'typed',tapped:'tapped'}[x.mode]||x.mode)+'</span><span>'+clock(x.at)+'</span></div><div class="hs">“'+esc(x.said)+'”</div><div class="ho">→ '+esc(x.out)+'</div></div>').join('');
+}
+
+function renderStatus(){
+ const L=$('#listen'),M=$('#mic');
+ const ww=U.wakeWord==='computer'?'Computer':'Hey Sorrel';
+ const txt={off:['Mic off',' · tap to opt in'],unsupported:['No speech engine',' · tap & type'],ready:['Mic ready',' · hold Space'],listening:['Listening…',''],wake:['Hands-free',' · say “'+ww+'”'],armed:['Go ahead',' · wake word heard'],denied:['Mic blocked',' · by the browser']}[U.mic];
+ L.dataset.s=U.mic;$('#listenTxt').innerHTML=esc(txt[0])+'<span class="hide-sm">'+esc(txt[1])+'</span>';M.dataset.s=U.mic;
+ M.setAttribute('aria-pressed',String(U.mic==='listening'||U.mic==='armed'));
+ M.setAttribute('aria-label',U.mic==='off'?'Turn on voice control':U.mic==='unsupported'?'Speech engine unavailable; open Try saying':'Microphone: hold to talk');
+ $('#micLabel').textContent=U.mic==='listening'?'Listening… release to run':U.mic==='wake'?'Hands-free is on':U.mic==='unsupported'?'Tap “Try saying”':U.mic==='off'?'Voice is off':'Hold Space to talk';
+ $('#micSub').textContent=U.mic==='off'?'tap the mic to opt in':U.mic==='unsupported'?'or type; same commands':U.mic==='wake'?'acts only after the wake word':'or hold the mic · never in text boxes';
+ $('#wakeSw').setAttribute('aria-checked',String(U.wake));
+ $('#wakeTxt').textContent='Hands-free “'+(U.wakeWord==='computer'?'Computer':'Hey Sorrel')+'”';
+ $('#cap').classList.toggle('capturing',U.mic==='listening'||U.mic==='armed');
+ const d=D('d2');const u=$('#urgchip');
+ if(d&&d.st==='pending'){u.hidden=false;u.innerHTML='<i class="tsh urgent" aria-hidden="true"></i>Urgent · <span class="hide-lg" aria-hidden="true">Square login · </span><span class="sr">Square login, </span><span '+ageAttr(d)+' class="agex">'+dur(d.due-S.now)+' left</span>'}else u.hidden=true;
+ $('#mute').setAttribute('aria-pressed',String(U.muted));$('#muteTxt').textContent=U.muted?'Replies muted':'Replies on';
+}
+
+function render(){
+ const ae=document.activeElement;const fk=ae&&ae.dataset?ae.dataset.fk:null;
+ ORDER=[];
+ const st=renderStage();const stageOrder=ORDER.slice();
+ const rl=renderRail();
+ U.order=stageOrder;U.numMap=ORDER.slice();
+ const stage=$('#stage'),wrap=$('#stageWrap');
+ const placeChanged=U.lastPlace!==S.place+'|'+S.open;
+ const focusChanged=U.lastFocus!==S.focus;
+ $('#stageInner').innerHTML=st;$('#rail').innerHTML=rl;
+ const hasF=S.focus&&entById(S.focus)&&entById(S.focus).kind!=='place'&&!['el-title','el-body'].includes(S.focus);
+ stage.classList.toggle('stage-focus',!!hasF&&!U.pick);
+ stage.classList.toggle('stage-pick',!!U.pick);
+ stage.classList.toggle('refocus',focusChanged);
+ wrap.classList.remove('enter');
+ if(placeChanged){void wrap.offsetWidth;wrap.classList.add('enter');stage.scrollTop=0}
+ U.lastPlace=S.place+'|'+S.open;U.lastFocus=S.focus;
+ renderPrompt();renderStatus();
+ $('#cansay').innerHTML=canSay().map(c=>'<button type="button" class="say-chip" data-say="'+esc(c.replace(/[,?]/g,''))+'" data-fk="cs-'+esc(c)+'">'+esc(c)+'</button>').join('');
+ $('#history').innerHTML=renderHistory();
+ /* keyboard focus never drops to <body>: keep it on the same control, else move it to the question being asked, else the stage */
+ if(fk){const el=document.querySelector('[data-fk="'+CSS.escape(fk)+'"]');
+  if(el)el.focus({preventScroll:true});
+  else if(U.pick||U.confirm)$('#prompt').focus({preventScroll:true});
+  else $('#stage').focus({preventScroll:true});
+ }else if(ae===document.body&&(U.pick||U.confirm)&&U.mode==='tapped')$('#prompt').focus({preventScroll:true});
+ const target=U.pick?document.querySelector('#stage .is-match'):document.querySelector('#stage .is-focus');
+ if(target&&(focusChanged||U.pick)){requestAnimationFrame(()=>{try{target.scrollIntoView({block:U.pick?'nearest':window.innerWidth<=760?'start':'center',inline:'nearest',behavior:RM.matches||placeChanged?'auto':'smooth'})}catch(e){}})}
+}
+function tickAges(){
+ document.querySelectorAll('[data-since]').forEach(el=>{const m=S.now-(+el.dataset.since);el.textContent='waiting '+dur(m)});
+ document.querySelectorAll('[data-due]').forEach(el=>{const due=+el.dataset.due;const left=due-S.now;el.textContent=el.classList.contains('agex')?(left>0?dur(left)+' left':'overdue'):(left>0?'due '+clock(due)+' · '+dur(left)+' left':'deadline passed '+dur(-left)+' ago')});
+}
+setInterval(()=>{S.now+=1;tickAges();checkUrgent()},60000);
+
+/* ================= urgent announcement ================= */
+function checkUrgent(){
+ const d=D('d2');if(!d||d.st!=='pending')return;
+ const left=d.due-S.now;const key=left<=0?'over':left<=60?'60':'first';
+ if(U.announced[key])return;U.announced[key]=true;
+ const msg=left<=0?'Urgent: the Square login deadline has passed. Card payments will fail until you renew.':'Urgent: Square login expires at '+clock(d.due)+' ('+dur(left)+' left). Card sales won’t reach your books. It will not be approved for you.';
+ const a=$('#announce');a.innerHTML='<span class="ai"><i class="tsh urgent" aria-hidden="true"></i>Announced</span><span class="amsg">'+esc(msg)+'</span><button type="button" class="btn sm vo" data-say="open the urgent one">Show it</button><button type="button" class="btn sm ghost" id="annX">Dismiss</button>';
+ a.classList.add('on');
+ /* captions stay paired: the top line says an alert arrived (not a stale "heard"), the second line says what it is */
+ $('#heardWho').lastChild.textContent='Alert';const h=$('#heard');h.className='txt final';h.textContent=left<=0?'Square login deadline passed':'Square login · urgent';setDid(msg,'system','');
+ U.history.unshift({said:'(announcement)',mode:'system',at:S.now,out:msg,kind:'ask'});$('#history').innerHTML=renderHistory();
+ speak(msg);
+ clearTimeout(checkUrgent.h);checkUrgent.h=setTimeout(dismissAnnounce,20000);
+}
+/* the banner leaves on Dismiss, on your next command, or after 20 s; the header chip, Home and Decisions keep the urgent item visible */
+function dismissAnnounce(){const a=$('#announce');if(a)a.classList.remove('on')}
+
+/* ================= speech recognition ================= */
+let rec=null,recWanted=false,pttDown=false;
+function buildRec(continuous){
+ const r=new SR();r.lang='en-US';r.interimResults=true;r.continuous=continuous;r.maxAlternatives=1;
+ r.onresult=e=>{let interim='',fin='';for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal)fin+=x[0].transcript;else interim+=x[0].transcript}
+  if(interim){if(U.wake&&U.mic!=='armed'&&!hasWake(interim)){setHeard(interim,true,'voice');$('#heard').title='Not acted on: no wake word yet';}else setHeard(interim,true,'voice')}
+  if(fin)handleFinal(fin.trim())};
+ r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){U.mic='denied';U.consented=false;U.wake=false;recWanted=false;setDid('The browser blocked the microphone. Allow it in site settings, or keep using Try saying and typing.','system','err');renderStatus()}else if(e.error==='no-speech'){}else if(e.error!=='aborted'){setDid('Speech engine error: '+e.error+'. Try saying and typing still work.','system','err')}};
+ r.onend=()=>{if(U.wake&&recWanted){setTimeout(()=>{try{r.start()}catch(_){}},300)}else{if(U.mic==='listening')U.mic='ready';renderStatus()}};
+ return r;
+}
+function hasWake(t){t=t.toLowerCase().replace(/[^a-z ]/g,'').trim();return /^(hey |ok |okay )?(sorrel|sorel|sorell|computer)\b/.test(t)}
+function handleFinal(t){
+ if(U.wake){
+  const now=Date.now();
+  if(hasWake(t)){const rest=norm(t);if(!rest){U.armedUntil=now+8000;U.mic='armed';renderStatus();setHeard(t,false,'voice');setDid('Wake word heard. Go ahead.','ui','ask');setTimeout(()=>{if(U.mic==='armed'&&Date.now()>U.armedUntil){U.mic='wake';renderStatus()}},8200);return}
+   U.mic='wake';run(t,'voice');return}
+  if(now<U.armedUntil){U.armedUntil=0;U.mic='wake';run(t,'voice');return}
+  setHeard(t,false,'voice');$('#heard').className='txt interim';setDid('Not acted on: no “'+(U.wakeWord==='computer'?'Computer':'Hey Sorrel')+'” first.','ui','');return;
+ }
+ run(t,'voice');
+}
+function pttStart(){
+ if(!SR){openSide();$('#cmd').focus();setDid('This browser has no speech engine. Use Try saying or type the same commands.','system','');return}
+ if(!U.consented){openConsent();return}
+ if(U.wake)return;
+ try{if(rec)rec.abort()}catch(_){}
+ rec=buildRec(false);recWanted=true;
+ try{rec.start();U.mic='listening';setHeard('',true,'voice');$('#heard').textContent='Listening…';}catch(e){U.mic='ready'}
+ renderStatus();
+}
+function pttEnd(){if(U.mic==='listening'&&rec){try{rec.stop()}catch(_){}}}
+function micOff(){U.wake=false;recWanted=false;try{rec&&rec.abort()}catch(_){}U.mic=SR?(U.consented?'ready':'off'):'unsupported';U.consented=false;U.mic=SR?'off':'unsupported';renderStatus()}
+function setWake(on){
+ if(on&&!SR)return {out:'Hands-free needs a speech engine, and this browser has none. Try saying and typing work the same way.',kind:'err'};
+ if(on&&!U.consented){openConsent(true);return {out:'Hands-free needs the microphone. Review and opt in first.',kind:'ask'}}
+ U.wake=on;
+ try{rec&&rec.abort()}catch(_){}
+ if(on){rec=buildRec(true);recWanted=true;try{rec.start()}catch(_){}U.mic='wake'}else{recWanted=false;U.mic='ready'}
+ renderStatus();
+ return {out:on?'Hands-free on. The mic listens continuously but acts only after “'+(U.wakeWord==='computer'?'Computer':'Hey Sorrel')+'”. The header shows this state.':'Hands-free off. Push-to-talk only.',say:on?'Hands-free on.':'Hands-free off.'};
+}
+
+/* ================= consent & dialogs ================= */
+let consentWake=false;
+function openConsent(wake){consentWake=!!wake;$('#consentSupport').textContent=SR?'Your browser has a speech engine, so this works for real after you opt in.':'This browser has no built-in speech engine, so the mic cannot turn on here. Try saying and the text box use exactly the same commands.';$('#consentYes').disabled=!SR;$('#consentWakeCb').checked=consentWake;$('#consentWakeCb').disabled=!SR;$('#consent').showModal()}
+$('#consentYes').onclick=()=>{U.consented=true;U.mic='ready';$('#consent').close();renderStatus();setDid('Microphone on, push-to-talk. Hold Space (when not typing) or hold the mic. Everything heard is captioned.','system','');U.gestured=true;speak('Voice control on. Hold space to talk.');if($('#consentWakeCb').checked){const r=setWake(true);setDid(r.out,'ui',r.kind)}};
+$('#consentNo').onclick=()=>{$('#consent').close();setDid('Mic stays off. Tap Try saying or type: they feed the same commands.','ui','')};
+$('#aboutBtn').onclick=()=>$('#about').showModal();
+$('#aboutClose').onclick=()=>$('#about').close();
+$('#listen').onclick=()=>{if(U.mic==='off'||U.mic==='denied'||U.mic==='unsupported')openConsent();else if(U.mic==='wake'){const r=setWake(false);setDid(r.out,'ui')}else{micOff();setDid('Microphone off.','ui')}};
+$('#mute').onclick=()=>{setMuted(!U.muted)};
+function setMuted(m){U.muted=m;if(m&&window.speechSynthesis)speechSynthesis.cancel();renderStatus()}
+function setTheme(t){document.documentElement.dataset.theme=t}
+$('#themeBtn').onclick=()=>{const cur=document.documentElement.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');setTheme(cur==='dark'?'light':'dark')};
+$('#resetBtn').onclick=()=>{S=fresh();U.pick=null;U.confirm=null;U.numbers=false;U.history=[];U.nav=[];U.announced={};setHeard('Nothing yet. Try “approve”.',false,'sim');$('#heard').textContent='Nothing yet. Try “approve”.';setDid('Demo reset.','ui','');render()};
+$('#wakeSw').onclick=()=>{const r=setWake(!U.wake);setDid(r.out,'ui',r.kind)};
+/* on narrow screens Try saying replaces the stage instead of floating over it */
+function openSide(){$('#side').classList.add('open');$('main.shell').classList.add('side-open')}
+function closeSide(){$('#side').classList.remove('open');$('main.shell').classList.remove('side-open')}
+$('#openSide').onclick=openSide;$('#closeSide').onclick=closeSide;
+
+/* mic button: hold to talk, tap toggles when off */
+const mic=$('#mic');
+mic.addEventListener('pointerdown',e=>{if(U.mic==='off'||U.mic==='unsupported'||U.mic==='denied'){return}e.preventDefault();pttDown=true;try{mic.setPointerCapture(e.pointerId)}catch(_){}pttStart()});
+mic.addEventListener('pointerup',()=>{if(pttDown){pttDown=false;pttEnd()}});
+mic.addEventListener('pointercancel',()=>{if(pttDown){pttDown=false;pttEnd()}});
+mic.addEventListener('click',()=>{if(U.mic==='off'||U.mic==='denied')openConsent();else if(U.mic==='unsupported'){openSide();setDid('This browser has no speech engine. Tap a phrase in Try saying, or type it.','system','')}});
+mic.addEventListener('keydown',e=>{if((e.key==='Enter')&&!e.repeat&&(U.mic==='ready')){e.preventDefault();pttStart()}});
+mic.addEventListener('keyup',e=>{if(e.key==='Enter'&&U.mic==='listening'){pttEnd()}});
+
+/* keyboard: hold Space to talk when not typing; "/" focuses the command box; Esc cancels */
+const typing=el=>el&&(el.tagName==='INPUT'||el.tagName==='TEXTAREA'||el.tagName==='SELECT'||el.isContentEditable);
+const spaceOK=el=>!typing(el)&&!(el&&(el.tagName==='BUTTON'||el.tagName==='A'||el.getAttribute&&el.getAttribute('role')==='switch'));
+/* Space on a focused button keeps its normal meaning on a quick press; held for ~0.45 s it becomes push-to-talk
+   and the button is NOT activated. Text fields never see push-to-talk: Space always types there. */
+let spaceHeld=false,spaceTimer=null,spaceFromCtl=false;
+function swallowNextClick(){const h=ev=>{ev.preventDefault();ev.stopPropagation()};document.addEventListener('click',h,true);setTimeout(()=>document.removeEventListener('click',h,true),80)}
+document.addEventListener('keydown',e=>{
+ if(document.querySelector('dialog[open]'))return;
+ if(e.code==='Space'&&spaceOK(document.activeElement)){e.preventDefault();if(!e.repeat&&!spaceHeld){spaceHeld=true;spaceFromCtl=false;pttStart()}return}
+ if(e.code==='Space'&&!typing(document.activeElement)&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+  if(e.repeat){if(spaceTimer||spaceHeld)e.preventDefault();return}
+  if(!spaceTimer&&!spaceHeld)spaceTimer=setTimeout(()=>{spaceTimer=null;spaceHeld=true;spaceFromCtl=true;pttStart()},450);
+  return;
+ }
+ if(e.key==='/'&&!typing(document.activeElement)){e.preventDefault();$('#cmd').focus();return}
+ if(e.key==='Escape'){if(U.pick||U.confirm){run('cancel','typed')}else if($('#side').classList.contains('open'))closeSide();$('#announce').classList.remove('on')}
+});
+document.addEventListener('keyup',e=>{
+ if(e.code!=='Space')return;
+ if(spaceTimer){clearTimeout(spaceTimer);spaceTimer=null;return}
+ if(spaceHeld){spaceHeld=false;spaceFromCtl=false;e.preventDefault();swallowNextClick();pttEnd()}
+});
+
+/* delegation: data-say feeds the parser like speech; data-do is a direct tap */
+document.addEventListener('click',e=>{
+ const x=e.target.closest('#annX');if(x){dismissAnnounce();$('#stage').focus({preventScroll:true});return}
+ /* while choosing, tapping a lit card picks it, exactly like saying its number */
+ const pc=U.pick&&e.target.closest('#stage .ent.is-match[data-ent]');
+ if(pc){const i=U.pick.ids.indexOf(pc.dataset.ent);if(i>=0){e.preventDefault();run(String(i+1),'tapped');return}}
+ const s=e.target.closest('[data-say]');
+ if(s){e.preventDefault();if(s.closest('#announce'))$('#announce').classList.remove('on');if(s.closest('#try'))simulate(s.dataset.say);else run(s.dataset.say,s.closest('.say-chip')||s.closest('#try')?'sim':'tapped');if(window.innerWidth<=980&&s.closest('#side'))closeSide();return}
+ const d=e.target.closest('[data-do]');
+ if(d){e.preventDefault();tap(d.dataset.do,d.dataset.id);return}
+ const card=e.target.closest('#stage .ent[data-ent]');
+ if(card&&!e.target.closest('button,a,input')){tap('open',card.dataset.ent)}
+});
+$('#cmdForm').addEventListener('submit',e=>{e.preventDefault();const i=$('#cmd');const v=i.value;i.value='';run(v,'typed')});
+
+/* try saying (static) */
+const TRY=[
+ ['Signature: numbered disambiguation',[['approve',1],['two',1],['confirm',1]]],
+ ['Focus follows voice',[['decisions'],['the Etsy listing'],['Saturday market goal'],['open the deck'],['go home'],['show the log']]],
+ ['Address anything',[['show numbers'],['click 3'],['pin 3'],['hide numbers'],['open the plan']]],
+ ['Direct manipulation',[['deny the second one'],['move the photo to-do to Friday'],['mark the photo done'],['select all three'],['approve them'],['scroll down'],['go back'],['undo']]],
+ ['Make, by voice',[['open the deck'],['make the title bigger'],['make it bold'],['next slide'],['change the title to Every pot gets a care card'],['accept the suggestion'],['read it to me']]],
+ ['Ask and discuss',[['why this'],['what if I wait'],['ask Sorrel why the preorder'],['ask Sorrel what sells in winter'],['read it to me']]],
+ ['Home: pin, and Sorrel fills the gaps',[['pin the Etsy listing here',1],['not the care cards'],['something else'],['pin the Square card'],['pin the deck to spot 3'],['unpin the goal card'],['pin this']]],
+ ['Know and trust',[['save the soil recipe'],['accept the booth sign'],['yes trust it'],['revoke trust'],['let an hour pass']]],
+ ['Wake word and settings',[['Hey Sorrel, open decisions'],['Computer, go to Know'],['dark mode'],['mute'],['what can I say']]]];
+$('#try').innerHTML=TRY.map(([h,items])=>'<div class="tg"><h3>'+esc(h)+'</h3><div class="ut">'+items.map(([t,sig])=>'<button type="button" class="'+(sig?'sig':'')+'" data-say="'+esc(t)+'">'+esc(t)+'</button>').join('')+'</div></div>').join('');
+
+/* boot */
+renderStatus();render();
+setTimeout(checkUrgent,1600);
+/* test hook: #run=approve|two runs a sequence (used for screenshots) */
+if(location.hash.startsWith('#run=')){const seq=decodeURIComponent(location.hash.slice(5)).split('|');U.announced.first=true;seq.forEach(c=>run(c,'sim'))}
+</script>
+</body>
+</html>

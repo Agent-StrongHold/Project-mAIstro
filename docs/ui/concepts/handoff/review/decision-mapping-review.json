@@ -1,0 +1,579 @@
+{
+ "readers": [
+  {
+   "sources": [
+    "/private/tmp/claude-502/s/142754582727/scratchpad/issues/2860.md",
+    "/private/tmp/claude-502/s/142754582727/scratchpad/issues/2861.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/packages/maistro-core/src/maistro/extensions/ui.py (module docstring lines 20-35; BINDABLE_FIELDS line 138; GOVERNED_ROUTES line 296)",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/packages/hive-conductor/frontend/src/themes/workspace-tokens.css (data-theme greenhouse/slate/studio, lines 29, 272-299)"
+   ],
+   "per_decision": [
+    {
+     "decision": "D1 Layers: Look (token pack on the data-theme axis), Frame (sidebar or phone bottom tabs, built in, per device), View (per-space installable declarative view pack), Assist (personal accessibility/plain-language layer)",
+     "already_covered": "#2860 Owner decision 2: the shell compiles in only what nearly every user needs, and package UI ships as manifest contributions. Frame as a small built-in set fits this. #2860 AC 'The design reference (#2859) drives the shell's CSS tokens and geometry' covers tokens and the Home matrix, worksurface tabs and fixed panels, but names no themes or token packs. #2861 AC-2: `ExtensionManifest.ui` declares 'widgets, views and required host surface' in a closed vocabulary, so 'views' as a manifest contribution already exists. The PR #2874 retro adds a closed `WIDGET_HOST_SURFACES` vocabulary. Neither issue says anything about Look as an installable token pack, Frame chosen per device, View chosen per space, or Assist.",
+     "conflicts": "Possible tension: the #2860 AC says the design reference (#2859) drives the shell's tokens, while D1 makes Look a swappable pack on top of greenhouse/slate/studio. That needs a line saying #2859 sets the default Look and its token contract. Also, `maistro.workshop` (PR #2874) is not on this branch, so the `ExtensionManifest.ui` 'views' field cannot be checked here.",
+     "best_home": "Add D1 as Owner decision 6 in the #2860 body, in the 'Owner decisions' list. Open a new child issue under #2860 for the layer model: Look token-pack contract extending workspace-tokens.css, a fixed Frame set per device, a View pack type in the `ExtensionManifest.ui` vocabulary, and Assist as a per-user setting. Record the layer split in a new ADR via /adr, or as an amendment to ADR-121326-2861 (the #2861 ADR)."
+    },
+    {
+     "decision": "D2 Default view per space: Home front page (Today list as the alternative); To-dos and Build as a stage board; Decisions as a card stack on phone and a list on desktop; Goals as a timeline river; Know as list/grid, never a board; Write/Make as the editor",
+     "already_covered": "Nothing per space. #2860 Owner decision 5 makes patterns data with 'fixed representations, adaptive slot count per worksurface' from the #2859 slot model, which gives each space a default representation but names none of these. The #2860 AC mentions 'Home matrix, worksurface tabs' only.",
+     "conflicts": "Possible clash: #2860 decision 5 and the #2859 slot model fix representations per worksurface, while D2 makes the view a per-space choice. Each pattern's fixed representation needs to become the space's default view, still switchable by the user.",
+     "best_home": "Amend the #2866 pattern schema (a #2860 child) so a pattern names each space's default view ID and allowed alternatives. Put the per-space defaults table in the D1 child issue, or in a spec section under the design reference (#2859). A spec via /spec could hold the whole view catalogue."
+    },
+    {
+     "decision": "D3 View packs are declarative data via maistro.extensions.ui: they bind only BINDABLE_FIELDS and act only through GOVERNED_ROUTES. Every view shows approval tier, wait age, actor and pinned-vs-agent-picked. Board columns map to canonical statuses only. Gap: no backlog-item or decision binding, and no move-status or approve/deny route",
+     "already_covered": "#2861 AC-2: the manifest `ui` is 'inspectable without importing package code; closed vocabulary validated by the existing manifest pipeline'. This matches 'declarative data'. ui.py docstring (lines 20-35): rendering is projection, not store access; widening GOVERNED_ROUTES is 'a reviewed core change, never a manifest' act; there is deliberately no 'mark complete' intent. Neither issue mentions BINDABLE_FIELDS, GOVERNED_ROUTES, the four required view signals, or the board-status rule. The #2860 retro notes say the HITL answer route (routes/hitl.py:240) is the production approval path and that the #2828 decision stream is not yet projected to any worksurface.",
+     "conflicts": "Hard constraint: adding to-do and decision bindings plus move-status and approve/deny routes is a reviewed core change by ui.py's own rule. It needs its own reviewed issue and cannot ride inside a view-pack issue. Approve/deny should map onto the existing answer_hitl route and the ApprovalStore authority (see the #2828 retro: 'never fork the authority'), not a parallel decision route. Moving a to-do between statuses must respect the rule that completion is written by the executor, not the UI: a board can move a to-do between non-terminal statuses but cannot mark Run or goal work done.",
+     "best_home": "Open a new child issue under #2860, depending on #2861: widen BINDABLE_FIELDS (backlog item, decision/approval) and GOVERNED_ROUTES (to-do status move limited to canonical statuses; approve/deny through the HITL/ApprovalStore seam), with an ADR as ui.py requires for a reviewed core change. Add an acceptance line on #2861 or the D1 layer issue: a view pack must render tier, wait age, actor and pinned/agent-picked, and inspection rejects board columns that are not canonical statuses."
+    },
+    {
+     "decision": "D4 Home spaces: the user pins what they want; the agent fills only empty spaces, says why, and offers 'Not this'; pins never move",
+     "already_covered": "Mostly covered. #2860 AC 'Layout ownership: ... pinned widgets the Agent cannot move, per #2551 / #2554'. PR #2874 retros: the runtime enforces 'pinned preservation' and 'agent-pin refusal', and `compose_adaptive` handles adaptive slots. #2860 decision 5 has 'adaptive slot count per worksurface'. Not covered: the agent fills only empty spaces, must explain why, and offers 'Not this'.",
+     "conflicts": "",
+     "best_home": "Comment on #2554 (or #2551), the layout ownership issues #2860 points to, adding the 'says why' and 'Not this' requirements. Add a matching acceptance line to the #2862 shell work for the Home UI. `compose_adaptive` in maistro.workshop (#2861 / PR #2874) is where the fill-empty-only rule would be enforced and tested."
+    },
+    {
+     "decision": "D5 Canvas: a zoomable canvas is an optional overview/navigation mode that locks into an ordinary page; plain tabs/pages are the default; the choice is remembered per person",
+     "already_covered": "Nothing. #2860 mentions 'worksurface tabs' (AC on design reference) and moving canvas UI out of App.tsx into manifest contributions (decision 2), but that is the canvas image-editing ability (maistro-canvas), not a navigation canvas.",
+     "conflicts": "Naming clash risk: 'canvas' already means the maistro-canvas package (LayeredPage, CharacterRig, AssetSheet in #2860 decision 4). The navigation mode needs a different name in issues and code. Choosing per person points to a personal (not shared) layout scope, which #2860's layout-ownership AC ('shared vs. personal scope') already allows.",
+     "best_home": "Put it in the D1 layer child issue as a Frame/navigation option, or open a small separate child of #2860, after the #2862 shell work. Store the per-person choice in the personal scope of WorkspaceLayoutStore (#2861 AC-3)."
+    },
+    {
+     "decision": "D6 Timeline: items sit only at real due dates; undated work sits apart (a 'siding') until planning gives it a date; review needs real completion dates",
+     "already_covered": "Nothing in #2860 or #2861.",
+     "conflicts": "Needs real due-date and completion-date fields. Neither is in the BINDABLE_FIELDS gap list for D3 (backlog item and goal fields would have to include due and completed timestamps). Giving an undated item a date during planning is a mutation, so it needs a governed route too.",
+     "best_home": "Make it an acceptance criterion on the timeline-river view (Goals planning/review) inside the D1/D2 view issue. Fold the due-date/completion-date bindings and a 'set due date' route into the D3 BINDABLE_FIELDS/GOVERNED_ROUTES child issue."
+    },
+    {
+     "decision": "D7 Home/Know/Do/Make are preset worksurfaces users can customise, delete, rearrange, and add Write/Build/custom widgets to",
+     "already_covered": "Partly. #2860 decision 5: patterns are importable/exportable data with worksurfaces, an adaptive slot count and required packages. #2860 AC: import rejects 'unknown widget IDs honestly'. #2861: WidgetRegistry populated from mounted manifests, unknown widgets resolve to an honest unavailable state, and WorkspaceLayoutStore holds layouts with revisions. Neither issue names Home/Know/Do/Make as presets or says users can delete or rearrange worksurfaces.",
+     "conflicts": "#2860's Owner priority (2026-12-15) asks for workspace/project/worksurface navigation first and says not to let optional patterns block the first dogfood. That makes the Home/Know/Do/Make presets the natural default pattern, but full user customisation may need to land after the first vertical slice. If users delete or rearrange worksurfaces, exporting an edited pattern must still round-trip byte-stable (#2860 AC).",
+     "best_home": "Ship Home/Know/Do/Make as the default pattern in #2866 (pattern schema), as data. Add customise/delete/rearrange acceptance lines to #2862 (shell) on top of WorkspaceLayoutStore revisions. Record the preset set as an Owner decision in #2860."
+    }
+   ],
+   "notable": "The child issues #2862-#2867 come from the #2860 retro. Their mapping is inferred: #2862 is the shell/host split, which the retros confirm. #2866 is the pattern schema plus BookMaker, also confirmed. The rest, by the listed order, are probably catalog, commerce, canvas protocols and further patterns. The design reference is #2859 (docs/design/reference/worksurface/), but that folder is not on this branch, and neither is the maistro.workshop module from #2861 / PR #2874. Pattern-level decisions (D2, D7) should land in #2866. Shell-level decisions (D4 UI, D5, D7 customisation) should land in #2862.\n\nThe #2860 Owner priority (2026-12-15) wants a dogfood-ready vertical slice on a real host/shell with durable stores first, and patterns must not block it. So D1's installable Look/View packs and D5's canvas mode should come after the first slice. D4's pins and D3's approval/to-do actions sit on the dogfood path.\n\nThe D3 gap is the biggest blocker. ui.py says widening GOVERNED_ROUTES is a 'reviewed core change', so it needs its own issue and ADR. Approve/deny must reuse the HITL/ApprovalStore authority (routes/hitl.py:240) and the #2828 decision stream, which per its retro is not yet projected into any worksurface. #2861 shows multiple verify-passed retros on PR #2874, so its acceptance criteria are effectively closed. Add D1-D3 view-pack requirements as a new child issue rather than reopening #2861.\n\nui.py's epic is M9-F (#943, issue #967), which #2860 lists as related 'boundary only'. Widening ui.py from the M3-E Workshop epic crosses that boundary, and the owner of #943 should be told.\n\nThe decisions were approved on 2026-12-15 but so far exist only on branch concept/workspace-ux-prototype. To be binding for factory workers they need to reach the #2860 body's Owner decisions list, which the #2860 Definition of done requires ('no contradictory active instructions for factory workers')."
+  },
+  {
+   "sources": [
+    "/private/tmp/claude-502/s/142754582727/scratchpad/issues/2862.md",
+    "/private/tmp/claude-502/s/142754582727/scratchpad/issues/2866.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/packages/maistro-core/src/maistro/extensions/ui.py (docstring lines ~26-35 and BINDABLE_FIELDS at ~138, checked only to confirm the D3 constraint)",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/packages/hive-conductor/frontend/src/themes/workspace-tokens.css (checked that it exists only)"
+   ],
+   "per_decision": [
+    {
+     "decision": "D1 Layers: Look (token pack on top of the data-theme persona axis), Frame (sidebar or phone tabs, built in, chosen per device), View (per space, installable declarative view packs), Assist (personal accessibility layer)",
+     "already_covered": "#2862 body AC1 lists what core.shell owns: \"workspace list, worksurface tabs, composition runtime, Workshop Agent composer, pattern picker, import/export, widget registry\". AC2 moves package UI out of App.tsx, and a build rule fails any shell import of package UI. AC3 adds the \"requires package X\" gate. Attempt retros record what was built: src/packages/manifest.json, src/packageRegistry.ts, lib/packageMounts.ts, PackageMountGate/RequiresPackage.tsx, manifest-driven nav in AppShell, and fullNav cut to Home/Credentials/Settings (repair round 4). #2866 AC4 says shell CSS tokens and geometry come from design reference #2859 (\"Home matrix, worksurface tabs, fixed panels, adaptive slots, composer\"). Neither issue mentions Look/Frame/View/Assist, data-theme personas, greenhouse/slate/studio, density, phone frames, or any accessibility mode. In #2862 every \"theme\" hit is the bee-theme branding gate.",
+     "conflicts": "Mostly compatible. #2862 limits the shell to a short list; Frame and the Look token loader would be new shell pieces, so the list needs one line added (\"frame + look/assist layer runtime\"). #2866 AC4 ties tokens and geometry to #2859, which is still an unmerged draft PR. A Look token pack has to extend the #2859-derived tokens, not compete with them. The shell's widget registry and pattern picker are deferred to siblings #2861/#2863/#2864. View packs would be a new registry type next to those.",
+     "best_home": "New ADR (for example \"Workspace presentation layers: Look/Frame/View/Assist\") that refines ADR-019's shell scope and points at #2859. Then a comment on #2862 adding Frame and the Look/Assist runtime to the AC1 shell list. Then a new child issue under epic #2860 for Look token packs plus Assist, as an amendment to #2866 AC4 that names workspace-tokens.css."
+    },
+    {
+     "decision": "D2 Per-space default views (Home front page or Today list; to-dos and Build as boards; Decisions as cards on phone and list on desktop; Goals as timeline river; Know as list/grid; Write/Make as editor)",
+     "already_covered": "Nothing per space. #2866 AC1 puts \"layout defaults\" and \"worksurfaces (fixed representations, adaptive slot count)\" into the pattern JSON. Retros show these defaults import through home_layouts.save_composition and composition_modules.DEFAULT_MODULE_BY_KIND (REGION_KINDS can be widened). bookmaker.json names representations such as storyboard, wizard_step and order_table. #2862 retros list Goals and Backlog pages as subsystem chunks the shell still ships (AC1 unmet; route burn belongs to #2274 under ADR-120326-b51e decision 7).",
+     "conflicts": "In #2866 a pattern sets layout per worksurface, while D2 sets a default view per space. The two must layer cleanly: pattern default, then space default, then user choice. Goals and Backlog are slated for burn as compiled-in pages (#2862 AC1, #2274). Their replacement has to be the D2 views (timeline, board) delivered as view packs or widgets, not new shell pages.",
+     "best_home": "A spec section (new SPEC, or a section in WORKSPACE-CUTOVER-PLAN.md) holding the space-to-default-view table. A comment on #2866 adding \"default view per worksurface kind\" to the pattern schema's layout defaults. Cross-reference #2274 and ADR-120326-b51e so the burned Goals and Backlog pages are replaced by these views."
+    },
+    {
+     "decision": "D3 View packs are declarative data in maistro.extensions.ui (bind only BINDABLE_FIELDS, act only through GOVERNED_ROUTES). Every view shows approval tier, wait age, actor, and pinned vs agent-picked. Board columns are canonical statuses only. Gaps: no backlog-item or decision fields, no move-status or approve/deny routes.",
+     "already_covered": "Neither issue mentions maistro.extensions.ui, BINDABLE_FIELDS or GOVERNED_ROUTES. #2866 AC1 says the schema \"rejects unknown packages, incompatible host versions and unknown widget IDs\", and retros show validation runs against the real module registry with refusals tested. That is the same validate-against-registry approach, applied to patterns. #2862 retros insist on governed calls (DeckBuilder moved to governed apiPost) and say no route or authorization authority may be duplicated across the split (#2862 AC5). ui.py's own docstring says widening GOVERNED_ROUTES \"is a reviewed core change, never a manifest or configuration act\".",
+     "conflicts": "The gap in D3 is a real constraint. Adding to-do/decision bindings and move-status/approve/deny routes is a core change that needs review, and cannot ship inside a view pack. #2862 AC5 forbids duplicate authorization authority, so approve/deny must reuse the existing HITL/ApprovalStore seam (routes/hitl.py, per the retros), not add a new one.",
+     "best_home": "A new maistro-core child issue under #2860 to widen BINDABLE_FIELDS (backlog item, decision/approval) and GOVERNED_ROUTES (move to-do to a canonical status, approve/deny over the existing HITL authority). Then a new spec or ADR for the view-pack manifest: declarative, the four required fields, canonical-status columns only. Link it from #2866 so patterns can name view-pack IDs, which the schema validates like widget IDs."
+    },
+    {
+     "decision": "D4 Home spaces: the user pins, the agent fills only empty spaces and says why, \"Not this\" is offered, pins never move",
+     "already_covered": "Partly, in the mechanism. #2866 retros show pattern import refusing drift when a region is unpinned (PatternStateDrift via set_region_pinned_scope in home_layouts), so pinned regions already exist in the Home layout store. #2866 AC4 names the \"Home matrix\" from #2859. Nothing on agent fill-in, explanations, or \"Not this\".",
+     "conflicts": "None found. The existing region pin scope in home_layouts is the right anchor and should not get a parallel pin store.",
+     "best_home": "A spec section on Home composition (agent fill rules, a 'why' string, a 'Not this' feedback signal), filed as a new child issue on the Home/composition-runtime track (#2554, referenced in the #2862 retros), building on home_layouts' pinned scope. A comment on #2866 that pattern layout defaults must treat pinned regions as never agent-movable."
+    },
+    {
+     "decision": "D5 Canvas: zoomable canvas is an optional overview that locks into an ordinary page; tabs/pages are the default; choice remembered per person",
+     "already_covered": "Nothing about a zoomable overview. Here \"canvas\" always means the canvas ability or package (canvas.studio, DesignStudio, the canvas UI moved out of App.tsx in #2862 AC2). #2862 AC1 makes \"worksurface tabs\" a shell responsibility, which fits tabs/pages as the default.",
+     "conflicts": "Naming clash: \"canvas\" already means the maistro-canvas package and the canvas.studio module. The overview mode needs a different name (for example \"overview\" or \"map\") so it is not confused with the package boundary #2862 enforces.",
+     "best_home": "A per-person setting in the Frame/shell spec (the same ADR as D1), or a small child issue under #2860 against the shell's worksurface tabs (#2553 per the #2862 retros). It must not go into the canvas package."
+    },
+    {
+     "decision": "D6 Timeline: items placed only at real due dates; undated work set apart; planning assigns dates; review needs real completion dates",
+     "already_covered": "Nothing. Neither issue mentions timelines, due dates or completion dates. Goals appears only as a subsystem page chunk slated for burn (#2862 retros).",
+     "conflicts": "None in this material. Data dependency: the timeline view pack needs due and completion dates in BINDABLE_FIELDS for goal and backlog items, so it depends on the D3 widening.",
+     "best_home": "The timeline view-pack spec (part of the D3 view-pack spec, or its own child issue), with acceptance criteria: placement only at the real date, a separate area for undated work, review that uses completion timestamps. Link it to the Goals page burn in #2274."
+    },
+    {
+     "decision": "D7 Home/Know/Do/Make are preset worksurfaces users can customise, delete, rearrange, and add Write/Build/custom widgets to",
+     "already_covered": "Partly. #2862 AC1 puts \"worksurface tabs, composition runtime, pattern picker, import/export, widget registry\" in the shell. #2866 makes worksurfaces importable pattern data with adaptive slots and byte-stable export. Retros defer the pattern picker, import/export and widget registry to #2861/#2863/#2864, worksurface tabs to #2553, and module registry and composition runtime to #2552/#2554. The names Home/Know/Do/Make do not appear. Nav today is Home/Credentials/Settings plus project composition (ProjectComposition.tsx).",
+     "conflicts": "Possible conflict: #2862 retros moved to project-first nav (Projects plus contextual composition). Home/Know/Do/Make as top-level preset worksurfaces must be reconciled with that, either as worksurfaces inside each workspace/project or as global modes. The presets could ship as a built-in pattern (same schema as BookMaker in #2866), which would keep the shell free of preset-specific code, as #2866's DoD requires for BookMaker.",
+     "best_home": "Ship Home/Know/Do/Make as a default pattern document using the #2866 schema (new child issue: \"default Workshop pattern\"). Put the customise/delete/rearrange behaviour on #2553 (worksurface tabs) and #2554 (composition runtime). Record the decision in the D1 ADR."
+    }
+   ],
+   "notable": "Both issue files are mostly bot attempt retrospectives. The planning content is the issue bodies: #2862 has five ACs, #2866 has four ACs plus the DoD. #2862 is blocked on AC1 (\"no page compiled in that fails the test\"): Goals, Backlog, DagRuns and similar subsystem chunks still ship. Its retros repeatedly ask for an owner decision to re-scope #2862, splitting the landed host/shell boundary work from the worksurface/route-burn work, or else land #2861/#2863/#2864, then #2551-#2554, then #2274 (governed by ADR-120326-b51e decision 7: inventory first, deletion last). #2866 has workspace_patterns.py, routes/patterns.py, data/patterns/bookmaker.json and about 38 tests done. AC4 (tokens and geometry from #2859, plus visual regression) is blocked because design PR #2859 is still an unmerged draft. The DoD is blocked until #2863/#2864/#2865 register canvas.studio, catalog.books and commerce.fulfillment. Implication: the Look token packs and Frame geometry (D1) should either amend #2859 or replace it as the design reference for #2866 AC4, since that AC is waiting on it anyway. Widening ui.py's GOVERNED_ROUTES is by its own docstring a reviewed core change, so D3's gaps need a maistro-core issue, not a view-pack change. Accepted ADRs named in #2866 retros: ADR-081226-69ee and ADR-081226-9944, not read here. Parent epic for all new child issues: #2860; milestone tracker #7. No owners are named in either issue."
+  },
+  {
+   "sources": [
+    "/private/tmp/claude-502/s/142754582727/scratchpad/issues/1048.md",
+    "/private/tmp/claude-502/s/142754582727/scratchpad/issues/2807.md",
+    "/private/tmp/claude-502/s/142754582727/scratchpad/issues/2806.md",
+    "/private/tmp/claude-502/s/142754582727/scratchpad/issues/1046.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/adr/ADR-120326-b51e-project-first-workspace-composition.md (Decision 1-7, Reconciliation, Out of scope)",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md (headings only)",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/packages/hive-conductor/frontend/src/themes/workspace-tokens.css (persona templates greenhouse/slate/studio, lines ~23-29, 262-299)",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/packages/maistro-core/src/maistro/extensions/ui.py (module docstring lines 20-40; BINDABLE_FIELDS :138; GOVERNED_ROUTES :296)"
+   ],
+   "per_decision": [
+    {
+     "decision": "D1 Layers: Look (token pack extending per-workspace data-theme persona axis) / Frame (sidebar or phone bottom tabs, per device, built in) / View (per space, installable declarative view packs) / Assist (personal large-type, plain-words, confirm-every-step, walkthroughs setting)",
+     "already_covered": "No issue names the four-layer model. Partial pieces: #2806 'Visual and interaction contract' says use the Workspace bundle per ADR-091626-ba4f and map semantic tokens, 'not a second palette' (constrains Look). #2806 breakpoints: >=1200 12-col, 768-1199 drawers, <768 'one active pane with tab switcher' (closest thing to Frame per device). #2806 'User promise': a worksurface is 'a named, ordered presentation' within a Project (closest thing to View). #2806 tests 200% zoom, reduced motion, screen reader, but that is accessibility conformance, not an Assist mode. ADR-120326-b51e 'Reconciliation': ba4f governs how the Workspace looks, b51e what the surface is. workspace-tokens.css already ships three persona templates via data-theme. #1046/#1048/#2807: nothing on Look/Frame/Assist.",
+     "conflicts": "ADR-120326-b51e 'Out of scope' excludes M9 extension distribution (#967/#968) and 'no third-party module loading' in M3, so 'installable' View packs conflict with M3 scope unless limited to first-party packs. #2806 says it is 'not a second tab router or parallel layout service', so Frame must reuse the existing router/layout, not add one. Look must extend the ba4f bundle, not introduce a palette. Assist 'confirm every step' must not become an approval/authorization path (b51e Decision 2: UI is never a second authority).",
+     "best_home": "Amend ADR-120326-b51e (or a new ADR via /adr that cites b51e and ba4f) to define the Look/Frame/View/Assist layering and which layer is per-workspace, per-device, per-space, per-person; mirror it as a new section in docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md / SPEC-120326-b51f. Track via comment on #2551 (contract precedes shell work). Assist as a personal setting belongs with #1050 (adaptive, Agent-editable user settings). Look token-pack extension is an ADR-091626-ba4f amendment note."
+    },
+    {
+     "decision": "D2 Per-space default views: Home = generative front page (alt: Today list); To-dos/Build = board by stages; Decisions = swipeable card stack on phone, list on desktop; Goals plan/review = timeline river; Know = list/grid, never board; Write/Make = editor",
+     "already_covered": "#1048 'Baseline Home composition' lists compact projections (Goals, tasks/BacklogItems, artifacts, Agent chat, Design, chat sessions, Runs) with remaining unpinned area agent-filled; 'pin it into a fully fixed dashboard' is a supported pattern (roughly the Today-list alternative). #2807 'Design plate' gives Home a Matrix | List toggle and says 'Never require the matrix: compact list and agent-only interactions use identical data'; 'Mobile gives ordered groups, not four squeezed columns'. #2806 reference layout shows an editor geometry (Library/Preview/Timeline) and a dev geometry (issues/change/checks/PRs) as examples, 'NOT entitlement to nonexistent editors'. Nothing on board-by-stage for To-dos/Build, timeline river for Goals, or Know never-a-board.",
+     "conflicts": "#2807 places decisions on Home as an Eisenhower matrix/list, which overlaps with a separate Decisions space; the two need to share the same Attention data (#2807 AC1: 'no second inbox'). #2807 says mobile gets 'ordered groups'; a swipeable card stack is compatible only if swipe does not itself approve/dismiss (#2807: 'A suggestion is not an approval', 'No automatic delegation, dismissal or deadline mutation on quadrant move', 'never move the focused card during interaction'). ADR-120326-b51e Decision 1: 'no permanent Goals/Runs/Backlog/Approvals ... navigation destinations' and 'no predetermined page set', so To-dos/Decisions/Goals must be views/worksurfaces inside a Project or Home, not top-level subsystem pages. #2806 warns against shipping fake editors: Write/Make editor default only where a real editor module exists.",
+     "best_home": "New child issue under #1046 (e.g. 'Per-space default views') specifying the default view per worksurface kind, consuming #2552 module/representation registry and #2806 worksurface model. Add a comment on #2807 reconciling the Home Eisenhower widget with the Decisions card-stack/list view (same Attention projection, swipe = open/choose, never implicit approve)."
+    },
+    {
+     "decision": "D3 View packs are declarative data via maistro.extensions.ui; every view shows approval tier, wait age, actor (you/agent/policy/system), pinned vs agent-picked; board columns map only to canonical statuses; gap: no BacklogItem or decision/approval in BINDABLE_FIELDS, no move-to-do-status or approve/deny in GOVERNED_ROUTES",
+     "already_covered": "extensions/ui.py docstring: UI extensions ship a manifest of data, bind only BINDABLE_FIELDS, mutate only via closed GOVERNED_ROUTES; 'Widening GOVERNED_ROUTES is a reviewed core change, never a manifest or configuration act'; deliberately no 'mark run/goal complete' intent. #2807 card contract requires 'who can act', source freshness, deadline, consequence of waiting, Why, override provenance; AC2 says approval 'goes through its canonical action including HITL'. #2806 AC3: agent tint only for adaptive suggestions, Lock glyph plus text. #1048 AC: adaptive items explain relevance. ADR-120326-b51e Decision 2: widget is presentation state only; Decision 5: A2UI/AG-UI are not composition authority. Nothing on board columns mapped to canonical statuses.",
+     "conflicts": "ADR-120326-b51e 'Out of scope': no third-party module loading in M3 (#967/#968 is M9), so view packs in M3 must be first-party or wait for M9. Adding approve/deny and move-to-do-status requires a reviewed core change to GOVERNED_ROUTES; approve/deny may already be expressible via existing answer_hitl if decisions are canonical HITL pauses (#2807 AC2 routes approval through HITL), which should be checked before adding a new intent. Move-to-status must not become a completion write (ui.py forbids 'mark complete' intents; completion is executor/reconciler truth), so 'Done' column moves need care. Board 'stages' must be canonical BacklogItem statuses from #82, not view-defined.",
+     "best_home": "New child issue under #1046 (or under the M9 extension epic #967/#968 for third-party distribution) titled e.g. 'Declarative view packs over maistro.extensions.ui', with ACs for the four mandatory trust fields and canonical-status-only columns. Separate core issue to widen BINDABLE_FIELDS (backlog_item, decision/approval) and GOVERNED_ROUTES (move backlog status, approve/deny) as the reviewed core change ui.py demands. Record the trust-field rule in SPEC-120326-b51f / PROJECT-FIRST-WORKSPACE-COMPOSITION.md 'Contract boundaries'."
+    },
+    {
+     "decision": "D4 Home spaces: user pins what they want; agent fills only empty spaces, says why, offers 'Not this'; pins never move",
+     "already_covered": "Largely covered. #1048 'Pinning and layout': user may pin 0-100%, 'Agent has no adaptive space' when fully pinned; 'Agent composition' section: agent owns unpinned space, explains surfaced items; 'API / Agent / UI parity' includes dismiss/defer and 'show me more/less'; AC: explain relevance and 'dismissed/negatively reinforced'; AC-P2 'pinned regions remain immune to agent changes'. #2807 design plate: 'Why here? Less like this / Dismiss / Pin to Home'; AC2: 'Dismiss suggestion != learn preference'. #2806 AC3: Lock maps to protected pin invariant (identity, binding, position, size, config), 'no weaker agent-movable pin'; 'A full layout offers replace/another view, never eviction'. ADR-120326-b51e Decision 3: agent edits unpinned regions only. #2556 owns agent-driven composition.",
+     "conflicts": "Minor: #2807 distinguishes 'Dismiss' from 'Less like this'; a single 'Not this' control must say which it records. #1048 is closed as landed-elsewhere (closeout 2026-12-14), so new UX wording should not be attached there.",
+     "best_home": "Already decided in #1048/#2806/ADR-b51e; add a short comment on #2556 (agent-driven composition) with the 'says why' + 'Not this' copy and the dismiss-vs-learn split from #2807 AC2. No new ADR needed."
+    },
+    {
+     "decision": "D5 Canvas: zoomable canvas is an optional overview/navigation mode that locks into an ordinary page; plain tabs/pages default; choice remembered per person",
+     "already_covered": "Nothing about a zoomable canvas in any of the four issues. Adjacent: #2806 makes tabs/pages (secondary tablist, worksurfaces) the default model and requires 'No ambient movement', 'Never place an invisible overlay above editor controls', no implicit layout writes on resize. #1046/#1050 own restoration of explicit/learned defaults (per-person remembered choice). #2806 AC4: restore view/focus via #1050.",
+     "conflicts": "Must not become a second layout/navigation authority (#2806: 'not a second tab router or parallel layout service'); the canvas must render from the same composition state. Zoom/pan animation must respect reduced motion (#2806).",
+     "best_home": "Comment or new section on #2806 defining canvas as an alternate presentation over the same worksurface set (with reduced-motion and keyboard ACs); the per-person remembered mode is a setting under #1050."
+    },
+    {
+     "decision": "D6 Timeline: items placed only at real due dates; undated work sits apart and planning gives it a date; review needs real completion dates",
+     "already_covered": "No timeline view is specified. #2807 'Ordering and authority': urgency derived from deadlines; 'Distinguish unknown from low'; card shows 'deadline with timezone'; AC1 projection carries dueAt; show a dependency/timestamp claim 'only with verified dependency and timestamp; otherwise show unknown'; 'No ... deadline mutation on quadrant move'. #2806 'Timeline' panel is a media editor timeline, unrelated.",
+     "conflicts": "Planning assigning a date is a mutation of the canonical item; per #2807 no implicit deadline mutation from a view gesture, and per ui.py it needs a governed route (none exists for setting a due date). Completion dates must come from canonical execution truth (ui.py: completion is executor/reconciler truth).",
+     "best_home": "Acceptance criteria in the new per-space views child issue (D2) for the Goals timeline view, citing #2807's unknown-vs-low rule; a governed 'set due date' route goes in the same core GOVERNED_ROUTES widening issue as D3."
+    },
+    {
+     "decision": "D7 Home/Know/Do/Make are preset worksurfaces users can customise, delete, rearrange, and add Write/Build/custom widgets to",
+     "already_covered": "#2806 'User promise': several named worksurfaces per Project, no required type or fixed page set; overflow menu exposes rename, duplicate, reorder, close, delete; 'delete confirms presentation only, never deletes assets'. #1048: Home is the default Mission-Control surface and fully customisable. ADR-120326-b51e Decision 1: primary tabs are canonical Projects, Home is Workspace-wide.",
+     "conflicts": "ADR-120326-b51e Decision 1 ('no predetermined page set', no permanent subsystem destinations) and #2806 ('No unrequested starter modules') conflict with shipping Know/Do/Make as fixed primary tabs. Compatible reading: presets are optional, deletable worksurface templates inside Home/Projects, offered on request, not mandatory navigation. This needs an explicit owner amendment because #2806 currently forbids unrequested starters.",
+     "best_home": "Amend #2806 (worksurface presets section and the 'No unrequested starter modules' line) and record the change as a b51e amendment via #2551 contract review; implementation under #2553 (navigation) and #2554 (composition runtime)."
+    }
+   ],
+   "notable": "I read the four issue files plus ADR-120326-b51e, the headings of PROJECT-FIRST-WORKSPACE-COMPOSITION.md, workspace-tokens.css and the docstring of extensions/ui.py. Nothing was edited or posted.\n\n1) #1048 is CLOSED: the closeout dated 2026-12-14 gives the verdict \"ready to close \u2014 landed-elsewhere\". Do not land new decisions there. Use #1046 children instead: #2551 contract, #2552 registry, #2553 navigation, #2554 runtime, #2556 agent composition, #2557 conformance, or #2806/#2807.\n\n2) #2551 has to review the contract before any new shell work (#1046, and #2806 AC1). So D1, D3 and D7 need contract or ADR amendments first.\n\n3) There is a scope conflict. ADR-120326-b51e \"Out of scope\" says no third-party module loading in M3, and pushes extension distribution to M9 (#967/#968). \"Installable view packs\" therefore needs one of two calls: first-party only in M3, or a deferral to M9.\n\n4) Widening GOVERNED_ROUTES or BINDABLE_FIELDS is \"a reviewed core change\" according to ui.py. Before adding a new approve/deny intent, check whether the existing answer_hitl already covers decisions that are canonical HITL pauses.\n\n5) D7 contradicts the current text of #2806 (\"No unrequested starter modules\") and ADR-b51e Decision 1 (\"no predetermined page set\"). The owner needs to amend these explicitly.\n\n6) #2807 and #2806 require the same evidence: each AC mapped to a merged SHA, a test path and an owner walkthrough. Any new child issues should copy that. The owner HTML reference docs/product/reference/rooted-craft-co.html is the acceptance reference under b51e Decision 6. If the concept variants are meant to change that reference, it needs saying.\n\n7) Native sub-issue linkage under #1046 still needs reconciling (#2503), so new children should be linked by hand.\n\n8) The material says nothing about Assist mode, phone bottom tabs, the zoomable canvas, the timeline river, or Know as list/grid."
+  },
+  {
+   "sources": [
+    "/private/tmp/claude-502/s/142754582727/scratchpad/issues/2828.md",
+    "/private/tmp/claude-502/s/142754582727/scratchpad/issues/2612.md",
+    "/private/tmp/claude-502/s/142754582727/scratchpad/issues/2557.md",
+    "/private/tmp/claude-502/s/142754582727/scratchpad/issues/2549.md",
+    "/private/tmp/claude-502/s/142754582727/scratchpad/issues/1048.md (checked for D4/D7: Home pinning contract)",
+    "/private/tmp/claude-502/s/142754582727/scratchpad/issues/1046.md (checked: epic capability families)",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/packages/maistro-core/src/maistro/extensions/ui.py (lines 20-40, 138+, 296-336)",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/packages/hive-conductor/frontend/src/themes/workspace-tokens.css (lines 29, 272-299)"
+   ],
+   "per_decision": [
+    {
+     "decision": "D1 Layers: Look (token pack on the data-theme persona axis) / Frame (sidebar vs phone bottom tabs, per device) / View (per-space, installable declarative packs) / Assist (personal large-type/plain-words/confirm/walkthrough layer)",
+     "already_covered": "None of the four issues covers layering. #2549 ends by saying product theming is out of scope and lives in #2671 (2549 'Ask' section). #2557 checkbox 2 requires screenshot/visual diff for desktop/mobile, light/dark and a11y, but has no layer model. #1048 'Pinning and layout' says a responsive change must not silently rewrite the saved layout. workspace-tokens.css already has the greenhouse/slate/studio data-theme axis plus data-scheme dark (lines 272-299). Nothing anywhere covers an Assist mode.",
+     "conflicts": "Frame: #2549 AC-2 and #2557 checkbox 1 limit primary navigation to Workspace selection, Home and canonical Project tabs plus approved utilities. Phone bottom tabs therefore have to show Home and Projects, not capability tabs. Per-device Frame/View must not persist into the saved layout (#1048). The #2557 visual-diff matrix would grow by Look x Frame x Assist.",
+     "best_home": "Write a new ADR (use the /adr skill) for the four-layer model: Look, Frame, View, Assist. Land Look as a comment or AC on #2671, since that is where theming lives. Open a new child of #1046 for Assist as a personal setting stored through canonical settings (#1050), not localStorage. Add a #2557 AC so the conformance matrix covers Frame (desktop sidebar, phone tabs) and Assist on."
+    },
+    {
+     "decision": "D2 Default view per space: Home = generative front page (Today list as the alternative); To-dos/Build = board; Decisions = card stack on phone, list on desktop; Goals = timeline river; Know = list/grid; Write/Make = editor",
+     "already_covered": "#1048 'Baseline Home composition' already describes Home as agent-filled compact projections around pinned regions. That matches the front page, though it has no Today-list alternative. #2828 AC-5 asks for keyboard and screen-reader deciding \"from a worksurface\". Every retro from ~line 377 to 1050 says AC-5 is UNVERIFIED because \"no worksurface UI exists\" and the stream is not projected into hive-conductor. AC-6 (no second inbox, extend #1049 attention) is also open. Recent commit #2901 adds stacked dependent-Run decisions in Attention (approve all, approve a prefix, deny cascades). #2549 AC-5 lists the journeys: goal, backlog, run, approval, creative artifact. #2612 'Program correction' parks the operator-console catalog. Round 2 (Workspace/Goal/chat product UX) is due after the model-eval leaderboard (#2619). Board, timeline and card-stack views are not mentioned anywhere.",
+     "conflicts": "#2549 'Superseding owner direction' says Goals, Backlog, Approvals and the rest are \"reusable modules/widgets\", not \"permanent subsystem navigation destinations\". If 'spaces' means top-level tabs this conflicts; it fits only if a space is a module/widget inside Home or a Project. The Decisions card stack must render the single #1049/#2828 stream, not a second inbox (#2828 AC-6). It must also work by keyboard and screen reader, so swipe needs button and keyboard equivalents (#2828 AC-5), and stacked decisions (#2901) need approve-prefix and cascade affordances on a card. The Goals timeline needs goal dates, but extensions/ui.py BINDABLE_FIELDS 'goal' exposes only goal_id and goal_revision.",
+     "best_home": "Write a spec (/spec) with the per-module default-view table. Comment on #2828 that the D2 Decisions view (cards on phone, list on desktop) is the AC-5 worksurface, plus its a11y requirements. Comment on #1048 that front page is the Home default and Today list the alternative. Record D1-D7 in #2612 as the owner's round-2 product-UX decisions, since that is where the decision ledger lives. Add the view-per-module journeys to #2557 browser journeys."
+    },
+    {
+     "decision": "D3 View packs are declarative data via maistro.extensions.ui. Every view shows tier, wait age, actor and pinned-vs-agent-picked. Board columns use canonical statuses only. Gaps: no backlog-item or decision binding, and no move-status or approve/deny route.",
+     "already_covered": "extensions/ui.py docstring (lines 20-35): a manifest is data and binds only to BINDABLE_FIELDS. The intent vocabulary is closed, and \"Widening GOVERNED_ROUTES is a reviewed core change\". There is deliberately no mark-complete intent. GOVERNED_ROUTES today: cancel_run, answer_hitl, cancel_hitl, start_task. In the #2828 retros, production approval settles through the HITL answer route into the ApprovalStore (routes/hitl.py:240), so answer_hitl already carries some approve/deny. Decision records (kind, subject, revision, reason) live in fleet_comms decision_store, with zero references in hive-conductor. #2557 checkbox 4 requires tests for hostile schema/action payloads and the same resource in several representations without duplicate identity. #2612 says canonical presentation rules are law. Nothing in these issues covers view packs, tier/wait-age/actor display, or board columns.",
+     "conflicts": "A move-to-do-status route is fine for user-owned backlog status. It must not become a way to mark Runs or Goals complete (ui.py rule). Approve/deny may be better expressed by extending answer_hitl with revision and reason (the direction sanctioned in the #2828 retros) than by adding a parallel route, which could create a second decision authority. Adding fields means a reviewed core change, not a pack change.",
+     "best_home": "Open a new child issue under #1046 (or #2556 / module composition): a reviewed core change adding backlog_item and decision/approval to BINDABLE_FIELDS (tier, wait age, actor, revision) and the governed intents, with negative tests that reuse the #2557 hostile-payload AC. Put the presentation invariants (tier, wait age, actor, pinned vs agent-picked, canonical-status columns) in the same spec as D2 or in an ADR amendment to the extensions/UI ADR, and add them to the #2557 conformance AC."
+    },
+    {
+     "decision": "D4 Home spaces: user pins; the agent fills only empty spaces, says why, offers 'Not this'; pins never move",
+     "already_covered": "Mostly decided in #1048 ('Pinning and layout', 'Agent composition', Acceptance). The user may pin 0 to 100%, and the agent composes only unpinned space. The agent should explain a surfaced item, which can be dismissed or negatively reinforced. AC-P2: pinned regions stay immune to agent changes. #1046 'Adaptive Workspace Home' agrees. #2557 checkbox 4 tests pin immutability. #2549 AC-4 covers pin/resize. #1048 reopen note: Home.tsx renders link cards, not interactive modules (AC-P4).",
+     "conflicts": "None. D4 restates #1048. The only addition is the 'Not this' copy and an always-visible reason line, which goes beyond \"when useful\" in #1048.",
+     "best_home": "Comment on #1048: the reason is always shown and 'Not this' maps to the existing dismiss/negative-reinforce AC. No new issue is needed."
+    },
+    {
+     "decision": "D5 Canvas: optional zoomable overview/navigation that locks into an ordinary page; plain tabs/pages are the default; remembered per person",
+     "already_covered": "Nothing. These issues never mention a zoomable canvas. maistro-canvas is the image/book canvas, not navigation. #1048 says Home stays optional and users may prefer another surface; per-person defaults are in #1050 (landing/session/settings, referenced from #1046).",
+     "conflicts": "Default navigation must stay Home plus Project tabs (#2549 AC-2, #2557 checkbox 1). The canvas has to be an optional overview of the same Projects/modules, not a new nav root. The preference must live in canonical settings, not localStorage (#1048 acceptance).",
+     "best_home": "Open a new child issue under #1046, deferrable past v1.0, with its preference stored via #1050. Mention it in the D2 spec as an optional overview mode, and add it to #2557 only once it is built."
+    },
+    {
+     "decision": "D6 Timeline: items only at real due dates; undated work sits apart ('siding'); planning assigns dates; review needs real completion dates",
+     "already_covered": "Nothing in the four issues. #1046 scheduling mentions ScheduleStore.due(), but that is scheduler substrate, not Goal due dates. ui.py BINDABLE_FIELDS 'goal' has only goal_id and goal_revision, so no due or completion date can be bound.",
+     "conflicts": "Completion dates must come from canonical execution truth (executor/reconciler, per ui.py), not from UI edits. Whether Goals or backlog items have a canonical due-date field is unconfirmed in this material. #2612 says hierarchy-dependent options gate on #65.",
+     "best_home": "Comment on #65 (rich Goal UX, named in #2612 as the implementation owner) to state the real-date rule and require canonical due_at/completed_at. Fold the binding into the D3 core-change issue (add goal date fields to BINDABLE_FIELDS). Put the rule itself in the D2 spec under the Goals timeline view."
+    },
+    {
+     "decision": "D7 Home/Know/Do/Make are preset worksurfaces users can customise, delete, rearrange and extend with Write/Build/custom widgets",
+     "already_covered": "Partly. #1048 lets users add, move, resize, pin and remove regions, and requires API/Agent parity for layout changes. #2549 AC-4: generic Project with add/remove/configure/pin/resize widgets, no mandatory project type or fixed module bundle. #2557 checkbox 3 covers the add/pin/resize/remove widget journey. Nothing names Know/Do/Make.",
+     "conflicts": "Direct tension with #2549 'Superseding owner direction' and AC-2: primary tabs are Projects, \"not capabilities\", with \"no capability-per-tab rail\". The same goes for #2557 checkbox 1, which rejects nav beyond Home, Projects and approved utilities. Know/Do/Make as top-level tabs reads as a capability rail. #2549 also forbids a fixed project-type page set, so the presets must be deletable starting templates. The conflict is resolved only if Know/Do/Make are preset compositions (inside Home or a Project, or as Project templates) and not permanent nav.",
+     "best_home": "This needs an explicit owner ruling recorded on #2549 that supersedes or clarifies AC-2 (are Know/Do/Make Project templates, Home presets, or nav?). Then amend the #2557 checkbox 1 nav gate to match. Do this before any implementation. Track the preset compositions under #1048 / #2556."
+    }
+   ],
+   "notable": "Key blocker: D7 (and D2 if spaces are tabs) contradicts #2549 AC-2 and #2557 checkbox 1 (\\\"no capability-per-tab rail\\\"; nav = Home + Projects). The owner must rule on this explicitly in #2549 before the layering lands. Owners and milestones: everything sits under epic #1046 (M3-E), milestone tracker #7. Implementation owners named in #2549 are #2551-#2557, #1048 (composition) and #2274 (route retirement). #2612 is research-only ('options only, implements nothing'), and #65 owns implementation of chosen product options. #2612 already uses labels D1-D9 for the parked operator-console decisions, so rename these (e.g. R2-D1..D7) to avoid a clash. Product theming is explicitly deferred to #2671. #2828's open ACs are AC-5 (keyboard/screen-reader worksurface plus owner walkthrough) and AC-6 (project into #1049 attention, no second inbox). The D2 Decisions view is the natural vehicle, but it must consume the durable decision store, which currently has zero hive-conductor references. #2557 needs AC additions for Frame/Assist/view-pack conformance and the hostile-manifest tests. Widening ui.py BINDABLE_FIELDS/GOVERNED_ROUTES is by its own docstring 'a reviewed core change', so it needs its own issue. Existing answer_hitl may cover approve/deny if extended with revision and reason, rather than adding a new route. #1048 already decides most of D4 (pins immune, agent fills only unpinned, explain plus dismiss). #1048 is reopened because Home.tsx renders link cards (AC-P4). Nothing in the material covers D5 (canvas mode) or D6 (due-date timeline). The concept work currently lives only on branch concept/workspace-ux-prototype (docs/ui/concepts exists in the worktree)."
+  },
+  {
+   "sources": [
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/adr/ADR-INDEX.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/adr/ADR-081226-e626-persona-surface-model.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/adr/ADR-091626-ba4f-workspace-design-system-first-party-bundle.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/adr/ADR-070426-3a1f-a2ui-declarative-ui-protocol-adoption.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/specs/SPEC-277-a2ui-surface-integration.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/adr/ADR-120326-b51e-project-first-workspace-composition.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/specs/SPEC-120326-b51f-project-first-workspace-composition-contracts.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/adr/ADR-121526-ba6e-editor-substrate-for-write-and-make.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/adr/ADR-060-persona-as-seed-and-eval-protocol.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/ui/ui-options-catalog-20261130.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/ui/concepts/README.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/ui/concepts/NEXT-STEPS.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/ui/concepts/PROTOTYPE.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/ui/concepts/prototype-patches/review-findings/worksurfaces.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/planning/epic-943-slices.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/docs/testing/inventory-notes/967-ui-extension-components.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/ROADMAP.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/BACKLOG.md",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/packages/maistro-core/src/maistro/extensions/ui.py",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/packages/hive-conductor/frontend/src/themes/workspace-tokens.css",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/packages/hive-conductor/backend/services/composition_modules.py",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/packages/hive-conductor/backend/services/home_layouts.py",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/packages/hive-conductor/backend/models/backlog.py",
+    "/Users/blake.matthews.-nd/Worktrees/Project-mAIstro/ui-design-exploration-adcb69/packages/maistro-core/src/maistro/goals/reconciliation/model.py"
+   ],
+   "per_decision": [
+    {
+     "decision": "D1 Layers: Look (token pack on the per-workspace data-theme axis), Frame (sidebar / phone bottom tabs, per device, built in), View (per-space layout, installable declarative packs), Assist (personal large-type/plain-words/confirm/walkthrough setting)",
+     "already_covered": "Look: ADR-091626-ba4f \u00a73 'Meaning is fixed; taste belongs to the persona' sets up the persona theme axis: greenhouse (default), slate, studio. These bind through data-theme/data-scheme (\u00a74), and workspace-tokens.css lines 23-29 and 262-310 implement them. ADR-081226-e626 makes Persona per-Workspace (exactly one live Persona) and lists 'voice, tone, style, and theme' as persona concerns. View: SPEC-120326-b51f 'Identity model' already has Module + Representation ids (compact-widget, expanded-widget, conversation, inspector, dialog, editor). The code ships only REPRESENTATIONS=('compact',) (composition_modules.py:45). Installable: epic #943 (M9-F) 'installable domain, Graph, Persona, and UI packs' (docs/planning/epic-943-slices.md), with #967 ui.py as the UI component contract. Frame: nothing. Assist: nothing as a feature. The concept variant 08-guided-plain.html is the only appearance. The accessibility floors in docs/frontend-accessibility-standards.md are cited in catalog \u00a72.",
+     "conflicts": "(1) ba4f \u00a73 and AC-5 say a persona rebinds ONLY --bg, --surface, --bloom, --accent, --accent-on. Fonts, the type floor, the focus ring, the actor quartet and the state faces 'may not be rebound'. A Look that carries type or density breaks the Accepted ADR, so it needs an amendment or a superseding ADR. (2) Catalog \u00a72 says density must 'come from layout and hierarchy, not from smaller text' (body >=16px, metadata >=12px, 44px controls). Density tokens have to live inside those floors. (3) The e626 amendment (2026-09-19) removed the Simple/Power toggle as inert. It reserves 'Mode' for light/dark and for the authorization sense in workspace_mode.py, and defers persona-driven surface configuration to 'its own ADR'. Name Assist and Frame so they don't reuse 'mode', and make each one observably wired. (4) Look is per-Workspace through Persona, but Assist is per-person. Persona cannot carry it because there is one Persona per Workspace, so Assist needs a principal-scoped preference store. (5) b51e decision 1 rules out a 'capability rail', so the Frame sidebar must list Projects/spaces, not subsystems. (6) SPEC-b51f calls responsive rearrangement 'ephemeral unless explicitly saved', so a per-device Frame choice needs a stated persistence rule. (7) Naming collision: ADR-060 'persona template' means domain/eval YAML under personas/, and conductor-409 says 'persona template framework (book-maker skin v1.1)'.",
+     "best_home": "Write a new ADR, 'Presentation layers: Look / Frame / View / Assist'. It should amend ba4f \u00a73 (to allow type/density tokens inside the a11y floors) and be the 'own ADR' that the e626 amendment defers to for surface configuration. Its related: list should include b51e, SPEC-b51f, 3a1f and epic #943. Look extensions then land as a ba4f amendment plus new tokens.css blocks. View-pack installability goes to epic #943 as a new slice after S4. Assist gets its own child issue under #1048/#1046 (personal preference store plus a11y review)."
+    },
+    {
+     "decision": "D2 Per-space default views: Home = generative front page (alt Today list); To-dos and Build = board by stage; Decisions = swipe card stack on phone / list on desktop; Goals planning+review = timeline river; Know = list/grid, never board; Write/Make = the editor",
+     "already_covered": "Home: ADR-120326-b51e decision 6 and PROJECT-FIRST-WORKSPACE-COMPOSITION.md 'Acceptance and release' give the Home direction: 'contextual greeting/resume, Needs-you inline actions, Goal expansion, suggestions/relevance feedback...', with rooted-craft-co.html as the reference. conductor-403 / #1048 is the owner. concepts/README.md 'Alignment review' says #2807 makes Home 'a cross-project priority matrix beside Attention'. To-dos: conductor-406 / #82 (Backlog, M3-C). Canonical statuses are BACKLOG_STATUSES = todo/in_progress/blocked/done (hive-conductor/backend/models/backlog.py:49). Decisions: conductor-405 / #1049 (Attention), stacked decisions #2901, decision stream #2828 (NEXT-STEPS 'What already exists'). Build: README cites #2808 (issue-to-PR), #1036 and maistro.builders. Write/Make: ADR-121526-ba6e (Proposed): ProseMirror via TipTap MIT for Write, the layer editor for Make, video integrated rather than built. Know: NEXT-STEPS says no model exists yet. Goals timeline: nothing. Catalog D4-C 'waterfall timeline lanes' is Run inspection, not Goals.",
+     "conflicts": "#2807's 'cross-project priority matrix' Home (per README, not re-verified) differs from a generative front page. The b51e reference HTML is binding as the 'acceptance reference', so a front-page Home must be shown to satisfy or amend it. Build/To-do boards only work with real stages: backlog has 4 statuses and Runs have their own canonical set. Catalog \u00a72 forbids inferred statuses, so the board columns are fixed by those enums. NEXT-STEPS 'Decisions needed' #3 is still open: which of the three backlog models is the to-do list. The worksurfaces review also flags that the Do preset 'quietly picks a backlog model'. ba6e is only Proposed and waits on a spike. Phone vs desktop views for Decisions depend on the Frame/device rule from D1. b51f says only that responsive changes are ephemeral.",
+     "best_home": "Add a 'Default views per space' section to SPEC-120326-b51f, or to a new spec under the D1 ADR, mapping each preset worksurface to a default module representation. Then post per-surface acceptance comments on #1048 (Home front page plus the Today alternative; reconcile with #2807), #82 / conductor-406 (board by BACKLOG_STATUSES), #1049 / conductor-405 (card stack and list), #2808 (Build board), and ba6e (Write/Make default). The Goals timeline needs a new child issue under #804/#65."
+    },
+    {
+     "decision": "D3 View packs are declarative data via maistro.extensions.ui (bind only BINDABLE_FIELDS, act only via GOVERNED_ROUTES); every view shows approval tier, wait age, actor (you/agent/policy/system), pinned-vs-agent-picked; board columns = canonical statuses only. Gap: no backlog-item or decision/approval bindable kind; no move-status or approve/deny route",
+     "already_covered": "The gap is confirmed in ui.py. BINDABLE_FIELDS (line 138) has workspace, goal, graph, run, node_run, attempt and artifact only. GOVERNED_ROUTES (line 296) has cancel_run, answer_hitl, cancel_hitl and start_task. The ui.py docstring says 'Widening GOVERNED_ROUTES is a reviewed core change, never a manifest or configuration act' and that the BINDABLE_FIELDS table is the same. Partial cover: answer_hitl (/v1/hitl/{run_id}/{node_id}/answer) already settles a HITL pause, so HITL-backed decisions can be approved or denied. There is no bindable kind for an Attention item or Sentinel approval, and no wait-age, tier or deadline fields. epic-943-slices.md S4 wires UiProjectionService.render/dispatch to a server route, and 'Out of scope' explicitly lists 'Widening GOVERNED_ROUTES ... no slice does it'. Grammar: catalog \u00a72 (ages on every wait, four actor colours, statuses never inferred) and ba4f \u00a72 (--actor-{human,agent,gate,system}, --age-*). Pinned vs agent: home_layouts.py requires a non-empty reason on agent picks (lines 190-194). SPEC-b51f 'Pins' stores pin provenance. Tier: NEXT-STEPS 'Tier as one thing' says both approval producers write a constant tier='policy'. The prototype tier.patch computes the tier server-side.",
+     "conflicts": "(1) The actor vocabulary differs. ba4f fixes human/agent/gate/system. D3's 'policy' should map to 'gate' and 'you' to 'human', with no fifth token. (2) b51e decision 5 and SPEC-b51f say A2UI surfaces are transient and 'never durable composition authority'. Durable per-space view packs therefore have to enter through the b51f module registry, with ui.py as the component contract, not as A2UI surfaces. ADR-3a1f and SPEC-277 are still Proposed. (3) SPEC-b51f 'First-party / extension boundary': M3 is first-party only, and M9 distribution is out of scope for v1.0. Installable packs are post-v1.0, and v1.0 views must be first-party modules. (4) Showing a tier needs a single server-computed tier, which doesn't exist yet (NEXT-STEPS step 11). Showing wait age needs Attention timestamps, which the projection did not return before the prototype's decide-ages patch. (5) Any move-to-do-status route must not become a completion seam. ui.py forbids UI completion of Runs/Goals, and 'done' on a backlog item needs an explicit review of whether it counts as completion truth. (6) The extensions boundary forbids maistro.runs/maistro.goals imports (epic-943 'Governing decisions').",
+     "best_home": "Open a new child issue under epic #943 / #967: 'Widen ui.py for Workspace views'. It would add bindable kinds backlog_item (id, title, status, priority, goal_id, origin actor, due/completed dates once they exist) and attention_item/decision (id, tier, paused_at/age, deadline, actor), plus governed routes for backlog status transition and approval approve/deny, each with required_permissions and tests in test_ui_components.py. Record the rationale in the M9-F ADR planned by S6. Put the 'every view must show tier/age/actor/pin' rule into SPEC-b51f as a module-registry conformance requirement, or into the D1 ADR."
+    },
+    {
+     "decision": "D4 Home spaces: user pins; agent fills only empty spaces, says why, offers 'Not this'; pins never move",
+     "already_covered": "Mostly decided and built. ADR-120326-b51e decision 3: Agent edits 'unpinned regions only ... no silent overwrite'. SPEC-120326-b51f 'Pins' and 'Agent composition boundary': a fully pinned composition is immutable to the Agent, and the conformance pin is agent_boundary: same-service-same-authz-unpinned-only. home_layouts.py rejects agent writes that touch pinned regions (PinnedRegionWriteError) and requires a reason on agent picks. NEXT-STEPS 'What already exists' rows 1-3 cover the explain/reason fields and POST /home/adaptive/dismiss (with no screen calling it). Build order step 1 is 'require a reason on every agent pick, show it, and wire Not this'. The concept README open question 7 matches. PROTOTYPE.md 'Agent picks' shows the 'Agent picked' label, the reason and 'Not this'. Owner is #1048 / conductor-403.",
+     "conflicts": "Dismissals are shared by the whole Workspace, and the agent does not read them (PROTOTYPE.md 'Dormant on purpose'). Layouts are not yet personal in the store (NEXT-STEPS 'Personal layouts'). The worksurfaces review finds legacy flat endpoints and the chat compose tool still write the shared layout, bypassing the personal rule. Candidates are per item, not per widget (NEXT-STEPS step 1), so 'Not this' semantics need defining. None of these contradicts D4. They are implementation gaps.",
+     "best_home": "Add acceptance comments on #1048 (conductor-403): reason shown on every agent pick, 'Not this' wired, personal dismissals read by the agent. Composition rules already live in SPEC-b51f, so add only a line for personal dismissals there. Nothing new at ADR level."
+    },
+    {
+     "decision": "D5 Canvas: zoomable canvas is an optional overview/navigation mode that locks into an ordinary page; plain tabs/pages default; remembered per person",
+     "already_covered": "Nothing decides this. Related text: SPEC-b51f 'Host lifecycle' says expand/return keeps instance identity and focus, which fits a canvas zoom that 'locks into' a page. workspace_preferences.py stores per-user landing preferences (LEARNED_STREAK_MIN=3, NEXT-STEPS row). The concept variant 01-spatial-canvas.html exists as art only.",
+     "conflicts": "ADR-121526-ba6e 'Consequences/Positive' prizes 'No canvas element in v1 means content stays in the accessibility tree', and catalog \u00a72 has a11y floors and 'nothing animates unprompted'. A zoomable overview must be keyboard and screen-reader complete, or limited to an optional extra. Naming collision: 'Canvas' already names maistro-canvas and conductor-410 / #735 (Canvas v2, /v2/canvas). The 'Mode' word is reserved by the e626 amendment.",
+     "best_home": "Make it a short section in the D1 presentation-layers ADR (an optional Frame/overview affordance, plain pages the default, a per-principal preference). Track it as a post-v1.0 child issue under #1046, not a v1.0 blocker."
+    },
+    {
+     "decision": "D6 Timeline: items placed only at real due dates; undated work sits apart and planning gives it a date; review needs real completion dates",
+     "already_covered": "The rule matches catalog \u00a72 'Status truthfulness' (never guess, label stale). Data reality: the core goal reconciliation model has deadline_at (maistro/goals/reconciliation/model.py:72) and completed_at (line 171). The hive-conductor BacklogItem (models/backlog.py) has neither a due date nor a completed_at. Legacy work_items route has due_date (routes/work_items.py:192), but that page is slated for replacement by #82. attention.py exposes due_at, derived from expires_at. NEXT-STEPS 'What is missing / Do' says goals are read-only over HTTP and have no title. ROADMAP/BACKLOG say nothing about timelines.",
+     "conflicts": "There is no due-date or completion field on the to-do model the prototype treats as canonical, so the timeline cannot place to-dos without a schema change. NEXT-STEPS decision 3 (which backlog model is the to-do list) blocks this. Goal deadlines exist in core, but the Workspaces HTTP surface is read-only and may not project them. Do not conflate this with catalog D4-C 'waterfall timeline lanes', which is the Run-inspection timeline (#1036), owner-chosen 2026-12-02.",
+     "best_home": "Add a comment or child issue on #82 / conductor-406: add due_at and a server-stamped completed_at to the canonical to-do model once decision 3 is settled. Add one on #804 / #65: project goal deadline_at/completed_at over HTTP. The view behaviour (undated items set apart, plan-to-date) goes in the D2 'Default views' spec section for the Goals timeline."
+    },
+    {
+     "decision": "D7 Home/Know/Do/Make are preset worksurfaces users can customise, delete, rearrange, and add Write/Build/custom widgets to",
+     "already_covered": "concepts/README.md 'Modes are presets, not a fixed set (decision)' records it. NEXT-STEPS 'What is missing / Worksurfaces' says #2806 specifies named views and is not started. Build order step 8 is 'Named views ... Home/Know/Do/Make as a seeded preset, and personal layouts over a shared baseline (#2806)'. Personal-by-default with a publishable baseline is already Accepted: SPEC-b51f 'Ownership scope', pin layout_ownership_default: personal-with-publishable-shared-baseline, and PROJECT-FIRST-WORKSPACE-COMPOSITION.md 'Layout ownership'. The prototype implements it: prototype-patches/worksurfaces.patch, PROTOTYPE.md 'Worksurfaces', backend/services/worksurfaces.py.",
+     "conflicts": "ADR-120326-b51e decision 1 (Accepted) says 'Primary tabs/pages are canonical Projects' and 'no predetermined page set'. Global Know/Do/Make tabs read as the subsystem-shaped navigation it retired. The README 'Alignment review' recommends mounting them as worksurfaces inside Home/Projects (#2806 nested tabs), not as global tabs. SPEC-b51f's identity model has no 'view' entity (id/title/order/preset). The worksurfaces review findings: Project-host presets show Workspace-wide data under a Project heading (a presentation-law violation; default_layout_for says untouched Projects start empty), and existing hosts that never saved would suddenly gain presets. Nobody is recorded as able to publish a baseline. The default 'home' view cannot be deleted. Legacy flat writes bypass the personal layer.",
+     "best_home": "Amend SPEC-120326-b51f by adding a 'Worksurface view' row to the Identity model, a preset-seeding rule (Home host only, or empty Project hosts until project-scoped projections exist) and a who-may-publish rule. Update the conformance pins and tests/test_project_first_workspace_contracts.py to match. Add a reconciliation note to b51e stating that presets are views inside a host, not primary navigation. Implementation goes on #2806, with the prototype review findings carried as acceptance criteria."
+    }
+   ],
+   "notable": "The decisions below come from the 2026-12-15 design session. Today they are recorded only in the concept branch: concepts/README.md, NEXT-STEPS.md and the variants. None of these places mention them: ROADMAP.md, BACKLOG.md (conductor-402..413) or any ADR/spec.\n\n**Release scope**\n- The ROADMAP/BACKLOG Workspaces tables have no M9-F or UI-extension item. Installable view packs depend on epic #943, which is reopened, has slices S1-S6, and has no production HTTP surface yet.\n- SPEC-b51f and b51e both put M9 extension distribution out of scope for M3/v1.0. So v1.0 can only ship first-party view modules; installable packs (D1/D3) come after v1.0.\n- epic-943-slices.md explicitly excludes widening GOVERNED_ROUTES from every slice. The D3 gap therefore needs a new, reviewed core-change issue.\n\n**Status of the records involved**\n- ADR-070426-3a1f, SPEC-277 and ADR-121526-ba6e are Proposed, not Accepted.\n- b51e may not rest on Proposed authority (citation gate #374), so new Accepted records must not cite them as substrate.\n- The owner on all the relevant records is the repository owner.\n\n**Acceptance criteria that would need changing**\n- ba4f AC-5: the persona may rebind only five tokens. This blocks Look packs that carry type or density.\n- SPEC-b51f conformance pins and tests/test_project_first_workspace_contracts.py would change if a view entity is added.\n- If ui.py is widened, the test_ui_components.py anti-drift tests and docs/testing/inventory-notes/967-ui-extension-components.md would change.\n\n**Code facts that constrain this**\n- Composition modules support only the 'compact' representation today.\n- BACKLOG_STATUSES = todo/in_progress/blocked/done.\n- BacklogItem has no due or completed fields.\n- Goal reconciliation has deadline_at and completed_at.\n\n**Open questions in NEXT-STEPS 'Decisions needed'**\n- These still block D2, D3 and D6: which backlog model is the to-do list, and how the tier is mapped and computed.\n- Not verified here: issue numbers #2806/#2807/#2808/#2809 appear only in concept docs and the README itself says 'not re-verified'.\n\n**Wording collisions to avoid**\n- 'Mode' is reserved for light/dark appearance and for authorization.\n- 'Canvas' already names maistro-canvas and Canvas v2 (#735).\n- 'Persona template' means ADR-060 YAML and, separately, the ba4f theme.\n- 'Trust' already names provider trust tiers t0-t4.\n- The design system's actor vocabulary is human/agent/gate/system; D3's 'policy' should map to 'gate'."
+  }
+ ],
+ "plan_draft": {
+  "summary": "Today the seven decisions exist only on the concept branch. Factory workers act on the #2860 and #1046 issue bodies and on accepted ADRs and specs, so the decisions have to be written there. The branch itself stays out: nothing gets merged from it or cited as authority, and its review findings are copied into issues as acceptance text.\n\nProposed order:\n(1) One new ADR records the decisions under the labels WS-D1..WS-D7. #2612 already uses D1-D9, so the new labels avoid a clash. The ADR amends ADR-091626-ba4f \u00a73 and reconciles ADR-120326-b51e decision 1.\n(2) Before any build work, the owner rules on #2549 that the Home/Know/Do/Make presets (WS-D7) are views inside a host, not top-level navigation. The #2806 and #2557 nav lines are amended to match.\n(3) SPEC-120326-b51f is amended with a worksurface-view entity, the per-space default-view table and the trust-field conformance rule.\n(4) The decisions are mirrored into the #2860 Owner decisions list, which #2860's definition of done requires.\n(5) Existing open issues get comments: #1048, #2807, #2828, #2806, #2862, #2866, #2557, #2274, #804 and #2808.\n(6) New child issues are opened only where nothing open covers the work. That means the ui.py widening (a reviewed core change), to-do dates, a server-computed tier, first-party default views, the Goals timeline and Assist. Installable view packs, Look packs and the zoomable overview are queued after v1.0.\n\nLive issue states checked on 2026-12-15 change where several reader suggestions can land. These are now CLOSED: #2556, #2551-#2554, #2671, #943, #967, #82, #65, #1050 and #1049. #1048 is OPEN. Design reference #2859 is MERGED, not a draft as the readers said. So nothing lands on closed issues; where their scope is needed, new children cite them. ADR-121526-ba6e is still Proposed.\n\nThe main conflicts:\n- **WS-D7 vs current nav rules:** the presets clash with ADR-b51e decision 1, #2549 AC-2, #2557 checkbox 1 and #2806 'No unrequested starter modules'.\n- **WS-D1 vs ba4f:** ba4f \u00a73 / AC-5 lets a persona rebind only five colour tokens, so a Look that carries type or density breaks an Accepted ADR.\n- **'Installable' vs M3 scope:** M3 is first-party only, and widening GOVERNED_ROUTES is excluded from every #943 slice.\n- **Missing data for WS-D3 and WS-D6:** BacklogItem has no due or completion dates, and the approval tier is a constant 'policy'.\n- **Naming collisions:** 'canvas', 'mode', 'persona template', and the actor word 'policy' (the design system uses 'gate').",
+  "landings": [
+   {
+    "decision": "WS-D1..D7 as a set (decision record)",
+    "vehicle": "new ADR via /adr: 'Workspace presentation layers (Look/Frame/View/Assist) and per-space default views'",
+    "target": "docs/adr/ADR-121526-XXXX-workspace-presentation-layers.md; related: ADR-091626-ba4f, ADR-120326-b51e, SPEC-120326-b51f, ADR-081226-e626, ADR-121526-ba6e (Proposed, cite as related only), ui.py/#967",
+    "why": "One place for factory workers to read the binding rules. It is also the 'own ADR' that the e626 amendment defers persona-driven surface configuration to. Citation gate #374 means b51e-dependent records cannot rest on it until it is Accepted, so the owner must accept it before the spec and issue edits cite it.",
+    "conflicts_to_resolve": "It must explicitly amend ba4f \u00a73/AC-5 if Look is to carry type or density tokens; those may only vary inside the catalog \u00a72 a11y floors (body 16px or larger, 44px controls). It must add a reconciliation note to b51e decision 1: presets are views inside Home or a Project host, not primary navigation. Do not use the word 'mode' for Frame, Assist or the overview, because e626 reserves 'mode' for light/dark and authorization. Map the actors to ba4f's human/agent/gate/system ('you' is human, 'policy' is gate)."
+   },
+   {
+    "decision": "WS-D7 (presets) plus WS-D2's reading of 'space'",
+    "vehicle": "owner ruling comment on #2549, then amend the #2806 body and the #2557 checkbox-1 text",
+    "target": "#2549 (AC-2 'no capability-per-tab rail'), #2806 ('No unrequested starter modules' line, worksurface presets section), #2557 checkbox 1 (nav gate)",
+    "why": "These open issues currently forbid exactly what WS-D7 asks for. Without an explicit ruling, factory workers face contradictory instructions, which #2860's DoD prohibits.",
+    "conflicts_to_resolve": "The compatible reading is that Home/Know/Do/Make (and Write/Build) are seeded, deletable worksurface views inside Home, and Project hosts start empty until project-scoped projections exist. The prototype review found Project presets showing Workspace-wide data, which breaks presentation law. Hosts that never saved a layout must not suddenly gain presets. Someone must be named as able to publish the shared baseline. Decide whether the default 'home' view can be deleted."
+   },
+   {
+    "decision": "WS-D1..D7 mirrored as binding owner decisions",
+    "vehicle": "edit the #2860 body Owner decisions list (add decisions 6-12 as WS-D1..D7, linking the ADR); add a pointer comment on #1046 and on #2612",
+    "target": "#2860, #1046, #2612",
+    "why": "#2860's DoD requires the Owner decisions list to be the active instruction set. #1046 is the parallel epic for Home, Attention and the user model. #2612 is the research ledger where round-2 product-UX choices were due.",
+    "conflicts_to_resolve": "There are two overlapping M3-E epics (#2860 Workshop and #1046 project-first). Say in each which one owns which child, so work is not duplicated. Add to #2860 one line saying #2859 (now merged) defines the default Look and the token contract that Look packs extend. Relabel to WS-D* so the labels do not collide with #2612's D1-D9."
+   },
+   {
+    "decision": "WS-D2, WS-D3 (trust fields, canonical columns), WS-D7 (view entity)",
+    "vehicle": "spec section amendment",
+    "target": "docs/specs/SPEC-120326-b51f-project-first-workspace-composition-contracts.md and docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md; update tests/test_project_first_workspace_contracts.py conformance pins",
+    "why": "b51f already owns the module/representation identity model, pins and layout ownership. That makes it the natural place for: the 'Worksurface view' entity (id/title/order/preset), the space-to-default-view table, the preset-seeding rule, and the rule that every view shows approval tier, wait age, actor and pinned-vs-agent-picked, with board columns limited to canonical statuses.",
+    "conflicts_to_resolve": "Composition modules ship only REPRESENTATIONS=('compact',) today, so board, cards, timeline and editor representations must be added to the registry. Durable views enter through the b51f module registry, not as A2UI surfaces (b51e decision 5; ADR-3a1f and SPEC-277 are only Proposed). Responsive changes are 'ephemeral unless saved', so state the per-device Frame persistence rule here."
+   },
+   {
+    "decision": "WS-D4 Home pins and agent fill",
+    "vehicle": "comment on #1048 (open)",
+    "target": "#1048",
+    "why": "#1048 already decides pins immune and agent fills only unpinned space. #2556 is closed, so #1048 is the open owner. Only the deltas need adding: a reason is always shown on every agent pick, 'Not this' is wired to the existing dismiss route, and dismissals are personal and read by the agent.",
+    "conflicts_to_resolve": "#2807 AC2 separates 'Dismiss' from 'Less like this', so say which one 'Not this' records. Today dismissals are Workspace-shared and the agent does not read them. Legacy flat endpoints and the chat compose tool still write the shared layout."
+   },
+   {
+    "decision": "WS-D2 Home default (front page, Today list as alternative) and Decisions view",
+    "vehicle": "comments on #1048, #2807 and #2828",
+    "target": "#1048 (front page as Home default, Today list as alternative); #2807 (the Eisenhower Home widget and the Decisions card stack/list share one Attention projection); #2828 (the WS-D2 Decisions view is the AC-5 worksurface, and the AC-6 no-second-inbox rule applies)",
+    "why": "These are the open owners of Home, priorities and the decision stream. #2828 AC-5 is UNVERIFIED because no worksurface exists, and the WS-D2 Decisions view supplies one.",
+    "conflicts_to_resolve": "A swipe must never approve or dismiss by itself (#2807: 'a suggestion is not an approval'; never move the focused card). Keyboard and screen-reader equivalents are required (#2828 AC-5). Stacked decisions from #2901 need approve-prefix and cascade on a card. b51e decision 6 makes rooted-craft-co.html the acceptance reference, so the generative front page must satisfy it, or the owner must amend it."
+   },
+   {
+    "decision": "WS-D1 Frame and the Look/Assist runtime in the shell; WS-D2/WS-D7 in patterns",
+    "vehicle": "comments on #2862 and #2866",
+    "target": "#2862 (add 'frame + look/assist layer runtime' to the AC1 shell list; built-in Frames only); #2866 (pattern schema names a default view per worksurface kind and its allowed alternatives; Home/Know/Do/Make ships as the default pattern document; pinned regions are never agent-movable; AC4 now unblocked by merged #2859)",
+    "why": "#2862 limits the shell to a short list, so Frame must be added explicitly. #2866 already carries layout defaults and worksurfaces as data, and presets-as-data keeps preset code out of the shell.",
+    "conflicts_to_resolve": "Layering order is pattern default, then space default, then the user's choice. #2862 is stalled on AC1, and its retros ask for a re-scope, so do not add WS-D work to its critical path. Frame must not be a second router (#2806)."
+   },
+   {
+    "decision": "WS-D1/WS-D3 conformance",
+    "vehicle": "comment and AC amendment on #2557",
+    "target": "#2557",
+    "why": "#2557 is the open conformance gate. Add Frame (desktop sidebar and phone tabs) and Assist-on to the visual matrix, a trust-field presence check on every view, rejection of non-canonical board columns, and hostile-manifest tests for view packs.",
+    "conflicts_to_resolve": "The visual-diff matrix grows by Look x Frame x Assist, so limit it to defaults plus one variant per axis."
+   },
+   {
+    "decision": "WS-D2 Goals and Backlog views replace the burned pages",
+    "vehicle": "comment on #2274; comment on #2808",
+    "target": "#2274 (Goals and Backlog subsystem pages are replaced by the timeline and board views, not by new shell pages, per ADR-120326-b51e decision 7); #2808 (Build board columns = canonical Run/PR stages)",
+    "why": "This stops the route burn-down from recreating compiled-in pages, and ties the Build board to the live issue-to-PR proof.",
+    "conflicts_to_resolve": "b51e decision 7 order: inventory first, deletion last."
+   },
+   {
+    "decision": "WS-D6 goal dates",
+    "vehicle": "comment on #804",
+    "target": "#804 (open M3-D epic; #65 is closed)",
+    "why": "The core goal model already has deadline_at and completed_at, but the Workspaces HTTP surface is read-only and does not project them.",
+    "conflicts_to_resolve": "completed_at must come from executor/reconciler truth, never from a UI write."
+   },
+   {
+    "decision": "Release scope for WS-D1/WS-D3/WS-D5",
+    "vehicle": "ROADMAP.md and BACKLOG.md edits",
+    "target": "ROADMAP.md v1.0 contract (first-party default views per space in; installable view packs, Look packs and the zoomable overview explicitly after v1.0); BACKLOG.md new conductor-4xx rows for the v1.0 children and a post-v1.0 section",
+    "why": "Neither file mentions any of this today, and SPEC-b51f and b51e put M9 distribution out of v1.0. The roadmap must say so plainly so 'installable' is not read as a v1.0 promise.",
+    "conflicts_to_resolve": "The #2860 owner priority (2026-12-15) is a dogfood vertical slice first. Pins (WS-D4), decisions and to-do actions (WS-D3) are on that path; Look packs and the overview are not."
+   }
+  ],
+  "new_adr_needed": "Yes, one ADR for WS-D1..D7 together: 'Workspace presentation layers (Look/Frame/View/Assist) and per-space default views' (docs/adr/ADR-121526-XXXX-..., scaffold with /adr). It amends ADR-091626-ba4f \u00a73/AC-5, letting Look rebind type and density tokens only inside the a11y floors, or keeping Look colour-only if the owner prefers. It adds a reconciliation note to ADR-120326-b51e decision 1: presets are views inside a host, not navigation. It fulfils the 'own ADR' that the ADR-081226-e626 amendment deferred. It relates to SPEC-120326-b51f, extensions/ui.py (#967), ADR-121526-ba6e (Proposed; related, not substrate) and #2859. It supersedes nothing. A second, narrower ADR, or an amendment to the M9-F UI-extension record, is needed for the ui.py BINDABLE_FIELDS/GOVERNED_ROUTES widening, because ui.py itself says that is a reviewed core change. Keep the two separate so the core-authority change gets its own review.",
+  "new_issues": [
+   {
+    "title": "[M3-E][core] Widen extensions/ui.py for Workspace views: backlog_item and decision bindings, governed status/approve/deny/due-date intents",
+    "parent": "#2860 (cross-link #1046; related closed #943/#967)",
+    "scope": "A reviewed core change. Add bindable kinds backlog_item (id, title, status, priority, goal_id, origin actor, due_at, completed_at) and decision/attention_item (id, tier, paused_at/wait age, deadline, actor, revision). Extend goal with deadline_at/completed_at. Add governed intents: backlog status transition, limited to canonical BACKLOG_STATUSES; approve/deny through the existing answer_hitl / ApprovalStore seam (routes/hitl.py), extended with revision and reason rather than a parallel route; and set due date. Each intent gets required_permissions.",
+    "acceptance": "test_ui_components.py anti-drift tests are updated and docs/testing/inventory-notes/967-ui-extension-components.md matches. No intent marks a Run or Goal complete, and moving a backlog item to 'done' is reviewed as completion truth. Approve/deny settles through the same ApprovalStore as the HITL route; there is no second authority. Negative tests cover hostile payloads (reuse the #2557 AC). The ADR or amendment is linked. No maistro.runs/maistro.goals imports in extensions."
+   },
+   {
+    "title": "[M3-E] Pick the canonical to-do model and add due_at and server-stamped completed_at",
+    "parent": "#1046",
+    "scope": "Settle which of the three backlog models is the to-do list (NEXT-STEPS 'Decisions needed' #3; #82 is closed). Add due_at and a server-stamped completed_at to it, with a migration and projection.",
+    "acceptance": "The owner decision is recorded on the issue. The schema migration lands. completed_at is set only by a canonical status transition, never by a client. The projection exposes both fields. Legacy work_items due_date is mapped or retired, with #2274 updated."
+   },
+   {
+    "title": "[M3-E] Compute one server-side approval tier for every decision",
+    "parent": "#1046 (related #2828)",
+    "scope": "Both approval producers currently write tier='policy'. Define the tier mapping and compute it on the server so views can show a true tier and wait age.",
+    "acceptance": "A tier is derived from policy plus context in one server function. Attention projection returns tier, paused_at and deadline. Tests cover each tier. The Decisions view renders tier and age with no client inference."
+   },
+   {
+    "title": "[M3-E] First-party default views per space: front page/Today, stage board, decision cards/list, list/grid, editor",
+    "parent": "#1046 (depends on the ui.py widening, the tier and to-do-model issues, and the SPEC-b51f amendment)",
+    "scope": "Register the board, card-stack, list/grid and editor representations in the b51f module registry, as first-party only (M3). Wire the default view per space as WS-D2 specifies: To-dos and Build as a stage board, Decisions as cards on phone and a list on desktop, Know as list/grid, Write/Make as the editor where a real editor module exists.",
+    "acceptance": "Each view shows tier, wait age, actor (human/agent/gate/system) and pinned-vs-agent-picked. Board columns are only canonical statuses, and a non-canonical column is rejected at registration. A swipe never approves. Keyboard and screen-reader parity holds. Each AC is mapped to a merged SHA, a test path and an owner walkthrough (the #2806/#2807 evidence rule). No shell-compiled pages."
+   },
+   {
+    "title": "[M3-D] Goals timeline view: real due dates only, undated siding, plan-to-date, review by real completion dates",
+    "parent": "#804",
+    "scope": "A first-party timeline representation for Goals planning and review. Place items only at a real deadline_at/due_at. Undated work sits in a separate siding. Planning assigns a date through the governed set-due-date intent. Review uses completed_at.",
+    "acceptance": "No item is positioned without a real date, and unknown is shown as unknown, not as low (#2807). Setting a date goes through the governed route with a test. Review plots only server completed_at. Goal deadline_at/completed_at are projected over HTTP. The view is distinct from the #1036 Run waterfall."
+   },
+   {
+    "title": "[M3-E] Assist: per-person large type, plain words, confirm-each-step and walkthroughs",
+    "parent": "#1046",
+    "scope": "Add a principal-scoped preference, not on the per-Workspace Persona and not in localStorage (#1050 is closed, so extend workspace_preferences or similar). The Assist layer applies over any Look or View.",
+    "acceptance": "The preference persists per principal across devices. 'Confirm every step' adds UI confirmation only and never becomes an approval or authorization path (b51e decision 2). The a11y review passes. #2557 runs the matrix with Assist on."
+   },
+   {
+    "title": "[post-v1.0] Look token packs and installable declarative view packs",
+    "parent": "#2860 (an M9-F follow-on; #943 is closed)",
+    "scope": "Look packs extend workspace-tokens.css on the data-theme axis per the amended ba4f. View packs are manifest data validated against BINDABLE_FIELDS/GOVERNED_ROUTES, and patterns can name view-pack IDs (#2866).",
+    "acceptance": "Packs are inspectable without importing code. Unknown or hostile packs are refused honestly. The trust fields and canonical-column rule are enforced at install. Packs do not ship in v1.0."
+   },
+   {
+    "title": "[post-v1.0] Zoomable overview ('map') over worksurfaces, remembered per person",
+    "parent": "#1046",
+    "scope": "An optional overview that renders from the same composition state and locks into an ordinary page. Plain tabs and pages stay the default. The choice is stored as a per-principal preference.",
+    "acceptance": "Not a second router or layout authority (#2806). Full keyboard and screen-reader support, with content kept in the accessibility tree (ba6e concern). It respects reduced motion. It is not named 'canvas' or 'mode'."
+   }
+  ],
+  "open_questions": [
+   "WS-D7: are Home/Know/Do/Make seeded views inside Home only, Project templates, or something else? The owner must rule on #2549 before any build work.",
+   "WS-D1: should Look carry type and density, which needs a ba4f \u00a73/AC-5 amendment, or stay colour-only, with density coming from layout inside the a11y floors?",
+   "Which of the three backlog models is the canonical to-do list? This blocks WS-D2 boards, WS-D3 bindings and the WS-D6 timeline.",
+   "How are approval tiers mapped and computed on the server? Both producers currently write a constant 'policy'.",
+   "Does 'Not this' record a dismissal, 'less like this', or both (#2807 AC2)?",
+   "Should a per-device Frame choice persist, or stay ephemeral per SPEC-b51f?",
+   "Confirm that 'installable' means first-party only in v1.0, with third-party packs coming after v1.0 as an M9 follow-on.",
+   "Which epic owns which child, #2860 (Workshop) or #1046 (project-first)? Both are open M3-E epics. Also: who owns the ui.py contract now that #943/#967 are closed?",
+   "Does the generative front page satisfy the b51e decision-6 acceptance reference (rooted-craft-co.html), or should that reference be amended?",
+   "Who may publish the shared worksurface baseline, and can the default 'home' view be deleted?",
+   "What should the zoomable overview be called, given that 'canvas' and 'mode' are already taken?"
+  ]
+ },
+ "verification": {
+  "checks": [
+   {
+    "claim": "Live states: #2556, #2551-#2554, #2671, #943, #967, #82, #65, #1050, #1049 CLOSED; #1048 OPEN; #2859 MERGED",
+    "verdict": "confirmed",
+    "note": "Checked with gh today. Caveat on #1048: it was closed as 'already-integrated' and then REOPENED. Its last comment (closeout evidence at fb5ff64db2, 2026-12-14) says 'Verdict: ready to close \u2014 landed-elsewhere'. Comments landed only on #1048 (WS-D4, WS-D2 front page) could be orphaned when it closes."
+   },
+   {
+    "claim": "ADR-121526-ba6e is still Proposed (cite as related)",
+    "verdict": "wrong",
+    "note": "The file is on origin/develop nowhere. It exists only on concept/workspace-ux-prototype, added in commit 2085cae8 'not for merge'. Citing it from the new ADR or the overview issue ('ba6e concern') breaks the plan's own rule that the branch is not cited as authority. The editor-library question it answers (NEXT-STEPS decision 5) has no home on develop."
+   },
+   {
+    "claim": "#2612 already uses D1-D9, so new labels avoid a clash",
+    "verdict": "confirmed",
+    "note": "#2612 records the owner table D1:A..D9:B (operator-console catalog, parked). The concept docs also use D1-D5 for NEXT-STEPS 'Decisions needed' (review-findings/undo.md, write-adr.md), and 'D5' for earned trust. WS-D* avoids both."
+   },
+   {
+    "claim": "ba4f \u00a73 / AC-5 lets a persona rebind only five colour tokens, so type or density in a Look breaks an Accepted ADR",
+    "verdict": "confirmed",
+    "note": "ADR-091626-ba4f (Accepted) \u00a73 limits rebinds to --bg, --surface, --bloom, --accent, --accent-on. Fonts, type floor, focus ring and actor quartet are fixed. AC-5 tests this. The real a11y floors (16px body, 44px controls) come from docs/frontend-accessibility-standards.md, cited via ui-options-catalog \u00a72. ba4f's own floor is --text-floor 12px."
+   },
+   {
+    "claim": "b51e decision 1 (no capability rail, Projects are primary nav), decision 2, decision 5 (A2UI not durable), decision 6 (rooted-craft-co.html acceptance reference), decision 7 (inventory-first, deletion-last)",
+    "verdict": "confirmed",
+    "note": "All are in ADR-120326-b51e (Accepted). b51e's reconciliation section says Project-first surfaces consume ba4f 'unchanged', so a ba4f amendment also touches that line. Separately, #2859's README calls itself 'versioned acceptance reference for #2551'. That gives two acceptance references (rooted-craft-co.html and #2859), which the plan does not reconcile."
+   },
+   {
+    "claim": "The new ADR is the 'own ADR' that the e626 amendment deferred",
+    "verdict": "wrong",
+    "note": "The e626 amendment (2026-09-19) defers 'persona-driven surface configuration \u2014 which surfaces a Persona hides or exposes' and how that composes with Project authorization. WS-D1..D7 are per-person and per-space presentation choices, not Persona-driven exposure. The ADR at most partly addresses it. The same amendment says 'the Conductor shows the same navigation to every Workspace regardless of Persona'. It also records removing a density control (Simple/Power). Assist's large type and density is close to that removed control, and the plan does not flag this. The 'mode' reservation (light/dark plus workspace_mode.py authorization) is confirmed."
+   },
+   {
+    "claim": "#2549 AC-2 forbids a capability-per-tab rail; #2557 checkbox 1 gates primary nav",
+    "verdict": "confirmed",
+    "note": "Both texts match. The plan misses #2549 AC-4: 'no mandatory project type or fixed module bundle'. Seeded Home/Know/Do/Make presets also clash with that line, so the ruling must address it too."
+   },
+   {
+    "claim": "#2806 has a 'No unrequested starter modules' line and a 'worksurface presets section'",
+    "verdict": "wrong",
+    "note": "The starter-modules line exists (visual contract, tablist bullet). There is no presets section; 'Recent presets' is only an adaptive widget in the ASCII plate. #2806 scopes worksurface views inside a Project only, so Home views extend its scope. More important: #2806 AC1 already specifies the view entity (stable view ID, Project ref, owner scope, title, order, layout revision, region constraints, typed widget refs). AC2 already says baseline publishing is a separate authorized action, personal by default."
+   },
+   {
+    "claim": "SPEC-120326-b51f is the natural place to add a 'Worksurface view' entity (id/title/order/preset); composition modules ship only REPRESENTATIONS=('compact',)",
+    "verdict": "wrong",
+    "note": "REPRESENTATIONS=('compact',) is confirmed (composition_modules.py:45, composition.ts:69). But SPEC-b51f is status Proposed, not ratified, and the view entity is already owned twice. #2806 AC1 owns it, and the Accepted ADR-121326-2861 (merged via PR #2874 today) defines maistro.workshop.model.Worksurface (id, title, widgets, adaptive_slots) and WorkspaceTemplate.worksurfaces/layout_defaults. Adding a third definition in b51f would duplicate an authority. Presets map naturally onto a WorkspaceTemplate (#2866). The plan never mentions ADR-121326-2861."
+   },
+   {
+    "claim": "#2860 DoD requires the Owner decisions list to be the active instruction set",
+    "verdict": "wrong",
+    "note": "The DoD reads: 'Contract accepted through repository governance; child dependency graph linked...; no contradictory active instructions for factory workers.' It does not elevate the Owner decisions list (items 1-5, confirmed 2026-12-13). Its scope is core/shell boundary, widget registry and patterns. Adding seven UX decisions there stretches its scope. The owner priority of 2026-12-15 (dogfood vertical slice first) is confirmed."
+   },
+   {
+    "claim": "#2860 and #1046 are two overlapping, parallel M3-E epics",
+    "verdict": "wrong",
+    "note": "#2860's header says 'Parent epic: #1046'. It is a child epic. #1048, #2806, #2807, #2808, #2828, #2549 and #2557 are all direct children of #1046. The 'which epic owns which child' question mostly answers itself: #1046 is the parent."
+   },
+   {
+    "claim": "#2859 defines the default Look and the token contract that Look packs extend",
+    "verdict": "wrong",
+    "note": "The #2859 README says it is 'the starting point for the shell's CSS and the composition runtime's geometry, not a template'. The token contract is ba4f's bundled workspace system (packages/maistro-design/.../bundled/workspace/tokens.css). The hive frontend's themes/workspace-tokens.css consumes it. The Look-pack issue's 'extend workspace-tokens.css' points at the consumer, not the authority. #2860 AC7 and #2866 AC4 already say #2859 drives shell tokens and geometry, which itself needs reconciling with ba4f."
+   },
+   {
+    "claim": "#1048 already decides pins immune and agent fills only unpinned space",
+    "verdict": "confirmed",
+    "note": "See #1048 lines 34, 41, 74 and AC-P2. #1048 also already asks for agent-pick explanation and dismiss/negative reinforcement (line 78). #2807's plate already shows 'Why here? Less like this / Dismiss'. The 'reason on every pick' delta is mostly already written there. The dismiss route POST /home/adaptive/dismiss shares a store with the chat tool compose_home_adaptive, as claimed."
+   },
+   {
+    "claim": "#2807 AC2 separates Dismiss from Less like this; 'a suggestion is not an approval'; never move the focused card",
+    "verdict": "confirmed",
+    "note": "AC2 says 'Dismiss suggestion \u2260 learn preference'. The other two quotes are in 'Ordering and authority'."
+   },
+   {
+    "claim": "#2828 AC-5 UNVERIFIED for lack of a worksurface; AC-6 no second inbox",
+    "verdict": "confirmed",
+    "note": "The plan misses that #2828's decision stream lives in fleet_comms/decision_stream.py with zero hive-conductor consumers. AC-6 is 'NOT PROVEN' because routes/attention.py projects services.attention, not the fleet stream. A Decisions view built on Attention/HITL does not satisfy AC-5 or AC-6 unless that projection gap is closed first. The plan's ui.py issue picks the answer_hitl/ApprovalStore seam without addressing this."
+   },
+   {
+    "claim": "#2862 limits the shell to a short list; stalled on AC1; retros ask for re-scope",
+    "verdict": "confirmed",
+    "note": "The AC1 list is confirmed and already includes 'worksurface tabs, composition runtime, pattern picker'. Status is stale, though: PR #2881 (WIP #2862) merged to develop today (384c9d8c). AC1's end state is gated on #2274/#2861, and an owner clarification (2026-12-15) requires a real core.host/core.shell split. Not just stalled."
+   },
+   {
+    "claim": "#2866 carries layout defaults and worksurfaces as data; AC4 unblocked by merged #2859",
+    "verdict": "confirmed",
+    "note": "The first checkbox lists worksurfaces and layout defaults. Retros say AC4 was blocked because #2859 was an unmerged draft, and #2859 is now merged."
+   },
+   {
+    "claim": "ui.py: widening BINDABLE_FIELDS/GOVERNED_ROUTES is a reviewed core change; new issue adds approve/deny governed intents",
+    "verdict": "wrong",
+    "note": "The reviewed-core-change wording is confirmed (ui.py lines 34-35, 137). But GOVERNED_ROUTES already has answer_hitl (POST /v1/hitl/{run_id}/{node_id}/answer, hitl.answer) and cancel_hitl. hitl.py already bridges to the DurableApproval ApprovalStore. So approve/deny is a binding-field and revision/reason extension of an existing intent, not new intents. 'goal' binds only goal_id/goal_revision today; backlog_item is absent; both claims are correct."
+   },
+   {
+    "claim": "BacklogItem has no due/completion dates; three backlog models exist",
+    "verdict": "confirmed",
+    "note": "The three models are hive backend models/backlog.py (BACKLOG_STATUSES todo/in_progress/blocked/done), maistro/backlog/model.py (open..rejected) and maistro/workspaces/backlog/model.py. None has due_at or completed_at. The cited source, 'NEXT-STEPS Decisions needed #3', is docs/ui/concepts/NEXT-STEPS.md, which exists only on the concept branch. Citing it breaks the no-branch-authority rule; the decision must be restated in the issue."
+   },
+   {
+    "claim": "Approval tier is a constant 'policy'",
+    "verdict": "confirmed",
+    "note": "Found tier=\"policy\" in hive services/chat_completion.py:2704 and core capabilities/governed_invocation.py:516. NEXT-STEPS says the tier belongs to Sentinel plus capability policy, not security/gate.py. The new tier issue should name Sentinel as the producer. It should also relate to open decision #2886 and Proposed ADR-121426-1c9d (run-scoped approvals are not yet approvable), which affect which decisions exist to tier."
+   },
+   {
+    "claim": "Core goal model has deadline_at/completed_at; the Workspaces HTTP surface is read-only and does not project them",
+    "verdict": "confirmed",
+    "note": "Fields are in goals/reconciliation/model.py. hive routes/goals.py has only two GETs returning GoalInspectionView, with no deadline. #804 is an OPEN epic, but #805 (OPEN, M3-D1 Goal reconciliation) is the more specific owner for executor/reconciler-truth completed_at."
+   },
+   {
+    "claim": "#2808 Build board columns = canonical Run/PR stages",
+    "verdict": "wrong",
+    "note": "#2808 is a read-only GitHub integration fixture. It says 'Show provider truth separately from local Goal/Run truth', 'Never infer resolved from merge', and 'Do not delete legacy routes in this slice'. A board mixing Run stages and PR stages in one column set contradicts that. Columns must stay either canonical backlog/Run statuses or labelled provider states."
+   },
+   {
+    "claim": "#2274 landing: Goals/Backlog pages replaced by views, not new shell pages",
+    "verdict": "confirmed",
+    "note": "Consistent with #2274 and b51e decision 7. #2274's replacement table still maps Missions/WorkItems to closed #82, and the Goals page appears only in #2862's AC1 chunk list. The comment should also fix that stale owner."
+   },
+   {
+    "claim": "ROADMAP.md and BACKLOG.md mention none of this; add new conductor-4xx rows",
+    "verdict": "wrong",
+    "note": "Rows already exist: conductor-403 Workspace Home (#1048), conductor-405 Attention (#1049, closed), conductor-406 Backlog/work items (#82, closed). Default views, to-do dates and decision views belong as updates to those rows, which also need their closed-issue links fixed, not as parallel new rows. Post-v1.0 items belong in ROADMAP's existing deferred line (line 78)."
+   },
+   {
+    "claim": "M3 is first-party only; installable view packs are post-v1.0; widening GOVERNED_ROUTES is excluded from #943 slices",
+    "verdict": "wrong",
+    "note": "b51e and SPEC-b51f do put M9 distribution out of scope. But Accepted ADR-121326-2861 and #2861 (WIP merged today) already ship ExtensionManifest.ui with ManifestWidget/ManifestView: package-declared views, inspectable without importing code, inside M3 under #2860 decision 2. 'Installable declarative view packs' therefore overlaps an M3 mechanism the plan ignores. The post-v1.0 boundary has to be drawn against #2861, not just #943. Code already uses 'view' for ManifestView ('a whole surface'), a naming collision with the View layer that the plan does not list. With #943 closed, the open parent for post-v1.0 packs is #937 (M9 initiative), not #2860."
+   },
+   {
+    "claim": "No existing open issue covers the proposed new issues",
+    "verdict": "unverifiable",
+    "note": "Searches for due date, timeline, density, approval tier, Kanban, saved views, ui.py and BINDABLE_FIELDS found no dedicated open issue (search hit a rate limit partway). There is partial coverage, though: #2806 AC1/AC2 (view entity, baseline publishing), #2861 (manifest views, widget registry where new representations register), #2555 (OPEN: extract editors/inspectors, the home for the Write/Make editor view), #2807 (Home priority list/matrix, an alternative to 'Today list') and #2886 (approval decision)."
+   }
+  ],
+  "missing": "1. ADR-121326-2861 (Accepted) and #2861 (OPEN; WIP merged today in PR #2874) are absent from the plan. They already define Worksurface/WorkspaceTemplate/layout_defaults and ExtensionManifest.ui views. The new ADR must relate to and reconcile with them. The WS-D7 presets should land as a default WorkspaceTemplate/pattern (#2866) rather than as a new b51f entity. New board/card/timeline representations register through the #2861 WidgetRegistry plus the module registry.\n2. #2555 (OPEN, extract editors/inspectors) is missing. It is the natural owner of 'Write/Make as the editor where a real editor module exists'. The editor-library decision (NEXT-STEPS decision 5, answered only by the concept-branch ba6e) has no develop home at all.\n3. Develop has moved ahead of the concept branch by 6 commits (#2881, #2874, #2911/#1036, #2859). Re-check the plan against origin/develop, not this worktree. #2862's status is stale.\n4. NEXT-STEPS decision 2 (where a knowledge folder lives: Workspace or Project scope; memory is per user today) blocks the Know list/grid view and is not landed anywhere.\n5. NEXT-STEPS 'Found in passing' security items have no landing. These are: KnowledgeBase.tsx hard-codes a person's name into the system prompt; the chat route defers to a client-supplied system message; the gate scans before server context is injected; the dock adopts a session by title equality. They need a security issue, not silence.\n6. #2828's FleetComms decision stream versus services.attention/HITL split must be resolved, or a Decisions view will not satisfy #2828 AC-5/AC-6 and may create the second inbox the issue forbids.\n7. #2549 AC-4 ('no fixed module bundle') must be in the WS-D7 ruling alongside AC-2.\n8. Two acceptance references (b51e decision 6 rooted-craft-co.html and #2859 'versioned acceptance reference for #2551') need one ruling. So does the #2859-tokens versus ba4f-tokens authority question.\n9. The ROADMAP/BACKLOG plan should update conductor-403/405/406, whose links to #1049 and #82 are stale, instead of adding rows.\n10. Fragility: #1048 is marked 'ready to close \u2014 landed-elsewhere'. Deltas should also go to #2806/#2807, or #1048's open status should be confirmed with the owner first.\n11. Post-v1.0 pack issues should be parented to #937 (open M9 initiative). Hostile-manifest tests for view packs should not enter the v1.0 #2557 gate.\n12. The Goals timeline issue should cite #805 (OPEN, Goal reconciliation semantics) for completed_at truth, not only the #804 epic."
+ }
+}
