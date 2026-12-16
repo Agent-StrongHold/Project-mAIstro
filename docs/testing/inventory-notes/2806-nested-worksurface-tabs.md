@@ -1,10 +1,10 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +10
+  packages/hive-conductor/backend/tests: +12
 ---
 # 2806-nested-worksurface-tabs
 
-Added `packages/hive-conductor/backend/tests/test_worksurface_views.py` (+10
+Added `packages/hive-conductor/backend/tests/test_worksurface_views.py` (+12
 tests, 0 removed) covering issue #2806 AC1-AC5:
 
 - Fail-closed authorization (anonymous 401, non-member 404, foreign project 404,

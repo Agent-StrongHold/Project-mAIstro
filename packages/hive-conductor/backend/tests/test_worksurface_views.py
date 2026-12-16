@@ -32,6 +32,7 @@ import pytest
 import stores
 from fastapi.testclient import TestClient
 from main import app
+from pydantic import ValidationError
 from services import home_layouts, home_projections, worksurface_views
 
 pytestmark = pytest.mark.usefixtures("chat_run_spine")
@@ -839,3 +840,223 @@ def test_view_region_controls_guardrails_and_fresh_user_baseline_seeding(
     fresh_user_overview = authed_client.get(f"{base}/wv-overview").json()
     assert len(fresh_user_overview["regions"]) == 1
     assert fresh_user_overview["regions"][0]["config"] == {"text": "updated"}
+
+
+def test_home_region_layout_scope_and_adaptive_slot_validation() -> None:
+    """Cover HomeRegion, HomeLayout, CompositionScope, and _pick_adaptive_slot invariants."""
+    with pytest.raises(ValidationError, match="adaptive_slot requires"):
+        home_layouts.HomeRegion(
+            id="r1", kind="note", resource_type="none", slot_role="fixed", adaptive_slot=0
+        )
+    with pytest.raises(ValidationError, match="cannot be smaller than min_cols"):
+        home_layouts.HomeRegion(
+            id="r1", kind="note", resource_type="none", slot_role="fixed", col_span=2, min_cols=4
+        )
+    with pytest.raises(ValidationError, match="fixed panel col_span"):
+        home_layouts.HomeRegion(
+            id="r1", kind="note", resource_type="none", slot_role="fixed", col_span=10
+        )
+    with pytest.raises(ValidationError, match="fixed panel min_cols"):
+        home_layouts.HomeRegion(
+            id="r1", kind="note", resource_type="none", slot_role="fixed", min_cols=10
+        )
+    with pytest.raises(ValidationError, match="adaptive panel col_span"):
+        home_layouts.HomeRegion(
+            id="r1", kind="note", resource_type="none", slot_role="adaptive", col_span=4
+        )
+    with pytest.raises(ValidationError, match="adaptive panel min_cols"):
+        home_layouts.HomeRegion(
+            id="r1", kind="note", resource_type="none", slot_role="adaptive", min_cols=4
+        )
+
+    adaptive_a = home_layouts.HomeRegion(
+        id="a1", kind="note", resource_type="none", slot_role="adaptive", adaptive_slot=0
+    )
+    adaptive_b = home_layouts.HomeRegion(
+        id="a2", kind="note", resource_type="none", slot_role="adaptive", adaptive_slot=0
+    )
+    adaptive_c = home_layouts.HomeRegion(
+        id="a3", kind="note", resource_type="none", slot_role="adaptive", adaptive_slot=1
+    )
+    with pytest.raises(ValidationError, match="duplicate adaptive_slot"):
+        home_layouts.HomeLayout(regions=[adaptive_a, adaptive_b])
+    with pytest.raises(ValidationError, match="at most 2 adaptive slots"):
+        home_layouts.HomeLayout(
+            regions=[
+                adaptive_a,
+                adaptive_c,
+                home_layouts.HomeRegion(
+                    id="a4", kind="note", resource_type="none", slot_role="adaptive"
+                ),
+            ]
+        )
+
+    # CompositionScope validation & durable_key variants
+    with pytest.raises(ValidationError, match="valid worksurface view id"):
+        home_layouts.CompositionScope(
+            host="project", workspace_id="ws1", project_id="p1", view_id="bad view!"
+        )
+    with pytest.raises(ValidationError, match="personal owner_scope"):
+        home_layouts.CompositionScope(
+            host="project",
+            workspace_id="ws1",
+            project_id="p1",
+            owner_scope="personal",
+            owner_id="a:b",
+        )
+    with pytest.raises(ValidationError, match="baseline owner_scope"):
+        home_layouts.CompositionScope(
+            host="project",
+            workspace_id="ws1",
+            project_id="p1",
+            owner_scope="baseline",
+            owner_id="u1",
+        )
+    with pytest.raises(ValidationError, match="owner_id must be"):
+        home_layouts.CompositionScope(
+            host="project", workspace_id="ws1", project_id="p1", owner_id="bad:id"
+        )
+    with pytest.raises(ValidationError, match="home host does not take view_id"):
+        home_layouts.CompositionScope(host="home", workspace_id="ws1", view_id="wv-1")
+
+    unowned_view_scope = home_layouts.CompositionScope(
+        host="project", workspace_id="ws1", project_id="p1", view_id="wv-1"
+    )
+    assert unowned_view_scope.durable_key() == "project:ws1:p1:v:wv-1"
+
+    # _pick_adaptive_slot error branches
+    locked_0 = adaptive_a.model_copy(update={"pinned": True})
+    locked_1 = adaptive_c.model_copy(update={"pinned": True})
+    with pytest.raises(home_layouts.LayoutError, match="outside 0"):
+        home_layouts._pick_adaptive_slot([], 5)
+    with pytest.raises(home_layouts.PinnedRegionWriteError, match="locked"):
+        home_layouts._pick_adaptive_slot([locked_0], 0)
+    with pytest.raises(home_layouts.LayoutError, match="already occupied"):
+        home_layouts._pick_adaptive_slot([adaptive_a], 0)
+    with pytest.raises(
+        home_layouts.PinnedRegionWriteError, match="all 2 adaptive slots are locked"
+    ):
+        home_layouts._pick_adaptive_slot([locked_0, locked_1], None)
+    with pytest.raises(home_layouts.LayoutError, match="all 2 adaptive slots are occupied"):
+        home_layouts._pick_adaptive_slot([adaptive_a, adaptive_c], None)
+
+
+def test_worksurface_views_model_validation_and_baseline_diff_changes() -> None:
+    """Cover WorksurfaceViewMeta/ProjectViewsRecord validation, corrupt index, and baseline diff."""
+    with pytest.raises(ValidationError, match="valid worksurface view id"):
+        worksurface_views.WorksurfaceViewMeta(
+            view_id="bad id", workspace_id="ws1", project_id="p1", title="Ok"
+        )
+    with pytest.raises(ValidationError, match="must not be empty"):
+        worksurface_views.WorksurfaceViewMeta(
+            view_id="wv-1", workspace_id="ws1", project_id="p1", title="   "
+        )
+    with pytest.raises(ValidationError, match="at most"):
+        worksurface_views.WorksurfaceViewMeta(
+            view_id="wv-1", workspace_id="ws1", project_id="p1", title="x" * 100
+        )
+
+    many = [
+        worksurface_views.WorksurfaceViewMeta(
+            view_id=f"wv-{i}", workspace_id="ws1", project_id="p1", title=f"V{i}", order=i
+        )
+        for i in range(worksurface_views.MAX_VIEWS_PER_PROJECT + 1)
+    ]
+    with pytest.raises(ValidationError, match="at most"):
+        worksurface_views.ProjectViewsRecord(views=many)
+    with pytest.raises(ValidationError, match="duplicate view_id"):
+        worksurface_views.ProjectViewsRecord(views=[many[0], many[0]])
+    with pytest.raises(home_layouts.LayoutError, match="non-empty id"):
+        worksurface_views._validate_id("owner_id", "bad:id")
+
+    # Unreadable stored index falls back cleanly to empty ProjectViewsRecord
+    home_layouts.layout_store["project:ws1:p1:u:u1:views"] = {"views": "corrupt"}
+    loaded = worksurface_views._load_index("project:ws1:p1:u:u1:views")
+    assert loaded.views == []
+
+    # Baseline diff reports changed title/order/hidden/regions and removed baseline views
+    ws, proj, owner = "ws-diff", "proj-diff", "owner-diff"
+    worksurface_views.list_views(ws, proj, owner_id=owner)
+    second_meta, _ = worksurface_views.create_view(ws, proj, owner_id=owner, title="Second")
+    second_id = second_meta.view_id
+    third_meta, _ = worksurface_views.create_view(ws, proj, owner_id=owner, title="Third")
+    third_id = third_meta.view_id
+
+    worksurface_views.publish_baseline(ws, proj, owner_id=owner)
+
+    # Mutate personal views relative to published baseline:
+    # - rename, hide, reorder, add region to second_id
+    # - delete third_id
+    worksurface_views.rename_view(ws, proj, second_id, owner_id=owner, title="Second Renamed")
+    worksurface_views.set_view_hidden(ws, proj, second_id, owner_id=owner, hidden=True)
+    worksurface_views.reorder_view(ws, proj, second_id, owner_id=owner, order=0)
+    scope = worksurface_views.view_layout_scope_for_write(ws, proj, second_id, owner_id=owner)
+    home_layouts.add_region(scope, module="note", config={"text": "delta"})
+    worksurface_views.delete_view(ws, proj, third_id, owner_id=owner)
+
+    diff = worksurface_views.baseline_diff(ws, proj, owner_id=owner)
+    assert diff["hasChanges"] is True
+    assert any(r["view_id"] == third_id for r in diff["removedViews"])
+    second_changes = next(c for c in diff["changedViews"] if c["view_id"] == second_id)
+    joined = " | ".join(second_changes["changes"])
+    assert "title:" in joined
+    assert "order:" in joined
+    assert "hidden:" in joined
+    assert "regions:" in joined
+
+    # Error and idempotency-replay branches on view mutations
+    with pytest.raises(home_layouts.LayoutError, match="view title"):
+        worksurface_views.rename_view(ws, proj, second_id, owner_id=owner, title="   ")
+    with pytest.raises(worksurface_views.ViewNotFoundError):
+        worksurface_views.rename_view(ws, proj, "wv-nope", owner_id=owner, title="Valid")
+    _, r1 = worksurface_views.rename_view(
+        ws, proj, second_id, owner_id=owner, title="Idem Name", idempotency_key="k-ren"
+    )
+    _, r2 = worksurface_views.rename_view(
+        ws, proj, second_id, owner_id=owner, title="Idem Name", idempotency_key="k-ren"
+    )
+    assert r1.revision == r2.revision
+
+    with pytest.raises(worksurface_views.ViewNotFoundError):
+        worksurface_views.duplicate_view(ws, proj, "wv-nope", owner_id=owner)
+    _, d1 = worksurface_views.duplicate_view(
+        ws, proj, second_id, owner_id=owner, idempotency_key="k-dup"
+    )
+    _, d2 = worksurface_views.duplicate_view(
+        ws, proj, second_id, owner_id=owner, idempotency_key="k-dup"
+    )
+    assert d1.revision == d2.revision
+
+    with pytest.raises(worksurface_views.ViewNotFoundError):
+        worksurface_views.reorder_view(ws, proj, "wv-nope", owner_id=owner, order=0)
+    with pytest.raises(home_layouts.LayoutError, match="outside 0"):
+        worksurface_views.reorder_view(ws, proj, second_id, owner_id=owner, order=99)
+    ro1 = worksurface_views.reorder_view(
+        ws, proj, second_id, owner_id=owner, order=0, idempotency_key="k-reord"
+    )
+    ro2 = worksurface_views.reorder_view(
+        ws, proj, second_id, owner_id=owner, order=0, idempotency_key="k-reord"
+    )
+    assert ro1.revision == ro2.revision
+
+    with pytest.raises(worksurface_views.ViewNotFoundError):
+        worksurface_views.set_view_hidden(ws, proj, "wv-nope", owner_id=owner, hidden=True)
+    h1 = worksurface_views.set_view_hidden(
+        ws, proj, second_id, owner_id=owner, hidden=True, idempotency_key="k-hide"
+    )
+    h2 = worksurface_views.set_view_hidden(
+        ws, proj, second_id, owner_id=owner, hidden=True, idempotency_key="k-hide"
+    )
+    assert h1.revision == h2.revision
+
+    with pytest.raises(worksurface_views.ViewNotFoundError):
+        worksurface_views.delete_view(ws, proj, "wv-nope", owner_id=owner)
+    # Delete the duplicate and overview so the remaining hidden view auto-unhides
+    dup_id = d1.views[-1].view_id
+    del1 = worksurface_views.delete_view(ws, proj, dup_id, owner_id=owner, idempotency_key="k-del")
+    del2 = worksurface_views.delete_view(ws, proj, dup_id, owner_id=owner, idempotency_key="k-del")
+    assert del1.revision == del2.revision
+    overview_id = next(v.view_id for v in del1.views if v.view_id != second_id)
+    after_unhide = worksurface_views.delete_view(ws, proj, overview_id, owner_id=owner)
+    assert len(after_unhide.views) == 1
+    assert after_unhide.views[0].hidden is False
