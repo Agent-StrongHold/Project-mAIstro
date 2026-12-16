@@ -1,0 +1,85 @@
+name: Release multi-replica soak
+
+# Manual only, on purpose (same pattern as soak-pressure.yml).
+#
+# Runs scripts/soak-multi-replica.py — the #860 representative multi-replica
+# load, concurrency, and failover soak driver — and produces machine-readable
+# evidence plus a human-readable Markdown report. For final RC promotion (#89),
+# the `build-promotion-evidence` subcommand binds the evaluated soak result and
+# companion checks to `release-evidence.json` and validates the Schema-1
+# `soak-evidence.json` contract enforced by `scripts/promote_release.py`.
+#
+# This workflow also roots `scripts/soak-multi-replica.py` for
+# `scripts/check-reachability.py`.
+on:
+  workflow_dispatch:
+    inputs:
+      lb_url:
+        description: "Load-balancer origin URL (e.g. http://127.0.0.1:8080)"
+        required: true
+        type: string
+      replica_urls:
+        description: "Comma-separated direct replica origin URLs (at least 2)"
+        required: true
+        type: string
+      sustain_seconds:
+        description: "Sustained load duration in seconds (14400 = 4h promotion floor)"
+        required: false
+        default: "14400"
+        type: string
+      restart_container:
+        description: "Optional replica container name to stop/restart mid-load"
+        required: false
+        default: ""
+        type: string
+      restart_replica_url:
+        description: "Direct origin URL for restart_container (required when restart_container is set)"
+        required: false
+        default: ""
+        type: string
+      config_path:
+        description: "Shipped Compose profile path to hash into artifact_binding"
+        required: false
+        default: "deploy/docker-compose.prod.yml"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soak-multi-replica
+  cancel-in-progress: true
+
+jobs:
+  soak-multi-replica:
+    name: soak-multi-replica
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-uv
+      - name: uv sync (dev deps)
+        run: uv sync --locked --extra dev
+      - name: Execute multi-replica soak
+        env:
+          SOAK_API_TOKEN: ${{ secrets.SOAK_API_TOKEN }}
+        run: >-
+          uv run python scripts/soak-multi-replica.py run
+          --lb-url "${{ inputs.lb_url }}"
+          --replica-urls "${{ inputs.replica_urls }}"
+          --api-token "$SOAK_API_TOKEN"
+          --sustain-seconds "${{ inputs.sustain_seconds }}"
+          --restart-container "${{ inputs.restart_container }}"
+          --restart-replica-url "${{ inputs.restart_replica_url }}"
+          --config "${{ inputs.config_path }}"
+          --output multi-replica-soak.json
+          --markdown-out multi-replica-soak.md
+      - name: Upload multi-replica soak artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: multi-replica-soak
+          path: |
+            multi-replica-soak.json
+            multi-replica-soak.md
+          if-no-files-found: warn
