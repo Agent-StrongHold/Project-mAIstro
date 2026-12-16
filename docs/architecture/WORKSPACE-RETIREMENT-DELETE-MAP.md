@@ -35,6 +35,35 @@ row below checked.
 3. **No permanent redirect facades** that revive deleted modules (`AC-5`).
 4. **Hide ≠ delete.** Evolution is HIDE (#2275); file may remain for v1.2 restore.
 
+## #2862 shell split — ledger reconciliation (2026-12-13)
+
+The hive-conductor split into `core.host` (API mounting, optional-router
+reporting, degraded startup) and `core.shell` (workspace list, worksurface
+tabs, composition runtime, Workshop Agent composer, pattern picker,
+import/export, widget registry) moved package-contributed UI out of the shell:
+
+- `DesignStudio.tsx`, `DeckBuilder.tsx`, `FixedPageEditor.tsx`,
+  `FixedPageArtifactEditor.tsx` and the canvas lib modules
+  (`deckSanitizer`, `visualArtifactRenderer`, `designLoop`, `designLoopHost`,
+  `deckTemplates`) now live under
+  `packages/hive-conductor/frontend/src/packages/canvas/`.
+- The two `KEEP` ledger rows for those pages were repointed to their new
+  paths (dispositions and owners unchanged); nothing was deleted and no row
+  changed disposition, so no `untrack` grant was needed or used.
+- No route, store or authorization authority was duplicated across the split:
+  the shell has one route table (rendered from
+  `src/packageRegistry.ts`, not shell-owned page imports), no new store, and
+  no new authorization path — package-mount state is a projection of the
+  host's single `optional_routers` report on `/health` (the same authority
+  `DegradedBanner` and `test_degraded_mode_surface.py` pin), and page
+  authorization still happens at the API. A shell import of package UI is a
+  build error (`scripts/check-shell-boundary.mjs` + the
+  `no-restricted-imports` ESLint rule), per the issue DoD.
+- Product copy retires the Conductor name: the shell, login, setup, onboarding
+  and docs now carry **mAIstro's Workshop** and **Workshop Agent**
+  (#2671 bee/hive retirement extends to the Conductor name per #2862 AC-4);
+  the `conductor_name` Python setting key stays (API contract).
+
 ## First safe deletes (when unblocked)
 
 When #2273 Capabilities ACs land and e2e covers the primary surface:

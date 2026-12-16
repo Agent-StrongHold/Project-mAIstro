@@ -8986,7 +8986,7 @@ export interface components {
             admin_username: string;
             /**
              * Conductor Name
-             * @default Maistro Conductor
+             * @default mAIstro's Workshop
              */
             conductor_name: string;
             /** Default Model */

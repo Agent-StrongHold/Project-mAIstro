@@ -107,7 +107,7 @@ def test_conductor_name_default_carries_the_orchestra_vocabulary() -> None:
     full orchestra theme" — so the default must be the ratified orchestra
     vocabulary and must never regress to the retired branding.
     """
-    assert DEFAULT_CONDUCTOR_NAME == "Maistro Conductor"
+    assert DEFAULT_CONDUCTOR_NAME == "mAIstro's Workshop"
     lowered = DEFAULT_CONDUCTOR_NAME.lower()
     assert "hive" not in lowered
     assert "bee" not in lowered

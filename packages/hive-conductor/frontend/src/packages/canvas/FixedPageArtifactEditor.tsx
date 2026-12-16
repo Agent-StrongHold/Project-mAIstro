@@ -6,7 +6,7 @@ import {
   SanitizedVisualArtifact,
   sanitizeVisualArtifactMarkup,
   type VisualArtifactTrustRecommendation,
-} from "../lib/visualArtifactRenderer";
+} from "./lib/visualArtifactRenderer";
 
 export type FixedPageMode =
   | "poster"
