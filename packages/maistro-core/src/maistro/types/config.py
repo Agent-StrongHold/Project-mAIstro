@@ -273,6 +273,8 @@ class AgentConfig(BaseModel):
     # Empty by default: configuring a Provider/model does not itself grant any
     # Workspace/Project the right to invoke it.
     model_bindings: list[ModelBindingConfig] = Field(default_factory=list)
+    # Operator-selected run-scoped evaluator Binding; blank refuses scoring.
+    evaluator_binding: str = ""
     # Per-pool gateway credentials (#2614): credential reference id -> gateway
     # API key. The default single-pool key is still ``litellm_key`` under
     # ``DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF``; this mapping registers one

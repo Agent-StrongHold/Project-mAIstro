@@ -215,9 +215,14 @@ def _set_allow_stub_llm(monkeypatch: pytest.MonkeyPatch, allowed: bool) -> None:
 
 @pytest.fixture
 def graph_admission_spine(canonical_graph_spine):
-    """Give legacy-model transport tests a canonical lifecycle, with model I/O
-    still owned by this module's loopback fake gateway fixture."""
-    canonical_graph_spine.capability_effects = None
+    """Give authenticated graph E2E tests a canonical lifecycle and governed
+    model egress wired to this module's loopback fake gateway fixture."""
+    registry = _registry()
+    canonical_graph_spine.capability_effects = new_in_memory_effect_context(
+        policy_evaluator=binding_scope_policy
+    )
+    canonical_graph_spine.provider_registry = registry
+    canonical_graph_spine.llm_router = CostAwareRouter(registry)
     return canonical_graph_spine
 
 
