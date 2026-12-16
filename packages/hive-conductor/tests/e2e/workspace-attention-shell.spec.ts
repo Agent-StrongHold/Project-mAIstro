@@ -81,13 +81,11 @@ test.afterAll(async () => {
   await context.close();
 });
 
-test("Attention is reachable from the icon rail", async () => {
-  await page.goto("/home");
+test("Attention deep link loads the projection (#2862: no permanent nav row)", async () => {
+  // #2862 / ADR-120326-b51e decision 1: Attention holds no permanent rail
+  // entry; its contextual entry is the attention-inbox composition widget.
+  await page.goto("/attention");
   await selectSeededWorkspaceTab(page, seededWorkspaceName, seededWorkspaceId);
-  const link = page.locator(".icon-sidebar").getByRole("link", { name: "Attention", exact: true });
-  await expect(link).toBeVisible();
-  await link.click();
-  await page.waitForURL("**/attention");
   await expect(page.getByRole("heading", { name: "Attention", exact: true })).toBeVisible();
 });
 

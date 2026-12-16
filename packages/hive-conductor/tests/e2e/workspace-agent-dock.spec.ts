@@ -79,7 +79,7 @@ async function stubWorkspaceSeam(page: Page) {
         id: "sess-dock-e2e",
         user_id: "user",
         workspace_id: STUB_WS_ID,
-        title: "Workspace Agent",
+        title: "Workshop Agent",
         messages: [],
         updated_at: new Date().toISOString(),
       }),
@@ -136,8 +136,8 @@ test.describe("persistent Workspace Agent shell surface (#2549 AC-3)", () => {
     await expect(panel).toBeVisible();
     // Exactly one persistent agent instance in the shell.
     expect(await page.getByTestId("workspace-agent-dock-root").count()).toBe(1);
-    await expect(panel.getByRole("log", { name: "Workspace Agent messages" })).toBeVisible();
-    await expect(panel.getByLabel("Message the Workspace Agent")).toBeVisible();
+    await expect(panel.getByRole("log", { name: "Workshop Agent messages" })).toBeVisible();
+    await expect(panel.getByLabel("Message the Workshop Agent")).toBeVisible();
     // Escape closes and focus returns to the launcher (keyboard journey).
     await page.keyboard.press("Escape");
     await expect(panel).not.toBeVisible();
@@ -181,7 +181,7 @@ test.describe("first-run copy carries no PM-demo heritage (#2549 AC-1)", () => {
       const text = await dialog.innerText();
       expect(text, `onboarding step ${step + 1} copy`).not.toMatch(banned);
       if (step === 0) {
-        expect(text).toMatch(/Workspace Agent/i);
+        expect(text).toMatch(/Workshop Agent/i);
       }
       if (step < 3) {
         await dialog.getByRole("button", { name: /^Next$/ }).click();

@@ -227,9 +227,9 @@ test.afterAll(async () => {
 });
 
 async function openGoalFromNav(p: Page) {
-  await p.goto("/home", { waitUntil: "domcontentloaded" });
-  await p.locator(".icon-sidebar").getByRole("link", { name: "Goals", exact: true }).click();
-  await p.waitForURL("**/goals");
+  // #2862: Goals holds no permanent nav row (ADR-120326-b51e decision 1);
+  // the deep link is the URL-only entry until its #2274 row burns.
+  await p.goto("/goals", { waitUntil: "domcontentloaded" });
   await expect(p.getByRole("heading", { name: "Goals", exact: true })).toBeVisible();
 }
 
