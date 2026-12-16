@@ -19,7 +19,13 @@ import asyncio
 import contextlib
 import inspect
 import logging
+import time
 from typing import Any
+
+from maistro.observability.metrics import (
+    non_terminal_runs,
+    oldest_non_terminal_run_age_seconds,
+)
 
 logger = logging.getLogger("maistro_server.abandoned_attempt_recovery")
 
@@ -40,13 +46,28 @@ _stopping: asyncio.Event | None = None
 #: the threshold must sit above the deployment's normal longest Run.
 _STALE_ALERT_THRESHOLD_S = 1200.0
 
+#: Maximum time without a successful sweep before firing the distinct
+#: ``recovery_no_successful_sweep`` alarm (#2677). Separates a legitimately
+#: long-running workload (sweeps succeeding, age high) from a stalled or
+#: failing recovery cadence (including startup when every sweep fails and
+#: ``oldest_non_terminal_run_age_seconds`` still has no gauge sample).
+_NO_SWEEP_ALERT_THRESHOLD_S = _INTERVAL_S * 3
+
 #: Edge-trigger state for the staleness alarm: the warning fires when the
 #: threshold is crossed and again only after the gauge has come back under.
 _stale_alerting = False
 
+#: Sweep-health tracking for #2677 AC-4: distinguishes a long-running workload
+#: under healthy sweeps from no successful sweep (startup / DB outage).
+_started_monotonic: float | None = None
+_last_successful_sweep_monotonic: float | None = None
+_consecutive_sweep_failures = 0
+_no_sweep_alerting = False
+
 
 async def tick_abandoned_attempt_recovery(container: Any, *, limit: int = _LIMIT) -> int:
     """Run one reclaim sweep; log failures so the next tick can retry."""
+    global _last_successful_sweep_monotonic, _consecutive_sweep_failures
     recover = getattr(container, "recover_abandoned_attempts", None)
     if recover is None:
         return 0
@@ -58,8 +79,11 @@ async def tick_abandoned_attempt_recovery(container: Any, *, limit: int = _LIMIT
     except asyncio.CancelledError:
         raise
     except Exception:
+        _consecutive_sweep_failures += 1
         logger.exception("abandoned_attempt_recovery_tick_failed")
         return 0
+    _last_successful_sweep_monotonic = time.monotonic()
+    _consecutive_sweep_failures = 0
     count = int(settled or 0)
     if count:
         logger.info("abandoned_attempt_recovery settled=%d", count)
@@ -92,11 +116,6 @@ def evaluate_recovery_staleness(*, threshold_s: float | None = None) -> bool:
     retune the loop without rebuilding it.
     """
     global _stale_alerting
-    from maistro.observability.metrics import (
-        non_terminal_runs,
-        oldest_non_terminal_run_age_seconds,
-    )
-
     if threshold_s is None:
         threshold_s = _STALE_ALERT_THRESHOLD_S
     age = _gauge_value(oldest_non_terminal_run_age_seconds)
@@ -106,17 +125,76 @@ def evaluate_recovery_staleness(*, threshold_s: float | None = None) -> bool:
             logger.info("recovery_stale_non_terminal_run_cleared")
         return False
     open_runs = _gauge_value(non_terminal_runs)
+    sweep_health = (
+        "healthy"
+        if _last_successful_sweep_monotonic is not None and _consecutive_sweep_failures == 0
+        else "no_recent_successful_sweep"
+    )
     if not _stale_alerting:
         _stale_alerting = True
         logger.warning(
             "recovery_stale_non_terminal_run "
             "oldest_non_terminal_run_age_seconds=%.1f threshold_seconds=%.1f "
-            "non_terminal_runs=%s — durable work is non-terminal past the "
-            "recovery threshold; the reclaim tick is scheduled but something "
-            "it cannot settle is holding the store (#2677)",
+            "non_terminal_runs=%s sweep_health=%s — durable work is non-terminal "
+            "past the recovery threshold; the reclaim tick is scheduled but "
+            "something it cannot settle is holding the store (#2677)",
             age,
             threshold_s,
             "unknown" if open_runs is None else str(int(open_runs)),
+            sweep_health,
+        )
+    return True
+
+
+def _sweep_health_status(now: float, threshold_s: float) -> tuple[bool, bool, float]:
+    """Return ``(unhealthy, has_ever_succeeded, elapsed_seconds)``."""
+    if _last_successful_sweep_monotonic is not None:
+        since_last = max(0.0, now - _last_successful_sweep_monotonic)
+        unhealthy = since_last >= threshold_s or _consecutive_sweep_failures > 0
+        return unhealthy, True, since_last
+    since_start = max(0.0, now - _started_monotonic) if _started_monotonic is not None else 0.0
+    unhealthy = _consecutive_sweep_failures > 0 or (
+        _started_monotonic is not None and since_start >= threshold_s
+    )
+    return unhealthy, False, since_start
+
+
+def evaluate_recovery_sweep_health(
+    *,
+    threshold_s: float | None = None,
+    now_monotonic: float | None = None,
+) -> bool:
+    """Alarm when no recovery sweep has succeeded within ``threshold_s`` (#2677).
+
+    Distinct from :func:`evaluate_recovery_staleness`: a legitimately
+    long-running workload produces high ``oldest_non_terminal_run_age_seconds``
+    while sweeps continue succeeding, whereas a DB credential outage or stuck
+    sweeper leaves no successful sweep (and may leave the staleness gauge
+    unpopulated after startup). Startup with no gauge sample stays silent until
+    either a sweep fails or ``threshold_s`` elapses without any successful
+    sweep. Edge-triggered: warns once per outage, clears on the next healthy
+    sweep.
+    """
+    global _no_sweep_alerting
+    resolved_threshold = _NO_SWEEP_ALERT_THRESHOLD_S if threshold_s is None else threshold_s
+    now = time.monotonic() if now_monotonic is None else now_monotonic
+    unhealthy, has_ever_succeeded, since_last = _sweep_health_status(now, resolved_threshold)
+
+    if not unhealthy:
+        if _no_sweep_alerting:
+            _no_sweep_alerting = False
+            logger.info("recovery_no_successful_sweep_cleared")
+        return False
+    if not _no_sweep_alerting:
+        _no_sweep_alerting = True
+        logger.warning(
+            "recovery_no_successful_sweep consecutive_failures=%d "
+            "has_ever_succeeded=%s elapsed_seconds=%.1f threshold_seconds=%.1f "
+            "— abandoned-Attempt recovery has not completed a healthy sweep (#2677)",
+            _consecutive_sweep_failures,
+            str(has_ever_succeeded).lower(),
+            since_last,
+            resolved_threshold,
         )
     return True
 
@@ -126,6 +204,7 @@ async def _run(container: Any, stopping: asyncio.Event) -> None:
         await tick_abandoned_attempt_recovery(container)
         try:
             evaluate_recovery_staleness()
+            evaluate_recovery_sweep_health()
         except Exception:  # pragma: no cover — the alarm guards, never breaks
             logger.exception("recovery_staleness_check_failed")
         with contextlib.suppress(TimeoutError):
@@ -140,9 +219,10 @@ def start_abandoned_attempt_recovery(container: Any) -> bool:
     startup instead of leaving lapsed leases unswept — the deployment-side
     assertion ADR-019 forbids the library from making about itself.
     """
-    global _task, _stopping
+    global _task, _stopping, _started_monotonic
     if _task is not None and not _task.done():
         return True
+    _started_monotonic = time.monotonic()
     _stopping = asyncio.Event()
     _task = asyncio.create_task(
         _run(container, _stopping), name="maistro-abandoned-attempt-recovery"
@@ -152,15 +232,16 @@ def start_abandoned_attempt_recovery(container: Any) -> bool:
 
 async def stop_abandoned_attempt_recovery() -> None:
     """Wake the cadence and join it; cancel a tick that exceeds the deadline."""
-    global _task, _stopping
+    global _task, _stopping, _started_monotonic
     task, stopping = _task, _stopping
     if task is None:
         return
 
     def clear_join_state() -> None:
-        global _task, _stopping
+        global _task, _stopping, _started_monotonic
         if _task is task:
             _task = _stopping = None
+            _started_monotonic = None
 
     if task.done():
         clear_join_state()
@@ -187,6 +268,7 @@ async def stop_abandoned_attempt_recovery() -> None:
 
 __all__ = [
     "evaluate_recovery_staleness",
+    "evaluate_recovery_sweep_health",
     "start_abandoned_attempt_recovery",
     "stop_abandoned_attempt_recovery",
     "tick_abandoned_attempt_recovery",
