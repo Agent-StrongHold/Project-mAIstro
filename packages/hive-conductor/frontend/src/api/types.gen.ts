@@ -7619,6 +7619,8 @@ export interface components {
             expectedRevision?: number | null;
             /** Idempotencykey */
             idempotencyKey?: string | null;
+            /** Representation */
+            representation?: string | null;
         };
         /** Container */
         Container: {

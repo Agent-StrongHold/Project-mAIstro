@@ -1,21 +1,27 @@
-// Shared composition renderer (#2554, #2806) — the one component that hosts
-// widget instances for every composition host (Workspace Home and Project
-// nested worksurfaces). It owns the per-instance honest states and the
-// 12-column fixed/adaptive editing layout, never domain data:
+// Shared composition renderer (#2554, #2555, #2806) — the one component that
+// hosts widget instances for every composition host (Workspace Home and Project
+// nested worksurfaces). It owns the per-instance honest states, contextual
+// presentation modes (compact, expanded, inspector), and the 12-column
+// fixed/adaptive editing layout, never domain data:
 //
 // - a region names a module (stored, or the kind's default for legacy rows);
-//   a module this build does not host renders an honest "not available"
-//   state, never a stand-in widget;
+//   a module/version/representation this build does not host renders an honest
+//   "not available" state, never a stand-in widget;
 // - an instance bound to a canonical resource reads its data through the
 //   backend's named canonical read (`widget-data`), which answers ok /
 //   denied / unavailable / unsupported — the renderer displays exactly that
 //   state and invents nothing;
+// - an unbound instance renders its kind's section projection;
+// - contextual presentation modes (#2555): compact (inline card), expanded
+//   (inline full-width when stored as expanded, plus focused modal dialog),
+//   and inspector (contextual slide-over drawer) preserve resource identity,
+//   selection, and in-progress config drafts across transitions;
 // - Lock maps directly to the existing protected pin invariant (`pinned=true`),
 //   never a weaker agent-movable pin (#2806 AC3);
 // - Responsive arrangement (12-col desktop, drawer tablet, single-pane mobile)
 //   is ephemeral UI/CSS state: viewport resize never fires a durable write.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, apiGet } from "../lib/api";
 import type { HomeProjectionSection, HomeRegion } from "../lib/home";
 import type { CompositionScope, WidgetData } from "../lib/composition";
@@ -25,9 +31,30 @@ import {
   fixedPanelColSpan,
   moduleForRegion,
   regionTitle,
+  representationLabel,
+  storedRepresentationFor,
   widgetDataPath,
 } from "../lib/composition";
+import {
+  bindingKeyFor,
+  clearConfigDraft,
+  isBoundRegion,
+  isGoalViewData,
+  itemKeyFor,
+  toggleOverlayMode,
+  updateDraftMap,
+  visibleSectionItems,
+} from "../lib/widgetModes";
+import type {
+  CompositionRendererProps,
+  WidgetDataSnapshot,
+  WidgetDraftMap,
+  WidgetOverlayState,
+} from "../lib/widgetModes";
+import { GoalRunInspector } from "./goals/GoalInspector";
 import { Card, Hex, Modal } from "./shared";
+import { WidgetConfigForm, WidgetModeHost } from "./WidgetModeHost";
+import "../styles/widget-modes.css";
 
 function sectionFor(sections: HomeProjectionSection[], kind: string): HomeProjectionSection | null {
   return sections.find((s) => s.kind === kind) ?? null;
@@ -39,27 +66,29 @@ function sectionFor(sections: HomeProjectionSection[], kind: string): HomeProjec
 function useWidgetData(
   scope: CompositionScope,
   region: HomeRegion,
-  enabled: boolean
-): { snapshot: { binding: string; data?: WidgetData; failed?: string } | null } {
-  const [snapshot, setSnapshot] = useState<{
-    binding: string;
-    data?: WidgetData;
-    failed?: string;
-  } | null>(null);
-  const binding = `${region.resource_type}:${region.resource_id}`;
+  enabled: boolean,
+  onSnapshot?: (instanceId: string, next: WidgetDataSnapshot) => void,
+): { snapshot: WidgetDataSnapshot } {
+  const [snapshot, setSnapshot] = useState<WidgetDataSnapshot>(null);
+  const binding = bindingKeyFor(region);
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
     apiGet<WidgetData>(widgetDataPath(scope, region.id))
       .then((next) => {
-        if (alive) setSnapshot({ binding, data: next });
+        if (!alive) return;
+        const resolved = { binding, data: next };
+        setSnapshot(resolved);
+        onSnapshot?.(region.id, resolved);
       })
       .catch((e) => {
-        if (alive)
-          setSnapshot({
-            binding,
-            failed: e instanceof ApiError ? e.message : "Couldn't load this widget's data.",
-          });
+        if (!alive) return;
+        const resolved = {
+          binding,
+          failed: e instanceof ApiError ? e.message : "Couldn't load this widget's data.",
+        };
+        setSnapshot(resolved);
+        onSnapshot?.(region.id, resolved);
       });
     return () => {
       alive = false;
@@ -193,38 +222,52 @@ function BoundInstanceBody({
   scope,
   region,
   title,
+  expandedInline,
+  onOpen,
+  onSnapshot,
 }: {
   scope: CompositionScope;
   region: HomeRegion;
   title: string;
+  expandedInline: boolean;
+  onOpen: (href: string) => void;
+  onSnapshot: (instanceId: string, next: WidgetDataSnapshot) => void;
 }) {
-  const { snapshot } = useWidgetData(scope, region, true);
-  const binding = `${region.resource_type}:${region.resource_id}`;
+  const { snapshot } = useWidgetData(scope, region, true, onSnapshot);
+  const binding = bindingKeyFor(region);
   if (snapshot?.failed != null && snapshot.binding === binding) {
     return (
-      <p style={{ margin: 0, color: "var(--pencil)", fontSize: 13 }} data-testid="widget-offline">
+      <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }} data-testid="widget-offline">
         {snapshot.failed} Retry from the toolbar — nothing was saved.
       </p>
     );
   }
   if (!snapshot || snapshot.binding !== binding || !snapshot.data) {
     return (
-      <p style={{ margin: 0, color: "var(--pencil)", fontSize: 13 }} data-testid="widget-loading">
-        Loading&#8230;
+      <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }} data-testid="widget-loading">
+        Loading…
       </p>
     );
   }
   const data = snapshot.data;
   if (data.status === "ok") {
     return (
-      <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
-        <li style={{ fontSize: 13 }} data-testid="widget-ok">
-          {title}
-          <span style={{ display: "block", color: "var(--pencil)", fontSize: 12 }}>
-            {region.resource_type} · {region.resource_id}
-          </span>
-        </li>
-      </ul>
+      <div style={{ display: "grid", gap: 8 }}>
+        <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 6 }}>
+          <li style={{ fontSize: 13 }} data-testid="widget-ok">
+            {title}
+            <span style={{ display: "block", color: "var(--muted)", fontSize: 12 }}>
+              {region.resource_type} · {region.resource_id}
+            </span>
+          </li>
+        </ul>
+        {expandedInline && region.resource_type === "goal" && isGoalViewData(data.data) && (
+          <GoalRunInspector
+            view={data.data}
+            onOpenRun={(runId) => onOpen(`/dag-runs?run=${encodeURIComponent(runId)}`)}
+          />
+        )}
+      </div>
     );
   }
   const testid = `widget-${data.status}`;
@@ -235,7 +278,7 @@ function BoundInstanceBody({
         ? data.reason || "This widget does not bind a resource."
         : data.reason || "This widget's data is not available right now.";
   return (
-    <p style={{ margin: 0, color: "var(--pencil)", fontSize: 13 }} data-testid={testid}>
+    <p style={{ margin: 0, color: "var(--muted)", fontSize: 13 }} data-testid={testid}>
       {message}
     </p>
   );
@@ -281,7 +324,16 @@ function RegionBody({
           This widget is not available in this build: {hosted.reason}.
         </p>
       )}
-      {known && bound && <BoundInstanceBody scope={scope} region={region} title={title} />}
+      {known && bound && (
+        <BoundInstanceBody
+          scope={scope}
+          region={region}
+          title={title}
+          expandedInline={storedRepresentationFor(region) === "expanded"}
+          onOpen={onOpen}
+          onSnapshot={() => {}}
+        />
+      )}
       {known && !bound && configuringId === region.id && (
         <ConfigForm
           instanceId={region.id}
@@ -463,6 +515,7 @@ export function CompositionRenderer({
   onResize,
   onRemove,
   onOpen,
+  onPersistRepresentation,
   layoutMode = "grid",
   onResizeColumns,
   onAddAdaptiveSlot,
@@ -472,30 +525,10 @@ export function CompositionRenderer({
   onSelectInstance,
   mobileActivePane = "fixed",
   agentDrawerOpen = false,
-}: {
-  scope: CompositionScope;
-  regions: HomeRegion[];
-  sections: HomeProjectionSection[];
-  busyId: string | null;
-  configuringId: string | null;
-  onTogglePin: (region: HomeRegion) => void;
-  onConfigure: (region: HomeRegion) => void;
-  onConfigureSave: (region: HomeRegion, config: Record<string, unknown>) => void;
-  onConfigureCancel: () => void;
-  onMove: (region: HomeRegion, position: number) => void;
-  onResize: (region: HomeRegion, size: string) => void;
-  onRemove: (region: HomeRegion) => void;
-  onOpen: (href: string) => void;
-  layoutMode?: "grid" | "worksurface";
-  onResizeColumns?: (region: HomeRegion, colSpan: number) => void;
-  onAddAdaptiveSlot?: (slotIndex: number) => void;
-  onClearUnlockedAdaptive?: () => void;
-  onDraftChange?: (dirty: boolean) => void;
-  selectedInstanceId?: string | null;
-  onSelectInstance?: (instanceId: string) => void;
-  mobileActivePane?: "fixed" | "adaptive";
-  agentDrawerOpen?: boolean;
-}) {
+}: CompositionRendererProps) {
+  const [overlay, setOverlay] = useState<WidgetOverlayState>(null);
+  const [drafts, setDrafts] = useState<WidgetDraftMap>({});
+  const [snapshots, setSnapshots] = useState<Record<string, WidgetDataSnapshot>>({});
   const [previewCols, setPreviewCols] = useState<Record<string, number>>({});
   const [sizeDialogRegion, setSizeDialogRegion] = useState<HomeRegion | null>(null);
   const [sizeDialogValue, setSizeDialogValue] = useState<number>(6);
@@ -514,28 +547,73 @@ export function CompositionRenderer({
     return () => window.removeEventListener("keydown", onEscape);
   }, [draggedId]);
 
+  const recordSnapshot = useCallback((instanceId: string, next: WidgetDataSnapshot) => {
+    setSnapshots((prev) => ({ ...prev, [instanceId]: next }));
+  }, []);
+
+  const activeRegion = overlay
+    ? regions.find((r) => r.id === overlay.instanceId) ?? null
+    : null;
+  const activeOverlay = activeRegion && overlay ? overlay : null;
+
+  const handleSaveConfig = useCallback(
+    (region: HomeRegion, config: Record<string, unknown>) => {
+      setDrafts((prev) => clearConfigDraft(prev, region.id));
+      onConfigureSave(region, config);
+    },
+    [onConfigureSave],
+  );
+
+  const handleCancelConfig = useCallback(
+    (regionId: string) => {
+      setDrafts((prev) => clearConfigDraft(prev, regionId));
+      onConfigureCancel();
+    },
+    [onConfigureCancel],
+  );
+
   if (layoutMode !== "worksurface") {
     return (
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
-          gap: 12,
-        }}
-        data-testid="home-regions"
-      >
-        {regions.map((region, index) => {
-          const title = regionTitle(region);
-          const isWide = region.size === "2";
-          const prev = index > 0 ? regions[index - 1] : null;
-          const next = index < regions.length - 1 ? regions[index + 1] : null;
-          return (
-            <div
-              key={region.id}
-              style={isWide ? { gridColumn: "span 2" } : undefined}
-              data-testid="composition-instance"
-              data-instance-module={region.module ?? undefined}
-              data-instance-id={region.id}
+      <>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
+            gap: 12,
+          }}
+          data-testid="home-regions"
+        >
+          {regions.map((region, index) => {
+            // A module/version/representation this build does not host renders
+            // an honest unavailable state below; the title falls back to the raw
+            // module id. Legacy rows without module identity keep the fallback.
+            const hosted = checkHostedInstance(region);
+            const known = hosted.hosted;
+            const title = regionTitle(region);
+            const section = sectionFor(sections, region.kind);
+            const status = section?.status ?? "empty";
+            const storedRep = storedRepresentationFor(region);
+            const expandedInline = known && storedRep === "expanded";
+            const items = visibleSectionItems(section?.items ?? [], region.config, storedRep);
+            const isWide = region.size === "2";
+            const prev = index > 0 ? regions[index - 1] : null;
+            const next = index < regions.length - 1 ? regions[index + 1] : null;
+            const bound = isBoundRegion(region);
+            const isExpandedOpen =
+              activeOverlay?.instanceId === region.id && activeOverlay.mode === "expanded";
+            const isInspectorOpen =
+              activeOverlay?.instanceId === region.id && activeOverlay.mode === "inspector";
+            const draft = drafts[region.id];
+
+            return (
+              <div
+                key={region.id}
+                className={expandedInline ? "widget-instance--expanded-inline" : undefined}
+                style={!expandedInline && isWide ? { gridColumn: "span 2" } : undefined}
+                data-testid="composition-instance"
+                data-instance-module={region.module ?? undefined}
+                data-instance-id={region.id}
+                data-instance-representation={storedRep}
             >
               <Card>
                 <div
@@ -555,8 +633,46 @@ export function CompositionRenderer({
                     ) : (
                       <Hex variant="muted">Adaptive</Hex>
                     )}
+                    {known && storedRep !== "compact" && (
+                      <span
+                        className="widget-mode-pill"
+                        data-testid={`widget-representation-badge-${region.id}`}
+                      >
+                        {representationLabel(storedRep)}
+                      </span>
+                    )}
                   </div>
                   <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                    {known && (
+                      <>
+                        <button
+                          type="button"
+                          style={controlButton}
+                          aria-label={`Expand ${title}`}
+                          aria-expanded={isExpandedOpen}
+                          data-action="expand"
+                          data-testid={`widget-expand-${region.id}`}
+                          onClick={() =>
+                            setOverlay((cur) => toggleOverlayMode(cur, region.id, "expanded"))
+                          }
+                        >
+                          Expand
+                        </button>
+                        <button
+                          type="button"
+                          style={controlButton}
+                          aria-label={`Inspect ${title}`}
+                          aria-expanded={isInspectorOpen}
+                          data-action="inspect"
+                          data-testid={`widget-inspect-${region.id}`}
+                          onClick={() =>
+                            setOverlay((cur) => toggleOverlayMode(cur, region.id, "inspector"))
+                          }
+                        >
+                          Inspect
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       style={controlButton}
@@ -609,27 +725,210 @@ export function CompositionRenderer({
                       style={controlButton}
                       disabled={busyId === region.id}
                       data-action="remove"
-                      onClick={() => onRemove(region)}
+                      onClick={() => {
+                        if (overlay?.instanceId === region.id) setOverlay(null);
+                        onRemove(region);
+                      }}
                     >
                       Remove
                     </button>
                   </div>
                 </div>
-                <RegionBody
-                  scope={scope}
-                  region={region}
-                  sections={sections}
-                  configuringId={configuringId}
-                  onConfigureSave={onConfigureSave}
-                  onConfigureCancel={onConfigureCancel}
-                  onDraftChange={onDraftChange}
-                  onOpen={onOpen}
-                />
+
+                {region.reason && (
+                  <p style={{ margin: "0 0 6px", fontSize: 12, color: "var(--muted)" }}>
+                    {region.reason}
+                  </p>
+                )}
+
+                {/* An instance whose stored identity this build does not host
+                    says so instead of rendering a guess. */}
+                {!known && (
+                  <p
+                    style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}
+                    data-testid="widget-unknown-module"
+                  >
+                    This widget is not available in this build: {hosted.reason}.
+                  </p>
+                )}
+
+                {known && bound && (
+                  <BoundInstanceBody
+                    scope={scope}
+                    region={region}
+                    title={title}
+                    expandedInline={expandedInline}
+                    onOpen={onOpen}
+                    onSnapshot={recordSnapshot}
+                  />
+                )}
+
+                {known && !bound && configuringId === region.id && (
+                  <WidgetConfigForm
+                    instanceId={region.id}
+                    region={region}
+                    title={title}
+                    draftValues={draft?.configDraft}
+                    onDraftChange={(values) =>
+                      setDrafts((cur) => updateDraftMap(cur, region.id, { configDraft: values }))
+                    }
+                    onSave={(config) => handleSaveConfig(region, config)}
+                    onCancel={() => handleCancelConfig(region.id)}
+                  />
+                )}
+
+                {known && !bound && configuringId !== region.id && (
+                  <>
+                    {/* A note has no section projection — its content is the
+                        saved config text, so render that, not a list state. */}
+                    {moduleForRegion(region) === "note" &&
+                      (typeof region.config?.text === "string" && region.config.text.trim() ? (
+                        <p
+                          style={{ margin: 0, fontSize: 13, whiteSpace: "pre-wrap" }}
+                          data-testid="widget-note-text"
+                        >
+                          {region.config.text}
+                        </p>
+                      ) : (
+                        <p
+                          style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}
+                          data-testid="widget-note-empty"
+                        >
+                          Empty note — add text through Configure.
+                        </p>
+                      ))}
+                    {moduleForRegion(region) !== "note" && (
+                      <>
+                        {status === "unavailable" && (
+                          <p
+                            style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}
+                            data-testid={`home-section-${region.kind}-unavailable`}
+                          >
+                            {section?.reason || "This projection is not available."}
+                          </p>
+                        )}
+                        {status === "empty" && (
+                          <p
+                            style={{ margin: 0, color: "var(--muted)", fontSize: 13 }}
+                            data-testid={`home-section-${region.kind}-empty`}
+                          >
+                            Nothing here yet.
+                          </p>
+                        )}
+                        {status === "ok" && items.length > 0 && (
+                          <ul
+                            style={{
+                              listStyle: "none",
+                              margin: 0,
+                              padding: 0,
+                              display: "grid",
+                              gap: 6,
+                            }}
+                          >
+                            {items.map((item) => {
+                              const key = itemKeyFor(item);
+                              return (
+                                <li key={key}>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDrafts((cur) =>
+                                        updateDraftMap(cur, region.id, { selectedItemKey: key }),
+                                      );
+                                      onOpen(item.href);
+                                    }}
+                                    style={{
+                                      display: "block",
+                                      width: "100%",
+                                      textAlign: "left",
+                                      padding: "6px 8px",
+                                      border: "1px solid var(--border-soft)",
+                                      background: "transparent",
+                                      cursor: "pointer",
+                                      fontSize: 13,
+                                    }}
+                                  >
+                                    <span>{item.title}</span>
+                                    {expandedInline && (
+                                      <span
+                                        style={{
+                                          display: "block",
+                                          fontSize: 12,
+                                          fontFamily: "var(--font-mono)",
+                                          color: "var(--meta)",
+                                        }}
+                                      >
+                                        {item.resource_type} · {item.resource_id}
+                                        {item.updated_at ? ` · ${item.updated_at}` : ""}
+                                      </span>
+                                    )}
+                                  </button>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </>
+                    )}
+                  </>
+                )}
+
+                {configuringId === region.id && bound && (
+                  <WidgetConfigForm
+                    instanceId={region.id}
+                    region={region}
+                    title={title}
+                    draftValues={draft?.configDraft}
+                    onDraftChange={(values) =>
+                      setDrafts((cur) => updateDraftMap(cur, region.id, { configDraft: values }))
+                    }
+                    onSave={(config) => handleSaveConfig(region, config)}
+                    onCancel={() => handleCancelConfig(region.id)}
+                  />
+                )}
               </Card>
             </div>
           );
         })}
       </div>
+
+      {activeOverlay && activeRegion && (
+        <WidgetModeHost
+          scope={scope}
+          region={activeRegion}
+          title={regionTitle(activeRegion)}
+          mode={activeOverlay.mode}
+          section={sectionFor(sections, activeRegion.kind)}
+          snapshot={snapshots[activeRegion.id] ?? null}
+          busy={busyId === activeRegion.id}
+          configuring={configuringId === activeRegion.id}
+          draft={drafts[activeRegion.id]}
+          onClose={() => setOverlay(null)}
+          onSwitchMode={(nextMode) =>
+            setOverlay({ instanceId: activeRegion.id, mode: nextMode })
+          }
+          onOpen={onOpen}
+          onSelectItem={(itemKey) =>
+            setDrafts((cur) =>
+              updateDraftMap(cur, activeRegion.id, { selectedItemKey: itemKey }),
+            )
+          }
+          onStartConfigure={() => onConfigure(activeRegion)}
+          onDraftChange={(values) =>
+            setDrafts((cur) =>
+              updateDraftMap(cur, activeRegion.id, { configDraft: values }),
+            )
+          }
+          onConfigureSave={(config) => handleSaveConfig(activeRegion, config)}
+          onConfigureCancel={() => handleCancelConfig(activeRegion.id)}
+          onPersistRepresentation={
+            onPersistRepresentation
+              ? (rep) => onPersistRepresentation(activeRegion, rep)
+              : undefined
+          }
+        />
+      )}
+      </>
     );
   }
 
