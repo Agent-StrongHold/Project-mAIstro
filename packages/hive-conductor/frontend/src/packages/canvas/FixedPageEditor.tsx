@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { attach, detach, openScene, position, type Layer } from './lib/attachmentScene';
 import { randomId } from "../../lib/ids";
 
 type FixedPageEditorProps = {
@@ -8,17 +9,14 @@ type FixedPageEditorProps = {
   onSave?: () => Promise<void>;
 };
 
-type Layer = {
-  id: string;
-  name: string;
-  text: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  color: string;
-  background: string;
-};
+function downloadScene(layers: Layer[]) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, layers })], {type: 'application/json'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'canvas-scene.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 const PAGE_WIDTH = 960;
 const PAGE_HEIGHT = 540;
@@ -68,6 +66,9 @@ export default function FixedPageEditor({ artifactName, initialPrompt, onExit, o
   ]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [status, setStatus] = useState("Draft editor ready. No remote generation has been requested.");
+  const [pointName, setPointName] = useState('');
+  const [placing, setPlacing] = useState(false);
+  const renderedLayers = layers.map(l => ({ ...l, ...position(layers, l) }));
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -84,7 +85,8 @@ export default function FixedPageEditor({ artifactName, initialPrompt, onExit, o
 
   function nudge(dx: number, dy: number): void {
     if (!selected) return;
-    updateSelected({ x: Math.max(0, Math.min(PAGE_WIDTH - selected.width, selected.x + dx)), y: Math.max(0, Math.min(PAGE_HEIGHT - selected.height, selected.y + dy)) });
+    if (selected.parent_id) updateSelected({ x: selected.x + dx, y: selected.y + dy });
+    else updateSelected({ x: Math.max(0, Math.min(PAGE_WIDTH - selected.width, selected.x + dx)), y: Math.max(0, Math.min(PAGE_HEIGHT - selected.height, selected.y + dy)) });
     const direction = dx > 0 ? "right" : dx < 0 ? "left" : dy > 0 ? "down" : "up";
     setStatus(`${selected.name} moved ${direction}.`);
   }
@@ -120,7 +122,7 @@ export default function FixedPageEditor({ artifactName, initialPrompt, onExit, o
 
   function deleteSelected(): void {
     if (!selected || layers.length === 1) return;
-    const next = layers.filter((layer) => layer.id !== selected.id);
+    const next = layers.filter((layer) => layer.id !== selected.id).map(layer => layer.parent_id === selected.id ? detach(layers, layer) : layer);
     setLayers(next);
     setSelectedId(next[Math.max(0, selectedIndex - 1)]?.id ?? null);
     setStatus(`${selected.name} deleted.`);
@@ -141,7 +143,7 @@ export default function FixedPageEditor({ artifactName, initialPrompt, onExit, o
   }
 
   function exportHtml(): void {
-    const markup = layers
+    const markup = renderedLayers
       .map(
         (layer) =>
           `<div style="position:absolute;left:${layer.x}px;top:${layer.y}px;width:${layer.width}px;height:${layer.height}px;color:${layer.color};background:${layer.background};padding:16px;box-sizing:border-box">${escapeHtml(layer.text)}</div>`,
@@ -171,6 +173,14 @@ export default function FixedPageEditor({ artifactName, initialPrompt, onExit, o
         <div style={{ display: "flex", gap: 8 }}>
           <button type="button" onClick={onExit}>Back to Design Studio</button>
           {onSave && <button type="button" onClick={() => void saveDraft()} disabled={saving}>{saving ? "Saving..." : "Save project"}</button>}
+          <button type="button" onClick={() => downloadScene(layers)}>Download editable scene</button>
+          <label>Open editable scene<input type="file" accept=".json" onChange={async e => {
+            const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
+            try {
+              if (file.size > 2**22) throw new Error('Scene too large');
+              const next = openScene(await file.text()); setLayers(next); setSelectedId(next[0].id); setPlacing(false); setStatus('Opened editable scene.');
+            } catch { setStatus('Could not open scene. Current layers unchanged.'); }
+          }} /></label>
           <button type="button" className="btn-primary" onClick={exportHtml}>Export HTML</button>
         </div>
       </div>
@@ -207,13 +217,21 @@ export default function FixedPageEditor({ artifactName, initialPrompt, onExit, o
             aria-label={`${artifactName} canvas`}
             style={{ position: "relative", width: "100%", aspectRatio: `${PAGE_WIDTH} / ${PAGE_HEIGHT}`, background: "#f8fafc", border: "1px solid var(--rule)", overflow: "hidden" }}
           >
-            {layers.map((layer) => (
+            {renderedLayers.map((layer) => (
               <button
                 key={layer.id}
                 type="button"
                 aria-label={`Select ${layer.name} layer`}
                 aria-pressed={layer.id === selected?.id}
-                onClick={() => setSelectedId(layer.id)}
+                onClick={e => {
+                  if (!placing || !selected || selected.id !== layer.id) { setPlacing(false); setSelectedId(layer.id); return; }
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const name = pointName.trim();
+                  if (!name) return;
+                  const socket = {name, x: e.detail ? (e.clientX-r.left)*layer.width/r.width : layer.width/2, y: e.detail ? (e.clientY-r.top)*layer.height/r.height : layer.height/2};
+                  updateSelected({ sockets: [...(selected.sockets ?? []).filter(s => s.name !== name), socket] });
+                  setPlacing(false); setStatus(`Placed ${name} on ${layer.name}.`);
+                }}
                 style={{ position: "absolute", left: `${(layer.x / PAGE_WIDTH) * 100}%`, top: `${(layer.y / PAGE_HEIGHT) * 100}%`, width: `${(layer.width / PAGE_WIDTH) * 100}%`, height: `${(layer.height / PAGE_HEIGHT) * 100}%`, color: layer.color, background: layer.background, border: layer.id === selected?.id ? "2px solid var(--accent)" : "1px solid #cbd5e1", textAlign: "left", overflow: "hidden", padding: 16 }}
               >
                 {layer.text}
@@ -235,6 +253,19 @@ export default function FixedPageEditor({ artifactName, initialPrompt, onExit, o
                 <label>Width<input type="number" min={40} max={PAGE_WIDTH} value={selected.width} onChange={(event) => updateSelected({ width: Number(event.target.value) })} /></label>
                 <label>Height<input type="number" min={30} max={PAGE_HEIGHT} value={selected.height} onChange={(event) => updateSelected({ height: Number(event.target.value) })} /></label>
               </div>
+              <fieldset><legend>Connection points</legend>
+                <label>Point name<input value={pointName} onChange={e => setPointName(e.target.value)} /></label>
+                <button type="button" disabled={!pointName.trim()} onClick={() => {setPlacing(true); setStatus('Click the selected layer to place the point, or activate it with Enter to use its center.');}}>Place or move point</button>
+                <p>{selected.sockets?.map(s => s.name).join(', ') || 'No points on this layer.'}</p>
+                <label>Attach to<select value={selected.parent_id ? JSON.stringify([selected.parent_id, selected.parent_socket]) : ''} onChange={e => {
+                  if (!e.target.value) {setLayers(layers.map(l => l.id === selected.id ? detach(layers, l) : l)); return;}
+                  const [parent, socket] = JSON.parse(e.target.value);
+                  try {setLayers(attach(layers, selected, parent, socket)); setStatus(`Attached to ${socket}.`);} catch {setStatus('Cannot attach a layer to its descendant.');}
+                }}><option value="">Unattached</option>{layers.filter(l => l.id !== selected.id).flatMap(l => (l.sockets ?? []).map(s => {
+                  const key = JSON.stringify([l.id, s.name]); return <option key={key} value={key}>{l.name}: {s.name}</option>;
+                }))}</select></label>
+                {selected.parent_id && <p>X/Y are offsets from the connection point.</p>}
+              </fieldset>
               <label>Text color<input type="color" value={selected.color} onChange={(event) => updateSelected({ color: event.target.value })} /></label>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 <button type="button" onClick={() => nudge(0, -8)}>Move up</button>
