@@ -6,8 +6,7 @@
       "derived_from_commit": "981a804a59c3cf071d91ed2cef5ea11b95b88735",
       "derivation_paths": [
         "scripts/check-model-egress.py",
-        "scripts/check_direct_effects.py",
-        "quality/direct-effect-call-sites.json"
+        "scripts/check_direct_effects.py"
       ],
       "sha256": "d9a989547ba60e19dfc136340889ae2923905e70bd9e0921f835805a8c45f22c"
     },
