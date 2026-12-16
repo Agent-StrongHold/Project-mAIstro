@@ -32,6 +32,11 @@ on:
         required: false
         default: ""
         type: string
+      restart_replica_url:
+        description: "Direct origin URL for restart_container (required when restart_container is set)"
+        required: false
+        default: ""
+        type: string
       config_path:
         description: "Shipped Compose profile path to hash into artifact_binding"
         required: false
@@ -65,6 +70,7 @@ jobs:
           --api-token "$SOAK_API_TOKEN"
           --sustain-seconds "${{ inputs.sustain_seconds }}"
           --restart-container "${{ inputs.restart_container }}"
+          --restart-replica-url "${{ inputs.restart_replica_url }}"
           --config "${{ inputs.config_path }}"
           --output multi-replica-soak.json
           --markdown-out multi-replica-soak.md

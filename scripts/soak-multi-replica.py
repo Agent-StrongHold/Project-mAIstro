@@ -184,6 +184,17 @@ def _extract_admitted_id(payload: Any) -> str:
     return ""
 
 
+def _extract_task_receipt_id(payload: Any) -> str:
+    """Extract task receipt ID (preferring ``task_id``) for ``GET /tasks/{id}``."""
+    if not isinstance(payload, dict):
+        return ""
+    for key in ("task_id", "id", "run_id"):
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
 async def _send_one_mixed_request(
     client: httpx.AsyncClient,
     profile: SoakProfile,
@@ -232,7 +243,7 @@ async def _dispatch_kind(
     has_retry_after = "retry-after" in {k.lower() for k in resp.headers}
     admitted_id = ""
     if kind == "task_submit" and resp.status_code in (200, 202):
-        admitted_id = _safe_extract_id(resp)
+        admitted_id = _safe_extract_receipt_id(resp)
     return resp.status_code, has_retry_after, admitted_id
 
 
@@ -262,6 +273,13 @@ async def _perform_http_call(
 def _safe_extract_id(resp: httpx.Response) -> str:
     try:
         return _extract_admitted_id(resp.json())
+    except ValueError:
+        return ""
+
+
+def _safe_extract_receipt_id(resp: httpx.Response) -> str:
+    try:
+        return _extract_task_receipt_id(resp.json())
     except ValueError:
         return ""
 
@@ -626,6 +644,12 @@ def _gate_replica_failover(record: dict[str, Any]) -> dict[str, Any]:
 
 def _gate_no_silent_stall(record: dict[str, Any]) -> dict[str, Any]:
     stall = record.get("non_terminal_runs_after_settle")
+    if stall is None:
+        return {
+            "ok": False,
+            "non_terminal_runs_after_settle": None,
+            "reason": "no post-settle non-terminal run observation supplied",
+        }
     ok = isinstance(stall, int) and not isinstance(stall, bool) and stall == 0
     return {
         "ok": ok,
@@ -801,6 +825,34 @@ def _load_promote_module() -> Any:
     return module
 
 
+def _verify_soaked_artifact_binding(
+    soak_record: dict[str, Any],
+    release_evidence: dict[str, Any],
+    config_digest: str,
+) -> list[str]:
+    """Verify the soaked record's recorded artifact matches promotion inputs."""
+    artifact = soak_record.get("artifact")
+    if not isinstance(artifact, dict):
+        return ["soak_record is missing an artifact identity block"]
+    errors: list[str] = []
+    if artifact.get("wheels_sha256") != release_evidence.get("wheels"):
+        errors.append("soak_record artifact wheels_sha256 does not match release_evidence wheels")
+    if artifact.get("image_digests") != release_evidence.get("images"):
+        errors.append("soak_record artifact image_digests does not match release_evidence images")
+    if artifact.get("config_digest") != config_digest:
+        errors.append(
+            "soak_record artifact config_digest does not match soaked config_paths digest"
+        )
+    expected_commit = release_evidence.get("commit")
+    if (
+        isinstance(expected_commit, str)
+        and expected_commit
+        and artifact.get("commit") != expected_commit
+    ):
+        errors.append("soak_record artifact commit does not match release_evidence commit")
+    return errors
+
+
 def build_promotion_soak_evidence(
     *,
     release_evidence: dict[str, Any],
@@ -818,28 +870,31 @@ def build_promotion_soak_evidence(
     promote = _load_promote_module()
     verdict = evaluate_soak_record(soak_record)
     config_digest, config_ref = compute_config_digest(config_paths)
+    binding_errors = _verify_soaked_artifact_binding(soak_record, release_evidence, config_digest)
+    artifact = soak_record.get("artifact") if isinstance(soak_record.get("artifact"), dict) else {}
     checks: dict[str, Any] = {}
     for name in promote.REQUIRED_SOAK_CHECKS:
         if name == "multi_replica_soak":
             checks[name] = {
-                "status": "pass" if verdict["promotion_ready"] else "fail",
+                "status": "pass" if (verdict["promotion_ready"] and not binding_errors) else "fail",
                 "evidence": list(soak_evidence_refs),
                 "failed_hard_gates": verdict["failed_hard_gates"],
+                **({"binding_errors": binding_errors} if binding_errors else {}),
             }
         elif name in companion_checks:
             checks[name] = companion_checks[name]
     doc: dict[str, Any] = {
         "schema": promote.SOAK_SCHEMA,
         "artifact_binding": {
-            "wheels_sha256": release_evidence.get("wheels"),
-            "image_digests": release_evidence.get("images"),
-            "config_digest": config_digest,
-            "config": config_ref,
+            "wheels_sha256": artifact.get("wheels_sha256"),
+            "image_digests": artifact.get("image_digests"),
+            "config_digest": artifact.get("config_digest"),
+            "config": artifact.get("config") or config_ref,
         },
         "checks": checks,
         "findings": list(findings) if findings is not None else [],
     }
-    errors = promote.validate_soak(doc, evidence=release_evidence)
+    errors = [*binding_errors, *promote.validate_soak(doc, evidence=release_evidence)]
     return doc, errors
 
 
@@ -853,6 +908,19 @@ def _load_json(path: Path) -> Any:
 def _write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+async def _restore_rate_limit_headroom(cooldown_seconds: float, *, isolated_token: bool) -> float:
+    """Restore rate-limit headroom before the exactly-once race.
+
+    When an isolated principal token is supplied for the idempotency probe, no
+    cooldown is required. Otherwise wait ``cooldown_seconds`` so the shared
+    principal's per-replica sliding limiter bucket recovers before racing.
+    """
+    if isolated_token or cooldown_seconds <= 0:
+        return 0.0
+    await asyncio.sleep(cooldown_seconds)
+    return cooldown_seconds
 
 
 async def _run_live_soak(args: argparse.Namespace) -> int:
@@ -870,6 +938,8 @@ async def _run_live_soak(args: argparse.Namespace) -> int:
     config_paths = [Path(p) for p in args.config]
     config_digest, config_ref = compute_config_digest(config_paths)
     api_token = args.api_token or ""
+    eo_token = args.exactly_once_api_token or api_token
+    isolated_eo = bool(args.exactly_once_api_token and args.exactly_once_api_token != api_token)
     async with shared_client(timeout=10.0) as client:
         if not await _check_lb_reachable(client, profile.lb_url):
             return EXIT_SKIP if args.skip_if_unavailable else EXIT_FAIL
@@ -877,10 +947,13 @@ async def _run_live_soak(args: argparse.Namespace) -> int:
         load_summary, failover = await run_sustained_load(
             client, profile, api_token, failover_hook=failover_hook
         )
+        await _restore_rate_limit_headroom(
+            args.exactly_once_cooldown_seconds, isolated_token=isolated_eo
+        )
         eo_tasks = await phase_exactly_once_tasks(
             client,
             profile.lb_url,
-            api_token,
+            eo_token,
             profile.workspace_path,
             profile.exactly_once_concurrency,
         )
@@ -923,6 +996,19 @@ async def _check_lb_reachable(client: httpx.AsyncClient, lb_url: str) -> bool:
     return resp.status_code == 200
 
 
+def _resolve_restart_replica_url(restart_replica_url: str, replicas: tuple[str, ...]) -> str:
+    """Resolve and validate the direct origin URL for the restarted container."""
+    target = restart_replica_url.strip().rstrip("/")
+    normalized = {u.strip().rstrip("/"): u for u in replicas}
+    if not target:
+        raise ValueError("--restart-replica-url is required when --restart-container is set")
+    if target not in normalized:
+        raise ValueError(
+            f"--restart-replica-url {restart_replica_url!r} must match one of --replica-urls"
+        )
+    return normalized[target]
+
+
 def _make_failover_hook(
     args: argparse.Namespace,
     client: httpx.AsyncClient,
@@ -931,12 +1017,14 @@ def _make_failover_hook(
 ) -> Callable[[], Awaitable[dict[str, Any]]] | None:
     if not args.restart_container or len(replicas) < 2:
         return None
+    target_url = _resolve_restart_replica_url(args.restart_replica_url, replicas)
 
     async def _hook() -> dict[str, Any]:
         result = await asyncio.to_thread(
             docker_restart_container, args.restart_container, args.restart_delay_seconds
         )
-        result["rejoined_ready"] = await wait_replica_ready(client, replicas[1], api_token)
+        result["replica_url"] = target_url
+        result["rejoined_ready"] = await wait_replica_ready(client, target_url, api_token)
         return result
 
     return _hook
@@ -1010,6 +1098,17 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--replica-urls", required=True, help="Comma-separated replica origins")
     run_p.add_argument("--api-token", default="")
     run_p.add_argument(
+        "--exactly-once-api-token",
+        default="",
+        help="Optional isolated bearer token for the exactly-once idempotency phase",
+    )
+    run_p.add_argument(
+        "--exactly-once-cooldown-seconds",
+        type=float,
+        default=65.0,
+        help="Cooldown before the exactly-once race when sharing --api-token",
+    )
+    run_p.add_argument(
         "--sustain-seconds", type=float, default=float(PROMOTION_MIN_SUSTAIN_SECONDS)
     )
     run_p.add_argument("--workers", type=int, default=6)
@@ -1017,8 +1116,18 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--exactly-once-concurrency", type=int, default=12)
     run_p.add_argument("--rate-limit-burst", type=int, default=800)
     run_p.add_argument("--restart-container", default="")
+    run_p.add_argument(
+        "--restart-replica-url",
+        default="",
+        help="Direct origin URL of --restart-container; must be one of --replica-urls",
+    )
     run_p.add_argument("--restart-delay-seconds", type=float, default=12.0)
-    run_p.add_argument("--non-terminal-runs", type=int, default=0)
+    run_p.add_argument(
+        "--non-terminal-runs",
+        type=int,
+        default=None,
+        help="Observed post-settle non-terminal run count (required for promotion; fails closed if omitted)",
+    )
     run_p.add_argument("--schedule-probe-json", default="")
     run_p.add_argument("--resources-json", default="")
     run_p.add_argument("--release-evidence", default="")

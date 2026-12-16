@@ -157,9 +157,13 @@ def test_config_digest_and_helpers(soak: Any, tmp_path: Path) -> None:
         "metrics_gate": 5,
     }
     assert soak._extract_admitted_id("not-a-dict") == ""
-    assert soak._extract_admitted_id({"run_id": "  r-1 "}) == "r-1"
+    assert soak._extract_admitted_id({"run_id": "  r-1 ", "task_id": "t-1"}) == "r-1"
     assert soak._extract_admitted_id({"task_id": "t-2"}) == "t-2"
     assert soak._extract_admitted_id({"other": 1}) == ""
+    assert soak._extract_task_receipt_id("not-a-dict") == ""
+    assert soak._extract_task_receipt_id({"run_id": "r-1", "task_id": "  t-1 "}) == "t-1"
+    assert soak._extract_task_receipt_id({"run_id": "r-2"}) == "r-2"
+    assert soak._extract_task_receipt_id({"other": 1}) == ""
 
     with pytest.raises(ValueError, match="at least one"):
         soak.compute_config_digest([])
@@ -233,6 +237,7 @@ def test_passing_record_clears_all_hard_and_soft_gates(soak: Any) -> None:
         (lambda r: r["rate_limit"]["lb"].update({"unauthenticated": "bad"}), "rate_limiting"),
         (lambda r: r["replica_failover"].update({"executed": False}), "replica_failover"),
         (lambda r: r["replica_failover"].update({"kill_window_errors": 999}), "replica_failover"),
+        (lambda r: r.update({"non_terminal_runs_after_settle": None}), "no_silent_stall"),
         (lambda r: r.update({"non_terminal_runs_after_settle": 2}), "no_silent_stall"),
         (lambda r: r.pop("load"), "task_admission_availability"),
         (
@@ -291,13 +296,15 @@ class _MockSoakBackend:
     def _post_tasks(self, request: httpx.Request) -> httpx.Response:
         key = request.headers.get("Idempotency-Key", "")
         if key.startswith("soak-eo-"):
-            return httpx.Response(202, json={"run_id": "run-idempotent-1"})
+            return httpx.Response(202, json={"run_id": "run-idempotent-1", "task_id": "task-eo-1"})
         self.submit_count += 1
         if self.submit_count == 2:
             return httpx.Response(429, headers={"Retry-After": "1"}, json={"detail": "full"})
         if self.submit_count == 3:
             return httpx.Response(202, content=b"not-json")
-        return httpx.Response(202, json={"run_id": f"run-{self.submit_count}"})
+        return httpx.Response(
+            202, json={"run_id": f"run-{self.submit_count}", "task_id": f"task-{self.submit_count}"}
+        )
 
     def _get_tasks(self, request: httpx.Request) -> httpx.Response:
         bucket = (
@@ -316,7 +323,7 @@ class _MockSoakBackend:
             return (
                 self._post_tasks(request) if request.method == "POST" else self._get_tasks(request)
             )
-        if path.startswith("/tasks/") and request.method == "GET":
+        if path.startswith("/tasks/task-") and request.method == "GET":
             return httpx.Response(200, json={"status": "queued"})
         return httpx.Response(404)
 
@@ -366,6 +373,8 @@ async def test_live_http_phases_over_mock_transport(soak: Any) -> None:
 
     assert load_summary["requests_total"] >= 10
     assert load_summary["backpressure_429_with_retry_after"] >= 1
+    assert load_summary["kind_status_codes"]["task_receipt"].get(200, 0) >= 1
+    assert 404 not in load_summary["kind_status_codes"]["task_receipt"]
     assert failover["executed"] is True
     assert eo["distinct_ids"] == ["run-idempotent-1"]
     assert eo["missing_id_count"] == 0
@@ -497,6 +506,62 @@ def test_build_promotion_evidence_roundtrips_with_promote_release(
     )
     assert any("routed_issue" in msg for msg in finding_errors)
 
+    # Mismatched release wheels, images, commit, config, or missing artifact block MUST fail closed.
+    ev_bad_wheels = {**ev, "wheels": {WHEEL_NAME: "0" * 64, SDIST_NAME: "1" * 64}}
+    bad_w_doc, bad_w_err = soak.build_promotion_soak_evidence(
+        release_evidence=ev_bad_wheels,
+        soak_record=record,
+        config_paths=[cfg],
+        companion_checks=_companion_checks(),
+        soak_evidence_refs=["artifacts/multi-replica-soak.json"],
+    )
+    assert bad_w_doc["checks"]["multi_replica_soak"]["status"] == "fail"
+    assert any("wheels_sha256" in msg for msg in bad_w_err)
+
+    ev_bad_images = {
+        **ev,
+        "images": {"maistro-engine": "sha256:" + "9" * 64, "hive-conductor": CONDUCTOR_DIGEST},
+    }
+    _, bad_i_err = soak.build_promotion_soak_evidence(
+        release_evidence=ev_bad_images,
+        soak_record=record,
+        config_paths=[cfg],
+        companion_checks=_companion_checks(),
+        soak_evidence_refs=["artifacts/multi-replica-soak.json"],
+    )
+    assert any("image_digests" in msg for msg in bad_i_err)
+
+    ev_bad_commit = {**ev, "commit": "f" * 40}
+    _, bad_c_err = soak.build_promotion_soak_evidence(
+        release_evidence=ev_bad_commit,
+        soak_record=record,
+        config_paths=[cfg],
+        companion_checks=_companion_checks(),
+        soak_evidence_refs=["artifacts/multi-replica-soak.json"],
+    )
+    assert any("commit" in msg for msg in bad_c_err)
+
+    other_cfg = tmp_path / "other-compose.yml"
+    other_cfg.write_text("services:\n  maistro-server-1:\n    replicas: 1\n", encoding="utf-8")
+    _, bad_cfg_err = soak.build_promotion_soak_evidence(
+        release_evidence=ev,
+        soak_record=record,
+        config_paths=[other_cfg],
+        companion_checks=_companion_checks(),
+        soak_evidence_refs=["artifacts/multi-replica-soak.json"],
+    )
+    assert any("config_digest" in msg for msg in bad_cfg_err)
+
+    no_art_record = {k: v for k, v in record.items() if k != "artifact"}
+    _, no_art_err = soak.build_promotion_soak_evidence(
+        release_evidence=ev,
+        soak_record=no_art_record,
+        config_paths=[cfg],
+        companion_checks=_companion_checks(),
+        soak_evidence_refs=["artifacts/multi-replica-soak.json"],
+    )
+    assert any("missing an artifact identity block" in msg for msg in no_art_err)
+
 
 # ────────────────────────────── CLI subcommands ──────────────────────────────
 
@@ -614,20 +679,30 @@ def test_cli_run_subcommand_skip_fail_and_pass(
         failover["kill_window_budget"] = 50
         return _passing_record(soak)["load"], failover
 
-    async def fake_eo(*_a: Any, **_kw: Any) -> dict[str, Any]:
+    eo_tokens_seen: list[str] = []
+    polled_urls: list[str] = []
+    slept_cooldowns: list[float] = []
+
+    async def fake_eo(_client: Any, _lb: str, token: str, *_a: Any, **_kw: Any) -> dict[str, Any]:
+        eo_tokens_seen.append(token)
         return _passing_record(soak)["exactly_once_tasks"]
 
     async def fake_rl(*_a: Any, **_kw: Any) -> dict[str, Any]:
         return _passing_record(soak)["rate_limit"]
 
-    async def fake_ready(*_a: Any, **_kw: Any) -> bool:
+    async def fake_ready(_client: Any, url: str, *_a: Any, **_kw: Any) -> bool:
+        polled_urls.append(url)
         return True
+
+    async def fake_sleep(seconds: float) -> None:
+        slept_cooldowns.append(seconds)
 
     monkeypatch.setattr(soak, "_check_lb_reachable", reachable)
     monkeypatch.setattr(soak, "run_sustained_load", fake_load)
     monkeypatch.setattr(soak, "phase_exactly_once_tasks", fake_eo)
     monkeypatch.setattr(soak, "phase_rate_limit_matrix", fake_rl)
     monkeypatch.setattr(soak, "wait_replica_ready", fake_ready)
+    monkeypatch.setattr(soak.asyncio, "sleep", fake_sleep)
     monkeypatch.setattr(
         soak,
         "docker_restart_container",
@@ -649,14 +724,22 @@ def test_cli_run_subcommand_skip_fail_and_pass(
     sched_path.write_text(json.dumps({"runs_created": 1, "duplicate_fires": 0}), encoding="utf-8")
     res_path.write_text(json.dumps(_passing_record(soak)["resources"]), encoding="utf-8")
 
-    # Full RC promotion run passes (exit 0).
+    # Full RC promotion run passes (exit 0) and polls the explicitly targeted first replica.
     rc_pass = soak.main(
         [
             *base_args,
+            "--api-token",
+            "shared-tok",
+            "--exactly-once-api-token",
+            "isolated-eo-tok",
             "--sustain-seconds",
             str(soak.PROMOTION_MIN_SUSTAIN_SECONDS),
             "--restart-container",
-            "maistro-server-2",
+            "maistro-server-1",
+            "--restart-replica-url",
+            "http://127.0.0.1:18201",
+            "--non-terminal-runs",
+            "0",
             "--release-evidence",
             str(ev_path),
             "--schedule-probe-json",
@@ -669,7 +752,58 @@ def test_cli_run_subcommand_skip_fail_and_pass(
     )
     assert rc_pass == soak.EXIT_OK
     assert md_path.is_file()
+    assert polled_urls == ["http://127.0.0.1:18201"]
+    assert eo_tokens_seen == ["isolated-eo-tok"]
+    assert slept_cooldowns == []
+
+    # Omitting --non-terminal-runs fails closed even when all other gates pass;
+    # sharing --api-token triggers the headroom cooldown sleep.
+    rc_no_stall_obs = soak.main(
+        [
+            *base_args,
+            "--api-token",
+            "shared-tok",
+            "--exactly-once-cooldown-seconds",
+            "65",
+            "--sustain-seconds",
+            str(soak.PROMOTION_MIN_SUSTAIN_SECONDS),
+            "--restart-container",
+            "maistro-server-2",
+            "--restart-replica-url",
+            "http://127.0.0.1:18202",
+            "--release-evidence",
+            str(ev_path),
+            "--schedule-probe-json",
+            str(sched_path),
+            "--resources-json",
+            str(res_path),
+        ]
+    )
+    assert rc_no_stall_obs == soak.EXIT_FAIL
+    out_doc = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
+    assert "no_silent_stall" in out_doc["verdict"]["failed_hard_gates"]
+    assert slept_cooldowns == [65.0]
+
+    # Passing --restart-container without --restart-replica-url or with an unknown URL fails closed.
+    with pytest.raises(ValueError, match="--restart-replica-url is required"):
+        soak.main(
+            [*base_args, "--sustain-seconds", "10", "--restart-container", "maistro-server-1"]
+        )
+    with pytest.raises(ValueError, match="must match one of --replica-urls"):
+        soak.main(
+            [
+                *base_args,
+                "--sustain-seconds",
+                "10",
+                "--restart-container",
+                "maistro-server-1",
+                "--restart-replica-url",
+                "http://127.0.0.1:19999",
+            ]
+        )
 
     # Without --release-evidence or --restart-container, fails closed (exit 1).
-    rc_provisional = soak.main([*base_args, "--sustain-seconds", "10"])
+    rc_provisional = soak.main(
+        [*base_args, "--sustain-seconds", "10", "--exactly-once-cooldown-seconds", "0"]
+    )
     assert rc_provisional == soak.EXIT_FAIL
