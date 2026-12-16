@@ -15,7 +15,9 @@ import pytest
 import stores
 from fastapi.testclient import TestClient
 from main import app
-from services import github_worksurface, home_layouts, home_projections
+from services import github_worksurface, home_layouts, home_projections, project_composition
+
+from maistro.tools.git.github_worksurface import GitHubWorksurfaceReadError
 
 pytestmark = pytest.mark.usefixtures("chat_run_spine")
 
@@ -497,3 +499,171 @@ def test_ac2_and_ac4_project_isolation_stale_cache_webhook_dedup_and_head_quaran
     assert revoked.json()["revoked"] is True
     after_revoke = admin_client.get(f"/v1/workspaces/{ws}/projects/{proj_a}/github/worksurface")
     assert after_revoke.json()["status"] == "unbound_source"
+
+
+def test_github_worksurface_routes_error_mappings_and_service_branches(
+    admin_client: TestClient,
+    authed_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cover route error mappings (401/403/404/422/429/502) and service branch arcs."""
+    ws = _create_workspace(admin_client, "GH Route Errors WS")
+    _add_member(admin_client, ws, "user", "viewer")
+    proj = _create_project(ws, "GH Error Proj")
+    base = f"/v1/workspaces/{ws}/projects/{proj}/github"
+
+    # Unbound GET /binding, unknown project 404, viewer PUT 403
+    r_unbound = admin_client.get(f"{base}/binding")
+    assert r_unbound.status_code == 200
+    assert r_unbound.json()["bound"] is False
+    assert (
+        admin_client.get(f"/v1/workspaces/{ws}/projects/proj-missing/github/binding").status_code
+        == 404
+    )
+    assert (
+        authed_client.put(
+            f"{base}/binding", json={"repo_full_name": "acme/app", "verify_remote": False}
+        ).status_code
+        == 403
+    )
+
+    # PUT /binding error mappings: ValueError -> 422, PermissionError -> 403, GitHubWorksurfaceReadError -> 401/403/429/502
+    assert (
+        admin_client.put(
+            f"{base}/binding", json={"repo_full_name": "bad slug", "verify_remote": False}
+        ).status_code
+        == 422
+    )
+
+    async def _raise_perm(*_a, **_kw):
+        raise PermissionError("denied")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(github_worksurface, "bind_project_repo", _raise_perm)
+        assert (
+            admin_client.put(
+                f"{base}/binding", json={"repo_full_name": "acme/app", "verify_remote": False}
+            ).status_code
+            == 403
+        )
+
+        for kind, expected_status in [
+            ("rate_limited", 429),
+            ("disconnected_credential", 401),
+            ("restricted_object", 403),
+            ("network_error", 502),
+        ]:
+
+            async def _raise_gh(*_a, _kind=kind, **_kw):
+                raise GitHubWorksurfaceReadError(_kind, f"err:{_kind}")
+
+            mp.setattr(github_worksurface, "bind_project_repo", _raise_gh)
+            resp = admin_client.put(
+                f"{base}/binding", json={"repo_full_name": "acme/app", "verify_remote": True}
+            )
+            assert resp.status_code == expected_status
+
+        # DELETE /binding PermissionError -> 403
+        mp.setattr(github_worksurface, "revoke_project_binding", _raise_perm)
+        assert admin_client.delete(f"{base}/binding").status_code == 403
+
+        # GET /worksurface & POST /adaptive-request error mappings (404 ProjectCompositionDenied, 422 ValueError)
+        async def _raise_denied(*_a, **_kw):
+            raise project_composition.ProjectCompositionDenied("missing")
+
+        async def _raise_val(*_a, **_kw):
+            raise ValueError("bad input")
+
+        mp.setattr(github_worksurface, "read_worksurface", _raise_denied)
+        assert admin_client.get(f"{base}/worksurface").status_code == 404
+        mp.setattr(github_worksurface, "read_worksurface", _raise_val)
+        assert admin_client.get(f"{base}/worksurface").status_code == 422
+
+        mp.setattr(github_worksurface, "resolve_adaptive_request", _raise_denied)
+        assert (
+            admin_client.post(
+                f"{base}/adaptive-request", json={"prompt": "show issues"}
+            ).status_code
+            == 404
+        )
+        mp.setattr(github_worksurface, "resolve_adaptive_request", _raise_val)
+        assert (
+            admin_client.post(
+                f"{base}/adaptive-request", json={"prompt": "show issues"}
+            ).status_code
+            == 422
+        )
+
+    # Viewer adaptive-request (can_write=False preview path) + module inference branches
+    viewer_adaptive = asyncio.run(
+        github_worksurface.resolve_adaptive_request(
+            "user", ws, proj, "show failing checks for PR #81", pr_number=81
+        )
+    )
+    assert viewer_adaptive["composed"] is False
+
+    m_chk, cfg_chk, _ = github_worksurface._infer_requested_module(
+        "failing checks", issue_number=None, pr_number=9
+    )
+    assert m_chk == "github-checks" and cfg_chk["pr_number"] == 9
+    m_pr, cfg_pr, _ = github_worksurface._infer_requested_module(
+        "show pull request diff", issue_number=4, pr_number=9
+    )
+    assert m_pr == "github-change-inspector" and cfg_pr["tab"] == "diff"
+    assert cfg_pr["issue_number"] == 4 and cfg_pr["pr_number"] == 9
+    m_iss, cfg_iss, _ = github_worksurface._infer_requested_module(
+        "open issues", issue_number=4, pr_number=None
+    )
+    assert m_iss == "github-issues" and cfg_iss["selected_issue"] == 4
+
+    # Webhook signature, delivery, and invalidation filtering branches
+    assert github_worksurface.verify_webhook_signature(b"{}", None, "sec") is False
+    assert github_worksurface.verify_webhook_signature(b"{}", "sha1=bad", "sec") is False
+    assert github_worksurface._record_delivery(None) is True
+    assert (
+        github_worksurface.invalidate_from_webhook(delivery_id=None, event="push", payload={})[
+            "status"
+        ]
+        == "ignored"
+    )
+    github_worksurface.binding_store["corrupt-entry"] = "not-a-dict"
+    github_worksurface.binding_store[f"{ws}:{proj}"] = {
+        "workspace_id": ws,
+        "project_id": proj,
+        "repo_full_name": "acme/other",
+        "repo_id": 999,
+    }
+    assert (
+        github_worksurface.invalidate_from_webhook(
+            delivery_id="d-scope-ws",
+            event="issues",
+            payload={"repository": {"full_name": "acme/other", "id": 999}},
+            scope_workspace_id="ws-other",
+        )["status"]
+        == "no_matching_binding"
+    )
+    assert (
+        github_worksurface.invalidate_from_webhook(
+            delivery_id="d-scope-proj",
+            event="issues",
+            payload={"repository": {"full_name": "acme/other", "id": 999}},
+            scope_workspace_id=ws,
+            scope_project_id="proj-other",
+        )["status"]
+        == "no_matching_binding"
+    )
+    assert (
+        github_worksurface.invalidate_from_webhook(
+            delivery_id="d-nomatch",
+            event="issues",
+            payload={"repository": {"full_name": "acme/unmatched", "id": 123}},
+        )["status"]
+        == "no_matching_binding"
+    )
+    inv_no_head = github_worksurface.invalidate_from_webhook(
+        delivery_id="d-match-no-head",
+        event="issues",
+        payload={"repository": {"full_name": "acme/other", "id": 999}},
+    )
+    assert inv_no_head["status"] == "invalidated"
+    assert inv_no_head["head_sha"] is None

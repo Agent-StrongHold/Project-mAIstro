@@ -17,7 +17,7 @@
       "derivation_paths": [
         "scripts/check-reachability.py"
       ],
-      "sha256": "8d067e047c979970fbcd04ad0ca2f0dc13fcf5dca68cfbec758ed0cb1a891c87"
+      "sha256": "cc135b9c78578f7f0bae21fe0d106b2822ef40c1bf88c47af8106a0f161a770a"
     },
     {
       "artifact": "tests/golden_baselines/manifest.json",

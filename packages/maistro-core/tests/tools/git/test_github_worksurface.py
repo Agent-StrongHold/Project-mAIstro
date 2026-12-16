@@ -407,3 +407,22 @@ class TestGitHubRestReads:
             chk = await github_get_pr_checks("org/repo", "3a9bbbb2222222")
         assert chk["success"] is True
         assert chk["overall_state"] == "no_checks"
+
+        # Error paths return structured fail envelopes with honest recoverability
+        with patch(
+            "maistro.tools.git.server.fetch_issue_linked_prs",
+            new=AsyncMock(side_effect=GitHubWorksurfaceReadError("rate_limited", "slow down")),
+        ):
+            err_pr = await github_list_linked_prs("org/repo", 42)
+        assert err_pr["success"] is False
+        assert err_pr["error_code"] == "rate_limited"
+        assert err_pr["recoverable"] is True
+
+        with patch(
+            "maistro.tools.git.server.fetch_pr_checks",
+            new=AsyncMock(side_effect=ValueError("bad head sha")),
+        ):
+            err_chk = await github_get_pr_checks("org/repo", "bad")
+        assert err_chk["success"] is False
+        assert err_chk["error_code"] == "invalid_input"
+        assert err_chk["recoverable"] is False
