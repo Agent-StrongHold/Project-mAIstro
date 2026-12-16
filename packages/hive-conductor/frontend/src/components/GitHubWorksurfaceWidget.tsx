@@ -642,6 +642,25 @@ export function GitHubWorksurfaceWidget({
   moduleId: GitHubWorksurfaceModuleId;
 }) {
   const configKey = JSON.stringify(region.config ?? {});
+  return (
+    <GitHubWorksurfaceWidgetInner
+      key={`${region.id}:${configKey}`}
+      scope={scope}
+      region={region}
+      moduleId={moduleId}
+    />
+  );
+}
+
+function GitHubWorksurfaceWidgetInner({
+  scope,
+  region,
+  moduleId,
+}: {
+  scope: CompositionScope;
+  region: HomeRegion;
+  moduleId: GitHubWorksurfaceModuleId;
+}) {
   const configState =
     region.config?.state === "closed" || region.config?.state === "all" ? region.config.state : "open";
   const configTab =
@@ -666,17 +685,6 @@ export function GitHubWorksurfaceWidget({
   const [tab, setTab] = useState<"files" | "diff" | "why">(configTab);
   const [onlyFailing, setOnlyFailing] = useState<boolean>(configOnlyFailing);
 
-  // Synchronize local selection/filter state whenever an adaptive or manual
-  // reconfiguration updates region.config on a reused region ID.
-  useEffect(() => {
-    setIssueState(configState);
-    setTab(configTab);
-    setSelectedIssue(configIssue);
-    setSelectedPrNumber(configPr);
-    setOnlyFailing(configOnlyFailing);
-    setPage(1);
-  }, [region.id, configKey, configState, configTab, configIssue, configPr, configOnlyFailing]);
-
   const loadInitialFromWidgetData = useCallback(async () => {
     if (scope.host !== "project" || !scope.projectId) {
       setLoading(false);
@@ -699,7 +707,7 @@ export function GitHubWorksurfaceWidget({
     } finally {
       setLoading(false);
     }
-  }, [scope, region.id, configKey, configIssue, configPr]);
+  }, [scope, region.id, configIssue, configPr]);
 
   const queryLive = useCallback(
     async (opts: {
