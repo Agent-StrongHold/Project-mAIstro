@@ -1174,6 +1174,46 @@
       "effect_owner": "services.discovery store + attention dismissal store + audit log"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/github_worksurface.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/projects/{project_id}/github/binding",
+      "handler": "put_project_github_binding",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "binds an authorized owner/name GitHub repository to a Project for the read-only issue -> PR -> checks worksurface (#2808); writer members only",
+      "effect_owner": "services.github_worksurface binding store + audit log"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/github_worksurface.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/projects/{project_id}/github/binding",
+      "handler": "delete_project_github_binding",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "revokes a Project's authorized GitHub repository binding and purges cached worksurface projections (#2808); writer members only",
+      "effect_owner": "services.github_worksurface binding store + projection cache + audit log"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/github_worksurface.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/github/adaptive-request",
+      "handler": "post_project_github_adaptive_request",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "resolves a typed read-only worksurface request by composing/reusing adaptive Project regions without performing any GitHub write operation (#2808)",
+      "effect_owner": "services.github_worksurface -> stores.home_layouts adaptive composition"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/github_worksurface.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/github/webhook-invalidate",
+      "handler": "post_project_github_webhook_invalidate",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "deduplicates a webhook delivery id and invalidates only this Project's authorized GitHub worksurface cache (#2808); writer members only",
+      "effect_owner": "services.github_worksurface projection cache + delivery dedup table"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/interaction_access.py",
       "method": "POST",
       "route": "/redeem",
