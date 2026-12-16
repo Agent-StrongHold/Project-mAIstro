@@ -3,7 +3,7 @@
   "artifacts": [
     {
       "artifact": "quality/model-egress.json",
-      "derived_from_commit": "385dc0857247fa3318399597a7ccb35c46e15070",
+      "derived_from_commit": "6233ad6fbaa88bc31fc9ea41c907ee9e438acf8c",
       "derivation_paths": [
         "scripts/check-model-egress.py",
         "scripts/check_direct_effects.py",
