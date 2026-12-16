@@ -19,6 +19,9 @@ import "@fontsource-variable/bricolage-grotesque/opsz.css";
 // persona template (greenhouse, slate, studio) rides `data-theme`.
 import "./themes/workspace-tokens.css";
 import "./themes/workspace-bridge.css";
+// App.css precedes index.css so legacy shell/card/btn rules in App.css do not
+// override index.css while #2553/#2806/#2807 feature rules still bundle.
+import "./App.css";
 import "./index.css";
 import "./App.css";
 import { applyAppearance } from "./lib/appearance";

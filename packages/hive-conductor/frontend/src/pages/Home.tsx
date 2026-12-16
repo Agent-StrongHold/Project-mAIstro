@@ -23,6 +23,7 @@ import {
 import { useWorkspaces } from "../context/WorkspaceContext";
 import { Card, EmptyState, LoadingSpinner, useToast } from "../components/shared";
 import { CompositionRenderer } from "../components/CompositionRenderer";
+import { HomeEisenhowerMatrix } from "../components/HomeEisenhowerMatrix";
 
 function homeScope(workspaceId: string): CompositionScope {
   return { host: "home", workspaceId };
@@ -286,6 +287,16 @@ export default function Home() {
     setPrompt("");
   }
 
+  const onRevoked = useCallback(() => {
+    setLayout(null);
+    setProjections(null);
+    setError("Access to this Workspace was revoked.");
+  }, []);
+
+  const onLayoutChanged = useCallback((result: HomeLayout & { ok?: boolean }) => {
+    setLayout((prev) => applyRegionUpdate(prev ?? { revision: 0, updatedAt: "", regions: [] }, result));
+  }, []);
+
   const scope = activeWorkspaceId ? homeScope(activeWorkspaceId) : null;
 
   return (
@@ -407,33 +418,44 @@ export default function Home() {
             Retry
           </button>
         </Card>
-      ) : visibleRegions.length > 0 ? (
-        <section className="home-surfaces-section" aria-label="Active Home surfaces">
-          <div className="home-surfaces-header">
-            <h2 className="home-surfaces-title">Active surfaces</h2>
-            <span className="home-surfaces-hint">
-              Showing pinned and active projections
-            </span>
-          </div>
-          <CompositionRenderer
-            scope={scope}
-            regions={visibleRegions}
-            sections={sections}
-            busyId={busyId}
-            configuringId={configuringId}
-            onTogglePin={onTogglePin}
-            onConfigure={onConfigure}
-            onConfigureSave={onConfigureSave}
-            onConfigureCancel={onConfigureCancel}
-            onMove={onMove}
-            onResize={onResize}
-            onRemove={onRemove}
-            onDismiss={onDismiss}
-            onOpen={onOpen}
-            onPersistRepresentation={onPersistRepresentation}
+      ) : (
+        <>
+          <HomeEisenhowerMatrix
+            workspaceId={activeWorkspaceId}
+            layoutRevision={layout?.revision ?? null}
+            onLayoutChanged={onLayoutChanged}
+            onRevoked={onRevoked}
+            onNavigate={onOpen}
           />
-        </section>
-      ) : null}
+          {visibleRegions.length > 0 && (
+            <section className="home-surfaces-section" aria-label="Active Home surfaces">
+              <div className="home-surfaces-header">
+                <h2 className="home-surfaces-title">Active surfaces</h2>
+                <span className="home-surfaces-hint">
+                  Showing pinned and active projections
+                </span>
+              </div>
+              <CompositionRenderer
+                scope={scope}
+                regions={visibleRegions}
+                sections={sections}
+                busyId={busyId}
+                configuringId={configuringId}
+                onTogglePin={onTogglePin}
+                onConfigure={onConfigure}
+                onConfigureSave={onConfigureSave}
+                onConfigureCancel={onConfigureCancel}
+                onMove={onMove}
+                onResize={onResize}
+                onRemove={onRemove}
+                onDismiss={onDismiss}
+                onOpen={onOpen}
+                onPersistRepresentation={onPersistRepresentation}
+              />
+            </section>
+          )}
+        </>
+      )}
     </div>
   );
 }

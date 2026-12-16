@@ -4,7 +4,12 @@ import { AGENT_PROMPT_EVENT } from "../lib/addonLibrary";
 import { ApiError, apiGet, apiPost, fallbackMessage } from "../lib/api";
 import { randomId } from "../lib/ids";
 import type { Message } from "../lib/chatUi";
-import type { ChatSessionDetail, ChatSessionSummary, ChatStreamFrame } from "../lib/chatSessions";
+import type {
+  ChatSessionDetail,
+  ChatSessionKind,
+  ChatSessionSummary,
+  ChatStreamFrame,
+} from "../lib/chatSessions";
 import {
   fetchModelsCatalog,
   openChatStream,
@@ -42,9 +47,22 @@ import { useWorkspaces } from "../context/WorkspaceContext";
  * dead toggle whose `aria-expanded` claims a surface that never renders.
  */
 
-// Dedicated durable session title so the dock's transcript is identifiable in
-// the same session store the Chat page lists.
+// The dock's transcript is identified by the server-side session `kind`, set
+// once at creation — never by title, which any user-created session can share.
+// The title is display only, so the Chat page list still names the transcript.
+const DOCK_SESSION_KIND: ChatSessionKind = "workspace_agent";
 const DOCK_SESSION_TITLE = "Workshop Agent";
+
+function transcriptTurns(detail: ChatSessionDetail): Message[] {
+  return detail.messages
+    .filter((m) => m.role === "user" || m.role === "assistant")
+    .map((m) => ({
+      id: m.id,
+      role: m.role as Message["role"],
+      content: m.content,
+      timestamp: m.timestamp ? new Date(m.timestamp) : new Date(),
+    }));
+}
 
 // Keep the request payload bounded — mirrors Chat.tsx's HISTORY_LIMIT.
 const HISTORY_LIMIT = 20;
@@ -123,23 +141,14 @@ function WorkspaceAgentConversation({
           sessionsListPath(workspaceId),
         );
         if (cancelled || epochRef.current !== generation) return;
-        const existing = list.find((s) => s.title === DOCK_SESSION_TITLE);
+        const existing = list.find((s) => s.kind === DOCK_SESSION_KIND);
         if (existing) {
           // Hydrate the transcript from durable truth.
           const detail = await apiGet<ChatSessionDetail>(
             `/v1/chat/sessions/${encodeURIComponent(existing.id)}`,
           );
           if (cancelled || epochRef.current !== generation) return;
-          setTurns(
-            detail.messages
-              .filter((m) => m.role === "user" || m.role === "assistant")
-              .map((m) => ({
-                id: m.id,
-                role: m.role as Message["role"],
-                content: m.content,
-                timestamp: m.timestamp ? new Date(m.timestamp) : new Date(),
-              })),
-          );
+          setTurns(transcriptTurns(detail));
           // Publish session and hydrated turns together (#review: the composer
           // must not enable against the initial empty `turns` array — a send
           // here would omit all conversation history, and the later
@@ -149,13 +158,18 @@ function WorkspaceAgentConversation({
           const created = await apiPost<ChatSessionDetail>("/v1/chat/sessions", {
             title: DOCK_SESSION_TITLE,
             workspace_id: workspaceId,
+            kind: DOCK_SESSION_KIND,
           });
           if (cancelled || epochRef.current !== generation) return;
+          // The server may adopt this user's pre-`kind` dock transcript here
+          // (one-time migration), so hydrate whatever history it returns.
+          setTurns(transcriptTurns(created));
           setSession({
             id: created.id,
             user_id: created.user_id,
             workspace_id: created.workspace_id,
             title: created.title,
+            kind: created.kind,
             message_count: created.messages.length,
             updated_at: created.updated_at,
           });
