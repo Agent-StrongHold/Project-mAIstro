@@ -47,6 +47,7 @@ from maistro.tools.git.github_worksurface import (
     fetch_issue_linked_prs,
     fetch_issues,
     fetch_pr_checks,
+    fetch_pull_request,
     fetch_repository,
     parse_repo_full_name,
 )
@@ -173,6 +174,14 @@ def _web_base() -> str:
     return (os.environ.get("GITHUB_WEB_BASE") or DEFAULT_GITHUB_WEB_BASE).rstrip("/")
 
 
+def _single_user_github_env_enabled(user_id: str) -> bool:
+    """Gate process-wide `GITHUB_TOKEN` env fallback to explicit single-user dev mode."""
+    if os.environ.get("GITHUB_SINGLE_USER_MODE", "").strip().lower() not in {"1", "true", "yes"}:
+        return False
+    principals = tuple(stores.users.keys())
+    return len(principals) <= 1 and (not principals or user_id in principals)
+
+
 def _resolve_user_github_token(user_id: str) -> str | None:
     """Resolve the caller's own encrypted GitHub credential (never pooled across users)."""
     store = cred_svc.get_credential_store()
@@ -185,8 +194,10 @@ def _resolve_user_github_token(user_id: str) -> str | None:
         )
         if secret:
             return secret
-    env_token = os.environ.get("GITHUB_TOKEN") or ""
-    return env_token.strip() or None
+    if _single_user_github_env_enabled(user_id):
+        env_token = os.environ.get("GITHUB_TOKEN") or ""
+        return env_token.strip() or None
+    return None
 
 
 def _audit(
@@ -358,12 +369,13 @@ def _known_head_sha(workspace_id: str, project_id: str, pr_number: int) -> str |
 
 
 def _select_pr(linked_prs: list[GitHubLinkedPR], requested_pr: int | None) -> GitHubLinkedPR | None:
-    if not linked_prs:
-        return None
     if requested_pr is not None:
         for pr in linked_prs:
             if pr.number == requested_pr:
                 return pr
+        return None
+    if not linked_prs:
+        return None
     return linked_prs[0]
 
 
@@ -431,6 +443,86 @@ def _cached_fallback(
             "audit_ref": audit_ref,
         }
     )
+
+
+def _validate_post_io_projection(
+    *,
+    user_id: str,
+    workspace_id: str,
+    project_id: str,
+    binding: ProjectGitHubBinding,
+    projection: WorksurfaceProjection,
+    correlation_id: str,
+) -> WorksurfaceProjection | None:
+    """Reject superseded or unbound projections before caching/returning them."""
+    current_binding = get_project_binding(workspace_id, project_id)
+    if current_binding is None:
+        audit_ref = _audit(
+            "github_worksurface.read",
+            user_id,
+            workspace_id=workspace_id,
+            project_id=project_id,
+            correlation_id=correlation_id,
+            repo_full_name=binding.repo_full_name,
+            status="unbound_source",
+        )
+        return _make_error_projection(
+            workspace_id=workspace_id,
+            project_id=project_id,
+            kind="unbound_source",
+            reason="GitHub repository binding was removed while reading this Project.",
+            correlation_id=correlation_id,
+            audit_ref=audit_ref,
+            binding=None,
+        )
+    if current_binding.repo_full_name.lower() != binding.repo_full_name.lower():
+        audit_ref = _audit(
+            "github_worksurface.read",
+            user_id,
+            workspace_id=workspace_id,
+            project_id=project_id,
+            correlation_id=correlation_id,
+            repo_full_name=current_binding.repo_full_name,
+            status="stale_head_quarantined",
+        )
+        return _make_error_projection(
+            workspace_id=workspace_id,
+            project_id=project_id,
+            kind="stale_head_quarantined",
+            reason="Project repository binding changed mid-flight; superseded result quarantined.",
+            correlation_id=correlation_id,
+            audit_ref=audit_ref,
+            binding=current_binding,
+        )
+    selected_pr_dict = projection.selected_pr
+    if isinstance(selected_pr_dict, dict):
+        sel_num = selected_pr_dict.get("number")
+        sel_sha = selected_pr_dict.get("head_sha")
+        if isinstance(sel_num, int) and isinstance(sel_sha, str) and sel_sha:
+            tracked_now = _known_head_sha(workspace_id, project_id, sel_num)
+            if tracked_now and tracked_now.lower() != sel_sha.lower():
+                audit_ref = _audit(
+                    "github_worksurface.read",
+                    user_id,
+                    workspace_id=workspace_id,
+                    project_id=project_id,
+                    correlation_id=correlation_id,
+                    repo_full_name=binding.repo_full_name,
+                    status="stale_head_quarantined",
+                )
+                return _make_error_projection(
+                    workspace_id=workspace_id,
+                    project_id=project_id,
+                    kind="stale_head_quarantined",
+                    reason=(
+                        f"Quarantined superseded projection for head {sel_sha[:8]}; "
+                        f"active head is {tracked_now[:8]}."
+                    ),
+                    correlation_id=correlation_id,
+                    audit_ref=audit_ref,
+                    binding=current_binding,
+                )
+    return None
 
 
 async def read_worksurface(
@@ -572,12 +664,23 @@ async def read_worksurface(
             rate_limit_reset_at=exc.rate_limit_reset_at,
         )
 
-    # Scope check #2: re-authorize after upstream I/O before returning data.
+    # Scope check #2: re-authorize after upstream I/O before returning/caching data.
     await project_composition.authorize_composition(user_id, workspace_id, project_id)
-    updated_gen = _project_generations.get((workspace_id, project_id), 0)
+    rejected = _validate_post_io_projection(
+        user_id=user_id,
+        workspace_id=workspace_id,
+        project_id=project_id,
+        binding=binding,
+        projection=projection,
+        correlation_id=corr,
+    )
+    if rejected is not None:
+        return rejected
+
+    cache_gen = _project_generations.get((workspace_id, project_id), 0)
     _scoped_cache[cache_key] = _ScopedCacheEntry(
         stored_at=time.monotonic(),
-        head_generation=updated_gen,
+        head_generation=cache_gen,
         payload=copy.deepcopy(projection),
     )
     return projection
@@ -631,6 +734,17 @@ async def _fetch_live_projection(
         )
 
     selected_pr_obj = _select_pr(linked_prs, pr_number)
+    if pr_number is not None and selected_pr_obj is None:
+        direct_pr = await fetch_pull_request(
+            binding.repo_full_name,
+            pr_number,
+            token=token,
+            api_base=api_base,
+            web_base=web_base,
+            client=client,
+        )
+        selected_pr_obj = direct_pr
+        linked_prs = [direct_pr, *[p for p in linked_prs if p.number != direct_pr.number]]
     checks_payload: dict[str, Any] | None = None
     if selected_pr_obj is not None and selected_pr_obj.head_sha:
         tracked_head = _known_head_sha(workspace_id, project_id, selected_pr_obj.number)
@@ -643,6 +757,7 @@ async def _fetch_live_projection(
         _record_observed_head(
             workspace_id, project_id, selected_pr_obj.number, selected_pr_obj.head_sha
         )
+        gen_before_checks = _project_generations.get((workspace_id, project_id), 0)
         checks_summary = await fetch_pr_checks(
             binding.repo_full_name,
             selected_pr_obj.head_sha,
@@ -652,6 +767,17 @@ async def _fetch_live_projection(
             web_base=web_base,
             client=client,
         )
+        # Reject superseded checks if a synchronize webhook / rebind arrived while awaiting I/O.
+        tracked_after = _known_head_sha(workspace_id, project_id, selected_pr_obj.number)
+        gen_after_checks = _project_generations.get((workspace_id, project_id), 0)
+        if (
+            tracked_after and tracked_after.lower() != selected_pr_obj.head_sha.lower()
+        ) or gen_after_checks != gen_before_checks:
+            raise GitHubWorksurfaceReadError(
+                "stale_head_quarantined",
+                f"Quarantined superseded checks for head {selected_pr_obj.head_sha[:8]}; "
+                f"active head is {(tracked_after or 'updated')[:8]}.",
+            )
         checks_payload = _filter_checks(checks_summary, only_failing=only_failing)
 
     status: Literal["ok", "empty"] = "ok" if (issues or linked_prs) else "empty"

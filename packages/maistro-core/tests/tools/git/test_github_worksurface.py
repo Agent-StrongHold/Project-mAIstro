@@ -27,6 +27,7 @@ from maistro.tools.git.github_worksurface import (
     fetch_issue_linked_prs,
     fetch_issues,
     fetch_pr_checks,
+    fetch_pull_request,
     fetch_repository,
     parse_repo_full_name,
     sanitize_untrusted_text,
@@ -106,6 +107,70 @@ class TestValidationAndSanitization:
             is None
         )
         assert _timeline_linked_pr_numbers("not-a-list") == {}
+        # Cross-repository timeline cross-references MUST be filtered out against expected_repo.
+        assert (
+            _timeline_event_pr_link(
+                {
+                    "event": "cross-referenced",
+                    "source": {
+                        "issue": {
+                            "number": 81,
+                            "pull_request": {
+                                "url": "https://api.github.com/repos/other/repo/pulls/81"
+                            },
+                            "repository": {"full_name": "other/repo"},
+                        }
+                    },
+                },
+                expected_repo="org/repo",
+            )
+            is None
+        )
+        assert (
+            _timeline_event_pr_link(
+                {
+                    "event": "cross-referenced",
+                    "source": {
+                        "issue": {
+                            "number": 81,
+                            "pull_request": {},
+                            "repository_url": "https://api.github.com/repos/other/repo",
+                        }
+                    },
+                },
+                expected_repo="org/repo",
+            )
+            is None
+        )
+        assert (
+            _timeline_event_pr_link(
+                {
+                    "event": "cross-referenced",
+                    "source": {
+                        "issue": {
+                            "number": 81,
+                            "pull_request": {},
+                            "html_url": "https://github.com/other/repo/pull/81",
+                        }
+                    },
+                },
+                expected_repo="org/repo",
+            )
+            is None
+        )
+        assert _timeline_event_pr_link(
+            {
+                "event": "cross-referenced",
+                "source": {
+                    "issue": {
+                        "number": 81,
+                        "pull_request": {},
+                        "repository": {"full_name": "org/repo"},
+                    }
+                },
+            },
+            expected_repo="org/repo",
+        ) == (81, "timeline:cross-referenced")
         assert _collect_pr_links("not-a-list", 42, {}) == ({}, {})
         assert _collect_pr_links(["bad", {"number": 5, "title": "no match"}], 42, {})[1] == {}
 
@@ -359,6 +424,109 @@ class TestGitHubRestReads:
                     client=client,
                 )
         assert exc_info.value.kind == "stale_head_quarantined"
+
+        # Multi-page check runs: page 1 succeeds, page 2 fails -> overall MUST be failing with total=2.
+        def paged_handler(request: httpx.Request) -> httpx.Response:
+            page = request.url.params.get("page", "1")
+            if page == "1":
+                return httpx.Response(
+                    200,
+                    headers={
+                        "Link": '<https://api.github.com/repos/org/repo/commits/1111111abcdef0/check-runs?per_page=100&page=2>; rel="next"'
+                    },
+                    json={
+                        "total_count": 2,
+                        "check_runs": [
+                            {
+                                "id": 201,
+                                "name": "lint",
+                                "status": "completed",
+                                "conclusion": "success",
+                                "head_sha": "1111111abcdef0",
+                            }
+                        ],
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "total_count": 2,
+                    "check_runs": [
+                        {
+                            "id": 202,
+                            "name": "integration",
+                            "status": "completed",
+                            "conclusion": "failure",
+                            "head_sha": "1111111abcdef0",
+                        }
+                    ],
+                },
+            )
+
+        async with _mock_client(paged_handler) as client:
+            summary = await fetch_pr_checks(
+                "org/repo", "1111111abcdef0", token="tok", client=client
+            )
+        assert summary.total_count == 2
+        assert summary.passed_count == 1
+        assert summary.failed_count == 1
+        assert summary.overall_state == "failing"
+
+        # Truncated check-run response (reported total exceeds fetched runs) -> degraded, NEVER passing.
+        def truncated_handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                json={
+                    "total_count": 5000,
+                    "check_runs": [
+                        {
+                            "id": 301,
+                            "name": "lint",
+                            "status": "completed",
+                            "conclusion": "success",
+                            "head_sha": "1111111abcdef0",
+                        }
+                    ],
+                },
+            )
+
+        async with _mock_client(truncated_handler) as client:
+            trunc = await fetch_pr_checks("org/repo", "1111111abcdef0", token="tok", client=client)
+        assert trunc.overall_state == "degraded"
+
+        # Direct PR fetch resolves an explicit PR within the bound repo and fails truthfully if invalid.
+        def direct_pr_handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/repos/org/repo/pulls/99":
+                return httpx.Response(
+                    200,
+                    json={
+                        "number": 99,
+                        "title": "Direct PR #99",
+                        "state": "open",
+                        "draft": False,
+                        "merged": False,
+                        "html_url": "https://github.com/org/repo/pull/99",
+                        "head": {
+                            "sha": "9999999abcdef0",
+                            "ref": "feat/direct",
+                            "repo": {"full_name": "org/repo"},
+                        },
+                        "base": {"ref": "develop", "repo": {"full_name": "org/repo"}},
+                        "changed_files": 1,
+                        "additions": 3,
+                        "deletions": 1,
+                    },
+                )
+            if request.url.path == "/repos/org/repo/pulls/99/files":
+                return httpx.Response(200, json=[])
+            return httpx.Response(404, json={"message": "Not Found"})
+
+        async with _mock_client(direct_pr_handler) as client:
+            pr99 = await fetch_pull_request("org/repo", 99, token="tok", client=client)
+            assert pr99.number == 99
+            assert pr99.head_sha == "9999999abcdef0"
+            with pytest.raises(GitHubWorksurfaceReadError):
+                await fetch_pull_request("org/repo", 404, token="tok", client=client)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

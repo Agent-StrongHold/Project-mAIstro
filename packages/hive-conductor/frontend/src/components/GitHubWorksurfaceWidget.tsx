@@ -641,29 +641,41 @@ export function GitHubWorksurfaceWidget({
   region: HomeRegion;
   moduleId: GitHubWorksurfaceModuleId;
 }) {
-  const initialState =
+  const configKey = JSON.stringify(region.config ?? {});
+  const configState =
     region.config?.state === "closed" || region.config?.state === "all" ? region.config.state : "open";
-  const initialTab =
+  const configTab =
     region.config?.tab === "diff" || region.config?.tab === "why" ? region.config.tab : "files";
+  const configIssue =
+    typeof region.config?.selected_issue === "number"
+      ? region.config.selected_issue
+      : typeof region.config?.issue_number === "number"
+        ? region.config.issue_number
+        : null;
+  const configPr = typeof region.config?.pr_number === "number" ? region.config.pr_number : null;
+  const configOnlyFailing = Boolean(region.config?.only_failing);
 
   const [projection, setProjection] = useState<GitHubWorksurfaceProjection | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [issueState, setIssueState] = useState<"open" | "closed" | "all">(initialState);
+  const [issueState, setIssueState] = useState<"open" | "closed" | "all">(configState);
   const [page, setPage] = useState(1);
-  const [selectedIssue, setSelectedIssue] = useState<number | null>(
-    typeof region.config?.selected_issue === "number"
-      ? region.config.selected_issue
-      : typeof region.config?.issue_number === "number"
-        ? region.config.issue_number
-        : null,
-  );
-  const [selectedPrNumber, setSelectedPrNumber] = useState<number | null>(
-    typeof region.config?.pr_number === "number" ? region.config.pr_number : null,
-  );
-  const [tab, setTab] = useState<"files" | "diff" | "why">(initialTab);
-  const [onlyFailing, setOnlyFailing] = useState<boolean>(Boolean(region.config?.only_failing));
+  const [selectedIssue, setSelectedIssue] = useState<number | null>(configIssue);
+  const [selectedPrNumber, setSelectedPrNumber] = useState<number | null>(configPr);
+  const [tab, setTab] = useState<"files" | "diff" | "why">(configTab);
+  const [onlyFailing, setOnlyFailing] = useState<boolean>(configOnlyFailing);
+
+  // Synchronize local selection/filter state whenever an adaptive or manual
+  // reconfiguration updates region.config on a reused region ID.
+  useEffect(() => {
+    setIssueState(configState);
+    setTab(configTab);
+    setSelectedIssue(configIssue);
+    setSelectedPrNumber(configPr);
+    setOnlyFailing(configOnlyFailing);
+    setPage(1);
+  }, [region.id, configKey, configState, configTab, configIssue, configPr, configOnlyFailing]);
 
   const loadInitialFromWidgetData = useCallback(async () => {
     if (scope.host !== "project" || !scope.projectId) {
@@ -677,12 +689,8 @@ export function GitHubWorksurfaceWidget({
       const payload = response.data as GitHubWorksurfaceProjection | null;
       if (payload && payload.provider_truth === "github") {
         setProjection(payload);
-        if (payload.selected_issue && selectedIssue == null) {
-          setSelectedIssue(payload.selected_issue.number);
-        }
-        if (payload.selected_pr && selectedPrNumber == null) {
-          setSelectedPrNumber(payload.selected_pr.number);
-        }
+        setSelectedIssue(configIssue ?? payload.selected_issue?.number ?? null);
+        setSelectedPrNumber(configPr ?? payload.selected_pr?.number ?? null);
       } else {
         setError(response.reason || "GitHub widget data is unavailable.");
       }
@@ -691,7 +699,7 @@ export function GitHubWorksurfaceWidget({
     } finally {
       setLoading(false);
     }
-  }, [scope, region.id, selectedIssue, selectedPrNumber]);
+  }, [scope, region.id, configKey, configIssue, configPr]);
 
   const queryLive = useCallback(
     async (opts: {

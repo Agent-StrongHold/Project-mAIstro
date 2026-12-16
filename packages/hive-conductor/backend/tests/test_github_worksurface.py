@@ -16,6 +16,7 @@ import stores
 from fastapi.testclient import TestClient
 from main import app
 from services import github_worksurface, home_layouts, home_projections, project_composition
+from services import user_credentials as cred_svc
 
 from maistro.tools.git.github_worksurface import GitHubWorksurfaceReadError
 
@@ -29,8 +30,15 @@ def _clean_state(monkeypatch: pytest.MonkeyPatch):
         for key in list(store.keys()):
             store.pop(key, None)
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_SINGLE_USER_MODE", raising=False)
     yield
     github_worksurface.reset_for_tests()
+
+
+def _set_user_github_token(user_id: str, token: str) -> None:
+    store = cred_svc.get_credential_store()
+    assert store is not None
+    store.set_secret(user_id, "github", token)
     for store in (home_layouts.layout_store, home_projections.dismissal_store):
         for key in list(store.keys()):
             store.pop(key, None)
@@ -270,7 +278,17 @@ def test_live_shaped_issue_pr_checks_projection_and_widget_data(
 ) -> None:
     ws = _create_workspace(admin_client, "Live Proof WS")
     project_id = _create_project(ws, "Review")
-    monkeypatch.setenv("GITHUB_TOKEN", "ghp_" + "T" * 38)
+    # Setting GITHUB_TOKEN alone in multi-user deployment MUST NOT grant credentials to callers.
+    with monkeypatch.context() as mp:
+        mp.setenv("GITHUB_TOKEN", "ghp_" + "S" * 38)
+        assert github_worksurface._resolve_user_github_token("admin") is None
+        # Single-user dev fallback works ONLY when GITHUB_SINGLE_USER_MODE=true AND <=1 user exists.
+        mp.setenv("GITHUB_SINGLE_USER_MODE", "true")
+        assert github_worksurface._resolve_user_github_token("admin") is None  # 2 users seeded!
+        mp.setattr(stores, "users", {"admin": stores.users["admin"]})
+        assert github_worksurface._resolve_user_github_token("admin") == "ghp_" + "S" * 38
+
+    _set_user_github_token("admin", "ghp_" + "T" * 38)
 
     transport = _sample_live_transport()
     monkeypatch.setattr(
@@ -341,7 +359,7 @@ def test_ac3_typed_adaptive_request_reuses_region_preserves_prior_and_refuses_wr
 ) -> None:
     ws = _create_workspace(admin_client, "Adaptive Proof WS")
     project_id = _create_project(ws, "Review")
-    monkeypatch.setenv("GITHUB_TOKEN", "ghp_" + "A" * 38)
+    _set_user_github_token("admin", "ghp_" + "A" * 38)
     transport = _sample_live_transport()
     monkeypatch.setattr(
         "maistro.tools.git.github_worksurface.shared_client",
@@ -406,7 +424,7 @@ def test_ac2_and_ac4_project_isolation_stale_cache_webhook_dedup_and_head_quaran
     ws = _create_workspace(admin_client, "Isolation WS")
     proj_a = _create_project(ws, "Project A")
     proj_b = _create_project(ws, "Project B")
-    monkeypatch.setenv("GITHUB_TOKEN", "ghp_" + "B" * 38)
+    _set_user_github_token("admin", "ghp_" + "B" * 38)
 
     transport = _sample_live_transport(head_sha="aaaaaaa1111111", check_conclusion="success")
     monkeypatch.setattr(
@@ -492,6 +510,35 @@ def test_ac2_and_ac4_project_isolation_stale_cache_webhook_dedup_and_head_quaran
     assert quarantined.status_code == 200
     assert quarantined.json()["status"] == "stale_head_quarantined"
     assert quarantined.json()["checks"] is None
+
+    # Mid-flight synchronize webhook during fetch_pr_checks MUST quarantine superseded checks
+    # and MUST NOT cache the stale result under the newly incremented project generation!
+    orig_fetch_checks = github_worksurface.fetch_pr_checks
+
+    async def _checks_with_concurrent_sync(*args, **kwargs):
+        result = await orig_fetch_checks(*args, **kwargs)
+        github_worksurface._record_observed_head(ws, proj_a, 81, "ccccccc3333333")
+        return result
+
+    monkeypatch.setattr(github_worksurface, "fetch_pr_checks", _checks_with_concurrent_sync)
+    superseded = admin_client.get(
+        f"/v1/workspaces/{ws}/projects/{proj_a}/github/worksurface",
+        params={"issue_number": 42, "pr_number": 81, "force_refresh": "true"},
+    )
+    assert superseded.status_code == 200
+    assert superseded.json()["status"] == "stale_head_quarantined"
+    assert superseded.json()["checks"] is None
+    assert not any(k[0] == ws and k[1] == proj_a for k in github_worksurface._scoped_cache)
+    monkeypatch.setattr(github_worksurface, "fetch_pr_checks", orig_fetch_checks)
+
+    # Explicit pr_number selector (#99) MUST NOT substitute linked PR #81 when #99 is absent!
+    missing_pr = admin_client.get(
+        f"/v1/workspaces/{ws}/projects/{proj_a}/github/worksurface",
+        params={"pr_number": 99, "force_refresh": "true"},
+    )
+    assert missing_pr.status_code == 200
+    assert missing_pr.json()["status"] != "ok"
+    assert missing_pr.json()["selected_pr"] is None
 
     # Revoking binding immediately purges cache and returns unbound_source
     revoked = admin_client.delete(f"/v1/workspaces/{ws}/projects/{proj_a}/github/binding")

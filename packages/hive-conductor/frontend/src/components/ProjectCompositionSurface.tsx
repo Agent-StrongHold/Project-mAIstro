@@ -27,6 +27,10 @@ const inputStyle = {
   fontSize: "var(--text-sm, 13px)",
 } as const;
 
+const PROJECT_ADDABLE_MODULES = ADDABLE_MODULES.filter(
+  (mod) => mod.module_id.startsWith("github-") || mod.module_id === "note",
+);
+
 const actionButtonStyle = {
   padding: "6px 12px",
   borderRadius: "var(--radius-sm, 12px)",
@@ -274,7 +278,7 @@ export function ProjectCompositionSurface({
                   onChange={(e) => setAddModule(e.target.value)}
                   style={inputStyle}
                 >
-                  {ADDABLE_MODULES.map((mod) => (
+                  {PROJECT_ADDABLE_MODULES.map((mod) => (
                     <option key={mod.module_id} value={mod.module_id}>
                       {mod.label}
                     </option>

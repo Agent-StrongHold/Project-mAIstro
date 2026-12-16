@@ -52,6 +52,8 @@ _MAX_BODY_EXCERPT = 1200
 _MAX_PATCH_EXCERPT = 4000
 _MAX_FILES_PER_PR = 25
 _MAX_LINKED_PRS = 10
+_CHECK_RUNS_PER_PAGE = 100
+_MAX_CHECK_RUN_PAGES = 20
 
 GitHubErrorKind = Literal[
     "unconfigured",
@@ -534,13 +536,16 @@ def _overall_checks_state(
     pending: int,
     cancelled: int,
     skipped: int,
+    incomplete: bool = False,
 ) -> ChecksOverallState:
     if total == 0:
-        return "no_checks"
+        return "degraded" if incomplete else "no_checks"
     if failed > 0:
         return "failing"
     if pending > 0:
         return "pending"
+    if incomplete:
+        return "degraded"
     if cancelled > 0:
         return "cancelled"
     if passed == 0 and skipped > 0:
@@ -571,6 +576,7 @@ def summarize_checks(
     runs: list[GitHubCheckRun],
     *,
     observed_at: str | None = None,
+    incomplete: bool = False,
 ) -> GitHubChecksSummary:
     """Compute a truthful check-run summary. Zero runs is `no_checks`, never `passing`."""
     timestamp = observed_at or datetime.now(UTC).isoformat()
@@ -582,6 +588,7 @@ def summarize_checks(
         pending=pending,
         cancelled=cancelled,
         skipped=skipped,
+        incomplete=incomplete,
     )
     return GitHubChecksSummary(
         head_sha=head_sha,
@@ -665,7 +672,30 @@ async def fetch_issues(
     return issues, _extract_next_page_cursor(headers)
 
 
-def _timeline_event_pr_link(event: Any) -> tuple[int, str] | None:
+def _extract_timeline_source_repo(issue_obj: dict[str, Any]) -> str | None:
+    """Extract `owner/name` repository identity from a timeline cross-reference source issue."""
+    repo_obj = issue_obj.get("repository")
+    if isinstance(repo_obj, dict):
+        full_name = repo_obj.get("full_name")
+        if isinstance(full_name, str) and "/" in full_name.strip():
+            return full_name.strip()
+    for url_key in ("repository_url", "url"):
+        raw_url = issue_obj.get(url_key)
+        if isinstance(raw_url, str) and raw_url:
+            parts = [p for p in urlsplit(raw_url).path.split("/") if p]
+            if len(parts) >= 3 and parts[0] == "repos":
+                return f"{parts[1]}/{parts[2]}"
+    html_url = issue_obj.get("html_url")
+    if isinstance(html_url, str) and html_url:
+        parts = [p for p in urlsplit(html_url).path.split("/") if p]
+        if len(parts) >= 4 and parts[2] in {"pull", "issues"}:
+            return f"{parts[0]}/{parts[1]}"
+    return None
+
+
+def _timeline_event_pr_link(
+    event: Any, *, expected_repo: str | None = None
+) -> tuple[int, str] | None:
     if not isinstance(event, dict):
         return None
     ev_type = str(event.get("event") or "")
@@ -675,18 +705,22 @@ def _timeline_event_pr_link(event: Any) -> tuple[int, str] | None:
     issue_obj = source.get("issue")
     if not isinstance(issue_obj, dict) or "pull_request" not in issue_obj:
         return None
+    if expected_repo is not None:
+        source_repo = _extract_timeline_source_repo(issue_obj)
+        if source_repo is not None and source_repo.lower() != expected_repo.strip().lower():
+            return None
     pr_num = issue_obj.get("number")
     if isinstance(pr_num, int) and pr_num > 0:
         return pr_num, f"timeline:{ev_type}"
     return None
 
 
-def _timeline_linked_pr_numbers(events: Any) -> dict[int, str]:
+def _timeline_linked_pr_numbers(events: Any, *, expected_repo: str | None = None) -> dict[int, str]:
     linked: dict[int, str] = {}
     if not isinstance(events, list):
         return linked
     for event in events:
-        found = _timeline_event_pr_link(event)
+        found = _timeline_event_pr_link(event, expected_repo=expected_repo)
         if found is not None:
             linked.setdefault(found[0], found[1])
     return linked
@@ -776,7 +810,7 @@ async def _fetch_timeline_links(
             api_base=api_base,
             client=client,
         )
-        return _timeline_linked_pr_numbers(timeline_raw)
+        return _timeline_linked_pr_numbers(timeline_raw, expected_repo=f"{owner}/{name}")
     except GitHubWorksurfaceReadError as exc:
         if exc.kind in {"disconnected_credential", "rate_limited", "timeout"}:
             raise
@@ -883,6 +917,61 @@ def _project_check_run(
     )
 
 
+async def fetch_pull_request(
+    repo: str,
+    pr_number: int,
+    *,
+    token: str | None,
+    api_base: str = DEFAULT_GITHUB_API_BASE,
+    web_base: str = DEFAULT_GITHUB_WEB_BASE,
+    client: httpx.AsyncClient | None = None,
+) -> GitHubLinkedPR:
+    """Resolve one explicit pull request directly within the bound repository."""
+    owner, name = parse_repo_full_name(repo)
+    if pr_number <= 0:
+        raise ValueError("pr_number must be positive")
+    hydrated = await _hydrate_linked_pr(
+        owner,
+        name,
+        pr_number,
+        None,
+        linkage_kind="explicit",
+        linkage_evidence=f"direct:pr#{pr_number}",
+        token=token,
+        api_base=api_base,
+        web_base=web_base,
+        client=client,
+    )
+    if hydrated is None:
+        raise GitHubWorksurfaceReadError(
+            "restricted_object",
+            f"Pull request #{pr_number} is unavailable or restricted in {owner}/{name}.",
+        )
+    return hydrated
+
+
+def _next_check_runs_page(
+    current_page: int,
+    headers: Mapping[str, str],
+    *,
+    collected: int,
+    page_size: int,
+    reported_total: int | None,
+) -> tuple[int | None, bool]:
+    """Return `(next_page, truncated)` for check-run pagination."""
+    next_cursor = _extract_next_page_cursor(headers)
+    has_more = bool(next_cursor) or (
+        reported_total is not None and collected < reported_total and page_size > 0
+    )
+    if not has_more:
+        return None, False
+    if current_page >= _MAX_CHECK_RUN_PAGES:
+        return None, True
+    if next_cursor and next_cursor.isdigit() and int(next_cursor) > current_page:
+        return int(next_cursor), False
+    return current_page + 1, False
+
+
 async def fetch_pr_checks(
     repo: str,
     head_sha: str,
@@ -893,7 +982,7 @@ async def fetch_pr_checks(
     web_base: str = DEFAULT_GITHUB_WEB_BASE,
     client: httpx.AsyncClient | None = None,
 ) -> GitHubChecksSummary:
-    """Read check runs for an exact commit `head_sha`, quarantining stale heads."""
+    """Read all check-run pages for an exact commit `head_sha`, quarantining stale heads."""
     owner, name = parse_repo_full_name(repo)
     cleaned_sha = head_sha.strip()
     if not _SHA_RE.fullmatch(cleaned_sha):
@@ -904,27 +993,48 @@ async def fetch_pr_checks(
             f"Quarantined check results for head {cleaned_sha[:8]} because active head is {expected_head_sha[:8]}.",
         )
 
-    raw, _ = await _github_get_json(
-        f"/repos/{owner}/{name}/commits/{cleaned_sha}/check-runs",
-        token=token,
-        params={"per_page": 50},
-        api_base=api_base,
-        client=client,
-    )
-    if not isinstance(raw, dict) or not isinstance(raw.get("check_runs"), list):
-        raise GitHubWorksurfaceReadError("network_error", "Unexpected check-runs payload shape.")
+    runs: list[GitHubCheckRun] = []
+    page: int | None = 1
+    incomplete = False
+    reported_total: int | None = None
 
-    runs = [
-        _project_check_run(
-            item,
-            fallback_sha=cleaned_sha,
-            expected_head_sha=expected_head_sha,
-            web_base=web_base,
+    while page is not None:
+        raw, headers = await _github_get_json(
+            f"/repos/{owner}/{name}/commits/{cleaned_sha}/check-runs",
+            token=token,
+            params={"per_page": _CHECK_RUNS_PER_PAGE, "page": page},
+            api_base=api_base,
+            client=client,
         )
-        for item in raw["check_runs"]
-        if isinstance(item, dict)
-    ]
-    return summarize_checks(cleaned_sha, runs)
+        if not isinstance(raw, dict) or not isinstance(raw.get("check_runs"), list):
+            raise GitHubWorksurfaceReadError(
+                "network_error", "Unexpected check-runs payload shape."
+            )
+        raw_total = raw.get("total_count")
+        if isinstance(raw_total, int) and raw_total >= 0:
+            reported_total = raw_total
+        page_items = [item for item in raw["check_runs"] if isinstance(item, dict)]
+        runs.extend(
+            _project_check_run(
+                item,
+                fallback_sha=cleaned_sha,
+                expected_head_sha=expected_head_sha,
+                web_base=web_base,
+            )
+            for item in page_items
+        )
+        page, hit_cap = _next_check_runs_page(
+            page,
+            headers,
+            collected=len(runs),
+            page_size=len(page_items),
+            reported_total=reported_total,
+        )
+        incomplete = incomplete or hit_cap
+
+    if reported_total is not None and len(runs) < reported_total:
+        incomplete = True
+    return summarize_checks(cleaned_sha, runs, incomplete=incomplete)
 
 
 __all__ = [
@@ -945,6 +1055,7 @@ __all__ = [
     "fetch_issue_linked_prs",
     "fetch_issues",
     "fetch_pr_checks",
+    "fetch_pull_request",
     "fetch_repository",
     "parse_repo_full_name",
     "sanitize_untrusted_text",
