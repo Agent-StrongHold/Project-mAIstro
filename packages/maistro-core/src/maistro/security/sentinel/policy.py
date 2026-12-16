@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -18,6 +19,10 @@ from maistro.security._types import (
     SentinelVerdict,
     Violation,
     WardenVerdict,
+)
+from maistro.security.sentinel.approval_effects import (
+    EffectApprovalRecord,
+    check_effect_approval_gate,
 )
 from maistro.security.sentinel.approver_graph import ApproverGraph
 from maistro.security.sentinel.argument_limits import ToolArgumentLimits, check_argument_limits
@@ -301,6 +306,11 @@ class Sentinel:
         args: dict[str, Any] | None = None,
         rlphd_features: dict[str, float] | None = None,
         task_id: str | None = None,
+        effect_class: str | None = None,
+        approval_record: EffectApprovalRecord | Mapping[str, Any] | None = None,
+        autonomy_mode: str = "autonomous",
+        run_id: str | None = None,
+        grant_digest: str | None = None,
     ) -> AuthzDecision:
         """ADR-068 steps 1-4, with a signed ``policy.decision`` record."""
         tier = self.resolve_tier(action, principal, reversibility=reversibility)
@@ -353,6 +363,25 @@ class Sentinel:
             return await self._record_authorization(
                 action, principal, decision, policy_snapshot, inputs_hash, task_id=task_id
             )
+
+        # SECURITY-REVIEW: Mandatory approval effects (SPEC-121626-52fd @AC-10)
+        # cannot be bypassed by Tier.OPEN, autonomy_mode="autonomous", prior
+        # elevation grants, or RLPHD auto-action.
+        effect_pause = await self._enforce_authorize_effect_gate(
+            action=action,
+            principal=principal,
+            tier=tier,
+            policy_snapshot=policy_snapshot,
+            inputs_hash=inputs_hash,
+            task_id=task_id,
+            effect_class=effect_class,
+            approval_record=approval_record,
+            autonomy_mode=autonomy_mode,
+            run_id=run_id,
+            grant_digest=grant_digest,
+        )
+        if effect_pause is not None:
+            return effect_pause
 
         needs = self._resolve_needs(tier, principal)
         if tier == Tier.SELF_ELEVATION:
@@ -554,6 +583,12 @@ class Sentinel:
         args: dict[str, Any],
         auth: AuthContext,
         schema: dict[str, Any],
+        *,
+        effect_class: str | None = None,
+        approval_record: EffectApprovalRecord | Mapping[str, Any] | None = None,
+        autonomy_mode: str = "autonomous",
+        run_id: str | None = None,
+        grant_digest: str | None = None,
     ) -> SentinelVerdict:
         violations: list[Violation] = []
 
@@ -596,6 +631,44 @@ class Sentinel:
                 detail=delegation_detail,
             )
             return verdict
+
+        if effect_class is not None:
+            gate_decision = check_effect_approval_gate(
+                effect_class,
+                approval_record=approval_record,
+                autonomy_mode=autonomy_mode,
+                run_id=run_id,
+                grant_digest=grant_digest,
+            )
+            if gate_decision.requires_hitl:
+                violations.append(
+                    Violation(
+                        boundary="pre_call",
+                        rule="approval_required_effect",
+                        severity="error",
+                        detail=gate_decision.reason,
+                    )
+                )
+                verdict = SentinelVerdict(allowed=False, violations=tuple(violations))
+                await self._log_audit(
+                    boundary="pre_call",
+                    user_id=auth.user_id,
+                    org_id=auth.org_id,
+                    team_id=auth.team_id,
+                    tool_name=tool_name,
+                    verdict="denied",
+                    violations=tuple(violations),
+                    detail=_join_detail(delegation_detail, gate_decision.reason),
+                    policy_snapshot=self._policy_snapshot(table),
+                    inputs_hash=_bounded_inputs_hash(args, self._argument_limits),
+                )
+                if gate_decision.gate_event is not None:
+                    await self._emit_gate_queued_event(
+                        action=tool_name,
+                        principal_id=auth.user_id,
+                        gate_event=gate_decision.gate_event,
+                    )
+                return verdict
 
         limit_violation = check_argument_limits(args, limits=self._argument_limits)
         if limit_violation is not None:
@@ -877,6 +950,84 @@ class Sentinel:
             )
         except Exception:
             logger.error("Policy decision event append failed")
+
+    async def _enforce_authorize_effect_gate(
+        self,
+        *,
+        action: str,
+        principal: Principal,
+        tier: Tier,
+        policy_snapshot: str,
+        inputs_hash: str,
+        task_id: str | None,
+        effect_class: str | None,
+        approval_record: EffectApprovalRecord | Mapping[str, Any] | None,
+        autonomy_mode: str,
+        run_id: str | None,
+        grant_digest: str | None,
+    ) -> AuthzDecision | None:
+        if effect_class is None:
+            return None
+        gate_decision = check_effect_approval_gate(
+            effect_class,
+            approval_record=approval_record,
+            autonomy_mode=autonomy_mode,
+            run_id=run_id,
+            grant_digest=grant_digest,
+        )
+        if not gate_decision.requires_hitl:
+            return None
+        escalated_tier = Tier.ADMIN if tier == Tier.ADMIN else Tier.DELEGATED
+        requester_scope = principal.scopes[0] if principal.scopes else principal.id
+        gate_approver_scope = (
+            self._approver_graph.resolve(action, requester_scope)
+            if self._approver_graph is not None
+            else None
+        )
+        decision = AuthzDecision(
+            tier=escalated_tier,
+            authorized=False,
+            needs="admin" if escalated_tier == Tier.ADMIN else "delegated",
+            approver_scope=gate_approver_scope,
+            within_budget=True,
+            rlphd=None,
+            reason=gate_decision.reason,
+        )
+        recorded = await self._record_authorization(
+            action, principal, decision, policy_snapshot, inputs_hash, task_id=task_id
+        )
+        if gate_decision.gate_event is not None:
+            await self._emit_gate_queued_event(
+                action=action,
+                principal_id=principal.id,
+                gate_event=gate_decision.gate_event,
+            )
+        return recorded
+
+    async def _emit_gate_queued_event(
+        self,
+        *,
+        action: str,
+        principal_id: str,
+        gate_event: Mapping[str, Any],
+    ) -> None:
+        """Emit a canonical ``gate.queued`` event when a mandatory effect pauses for HITL."""
+        if self._event_log is None:
+            return
+        try:
+            await self._event_log.append(
+                "gate.queued",
+                entity_type="approval_gate",
+                entity_id=action,
+                source="maistro.security.sentinel",
+                payload={
+                    **dict(gate_event),
+                    "action": action,
+                    "principal_id": principal_id,
+                },
+            )
+        except Exception:
+            logger.error("Gate queued event append failed")
 
 
 def _detection_layer(verdict: WardenVerdict) -> str:
