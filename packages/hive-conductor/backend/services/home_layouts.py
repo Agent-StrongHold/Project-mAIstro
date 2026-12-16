@@ -819,16 +819,17 @@ def configure_region(
     region_id: str,
     *,
     config: dict[str, Any],
+    representation: str | None = None,
     expected_revision: int | None = None,
 ) -> HomeLayoutRecord:
-    """Replace one instance's configuration — the runtime's configure control.
+    """Replace one instance's configuration (and optionally representation).
 
-    The config is validated against the instance's own module. A legacy row
-    without stored module identity resolves to its kind's default first, so
-    configuring it persists that identity too. This is a *user* door: nothing
-    restricts which region may be configured here, because the Agent's only
-    write path is `compose_adaptive_scope`, which can never touch a pinned
-    instance at all.
+    The config and representation are validated against the instance's own
+    module. A legacy row without stored module identity resolves to its kind's
+    default first, so configuring it persists that identity too. This is a
+    *user* door: nothing restricts which region may be configured here, because
+    the Agent's only write path is `compose_adaptive_scope`, which can never
+    touch a pinned instance at all.
     """
     scope_key = scope.durable_key()
     with _save_lock:
@@ -844,6 +845,12 @@ def configure_region(
             else:
                 spec = composition_modules.resolve(target.module, version=target.module_version)
             normalized = composition_modules.validate_config(spec, config)
+            requested_representation = (
+                representation if representation is not None else target.representation
+            )
+            resolved_representation = composition_modules.resolve_representation(
+                spec, requested_representation
+            )
         except (
             composition_modules.ModuleUnavailable,
             composition_modules.ConfigInvalid,
@@ -852,9 +859,7 @@ def configure_region(
         target.config = normalized
         target.module = spec.module_id
         target.module_version = spec.version
-        target.representation = composition_modules.resolve_representation(
-            spec, target.representation
-        )
+        target.representation = resolved_representation
         return save_layout(
             scope_key,
             HomeLayout(regions=regions),

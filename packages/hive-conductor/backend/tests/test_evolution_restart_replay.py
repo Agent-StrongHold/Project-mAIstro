@@ -696,17 +696,25 @@ async def restart_spine_factory(request: pytest.FixtureRequest, tmp_path: Path):
 
 @pytest.fixture
 def compressed_leases(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Compress the execution-lease clock instead of sleeping out the TTL.
+    """Advance recovery's wall-clock read past the killed walker's Attempt TTL.
 
     The attempt lease check deliberately reads the real wall clock (a live
-    lease is live regardless of a simulated tick), so the test compresses
-    ``GRAPH_ATTEMPT_LEASE_TTL`` to zero: the killed walker's Attempt lease is
-    born expired, which is exactly the state a real restart meets after the
-    30-second TTL has elapsed.
+    lease is live regardless of a simulated tick), while live walkers enforce
+    their monotonic lease deadline (#2678). Advancing only
+    ``attempt_executor.datetime`` past ``GRAPH_ATTEMPT_LEASE_TTL`` models a
+    restart after the 30-second TTL has elapsed without starving live walkers
+    or sleeping out the TTL.
     """
     from maistro.graph.durable_runs import attempt_executor
 
-    monkeypatch.setattr(attempt_executor, "GRAPH_ATTEMPT_LEASE_TTL", timedelta(milliseconds=1))
+    class _PostTtlDatetime(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return (
+                datetime.now(tz) + attempt_executor.GRAPH_ATTEMPT_LEASE_TTL + timedelta(seconds=1)
+            )
+
+    monkeypatch.setattr(attempt_executor, "datetime", _PostTtlDatetime)
 
 
 @pytest.fixture

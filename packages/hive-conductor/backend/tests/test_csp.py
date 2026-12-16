@@ -247,6 +247,28 @@ class TestThePolicyMatchesWhatTheFrontEndLoads:
             line for line in markup.splitlines() if "<script" in line and "src=" not in line
         ]
 
+    def test_vite_config_disables_font_inlining(self) -> None:
+        """`font-src 'self'` rejects `data:font/woff2;base64,...` URIs.
+
+        Vite's default 4KB ``assetsInlineLimit`` inlines small ``@fontsource``
+        subsets as data URIs, triggering a CSP violation on every route.
+        """
+        vite_config = (_FRONTEND / "vite.config.ts").read_text(encoding="utf-8")
+        assert "assetsInlineLimit" in vite_config
+        assert "woff2" in vite_config
+
+    def test_the_built_css_has_no_data_uri_fonts(self) -> None:
+        """Built stylesheets must emit font subsets as served files, not data URIs."""
+        dist_assets = _FRONTEND / "dist" / "assets"
+        css_files = sorted(dist_assets.glob("*.css")) if dist_assets.is_dir() else []
+        if not css_files:
+            pytest.skip("frontend not built; the e2e job builds it")
+
+        offenders = [
+            path.name for path in css_files if "data:font/" in path.read_text(encoding="utf-8")
+        ]
+        assert offenders == []
+
     @pytest.mark.parametrize(
         ("directive", "expected"),
         [

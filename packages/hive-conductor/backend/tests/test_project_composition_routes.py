@@ -981,3 +981,84 @@ def test_widget_data_answers_honestly_when_the_canonical_read_refuses_or_fails(
         assert unavailable["data"] is None
 
     asyncio.run(_scenario())
+
+
+def test_home_and_project_routes_persist_expanded_and_inspector_representations(
+    admin_client, authed_client
+) -> None:
+    """#2555: expanded and inspector representations are advertised in the
+    catalog, persist via add/configure on Home and Project hosts, and
+    unsupported modes still fail closed with 422."""
+    ws = _create_workspace(admin_client, "Widget Modes WS")
+    _add_member(admin_client, ws, "user", "editor")
+    project = _create_project(ws, "Widget Modes Project")
+
+    catalog_resp = authed_client.get(f"/v1/workspaces/{ws}/composition/modules")
+    assert catalog_resp.status_code == 200, catalog_resp.text
+    modules = catalog_resp.json()["modules"]
+    assert modules
+    for mod in modules:
+        assert mod["representations"] == ["compact", "expanded", "inspector"]
+
+    # Home host: add expanded, switch to inspector, reject dialog.
+    home_add = authed_client.post(
+        f"/v1/workspaces/{ws}/home/regions",
+        json={"module": "note", "representation": "expanded", "config": {"text": "draft"}},
+    )
+    assert home_add.status_code == 200, home_add.text
+    home_region = home_add.json()["regions"][-1]
+    assert home_region["representation"] == "expanded"
+
+    home_cfg = authed_client.post(
+        f"/v1/workspaces/{ws}/home/regions/{home_region['id']}/configure",
+        json={
+            "config": {"text": "inspected"},
+            "representation": "inspector",
+            "expectedRevision": home_add.json()["revision"],
+        },
+    )
+    assert home_cfg.status_code == 200, home_cfg.text
+    updated_home = next(r for r in home_cfg.json()["regions"] if r["id"] == home_region["id"])
+    assert updated_home["representation"] == "inspector"
+    assert updated_home["config"] == {"text": "inspected"}
+
+    home_bad = authed_client.post(
+        f"/v1/workspaces/{ws}/home/regions/{home_region['id']}/configure",
+        json={
+            "config": {"text": "bad"},
+            "representation": "dialog",
+            "expectedRevision": home_cfg.json()["revision"],
+        },
+    )
+    assert home_bad.status_code == 422, home_bad.text
+
+    # Project host: add inspector, preserve mode on config-only save, switch to compact.
+    proj_base = _composition_path(ws, project)
+    proj_add = authed_client.post(
+        f"{proj_base}/regions",
+        json={"module": "goal-list", "representation": "inspector"},
+    )
+    assert proj_add.status_code == 200, proj_add.text
+    proj_region = proj_add.json()["regions"][-1]
+    assert proj_region["representation"] == "inspector"
+
+    proj_keep = authed_client.post(
+        f"{proj_base}/regions/{proj_region['id']}/configure",
+        json={
+            "config": {"limit": 10, "only_active": True},
+            "expectedRevision": proj_add.json()["revision"],
+        },
+    )
+    assert proj_keep.status_code == 200, proj_keep.text
+    assert proj_keep.json()["regions"][0]["representation"] == "inspector"
+
+    proj_compact = authed_client.post(
+        f"{proj_base}/regions/{proj_region['id']}/configure",
+        json={
+            "config": {"limit": 6, "only_active": False},
+            "representation": "compact",
+            "expectedRevision": proj_keep.json()["revision"],
+        },
+    )
+    assert proj_compact.status_code == 200, proj_compact.text
+    assert proj_compact.json()["regions"][0]["representation"] == "compact"

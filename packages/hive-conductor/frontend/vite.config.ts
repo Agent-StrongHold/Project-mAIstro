@@ -11,6 +11,13 @@ const basePath = process.env.VITE_BASE_PATH || "/";
 export default defineConfig({
   base: basePath,
   plugins: [react()],
+  build: {
+    // Never base64-inline font subsets into CSS: SecurityHeadersMiddleware
+    // enforces `font-src 'self'`, which rejects `data:font/*` URIs.
+    // Returning `undefined` for non-font assets keeps Vite's default 4KB limit.
+    assetsInlineLimit: (filePath) =>
+      /\.(woff2?|ttf|otf|eot)$/i.test(filePath) ? false : undefined,
+  },
   server: {
     proxy: {
       "/v1": {

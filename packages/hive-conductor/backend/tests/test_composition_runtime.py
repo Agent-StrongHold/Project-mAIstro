@@ -90,7 +90,7 @@ def test_unknown_modules_and_versions_fail_closed() -> None:
 def test_unsupported_representations_fail_closed() -> None:
     with pytest.raises(composition_modules.ModuleUnavailable, match="representation"):
         composition_modules.resolve_representation(
-            composition_modules.resolve("goal-card"), "expanded"
+            composition_modules.resolve("goal-card"), "editor"
         )
     with pytest.raises(LayoutError, match="representation"):
         home_layouts.save_layout(
@@ -98,6 +98,56 @@ def test_unsupported_representations_fail_closed() -> None:
             HomeLayout(
                 regions=[_region("r1", "goals", module="goal-card", representation="dialog")]
             ),
+        )
+
+
+def test_expanded_and_inspector_representations_resolve_and_persist() -> None:
+    """#2555 adds expanded and inspector widget modes alongside compact while
+    keeping unsupported representations closed."""
+    catalog = {m["module_id"]: m for m in composition_modules.list_modules()}
+    for entry in catalog.values():
+        assert entry["representations"] == ["compact", "expanded", "inspector"]
+
+    scope = _home("ws-modes")
+    home_layouts.save_composition(scope, HomeLayout())
+    added = home_layouts.add_region(
+        scope,
+        module="goal-card",
+        representation="expanded",
+        resource_type="goal",
+        resource_id="goal-42",
+        instance_id="wi-mode-goal",
+    )
+    assert added.layout.regions[0].representation == "expanded"
+
+    # Omitting representation in configure_region preserves the stored mode.
+    updated_cfg = home_layouts.configure_region(
+        scope,
+        "wi-mode-goal",
+        config={"show_runs": False},
+        expected_revision=added.revision,
+    )
+    assert updated_cfg.layout.regions[0].representation == "expanded"
+    assert updated_cfg.layout.regions[0].config == {"show_runs": False}
+
+    # Explicit mode update transitions cleanly to inspector and back to compact.
+    to_inspector = home_layouts.configure_region(
+        scope,
+        "wi-mode-goal",
+        config={"show_runs": True},
+        representation="inspector",
+        expected_revision=updated_cfg.revision,
+    )
+    assert to_inspector.layout.regions[0].representation == "inspector"
+
+    # Unsupported representations fail closed with LayoutError.
+    with pytest.raises(LayoutError, match="representation"):
+        home_layouts.configure_region(
+            scope,
+            "wi-mode-goal",
+            config={"show_runs": True},
+            representation="dialog",
+            expected_revision=to_inspector.revision,
         )
 
 
