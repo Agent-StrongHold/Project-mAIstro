@@ -18,6 +18,7 @@ from config import get_settings, is_valid_oauth_provider_name
 from fastapi import Request
 from routes import auth as auth_routes
 from routes import setup as setup_routes
+from routes.audit import log_audit
 from services import authorization, voice_identity
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import JSONResponse, Response
@@ -25,6 +26,8 @@ from starlette.responses import JSONResponse, Response
 from maistro.identity import Principal
 
 logger = logging.getLogger("hive.auth_middleware")
+
+_TASK_PATH_RE = re.compile(r"^/v1/(?:missions|tasks)/(?P<task_id>[^/]+)(?:/|$)")
 
 _PUBLIC_PREFIXES = ("/health",)
 
@@ -234,13 +237,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     content={"detail": "Admin permission required for persona-wide feedback"},
                 )
 
-            required_perm = self._required_permission(request)
-            if required_perm and not self._check_permission(principal, required_perm):
+            denial_detail = self._permission_denial(request, user, principal)
+            if denial_detail is not None:
                 return JSONResponse(
                     status_code=403,
-                    content={
-                        "detail": f"Permission '{required_perm}' required. Elevate to proceed."
-                    },
+                    content={"detail": denial_detail},
                 )
 
             # Touch only after the request has passed the authentication and
@@ -312,5 +313,105 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # middleware and /v1/auth/capabilities must never drift apart (#373).
         return authorization.required_permission(request.method, request.url.path)
 
-    def _check_permission(self, user: Principal | Mapping[str, Any], perm: str) -> bool:
-        return principal_has_permission(user, perm)
+    def _extract_task_selector(self, request: Request) -> tuple[bool, str | None, str | None]:
+        """Extract an explicit task selector from header, query, or task path.
+
+        Returns ``(has_selector, task_id, error_reason)``. Conflicting or empty
+        selectors fail closed rather than falling back to session-wide grants.
+        """
+        candidates: list[str] = []
+        has_selector = False
+
+        if "x-task-id" in request.headers:
+            has_selector = True
+            header_val = request.headers.get("x-task-id", "").strip()
+            if not header_val:
+                return True, None, "empty_task_id"
+            candidates.append(header_val)
+
+        if "task_id" in request.query_params:
+            has_selector = True
+            query_vals = request.query_params.getlist("task_id")
+            if len(query_vals) != 1 or not query_vals[0].strip():
+                return True, None, "empty_task_id"
+            candidates.append(query_vals[0].strip())
+
+        path_match = _TASK_PATH_RE.match(request.url.path)
+        if path_match is not None:
+            has_selector = True
+            path_task = path_match.group("task_id").strip()
+            if not path_task:
+                return True, None, "empty_task_id"
+            candidates.append(path_task)
+
+        if not has_selector:
+            return False, None, None
+        unique = set(candidates)
+        if len(unique) != 1:
+            return True, None, "conflicting_task_id"
+        return True, candidates[0], None
+
+    def _permission_denial(
+        self,
+        request: Request,
+        user: Mapping[str, Any],
+        principal: Principal,
+    ) -> str | None:
+        """Return a 403 detail string when permission/task-elevation fails, else None (#1239)."""
+        # SECURITY-REVIEW: Break-glass admin bypasses elevation; all other
+        # principals must satisfy assigned + task-scoped elevation checks.
+        required_perm = self._required_permission(request)
+        if not required_perm or principal.is_admin:
+            return None
+        default_detail = f"Permission '{required_perm}' required. Elevate to proceed."
+
+        has_selector, req_task_id, selector_error = self._extract_task_selector(request)
+        if has_selector:
+            if selector_error is not None or req_task_id is None:
+                log_audit(
+                    "elevation_scope_denied",
+                    principal.audit_label(),
+                    target="invalid-task-selector",
+                    detail={"permission": required_perm, "reason": selector_error or "invalid"},
+                    severity="warning",
+                )
+                return default_detail
+
+            verified, reason = auth_routes.verify_task_elevation(user, req_task_id, required_perm)
+            if not (verified and principal.has_permission(required_perm, task_id=req_task_id)):
+                log_audit(
+                    "elevation_scope_denied",
+                    principal.audit_label(),
+                    target=req_task_id,
+                    detail={"permission": required_perm, "reason": reason},
+                    severity="warning",
+                )
+                return default_detail
+            return None
+
+        if self._check_permission(principal, required_perm):
+            return None
+
+        # If the principal holds a canonical task-bound grant covering this
+        # permission, record the missing task selector in the audit trail.
+        task_grants = user.get("elevated_task_grants", {})
+        if isinstance(task_grants, Mapping) and any(
+            required_perm in perms for perms in task_grants.values() if isinstance(perms, list)
+        ):
+            log_audit(
+                "elevation_scope_denied",
+                principal.audit_label(),
+                target="missing-task-id",
+                detail={"permission": required_perm, "reason": "missing_task_id"},
+                severity="warning",
+            )
+        return default_detail
+
+    def _check_permission(
+        self,
+        user: Principal | Mapping[str, Any],
+        perm: str,
+        *,
+        task_id: str | None = None,
+    ) -> bool:
+        return principal_has_permission(user, perm, task_id=task_id)

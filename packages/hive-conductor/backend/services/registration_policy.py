@@ -305,7 +305,11 @@ def describe() -> dict[str, Any]:
         "durable": durable(),
         "record_present": present,
         "record_valid": valid,
-        "pending_invitations": sum(1 for invitation in invitations if not invitation["redeemed"]),
+        "pending_invitations": sum(
+            1
+            for invitation in invitations
+            if not invitation["redeemed"] and not invitation["expired"]
+        ),
     }
 
 
