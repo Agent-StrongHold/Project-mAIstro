@@ -116,20 +116,30 @@ const BASE_REGIONS: Region[] = [
 
 function viewsListing() {
   return {
+    ok: true,
     workspace_id: WS,
     project_id: PROJECT,
-    has_published_baseline: false,
-    baseline_revision: null,
+    owner_scope: "personal",
+    revision: 7,
+    updatedAt: "2026-12-03T12:00:00Z",
+    baseline: {
+      revision: 0,
+      updatedAt: null,
+      adoptedRevision: 0,
+      hasNewerBaseline: false,
+    },
     views: [
       {
         view_id: VIEW_ID,
+        workspace_id: WS,
+        project_id: PROJECT,
+        owner_scope: "personal",
         title: "Overview",
-        position: 0,
+        order: 0,
         hidden: false,
-        is_default: true,
-        is_baseline_copy: false,
-        revision: 7,
+        layout_revision: 7,
         updated_at: "2026-12-03T12:00:00Z",
+        created_at: "2026-12-03T12:00:00Z",
       },
     ],
   };
@@ -137,6 +147,7 @@ function viewsListing() {
 
 function composition(regions: Region[] = BASE_REGIONS) {
   return {
+    view: viewsListing().views[0],
     workspace_id: WS,
     project_id: PROJECT,
     view_id: VIEW_ID,
@@ -369,13 +380,13 @@ test("the durable controls speak the Project composition endpoints, revision-che
   await page.getByTestId("project-add-widget").click();
   await expect(page.locator("[data-instance-id='pj-goal-list']")).toBeVisible();
 
-  // Pin the answering goal card.
+  // Pin (Lock in worksurface mode) the answering goal card.
   await page
     .locator("[data-instance-id='pj-goal-ok']")
-    .getByRole("button", { name: "Pin Goal" })
+    .getByRole("button", { name: "Lock Goal" })
     .click();
   await expect(
-    page.locator("[data-instance-id='pj-goal-ok']").getByRole("button", { name: "Unpin Goal" }),
+    page.locator("[data-instance-id='pj-goal-ok']").getByRole("button", { name: "Unlock Goal" }),
   ).toBeVisible();
 
   // Configure the note through its closed schema.

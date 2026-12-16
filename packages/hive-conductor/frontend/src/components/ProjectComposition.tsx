@@ -867,7 +867,7 @@ export function ProjectComposition({
       )}
 
       {/* Newer published baseline notification — never silently overwrites personal views (AC2) */}
-      {listing?.baseline.hasNewerBaseline && (
+      {listing?.baseline?.hasNewerBaseline && (
         <div
           role="status"
           className="worksurface-baseline-banner"
