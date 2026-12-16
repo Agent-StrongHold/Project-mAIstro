@@ -381,7 +381,7 @@ test("the persona picker shows sized placeholders while its options load", async
 test("a failed persona read settles into the degraded picker, not a permanent skeleton", async () => {
   // Close the form the previous test left open, then reopen against a
   // scripted failing read.
-  await page.getByRole("button", { name: "Cancel new workspace" }).click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByTestId("persona-skeleton")).toHaveCount(0);
   scriptTemplates({ status: 500, payload: [] });
   await page.getByRole("button", { name: "New workspace" }).click();

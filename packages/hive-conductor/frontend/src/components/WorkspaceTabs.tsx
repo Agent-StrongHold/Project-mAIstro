@@ -1,12 +1,36 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Check, ChevronDown, Plus } from "lucide-react";
 import { apiGet } from "../lib/api";
 import { isProjectPath } from "../lib/projects";
 import { type PersonaTemplateOption } from "../lib/workspacePersonas";
 import { useToast } from "./shared";
 import { useAuthorizedAction } from "./Elevation";
 import { useWorkspaces } from "../context/WorkspaceContext";
+
+function ChevronDownIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
+function PlusIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M5 12h14" />
+      <path d="M12 5v14" />
+    </svg>
+  );
+}
+
+function CheckIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  );
+}
 
 /** Compact Workspace switcher dropdown in the Chrome top bar.
  * Houses workspace switching, workspace creation (backed by
@@ -184,7 +208,7 @@ export function WorkspaceTabs({ menuExtras }: { menuExtras?: ReactNode }) {
         title={activeWorkspace ? `${activeWorkspace.name} (${activeWorkspace.persona_template_id})` : label}
       >
         <span className="chrome-ws-pill-text">{label}</span>
-        <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
+        <ChevronDownIcon size={13} />
       </button>
 
       <div
@@ -201,7 +225,7 @@ export function WorkspaceTabs({ menuExtras }: { menuExtras?: ReactNode }) {
               and appearance.
             </p>
             <button type="button" className="chrome-ws-create-btn workspace-empty-create" onClick={openCreate}>
-              <Plus size={14} strokeWidth={1.8} aria-hidden="true" />
+              <PlusIcon size={14} />
               <span>Create workspace</span>
             </button>
           </div>
@@ -220,7 +244,7 @@ export function WorkspaceTabs({ menuExtras }: { menuExtras?: ReactNode }) {
                     title={`${w.name} (${w.persona_template_id})`}
                   >
                     <span className="chrome-ws-item-name">{w.name}</span>
-                    {selected && <Check size={14} strokeWidth={2} aria-hidden="true" />}
+                    {selected && <CheckIcon size={14} />}
                   </button>
                 );
               })}
@@ -234,7 +258,7 @@ export function WorkspaceTabs({ menuExtras }: { menuExtras?: ReactNode }) {
               onClick={openCreate}
               aria-label="New workspace"
             >
-              <Plus size={14} strokeWidth={1.8} aria-hidden="true" />
+              <PlusIcon size={14} />
               <span>New workspace</span>
             </button>
           ) : (
@@ -302,7 +326,6 @@ export function WorkspaceTabs({ menuExtras }: { menuExtras?: ReactNode }) {
                     setCreating(false);
                     setName("");
                   }}
-                  aria-label="Cancel new workspace"
                 >
                   Cancel
                 </button>
