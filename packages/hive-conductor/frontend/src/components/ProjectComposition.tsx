@@ -1,14 +1,13 @@
-// Project nested worksurface tabs & fixed/adaptive composition host (#2806, #2554).
-//
-// Design delta to ADR-120326-b51e: a Project is the canonical resource context;
-// each worksurface tab is a named, ordered, revision-checked presentation
-// within that context. Personal by default, with an explicit authorized action
-// to publish a sanitized shared baseline. Uses the shared `CompositionRenderer`
-// (never copied Home state) and one durable backend store (`home_layouts`).
+// Project nested worksurface tabs & fixed/adaptive composition host (#2806, #2554)
+// — quiet, Chrome-inspired worksurface with user-editable, user-deletable starter
+// templates (`Know`, `Do`, `Write`, `Make`, `Build`), opt-in Addon Library link,
+// nested worksurface views, and 12-column fixed/adaptive editing layout.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { Blocks, FileText, Plus, Sparkles } from "lucide-react";
 import { ApiError, apiDelete, apiGet, apiPost } from "../lib/api";
+import { openAddonLibrary } from "../lib/addonLibrary";
 import type { HomeLayout, HomeRegion } from "../lib/home";
 import type {
   CompositionScope,
@@ -23,7 +22,9 @@ import {
   ADDABLE_MODULES,
   addRegionPath,
   mintIdempotencyKey,
+  moduleForRegion,
   projectBaselinePath,
+  projectPreferencesPath,
   projectViewActionPath,
   projectViewAdaptivePath,
   projectViewPath,
@@ -32,6 +33,7 @@ import {
   regionTitle,
   removeRegionPath,
 } from "../lib/composition";
+import { STARTER_TAB_TEMPLATES, type StarterTabTemplate } from "../lib/starterTemplates";
 import { readProjectActiveView, writeProjectActiveView } from "../lib/uiState";
 import { useAuthorization } from "../context/AuthorizationContext";
 import { Card, Modal, useToast } from "./shared";
@@ -84,8 +86,11 @@ export function ProjectComposition({
   const [configuringId, setConfiguringId] = useState<string | null>(null);
   const [hasUnsavedDraft, setHasUnsavedDraft] = useState(false);
   const [pendingSwitchViewId, setPendingSwitchViewId] = useState<string | null>(null);
-  const [addModule, setAddModule] = useState<string>("note");
   const [addSlotRole, setAddSlotRole] = useState<"fixed" | "adaptive">("fixed");
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
+  const addMenuRef = useRef<HTMLDivElement>(null);
+  const templateMenuRef = useRef<HTMLDivElement>(null);
 
   // Nested tab strip controls
   const [creatingView, setCreatingView] = useState(false);
@@ -118,6 +123,30 @@ export function ProjectComposition({
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const newViewInputRef = useRef<HTMLInputElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!addMenuOpen && !templateMenuOpen) return;
+    const onDocClick = (event: MouseEvent) => {
+      if (addMenuRef.current && !addMenuRef.current.contains(event.target as Node)) {
+        setAddMenuOpen(false);
+      }
+      if (templateMenuRef.current && !templateMenuRef.current.contains(event.target as Node)) {
+        setTemplateMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setAddMenuOpen(false);
+        setTemplateMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [addMenuOpen, templateMenuOpen]);
 
   const canDeleteView =
     authorization.can("workspaces.write") || authorization.canElevate("workspaces.write");
@@ -368,13 +397,18 @@ export function ProjectComposition({
     );
   };
 
-  const onAdd = (overrideRole?: "fixed" | "adaptive", adaptiveSlot?: number) => {
+  const onAddModule = (
+    moduleId: string,
+    overrideRole?: "fixed" | "adaptive",
+    adaptiveSlot?: number,
+  ) => {
     if (!scope || layout == null) return;
+    setAddMenuOpen(false);
     const role = overrideRole ?? addSlotRole;
-    const label = role === "adaptive" ? `place ${addModule} in Agent rail` : `add ${addModule}`;
+    const label = role === "adaptive" ? `place ${moduleId} in Agent rail` : `add ${moduleId}`;
     void runLayoutWrite(label, label, "new", (expectedRevision, idempotencyKey) =>
       apiPost<HomeLayout & { ok: boolean }>(addRegionPath(scope), {
-        module: addModule,
+        module: moduleId,
         slotRole: role,
         adaptiveSlot: role === "adaptive" ? adaptiveSlot : undefined,
         temporary: role === "adaptive",
@@ -382,6 +416,36 @@ export function ProjectComposition({
         idempotencyKey,
       }),
     );
+  };
+
+  const applyStarterTemplate = async (template: StarterTabTemplate) => {
+    if (!scope || !activeViewId || layout == null || busyId !== null) return;
+    setTemplateMenuOpen(false);
+    setBusyId(`template:${template.id}`);
+    const targetViewId = activeViewId;
+    try {
+      let current = layout;
+      for (const moduleId of template.modules) {
+        const next = await apiPost<HomeLayout & { ok: boolean }>(addRegionPath(scope), {
+          module: moduleId,
+          slotRole: "fixed",
+          expectedRevision: current.revision,
+          idempotencyKey: mintIdempotencyKey("tpl"),
+        });
+        current = {
+          revision: next.revision,
+          updatedAt: next.updatedAt,
+          regions: next.regions,
+        };
+      }
+      setLoadedLayout({ viewId: targetViewId, layout: current });
+      toast(`Applied "${template.title}" starter layout`, "ok");
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : `Couldn't apply "${template.title}" template.`, "error");
+      await loadViewLayout(targetViewId);
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const onClearUnlockedAdaptive = () => {
@@ -924,22 +988,44 @@ export function ProjectComposition({
           </div>
         </div>
 
-        <div className="worksurface-add-controls">
-          <label htmlFor="project-add-module" className="worksurface-add-label">
-            Add widget
-            <select
-              id="project-add-module"
-              aria-label="Add widget module"
-              value={addModule}
-              onChange={(e) => setAddModule(e.target.value)}
+        <div className="project-toolbar-group">
+          <div className="project-popover-wrap" ref={templateMenuRef}>
+            <button
+              type="button"
+              className="project-subtle-btn"
+              aria-haspopup="menu"
+              aria-expanded={templateMenuOpen}
+              disabled={busyId !== null || !scope || layout == null}
+              data-testid="starter-templates-trigger"
+              onClick={() => {
+                setAddMenuOpen(false);
+                setTemplateMenuOpen((v) => !v);
+              }}
             >
-              {ADDABLE_MODULES.map((m) => (
-                <option key={m.module_id} value={m.module_id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-          </label>
+              <Sparkles size={14} strokeWidth={1.7} aria-hidden="true" />
+              <span>Starter templates</span>
+            </button>
+            {templateMenuOpen && (
+              <div className="starter-template-menu" role="menu" aria-label="Starter activity templates">
+                <div className="starter-template-menu-note">
+                  Optional, editable, deletable starter layouts
+                </div>
+                {STARTER_TAB_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    role="menuitem"
+                    className="starter-template-item"
+                    onClick={() => void applyStarterTemplate(tpl)}
+                  >
+                    <span className="starter-template-name">{tpl.title}</span>
+                    <span className="starter-template-desc">{tpl.tagline}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           <label htmlFor="project-add-zone" className="worksurface-add-label">
             Into
             <select
@@ -952,16 +1038,39 @@ export function ProjectComposition({
               <option value="adaptive">Agent rail</option>
             </select>
           </label>
-          <button
-            type="button"
-            className="worksurface-primary-btn"
-            disabled={busyId !== null || !scope || layout == null}
-            data-testid="project-add-widget"
-            aria-label="Add widget"
-            onClick={() => onAdd()}
-          >
-            Add
-          </button>
+
+          <div className="project-popover-wrap" ref={addMenuRef}>
+            <button
+              type="button"
+              className="project-primary-btn"
+              aria-haspopup="menu"
+              aria-expanded={addMenuOpen}
+              disabled={busyId !== null || !scope || layout == null}
+              data-testid="project-add-widget"
+              onClick={() => {
+                setTemplateMenuOpen(false);
+                setAddMenuOpen((v) => !v);
+              }}
+            >
+              <Plus size={14} strokeWidth={2} aria-hidden="true" />
+              <span>Add widget</span>
+            </button>
+            {addMenuOpen && (
+              <div className="home-add-widget-menu" role="menu" aria-label="Add widget">
+                {ADDABLE_MODULES.map((m) => (
+                  <button
+                    key={m.module_id}
+                    type="button"
+                    role="menuitem"
+                    className="chrome-menu-item"
+                    onClick={() => onAddModule(m.module_id)}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1030,8 +1139,47 @@ export function ProjectComposition({
           mobileActivePane={mobileActivePane}
           agentDrawerOpen={agentDrawerOpen}
           onDraftChange={setHasUnsavedDraft}
+          emptyFixedContent={
+            <div className="worksurface-empty-canvas" data-testid="project-composition-empty">
+              <h2 className="worksurface-empty-title">A blank worksurface</h2>
+              <p className="worksurface-empty-subtitle">
+                Start with a note, drop in an optional starter template, or browse the Addon Library.
+              </p>
+              <div className="worksurface-empty-chips">
+                <button
+                  type="button"
+                  className="home-chip"
+                  disabled={busyId !== null}
+                  onClick={() => onAddModule("note", "fixed")}
+                >
+                  <FileText size={14} strokeWidth={1.7} aria-hidden="true" />
+                  <span>Add Note</span>
+                </button>
+                {STARTER_TAB_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    className="home-chip"
+                    disabled={busyId !== null}
+                    onClick={() => void applyStarterTemplate(tpl)}
+                    title={tpl.tagline}
+                  >
+                    <span>{tpl.title}</span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="home-chip"
+                  onClick={() => openAddonLibrary()}
+                >
+                  <Blocks size={14} strokeWidth={1.7} aria-hidden="true" />
+                  <span>Browse Addon Library</span>
+                </button>
+              </div>
+            </div>
+          }
           onTogglePin={onTogglePin}
-          onAddAdaptiveSlot={(slotIdx) => onAdd("adaptive", slotIdx)}
+          onAddAdaptiveSlot={(slotIdx) => onAddModule("note", "adaptive", slotIdx)}
           onClearUnlockedAdaptive={onClearUnlockedAdaptive}
           onConfigure={(region) => setConfiguringId(region.id)}
           onConfigureSave={(region, config) => {
@@ -1099,6 +1247,28 @@ export function ProjectComposition({
                     `${removeRegionPath(scope, region.id)}?expectedRevision=${expectedRevision}&idempotencyKey=${encodeURIComponent(idempotencyKey)}`,
                   ),
                 ),
+            );
+          }}
+          onDismiss={(region) => {
+            if (layout == null || region.pinned) return;
+            void runLayoutWrite(
+              `dismiss ${regionTitle(region)}`,
+              `Dismiss adaptive widget ${regionTitle(region)}`,
+              region.id,
+              async (expectedRevision, idempotencyKey) => {
+                try {
+                  await apiPost(projectPreferencesPath(workspaceId, projectId), {
+                    module: moduleForRegion(region),
+                    preference: "dismiss",
+                    reason: "user_not_this",
+                  });
+                } catch {
+                  // Best-effort preference recording; still remove the unpinned slot below.
+                }
+                return apiDelete<HomeLayout & { ok: boolean }>(
+                  `${removeRegionPath(scope, region.id)}?expectedRevision=${expectedRevision}&idempotencyKey=${encodeURIComponent(idempotencyKey)}`,
+                );
+              },
             );
           }}
           onOpen={onOpen}

@@ -125,6 +125,8 @@ EXPECTED_TABLES = frozenset(
         # until migration 019 gave the Workspace a table of its own.
         "canonical_workspaces",
         "canonical_workspace_memberships",
+        # Workspace-scoped Workshop Agent delegation grants (079, #2882).
+        "canonical_workshop_agent_grants",
         # Deleted Workspaces stay deleted (#37, 073): the tombstone create()
         # refuses, and the quarantine that holds historical orphan Projects
         # with their provenance instead of deleting them.

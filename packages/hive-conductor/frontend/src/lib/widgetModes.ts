@@ -6,6 +6,7 @@
  * `src/components/` or `src/pages/`.
  */
 
+import type { ReactNode } from "react";
 import type {
   CompositionScope,
   WidgetData,
@@ -102,6 +103,7 @@ export type CompositionRendererProps = {
   onMove: (region: HomeRegion, position: number) => void;
   onResize: (region: HomeRegion, size: string) => void;
   onRemove: (region: HomeRegion) => void;
+  onDismiss?: (region: HomeRegion) => void;
   onOpen: (href: string) => void;
   onPersistRepresentation?: (region: HomeRegion, representation: WidgetRepresentation) => void;
   layoutMode?: "grid" | "worksurface";
@@ -113,6 +115,7 @@ export type CompositionRendererProps = {
   onSelectInstance?: (instanceId: string) => void;
   mobileActivePane?: "fixed" | "adaptive";
   agentDrawerOpen?: boolean;
+  emptyFixedContent?: ReactNode;
 };
 
 const DEFAULT_MODULE_BY_KIND: Record<string, string> = {

@@ -96,6 +96,7 @@ test.describe("Workspace Agent persona swap (#2277)", () => {
     });
     await page.goto("/home", { waitUntil: "domcontentloaded" });
 
+    await page.getByTestId("workspace-switcher-btn").click();
     await page.getByRole("button", { name: "Agent persona", exact: true }).click();
     const panel = page.getByRole("region", { name: "Workshop Agent persona" });
     await expect(panel).toBeVisible();
@@ -141,6 +142,7 @@ test.describe("Workspace Agent persona swap (#2277)", () => {
     });
     await page.goto("/home", { waitUntil: "domcontentloaded" });
 
+    await page.getByTestId("workspace-switcher-btn").click();
     await page.getByRole("button", { name: "Agent persona", exact: true }).click();
     const panel = page.getByRole("region", { name: "Workshop Agent persona" });
     const select = panel.getByRole("combobox", { name: "Workshop Agent persona template" });
@@ -161,6 +163,7 @@ test.describe("Workspace Agent persona swap (#2277)", () => {
     ]);
     await page.goto("/home", { waitUntil: "domcontentloaded" });
 
+    await page.getByTestId("workspace-switcher-btn").click();
     await page.getByRole("button", { name: "Agent persona", exact: true }).click();
     const panel = page.getByRole("region", { name: "Workshop Agent persona" });
     await expect(panel).toBeVisible();

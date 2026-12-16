@@ -148,7 +148,7 @@ test.describe("persistent Workspace Agent shell surface (#2549 AC-3)", () => {
     await expect(page.getByTestId("workspace-agent-dock")).toBeVisible();
     // SPA navigation (no full reload): the shell persists, so the dock must too.
     await page
-      .locator(".icon-sidebar")
+      .locator(".chrome-tab-bar")
       .getByRole("link", { name: "Settings", exact: true })
       .click();
     await page.waitForURL("**/settings");
@@ -195,6 +195,7 @@ test.describe("workspace dialog offers no PM Fleet preset (#2549 AC-2)", () => {
 
   test("persona picker lists no PM Fleet / Jira preset", async ({ page }) => {
     await page.goto("/home", { waitUntil: "domcontentloaded" });
+    await page.getByTestId("workspace-switcher-btn").click();
     await page.getByRole("button", { name: "New workspace", exact: true }).click();
     const picker = page.locator(".workspace-persona-picker");
     await expect(picker).toBeVisible({ timeout: 15000 });

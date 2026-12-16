@@ -324,6 +324,10 @@ export function widgetDataPath(scope: CompositionScope, instanceId: string): str
   return `${compositionPath(scope)}/widget-data/${encodeURIComponent(instanceId)}`;
 }
 
+export function projectPreferencesPath(workspaceId: string, projectId: string): string {
+  return `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/composition/preferences`;
+}
+
 export function projectViewsPath(workspaceId: string, projectId: string): string {
   return `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/composition/views`;
 }

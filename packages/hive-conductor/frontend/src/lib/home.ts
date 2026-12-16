@@ -238,6 +238,10 @@ export function pinPath(workspaceId: string, regionId: string): string {
   return `/v1/workspaces/${encodeURIComponent(workspaceId)}/home/regions/${encodeURIComponent(regionId)}/pin`;
 }
 
+export function adaptiveDismissPath(workspaceId: string): string {
+  return `/v1/workspaces/${encodeURIComponent(workspaceId)}/home/adaptive/dismiss`;
+}
+
 export function prioritiesPath(workspaceId: string, projectId?: string | null): string {
   const base = `/v1/workspaces/${encodeURIComponent(workspaceId)}/home/priorities`;
   if (projectId) return `${base}?project_id=${encodeURIComponent(projectId)}`;

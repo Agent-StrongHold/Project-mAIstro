@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from maistro.capabilities.invocation import bind_logical_effect_scope
 from maistro.graph.definitions import Graph
@@ -51,6 +51,9 @@ from .launch import require_admitted_launch_state
 from .protocol import DurableRunStore, RecoveryInfrastructureError
 from .spine import mirror_lifecycle
 from .types import RECOVERY_CLAIM_UNTIL_KEY, DurableRunRecord
+
+if TYPE_CHECKING:
+    from maistro.runs.store_boundary import RunStoreBoundary
 
 _RESUME_DISPOSITION_SOURCE = "maistro.graph.durable_runs.attempt_executor"
 
@@ -120,6 +123,7 @@ async def run_durable_graph(
     provenance: Mapping[str, Any] | None = None,
     blackboard_metadata: Mapping[str, Any] | None = None,
     run_store: RunStore | None = None,
+    run_boundary: RunStoreBoundary | None = None,
     events: RecoveryEventSink | None = None,
     max_steps: int = DEFAULT_MAX_STEPS,
 ) -> DurableRunRecord:
@@ -178,6 +182,7 @@ async def run_durable_graph(
             node_resolver=node_resolver,
             runtime=runtime,
             run_store=run_store,
+            run_boundary=run_boundary,
             events=events,
             max_steps=max_steps,
         )
@@ -212,6 +217,26 @@ async def _reconcile_before_resume(run_id: str, store: DurableRunStore) -> None:
         await reconcile_persistence(limit=1)
 
 
+async def _enforce_resumption_authority(
+    record: DurableRunRecord,
+    run_boundary: RunStoreBoundary | None,
+) -> None:
+    """Refuse resuming a delegated Workshop Agent Run once its grant is revoked (#2882)."""
+    from maistro.workspaces.agent_delegation.model import (
+        GRANT_PROVENANCE_KEY,
+        AgentAuthorityRefused,
+    )
+
+    if GRANT_PROVENANCE_KEY not in record.run.provenance:
+        return
+    if run_boundary is None:
+        raise AgentAuthorityRefused(
+            "no agent authority",
+            "resuming a delegated Workshop Agent Run requires a RunStoreBoundary",
+        )
+    await run_boundary.require_run_resumption(record.run.run_id)
+
+
 async def resume_durable_graph(
     run_id: str,
     *,
@@ -219,6 +244,7 @@ async def resume_durable_graph(
     node_resolver: NodeResolver,
     runtime: ExecutionRuntime | None = None,
     run_store: RunStore | None = None,
+    run_boundary: RunStoreBoundary | None = None,
     events: RecoveryEventSink | None = None,
     max_steps: int = DEFAULT_MAX_STEPS,
     now: datetime | None = None,
@@ -245,6 +271,7 @@ async def resume_durable_graph(
         RunStatus.WAITING,
     }:
         raise ValueError(f"cannot resume run in status {record.run.status!r}")
+    await _enforce_resumption_authority(record, run_boundary)
 
     # A claim is persisted before canonical WAITING/QUEUED is reactivated.
     # Its marker distinguishes that window from an ordinary future timer.
