@@ -3166,16 +3166,6 @@
       "effect_owner": "routes/chat.py stream_complete (LLM port)"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/pages/DeckBuilder.tsx",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/chat/complete",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "requests a completion through the real backend route",
-      "effect_owner": "routes/chat.py complete (LLM port)"
-    },
-    {
       "source": "packages/hive-conductor/frontend/src/lib/evolution.ts",
       "signal": "mutating-api-call",
       "method": "POST",
@@ -3324,16 +3314,6 @@
       "production_enabled": true,
       "reason": "interactions Remind CTA posts to the idempotent reminder door (#2722); repeated requests stay one logical reminder server-side",
       "effect_owner": "routes/interactions.py remind_workspace_interaction (interaction_reminders evidence)"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/lib/dagRuns.ts",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/dag-runs/${runId}/cancel",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "DagRuns Cancel control posts through the #1036 inspection cancel door",
-      "effect_owner": "routes/dag_runs.py cancel_run -> RunExecutionService.cancel_run"
     },
     {
       "source": "packages/hive-conductor/frontend/src/lib/profile.ts",

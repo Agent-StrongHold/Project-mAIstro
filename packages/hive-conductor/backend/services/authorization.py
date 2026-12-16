@@ -229,15 +229,28 @@ def required_permission(method: str, path: str) -> str | None:
     return None
 
 
-def principal_has_permission(user: Principal | Mapping[str, Any], permission: str) -> bool:
+def principal_has_permission(
+    user: Principal | Mapping[str, Any],
+    permission: str,
+    *,
+    task_id: str | None = None,
+) -> bool:
     """Mirror the middleware's effective grant check for contract responses."""
     if isinstance(user, Principal):
-        return user.has_permission(permission)
+        return user.has_permission(permission, task_id=task_id)
     if user.get("role") == "admin":
         return True
     assigned = user.get("permissions", [])
+    if permission not in assigned:
+        return False
+    if task_id is not None:
+        normalized = task_id.strip()
+        if not normalized:
+            return False
+        task_grants = user.get("elevated_task_grants", {})
+        return isinstance(task_grants, Mapping) and permission in task_grants.get(normalized, ())
     elevated = user.get("elevated_permissions", [])
-    return permission in assigned and permission in elevated
+    return permission in elevated
 
 
 def capability_snapshot(user: dict[str, Any]) -> dict[str, Any]:
@@ -294,6 +307,11 @@ def capability_snapshot(user: dict[str, Any]) -> dict[str, Any]:
         "elevated_permissions": elevated,
         "effective_permissions": known if is_admin else sorted(set(assigned) & set(elevated)),
         "elevated_tasks": list(user.get("elevated_tasks", [])),
+        "elevated_task_grants": {
+            str(task_id): list(perms)
+            for task_id, perms in user.get("elevated_task_grants", {}).items()
+            if isinstance(perms, list)
+        },
         "elevated_task_expiries": dict(user.get("elevated_task_expiries", {})),
         "capabilities": capabilities,
         "surfaces": surfaces,

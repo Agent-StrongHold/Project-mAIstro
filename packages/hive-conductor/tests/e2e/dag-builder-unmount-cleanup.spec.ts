@@ -161,9 +161,25 @@ async function expectNoErrors() {
   expect(relevant, "console errors (minus the pre-existing CSP font refusal)").toEqual([]);
 }
 
-/** Mount the builder via SPA navigation, select the DAG, start a Run. */
+/** Mount the builder, select the DAG, start a Run. #2862: the subsystem rail
+ * rows are retired (ADR-120326-b51e decision 1), and the rail click was this
+ * helper's arrival transport. The arrival is a fresh `goto` load (a fresh
+ * mount that refetches canonical state — same semantics, without racing the
+ * login flow's just-settled router on a same-document popstate, which
+ * stalled the first post-login arrival past the test budget in two
+ * consecutive harness runs). Every unmount-under-test below stays an SPA
+ * navigation: a same-document pushState+popstate move, which is reliable
+ * mid-session. */
+async function spaNavigate(p: Page, path: string) {
+  await p.evaluate((to) => {
+    window.history.pushState({}, "", to);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, path);
+  await p.waitForURL(`**${path}`);
+}
+
 async function mountAndRun() {
-  await page.getByRole("link", { name: "DAG Builder", exact: true }).click();
+  await page.goto("/dags");
   await page.getByRole("button", { name: `Open DAG ${dag.name}` }).click();
   // Precondition: the stubbed workspace is active, or Run would refuse.
   await expect(page.getByRole("tab", { name: workspaces[0].name })).toBeVisible();
@@ -253,10 +269,9 @@ test.beforeAll(async ({ browser }) => {
     if (req.method() === "GET" && url.pathname === `/v1/dags/${DAG_ID}`) dagDetailFetches += 1;
   });
 
-  // HTTP stubs are registered BEFORE the session helpers run: this spec never
-  // full-reloads after login (every unmount under test is an SPA navigation,
-  // not a goto), so the app's one and only workspace fetch happens on the
-  // post-login mount and must already be intercepted here.
+  // HTTP stubs are registered BEFORE the session helpers run: mountAndRun's
+  // arrival reloads the app, so every fetch on that load — including the
+  // workspace read — must already be intercepted here.
   await page.route(/\/v1\/workspaces(\?.*)?$/, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(workspaces) });
@@ -306,6 +321,29 @@ test.beforeAll(async ({ browser }) => {
       }),
     });
   });
+  // #2862: the Project tab strip reads the tree at shell level with a shape
+  // guard. The stubbed workspace id does not exist on the live backend, so
+  // the strip's two reads would 404 there; mountAndRun's fresh-load arrival
+  // re-fires them inside the window expectNoErrors() watches, so answer
+  // them here — this spec pins socket lifecycle, not the Project strip.
+  await page.route(/\/v1\/workspaces\/[^/]+\/projects\/root$/, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        project_id: "proj-root",
+        workspace_id: WORKSPACE_ID,
+        name: "Root",
+        parent_project_id: null,
+        is_root: true,
+      }),
+    });
+  });
+  await page.route(/\/v1\/workspaces\/[^/]+\/projects\/proj-root\/children$/, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([]) });
+  });
 
   await setupIfNeeded(page);
   await loginAsPM(page);
@@ -325,7 +363,7 @@ test("unmounting before the Run is acknowledged defers the close to the `started
 
   // SPA navigation mid-Run unmounts the page. Cleanup arms `detach` instead of
   // closing: the socket must still be open here.
-  await page.getByRole("link", { name: "DAG Runs", exact: true }).click();
+  await spaNavigate(page, "/dag-runs");
   await expect(page).toHaveURL(/\/dag-runs$/);
   expect((await socketSnapshots())[0].closeCalled, "no close before the ack — it would cancel the requested Run").toBe(false);
 
@@ -349,7 +387,7 @@ test("unmounting during an acknowledged, still-running Run closes the socket fro
   await serverSend(0, nodeComplete(true));
   await expect(log).toContainText("Started (1 nodes)");
 
-  await page.getByRole("link", { name: "DAG Runs", exact: true }).click();
+  await spaNavigate(page, "/dag-runs");
   await expect(page).toHaveURL(/\/dag-runs$/);
   await expect.poll(async () => (await socketSnapshots())[0].closeCalled, "the page closed the acknowledged run socket on unmount").toBe(true);
   const sockets = await socketSnapshots();
@@ -367,7 +405,7 @@ test("unmounting after a settled failed Run leaks no connection and logs no erro
   await expect(log).toContainText("Failed: node alpha failed");
   await expect(page.getByRole("button", { name: /Run DAG/ })).toBeEnabled();
 
-  await page.getByRole("link", { name: "DAG Runs", exact: true }).click();
+  await spaNavigate(page, "/dag-runs");
   await expect(page).toHaveURL(/\/dag-runs$/);
 
   const sockets = await socketSnapshots();
@@ -380,7 +418,7 @@ test("a remount after leaving mid-Run resumes from canonical state with exactly 
   await resetRunSockets();
   await mountAndRun(); // leave a Run in flight again
 
-  await page.getByRole("link", { name: "DAG Runs", exact: true }).click();
+  await spaNavigate(page, "/dag-runs");
   await expect(page).toHaveURL(/\/dag-runs$/);
   // The unmount armed `detach` (the Run was never acknowledged); the backend
   // keeps executing and sends `started` to the still-open socket, where the
@@ -394,7 +432,7 @@ test("a remount after leaving mid-Run resumes from canonical state with exactly 
   // state — the run button is idle, not stuck "Running...".
   const listFetchesBefore = dagListFetches;
   const detailFetchesBefore = dagDetailFetches;
-  await page.getByRole("link", { name: "DAG Builder", exact: true }).click();
+  await spaNavigate(page, "/dags");
   await page.getByRole("button", { name: `Open DAG ${dag.name}` }).click();
   const runButton = page.getByRole("button", { name: /Run DAG/ });
   await expect(runButton).toBeEnabled();

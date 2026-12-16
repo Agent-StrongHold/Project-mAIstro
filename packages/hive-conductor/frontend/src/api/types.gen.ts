@@ -7080,6 +7080,48 @@ export interface components {
             /** Name */
             name: string;
         };
+        /**
+         * CancelAttemptReceipt
+         * @description Per-attempt cancellation evidence from the canonical execution spine (#1242).
+         */
+        CancelAttemptReceipt: {
+            /** Attempt Id */
+            attempt_id: string;
+            /** Diagnosis */
+            diagnosis: string;
+            /** Disposition */
+            disposition: string;
+            /** Node Run Id */
+            node_run_id: string;
+            /** Owner */
+            owner?: string | null;
+            /** Runtime Id */
+            runtime_id?: string | null;
+            /** Status */
+            status: string;
+        };
+        /**
+         * CancelRunResponse
+         * @description Typed receipt for canonical Run cancellation (#1036, #1242).
+         */
+        CancelRunResponse: {
+            /** Attempts */
+            attempts?: components["schemas"]["CancelAttemptReceipt"][];
+            /** Cancelled */
+            cancelled: boolean;
+            /** Cause */
+            cause: string;
+            /** Diagnosis */
+            diagnosis: string;
+            /** Disposition */
+            disposition: string;
+            /** Run Id */
+            run_id: string;
+            /** Status */
+            status: string;
+            /** Stop Confirmed */
+            stop_confirmed: boolean;
+        };
         /** CanvasEvalRequest */
         CanvasEvalRequest: {
             /** Description */
@@ -9399,7 +9441,7 @@ export interface components {
             admin_username: string;
             /**
              * Conductor Name
-             * @default Maistro Conductor
+             * @default mAIstro's Workshop
              */
             conductor_name: string;
             /** Default Model */
@@ -12946,9 +12988,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["CancelRunResponse"];
                 };
             };
             /** @description Validation Error */

@@ -110,15 +110,17 @@ function lastPutPos(): { x: unknown; y: unknown } {
 }
 
 /**
- * Navigate to the builder and open the fixture DAG through real SPA clicks.
- * Always hops through /dag-runs first: the serial tests share one page, and
- * landing here already on /dags with the DAG selected would skip the remount
- * that refetches server state (the previous test's nudged positions would
- * silently become this test's baseline).
+ * Navigate to the builder and open the fixture DAG. #2862: the subsystem
+ * rail rows are retired (ADR-120326-b51e decision 1), and the rail click was
+ * this helper's transport. The hop's purpose — land on /dags as a FRESH
+ * mount that refetches server state, so the previous test's nudged positions
+ * cannot silently become this test's baseline — is a full-load arrival
+ * (`goto`); arriving through the login flow's just-settled router with a
+ * same-document popstate raced it (observed: the first post-login arrival
+ * stalled past the 60s budget in two consecutive harness runs).
  */
 async function openBuilderDag() {
-  await page.getByRole("link", { name: "DAG Runs", exact: true }).click();
-  await page.getByRole("link", { name: "DAG Builder", exact: true }).click();
+  await page.goto("/dags");
   await page.getByRole("button", { name: `Open DAG ${dag.name}` }).click();
   const node = page.getByRole("button", { name: `Open worker node ${NODE_ID}` });
   await expect(node).toBeVisible();
