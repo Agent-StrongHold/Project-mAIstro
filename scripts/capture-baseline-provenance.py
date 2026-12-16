@@ -235,7 +235,6 @@ SPECS: dict[str, ArtifactSpec] = {
         derivation_paths=(
             "scripts/check-model-egress.py",
             "scripts/check_direct_effects.py",
-            "quality/direct-effect-call-sites.json",
         ),
         verify_content=_verify_model_egress,
         rewrite=_capture_model_egress,
