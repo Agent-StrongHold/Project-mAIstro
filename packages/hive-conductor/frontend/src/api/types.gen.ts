@@ -7335,6 +7335,8 @@ export interface components {
             };
             /** Expectedrevision */
             expectedRevision?: number | null;
+            /** Representation */
+            representation?: string | null;
         };
         /** Container */
         Container: {

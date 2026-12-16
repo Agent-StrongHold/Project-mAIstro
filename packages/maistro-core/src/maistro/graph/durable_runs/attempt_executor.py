@@ -26,7 +26,7 @@ from maistro.graph.nodes.base import (
 )
 from maistro.graph.policies import declared_dag_max_cycles, declared_node_timeout_s
 from maistro.observability.correlation import bind_execution_context
-from maistro.runs.execution import AttemptExecutionService
+from maistro.runs.execution import AttemptExecutionService, ExecutionLeaseLapsed
 from maistro.runs.lifecycle import (
     ORPHANED_ATTEMPT_ERROR,
     lease_is_expired,
@@ -639,10 +639,10 @@ async def _walk_frontier(
             _persist_cancelled_run(record.run_id, store=store, run_store=run_store)
         )
         raise
-    except RecoveryInfrastructureError:
-        # A classified store/session failure is infrastructure wide: reloading
-        # the record or terminalizing the Run would itself go through the
-        # broken store. Let it reach the recovery boundary untouched.
+    except (RecoveryInfrastructureError, ExecutionLeaseLapsed):
+        # A classified store/session failure or proven lease lapse is not a
+        # node failure: reloading the record or terminalizing the Run would
+        # either hit a broken store or overwrite recovery-owned lifecycle state.
         raise
     except RuntimeDeadlineExceeded as exc:
         # The canonical ExecutionRuntime deadline the node's declared policy
@@ -920,7 +920,7 @@ async def _resolve_committed_result(
     classified infrastructure failure must reach the recovery boundary without
     another read through the broken store.
     """
-    if isinstance(cause, RecoveryInfrastructureError) or attempt_id is None:
+    if isinstance(cause, (RecoveryInfrastructureError, ExecutionLeaseLapsed)) or attempt_id is None:
         raise cause
     persisted = await execution_store.get_attempt(attempt_id)
     if persisted is None or persisted.status is not AttemptStatus.COMPLETED:
