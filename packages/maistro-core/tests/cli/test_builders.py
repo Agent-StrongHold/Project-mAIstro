@@ -416,8 +416,11 @@ def _install_bootstrap_stubs(monkeypatch: pytest.MonkeyPatch) -> dict[str, objec
         def __init__(self, work_dir: object) -> None:
             recorded["sandboxes"].append(work_dir)  # type: ignore[union-attr]
 
+    turn_context = object()
+
     class _AgentLoopConfig:
-        pass
+        def __init__(self, turn_context: object = None) -> None:
+            self.turn_context = turn_context
 
     class _ResponsesAPICallable:
         pass
@@ -474,6 +477,11 @@ def _install_bootstrap_stubs(monkeypatch: pytest.MonkeyPatch) -> dict[str, objec
         sys.modules,
         "maistro.builders.session",
         _module("maistro.builders.session", BuilderSession=_BuilderSession),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "maistro.builders.tool_dispatch",
+        _module("maistro.builders.tool_dispatch", turn_context_from_env=lambda: turn_context),
     )
     return recorded
 
@@ -569,10 +577,10 @@ class TestCodingScreenExecutesOnTheCanonicalSpine:
         assert [call["session_id"] for call in spine.calls] == ["session-1", "session-1"]
         assert [call["repo"] for call in spine.calls] == [str(tmp_path), str(tmp_path)]
         assert [call["prompt"] for call in spine.calls] == ["edit the file", "and again"]
-        # The system prompt plus the session's own ReAct history is what the
-        # canonical attempt executes — the TUI does not build a second one.
+        # The session's own ReAct history is what the canonical attempt
+        # executes. The TurnRunner supplies the system prompt, so the TUI adds
+        # none that would mask it.
         assert spine.calls[0]["messages"] == [
-            {"role": "system", "content": "You are a coding assistant."},
             {"role": "user", "content": "edit the file"},
         ]
         # The runner handed to the canonical executor is the cached TurnRunner
