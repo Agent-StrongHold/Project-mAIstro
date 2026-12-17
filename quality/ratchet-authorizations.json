@@ -87,6 +87,11 @@
       "owner": "@BlakeMatthews-dev",
       "issue": "#3088",
       "reason": "ADR-121626-ebe5 / SPEC-121626-6522 (PR #3088): PostgreSQL PreferenceStore implementation backed by migration 080 and verified by twin parity tests (packages/maistro-core/tests/decisions/test_preference_store_twins.py). Hive's decision_routing service holds an in-memory store in this slice, so no running path constructs PgPreferenceStore yet; dispositioned CONNECT in quality/reachability-dispositions.json (group decision-preference-learning-unwired) and SPEC-121626-6522 AC-5 stays unproven until container wiring lands. This grant lands first so the consuming PR cannot authorize its own reachability row."
+    },
+    "maistro.builders.dag": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "maistro.builders.dag is the five-stage Builders pipeline definition (stages, gates and the BuildersDAG runner). Its only process entry point was the Workshop's stage projection in packages/hive-conductor/backend/services/workshop_events.py, which imported default_builders_dag. The Workshop now admits a Builder Run instead (maistro.builders.builder_loop / builder_run, driven by services/workshop_builder.py), so nothing that runs imports the module any more. Owner decision, 2026-12-17: keep the module rather than delete it with that change, because the pack-driven lanes port (#2826) may still read its stage and gate definitions; it stays exported from maistro.builders. The consuming change dispositions it RETIRE in quality/reachability-dispositions.json, with physical deletion waiting on #2826. This grant lands first so the change that consumes it cannot approve its own ledger row."
     }
   },
   "vulture": {
@@ -860,35 +865,6 @@
       "issue": "#2823",
       "reason": "Derived @property on both PromotionRecord and PromotionTrace computing ActivationStatus from declared activation_criteria and recorded activation_receipts (ADR-121626-c306 / SPEC-121626-52fd). Two distinct classes expose this property and Vulture's identity key omits line numbers, so this single grant covers both occurrences. This grant authorizes this one Vulture identity only."
     },
-    "packages/maistro-core/src/maistro/builders/builder_authority.py::unused function 'load_or_create_grant_key'": {
-      "owner": "@BlakeMatthews-dev",
-      "issue": "#2826",
-      "reason": "load_or_create_grant_key returns the host's Builder grant-signing key, creating it atomically on first use. Its caller is the Workshop worker in packages/hive-conductor/backend/services/workshop_builder.py, an application tree outside the packages/*/src scope this scan covers, so the scan cannot see the call. Covered by packages/maistro-core/tests/builders/test_builder_authority.py. This grant lands first so the change that consumes it cannot approve its own ledger row."
-    },
-    "packages/maistro-core/src/maistro/builders/builder_authority.py::unused function 'issue_builder_grant'": {
-      "owner": "@BlakeMatthews-dev",
-      "issue": "#2826",
-      "reason": "issue_builder_grant signs the DelegationGrant that bounds one Builder Attempt (Run, Attempt, working copy, tools, runtime and token ceilings). Its caller is the Workshop worker in packages/hive-conductor/backend/services/workshop_builder.py, an application tree outside the packages/*/src scope this scan covers, so the scan cannot see the call. Covered by packages/maistro-core/tests/builders/test_builder_authority.py. This grant lands first so the change that consumes it cannot approve its own ledger row."
-    },
-    "packages/maistro-core/src/maistro/builders/builder_run.py::unused class 'WardenResultGuard'": {
-      "owner": "@BlakeMatthews-dev",
-      "issue": "#2826",
-      "reason": "WardenResultGuard is the Builder tool guard that treats every tool result as untrusted: a result Warden does not find clean is withheld, a clean one is redacted. Its caller is the Workshop worker in packages/hive-conductor/backend/services/workshop_builder.py, an application tree outside the packages/*/src scope this scan covers, so the scan cannot see the call. Covered by packages/maistro-core/tests/builders/test_builder_run.py. This grant lands first so the change that consumes it cannot approve its own ledger row."
-    },
-    "packages/maistro-core/src/maistro/builders/builder_run.py::unused function 'run_builder_attempt'": {
-      "owner": "@BlakeMatthews-dev",
-      "issue": "#2826",
-      "reason": "run_builder_attempt is the maistro-core entry point for one Builder Attempt: it verifies the signed grant, runs the Builder loop in the Run's working copy and returns the evidence. Its caller is the Workshop worker in packages/hive-conductor/backend/services/workshop_builder.py, an application tree outside the packages/*/src scope this scan covers, so the scan cannot see the call. Covered by packages/maistro-core/tests/builders/test_builder_run.py. This grant lands first so the change that consumes it cannot approve its own ledger row."
-    },
-    "packages/maistro-core/src/maistro/builders/builder_run.py::unused function 'builder_attempt_result'": {
-      "owner": "@BlakeMatthews-dev",
-      "issue": "#2826",
-      "reason": "builder_attempt_result shapes a finished Builder Attempt into the Attempt result (output for the Run, metadata for evidence readers). Its caller is the Workshop worker in packages/hive-conductor/backend/services/workshop_builder.py, an application tree outside the packages/*/src scope this scan covers, so the scan cannot see the call. Covered by packages/maistro-core/tests/builders/test_builder_run.py. This grant lands first so the change that consumes it cannot approve its own ledger row."
-    },
-    "packages/maistro-core/src/maistro/builders/vcs_git.py::unused class 'GitVersionControl'": {
-      "owner": "@BlakeMatthews-dev",
-      "issue": "#2826",
-      "reason": "GitVersionControl is the plain-git backend of the maistro.protocols.version_control VersionControl protocol; it creates and opens the Builder's working copies. Its caller is the Workshop worker in packages/hive-conductor/backend/services/workshop_builder.py, an application tree outside the packages/*/src scope this scan covers, so the scan cannot see the call. Covered by packages/maistro-core/tests/builders/test_vcs_git.py. This grant lands first so the change that consumes it cannot approve its own ledger row."
     "packages/maistro-core/src/maistro/decisions/routing.py::unused variable 'sticky_coordinator'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#3088",
@@ -988,6 +964,36 @@
       "owner": "@BlakeMatthews-dev",
       "issue": "#3088",
       "reason": "PreferenceStore.consolidate_session is the protocol method for consolidating session feedback at session close (ADR-121626-ebe5 / SPEC-121626-6522 AC-5, declared unproven until chat session-close wiring lands). Classified as stated_absent_consumer in quality/vulture-baseline.json and verified by test_preference_store_twins.py. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/builder_authority.py::unused function 'load_or_create_grant_key'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "load_or_create_grant_key returns the host's Builder grant-signing key, creating it atomically on first use. Its caller is the Workshop worker in packages/hive-conductor/backend/services/workshop_builder.py, an application tree outside the packages/*/src scope this scan covers, so the scan cannot see the call. Covered by packages/maistro-core/tests/builders/test_builder_authority.py. This grant lands first so the change that consumes it cannot approve its own ledger row."
+    },
+    "packages/maistro-core/src/maistro/builders/builder_authority.py::unused function 'issue_builder_grant'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "issue_builder_grant signs the DelegationGrant that bounds one Builder Attempt (Run, Attempt, working copy, tools, runtime and token ceilings). Its caller is the Workshop worker in packages/hive-conductor/backend/services/workshop_builder.py, an application tree outside the packages/*/src scope this scan covers, so the scan cannot see the call. Covered by packages/maistro-core/tests/builders/test_builder_authority.py. This grant lands first so the change that consumes it cannot approve its own ledger row."
+    },
+    "packages/maistro-core/src/maistro/builders/builder_run.py::unused class 'WardenResultGuard'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "WardenResultGuard is the Builder tool guard that treats every tool result as untrusted: a result Warden does not find clean is withheld, a clean one is redacted. Its caller is the Workshop worker in packages/hive-conductor/backend/services/workshop_builder.py, an application tree outside the packages/*/src scope this scan covers, so the scan cannot see the call. Covered by packages/maistro-core/tests/builders/test_builder_run.py. This grant lands first so the change that consumes it cannot approve its own ledger row."
+    },
+    "packages/maistro-core/src/maistro/builders/builder_run.py::unused function 'run_builder_attempt'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "run_builder_attempt is the maistro-core entry point for one Builder Attempt: it verifies the signed grant, runs the Builder loop in the Run's working copy and returns the evidence. Its caller is the Workshop worker in packages/hive-conductor/backend/services/workshop_builder.py, an application tree outside the packages/*/src scope this scan covers, so the scan cannot see the call. Covered by packages/maistro-core/tests/builders/test_builder_run.py. This grant lands first so the change that consumes it cannot approve its own ledger row."
+    },
+    "packages/maistro-core/src/maistro/builders/builder_run.py::unused function 'builder_attempt_result'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "builder_attempt_result shapes a finished Builder Attempt into the Attempt result (output for the Run, metadata for evidence readers). Its caller is the Workshop worker in packages/hive-conductor/backend/services/workshop_builder.py, an application tree outside the packages/*/src scope this scan covers, so the scan cannot see the call. Covered by packages/maistro-core/tests/builders/test_builder_run.py. This grant lands first so the change that consumes it cannot approve its own ledger row."
+    },
+    "packages/maistro-core/src/maistro/builders/vcs_git.py::unused class 'GitVersionControl'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "GitVersionControl is the plain-git backend of the maistro.protocols.version_control VersionControl protocol; it creates and opens the Builder's working copies. Its caller is the Workshop worker in packages/hive-conductor/backend/services/workshop_builder.py, an application tree outside the packages/*/src scope this scan covers, so the scan cannot see the call. Covered by packages/maistro-core/tests/builders/test_vcs_git.py. This grant lands first so the change that consumes it cannot approve its own ledger row."
     }
   },
   "model-egress": {
