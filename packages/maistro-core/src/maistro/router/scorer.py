@@ -70,6 +70,23 @@ def _normalize_cost(raw_cost: float) -> float:
     return min(max(scaled, 0.0), _NORM_CAP_IN_BUDGET)
 
 
+def _bounded_preference_multiplier(multiplier: float) -> float:
+    """Hold a learned preference multiplier inside [MULTIPLIER_MIN, MULTIPLIER_MAX].
+
+    The bound is what keeps preference learning subordinate to quality and
+    cost: whatever a caller passes, it moves a candidate's score by at most a
+    factor of two either way. NaN is not a preference, so it scores as neutral
+    rather than reaching the score and making its ordering undefined.
+    """
+    if math.isnan(multiplier):
+        return 1.0
+    if multiplier < MULTIPLIER_MIN:
+        return MULTIPLIER_MIN
+    if multiplier > MULTIPLIER_MAX:
+        return MULTIPLIER_MAX
+    return multiplier
+
+
 def score_candidate(
     model_id: str,
     model_cfg: ModelConfig,
@@ -83,6 +100,9 @@ def score_candidate(
     """Score a single model candidate. Returns None if ineligible (filtered).
 
     Formula: quality^(quality_weight * priority_mult) / (1 + normalized_cost)^cost_weight
+
+    ``preference_multiplier`` scales that result after it is bounded to
+    [MULTIPLIER_MIN, MULTIPLIER_MAX]; the default of 1.0 leaves it unchanged.
 
     cost_weight semantics (with normalization against the realistic band):
       0.0 → cost ignored entirely (pure quality routing)
@@ -134,8 +154,7 @@ def score_candidate(
     c_factor = (1.0 + norm_cost) ** cost_weight
     score = q_factor / c_factor
 
-    clamped_mult = max(MULTIPLIER_MIN, min(MULTIPLIER_MAX, preference_multiplier))
-    score *= clamped_mult
+    score = score * _bounded_preference_multiplier(preference_multiplier)
 
     return ModelCandidate(
         model_id=model_id,
