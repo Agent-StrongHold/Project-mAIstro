@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
+import logging
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,7 +14,7 @@ from typing import Any
 import aiosqlite
 import pytest
 
-from maistro.container import create_container
+from maistro.container import Container, create_container
 from maistro.memory.episodic.store import InMemoryEpisodicStore
 from maistro.memory.exposure import Actor, MemoryExposureMode, MemoryWriteDenied
 from maistro.memory.working_graph import (
@@ -24,7 +26,9 @@ from maistro.memory.working_graph import (
 )
 from maistro.memory.working_graph.session_manager import (
     _BASE_SESSION_BYTES,
+    _default_similarity,
     estimate_episode_bytes,
+    estimate_node_bytes,
 )
 from maistro.memory.working_graph.types import (
     CanonicalRef,
@@ -748,3 +752,484 @@ async def test_container_wires_session_working_sets_and_flushes_on_aclose(tmp_pa
         assert rows[0].content == "must survive container shutdown"
     finally:
         await conn.close()
+
+
+async def test_container_shutdown_continues_when_the_working_sets_fail_to_flush(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    db_path = tmp_path / "container_flush_failure.sqlite3"
+    container = await create_container(
+        AgentConfig(router_api_key="test-key", database_url=f"sqlite:///{db_path}")
+    )
+    assert container.session_working_sets is not None
+    assert container.db_pool is not None
+
+    async def _fail_to_flush() -> int:
+        raise RuntimeError("working sets could not flush")
+
+    monkeypatch.setattr(container.session_working_sets, "close_all", _fail_to_flush)
+    with caplog.at_level(logging.ERROR, logger="maistro.container"):
+        await container.aclose()
+
+    # The failure is reported, and the rest of the shutdown still runs: the
+    # container is closed and has let go of the SQLite connection it opened.
+    assert any(
+        "session working sets did not flush cleanly" in record.getMessage()
+        for record in caplog.records
+    )
+    assert container.closed is True
+    assert container.db_pool is None
+
+
+async def test_a_container_built_without_working_sets_still_closes() -> None:
+    # Assembled by hand rather than by `create_container`, as embedders and
+    # narrower tests do: no working-set manager was ever wired.
+    unwired: Any = None
+    container = Container(
+        config=unwired,
+        router=unwired,
+        classifier=unwired,
+        quota_tracker=unwired,
+        learning_store=unwired,
+        learning_extractor=unwired,
+        outcome_store=unwired,
+        session_store=unwired,
+        warden=unwired,
+        gate=unwired,
+        sentinel=unwired,
+        context_builder=unwired,
+        intent_registry=unwired,
+    )
+    assert container.session_working_sets is None
+
+    await container.aclose()
+
+    assert container.closed is True
+
+
+# ---------------------------------------------------------------------------
+# Checkpoints, clean closes, replacement and estimates
+# ---------------------------------------------------------------------------
+
+
+async def test_checkpoint_flushes_without_evicting_and_clean_sessions_write_nothing() -> None:
+    durable = _BatchRecordingStore()
+    mgr = SessionWorkingSetManager(durable_store=durable, checkpoint_every_n_turns=0)
+
+    # A session that was never opened has nothing to checkpoint.
+    assert await mgr.checkpoint_session("ws-1", "never-opened") == []
+    assert durable.batches == []
+
+    await mgr.record_episode("ws-1", "s-cp", _episode("cp-1", "keep me", user_id="u-cp"))
+    assert mgr.active_keys() == [("ws-1", "s-cp")]
+
+    flushed = await mgr.checkpoint_session("ws-1", "s-cp")
+    assert [m.memory_id for m in flushed] == ["cp-1"]
+    assert len(durable.batches) == 1
+    assert mgr.has_session("ws-1", "s-cp")  # a checkpoint keeps the session in RAM
+    assert mgr.stats().consolidations_completed == 1
+
+    # Nothing changed since: a second checkpoint and the close both hand back the
+    # session's episodes without another durable write.
+    again = await mgr.checkpoint_session("ws-1", "s-cp")
+    assert [m.memory_id for m in again] == ["cp-1"]
+    closed = await mgr.close_session("ws-1", "s-cp")
+    assert [m.memory_id for m in closed] == ["cp-1"]
+    assert len(durable.batches) == 1
+    assert mgr.stats().consolidations_completed == 1
+    assert mgr.active_keys() == []
+
+
+async def test_rerecording_a_memory_id_replaces_the_row_and_its_byte_charge() -> None:
+    mgr = SessionWorkingSetManager(checkpoint_every_n_turns=0)
+    await mgr.record_episode("ws-1", "s", _episode("m1", "short", user_id="u1"))
+    before = mgr.total_estimated_bytes
+
+    longer = "short" + "x" * 100
+    await mgr.record_episode("ws-1", "s", _episode("m1", longer, user_id="u1"))
+    listed = await mgr.list_episodes("ws-1", "s", org_id="org-a", user_id="u1")
+    assert [(m.memory_id, m.content) for m in listed] == [("m1", longer)]
+    assert mgr.total_estimated_bytes == before + 100
+
+    # Shrinking the same row gives the bytes back instead of charging twice.
+    await mgr.record_episode("ws-1", "s", _episode("m1", "short", user_id="u1"))
+    listed = await mgr.list_episodes("ws-1", "s", org_id="org-a", user_id="u1")
+    assert [(m.memory_id, m.content) for m in listed] == [("m1", "short")]
+    assert mgr.total_estimated_bytes == before
+
+
+def test_default_similarity_compares_tokens_only_within_one_owner_scope() -> None:
+    base = _episode("a", "Deploy the API, carefully!")
+    # Case and punctuation do not count; the token sets are identical.
+    assert _default_similarity(base, _episode("b", "deploy the api carefully")) == 1.0
+    # {deploy, the} shared out of {deploy, the, api, carefully, worker}.
+    assert _default_similarity(base, _episode("b", "deploy the worker")) == pytest.approx(2 / 5)
+    # The same words written by another user are never similar.
+    other_owner = _episode("b", "Deploy the API, carefully!", user_id="user-b")
+    assert _default_similarity(base, other_owner) == 0.0
+    # Text with no tokens at all matches only an identical text.
+    assert _default_similarity(_episode("a", "?!"), _episode("b", "?!")) == 1.0
+    assert _default_similarity(_episode("a", "?!"), _episode("b", "...")) == 0.0
+    assert _default_similarity(_episode("a", "?!"), _episode("b", "deploy")) == 0.0
+
+
+def test_episode_byte_estimate_charges_context_by_shape_and_caps_deep_nesting() -> None:
+    def cost(context: dict[str, Any]) -> int:
+        return estimate_episode_bytes(_episode("m", "c", context=context))
+
+    empty = cost({})
+    key = 32 + 1  # a one-character string key
+    assert cost({"k": None}) - empty == key + 16
+    assert cost({"k": 7}) - empty == key + 16
+    assert cost({"k": b"abc"}) - empty == key + 32 + 3
+    assert cost({"k": [1, "a"]}) - empty == key + 48 + 16 + 33
+    assert cost({"k": ("a",)}) - empty == key + 48 + 33
+    assert cost({"k": object()}) - empty == key + 64
+    # A string is charged by its length...
+    assert cost({"a": "x" * 100}) - cost({"a": "x"}) == 99
+
+    # ...but anything nested deeper than four levels costs a flat amount, so
+    # the estimate stays cheap however large a deeply buried value is.
+    def nested(leaf: str) -> dict[str, Any]:
+        return {"a": {"a": {"a": {"a": {"a": leaf}}}}}
+
+    assert cost(nested("x")) == cost(nested("x" * 10_000))
+
+
+# ---------------------------------------------------------------------------
+# Rehydration sources and bounds
+# ---------------------------------------------------------------------------
+
+
+async def test_rehydrate_fn_supplies_the_session_and_deleted_records_stay_out() -> None:
+    calls: list[tuple[str, str]] = []
+
+    async def _rehydrate(workspace_id: str, session_id: str) -> list[EpisodicMemory]:
+        calls.append((workspace_id, session_id))
+        return [
+            _episode("r-live", "still true"),
+            dataclasses.replace(_episode("r-gone", "retracted"), deleted=True),
+        ]
+
+    mgr = SessionWorkingSetManager(rehydrate_fn=_rehydrate)
+    ws = await mgr.get_or_create("ws-1", "s-r")
+
+    assert calls == [("ws-1", "s-r")]
+    assert [m.memory_id for m in ws.episodes()] == ["r-live"]
+    assert ws.rehydrated is True
+    assert ws.dirty is False  # what came from durable storage is not written back
+    assert mgr.stats().rehydrations_completed == 1
+
+
+async def test_rehydration_stops_at_the_session_and_pod_byte_caps() -> None:
+    payload = "x" * 300
+    records = [_episode(f"h{i}", payload) for i in range(3)]
+    size = estimate_episode_bytes(records[0])
+
+    async def _rehydrate(_workspace_id: str, session_id: str) -> list[EpisodicMemory]:
+        return records if session_id == "s-b" else []
+
+    # Session cap with room for two of the three records.
+    session_cap = _BASE_SESSION_BYTES + 2 * size + size // 2
+    capped = SessionWorkingSetManager(rehydrate_fn=_rehydrate, max_session_bytes=session_cap)
+    ws = await capped.get_or_create("ws-1", "s-b")
+    assert [m.memory_id for m in ws.episodes()] == ["h0", "h1"]
+    assert ws.estimated_bytes <= session_cap
+
+    # Pod cap: another session already holds one record, leaving room for one more.
+    pod_cap = 2 * _BASE_SESSION_BYTES + 2 * size + size // 2
+    pod = SessionWorkingSetManager(
+        rehydrate_fn=_rehydrate, max_total_bytes=pod_cap, checkpoint_every_n_turns=0
+    )
+    await pod.record_episode("ws-1", "s-a", _episode("a1", payload))
+    ws_b = await pod.get_or_create("ws-1", "s-b")
+    assert [m.memory_id for m in ws_b.episodes()] == ["h0"]
+    assert pod.has_session("ws-1", "s-a")  # rehydration never evicts to make room
+    assert pod.total_estimated_bytes <= pod_cap
+
+
+async def test_durable_rehydration_needs_a_scope_and_takes_untagged_rows() -> None:
+    durable = _BatchRecordingStore()
+    for memory in (
+        _episode("d-untagged", "no session tag", user_id="u-d"),
+        _episode("d-other", "another session", user_id="u-d", context={"session_id": "elsewhere"}),
+        _episode("d-mine", "this session", user_id="u-d", context={"session_id": "s-d"}),
+    ):
+        await durable.store(memory, actor=Actor.SYSTEM)
+    mgr = SessionWorkingSetManager(durable_store=durable)
+
+    # With no scope ever named for a session, nothing is read from durable storage.
+    cold = await mgr.get_or_create("ws-1", "s-cold")
+    assert cold.episodes() == []
+    assert cold.rehydrated is False
+
+    # A row tagged for another session stays out; an untagged row belongs to
+    # whichever session asks for its scope.
+    ws = await mgr.get_or_create(
+        "ws-1", "s-d", rehydrate_scope=RehydrateScope(org_id="org-a", user_id="u-d")
+    )
+    assert {m.memory_id for m in ws.episodes()} == {"d-untagged", "d-mine"}
+
+
+# ---------------------------------------------------------------------------
+# Byte bounds with nothing left to evict
+# ---------------------------------------------------------------------------
+
+
+async def test_session_cap_pressure_consolidates_and_drops_absorbed_rows_from_ram() -> None:
+    durable = _BatchRecordingStore()
+    payload = "y" * 400
+    deploy = {"topic": "deploy", "polarity": "pos"}
+    first = _episode("e1", payload, user_id="u1", weight=0.6, context=deploy)
+    size = estimate_episode_bytes(first)
+    session_cap = _BASE_SESSION_BYTES + 2 * size + size // 2
+    mgr = SessionWorkingSetManager(
+        durable_store=durable,
+        max_session_bytes=session_cap,
+        checkpoint_every_n_turns=0,
+        similarity_fn=_topic_similarity,
+        contradiction_fn=_topic_contradiction,
+    )
+    await mgr.record_episode("ws-1", "s", first)
+    await mgr.record_episode(
+        "ws-1", "s", _episode("e2", payload, user_id="u1", weight=0.8, context=deploy)
+    )
+
+    # A third record does not fit beside the first two. Instead of refusing, the
+    # manager consolidates: e1 and e2 merge, and the absorbed row leaves RAM.
+    await mgr.record_episode(
+        "ws-1",
+        "s",
+        _episode("e3", payload, user_id="u1", context={"topic": "billing", "polarity": "pos"}),
+    )
+
+    ws = await mgr.get_or_create("ws-1", "s")
+    assert {m.memory_id for m in ws.episodes()} == {"e1", "e3"}
+    assert ws.estimated_bytes <= session_cap
+    # The merge was flushed before the absorbed row was dropped: durable storage
+    # lists the survivor only, and e3 is still waiting for its own flush.
+    assert [m.memory_id for m in await durable.list_by_scope(org_id="org-a", user_id="u1")] == [
+        "e1"
+    ]
+
+
+async def test_growth_past_the_pod_cap_is_refused_when_no_other_session_can_be_evicted() -> None:
+    payload = "p" * 500
+    size = estimate_episode_bytes(_episode("m1", payload, user_id="u1"))
+    mgr = SessionWorkingSetManager(
+        max_total_bytes=_BASE_SESSION_BYTES + size + size // 2,
+        checkpoint_every_n_turns=0,
+    )
+    await mgr.record_episode("ws-1", "only", _episode("m1", payload, user_id="u1"))
+
+    with pytest.raises(SessionMemoryLimitError, match="pod working-set RAM cap exceeded"):
+        await mgr.record_episode("ws-1", "only", _episode("m2", payload, user_id="u1"))
+
+    node = _node("ws-1", "n1", "label", "c" * 500)
+    assert size // 2 < estimate_node_bytes(node) < size  # fits alone, not beside m1
+    with pytest.raises(SessionMemoryLimitError, match="pod working-set RAM cap exceeded"):
+        await mgr.upsert_node("ws-1", "only", node)
+
+    # Both refusals left the one session exactly as it was.
+    assert mgr.has_session("ws-1", "only")
+    listed = await mgr.list_episodes("ws-1", "only", org_id="org-a", user_id="u1")
+    assert [m.memory_id for m in listed] == ["m1"]
+    ws = await mgr.get_or_create("ws-1", "only")
+    assert await ws.graph.counts() == (0, 0)
+
+
+async def test_graph_items_respect_the_working_set_byte_bounds() -> None:
+    mgr = SessionWorkingSetManager(max_session_bytes=1024)
+
+    # Larger than any session may hold: refused before a session is even opened.
+    with pytest.raises(SessionMemoryLimitError, match="node 'huge' exceeds working-set byte bound"):
+        await mgr.upsert_node("ws-1", "s", _node("ws-1", "huge", "l", "c" * 2000))
+    assert not mgr.has_session("ws-1", "s")
+
+    await mgr.upsert_node("ws-1", "s", _node("ws-1", "n1", "l", "c" * 300))
+    with pytest.raises(SessionMemoryLimitError, match="would exceed max_session_bytes"):
+        await mgr.upsert_node("ws-1", "s", _node("ws-1", "n2", "l", "c" * 300))
+
+    ws = await mgr.get_or_create("ws-1", "s")
+    assert await ws.graph.counts() == (1, 0)
+    assert ws.estimated_bytes <= 1024
+
+
+# ---------------------------------------------------------------------------
+# Busy victims, the reaper's own failures, and plain durable stores
+# ---------------------------------------------------------------------------
+
+
+async def test_callers_wait_for_a_busy_victim_instead_of_deadlocking_or_losing_rows() -> None:
+    gate = asyncio.Event()
+    entered = asyncio.Event()
+
+    async def _hold(_records: Sequence[EpisodicMemory]) -> None:
+        entered.set()
+        await gate.wait()
+
+    durable = _BatchRecordingStore(before_batch_hook=_hold)
+    mgr = SessionWorkingSetManager(
+        durable_store=durable, max_active_sessions=1, checkpoint_every_n_turns=0
+    )
+    await mgr.record_episode("ws-1", "busy", _episode("b1", "held", user_id="u-busy"))
+
+    # "busy" is mid-flush and holds its own lock; it is the only session that
+    # could give up the single slot.
+    checkpoint = asyncio.create_task(mgr.checkpoint_session("ws-1", "busy"))
+    await entered.wait()
+    newcomers = [
+        asyncio.create_task(
+            mgr.record_episode("ws-1", "next", _episode("n1", "new", user_id="u-next"))
+        ),
+        asyncio.create_task(mgr.get_or_create("ws-1", "third")),
+        asyncio.create_task(mgr.upsert_node("ws-1", "fourth", _node("ws-1", "n1", "label"))),
+    ]
+    await asyncio.sleep(0.05)
+    assert not any(task.done() for task in newcomers)
+    assert mgr.active_keys() == [("ws-1", "busy")]
+
+    gate.set()
+    await checkpoint
+    await asyncio.wait_for(asyncio.gather(*newcomers), timeout=10)
+
+    # Every caller got its turn at the single slot, one after another.
+    stats = mgr.stats()
+    assert stats.active_sessions == 1
+    assert not mgr.has_session("ws-1", "busy")
+    assert stats.evictions_lru + stats.evictions_ram == 3
+    await mgr.close_all()
+    for user_id, expected in (("u-busy", ["b1"]), ("u-next", ["n1"])):
+        rows = await durable.list_by_scope(org_id="org-a", user_id=user_id)
+        assert [m.memory_id for m in rows] == expected
+
+
+async def test_growth_waits_for_a_busy_session_to_release_the_ram_it_needs() -> None:
+    gate = asyncio.Event()
+    entered = asyncio.Event()
+
+    async def _hold(_records: Sequence[EpisodicMemory]) -> None:
+        entered.set()
+        await gate.wait()
+
+    payload = "q" * 500
+    size = estimate_episode_bytes(_episode("g1", payload, user_id="u-grow"))
+    durable = _BatchRecordingStore(before_batch_hook=_hold)
+    mgr = SessionWorkingSetManager(
+        durable_store=durable,
+        max_total_bytes=2 * _BASE_SESSION_BYTES + 2 * size + size // 2,
+        checkpoint_every_n_turns=0,
+    )
+    # "grow" is the older session, so it is the first eviction candidate and
+    # must be passed over when it is the one asking for room.
+    await mgr.record_episode("ws-1", "grow", _episode("g1", payload, user_id="u-grow"))
+    await mgr.record_episode("ws-1", "held", _episode("h1", payload, user_id="u-held"))
+
+    checkpoint = asyncio.create_task(mgr.checkpoint_session("ws-1", "held"))
+    await entered.wait()
+    growth = asyncio.create_task(
+        mgr.record_episode("ws-1", "grow", _episode("g2", payload, user_id="u-grow"))
+    )
+    await asyncio.sleep(0.05)
+    assert not growth.done()
+    assert mgr.has_session("ws-1", "held")
+
+    gate.set()
+    await checkpoint
+    await asyncio.wait_for(growth, timeout=10)
+
+    assert not mgr.has_session("ws-1", "held")
+    assert mgr.stats().evictions_ram == 1
+    listed = await mgr.list_episodes("ws-1", "grow", org_id="org-a", user_id="u-grow")
+    assert {m.memory_id for m in listed} == {"g1", "g2"}
+    assert [m.memory_id for m in await durable.list_by_scope(org_id="org-a", user_id="u-held")] == [
+        "h1"
+    ]
+
+
+async def test_reaper_start_is_idempotent_and_a_failed_sweep_is_retried(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    durable = _BatchRecordingStore(fail_batches=1)
+    mgr = SessionWorkingSetManager(
+        durable_store=durable, idle_ttl_seconds=0.05, checkpoint_every_n_turns=0
+    )
+    with pytest.raises(ValueError, match="interval_seconds must be positive"):
+        mgr.start_reaper(interval_seconds=0)
+
+    def _reapers() -> list[asyncio.Task[Any]]:
+        return [
+            task
+            for task in asyncio.all_tasks()
+            if task.get_name() == "maistro-session-working-set-reaper"
+        ]
+
+    assert _reapers() == []
+    mgr.start_reaper(interval_seconds=0.02)
+    mgr.start_reaper(interval_seconds=0.02)
+    assert len(_reapers()) == 1
+    try:
+        with caplog.at_level(logging.ERROR, logger="maistro.memory.working_graph.session_manager"):
+            await mgr.record_episode("ws-1", "bg", _episode("bg-1", "transient", user_id="u-bg"))
+            for _ in range(100):
+                if not mgr.has_session("ws-1", "bg"):
+                    break
+                await asyncio.sleep(0.02)
+        # The first sweep's flush failed and was logged; the loop kept running
+        # and a later sweep flushed and evicted the session.
+        assert not mgr.has_session("ws-1", "bg")
+        assert any("idle reaper sweep failed" in r.getMessage() for r in caplog.records)
+        assert mgr.stats().consolidations_failed == 1
+        rows = await durable.list_by_scope(org_id="org-a", user_id="u-bg")
+        assert [r.memory_id for r in rows] == ["bg-1"]
+    finally:
+        await mgr.stop_reaper()
+    assert _reapers() == []
+
+
+async def test_close_all_survives_a_graph_backend_that_fails_to_close(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class _CloseFailsBackend(EmbeddedGraphBackend):
+        async def close(self) -> None:
+            raise RuntimeError("graph close failed")
+
+    durable = _BatchRecordingStore()
+    mgr = SessionWorkingSetManager(
+        durable_store=durable, backend_factory=_CloseFailsBackend, checkpoint_every_n_turns=0
+    )
+    await mgr.record_episode("ws-1", "s1", _episode("m1", "one", user_id="u1"))
+    await mgr.record_episode("ws-1", "s2", _episode("m2", "two", user_id="u2"))
+
+    with caplog.at_level(logging.ERROR, logger="maistro.memory.working_graph.session_manager"):
+        assert await mgr.close_all() == 2
+
+    assert mgr.stats().active_sessions == 0
+    assert sum("graph close failed" in r.getMessage() for r in caplog.records) == 2
+    for user_id, expected in (("u1", ["m1"]), ("u2", ["m2"])):
+        rows = await durable.list_by_scope(org_id="org-a", user_id=user_id)
+        assert [m.memory_id for m in rows] == expected
+
+
+async def test_a_durable_store_without_batching_or_an_actor_argument_still_receives_rows() -> None:
+    class _PlainStore:
+        def __init__(self) -> None:
+            self.rows: list[EpisodicMemory] = []
+
+        async def store(self, memory: EpisodicMemory) -> str:
+            self.rows.append(memory)
+            return memory.memory_id
+
+        async def list_by_scope(self, **_filters: Any) -> list[EpisodicMemory]:
+            return []
+
+    plain = _PlainStore()
+    mgr = SessionWorkingSetManager(
+        durable_store=plain,  # type: ignore[arg-type]
+        checkpoint_every_n_turns=0,
+    )
+    await mgr.record_episode("ws-1", "s", _episode("p1", "one", user_id="u1"))
+    await mgr.record_episode("ws-1", "s", _episode("p2", "two", user_id="u1"))
+
+    await mgr.close_session("ws-1", "s")
+    assert [m.memory_id for m in plain.rows] == ["p1", "p2"]
