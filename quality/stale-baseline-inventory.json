@@ -16,7 +16,7 @@
         "scripts/check-reachability.py"
       ],
       "inputs_sha256": "f9d268e526f17df8e7b626f6e2b4a6edcbf7691a5a8cc99066ff9a5de1ca5086",
-      "sha256": "64a666f79a063938b21d3b99b0cbb525c542b5c4084630e8a38904efc57c1137"
+      "sha256": "2b06ce2fab736082f832c8015bc1fe069df88641e7aa66da7cd845f6f1464d69"
     },
     {
       "artifact": "tests/golden_baselines/manifest.json",

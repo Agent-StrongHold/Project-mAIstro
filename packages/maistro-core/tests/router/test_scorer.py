@@ -7,6 +7,8 @@ from typing import ClassVar
 
 import pytest
 
+import maistro.router.scorer as scorer_mod
+from maistro.decisions.utility import MULTIPLIER_MAX, MULTIPLIER_MIN
 from maistro.router.scarcity import OVER_QUOTA_FLOOR
 from maistro.router.scorer import _RAW_CEIL, _RAW_FLOOR, _normalize_cost, score_candidate
 
@@ -289,3 +291,83 @@ class TestScoreCandidate:
         )
         assert cheap is not None and dear is not None
         assert cheap.score == pytest.approx(dear.score, abs=0.001)
+
+
+class TestPreferenceMultiplier:
+    """The learned preference multiplier scales the score, inside fixed bounds.
+
+    Every case pins an exact score. The fixture removes cost, speed and
+    strength from the formula so the unscaled score is exactly the model's
+    quality (0.8), and each expected value is that times the bounded
+    multiplier. An ordering assertion would let a `*` -> `/` or a widened
+    bound through; an exact product does not.
+    """
+
+    @pytest.fixture
+    def score_with(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(scorer_mod, "compute_effective_cost", lambda *_: 0.0)
+        monkeypatch.setattr(scorer_mod, "compute_speed_bonus", lambda *_: 0.0)
+
+        class NoStrengthIntent(FakeIntent):
+            preferred_strengths: ClassVar[list[str]] = []
+
+        def score(*args: float) -> float:
+            candidate = score_candidate(
+                "m1",
+                FakeModelCfg(quality=0.8),
+                FakeProviderCfg(),
+                NoStrengthIntent(),
+                FakeRoutingCfg(),
+                0.5,
+                **({"preference_multiplier": args[0]} if args else {}),
+            )
+            assert candidate is not None
+            return candidate.score
+
+        return score
+
+    def test_the_bounds_are_a_factor_of_two_either_way(self) -> None:
+        assert MULTIPLIER_MIN == 0.5
+        assert MULTIPLIER_MAX == 2.0
+
+    def test_no_preference_leaves_the_score_unchanged(self, score_with) -> None:
+        assert score_with() == 0.8
+        assert score_with(1.0) == 0.8
+
+    @pytest.mark.parametrize(
+        ("multiplier", "expected"),
+        [
+            (1.5, 1.2),
+            (0.75, 0.6),
+            (1.25, 1.0),
+        ],
+    )
+    def test_a_multiplier_inside_the_bounds_scales_the_score_by_exactly_that(
+        self, score_with, multiplier: float, expected: float
+    ) -> None:
+        assert score_with(multiplier) == expected
+
+    @pytest.mark.parametrize("multiplier", [2.0, 2.0000001, 3.0, 99.0, math.inf])
+    def test_a_boost_is_capped_at_the_upper_bound(self, score_with, multiplier: float) -> None:
+        assert score_with(multiplier) == 1.6
+
+    @pytest.mark.parametrize("multiplier", [0.5, 0.4999999, 0.25, 0.0, -5.0, -math.inf])
+    def test_a_penalty_is_floored_at_the_lower_bound(self, score_with, multiplier: float) -> None:
+        assert score_with(multiplier) == 0.4
+
+    def test_a_value_just_inside_each_bound_is_not_clamped(self, score_with) -> None:
+        assert score_with(1.9) == 1.52
+        assert score_with(0.6) == 0.48
+
+    def test_nan_scores_as_no_preference(self, score_with) -> None:
+        assert score_with(math.nan) == 0.8
+
+    def test_the_bounded_multiplier_itself(self) -> None:
+        bounded = scorer_mod._bounded_preference_multiplier
+        assert bounded(1.0) == 1.0
+        assert bounded(1.5) == 1.5
+        assert bounded(0.5) == MULTIPLIER_MIN
+        assert bounded(2.0) == MULTIPLIER_MAX
+        assert bounded(0.49) == MULTIPLIER_MIN
+        assert bounded(2.01) == MULTIPLIER_MAX
+        assert bounded(math.nan) == 1.0

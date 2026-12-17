@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from maistro.classifier.complexity import (
     automation_min_tier,
     coerce_priority,
@@ -85,3 +87,32 @@ class TestPlannerModelTier:
 
     def test_unknown_complexity_defaults_to_large(self) -> None:
         assert planner_model_tier("unknown") == "large"
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("SPEC-121626-c4b4/AC-4")
+class TestShortPromptsAreNotForcedSimple:
+    """Word count is one input among several; under 15 words is not a verdict."""
+
+    @pytest.mark.parametrize(
+        ("text", "task_type", "expected"),
+        [
+            # Two complexity signals in six words.
+            ("refactor and compare the trade-offs thoroughly", "chat", "complex"),
+            # One signal in three words.
+            ("migrate the database", "chat", "moderate"),
+            # No signal, but the task type alone moderates.
+            ("fix it", "code", "moderate"),
+            ("why", "reasoning", "moderate"),
+        ],
+    )
+    def test_short_prompt_is_scored_on_its_content(
+        self, text: str, task_type: str, expected: str
+    ) -> None:
+        assert len(text.split()) < 15
+        assert estimate_complexity(text, task_type) == expected
+
+    def test_short_plain_chat_is_still_simple(self) -> None:
+        # Not forced, and not inflated either: nothing here asks for more.
+        assert estimate_complexity("hello there", "chat") == "simple"
+        assert estimate_complexity(" ".join(["word"] * 14), "chat") == "simple"

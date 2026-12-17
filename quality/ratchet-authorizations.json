@@ -72,6 +72,21 @@
       "owner": "@BlakeMatthews-dev",
       "issue": "#1893",
       "reason": "#1893 (B2) ships maistro.tasks.admission_codec as an inactive contract leaf of the #1845 admission integration: it decodes forward-schema/legacy admission rows into the #1851 immutable DTOs or typed fail-closed errors, with no SQL mutation, HTTP mapping, queue change or live _assess change of its own, so no process entry point reaches it until the C leaf lands its consumer. #1851's maistro.runs.admission_identity is the DTO stack the codec decodes into. Both are dispositioned CONNECT (group runs-root-admission-contracts) in quality/reachability-dispositions.json and are expected to leave the baseline when the #1845 admission backend lands."
+    },
+    "maistro.decisions.nightly": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "ADR-121626-ebe5 / SPEC-121626-6522 (PR #3088): nightly preference refit entrypoint shipped with behavioral tests (packages/maistro-core/tests/decisions/test_nightly_refit_and_promotion.py) ahead of Workspace lifespan scheduler wiring. Dispositioned CONNECT in quality/reachability-dispositions.json (group decision-preference-learning-unwired); SPEC-121626-6522 AC-6 stays explicitly unproven until the scheduler calls it. This grant lands first so the consuming PR cannot authorize its own reachability row."
+    },
+    "maistro.decisions.refit": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "ADR-121626-ebe5 / SPEC-121626-6522 (PR #3088): offline ridge refit and promotion evaluator used by maistro.decisions.nightly and verified by packages/maistro-core/tests/decisions/test_nightly_refit_and_promotion.py. Dispositioned CONNECT in quality/reachability-dispositions.json (group decision-preference-learning-unwired) until the scheduled refit driver is wired into the Workspace lifespan. This grant lands first so the consuming PR cannot authorize its own reachability row."
+    },
+    "maistro.persistence.pg_decision_preferences": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "ADR-121626-ebe5 / SPEC-121626-6522 (PR #3088): PostgreSQL PreferenceStore implementation backed by migration 080 and verified by twin parity tests (packages/maistro-core/tests/decisions/test_preference_store_twins.py). Hive's decision_routing service holds an in-memory store in this slice, so no running path constructs PgPreferenceStore yet; dispositioned CONNECT in quality/reachability-dispositions.json (group decision-preference-learning-unwired) and SPEC-121626-6522 AC-5 stays unproven until container wiring lands. This grant lands first so the consuming PR cannot authorize its own reachability row."
     }
   },
   "vulture": {
@@ -844,6 +859,106 @@
       "owner": "@BlakeMatthews-dev",
       "issue": "#2823",
       "reason": "Derived @property on both PromotionRecord and PromotionTrace computing ActivationStatus from declared activation_criteria and recorded activation_receipts (ADR-121626-c306 / SPEC-121626-52fd). Two distinct classes expose this property and Vulture's identity key omits line numbers, so this single grant covers both occurrences. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/decisions/routing.py::unused variable 'sticky_coordinator'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "DecisionRoutingSnapshot.sticky_coordinator is a frozen dataclass payload field recording whether the cache-sticky coordinator tier was retained on a routing decision (ADR-121626-ebe5 / SPEC-121626-c4b4). Read by callers and tests outside packages/*/src (packages/maistro-core/tests/decisions/test_speculative_routing.py). This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/decisions/types.py::unused variable 'DELEGATION_MODEL'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "DecisionFamily.DELEGATION_MODEL is a StrEnum member of the canonical decision-family taxonomy (ADR-121626-ebe5 / SPEC-121626-6522), parsed dynamically from API string values in packages/hive-conductor/backend/routes/decision_routing.py and verified by test_decision_routing_routes.py. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/decisions/types.py::unused variable 'NOUL'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "DecisionFamily.NOUL is a StrEnum member of the canonical decision-family taxonomy (ADR-121626-ebe5 / SPEC-121626-6522), parsed dynamically from API string values in packages/hive-conductor/backend/routes/decision_routing.py and verified by test_decision_routing_routes.py. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/decisions/types.py::unused variable 'OVERRIDE'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "FeedbackKind.OVERRIDE is a StrEnum member of the preference feedback vocabulary (ADR-121626-ebe5 / SPEC-121626-d7f3), constructed dynamically via FeedbackKind(kind) in packages/hive-conductor/backend/services/decision_routing.py and verified by test_decision_routing_routes.py. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/decisions/types.py::unused variable 'PIN'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "FeedbackKind.PIN is a StrEnum member of the preference feedback vocabulary (ADR-121626-ebe5 / SPEC-121626-d7f3), constructed dynamically via FeedbackKind(kind) in packages/hive-conductor/backend/services/decision_routing.py and verified by test_decision_routing_routes.py. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/decisions/types.py::unused variable 'abstain'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "DecisionScore.abstain is a frozen dataclass payload field signaling when a scorer abstains below its confidence threshold so callers fall back to deterministic routing (ADR-121626-ebe5 / SPEC-121626-6522). Verified by packages/maistro-core/tests/decisions/test_decision_scorer_contract.py. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/decisions/types.py::unused variable 'feature_attribution'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "DecisionPropensityRecord.feature_attribution is a frozen dataclass telemetry field carrying per-feature attribution weights for offline replay and audit (ADR-121626-ebe5 / SPEC-121626-6522). Verified by packages/maistro-core/tests/decisions/test_decision_scorer_contract.py. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/decisions/linear_ts.py::unused method 'rank1_update'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "LinearThompsonSamplingHead.rank1_update performs the Sherman-Morrison online preference head update (ADR-121626-ebe5 / SPEC-121626-6522). Its live caller is packages/hive-conductor/backend/services/decision_routing.py, an application tree outside the packages/*/src scope this scan covers; verified by test_linear_ts_personalization.py and test_decision_routing_routes.py. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/decisions/routing.py::unused method 'on_context_change'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "DecisionRoutingCoordinator.on_context_change is the trigger-1 staging entry point (ADR-121626-ebe5 / SPEC-121626-c4b4). Its live caller is packages/hive-conductor/backend/services/decision_routing.py, an application tree outside the packages/*/src scope this scan covers; verified by test_speculative_routing.py and test_decision_routing_routes.py. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/classifier/logging.py::unused method 'get_propensity_records'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "ClassifierLogger.get_propensity_records reads logged routing propensity records for offline replay (ADR-121626-ebe5 / SPEC-121626-6522 AC-4, declared unproven until a production reader is wired). Classified as stated_absent_consumer in quality/vulture-baseline.json and verified by test_speculative_routing.py. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/decisions/nightly.py::unused function 'run_nightly_refit_for_user'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "run_nightly_refit_for_user executes the offline ridge refit and shadow promotion gate for one user (ADR-121626-ebe5 / SPEC-121626-6522 AC-6, declared unproven until scheduler wiring lands). Classified as stated_absent_consumer in quality/vulture-baseline.json and verified by test_nightly_refit_and_promotion.py. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/decisions/preference_store.py::unused class 'SqlitePreferenceStore'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "SqlitePreferenceStore is the homelab SQLite twin of PreferenceStore (ADR-121626-ebe5 / SPEC-121626-6522 AC-5, declared unproven until container wiring lands). Classified as stated_absent_consumer in quality/vulture-baseline.json and verified by test_preference_store_twins.py. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/decisions/preference_store.py::unused method 'consolidate_session'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "PreferenceStore session-end consolidation method (ADR-121626-ebe5 / SPEC-121626-6522 AC-5, declared unproven until chat session-close wiring lands). Classified as stated_absent_consumer in quality/vulture-baseline.json and verified by test_preference_store_twins.py. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/decisions/routing.py::unused method 'on_send'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "DecisionRoutingCoordinator.on_send is the trigger-2 send-time routing hook (ADR-121626-ebe5 / SPEC-121626-c4b4 AC-1/AC-2, declared unproven until chat-path wiring lands). Classified as stated_absent_consumer in quality/vulture-baseline.json and verified by test_speculative_routing.py. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/decisions/scorer.py::unused class 'OnnxCpuDecisionScorer'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "OnnxCpuDecisionScorer is the local ONNX CPU decision scorer implementation (ADR-121626-ebe5 / SPEC-121626-6522, declared unproven until model-pack wiring selects it). Classified as stated_absent_consumer in quality/vulture-baseline.json and verified by test_decision_scorer_contract.py. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/decisions/speculative.py::unused method 'push_token'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "SpeculativeBuffer.push_token buffers speculative output tokens ahead of send-time commit/abort (ADR-121626-ebe5 / SPEC-121626-c4b4 AC-3, declared unproven until streaming chat wiring lands). Classified as stated_absent_consumer in quality/vulture-baseline.json and verified by test_speculative_routing.py. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/decisions/speculative.py::unused method 'queue_tool'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "SpeculativeBuffer.queue_tool holds side-effectful tool calls until speculative commit (ADR-121626-ebe5 / SPEC-121626-c4b4 AC-3, declared unproven until streaming chat wiring lands). Classified as stated_absent_consumer in quality/vulture-baseline.json and verified by test_speculative_routing.py. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/persistence/pg_decision_preferences.py::unused class 'PgPreferenceStore'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "PgPreferenceStore is the PostgreSQL PreferenceStore implementation over migration 080 (ADR-121626-ebe5 / SPEC-121626-6522 AC-5, declared unproven until container wiring lands). Classified as stated_absent_consumer in quality/vulture-baseline.json and verified by test_preference_store_twins.py against Postgres. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/protocols/decision.py::unused class 'ContextEncoder'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "ContextEncoder is the protocol seam for encoding DecisionContext into fixed-dimension feature vectors for ONNX and Thompson Sampling heads (ADR-121626-ebe5 / SPEC-121626-6522). Classified as stated_absent_consumer in quality/vulture-baseline.json until a learned encoder ships. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/protocols/decision.py::unused method 'consolidate_session'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "PreferenceStore.consolidate_session is the protocol method for consolidating session feedback at session close (ADR-121626-ebe5 / SPEC-121626-6522 AC-5, declared unproven until chat session-close wiring lands). Classified as stated_absent_consumer in quality/vulture-baseline.json and verified by test_preference_store_twins.py. This grant authorizes this one Vulture identity only."
     }
   },
   "model-egress": {
