@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 OWNER = "Agent-StrongHold"
 REPO = "Project-mAIstro"
@@ -36,7 +37,7 @@ def git_show(path: str, ref: str = "origin/develop") -> str:
     )
 
 
-def gh_api(method: str, endpoint: str, body: dict | None = None) -> dict:
+def gh_api(method: str, endpoint: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
     cmd = ["gh", "api", endpoint, "--method", method]
     if body is not None:
         cmd.extend(["--input", "-"])
@@ -53,7 +54,12 @@ def gh_api(method: str, endpoint: str, body: dict | None = None) -> dict:
         raise RuntimeError(f"gh api {method} {endpoint}: {proc.stderr or proc.stdout}")
     if not proc.stdout.strip():
         return {}
-    return json.loads(proc.stdout)
+    data: Any = json.loads(proc.stdout)
+    if not isinstance(data, dict):
+        raise RuntimeError(
+            f"gh api {method} {endpoint}: expected object, got {type(data).__name__}"
+        )
+    return data
 
 
 def gh_search_existing_keys() -> set[str]:
