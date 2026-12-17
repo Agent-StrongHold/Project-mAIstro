@@ -3166,7 +3166,6 @@ name = "maistro-bootstrap"
 version = "0.9.0"
 source = { editable = "packages/maistro-bootstrap" }
 dependencies = [
-    { name = "httpx" },
     { name = "maistro-core" },
     { name = "pydantic" },
     { name = "pyyaml" },
@@ -3177,7 +3176,6 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "httpx", specifier = ">=0.28,<1" },
     { name = "maistro-core", editable = "packages/maistro-core" },
     { name = "pydantic", specifier = ">=2.7,<3" },
     { name = "pyyaml", specifier = ">=6.0,<7" },
