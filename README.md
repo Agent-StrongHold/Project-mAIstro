@@ -294,7 +294,7 @@ misleading a reader.
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | ADR/spec authoring, branch model, pre-merge checklist |
 | [`docs/WAYS-OF-WORKING.md`](docs/WAYS-OF-WORKING.md) | Day-to-day field guide (common CI failure modes) |
 
-Per-change test-count deltas belong in `docs/testing/inventory-notes/<slug>.md` (front matter only); folded counts live in [`docs/testing/inventory/baseline.json`](docs/testing/inventory/baseline.json) ([`ADR-082526-547c`](docs/adr/ADR-082526-547c-the-inventory-count-is-a-sum-of-deltas.md)). Do not add repair-round evidence as root-level `REPAIR-NOTES-*.md` — use `docs/testing/inventory-notes/` or the PR body.
+Per-change test-count deltas belong in `docs/testing/inventory-notes/` as front-matter-only slug-named markdown files; folded counts live in [`docs/testing/inventory/baseline.json`](docs/testing/inventory/baseline.json) ([`ADR-082526-547c`](docs/adr/ADR-082526-547c-the-inventory-count-is-a-sum-of-deltas.md)). Do not add repair-round evidence as root-level `REPAIR-NOTES-*.md` — use `docs/testing/inventory-notes/` or the PR body.
 
 ## ADRs and specs
 
