@@ -21,7 +21,7 @@ from typing import Any
 import aiosqlite
 import pytest
 
-from maistro.persistence.pg_sessions import PgSessionStore
+from maistro.persistence.pg_sessions import _APPEND_PURGE_MIN_INTERVAL_S, PgSessionStore
 from maistro.persistence.sqlite_sessions import SqliteSessionStore
 
 
@@ -152,6 +152,20 @@ async def _session_ids(store: Any, table: str) -> set[str]:
     return {r[0] for r in await cursor.fetchall()}
 
 
+def _let_the_append_purge_interval_elapse(store: Any) -> None:
+    """Move a PgSessionStore past its append-purge interval.
+
+    PgSessionStore drives retention from `append_messages` at most once per
+    `_APPEND_PURGE_MIN_INTERVAL_S` per store, so that a busy deployment does
+    not scan for expired rows on every turn. The first append of a store's
+    life takes that slot. Rewinding the store's record of its last purge is
+    the same as the interval passing, without the test sleeping through it.
+    The SQLite twin purges on every append and needs nothing.
+    """
+    if isinstance(store, PgSessionStore):
+        store._last_append_purge_mono -= _APPEND_PURGE_MIN_INTERVAL_S
+
+
 @pytest.mark.contract("behavioral")
 @pytest.mark.scope("integration")
 async def test_append_past_the_ttl_deletes_expired_messages_and_turn_markers(
@@ -160,17 +174,45 @@ async def test_append_past_the_ttl_deletes_expired_messages_and_turn_markers(
     """The retention inventory records sessions and session_turns as ttl_purge
     driven by append_messages (#325). This is the evidence for that entry, on
     the SQLite twin and on PgSessionStore, the store the PostgreSQL container
-    wires: an ordinary append removes rows past the TTL from both tables.
+    wires: an ordinary append removes rows past the TTL from both tables. On
+    PostgreSQL "an ordinary append" means the first one after the store's
+    append-purge interval, which is what the helper above stands in for.
     """
     await turn_store.append_messages("old", [{"role": "user", "content": "hi"}], turn_id="t-old")
     await _age_session(turn_store, "old", 7200)
     assert await _session_ids(turn_store, "sessions") == {"old"}
     assert await _session_ids(turn_store, "session_turns") == {"old"}
+    _let_the_append_purge_interval_elapse(turn_store)
 
     await turn_store.append_messages("new", [{"role": "user", "content": "yo"}], turn_id="t-new")
 
     assert await _session_ids(turn_store, "sessions") == {"new"}
     assert await _session_ids(turn_store, "session_turns") == {"new"}
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.scope("integration")
+async def test_a_postgres_append_inside_the_interval_leaves_the_purge_to_the_next_one(
+    pg_pool: Any,
+) -> None:
+    """The other side of the interval: an append that arrives inside it does
+    not purge, the expired rows stay hidden from reads meanwhile, and an
+    explicit `purge_expired` is never subject to the interval.
+    """
+    if pg_pool is None:
+        pytest.skip("MAISTRO_TEST_PG_DSN is not set")
+    store = PgSessionStore(pg_pool, ttl_seconds=3600)
+    await store.append_messages("old", [{"role": "user", "content": "hi"}], turn_id="t-old")
+    await _age_session(store, "old", 7200)
+
+    await store.append_messages("new", [{"role": "user", "content": "yo"}], turn_id="t-new")
+
+    assert await _session_ids(store, "sessions") == {"old", "new"}
+    assert await store.get_history("old") == [], "expired rows must stay hidden from reads"
+
+    assert await store.purge_expired() == 1
+    assert await _session_ids(store, "sessions") == {"new"}
+    assert await _session_ids(store, "session_turns") == {"new"}
 
 
 @pytest.mark.contract("behavioral")
