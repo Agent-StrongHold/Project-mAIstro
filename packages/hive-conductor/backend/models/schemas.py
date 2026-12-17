@@ -342,6 +342,10 @@ class HiveAccount(BaseModel):
         return perm in self.permissions
 
 
+# Scaling / persistence tests still import the historical name.
+HiveUser = HiveAccount
+
+
 class SessionInfo(BaseModel):
     model_config = ConfigDict(extra="ignore")
 

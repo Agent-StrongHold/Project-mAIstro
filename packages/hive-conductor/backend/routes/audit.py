@@ -103,6 +103,24 @@ def log_audit(
     )
 
 
+async def log_audit_async(
+    action: str,
+    actor: str,
+    target: str | None = None,
+    detail: dict | None = None,
+    severity: Literal["info", "warning", "critical"] = "info",
+) -> None:
+    """Async twin of ``log_audit`` for ``async def`` routes and services."""
+    await asyncio.to_thread(
+        log_audit,
+        action,
+        actor,
+        target,
+        detail,
+        severity,
+    )
+
+
 def _actor_scope(request: Request) -> frozenset[str] | None:
     """The actor names this principal may see.
 
