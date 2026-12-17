@@ -447,24 +447,32 @@ class GitWorktreeWorkspace:
         should_salvage = self._salvage_dir is not None and (
             self._salvage_always or (self._salvage_on_error and exc_type is not None)
         )
-        try:
-            if should_salvage and self._salvage_dir is not None and self._path.is_dir():
-                # SECURITY-REVIEW: Capture dirty worktree diff & untracked files
-                # via fail-closed quarantine salvage before forced worktree removal.
-                self.last_salvage = salvage_worktree(self._path, self._salvage_dir)
-        finally:
+        if should_salvage and self._salvage_dir is not None and self._path.is_dir():
+            # SECURITY-REVIEW: Capture dirty worktree diff & untracked files
+            # via fail-closed quarantine salvage before forced worktree removal.
             try:
-                subprocess.run(  # nosec B603
-                    ["git", "worktree", "remove", "--force", str(self._path)],
-                    cwd=self._repo_root,
-                    check=True,
-                    capture_output=True,
-                )
-            except subprocess.CalledProcessError as exc:
-                raise WorkspaceTeardownError(f"Worktree removal failed: {exc}") from exc
-            finally:
-                with contextlib.suppress(Exception):
-                    shutil.rmtree(self._path, ignore_errors=True)
+                self.last_salvage = salvage_worktree(self._path, self._salvage_dir)
+            except Exception as exc:
+                # No complete recovery bundle exists, so this worktree is the
+                # only copy of the uncommitted work: removal is only safe after
+                # salvage succeeds. Keep it, and say where it is.
+                logger.error("worktree salvage failed; keeping %s for recovery", self._path)
+                raise WorkspaceTeardownError(
+                    f"Quarantine salvage failed ({exc}); the worktree was kept at "
+                    f"{self._path} so its uncommitted work can be recovered"
+                ) from exc
+        try:
+            subprocess.run(  # nosec B603
+                ["git", "worktree", "remove", "--force", str(self._path)],
+                cwd=self._repo_root,
+                check=True,
+                capture_output=True,
+            )
+        except subprocess.CalledProcessError as exc:
+            raise WorkspaceTeardownError(f"Worktree removal failed: {exc}") from exc
+        finally:
+            with contextlib.suppress(Exception):
+                shutil.rmtree(self._path, ignore_errors=True)
         logger.info("worktree removed path=%s", self._path)
 
     def diff(self) -> str:

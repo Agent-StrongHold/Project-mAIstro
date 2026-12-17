@@ -312,6 +312,89 @@ describe("workshopStream — exhaustive SSE reducer over all 9 event types", () 
     assert.equal(state.lastSeq, 9);
   });
 
+  describe("stale records follow the server's current view", () => {
+    const stalePayload = {
+      run_id: "run-1",
+      telemetry_state: "lease_expired",
+      heartbeat_age_s: 420,
+      threshold_s: 300,
+      attention_class: "severity",
+      reason: "Worker lease expired on att-1",
+    };
+    const snapshotWith = (
+      seq: number,
+      status: string,
+      staleRunsCount: number,
+      runIds: string[] = ["run-1"],
+    ) =>
+      makeEnvelope("snapshot", seq, {
+        runs: runIds.map((run_id) => ({
+          run_id,
+          dag_id: "dag-1",
+          status,
+          started_at: null,
+          finished_at: null,
+          node_states: {},
+          cost_usd: 0,
+        })),
+        attention_summary: {},
+        pending_gates_count: 0,
+        stale_runs_count: staleRunsCount,
+      });
+
+    it("a live heartbeat clears the run's stale record", () => {
+      let next = applyWorkshopStreamEvent(state, makeEnvelope("run.stale", 1, stalePayload));
+      assert.equal(next.staleRunsCount, 1);
+      next = applyWorkshopStreamEvent(
+        next,
+        makeEnvelope("attempt.heartbeat", 2, { node_id: "n1" } as never),
+      );
+      assert.deepEqual(next.staleByRunId, {});
+      assert.equal(next.staleRunsCount, 0);
+    });
+
+    it("a heartbeat for another run leaves this run's stale record alone", () => {
+      let next = applyWorkshopStreamEvent(state, makeEnvelope("run.stale", 1, stalePayload));
+      next = applyWorkshopStreamEvent(
+        next,
+        makeEnvelope("attempt.heartbeat", 2, { node_id: "n1" } as never, {
+          run_id: "run-2",
+          attempt_id: "att-2",
+        }),
+      );
+      assert.deepEqual(Object.keys(next.staleByRunId), ["run-1"]);
+      assert.equal(next.staleRunsCount, 1);
+    });
+
+    it("a snapshot reporting no stale runs clears every stale record", () => {
+      let next = applyWorkshopStreamEvent(state, makeEnvelope("run.stale", 1, stalePayload));
+      next = applyWorkshopStreamEvent(next, snapshotWith(2, "running", 0));
+      assert.deepEqual(next.staleByRunId, {});
+      assert.equal(next.staleRunsCount, 0);
+    });
+
+    it("a snapshot that shows the run finished drops its stale record", () => {
+      for (const status of ["completed", "failed", "cancelled", "timed_out"]) {
+        let next = applyWorkshopStreamEvent(state, makeEnvelope("run.stale", 1, stalePayload));
+        next = applyWorkshopStreamEvent(next, snapshotWith(2, status, 1, ["run-1", "run-2"]));
+        assert.deepEqual(next.staleByRunId, {}, status);
+      }
+    });
+
+    it("a snapshot without the run drops its stale record", () => {
+      let next = applyWorkshopStreamEvent(state, makeEnvelope("run.stale", 1, stalePayload));
+      next = applyWorkshopStreamEvent(next, snapshotWith(2, "running", 1, ["run-2"]));
+      assert.deepEqual(next.staleByRunId, {});
+    });
+
+    it("a snapshot that still shows the run unfinished and stale keeps its record", () => {
+      let next = applyWorkshopStreamEvent(state, makeEnvelope("run.stale", 1, stalePayload));
+      next = applyWorkshopStreamEvent(next, snapshotWith(2, "running", 1));
+      assert.equal(next.staleByRunId["run-1"].telemetry_state, "lease_expired");
+      assert.equal(next.staleRunsCount, 1);
+    });
+  });
+
   it("preserves UNKNOWN cost strictly and never coerces missing cost to $0", () => {
     assert.equal(normalizeCostUsd(UNKNOWN_COST), UNKNOWN_COST);
     assert.equal(normalizeCostUsd(null), UNKNOWN_COST);

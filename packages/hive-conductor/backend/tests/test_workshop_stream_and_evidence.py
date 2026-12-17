@@ -16,7 +16,8 @@ from routes.workshop_stream import subscribe_workspace_runs
 from services import engine as engine_service
 from services.attention import list_attention
 from services.dag_run_store import get_dag_run_store
-from services.workshop_stream import ALLOWED_STREAM_EVENT_TYPES
+from services.stacked_run_decisions import STACKED_RUN_SOURCE_KIND
+from services.workshop_stream import ALLOWED_STREAM_EVENT_TYPES, _attention_stream_events
 from services.workspace_authority import canonical_store_for_tests, create_workspace
 
 from maistro.builders.retro import ATTEMPT_RETRO_EVIDENCE_KEY, AttemptRetro
@@ -678,3 +679,21 @@ async def test_stream_resends_the_snapshot_when_runs_change_while_connected(
         [("run-1", "completed"), ("run-2", "running")],
     ]
     assert [snap["seq"] for snap in snapshots] == [1, 2, 3]
+
+
+def test_a_pending_stacked_run_decision_reaches_the_stream_as_a_gate() -> None:
+    now = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
+    stack = {
+        "source_kind": STACKED_RUN_SOURCE_KIND,
+        "source_id": "run-9/stack",
+        "attention_class": "queued",
+        "reason": "Decide whether the dependent Runs go ahead",
+        "evidence": {"run_id": "run-9", "nodes": [{"node_id": "a"}, {"node_id": "b"}]},
+    }
+    emitted, pending_gates, stale_runs = _attention_stream_events({"items": [stack]}, now=now)
+    assert pending_gates == 1
+    assert stale_runs == 0
+    assert [(key.split(":")[0], event["payload"]["source_kind"]) for key, event in emitted] == [
+        ("gate.queued", "stacked_run_decision")
+    ]
+    assert emitted[0][1]["run_id"] == "run-9"

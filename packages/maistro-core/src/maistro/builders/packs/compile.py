@@ -18,6 +18,9 @@ class AdapterProfile:
     trust: PackTrust
     wire: dict[str, Any]
     system_prompt_resolved: str
+    #: The manifest's explicit tool allowlist. ``None`` means the pack declares
+    #: none; an empty set means it allows no tool at all.
+    tools_allow: frozenset[str] | None = None
 
 
 def pack_dir_from_manifest(
@@ -53,6 +56,7 @@ def compile_pack(
         trust=manifest.trust,
         wire={"harness_version": harness_version},
         system_prompt_resolved=system_prompt,
+        tools_allow=(frozenset(manifest.tools_allow) if manifest.tools_allow is not None else None),
     )
 
 
