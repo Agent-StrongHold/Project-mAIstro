@@ -8,20 +8,29 @@
 uv run python scripts/check-stale-baselines.py --inventory /path/to/inventory.json
 ```
 
-The inventory shape is an object with `schema_version: 1` and a nonempty
+The inventory shape is an object with `schema_version: 2` and a nonempty
 `artifacts` list. Each record has exactly:
 
 - `artifact`: repository-relative file path;
-- `derived_from_commit`: full 40-character ancestor commit SHA;
 - `derivation_paths`: nonempty, unique repository-relative literal paths,
-  each present at the recorded commit;
+  each matching at least one tracked file;
+- `inputs_sha256`: lowercase SHA-256 content digest of the tracked files
+  under `derivation_paths` (per file, in UTF-8 path byte order: the path, a
+  NUL byte, the lowercase hex SHA-256 of the file bytes, a newline; file mode
+  is not included);
 - `sha256`: lowercase SHA-256 of the artifact bytes.
 
-Source drift compares the named commit to the working tree, including staged
-and unstaged modifications, deletions, and untracked/ignored additions under
-registered directories. Unknown commits and malformed/empty records fail.
-Register directories when newly added files must invalidate the capture.
-This checks final content drift, not every intermediate historical edit.
+Source drift recomputes `inputs_sha256` against the working tree, so staged
+and unstaged modifications, deletions, renames, new tracked files, and
+untracked/ignored additions under registered directories all fail until a
+re-capture. Symlinked or non-regular inputs, paths with no tracked file, and
+malformed/empty records fail. Register directories when newly added files
+must invalidate the capture. Rows name no commit, so the check needs no
+history and passes on a squash-merged commit whose tree matches the capture;
+it checks final content drift, not every intermediate historical edit. A
+`schema_version: 1` inventory (rows naming `derived_from_commit`) is refused;
+`uv run python scripts/capture-baseline-provenance.py --mode capture`
+rewrites it.
 
 ## Explicitly NOT delivered / acceptance status
 
@@ -30,8 +39,8 @@ This checks final content drift, not every intermediate historical edit.
 2. **PR CI integration: NOT IMPLEMENTED.** No workflow changed. The CLI requires
    an explicit inventory and cannot silently pass an empty default inventory.
 3. **Capture-written, authenticated provenance: NOT IMPLEMENTED.** Hashes detect
-   artifact edits only while the recorded digest is unchanged. Updating the
-   digest and commit by hand can still pass; this primitive is not an attestor.
+   artifact edits only while the recorded digest is unchanged. Updating both
+   digests by hand can still pass this primitive; it is not an attestor.
 4. **First three artifacts: NOT REGISTERED.** At assigned HEAD the golden
    manifest is `tests/golden_baselines/manifest.json`, schema 1,
    `m1-pre-cutover-v1`, not v2. `quality/reachability-baseline.json` and
