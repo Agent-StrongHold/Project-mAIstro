@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from maistro.decisions.executor import run_with_timeout
@@ -23,6 +23,13 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT_MS = 100.0
+
+#: `ScoredDecision.fallback_reason` values the sidecar scorer sets when the
+#: deterministic scorer answered in its place.
+SIDECAR_TIMEOUT_REASON = "sidecar_timeout"
+SIDECAR_ERROR_REASON = "sidecar_error"
+#: The same, for an in-process ONNX session that overran its budget.
+ONNX_TIMEOUT_REASON = "onnx_timeout"
 
 
 def _deterministic_score(ctx: DecisionContext, candidate: RoutingCandidate) -> ScoredOption:
@@ -143,11 +150,17 @@ class SidecarDecisionScorer:
         try:
             body = await run_with_timeout(_call, timeout_ms=self._timeout_ms)
         except (TimeoutError, OSError, json.JSONDecodeError, KeyError, ValueError) as exc:
-            logger.warning("sidecar decision scorer failed: %s", exc)
-            return await self._fallback.score(
-                ctx,
-                candidates,
+            # The reason travels on the decision, not only in the log: a caller
+            # that records propensity can then tell a scored choice from one the
+            # deterministic fallback made because the sidecar did not answer.
+            reason = (
+                SIDECAR_TIMEOUT_REASON
+                if isinstance(exc, TimeoutError)
+                else f"{SIDECAR_ERROR_REASON}:{type(exc).__name__}"
             )
+            logger.warning("sidecar decision scorer failed (%s): %s", reason, exc)
+            decision = await self._fallback.score(ctx, candidates)
+            return replace(decision, fallback_reason=reason)
         options = tuple(
             ScoredOption(
                 option_id=str(item["model_id"]),
@@ -174,6 +187,7 @@ class OnnxCpuDecisionScorer:
 
     session_runner: Callable[[list[float]], list[float]]
     feature_dim: int = 8
+    timeout_ms: float = DEFAULT_TIMEOUT_MS
 
     async def score(
         self,
@@ -188,7 +202,18 @@ class OnnxCpuDecisionScorer:
         ]
         while len(features) < self.feature_dim:
             features.append(0.0)
-        logits = self.session_runner(features[: self.feature_dim])
+        model_input = features[: self.feature_dim]
+
+        def _infer() -> list[float]:
+            return self.session_runner(model_input)
+
+        # Inference is CPU-bound: it runs on the executor, under the same
+        # budget as the sidecar, so a slow session cannot stall the event loop.
+        try:
+            logits = await run_with_timeout(_infer, timeout_ms=self.timeout_ms)
+        except TimeoutError:
+            logger.warning("onnx decision scorer exceeded %.0f ms", self.timeout_ms)
+            return build_scored_decision(ctx, candidates, fallback_reason=ONNX_TIMEOUT_REASON)
         options: list[ScoredOption] = []
         for idx, candidate in enumerate(candidates):
             log_odds = logits[idx] if idx < len(logits) else 0.0
