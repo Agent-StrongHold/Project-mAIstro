@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -42,8 +43,23 @@ def _deserialize_state(raw: str, *, head: LinearThompsonSamplingHead) -> Prefere
     )
 
 
+def _copy_state(state: PreferenceHeadState) -> PreferenceHeadState:
+    """A head that shares no list with ``state``."""
+    return replace(
+        state,
+        theta=list(state.theta),
+        precision=list(state.precision),
+        global_prior=list(state.global_prior),
+    )
+
+
 class InMemoryPreferenceStore:
-    """Homelab / test store."""
+    """Homelab / test store.
+
+    Heads are copied on the way in and on the way out, as the durable twins do
+    by serialising: a caller editing a loaded head changes nothing stored until
+    it saves, and the version check compares against what was last saved.
+    """
 
     def __init__(self, *, feature_dim: int = 8) -> None:
         self._head = LinearThompsonSamplingHead(feature_dim=feature_dim)
@@ -52,7 +68,8 @@ class InMemoryPreferenceStore:
         self._session_drafts: dict[tuple[str, str], PreferenceHeadState] = {}
 
     async def load_head(self, user_id: str) -> PreferenceHeadState:
-        return self._states.get(user_id, self._head.cold_start())
+        stored = self._states.get(user_id)
+        return self._head.cold_start() if stored is None else _copy_state(stored)
 
     async def save_head(
         self,
@@ -64,7 +81,7 @@ class InMemoryPreferenceStore:
         current = self._states.get(user_id)
         if current is not None and current.version != expected_version:
             return False
-        self._states[user_id] = state
+        self._states[user_id] = _copy_state(state)
         return True
 
     async def append_feedback(self, event: FeedbackEvent) -> None:
