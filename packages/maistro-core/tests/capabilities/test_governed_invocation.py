@@ -648,6 +648,7 @@ async def test_durable_approval_lifecycle_digest_statuses_and_reevaluation() -> 
             request={"payload": "d"},
             verdict=PolicyVerdict(Decision.REQUIRE_APPROVAL, reason="r", rule="g"),
             policy_event=policy_ev,
+            actor_id="",
             existing=None,
         )
 
@@ -716,6 +717,7 @@ async def test_governed_invocation_identity_checks_reconciliation_and_kwonly_con
             await service._handle_existing_approval(
                 approval=fake_approval,
                 request_digest=approval_request_digest({"k": 1}),
+                required_assurance="",
                 binding=_binding(),
                 run_id="run-fake",
                 node_run_id="nr-fake",
@@ -725,6 +727,7 @@ async def test_governed_invocation_identity_checks_reconciliation_and_kwonly_con
                 request={"k": 1},
                 verdict=PolicyVerdict(Decision.REQUIRE_APPROVAL, reason="r", rule="g"),
                 policy_event=fake_policy_ev,
+                actor_id="",
             )
 
     # Resolver error before invocation persistence hits invocation is None guard cleanly
