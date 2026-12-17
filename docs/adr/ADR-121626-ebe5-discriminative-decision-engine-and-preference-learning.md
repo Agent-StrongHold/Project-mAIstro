@@ -37,7 +37,12 @@ contracts:
   - behavioral
   - boundary
 tests:
-  - packages/maistro-core/tests/decisions/
+  - packages/maistro-core/tests/decisions/test_decision_scorer_contract.py
+  - packages/maistro-core/tests/decisions/test_linear_ts_personalization.py
+  - packages/maistro-core/tests/decisions/test_nightly_refit_and_promotion.py
+  - packages/maistro-core/tests/decisions/test_preference_store_twins.py
+  - packages/maistro-core/tests/decisions/test_speculative_routing.py
+  - packages/hive-conductor/backend/tests/test_decision_routing_routes.py
   - formal/models/test_decision_engine_invariants.py
 layer: Orchestration
 owners:

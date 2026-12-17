@@ -26,14 +26,9 @@ blocks: []
 blocked-by: []
 contracts:
   - behavioral
-  - cross-service
+  - boundary
 tests:
   - packages/hive-conductor/backend/tests/test_decision_routing_routes.py
-  - packages/hive-conductor/frontend/tests/decisionDock.test.ts
-ac-modules:
-  AC-1: '@flat/hive-conductor/routes.decision_routing'
-  AC-2: '@flat/hive-conductor/frontend.decision_dock'
-  AC-3: '@flat/hive-conductor/routes.profile_preferences'
 layer: UserClient
 owners:
   - '@BlakeMatthews-dev'
@@ -76,14 +71,23 @@ Actor labels follow Workshop grammar: `You` / `Agent` / `Gate` / `System`.
 
 ## Acceptance criteria
 
-- **AC-1 (Visible staging):** Badge and card show model, reason, live switcher from `GET /v1/settings/models`.
-- **AC-2 (Editable brief & chips):** Edits emit structured feedback before dispatch; Assist respects confirm steps.
-- **AC-3 (Transparency & reset):** Inspect shows summary; reset clears personal head only.
+None of these is proven yet. The HTTP routes exist and are tested; the
+Workshop surfaces the criteria describe do not, and each says what is missing.
+
+<!-- ac-state: unproven AC-1 - the staging route returns model, reason and propensity (tested), but the dock shows a badge only: no delegation card and no model switcher -->
+- [ ] **AC-1** (Visible staging): Badge and card show model, reason, live switcher from
+  `GET /v1/settings/models`.
+<!-- ac-state: unproven AC-2 - the feedback route records structured feedback (tested), but no editable brief or context chips exist to emit it -->
+- [ ] **AC-2** (Editable brief & chips): Edits emit structured feedback before dispatch; Assist
+  respects confirm steps.
+<!-- ac-state: unproven AC-3 - the inspect and reset routes work and reset clears only the caller's head (tested), but there is no Inspect view in the Workshop -->
+- [ ] **AC-3** (Transparency & reset): Inspect shows summary; reset clears personal head only.
 
 ## Testing
 
-- Backend route tests with auth lanes; frontend unit tests for dock components.
-- Cross-package OpenAPI contract test vs `maistro-core` decision types.
+- Backend route tests with auth lanes and request-body validation.
+- Not yet written: frontend unit tests for dock components, and a cross-package OpenAPI
+  contract test against the `maistro-core` decision types.
 
 ## Open questions
 

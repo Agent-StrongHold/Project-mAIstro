@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import math
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from maistro.decisions.utility import MULTIPLIER_MAX, MULTIPLIER_MIN, preference_multiplier
+
+pytestmark = [pytest.mark.contract("behavioral")]
 
 
 @settings(max_examples=200, deadline=None)

@@ -19,8 +19,7 @@ related:
 supersedes: []
 blocks: []
 blocked-by: []
-contracts:
-  - boundary
+contracts: []
 tests: []
 layer: Evolve
 owners:
@@ -53,8 +52,11 @@ Implementation lives outside hot-path request handling (batch pipeline + artifac
 
 ## Acceptance criteria
 
-- **AC-1:** Distilled artifact passes ONNX/sidecar contract tests in `test_decision_scorer_contract.py`.
-- **AC-2:** Calibration evaluation on held-out replay slice meets ECE cap.
+<!-- ac-state: unproven AC-1 - deferred: no distilled artifact exists -->
+- [ ] **AC-1** Distilled artifact passes ONNX/sidecar contract tests in
+  `test_decision_scorer_contract.py`.
+<!-- ac-state: unproven AC-2 - deferred: no replay slice or evaluation exists -->
+- [ ] **AC-2** Calibration evaluation on held-out replay slice meets ECE cap.
 
 ## Testing
 

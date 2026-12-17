@@ -28,12 +28,9 @@ contracts:
   - behavioral
 tests:
   - packages/maistro-core/tests/decisions/test_speculative_routing.py
-  - packages/maistro-core/tests/classifier/test_complexity.py
+  - packages/maistro-core/tests/classifier/test_complexity_helpers.py
 ac-modules:
-  AC-1: '@flat/maistro-core/decisions.routing'
-  AC-2: '@flat/maistro-core/decisions.speculative'
-  AC-3: '@flat/maistro-core/decisions.speculative'
-  AC-4: '@flat/maistro-core/classifier.complexity'
+  AC-4: maistro.classifier.complexity
 layer: Orchestration
 owners:
   - '@BlakeMatthews-dev'
@@ -79,11 +76,19 @@ Word count feeds features only; short prompts may still escalate when tools/scor
 
 ## Acceptance criteria
 
-- **AC-1 (Cache hysteresis):** Sticky coordinator unless hysteresis gain or high-precision tool
-  pack mount forces restage.
-- **AC-2 (Zero duplicate side effects):** Aborted speculation emits no UI tokens and no tool calls.
-- **AC-3 (Asymmetric speculation):** Parallel prefill only from cheap coordinator tiers.
-- **AC-4 (Short prompts):** Under-15-word prompts are not hard-forced to `"simple"` label.
+Ticked criteria are proven by a passing test on a module something running
+imports. The rest are not yet true of the product, and each says what is
+missing.
+
+<!-- ac-state: unproven AC-1 - Trigger 1 holds the staged coordinator and restages on a tool-pack mount (tested), but Trigger 2 in live mode takes the scorer's choice without applying the hysteresis margin, and no request path calls it -->
+- [ ] **AC-1** (Cache hysteresis): Sticky coordinator unless hysteresis gain or high-precision
+  tool pack mount forces restage.
+<!-- ac-state: unproven AC-2 - the buffer releases nothing once aborted (tested), but no speculative stream exists to feed it, so there is no emission path to observe -->
+- [ ] **AC-2** (Zero duplicate side effects): Aborted speculation emits no UI tokens and no
+  tool calls.
+<!-- ac-state: unproven AC-3 - nothing starts a speculative prefill on Send, from any tier -->
+- [ ] **AC-3** (Asymmetric speculation): Parallel prefill only from cheap coordinator tiers.
+- [x] **AC-4** (Short prompts): Under-15-word prompts are not hard-forced to `"simple"` label.
 
 ## Testing
 

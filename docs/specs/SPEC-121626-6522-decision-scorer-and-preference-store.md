@@ -27,19 +27,14 @@ blocks: []
 blocked-by: []
 contracts:
   - behavioral
-  - boundary
 tests:
   - packages/maistro-core/tests/decisions/test_decision_scorer_contract.py
   - packages/maistro-core/tests/decisions/test_linear_ts_personalization.py
   - packages/maistro-core/tests/decisions/test_nightly_refit_and_promotion.py
   - packages/maistro-core/tests/decisions/test_preference_store_twins.py
 ac-modules:
-  AC-1: '@flat/maistro-core/decisions.scorer'
-  AC-2: '@flat/maistro-core/decisions.linear_ts'
-  AC-3: '@flat/maistro-core/decisions.executor'
-  AC-4: '@flat/maistro-core/classifier.logging'
-  AC-5: '@flat/maistro-core/decisions.refit'
-  AC-6: '@flat/maistro-core/decisions.preference_store'
+  AC-1: maistro.decisions.scorer
+  AC-3: maistro.decisions.executor
 layer: Orchestration
 owners:
   - '@BlakeMatthews-dev'
@@ -88,16 +83,26 @@ the asyncio loop or bypassing policy filters. This spec defines protocols and pe
 
 ## Acceptance criteria
 
-- **AC-1 (Dynamic catalog):** Scoring accepts arbitrary runtime `ModelCandidate` lists; no code
-  change when catalog changes.
-- **AC-2 (Policy & quota dominance):** Filtered candidates never selected; utility multiplier in
-  `[0.5, 2.0]`.
-- **AC-3 (Non-blocking & timeout):** Scorer uses thread pool; >100 ms timeout → deterministic
-  fallback with structured reason.
-- **AC-4 (Propensity logging):** Each decision logs chosen option, propensity, reasons, family.
-- **AC-5 (Learning & promotion):** Rank-1 update on override; nightly refit applies decay,
+Ticked criteria are proven by a passing test on a module something running
+imports. The rest are not yet true of the product, and each says what is
+missing.
+
+- [x] **AC-1** (Dynamic catalog): Scoring accepts arbitrary runtime `ModelCandidate` lists; no
+  code change when catalog changes.
+<!-- ac-state: unproven AC-2 - the multiplier bound holds in router/scorer.py and decisions/utility.py (tested), but the coordinator returns the held coordinator without checking it is still among the candidates, and the sidecar scorer's chosen_id is not checked against them either -->
+- [ ] **AC-2** (Policy & quota dominance): Filtered candidates never selected; utility
+  multiplier in `[0.5, 2.0]`.
+- [x] **AC-3** (Non-blocking & timeout): Scorer uses thread pool; >100 ms timeout →
+  deterministic fallback with structured reason.
+<!-- ac-state: unproven AC-4 - a record is written on both triggers (tested), but when the held coordinator overrides the scorer the logged propensity is the scorer's for a different option, and the records are kept only in process memory -->
+- [ ] **AC-4** (Propensity logging): Each decision logs chosen option, propensity, reasons,
+  family.
+<!-- ac-state: unproven AC-5 - the rank-1 update runs on the feedback route, but nothing schedules the nightly refit (maistro.decisions.refit and .nightly have no importer), the refit is a single pass rather than a ridge solve, and its default promotion baseline is the candidate's own metrics -->
+- [ ] **AC-5** (Learning & promotion): Rank-1 update on override; nightly refit applies decay,
   conflict prune, 0.2× silent approvals; promotion blocked on holdout or ECE regression.
-- **AC-6 (Persistence & reset):** PG/SQLite twins agree; reset zeros user head to global prior.
+<!-- ac-state: unproven AC-6 - the memory, SQLite and PostgreSQL stores pass one conformance suite, but no running path constructs a durable one: the Workspace service holds an in-memory store, so learned heads do not survive a restart -->
+- [ ] **AC-6** (Persistence & reset): PG/SQLite twins agree; reset zeros user head to global
+  prior.
 
 ## Testing
 
