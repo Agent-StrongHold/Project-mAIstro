@@ -256,7 +256,7 @@ Feature: Builders named-ops and strict tool decode
     When the same tool name and args digest occur 4 times in one turn without state change
     Then the turn ends failed before MAX_STEPS_PER_TURN if needed
 
-Feature: Model packs and inferred trust cap
+Rule: Model packs and inferred trust cap
 
   @AC-4
   Scenario: Inferred pack cannot auto-run mutating tools
@@ -277,7 +277,7 @@ Feature: Model packs and inferred trust cap
     When validating pack C
     Then validation fails with cycle or depth exceeded
 
-Feature: Compound bash and permissions
+Rule: Compound bash and permissions
 
   @AC-7
   Scenario: Compound command uses most restrictive fragment verdict
@@ -298,7 +298,7 @@ Feature: Compound bash and permissions
     When intersect_permissions runs
     Then effective table denies git_push
 
-Feature: Hunk approval and Pack Refinery
+Rule: Hunk approval and Pack Refinery
 
   @AC-10
   Scenario: Rejected hunks are omitted from apply
