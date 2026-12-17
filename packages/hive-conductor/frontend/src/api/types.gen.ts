@@ -1088,6 +1088,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/chat/turns/{turn_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Chat Turn Status
+         * @description Check one client turn/request ID's server status before retrying (#2809 AC2).
+         *
+         *     Scoped strictly to the authenticated actor: unknown or foreign turn IDs
+         *     return 404 (no existence oracle).
+         */
+        get: operations["get_chat_turn_status_v1_chat_turns__turn_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/chat/workflows/run": {
         parameters: {
             query?: never;
@@ -6690,6 +6713,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/place": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Place Project View Adaptive
+         * @description Governed 'bring it here' adaptive placement for one worksurface view (#2809).
+         *
+         *     Routes through `#2806`'s `compose_adaptive_scope` under `_save_lock`,
+         *     respects Lock protection and dirty-input boundaries, prefers an already
+         *     open matching panel, refuses silent eviction when both adaptive slots are
+         *     full, and returns a surgical undo token with provenance.
+         */
+        post: operations["place_project_view_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_views__view_id__adaptive_place_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Project View Adaptive
+         * @description Surgically undo a still-matching adaptive placement without reverting external work (#2809).
+         */
+        post: operations["undo_project_view_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_views__view_id__adaptive_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/views/{view_id}/close": {
         parameters: {
             query?: never;
@@ -9876,6 +9944,50 @@ export interface components {
             tagline: string;
         };
         /**
+         * PlaceAdaptiveBody
+         * @description Governed 'bring it here' adaptive placement request (#2809).
+         *
+         *     Every module, representation, config and binding is validated against the
+         *     hosted module registry; arbitrary URLs and client-supplied operations have
+         *     nowhere to land.
+         */
+        PlaceAdaptiveBody: {
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
+            /** Dirtyregionids */
+            dirtyRegionIds?: string[];
+            /** Expectedrevision */
+            expectedRevision?: number | null;
+            /**
+             * Forcenewslot
+             * @default false
+             */
+            forceNewSlot: boolean;
+            /** Idempotencykey */
+            idempotencyKey?: string | null;
+            /** Module */
+            module: string;
+            /** Reason */
+            reason?: string | null;
+            /** Replaceregionid */
+            replaceRegionId?: string | null;
+            /** Representation */
+            representation?: string | null;
+            /** Requestid */
+            requestId?: string | null;
+            /** Resourceid */
+            resourceId?: string | null;
+            /**
+             * Resourcetype
+             * @default none
+             */
+            resourceType: string;
+            /** Runid */
+            runId?: string | null;
+        };
+        /**
          * PriorityOverrideBody
          * @description Personal Eisenhower quadrant override (#2807). Default scope is item-only.
          */
@@ -10676,6 +10788,20 @@ export interface components {
          * @enum {string}
          */
         TrustTier: "t0" | "t1" | "t2" | "t3" | "skull";
+        /**
+         * UndoAdaptiveBody
+         * @description Surgical undo of one still-matching adaptive placement (#2809).
+         */
+        UndoAdaptiveBody: {
+            /** Dirtyregionids */
+            dirtyRegionIds?: string[];
+            /** Expectedrevision */
+            expectedRevision?: number | null;
+            /** Idempotencykey */
+            idempotencyKey?: string | null;
+            /** Undotoken */
+            undoToken: string;
+        };
         /** UpdateAgentBody */
         UpdateAgentBody: {
             /** Capabilities */
@@ -13152,6 +13278,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_chat_turn_status_v1_chat_turns__turn_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -23315,6 +23474,84 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["AdaptiveComposeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    place_project_view_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_views__view_id__adaptive_place_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+                view_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaceAdaptiveBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_project_view_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_views__view_id__adaptive_undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+                view_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndoAdaptiveBody"];
             };
         };
         responses: {

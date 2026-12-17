@@ -186,6 +186,7 @@ export default function ProjectHost() {
         key={`${workspaceId}:${projectId}:${contextEpoch}:${compositionEpoch}`}
         workspaceId={workspaceId}
         projectId={projectId}
+        projectName={project.name}
       />
       <ProjectCompositionSurface
         workspaceId={workspaceId}
