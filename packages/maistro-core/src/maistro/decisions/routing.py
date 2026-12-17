@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from maistro.classifier.logging import ClassifierLogger
 from maistro.decisions.linear_ts import LinearThompsonSamplingHead
@@ -14,12 +15,11 @@ from maistro.decisions.types import (
     DecisionContext,
     DecisionFamily,
     DecisionPropensityRecord,
-    PreferenceHeadState,
     RoutingCandidate,
 )
-from maistro.decisions.utility import preference_multiplier
-from maistro.types.config import RoutingConfig
-from maistro.types.model import ModelCandidate
+
+if TYPE_CHECKING:
+    from maistro.protocols.decision import DecisionScorer
 
 
 class RoutingMode(StrEnum):
@@ -43,12 +43,12 @@ class DecisionRoutingCoordinator:
     def __init__(
         self,
         *,
-        scorer: DeterministicFallbackScorer | None = None,
+        scorer: DecisionScorer | None = None,
         head: LinearThompsonSamplingHead | None = None,
         classifier_logger: ClassifierLogger | None = None,
         mode: RoutingMode | None = None,
     ) -> None:
-        self._scorer = scorer or DeterministicFallbackScorer()
+        self._scorer: DecisionScorer = scorer or DeterministicFallbackScorer()
         self._head = head or LinearThompsonSamplingHead(feature_dim=8)
         raw_mode = os.environ.get("DECISION_ROUTING_MODE", RoutingMode.LIVE.value)
         self._mode = mode or RoutingMode(
@@ -148,25 +148,6 @@ class DecisionRoutingCoordinator:
         self._log_propensity(ctx, snapshot, decision.family)
         return snapshot, buffer
 
-    def apply_preference_to_router_score(
-        self,
-        base_score: float,
-        ctx: DecisionContext,
-        state_theta: list[float] | None = None,
-    ) -> float:
-        cold = self._head.cold_start()
-        theta = state_theta or cold.theta
-        features = self._features(ctx)
-        utility_state = PreferenceHeadState(
-            theta=list(theta),
-            precision=list(cold.precision),
-            version=cold.version,
-            global_prior=list(cold.global_prior),
-            updated_at=cold.updated_at,
-        )
-        mult = preference_multiplier(1.0, self._head.utility(utility_state, features))
-        return base_score * mult
-
     def _log_propensity(
         self,
         ctx: DecisionContext,
@@ -187,30 +168,3 @@ class DecisionRoutingCoordinator:
             shadow_mode=self._mode is RoutingMode.SHADOW,
         )
         self._logger.log_decision_propensity(record)
-
-
-def score_with_preference(
-    *,
-    model_id: str,
-    model_cfg: object,
-    provider_cfg: object,
-    intent: object,
-    routing_cfg: RoutingConfig,
-    usage_pct: float,
-    preference_multiplier_value: float = 1.0,
-) -> ModelCandidate | None:
-    """Score via router/scorer with optional bounded personalization multiplier."""
-    # Imported here, not at module top: maistro.router.scorer reads its
-    # multiplier bounds from maistro.decisions.utility, and importing that runs
-    # this package's __init__, which imports this module.
-    from maistro.router.scorer import score_candidate
-
-    return score_candidate(
-        model_id=model_id,
-        model_cfg=model_cfg,  # type: ignore[arg-type]
-        provider_cfg=provider_cfg,  # type: ignore[arg-type]
-        intent=intent,  # type: ignore[arg-type]
-        routing_cfg=routing_cfg,
-        usage_pct=usage_pct,
-        preference_multiplier=preference_multiplier_value,
-    )

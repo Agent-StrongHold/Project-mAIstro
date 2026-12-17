@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 if TYPE_CHECKING:
     from maistro.decisions.types import (
         DecisionContext,
-        DecisionPropensityRecord,
         FeedbackEvent,
         PreferenceHeadState,
         RoutingCandidate,
@@ -64,10 +63,3 @@ class PreferenceStore(Protocol):
     async def list_feedback_since(
         self, user_id: str, *, limit: int = 500
     ) -> list[FeedbackEvent]: ...
-
-
-@runtime_checkable
-class DecisionAuditSink(Protocol):
-    """Structured propensity logging for offline replay."""
-
-    def log_propensity(self, record: DecisionPropensityRecord) -> None: ...
