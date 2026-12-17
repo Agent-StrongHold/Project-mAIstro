@@ -15,7 +15,10 @@ import {
   openChatStream,
   sessionsListPath,
 } from "../lib/chatSessions";
+import { regionTitle } from "../lib/composition";
+import { isFrameForActiveContext, shouldSubmitComposerKey } from "../lib/dictation";
 import { useWorkspaces } from "../context/WorkspaceContext";
+import { useWorksurfaceContext } from "../lib/worksurfaceState";
 
 /**
  * Persistent Workshop Agent shell surface (#2549, Slice B).
@@ -85,6 +88,7 @@ function WorkspaceAgentConversation({
   initialPrompt?: string | null;
   onPromptConsumed?: () => void;
 }) {
+  const { active: worksurface } = useWorksurfaceContext();
   const [model, setModel] = useState("");
   const [modelsLoaded, setModelsLoaded] = useState(false);
   const [session, setSession] = useState<ChatSessionSummary | null>(null);
@@ -98,6 +102,11 @@ function WorkspaceAgentConversation({
   const abortRef = useRef<AbortController | null>(null);
   const epochRef = useRef(0);
   const sendInFlightRef = useRef(false);
+  const composingRef = useRef(false);
+  const worksurfaceRef = useRef(worksurface);
+  useEffect(() => {
+    worksurfaceRef.current = worksurface;
+  }, [worksurface]);
 
   // Model catalog: first entry, same resolution as the Chat page.
   useEffect(() => {
@@ -244,6 +253,15 @@ function WorkspaceAgentConversation({
         );
       };
 
+      const activeWs = worksurfaceRef.current;
+      const scopedWs = activeWs && activeWs.workspaceId === workspaceId ? activeWs : null;
+      const originProject = scopedWs?.projectId ?? null;
+      const originView = scopedWs?.viewId ?? null;
+      const requestId = `dock-${generateId().slice(0, 12)}`;
+      const selectedRegion = scopedWs
+        ? scopedWs.regions.find((r) => scopedWs.selectedInstanceIds.includes(r.id))
+        : undefined;
+
       try {
         const res = await openChatStream(
           {
@@ -251,7 +269,22 @@ function WorkspaceAgentConversation({
             messages: outbound,
             workspace_id: workspaceId,
             session_id: sessionId,
+            project_id: originProject ?? undefined,
+            view_id: originView ?? undefined,
+            request_id: requestId,
             turn_id: generateId(),
+            worksurface_context: scopedWs
+              ? {
+                  workspace_id: workspaceId,
+                  project_id: scopedWs.projectId,
+                  view_id: scopedWs.viewId,
+                  layout_revision: scopedWs.layoutRevision,
+                  selection_ref: selectedRegion?.id,
+                  selection_label: selectedRegion ? regionTitle(selectedRegion) : undefined,
+                  request_id: requestId,
+                  input_mode: "text",
+                }
+              : undefined,
           },
           abort.signal,
         );
@@ -277,6 +310,26 @@ function WorkspaceAgentConversation({
             try {
               evt = JSON.parse(payload) as ChatStreamFrame;
             } catch {
+              continue;
+            }
+            const cur = worksurfaceRef.current;
+            if (
+              originProject &&
+              !isFrameForActiveContext(
+                evt.context,
+                {
+                  workspaceId,
+                  projectId: cur?.projectId ?? null,
+                  viewId: cur?.viewId ?? null,
+                },
+                {
+                  workspaceId,
+                  projectId: originProject,
+                  viewId: originView,
+                },
+              )
+            ) {
+              // Late frame from an earlier Project/view — do not bind to new view (#2809 AC3).
               continue;
             }
             if (evt.type === "status") {
@@ -383,6 +436,23 @@ function WorkspaceAgentConversation({
       )}
       {session && (
         <>
+          {worksurface && worksurface.workspaceId === workspaceId && (
+            <div className="agent-dock-context-bar" data-testid="agent-dock-worksurface-context">
+              <span>
+                Context: {worksurface.projectName} &#8250; {worksurface.viewTitle} &#183; rev{" "}
+                {worksurface.layoutRevision}
+              </span>
+              {worksurface.selectedInstanceIds.length > 0 && (
+                <button
+                  type="button"
+                  className="worksurface-chip-clear"
+                  onClick={worksurface.onClearSelection}
+                >
+                  Clear focus
+                </button>
+              )}
+            </div>
+          )}
           <div className="agent-dock-messages" role="log" aria-live="polite" aria-label="Workshop Agent messages">
             {turns.length === 0 && (
               <div className="agent-dock-empty" role="status">
@@ -429,8 +499,14 @@ function WorkspaceAgentConversation({
               placeholder={canCompose ? "Message your Workshop Agent…" : "Workshop Agent unavailable"}
               aria-label="Message the Workshop Agent"
               onChange={(e) => setInput(e.target.value)}
+              onCompositionStart={() => {
+                composingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                composingRef.current = false;
+              }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (shouldSubmitComposerKey(e, composingRef.current)) {
                   e.preventDefault();
                   void send(input);
                 }
