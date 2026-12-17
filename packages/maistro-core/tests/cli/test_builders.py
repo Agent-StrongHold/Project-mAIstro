@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 import typer
 
+from maistro.builders import hunk_apply as _real_hunk_apply
 from maistro.cli._builders import _launch_app, builders_main
 
 
@@ -416,8 +417,11 @@ def _install_bootstrap_stubs(monkeypatch: pytest.MonkeyPatch) -> dict[str, objec
         def __init__(self, work_dir: object) -> None:
             recorded["sandboxes"].append(work_dir)  # type: ignore[union-attr]
 
+    turn_context = object()
+
     class _AgentLoopConfig:
-        pass
+        def __init__(self, turn_context: object = None) -> None:
+            self.turn_context = turn_context
 
     class _ResponsesAPICallable:
         pass
@@ -474,6 +478,11 @@ def _install_bootstrap_stubs(monkeypatch: pytest.MonkeyPatch) -> dict[str, objec
         sys.modules,
         "maistro.builders.session",
         _module("maistro.builders.session", BuilderSession=_BuilderSession),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "maistro.builders.tool_dispatch",
+        _module("maistro.builders.tool_dispatch", turn_context_from_env=lambda: turn_context),
     )
     return recorded
 
@@ -569,10 +578,10 @@ class TestCodingScreenExecutesOnTheCanonicalSpine:
         assert [call["session_id"] for call in spine.calls] == ["session-1", "session-1"]
         assert [call["repo"] for call in spine.calls] == [str(tmp_path), str(tmp_path)]
         assert [call["prompt"] for call in spine.calls] == ["edit the file", "and again"]
-        # The system prompt plus the session's own ReAct history is what the
-        # canonical attempt executes — the TUI does not build a second one.
+        # The session's own ReAct history is what the canonical attempt
+        # executes. The TurnRunner supplies the system prompt, so the TUI adds
+        # none that would mask it.
         assert spine.calls[0]["messages"] == [
-            {"role": "system", "content": "You are a coding assistant."},
             {"role": "user", "content": "edit the file"},
         ]
         # The runner handed to the canonical executor is the cached TurnRunner
@@ -654,6 +663,53 @@ class TestCodingScreenExecutesOnTheCanonicalSpine:
         assert spine.opens == 1
         assert spine.closes == 1
         assert chat.lines == ["[red]Error: canonical admission refused[/red]"]
+
+
+class TestApplySettlesChangesAlreadyInTheDirectory:
+    """The session edits `work_dir` in place, so Apply must not replay its diff."""
+
+    def test_apply_keeps_the_edits_that_are_already_in_the_working_directory(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import subprocess
+
+        def _git(*args: str) -> str:
+            return subprocess.run(
+                ["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True
+            ).stdout
+
+        _git("init")
+        _git("config", "user.email", "builders@test.local")
+        _git("config", "user.name", "Builders Test")
+        target = tmp_path / "sample.txt"
+        target.write_text("alpha\nbravo\n", encoding="utf-8")
+        _git("add", "sample.txt")
+        _git("commit", "-m", "init")
+
+        _tui, screen, chat, _bar, _bootstrap = _drive_coding_screen(
+            monkeypatch, tmp_path, spine=_RecordingSpine(None)
+        )
+        screen.action_show_diff = lambda: None  # type: ignore[method-assign]
+        # The bootstrap stubs replace the `maistro.builders` package entry, so
+        # the real module Apply imports by name is put back explicitly. Without
+        # this the test passes only when another file has imported it first.
+        monkeypatch.setitem(sys.modules, "maistro.builders.hunk_apply", _real_hunk_apply)
+        # An agent turn edited the file in place; the pending diff is read back
+        # from the same directory, exactly as `_refresh_pending_diff` does.
+        target.write_text("alpha\nagent-edit\nbravo\n", encoding="utf-8")
+        screen._pending_diff = _git("diff")
+
+        screen.action_apply_changes()
+
+        assert chat.lines == ["[green]Applied 1 hunk(s).[/green]"]
+        assert target.read_text(encoding="utf-8") == "alpha\nagent-edit\nbravo\n"
+        assert screen._pending_diff == ""
+
+        # A diff that no longer matches the directory is refused, not forced.
+        screen._pending_diff = "diff --git a/sample.txt b/sample.txt\n--- a/sample.txt\n+++ b/sample.txt\n@@ -1 +1 @@\n-nothing like the file\n+replacement\n"
+        screen.action_apply_changes()
+        assert chat.lines[-1].startswith("[red]Apply failed: ")
+        assert target.read_text(encoding="utf-8") == "alpha\nagent-edit\nbravo\n"
 
 
 class TestResumeCarriesTheCanonicalRunIdentity:

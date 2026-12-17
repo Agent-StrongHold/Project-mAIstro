@@ -247,6 +247,55 @@ async function stubProjectHost(
   await page.route(`**/v1/workspaces/${WS}/projects/${PROJ}/children`, (r: Route) =>
     r.fulfill({ json: [] }),
   );
+  const viewMeta = {
+    view_id: "view-overview",
+    workspace_id: WS,
+    project_id: PROJ,
+    owner_scope: "personal",
+    title: "Overview",
+    order: 0,
+    hidden: false,
+    layout_revision: 3,
+    updated_at: "2026-12-15T12:04:00Z",
+    created_at: "2026-12-15T12:04:00Z",
+  };
+  await page.route(`**/v1/workspaces/${WS}/projects/${PROJ}/composition/views`, (r: Route) =>
+    r.fulfill({
+      json: {
+        ok: true,
+        workspace_id: WS,
+        project_id: PROJ,
+        owner_scope: "personal",
+        revision: 3,
+        updatedAt: "2026-12-15T12:04:00Z",
+        baseline: {
+          revision: 0,
+          updatedAt: null,
+          adoptedRevision: 0,
+          hasNewerBaseline: false,
+        },
+        views: [viewMeta],
+      },
+    }),
+  );
+  await page.route(
+    `**/v1/workspaces/${WS}/projects/${PROJ}/composition/views/view-overview`,
+    (r: Route) =>
+      r.fulfill({
+        json: {
+          view: viewMeta,
+          workspace_id: WS,
+          project_id: PROJ,
+          view_id: viewMeta.view_id,
+          title: viewMeta.title,
+          revision: 3,
+          updatedAt: "2026-12-15T12:04:00Z",
+          regions: opts.regions,
+          modules: [],
+          preferences: {},
+        },
+      }),
+  );
   await page.route(`**/v1/workspaces/${WS}/projects/${PROJ}/composition`, (r: Route) =>
     r.fulfill({
       json: {
@@ -268,17 +317,21 @@ async function stubProjectHost(
       },
     }),
   );
+  const widgetDataResponse = {
+    workspace_id: WS,
+    project_id: PROJ,
+    instance_id: "wi-gh",
+    status:
+      opts.projection.status === "ok" || opts.projection.status === "empty" ? "ok" : "unavailable",
+    reason: opts.projection.reason ?? null,
+    data: opts.projection,
+  };
+  await page.route(
+    `**/v1/workspaces/${WS}/projects/${PROJ}/composition/views/*/widget-data/*`,
+    (r: Route) => r.fulfill({ json: { view_id: viewMeta.view_id, ...widgetDataResponse } }),
+  );
   await page.route(`**/v1/workspaces/${WS}/projects/${PROJ}/composition/widget-data/*`, (r: Route) =>
-    r.fulfill({
-      json: {
-        workspace_id: WS,
-        project_id: PROJ,
-        instance_id: "wi-gh",
-        status: opts.projection.status === "ok" || opts.projection.status === "empty" ? "ok" : "unavailable",
-        reason: opts.projection.reason ?? null,
-        data: opts.projection,
-      },
-    }),
+    r.fulfill({ json: widgetDataResponse }),
   );
   await page.route(`**/v1/workspaces/${WS}/projects/${PROJ}/github/worksurface*`, (r: Route) =>
     r.fulfill({ json: opts.projection }),

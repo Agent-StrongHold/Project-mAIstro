@@ -220,7 +220,7 @@ export function useWorkshopData(workspaceId: string | null): WorkshopDataState {
   }, [workspaceId, canReadAttention, canReadApprovals, canReadHitl]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => void refresh(), 0);
+    const timer = window.setTimeout(() => void refresh(), 0); // DevSkim: ignore DS172411 until 2027-12-31 — fixed callback, no string or request data reaches the timer
     return () => window.clearTimeout(timer);
   }, [refresh]);
 

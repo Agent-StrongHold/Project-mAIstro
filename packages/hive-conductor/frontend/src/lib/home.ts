@@ -19,6 +19,11 @@ export type HomeRegion = {
   module_version: string | null;
   representation: string | null;
   config: Record<string, unknown>;
+  slot_role?: "fixed" | "adaptive" | null;
+  adaptive_slot?: number | null;
+  col_span?: number | null;
+  min_cols?: number | null;
+  temporary?: boolean;
 };
 
 export type HomeLayout = {

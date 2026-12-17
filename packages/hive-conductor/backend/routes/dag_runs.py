@@ -250,26 +250,22 @@ async def _resolve_authorized_worktree_root(
     run_id: str,
     requested_root: str | None,
 ) -> Path:
-    # SECURITY-REVIEW: Enforce strict realpath containment within an authorized
-    # worktree root for this Run; arbitrary client paths always fail closed (403).
+    # SECURITY-REVIEW: The client may only name one of this Run's authorized
+    # roots. Its value is resolved and compared, and the path handed back is the
+    # server-side root itself, so nothing derived from the request is ever used
+    # for file access; any other value fails closed (403).
     authorized_roots = await _collect_authorized_worktree_roots(detail, run_id)
     if requested_root is not None:
         if not requested_root.strip():
             raise HTTPException(status_code=400, detail="worktree_root must be non-empty")
-        candidate = Path(os.path.realpath(Path(requested_root)))
-        if not authorized_roots:
-            raise HTTPException(
-                status_code=403,
-                detail="worktree_root is not authorized for this run",
-            )
-        if not candidate.is_dir() or not any(
-            candidate == root or candidate.is_relative_to(root) for root in authorized_roots
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail="worktree_root is not authorized for this run",
-            )
-        return candidate
+        requested = os.path.realpath(requested_root)
+        for root in authorized_roots:
+            if requested == str(root):
+                return root
+        raise HTTPException(
+            status_code=403,
+            detail="worktree_root is not authorized for this run",
+        )
 
     if not authorized_roots:
         raise HTTPException(
@@ -468,7 +464,7 @@ async def apply_run_hunks(
 
     Strictly scoped via ``visible_run_detail`` (404 outside Workspace boundary)
     and canonical Workspace role check (403 for read-only viewer role). Requires
-    explicit ``confirmed=True`` and validates ``worktree_root`` strictly inside
+    explicit ``confirmed=True`` and accepts ``worktree_root`` only when it names
     a server-authorized worktree for this Run before calling
     ``maistro.builders.hunk_apply.apply_selected_hunks``.
     """

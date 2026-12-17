@@ -7,11 +7,79 @@
 import type { HomeLayout, HomeRegion } from "./home";
 
 /** Which canonical host a composition belongs to. `home` is Workspace-wide;
- * `project` is one canonical Project of that Workspace (#38). */
+ * `project` is one canonical Project of that Workspace (#38), optionally
+ * addressed to one nested worksurface view (#2806). */
 export type CompositionScope = {
   host: "home" | "project";
   workspaceId: string;
   projectId?: string;
+  viewId?: string;
+};
+
+export type WorksurfaceViewMeta = {
+  view_id: string;
+  workspace_id: string;
+  project_id: string;
+  owner_scope: "personal" | "baseline";
+  title: string;
+  order: number;
+  hidden: boolean;
+  layout_revision: number;
+  updated_at: string;
+  created_at: string;
+};
+
+export type WorksurfaceBaselineStatus = {
+  revision: number;
+  updatedAt: string | null;
+  adoptedRevision: number;
+  hasNewerBaseline: boolean;
+};
+
+export type WorksurfaceViewsListing = {
+  ok?: boolean;
+  view_id?: string;
+  workspace_id: string;
+  project_id: string;
+  owner_scope: "personal" | "baseline";
+  revision: number;
+  updatedAt: string;
+  views: WorksurfaceViewMeta[];
+  baseline: WorksurfaceBaselineStatus;
+  modules?: CompositionModuleInfo[];
+};
+
+export type WorksurfaceViewDetail = {
+  view: WorksurfaceViewMeta;
+  revision: number;
+  updatedAt: string;
+  regions: HomeRegion[];
+};
+
+export type WorksurfaceBaselineDiff = {
+  workspace_id: string;
+  project_id: string;
+  baselineRevision: number;
+  personalRevision: number;
+  addedViews: { view_id: string; title: string; order: number; region_count: number }[];
+  removedViews: { view_id: string; title: string }[];
+  changedViews: { view_id: string; title: string; changes: string[] }[];
+  hasChanges: boolean;
+  excludedFromBaseline: string[];
+};
+
+export type WorksurfaceConflictState = {
+  label: string;
+  expectedRevision: number;
+  serverRevision: number;
+  serverRegions: HomeRegion[];
+  proposedSummary: string;
+  reapply: (nextRevision: number) => Promise<void>;
+};
+
+export type WorksurfaceWorkingState = {
+  scrollY: number;
+  selectedInstanceId: string | null;
 };
 
 export type CompositionModuleInfo = {
@@ -227,7 +295,11 @@ export function modulesCatalogPath(workspaceId: string): string {
 
 function scopeSuffix(scope: CompositionScope): string {
   if (scope.host === "project") {
-    return `projects/${encodeURIComponent(scope.projectId ?? "")}/composition`;
+    const base = `projects/${encodeURIComponent(scope.projectId ?? "")}/composition`;
+    if (scope.viewId) {
+      return `${base}/views/${encodeURIComponent(scope.viewId)}`;
+    }
+    return base;
   }
   return "home";
 }
@@ -254,4 +326,61 @@ export function widgetDataPath(scope: CompositionScope, instanceId: string): str
 
 export function projectPreferencesPath(workspaceId: string, projectId: string): string {
   return `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/composition/preferences`;
+}
+
+export function projectViewsPath(workspaceId: string, projectId: string): string {
+  return `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/composition/views`;
+}
+
+export function projectViewPath(workspaceId: string, projectId: string, viewId: string): string {
+  return `${projectViewsPath(workspaceId, projectId)}/${encodeURIComponent(viewId)}`;
+}
+
+export function projectViewActionPath(
+  workspaceId: string,
+  projectId: string,
+  viewId: string,
+  action: "rename" | "duplicate" | "reorder" | "close" | "layout",
+): string {
+  return `${projectViewPath(workspaceId, projectId, viewId)}/${action}`;
+}
+
+export function projectViewAdaptivePath(
+  workspaceId: string,
+  projectId: string,
+  viewId: string,
+  action: "compose" | "clear",
+): string {
+  return `${projectViewPath(workspaceId, projectId, viewId)}/adaptive/${action}`;
+}
+
+export function projectBaselinePath(
+  workspaceId: string,
+  projectId: string,
+  action: "diff" | "publish" | "adopt",
+): string {
+  return `${projectViewsPath(workspaceId, projectId)}/baseline/${action}`;
+}
+
+export function mintIdempotencyKey(prefix: string): string {
+  const rand =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().replace(/-/g, "").slice(0, 16)
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}-${rand}`;
+}
+
+/** Desktop 9-column fixed main-area span (#2806): mirrors the reference
+ * 3/6 upper split and 9-column lower editor while honoring stored `col_span`
+ * and `min_cols`. */
+export function fixedPanelColSpan(region: HomeRegion, fixedIndex: number): number {
+  const minCols = Math.max(1, Math.min(9, region.min_cols ?? 2));
+  if (typeof region.col_span === "number" && region.col_span >= 1 && region.col_span <= 9) {
+    return Math.max(minCols, region.col_span);
+  }
+  if (region.size === "2") return 9;
+  if (fixedIndex === 0) return Math.max(minCols, 3);
+  if (fixedIndex === 1) return Math.max(minCols, 6);
+  if (fixedIndex === 2) return 9;
+  return Math.max(minCols, 4);
 }

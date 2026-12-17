@@ -184,7 +184,7 @@ class _FakePgInvocationPool:
         if "WHERE status IN ($1,$2,$3)" in query:
             allowed = set(args)
             matches = [row for row in self._rows.values() if row["status"] in allowed]
-            return [_Row(payload=row["payload"]) for row in matches]
+            return [_Row(payload=row["payload"], scope_kind=row["scope_kind"]) for row in matches]
         if "effect_scope=$2" in query:
             run_id, scope_value, binding_id, effect_key = args
             scope_field = "effect_scope"
