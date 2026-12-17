@@ -44,7 +44,13 @@ class _CacheEntry:
 
 
 class SessionPrincipalCache:
-    """Bounded TTL cache keyed by ``token_hash`` with user-scoped eviction."""
+    """Bounded TTL cache keyed by ``token_hash`` with user-scoped eviction.
+
+    An entry's age counts from the database read that produced it. Serving or
+    refreshing an entry never makes it younger, so every session is read from
+    the database again at least once per TTL however busy it is. A TTL of zero
+    turns the cache off.
+    """
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -66,7 +72,7 @@ class SessionPrincipalCache:
             entry = self._entries.get(key)
             if entry is None:
                 return None
-            if self._ttl > 0 and (now - entry.cached_at) > self._ttl:
+            if self._ttl <= 0 or (now - entry.cached_at) > self._ttl:
                 self._remove_locked(key)
                 return None
             self._entries.move_to_end(key)
@@ -81,12 +87,31 @@ class SessionPrincipalCache:
         user_payload: dict[str, Any],
         user_active: bool,
         user_id: str,
+        from_database: bool = True,
     ) -> None:
+        """Store one resolved session.
+
+        ``from_database`` says whether the session and user were just read from
+        the database. When they were served from this cache instead, the call
+        only refreshes the contents of the entry that is still there and keeps
+        its age; if that entry has gone in the meantime (expired, evicted by an
+        invalidation), nothing is stored.
+        """
         if not session_id:
             return
         key = session_token_hash(session_id)
         now = time.monotonic()
         with self._lock:
+            if self._ttl <= 0:
+                self._remove_locked(key)
+                return
+            cached_at = now
+            if not from_database:
+                existing = self._entries.get(key)
+                if existing is None or (now - existing.cached_at) > self._ttl:
+                    self._remove_locked(key)
+                    return
+                cached_at = existing.cached_at
             if key in self._entries:
                 self._remove_locked(key)
             while len(self._entries) >= self._max_entries:
@@ -97,7 +122,7 @@ class SessionPrincipalCache:
                 session=session,
                 user_payload=dict(user_payload),
                 user_active=user_active,
-                cached_at=now,
+                cached_at=cached_at,
             )
             self._user_index.setdefault(user_id, set()).add(key)
 

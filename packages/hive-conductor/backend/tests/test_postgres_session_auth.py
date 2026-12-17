@@ -25,6 +25,7 @@ from middleware.auth import AuthMiddleware, resolve_principal_async
 from routes import auth as auth_routes
 from services import session_principal_cache as cache_mod
 from services import username_registry
+from services.conductor_persistence import StoredSessionTokenHash, session_token_hash
 from services.event_fanout import InProcessFanout, UserInvalidationEvent, set_event_fanout
 from services.session_principal_cache import get_session_principal_cache
 
@@ -790,3 +791,176 @@ async def test_elevation_is_visible_to_the_very_next_request(pg: PgConductor) ->
     assert elevate.status_code == 200
     assert elevate.json()["elevated_permissions"] == ["rsi.execute"]
     assert after.status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Session keys and the row keys they are stored under
+# ---------------------------------------------------------------------------
+
+
+def test_every_plain_string_is_hashed_into_a_row_key() -> None:
+    row_key = session_token_hash("cookie-alice")
+
+    assert row_key.startswith("sha256:")
+    assert len(row_key) == 71
+    # A plain string is hashed whatever it looks like, a row key included.
+    assert session_token_hash(row_key) != row_key
+    assert session_token_hash(str(StoredSessionTokenHash(row_key))) != row_key
+    # Only a key read back from the table is used as it stands.
+    assert session_token_hash(StoredSessionTokenHash(row_key)) == row_key
+    assert type(session_token_hash(StoredSessionTokenHash(row_key))) is str
+
+
+async def test_a_sessions_row_key_is_not_accepted_in_place_of_its_session_key(
+    pg: PgConductor,
+) -> None:
+    session_id = await pg.login(make_account("u-alice", "alice"), "cookie-alice")
+    row_key = session_token_hash(session_id)
+    assert row_key in pg.hub.tables["conductor_sessions"]
+
+    assert await auth_routes.get_current_user_async(row_key) is None
+    assert await pg.backend.get_session_with_user(row_key) is None
+    assert await pg.backend.contains("sessions", row_key) is False
+    async with pg.client(row_key) as client:
+        by_cookie = await client.get("/v1/profile")
+        await client.post("/v1/auth/logout")
+    async with pg.client() as client:
+        by_bearer = await client.get("/v1/profile", headers={"Authorization": f"Bearer {row_key}"})
+
+    assert by_cookie.status_code == 401
+    assert by_bearer.status_code == 401
+    # The session itself is untouched and its real key still resolves.
+    assert pg.session_row(session_id) is not None
+    principal = await auth_routes.get_current_user_async(session_id)
+    assert principal is not None
+    assert principal["id"] == "u-alice"
+
+
+async def test_sessions_listed_from_the_table_are_addressed_by_their_listed_key(
+    pg: PgConductor,
+) -> None:
+    await pg.login(make_account("u-alice", "alice"), "cookie-alice")
+    await pg.login(make_account("u-bob", "bob"), "cookie-bob")
+
+    listed = dict(await pg.backend.list_all_raw("sessions"))
+
+    assert sorted(listed) == sorted(
+        [session_token_hash("cookie-alice"), session_token_hash("cookie-bob")]
+    )
+    for key, raw in listed.items():
+        assert await pg.backend.contains("sessions", key) is True
+        assert await pg.backend.get_raw("sessions", key) == raw
+    alice_key = next(k for k in listed if k == session_token_hash("cookie-alice"))
+    await pg.backend.delete("sessions", alice_key)
+    assert pg.session_row("cookie-alice") is None
+    assert pg.session_row("cookie-bob") is not None
+
+
+async def test_revoking_a_tasks_elevation_reaches_every_stored_session(
+    pg: PgConductor, now: _Now
+) -> None:
+    expires = (now.value + timedelta(minutes=10)).isoformat()
+    for user_id, name, cookie in (
+        ("u-alice", "alice", "cookie-alice"),
+        ("u-bob", "bob", "cookie-bob"),
+    ):
+        account = make_account(user_id, name, permissions=["rsi.execute"])
+        await pg.add_account(account)
+        await pg.add_session(
+            cookie,
+            session_document(
+                account,
+                elevated_grants={"ops-console": ["rsi.execute"], "other-task": ["rsi.execute"]},
+                elevated_grant_expires={"ops-console": expires, "other-task": expires},
+            ),
+        )
+
+    revoked = await asyncio.to_thread(auth_routes.revoke_task_elevation_for_task, "ops-console")
+
+    assert revoked == 2
+    assert len(pg.hub.tables["conductor_sessions"]) == 2
+    for cookie in ("cookie-alice", "cookie-bob"):
+        stored = json.loads(await pg.backend.get_raw("sessions", cookie))
+        assert stored["elevated_grants"] == {"other-task": ["rsi.execute"]}
+        assert stored["elevated_grant_expires"] == {"other-task": expires}
+
+
+# ---------------------------------------------------------------------------
+# How long a cached session can outlive its row
+# ---------------------------------------------------------------------------
+
+
+async def test_session_removed_elsewhere_stops_resolving_within_one_ttl_however_busy_it_is(
+    pg: PgConductor, cache_clock: _CacheClock
+) -> None:
+    session_id = await pg.login(make_account("u-alice", "alice"), "cookie-alice")
+    assert await auth_routes.get_current_user_async(session_id) is not None
+
+    # Removed by another pod; no invalidation notice reaches this one.
+    await pg.backend.delete("sessions", session_id)
+    for _ in range(8):
+        cache_clock.value += 1.0
+        assert await auth_routes.get_current_user_async(session_id) is not None
+    assert pg.session_reads() == 1
+
+    cache_clock.value += 1.0
+    assert await auth_routes.get_current_user_async(session_id) is None
+    assert pg.session_reads() == 2
+    # And it stays refused: nothing put the entry back.
+    assert await auth_routes.get_current_user_async(session_id) is None
+
+
+async def test_with_the_cache_turned_off_every_resolution_reads_the_database(
+    pg: PgConductor, cache_clock: _CacheClock
+) -> None:
+    session_id = await pg.login(make_account("u-alice", "alice"), "cookie-alice")
+    cache = get_session_principal_cache()
+    cache.configure_ttl(0.0)
+    try:
+        assert await auth_routes.get_current_user_async(session_id) is not None
+        assert await auth_routes.get_current_user_async(session_id) is not None
+        assert pg.session_reads() == 2
+
+        await pg.backend.delete("sessions", session_id)
+        assert await auth_routes.get_current_user_async(session_id) is None
+    finally:
+        cache.configure_ttl(8.0)
+
+
+# ---------------------------------------------------------------------------
+# Signing everyone out
+# ---------------------------------------------------------------------------
+
+
+async def test_purging_every_session_takes_effect_on_the_very_next_request(
+    pg: PgConductor, cache_clock: _CacheClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services import event_fanout
+
+    alice = await pg.login(make_account("u-alice", "alice"), "cookie-alice")
+    bob = await pg.login(make_account("u-bob", "bob"), "cookie-bob")
+    assert await auth_routes.get_current_user_async(alice) is not None
+    assert await auth_routes.get_current_user_async(bob) is not None
+    assert get_session_principal_cache().get(alice) is not None
+    published: list[tuple[str, str, dict[str, str]]] = []
+    monkeypatch.setattr(
+        event_fanout,
+        "publish_user_event",
+        lambda event_type, user_id, *, version="", detail=None: published.append(
+            (event_type, user_id, dict(detail or {}))
+        ),
+    )
+
+    revoked = await asyncio.to_thread(stores.purge_all_sessions)
+
+    assert revoked == 2
+    assert pg.hub.tables["conductor_sessions"] == {}
+    # No time has passed: the cached copies went with the rows.
+    assert get_session_principal_cache().get(alice) is None
+    assert get_session_principal_cache().get(bob) is None
+    assert await auth_routes.get_current_user_async(alice) is None
+    assert await auth_routes.get_current_user_async(bob) is None
+    assert published == [
+        ("session.invalidated", "u-alice", {"action": "sessions_purged"}),
+        ("session.invalidated", "u-bob", {"action": "sessions_purged"}),
+    ]

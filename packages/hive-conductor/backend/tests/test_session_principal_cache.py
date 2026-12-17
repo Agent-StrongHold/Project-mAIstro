@@ -131,6 +131,103 @@ def test_a_hit_does_not_extend_an_entrys_lifetime(clock: _Clock) -> None:
     assert cache.get("sess-a") is None
 
 
+def _refresh(cache: SessionPrincipalCache, session_id: str, user_id: str, **principal: Any) -> None:
+    """Write back an entry that was served from the cache, not read from the database."""
+    cache.put(
+        session_id,
+        principal={"id": user_id, **principal},
+        session={"user_id": user_id, "created_at": "2030-01-01T00:00:00+00:00"},
+        user_payload={"id": user_id, "username": f"name-{user_id}"},
+        user_active=True,
+        user_id=user_id,
+        from_database=False,
+    )
+
+
+def test_refreshing_a_served_entry_updates_it_without_making_it_younger(clock: _Clock) -> None:
+    cache = SessionPrincipalCache()
+    cache.configure_ttl(8.0)
+    _put(cache, "sess-a", "user-a", role="user")
+
+    clock.advance(5.0)
+    _refresh(cache, "sess-a", "user-a", role="admin")
+    entry = cache.get("sess-a")
+    assert entry is not None
+    assert entry.principal["role"] == "admin"
+
+    # Ten seconds after the database read that produced it, the entry is gone
+    # even though it was written back five seconds ago.
+    clock.advance(5.0)
+    assert cache.get("sess-a") is None
+
+
+def test_an_entry_refreshed_on_every_request_still_expires_on_time(clock: _Clock) -> None:
+    cache = SessionPrincipalCache()
+    cache.configure_ttl(8.0)
+    _put(cache, "sess-a", "user-a")
+
+    for _ in range(8):
+        clock.advance(1.0)
+        assert cache.get("sess-a") is not None
+        _refresh(cache, "sess-a", "user-a")
+
+    clock.advance(1.0)
+    assert cache.get("sess-a") is None
+
+
+def test_refreshing_an_entry_that_was_evicted_stores_nothing(clock: _Clock) -> None:
+    cache = SessionPrincipalCache()
+    cache.configure_ttl(8.0)
+    _put(cache, "sess-a", "user-a")
+    cache.evict_user("user-a")
+
+    _refresh(cache, "sess-a", "user-a")
+
+    assert cache.get("sess-a") is None
+
+
+def test_refreshing_an_entry_that_has_expired_stores_nothing(clock: _Clock) -> None:
+    cache = SessionPrincipalCache()
+    cache.configure_ttl(8.0)
+    _put(cache, "sess-a", "user-a")
+    clock.advance(9.0)
+
+    _refresh(cache, "sess-a", "user-a")
+
+    clock.advance(-9.0)
+    assert cache.get("sess-a") is None
+
+
+def test_a_new_database_read_starts_the_entrys_age_again(clock: _Clock) -> None:
+    cache = SessionPrincipalCache()
+    cache.configure_ttl(8.0)
+    _put(cache, "sess-a", "user-a")
+    clock.advance(5.0)
+
+    _put(cache, "sess-a", "user-a")
+
+    clock.advance(5.0)
+    assert cache.get("sess-a") is not None
+    clock.advance(4.0)
+    assert cache.get("sess-a") is None
+
+
+def test_a_ttl_of_zero_turns_the_cache_off(clock: _Clock) -> None:
+    cache = SessionPrincipalCache()
+    cache.configure_ttl(8.0)
+    _put(cache, "sess-before", "user-a")
+
+    cache.configure_ttl(0.0)
+    _put(cache, "sess-after", "user-a")
+
+    assert cache.get("sess-before") is None
+    assert cache.get("sess-after") is None
+    # Nothing was kept back for later either.
+    cache.configure_ttl(8.0)
+    assert cache.get("sess-before") is None
+    assert cache.get("sess-after") is None
+
+
 def test_configured_ttl_is_capped_at_sixty_seconds(clock: _Clock) -> None:
     cache = SessionPrincipalCache()
     cache.configure_ttl(3_600.0)

@@ -141,12 +141,30 @@ def resolve_redis_url() -> str | None:
     return raw or None
 
 
+class StoredSessionTokenHash(str):
+    """A ``conductor_sessions.token_hash`` value read back from the table.
+
+    Only a row listing in this module produces one. It lets code that walks the
+    stored sessions (purge, revoke-by-task) address a row by the key the listing
+    returned, without the row key being re-hashed. Nothing that arrives from
+    outside the process is ever of this type: a session key from a request is a
+    plain ``str`` and is always hashed, whatever it looks like.
+    """
+
+    __slots__ = ()
+
+
 def session_token_hash(session_key: str) -> str:
-    """Idempotent SHA-256 hash for session keys stored in ``conductor_sessions``."""
+    """SHA-256 row key for a session key stored in ``conductor_sessions``.
+
+    Every plain string is hashed. The one value used as it stands is a
+    :class:`StoredSessionTokenHash`, which only a listing of the table yields.
+    """
     # SECURITY-REVIEW: Session cookies are hashed before storage so a database
-    # snapshot cannot be replayed directly as live browser session cookies.
-    if session_key.startswith("sha256:") and len(session_key) == 71:
-        return session_key
+    # snapshot cannot be replayed directly as live browser session cookies. The
+    # pass-through is decided by where the value came from, never by its shape.
+    if isinstance(session_key, StoredSessionTokenHash):
+        return str(session_key)
     digest = hashlib.sha256(session_key.encode("utf-8")).hexdigest()
     return f"sha256:{digest}"
 
@@ -637,7 +655,8 @@ class PostgresConductorBackend:
                     "WHERE namespace = $1",
                     store_name,
                 )
-        return [(str(row["k"]), _payload_to_json_str(row["payload"])) for row in rows]
+        key_type: type[str] = StoredSessionTokenHash if store_name == "sessions" else str
+        return [(key_type(row["k"]), _payload_to_json_str(row["payload"])) for row in rows]
 
     async def put_model_unique(
         self,
@@ -934,6 +953,7 @@ __all__ = [
     "ConductorStateBackend",
     "PostgresConductorBackend",
     "SqliteConductorBackend",
+    "StoredSessionTokenHash",
     "is_postgres_url",
     "resolve_conductor_database_url",
     "resolve_redis_url",

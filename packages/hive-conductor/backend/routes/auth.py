@@ -770,8 +770,12 @@ async def _maybe_touch_session_postgres(
 
 async def _load_session_and_user(
     backend: PostgresConductorBackend, session_id: str
-) -> tuple[dict[str, Any], HiveAccount] | None:
-    """Return the session and its user from the principal cache or PostgreSQL."""
+) -> tuple[dict[str, Any], HiveAccount, bool] | None:
+    """Return the session and its user from the principal cache or PostgreSQL.
+
+    The third item says whether they were just read from PostgreSQL (``True``)
+    or served from the cache (``False``).
+    """
     cache = get_session_principal_cache()
     cached = cache.get(session_id)
     if cached is not None:
@@ -780,7 +784,7 @@ async def _load_session_and_user(
             cache.evict_session(session_id)
             return None
         try:
-            return sess, HiveAccount.model_validate(cached.user_payload)
+            return sess, HiveAccount.model_validate(cached.user_payload), False
         except Exception:
             cache.evict_session(session_id)
             return None
@@ -791,7 +795,7 @@ async def _load_session_and_user(
     if not _is_session_record(sess_raw):
         return None
     try:
-        return dict(sess_raw), HiveAccount.model_validate(user_raw)
+        return dict(sess_raw), HiveAccount.model_validate(user_raw), True
     except Exception:
         return None
 
@@ -812,7 +816,7 @@ async def get_current_user_async(
     loaded = await _load_session_and_user(backend, session_id)
     if loaded is None:
         return None
-    sess, user = loaded
+    sess, user, from_database = loaded
 
     expiries = _session_expiries(sess, current)
     if expiries is None or current >= min(expiries) or not user.is_active:
@@ -833,6 +837,7 @@ async def get_current_user_async(
         user_payload=user.model_dump(mode="json"),
         user_active=user.is_active,
         user_id=user.id,
+        from_database=from_database,
     )
     return principal
 

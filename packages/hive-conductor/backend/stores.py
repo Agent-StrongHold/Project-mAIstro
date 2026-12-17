@@ -259,13 +259,30 @@ def purge_all_sessions() -> int:
     any session id an attacker read out of the session store stops resolving.
     Every user must log in again. Elevation grants live inside the session
     records, so they are revoked with them.
+
+    The purge also empties this process's session principal cache and sends
+    each affected user a ``session.invalidated`` notice, so other pods drop
+    their cached copies too. A pod the notice does not reach reads the session
+    from the database again within the cache TTL and then refuses it.
     """
     # Share the auth boundary's lock so a purge cannot race a sliding idle
     # update and leave one session valid after the operator revoked it.
     from routes.auth import _SESSION_LOCK
+    from services.event_fanout import publish_user_event
+    from services.session_principal_cache import get_session_principal_cache
 
     with _SESSION_LOCK:
+        owners = {
+            record["user_id"]
+            for record in list(sessions.values())
+            if isinstance(record, dict)
+            and isinstance(record.get("user_id"), str)
+            and record["user_id"]
+        }
         revoked = sessions.clear()
+        get_session_principal_cache().flush()
+    for user_id in sorted(owners):
+        publish_user_event("session.invalidated", user_id, detail={"action": "sessions_purged"})
     logger.warning("sessions_purged count=%d", revoked)
     return revoked
 
