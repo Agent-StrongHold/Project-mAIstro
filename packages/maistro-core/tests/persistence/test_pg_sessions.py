@@ -303,6 +303,32 @@ async def test_purge_expired_deletes_both_tables_in_one_transaction(
 
 
 @pytest.mark.asyncio
+async def test_purge_expired_batches_until_no_table_fills_its_batch_and_counts_messages_only() -> (
+    None
+):
+    statuses = iter(["DELETE 500", "DELETE 7", "DELETE 3", "DELETE 0"])
+
+    class _QueuedStatusConn(FakeConnection):
+        async def execute(self, query: str, *args: Any) -> str:
+            self.calls.append(Call("execute", query, args))
+            return next(statuses, "DELETE 0")
+
+    conn = _QueuedStatusConn()
+    store = PgSessionStore(FakePool(conn), ttl_seconds=10)  # type: ignore[arg-type]
+
+    # Pass 1 fills the sessions batch (500), so a second pass runs; pass 2
+    # fills neither, so the purge stops there. Turn markers are not messages.
+    assert await store.purge_expired() == 503
+    purges = [c for c in conn.calls if c.method == "execute" and "DELETE" in c.query]
+    assert [_purged_table(c.query) for c in purges] == [
+        "sessions",
+        "session_turns",
+        "sessions",
+        "session_turns",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_pg_sessions_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
     # L57 exact default ttl_seconds == 86400
     c_def = FakeConnection()

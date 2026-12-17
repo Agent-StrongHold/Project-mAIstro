@@ -54,11 +54,17 @@ async def _purge_batched(
     cutoff: float,
     *,
     limit: int = _PURGE_BATCH_LIMIT,
-) -> int:
-    """Delete at most ``limit`` expired rows per table (retention without full scans)."""
+) -> tuple[int, bool]:
+    """Delete at most ``limit`` expired rows per table (retention without full scans).
+
+    Returns the message rows (``sessions``) removed and whether either table
+    filled its batch, which is the only case in which expired rows can remain.
+    Turn markers are purged by the same cutoff but are not messages.
+    """
     if limit <= 0:
         raise ValueError("limit must be positive")
-    removed = 0
+    messages_removed = 0
+    may_hold_more = False
     for table in ("sessions", "session_turns"):
         status = await conn.execute(
             f"DELETE FROM {table} WHERE ctid IN ("
@@ -68,10 +74,13 @@ async def _purge_batched(
             limit,
         )
         try:
-            removed += int(str(status).rsplit(" ", 1)[-1])
+            removed = int(str(status).rsplit(" ", 1)[-1])
         except ValueError:
             continue
-    return removed
+        if table == "sessions":
+            messages_removed = removed
+        may_hold_more = may_hold_more or removed >= limit
+    return messages_removed, may_hold_more
 
 
 class PgSessionStore:
@@ -266,12 +275,11 @@ class PgSessionStore:
             except ValueError:
                 total = 0
         else:
-            while True:
+            may_hold_more = True
+            while may_hold_more:
                 async with self._pool.acquire() as conn, conn.transaction():
-                    batch = await _purge_batched(conn, cutoff)
-                if batch <= 0:
-                    break
-                total += batch
+                    removed, may_hold_more = await _purge_batched(conn, cutoff)
+                total += removed
         await self._publish_table_health()
         return total
 
