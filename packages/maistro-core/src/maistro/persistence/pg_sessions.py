@@ -23,6 +23,23 @@ _SESSION_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
 _PURGE_BATCH_LIMIT = 500
 _APPEND_PURGE_MIN_INTERVAL_S = 30.0
 
+# One complete statement per table, in purge order. Each is a literal: the
+# cutoff and the batch size are the only values that vary, and both are bound.
+_PURGE_BATCH_SQL: tuple[tuple[str, str], ...] = (
+    (
+        "sessions",
+        "DELETE FROM sessions WHERE ctid IN ("
+        "SELECT ctid FROM sessions WHERE timestamp <= to_timestamp($1) "
+        "ORDER BY timestamp LIMIT $2)",
+    ),
+    (
+        "session_turns",
+        "DELETE FROM session_turns WHERE ctid IN ("
+        "SELECT ctid FROM session_turns WHERE timestamp <= to_timestamp($1) "
+        "ORDER BY timestamp LIMIT $2)",
+    ),
+)
+
 
 async def _purge_through(
     conn: asyncpg.Connection | asyncpg.pool.PoolConnectionProxy, cutoff: float
@@ -65,14 +82,8 @@ async def _purge_batched(
         raise ValueError("limit must be positive")
     messages_removed = 0
     may_hold_more = False
-    for table in ("sessions", "session_turns"):
-        status = await conn.execute(
-            f"DELETE FROM {table} WHERE ctid IN ("
-            f"SELECT ctid FROM {table} WHERE timestamp <= to_timestamp($1) "
-            f"ORDER BY timestamp LIMIT $2)",
-            cutoff,
-            limit,
-        )
+    for table, purge_sql in _PURGE_BATCH_SQL:
+        status = await conn.execute(purge_sql, cutoff, limit)
         try:
             removed = int(str(status).rsplit(" ", 1)[-1])
         except ValueError:
