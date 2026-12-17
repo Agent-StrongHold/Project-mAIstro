@@ -59,7 +59,7 @@ from typing import Any
 
 import pytest
 
-from maistro.agents.base import Agent
+from maistro.agents.base import Agent, drain_background_tasks
 from maistro.observability.correlation import bind_execution_context
 from maistro.protocols import CoinLedger
 from maistro.types.agent import AgentIdentity, ReasoningResult
@@ -680,6 +680,9 @@ async def _turn(agent: Agent) -> None:
     await agent.handle(
         messages=[{"role": "user", "content": "hello"}], auth=_Auth(), session_id="sess-1"
     )
+    # The ledger is charged after the reply is returned; wait for the charge
+    # so the assertions read the finished turn.
+    await drain_background_tasks()
 
 
 class TestTheAgentChargesUnderTheContract:
