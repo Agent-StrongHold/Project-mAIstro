@@ -2050,7 +2050,8 @@ jobs:
           --inventory quality/stale-baseline-inventory.json
       # The hand-edit half of #2884 AC-3: re-run every registered artifact's
       # real derivation and refuse provenance a real capture would not have
-      # written (content, digest, frontier, or input-path mismatch).
+      # written (content, artifact digest, inputs digest, or input-path
+      # mismatch).
       - name: stale-baseline provenance re-derivation (#2884)
         run: uv run python scripts/capture-baseline-provenance.py --mode verify
 
