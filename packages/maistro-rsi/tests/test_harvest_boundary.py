@@ -479,78 +479,9 @@ def await_async_scan(boundary: WardenHarvestBoundary, payload: object) -> object
     return asyncio.run(boundary.scan(payload))
 
 
-def test_harvest_boundary_mutation_contracts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+def _assert_harvest_boundary_scan_sync_and_wrappers(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # L54/L57 JsonlAuditSink nested parents + ensure_ascii=True + sort_keys=True
-    sink_path = tmp_path / "nested" / "deep" / "audit.jsonl"
-    sink = JsonlAuditSink(sink_path)
-    sink({"z": "café", "a": 1})
-    assert sink_path.read_text(encoding="utf-8") == '{"a": 1, "z": "caf\\u00e9"}\n'
-
-    # L80/L82/L86/L96 event_store_audit_sink fallback chains (campaign_id, run_id, harvest, event, attempt_id)
-    recorded_envelopes: list[dict[str, object]] = []
-
-    class _RecordingStore:
-        async def append(self, env: dict[str, object]) -> None:
-            recorded_envelopes.append(env)
-
-    es_sink = event_store_audit_sink(_RecordingStore(), lambda **kw: kw)
-    asyncio.run(es_sink({"admitted": True, "campaign_id": "camp-1", "attempt_id": "att-1"}))
-    asyncio.run(es_sink({"admitted": True, "run_id": "run-1", "event": "custom.evt"}))
-    asyncio.run(es_sink({"admitted": True}))
-    assert recorded_envelopes[0]["stream_scope"] == "rsi:camp-1"
-    assert recorded_envelopes[0]["correlation_id"] == "camp-1"
-    assert recorded_envelopes[0]["type"] == "rsi.harvest.warden_admission"
-    assert recorded_envelopes[0]["attempt_id"] == "att-1"
-    assert recorded_envelopes[1]["stream_scope"] == "rsi:run-1"
-    assert recorded_envelopes[1]["correlation_id"] == "run-1"
-    assert recorded_envelopes[1]["type"] == "custom.evt"
-    assert recorded_envelopes[2]["stream_scope"] == "rsi:harvest"
-    assert recorded_envelopes[2]["correlation_id"] == ""
-
-    # L105/L121 frozen dataclasses HarvestCorrelation & HarvestAdmission
-    corr = HarvestCorrelation(run_id="r1")
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        corr.run_id = "r2"  # type: ignore[misc]
-    adm = HarvestAdmission(True, "admitted", "d", None, {})
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        adm.admitted = False  # type: ignore[misc]
-
-    # L144/L161/L166/L184 _safe_value & serialize_harvest_input
-    assert _safe_value(42) == 42 and type(_safe_value(42)) is int
-    assert _safe_value(b"hello") == "hello"
-    assert _safe_value(["b", "a"]) == ["b", "a"]
-    assert _safe_value({"b", "a"}) == ["a", "b"]
-    ser_unicode = serialize_harvest_input({"text": "café"})
-    assert "café" in ser_unicode and "\\u00e9" not in ser_unicode
-
-    # L197 _safe_repository requires both scheme AND netloc
-    assert _safe_repository("//example.com/repo?secret=1") == "//example.com/repo?secret=1"
-    assert _safe_repository("https://user:pw@example.com/repo?k=v") == "https://example.com/repo"
-
-    # L218 _correlation_payload artifact_digest override vs fallback
-    assert (
-        _correlation_payload(HarvestCorrelation(artifact_digest="explicit"), "fb")[
-            "artifact_digest"
-        ]
-        == "explicit"
-    )
-    assert _correlation_payload(HarvestCorrelation(), "fb")["artifact_digest"] == "fb"
-
-    # L230/L231 _drain_audit_write catches Exception and logs with exc_info=True
-    async def _boom() -> None:
-        raise RuntimeError("audit write failed")
-
-    warn_calls: list[dict[str, object]] = []
-    monkeypatch.setattr(
-        harvest_boundary_mod.logger,
-        "warning",
-        lambda msg, *a, **kw: warn_calls.append({"msg": msg, **kw}),
-    )
-    asyncio.run(_drain_audit_write(_boom()))
-    assert warn_calls and warn_calls[-1].get("exc_info") is True
-
     # L240/L303/L386/L405/L432 keyword-only parameters
     for fn, param in (
         (WardenHarvestBoundary.__init__, "correlation"),
@@ -651,3 +582,77 @@ def test_harvest_boundary_mutation_contracts(
                 WardenHarvestBoundary(blocked_warden),
             )
         )
+
+
+def test_harvest_boundary_mutation_contracts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # L54/L57 JsonlAuditSink nested parents + ensure_ascii=True + sort_keys=True
+    sink_path = tmp_path / "nested" / "deep" / "audit.jsonl"
+    sink = JsonlAuditSink(sink_path)
+    sink({"z": "café", "a": 1})
+    assert sink_path.read_text(encoding="utf-8") == '{"a": 1, "z": "caf\\u00e9"}\n'
+
+    # L80/L82/L86/L96 event_store_audit_sink fallback chains (campaign_id, run_id, harvest, event, attempt_id)
+    recorded_envelopes: list[dict[str, object]] = []
+
+    class _RecordingStore:
+        async def append(self, env: dict[str, object]) -> None:
+            recorded_envelopes.append(env)
+
+    es_sink = event_store_audit_sink(_RecordingStore(), lambda **kw: kw)
+    asyncio.run(es_sink({"admitted": True, "campaign_id": "camp-1", "attempt_id": "att-1"}))
+    asyncio.run(es_sink({"admitted": True, "run_id": "run-1", "event": "custom.evt"}))
+    asyncio.run(es_sink({"admitted": True}))
+    assert recorded_envelopes[0]["stream_scope"] == "rsi:camp-1"
+    assert recorded_envelopes[0]["correlation_id"] == "camp-1"
+    assert recorded_envelopes[0]["type"] == "rsi.harvest.warden_admission"
+    assert recorded_envelopes[0]["attempt_id"] == "att-1"
+    assert recorded_envelopes[1]["stream_scope"] == "rsi:run-1"
+    assert recorded_envelopes[1]["correlation_id"] == "run-1"
+    assert recorded_envelopes[1]["type"] == "custom.evt"
+    assert recorded_envelopes[2]["stream_scope"] == "rsi:harvest"
+    assert recorded_envelopes[2]["correlation_id"] == ""
+
+    # L105/L121 frozen dataclasses HarvestCorrelation & HarvestAdmission
+    corr = HarvestCorrelation(run_id="r1")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        corr.run_id = "r2"  # type: ignore[misc]
+    adm = HarvestAdmission(True, "admitted", "d", None, {})
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        adm.admitted = False  # type: ignore[misc]
+
+    # L144/L161/L166/L184 _safe_value & serialize_harvest_input
+    assert _safe_value(42) == 42 and type(_safe_value(42)) is int
+    assert _safe_value(b"hello") == "hello"
+    assert _safe_value(["b", "a"]) == ["b", "a"]
+    assert _safe_value({"b", "a"}) == ["a", "b"]
+    ser_unicode = serialize_harvest_input({"text": "café"})
+    assert "café" in ser_unicode and "\\u00e9" not in ser_unicode
+
+    # L197 _safe_repository requires both scheme AND netloc
+    assert _safe_repository("//example.com/repo?secret=1") == "//example.com/repo?secret=1"
+    assert _safe_repository("https://user:pw@example.com/repo?k=v") == "https://example.com/repo"
+
+    # L218 _correlation_payload artifact_digest override vs fallback
+    assert (
+        _correlation_payload(HarvestCorrelation(artifact_digest="explicit"), "fb")[
+            "artifact_digest"
+        ]
+        == "explicit"
+    )
+    assert _correlation_payload(HarvestCorrelation(), "fb")["artifact_digest"] == "fb"
+
+    # L230/L231 _drain_audit_write catches Exception and logs with exc_info=True
+    async def _boom() -> None:
+        raise RuntimeError("audit write failed")
+
+    warn_calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        harvest_boundary_mod.logger,
+        "warning",
+        lambda msg, *a, **kw: warn_calls.append({"msg": msg, **kw}),
+    )
+    asyncio.run(_drain_audit_write(_boom()))
+    assert warn_calls and warn_calls[-1].get("exc_info") is True
+    _assert_harvest_boundary_scan_sync_and_wrappers(monkeypatch)

@@ -363,6 +363,54 @@ async def _assert_promoter_gate_and_mutation_contracts(
     assert no_tool_forge.calls == []
 
 
+async def _assert_promoter_anti_patterns(g_store: Any) -> None:
+    # Anti-pattern capture: L229, L230, L232, L235, L237, L242, L243
+    plain_promoter = LearningPromoter(g_store)
+    assert await plain_promoter.capture_anti_patterns() == []
+
+    class _SourceOnlyStore:
+        async def list_ineffective(self, _min_uses: int) -> list[Learning]:
+            return [
+                Learning(
+                    id=10, trigger_keys=["k"], learning="only-source", confidence=0.0, org_id=""
+                ),
+            ]
+
+    src_only_captured = await LearningPromoter(_SourceOnlyStore()).capture_anti_patterns()  # type: ignore[arg-type]
+    assert len(src_only_captured) == 1
+    assert src_only_captured[0].epistemic_type is EpistemicType.ANTI_PATTERN
+    assert src_only_captured[0].confidence == ANTI_PATTERN_CONFIDENCE_FLOOR
+
+    class _FullAntiStore:
+        def __init__(self) -> None:
+            self.marked: list[tuple[int, float, str]] = []
+
+        async def list_ineffective(self, _min_uses: int) -> list[Learning]:
+            return [
+                Learning(id=1, trigger_keys=["k"], learning="other-org", org_id="org-other"),
+                Learning(
+                    id=2,
+                    trigger_keys=["k"],
+                    learning="already-anti",
+                    org_id="",
+                    epistemic_type=EpistemicType.ANTI_PATTERN,
+                ),
+                Learning(id=None, trigger_keys=["k"], learning="no-id", org_id="", confidence=0.0),
+                Learning(id=7, trigger_keys=["k"], learning="with-id", org_id="", confidence=0.0),
+            ]
+
+        async def mark_anti_pattern(
+            self, learning_id: int, confidence_floor: float, *, org_id: str = ""
+        ) -> None:
+            self.marked.append((learning_id, confidence_floor, org_id))
+
+    anti_store = _FullAntiStore()
+    captured = await LearningPromoter(anti_store).capture_anti_patterns(org_id="")  # type: ignore[arg-type]
+    assert [c.learning for c in captured] == ["no-id", "with-id"]
+    assert all(c.confidence == ANTI_PATTERN_CONFIDENCE_FLOOR for c in captured)
+    assert anti_store.marked == [(7, ANTI_PATTERN_CONFIDENCE_FLOOR, "")]
+
+
 async def test_learning_promoter_mutation_contracts(caplog: pytest.LogCaptureFixture) -> None:
     """Exact contracts for signatures, gauntlet evaluation, anti-pattern capture, gate limits, and skill mutation."""
     kw = inspect.Parameter.KEYWORD_ONLY
@@ -470,200 +518,5 @@ async def test_learning_promoter_mutation_contracts(caplog: pytest.LogCaptureFix
     assert g_store.promoted_ids == [5, 0, 7]
     assert g_promoted == [lr_ok_notool, lr_ok_tool]
     assert [c[0] for c in g_forge.calls] == ["bash"]
-
-    # Anti-pattern capture: L229, L230, L232, L235, L237, L242, L243
-    plain_promoter = LearningPromoter(g_store)  # type: ignore[arg-type]
-    assert await plain_promoter.capture_anti_patterns() == []
-
-    class _SourceOnlyStore:
-        async def list_ineffective(self, _min_uses: int) -> list[Learning]:
-            return [
-                Learning(
-                    id=10, trigger_keys=["k"], learning="only-source", confidence=0.0, org_id=""
-                ),
-            ]
-
-    src_only_captured = await LearningPromoter(_SourceOnlyStore()).capture_anti_patterns()  # type: ignore[arg-type]
-    assert len(src_only_captured) == 1
-    assert src_only_captured[0].epistemic_type is EpistemicType.ANTI_PATTERN
-    assert src_only_captured[0].confidence == ANTI_PATTERN_CONFIDENCE_FLOOR
-
-    class _FullAntiStore:
-        def __init__(self) -> None:
-            self.marked: list[tuple[int, float, str]] = []
-
-        async def list_ineffective(self, _min_uses: int) -> list[Learning]:
-            return [
-                Learning(id=1, trigger_keys=["k"], learning="other-org", org_id="org-other"),
-                Learning(
-                    id=2,
-                    trigger_keys=["k"],
-                    learning="already-anti",
-                    org_id="",
-                    epistemic_type=EpistemicType.ANTI_PATTERN,
-                ),
-                Learning(id=None, trigger_keys=["k"], learning="no-id", org_id="", confidence=0.0),
-                Learning(id=7, trigger_keys=["k"], learning="with-id", org_id="", confidence=0.0),
-            ]
-
-        async def mark_anti_pattern(
-            self, learning_id: int, confidence_floor: float, *, org_id: str = ""
-        ) -> None:
-            self.marked.append((learning_id, confidence_floor, org_id))
-
-    anti_store = _FullAntiStore()
-    captured = await LearningPromoter(anti_store).capture_anti_patterns(org_id="")  # type: ignore[arg-type]
-    assert [c.learning for c in captured] == ["no-id", "with-id"]
-    assert all(c.confidence == ANTI_PATTERN_CONFIDENCE_FLOOR for c in captured)
-    assert anti_store.marked == [(7, ANTI_PATTERN_CONFIDENCE_FLOOR, "")]
-
-    # Gate path + _promotable_candidate: L258, L264, L266, L268, L283, L289, L303
-    active_non_interned = "".join(["act", "ive"])
-    id_300 = int("300")
-    gate_candidates = [
-        Learning(
-            id=None,
-            trigger_keys=["k"],
-            learning="p" * 250,
-            hit_count=5,
-            status=active_non_interned,
-            run_id="r1",
-            confidence=1.0,
-        ),
-        Learning(
-            id=299,
-            trigger_keys=["k"],
-            learning="low-hits",
-            hit_count=1,
-            status="active",
-            run_id="r1",
-            confidence=1.0,
-        ),
-        Learning(
-            id=id_300,
-            trigger_keys=["k"],
-            learning="approved-300",
-            tool_name="",
-            hit_count=6,
-            status=active_non_interned,
-            run_id="r1",
-            confidence=1.0,
-        ),
-        Learning(
-            id=301,
-            trigger_keys=["k"],
-            learning="not-approved-301",
-            hit_count=6,
-            status="active",
-            run_id="r1",
-            confidence=1.0,
-        ),
-        Learning(
-            id=302,
-            trigger_keys=["k"],
-            learning="zzz-status",
-            hit_count=6,
-            status="zzz",
-            run_id="r1",
-            confidence=1.0,
-        ),
-    ]
-
-    class _SpyGate:
-        def __init__(self) -> None:
-            self.requests: list[dict[str, Any]] = []
-            self.marked: list[int] = []
-
-        def request_approval(self, **kwargs: Any) -> None:
-            self.requests.append(kwargs)
-
-        def get_approved_ids(self) -> list[int]:
-            return [int("300")]
-
-        def mark_promoted(self, lid: int) -> None:
-            self.marked.append(lid)
-
-    gate_store = _GauntletStore(gate_candidates)
-    spy_gate = _SpyGate()
-    gate_forge = _StubForge({"status": "mutated"})
-    gate_promoter = LearningPromoter(
-        gate_store,  # type: ignore[arg-type]
-        threshold=5,
-        skill_forge=gate_forge,
-        approval_gate=spy_gate,  # type: ignore[arg-type]
-    )
-    gate_promoted = await gate_promoter.check_and_promote()
-    assert gate_store.list_limits == [10_000]
-    assert [r["learning_id"] for r in spy_gate.requests] == [0, 300, 301]
-    assert spy_gate.requests[0]["learning_preview"] == "p" * 200
-    assert [p.id for p in gate_promoted] == [300]
-    assert gate_forge.calls == []
-
-    # _try_mutate_skill: L314, L319, L331
-    mut_store = InMemorySkillMutationStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
-    mut_status = "".join(["mut", "ated"])
-    p_mut = LearningPromoter(
-        auto_store,
-        skill_forge=_StubForge({"status": mut_status, "old_hash": "h1", "new_hash": "h2"}),
-        mutation_store=mut_store,
-    )
-    await p_mut._try_mutate_skill(
-        Learning(id=None, trigger_keys=["k"], learning="x", tool_name="t")
-    )
-    recorded_muts = await mut_store.list_mutations()
-    assert len(recorded_muts) == 1
-    assert recorded_muts[0].learning_id == 0
-
-    # status == "mutated" with mutation_store=None does not fail
-    p_nomutstore = LearningPromoter(
-        auto_store,
-        skill_forge=_StubForge({"status": "mutated"}),
-        mutation_store=None,
-    )
-    await p_nomutstore._try_mutate_skill(
-        Learning(id=1, trigger_keys=["k"], learning="x", tool_name="t")
-    )
-
-    # status == "zzz" (> "mutated" and > "error"): neither records mutation nor logs warning
-    mut_store_zzz = InMemorySkillMutationStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
-    caplog.clear()
-    with caplog.at_level(logging.WARNING, logger="maistro.memory.learnings.promoter"):
-        await LearningPromoter(
-            auto_store,
-            skill_forge=_StubForge({"status": "zzz"}),
-            mutation_store=mut_store_zzz,
-        )._try_mutate_skill(Learning(id=1, trigger_keys=["k"], learning="x", tool_name="t"))
-    assert await mut_store_zzz.list_mutations() == []
-    assert not any("Skill mutation failed" in r.message for r in caplog.records)
-
-    # status == non-interned "error": logs warning
-    caplog.clear()
-    err_status = "".join(["err", "or"])
-    with caplog.at_level(logging.WARNING, logger="maistro.memory.learnings.promoter"):
-        await LearningPromoter(
-            auto_store,
-            skill_forge=_StubForge({"status": err_status, "error": "bad"}),
-            mutation_store=mut_store_zzz,
-        )._try_mutate_skill(Learning(id=1, trigger_keys=["k"], learning="x", tool_name="t"))
-    assert any("Skill mutation failed" in r.message for r in caplog.records)
-
-    # L109: check_and_promote without gauntlet does NOT invoke skill_forge when tool_name is empty
-    no_tool_store = InMemoryLearningStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
-    await no_tool_store.store(
-        Learning(
-            trigger_keys=["k"],
-            learning="no tool",
-            tool_name="",
-            hit_count=5,
-            run_id="r1",
-            confidence=0.95,
-        )
-    )
-    no_tool_forge = _StubForge({"status": "mutated"})
-    promoted_no_tool = await LearningPromoter(
-        no_tool_store,
-        threshold=3,
-        skill_forge=no_tool_forge,
-    ).check_and_promote()
-    assert len(promoted_no_tool) == 1
-    assert no_tool_forge.calls == []
+    await _assert_promoter_anti_patterns(g_store)
+    await _assert_promoter_gate_and_mutation_contracts(auto_store, _GauntletStore, caplog)

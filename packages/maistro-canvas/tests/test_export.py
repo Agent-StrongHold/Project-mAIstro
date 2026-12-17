@@ -200,87 +200,92 @@ class TestExportMutationContracts:
         assert "font-weight:b&quot;old;" in out
         assert "text-align:l&quot;eft" in out
 
+    class _FakeEmu(int):
+        pass
+
+    class _FakePt(float):
+        pass
+
+    class _FakeRGB:
+        @staticmethod
+        def from_string(s: str) -> str:
+            return f"RGB:{s}"
+
+    class _FakeAlign:
+        LEFT = "LEFT"
+        CENTER = "CENTER"
+        RIGHT = "RIGHT"
+
+    class _FakeFont:
+        def __init__(self) -> None:
+            self.size: Any = None
+            self.bold: Any = None
+            self.name: Any = None
+            self.color = SimpleNamespace(rgb=None)
+
+    class _FakeRun:
+        def __init__(self) -> None:
+            self.text: str = ""
+            self.font = TestExportMutationContracts._FakeFont()
+
+    class _FakeParagraph:
+        def __init__(self) -> None:
+            self.alignment: Any = None
+            self.runs: list[Any] = []
+
+        def add_run(self) -> Any:
+            r = TestExportMutationContracts._FakeRun()
+            self.runs.append(r)
+            return r
+
+    class _FakeShapes:
+        def __init__(self) -> None:
+            self.pictures: list[tuple[bytes, Any, Any, Any, Any]] = []
+            self.textboxes: list[tuple[Any, Any, Any, Any, list[Any]]] = []
+
+        def add_picture(
+            self, stream: BytesIO, left: Any, top: Any, width: Any, height: Any
+        ) -> None:
+            self.pictures.append((stream.read(), left, top, width, height))
+
+        def add_textbox(self, left: Any, top: Any, width: Any, height: Any) -> Any:
+            # Two paragraphs so paragraphs[0] != paragraphs[-1] and paragraphs[1]
+            paras = [
+                TestExportMutationContracts._FakeParagraph(),
+                TestExportMutationContracts._FakeParagraph(),
+            ]
+            self.textboxes.append((left, top, width, height, paras))
+            return SimpleNamespace(text_frame=SimpleNamespace(paragraphs=paras))
+
+    class _FakeSlide:
+        def __init__(self, layout: str) -> None:
+            self.layout = layout
+            self.solid_called = False
+            fill = SimpleNamespace(
+                solid=lambda: setattr(self, "solid_called", True),
+                fore_color=SimpleNamespace(rgb=None),
+            )
+            self.background = SimpleNamespace(fill=fill)
+            self.shapes = TestExportMutationContracts._FakeShapes()
+
+    class _FakeSlides:
+        def __init__(self) -> None:
+            self.items: list[Any] = []
+
+        def add_slide(self, layout: str) -> Any:
+            s = TestExportMutationContracts._FakeSlide(layout)
+            self.items.append(s)
+            return s
+
     def _install_stub_pptx(self, monkeypatch: pytest.MonkeyPatch, recorded_prs: list[Any]) -> None:
-        class _FakeEmu(int):
-            pass
-
-        class _FakePt(float):
-            pass
-
-        class _FakeRGB:
-            @staticmethod
-            def from_string(s: str) -> str:
-                return f"RGB:{s}"
-
-        class _FakeAlign:
-            LEFT = "LEFT"
-            CENTER = "CENTER"
-            RIGHT = "RIGHT"
-
-        class _FakeFont:
-            def __init__(self) -> None:
-                self.size: Any = None
-                self.bold: Any = None
-                self.name: Any = None
-                self.color = SimpleNamespace(rgb=None)
-
-        class _FakeRun:
-            def __init__(self) -> None:
-                self.text: str = ""
-                self.font = _FakeFont()
-
-        class _FakeParagraph:
-            def __init__(self) -> None:
-                self.alignment: Any = None
-                self.runs: list[_FakeRun] = []
-
-            def add_run(self) -> _FakeRun:
-                r = _FakeRun()
-                self.runs.append(r)
-                return r
-
-        class _FakeShapes:
-            def __init__(self) -> None:
-                self.pictures: list[tuple[bytes, Any, Any, Any, Any]] = []
-                self.textboxes: list[tuple[Any, Any, Any, Any, list[_FakeParagraph]]] = []
-
-            def add_picture(
-                self, stream: BytesIO, left: Any, top: Any, width: Any, height: Any
-            ) -> None:
-                self.pictures.append((stream.read(), left, top, width, height))
-
-            def add_textbox(self, left: Any, top: Any, width: Any, height: Any) -> Any:
-                # Two paragraphs so paragraphs[0] != paragraphs[-1] and paragraphs[1]
-                paras = [_FakeParagraph(), _FakeParagraph()]
-                self.textboxes.append((left, top, width, height, paras))
-                return SimpleNamespace(text_frame=SimpleNamespace(paragraphs=paras))
-
-        class _FakeSlide:
-            def __init__(self, layout: str) -> None:
-                self.layout = layout
-                self.solid_called = False
-                fill = SimpleNamespace(
-                    solid=lambda: setattr(self, "solid_called", True),
-                    fore_color=SimpleNamespace(rgb=None),
-                )
-                self.background = SimpleNamespace(fill=fill)
-                self.shapes = _FakeShapes()
-
-        class _FakeSlides:
-            def __init__(self) -> None:
-                self.items: list[_FakeSlide] = []
-
-            def add_slide(self, layout: str) -> _FakeSlide:
-                s = _FakeSlide(layout)
-                self.items.append(s)
-                return s
+        slides_cls = self._FakeSlides
 
         class _FakePresentation:
             def __init__(self) -> None:
                 self.slide_width: Any = None
                 self.slide_height: Any = None
                 self.slide_layouts = [f"LAYOUT_{i}" for i in range(8)]
-                self.slides = _FakeSlides()
+                self.slides = slides_cls()
                 recorded_prs.append(self)
 
             def save(self, buf: BytesIO) -> None:
@@ -290,13 +295,13 @@ class TestExportMutationContracts:
         mod_pptx.Presentation = _FakePresentation  # type: ignore[attr-defined]
         mod_dml = types.ModuleType("pptx.dml")
         mod_color = types.ModuleType("pptx.dml.color")
-        mod_color.RGBColor = _FakeRGB  # type: ignore[attr-defined]
+        mod_color.RGBColor = self._FakeRGB  # type: ignore[attr-defined]
         mod_enum = types.ModuleType("pptx.enum")
         mod_text = types.ModuleType("pptx.enum.text")
-        mod_text.PP_ALIGN = _FakeAlign  # type: ignore[attr-defined]
+        mod_text.PP_ALIGN = self._FakeAlign  # type: ignore[attr-defined]
         mod_util = types.ModuleType("pptx.util")
-        mod_util.Emu = _FakeEmu  # type: ignore[attr-defined]
-        mod_util.Pt = _FakePt  # type: ignore[attr-defined]
+        mod_util.Emu = self._FakeEmu  # type: ignore[attr-defined]
+        mod_util.Pt = self._FakePt  # type: ignore[attr-defined]
 
         for name, mod in [
             ("pptx", mod_pptx),

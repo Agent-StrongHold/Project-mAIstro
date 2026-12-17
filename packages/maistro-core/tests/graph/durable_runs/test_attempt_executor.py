@@ -1126,6 +1126,210 @@ async def test_reconcile_before_resume_claims_reactivation_and_leases() -> None:
     assert all(a.status is AttemptStatus.CANCELLED for a in reconciled.attempts)
 
 
+async def _assert_committed_result_and_multi_attempt_contracts() -> None:
+    # L744/L748/L749/L783/L791: multi-attempt [CANCELLED_0, COMPLETED_1] & [COMPLETED_0, FAILED_1].
+    s_multi1 = InMemoryDurableRunStore()
+    rec_m1 = _single_recovery_record(attempt_status=AttemptStatus.COMPLETED)
+    nr_m1 = rec_m1.node_runs[0]
+    res_p = NodeResult(success=True, output={"seed": "from-last"})
+    t_now = datetime.now(UTC)
+    rec_m1 = rec_m1.model_copy(
+        update={
+            "attempts": (
+                Attempt(
+                    attempt_id="a0",
+                    node_run_id=nr_m1.node_run_id,
+                    ordinal=1,
+                    status=AttemptStatus.CANCELLED,
+                    started_at=t_now,
+                    finished_at=t_now,
+                ),
+                Attempt(
+                    attempt_id="a1",
+                    node_run_id=nr_m1.node_run_id,
+                    ordinal=2,
+                    status=AttemptStatus.COMPLETED,
+                    started_at=t_now,
+                    finished_at=t_now,
+                    result=res_p.model_dump(mode="json"),
+                ),
+            )
+        }
+    )
+    await s_multi1.create(rec_m1)
+    folded = await resume_durable_graph("recover-run", store=s_multi1, node_resolver=_resolver)
+    assert folded.status is RunStatus.COMPLETED
+    assert folded.node_runs[0].result == {"seed": "from-last"}
+
+    # Continuation redispatch passes prior_completion_accepted=True (L744) on elapsed pause.
+    s_cont = InMemoryDurableRunStore()
+    rec_cont = _single_recovery_record(attempt_status=AttemptStatus.COMPLETED)
+    nr_cont = rec_cont.node_runs[0]
+    paused_due = NodeResult(
+        success=True,
+        status="paused",
+        resume_at=datetime.now(UTC) - timedelta(seconds=5),
+        metadata={"paused_reason": PAUSE_AWAITING_HARNESS},
+    )
+    rec_cont = rec_cont.model_copy(
+        update={
+            "attempts": (
+                Attempt(
+                    attempt_id="a-paused",
+                    node_run_id=nr_cont.node_run_id,
+                    ordinal=1,
+                    status=AttemptStatus.COMPLETED,
+                    started_at=t_now,
+                    finished_at=t_now,
+                    result=paused_due.model_dump(mode="json"),
+                ),
+            )
+        }
+    )
+    await s_cont.create(rec_cont)
+    resumed_cont = await resume_durable_graph("recover-run", store=s_cont, node_resolver=_resolver)
+    assert resumed_cont.status is RunStatus.COMPLETED and len(resumed_cont.attempts) == 2
+
+    # [COMPLETED_0, FAILED_1] (FAILED > COMPLETED) triggers ReplayRefused naming a-fail (L748/L783/L791).
+    s_m2 = InMemoryDurableRunStore()
+    rec_m2 = _single_recovery_record(attempt_status=AttemptStatus.COMPLETED, node_id="hard")
+    nr_m2 = rec_m2.node_runs[0]
+    rec_m2 = rec_m2.model_copy(
+        update={
+            "attempts": (
+                Attempt(
+                    attempt_id="a-ok-0",
+                    node_run_id=nr_m2.node_run_id,
+                    ordinal=1,
+                    status=AttemptStatus.CANCELLED,
+                    started_at=t_now,
+                    finished_at=t_now,
+                ),
+                Attempt(
+                    attempt_id="a-fail-1",
+                    node_run_id=nr_m2.node_run_id,
+                    ordinal=2,
+                    status=AttemptStatus.FAILED,
+                    started_at=t_now,
+                    finished_at=t_now,
+                ),
+            )
+        }
+    )
+    await s_m2.create(rec_m2)
+    refused = await resume_durable_graph(
+        "recover-run", store=s_m2, node_resolver=_hard_non_retryable_resolver
+    )
+    assert refused.status is RunStatus.FAILED
+    assert "a-fail-1" in (refused.run.error or "")
+
+    # L820: executor_id fallback chain (node.kind -> spec.node_type -> node_id).
+    class _NoKindNode:
+        replay_semantics = ReplaySemantics.IDEMPOTENT
+
+        async def run(self, _i: Any, _c: Any) -> NodeResult:
+            return NodeResult(success=True, output={"ok": True})
+
+    g_type = Graph(
+        workspace_id="ws-1",
+        project_id="project-1",
+        name="exec-id-type",
+        nodes=[Node(node_id="n-id", node_type="custom.type")],
+    )
+    r_type = await run_durable_graph(
+        g_type,
+        store=InMemoryDurableRunStore(),
+        node_resolver=lambda _nid, _g: _NoKindNode(),
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    assert r_type.attempts[0].executor_id == "custom.type"
+
+    g_empty_type = Graph(
+        workspace_id="ws-1",
+        project_id="project-1",
+        name="exec-id-node",
+        nodes=[Node(node_id="n-fallback", node_type="")],
+    )
+    r_node = await run_durable_graph(
+        g_empty_type,
+        store=InMemoryDurableRunStore(),
+        node_resolver=lambda _nid, _g: _NoKindNode(),
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    assert r_node.attempts[0].executor_id == "n-fallback"
+
+    # L876/L879: _resolve_committed_result all branches.
+    get_calls = 0
+
+    class _FakeExecStore:
+        def __init__(self, att: Attempt | None) -> None:
+            self._att = att
+
+        async def get_attempt(self, _aid: str) -> Attempt | None:
+            nonlocal get_calls
+            get_calls += 1
+            return self._att
+
+    infra = RecoveryInfrastructureError("down")
+    with pytest.raises(RecoveryInfrastructureError):
+        await attempt_executor._resolve_committed_result(
+            _FakeExecStore(None),
+            "a1",
+            cause=infra,  # type: ignore[arg-type]
+        )
+    assert get_calls == 0
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await attempt_executor._resolve_committed_result(
+            _FakeExecStore(None),
+            None,
+            cause=RuntimeError("boom"),  # type: ignore[arg-type]
+        )
+    assert get_calls == 0
+
+    for bad_att in (
+        None,
+        Attempt(
+            attempt_id="a1",
+            node_run_id="nr",
+            ordinal=1,
+            status=AttemptStatus.CANCELLED,
+            started_at=t_now,
+            finished_at=t_now,
+        ),
+        Attempt(
+            attempt_id="a1",
+            node_run_id="nr",
+            ordinal=1,
+            status=AttemptStatus.FAILED,
+            started_at=t_now,
+            finished_at=t_now,
+        ),
+    ):
+        with pytest.raises(RuntimeError, match="lost"):
+            await attempt_executor._resolve_committed_result(
+                _FakeExecStore(bad_att),
+                "a1",
+                cause=RuntimeError("lost"),  # type: ignore[arg-type]
+            )
+
+    good_att = Attempt(
+        attempt_id="a1",
+        node_run_id="nr",
+        ordinal=1,
+        status=AttemptStatus.COMPLETED,
+        started_at=t_now,
+        finished_at=t_now,
+        result=NodeResult(success=True, output={"v": 7}).model_dump(mode="json"),
+    )
+    resolved = await attempt_executor._resolve_committed_result(
+        _FakeExecStore(good_att),
+        "a1",
+        cause=RuntimeError("lost ack"),  # type: ignore[arg-type]
+    )
+    assert resolved.success is True and resolved.output == {"v": 7}
+
+
 @pytest.mark.asyncio
 async def test_continuation_redispatch_budgets_frontier_errors_and_committed_result(
     monkeypatch: pytest.MonkeyPatch,
@@ -1457,205 +1661,4 @@ async def test_continuation_redispatch_budgets_frontier_errors_and_committed_res
             execution_service=svc_zip,
             execution_store=es_zip,
         )
-
-    # L744/L748/L749/L783/L791: multi-attempt [CANCELLED_0, COMPLETED_1] & [COMPLETED_0, FAILED_1].
-    s_multi1 = InMemoryDurableRunStore()
-    rec_m1 = _single_recovery_record(attempt_status=AttemptStatus.COMPLETED)
-    nr_m1 = rec_m1.node_runs[0]
-    res_p = NodeResult(success=True, output={"seed": "from-last"})
-    t_now = datetime.now(UTC)
-    rec_m1 = rec_m1.model_copy(
-        update={
-            "attempts": (
-                Attempt(
-                    attempt_id="a0",
-                    node_run_id=nr_m1.node_run_id,
-                    ordinal=1,
-                    status=AttemptStatus.CANCELLED,
-                    started_at=t_now,
-                    finished_at=t_now,
-                ),
-                Attempt(
-                    attempt_id="a1",
-                    node_run_id=nr_m1.node_run_id,
-                    ordinal=2,
-                    status=AttemptStatus.COMPLETED,
-                    started_at=t_now,
-                    finished_at=t_now,
-                    result=res_p.model_dump(mode="json"),
-                ),
-            )
-        }
-    )
-    await s_multi1.create(rec_m1)
-    folded = await resume_durable_graph("recover-run", store=s_multi1, node_resolver=_resolver)
-    assert folded.status is RunStatus.COMPLETED
-    assert folded.node_runs[0].result == {"seed": "from-last"}
-
-    # Continuation redispatch passes prior_completion_accepted=True (L744) on elapsed pause.
-    s_cont = InMemoryDurableRunStore()
-    rec_cont = _single_recovery_record(attempt_status=AttemptStatus.COMPLETED)
-    nr_cont = rec_cont.node_runs[0]
-    paused_due = NodeResult(
-        success=True,
-        status="paused",
-        resume_at=datetime.now(UTC) - timedelta(seconds=5),
-        metadata={"paused_reason": PAUSE_AWAITING_HARNESS},
-    )
-    rec_cont = rec_cont.model_copy(
-        update={
-            "attempts": (
-                Attempt(
-                    attempt_id="a-paused",
-                    node_run_id=nr_cont.node_run_id,
-                    ordinal=1,
-                    status=AttemptStatus.COMPLETED,
-                    started_at=t_now,
-                    finished_at=t_now,
-                    result=paused_due.model_dump(mode="json"),
-                ),
-            )
-        }
-    )
-    await s_cont.create(rec_cont)
-    resumed_cont = await resume_durable_graph("recover-run", store=s_cont, node_resolver=_resolver)
-    assert resumed_cont.status is RunStatus.COMPLETED and len(resumed_cont.attempts) == 2
-
-    # [COMPLETED_0, FAILED_1] (FAILED > COMPLETED) triggers ReplayRefused naming a-fail (L748/L783/L791).
-    s_m2 = InMemoryDurableRunStore()
-    rec_m2 = _single_recovery_record(attempt_status=AttemptStatus.COMPLETED, node_id="hard")
-    nr_m2 = rec_m2.node_runs[0]
-    rec_m2 = rec_m2.model_copy(
-        update={
-            "attempts": (
-                Attempt(
-                    attempt_id="a-ok-0",
-                    node_run_id=nr_m2.node_run_id,
-                    ordinal=1,
-                    status=AttemptStatus.CANCELLED,
-                    started_at=t_now,
-                    finished_at=t_now,
-                ),
-                Attempt(
-                    attempt_id="a-fail-1",
-                    node_run_id=nr_m2.node_run_id,
-                    ordinal=2,
-                    status=AttemptStatus.FAILED,
-                    started_at=t_now,
-                    finished_at=t_now,
-                ),
-            )
-        }
-    )
-    await s_m2.create(rec_m2)
-    refused = await resume_durable_graph(
-        "recover-run", store=s_m2, node_resolver=_hard_non_retryable_resolver
-    )
-    assert refused.status is RunStatus.FAILED
-    assert "a-fail-1" in (refused.run.error or "")
-
-    # L820: executor_id fallback chain (node.kind -> spec.node_type -> node_id).
-    class _NoKindNode:
-        replay_semantics = ReplaySemantics.IDEMPOTENT
-
-        async def run(self, _i: Any, _c: Any) -> NodeResult:
-            return NodeResult(success=True, output={"ok": True})
-
-    g_type = Graph(
-        workspace_id="ws-1",
-        project_id="project-1",
-        name="exec-id-type",
-        nodes=[Node(node_id="n-id", node_type="custom.type")],
-    )
-    r_type = await run_durable_graph(
-        g_type,
-        store=InMemoryDurableRunStore(),
-        node_resolver=lambda _nid, _g: _NoKindNode(),
-        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
-    )
-    assert r_type.attempts[0].executor_id == "custom.type"
-
-    g_empty_type = Graph(
-        workspace_id="ws-1",
-        project_id="project-1",
-        name="exec-id-node",
-        nodes=[Node(node_id="n-fallback", node_type="")],
-    )
-    r_node = await run_durable_graph(
-        g_empty_type,
-        store=InMemoryDurableRunStore(),
-        node_resolver=lambda _nid, _g: _NoKindNode(),
-        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
-    )
-    assert r_node.attempts[0].executor_id == "n-fallback"
-
-    # L876/L879: _resolve_committed_result all branches.
-    get_calls = 0
-
-    class _FakeExecStore:
-        def __init__(self, att: Attempt | None) -> None:
-            self._att = att
-
-        async def get_attempt(self, _aid: str) -> Attempt | None:
-            nonlocal get_calls
-            get_calls += 1
-            return self._att
-
-    infra = RecoveryInfrastructureError("down")
-    with pytest.raises(RecoveryInfrastructureError):
-        await attempt_executor._resolve_committed_result(
-            _FakeExecStore(None),
-            "a1",
-            cause=infra,  # type: ignore[arg-type]
-        )
-    assert get_calls == 0
-
-    with pytest.raises(RuntimeError, match="boom"):
-        await attempt_executor._resolve_committed_result(
-            _FakeExecStore(None),
-            None,
-            cause=RuntimeError("boom"),  # type: ignore[arg-type]
-        )
-    assert get_calls == 0
-
-    for bad_att in (
-        None,
-        Attempt(
-            attempt_id="a1",
-            node_run_id="nr",
-            ordinal=1,
-            status=AttemptStatus.CANCELLED,
-            started_at=t_now,
-            finished_at=t_now,
-        ),
-        Attempt(
-            attempt_id="a1",
-            node_run_id="nr",
-            ordinal=1,
-            status=AttemptStatus.FAILED,
-            started_at=t_now,
-            finished_at=t_now,
-        ),
-    ):
-        with pytest.raises(RuntimeError, match="lost"):
-            await attempt_executor._resolve_committed_result(
-                _FakeExecStore(bad_att),
-                "a1",
-                cause=RuntimeError("lost"),  # type: ignore[arg-type]
-            )
-
-    good_att = Attempt(
-        attempt_id="a1",
-        node_run_id="nr",
-        ordinal=1,
-        status=AttemptStatus.COMPLETED,
-        started_at=t_now,
-        finished_at=t_now,
-        result=NodeResult(success=True, output={"v": 7}).model_dump(mode="json"),
-    )
-    resolved = await attempt_executor._resolve_committed_result(
-        _FakeExecStore(good_att),
-        "a1",
-        cause=RuntimeError("lost ack"),  # type: ignore[arg-type]
-    )
-    assert resolved.success is True and resolved.output == {"v": 7}
+    await _assert_committed_result_and_multi_attempt_contracts()

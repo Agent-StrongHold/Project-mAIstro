@@ -576,7 +576,7 @@ class TestContextAssemblyMutationContracts:
             hydrated: bool = True,
             reason: str | None = None,
             fail_rebuild: bool = False,
-            proj: Any = None,
+            proj: object = None,
         ) -> None:
             self.hydrated = hydrated
             self._reason = reason
@@ -590,7 +590,7 @@ class TestContextAssemblyMutationContracts:
         def degraded_reason(self) -> str | None:
             return self._reason
 
-        def projection(self) -> Any:
+        def projection(self) -> object:
             return self._proj
 
         async def rebuild(self) -> None:

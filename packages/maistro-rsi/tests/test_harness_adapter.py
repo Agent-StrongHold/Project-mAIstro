@@ -460,7 +460,7 @@ async def test_dispatch_rejects_a_genome_that_is_neither_dict_nor_pipeline_genom
         )
 
 
-async def test_harness_adapter_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+def _assert_harness_adapter_cancel_and_drain() -> None:
     # L68 _cancel skips already-done tasks and cancels + attaches _drain to pending tasks
     done_cancel_calls = 0
 
@@ -510,6 +510,10 @@ async def test_harness_adapter_mutation_contracts(monkeypatch: pytest.MonkeyPatc
     _drain(_DrainTask(is_cancelled=True))  # type: ignore[arg-type]
     _drain(_DrainTask(is_cancelled=False))  # type: ignore[arg-type]
     assert exc_retrieved == [True]
+
+
+async def test_harness_adapter_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    _assert_harness_adapter_cancel_and_drain()
 
     # L120 _aggregate_results_to_harness_result exact len(results) + len(errors): 3 + 2 == 5 (distinct from all 9 other ops!)
     agg = _aggregate_results_to_harness_result(

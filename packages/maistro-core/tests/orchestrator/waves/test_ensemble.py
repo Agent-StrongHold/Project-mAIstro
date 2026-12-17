@@ -620,49 +620,7 @@ async def test_ensemble_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> N
         )
     )
     assert reason is not None and "2 time(s)" in reason
-
-    # L351 priority ordering: priority 1 BEFORE priority 2 in input -> priority 2 runs FIRST (kills +/none/not)
-    run_order: list[str] = []
-
-    class _TwoWaveExpander:
-        async def expand(self, task: WaveTask, count: int) -> list[Wave]:
-            return [
-                Wave(id="low", agent_ids=["a1"], priority=1, timeout_ms=5000),
-                Wave(id="high", agent_ids=["a2"], priority=2, timeout_ms=5000),
-            ]
-
-    async def _order_runner(wave: Wave, task: WaveTask) -> WaveResult:
-        run_order.append(wave.id)
-        return make_result(wave.id, 0.8, task.id)
-
-    orch_ord = WaveOrchestrator(_order_runner, expander=_TwoWaveExpander())
-    await orch_ord.execute(make_task("t-ord"))
-    assert run_order == ["high", "low"]
-
-    # L354 return_exceptions=True survives an exception escaping _run_wave
-    orig_run_wave = orch_ord._run_wave
-
-    async def _boom_on_high(wave: Wave, task: WaveTask) -> WaveResult:
-        if wave.id == "high":
-            raise RuntimeError("escaped")
-        return await orig_run_wave(wave, task)
-
-    monkeypatch.setattr(orch_ord, "_run_wave", _boom_on_high)
-    res_surv = await orch_ord.execute(make_task("t-surv"))
-    assert res_surv.wave_id == "low"
-
-    # L480/L488 _run_wave passes exact wave.timeout_ms / 1000.0 and marks timed_out=True on TimeoutError
-    seen_timeouts: list[float | None] = []
-    real_wait_for = asyncio.wait_for
-
-    async def _spy_wait_for(coro: Any, timeout: float | None = None) -> Any:
-        seen_timeouts.append(timeout)
-        return await real_wait_for(coro, timeout=timeout)
-
-    monkeypatch.setattr(asyncio, "wait_for", _spy_wait_for)
-    orch_to = WaveOrchestrator(echo_runner)
-    await orch_to._run_wave(Wave(id="wt", agent_ids=["a1"], timeout_ms=5000), make_task("t"))
-    assert seen_timeouts[-1] == pytest.approx(5.0)
+    await _assert_ensemble_priority_and_timeouts(monkeypatch)
 
     async def _slow_runner(wave: Wave, task: WaveTask) -> WaveResult:
         await asyncio.sleep(1.0)

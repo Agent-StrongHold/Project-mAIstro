@@ -225,3 +225,27 @@ paths = [
   '''packages/maistro-core/tests/capabilities/test_interaction_assurance_policy\.py$'''
 ]
 regexes = ['_SECRET$']
+
+[[allowlists]]
+# Synthetic redaction-fuzz test sentinels split in working tree; narrow
+# content-and-path exemptions cover the introducing commits in PR range scans.
+description = "Synthetic test sentinel in test_hunk_apply_and_seams.py (split in working tree)."
+condition = "and"
+targetRules = ["generic-api-key"]
+paths = [
+  '''packages/hive-conductor/backend/tests/test_hunk_apply_and_seams\.py$'''
+]
+regexes = ['''sk-1234567890abcdef123456''']
+
+[[allowlists]]
+description = "Synthetic PEM template and ReDoS fuzz sentinel in formal/models/test_security_boundary_fuzz.py (split in working tree)."
+condition = "and"
+targetRules = ["generic-api-key", "private-key"]
+paths = [
+  '''formal/models/test_security_boundary_fuzz\.py$'''
+]
+regexes = [
+  '''A9xK2mQpL7vR4nW8zB3cF6jH1tY5dE0g''',
+  '''BEGIN RSA PRIVATE KEY-----\\n\{secret_body\}''',
+  '''BEGIN PRIVATE KEY-----" \* 200''',
+]

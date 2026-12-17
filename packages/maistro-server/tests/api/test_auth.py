@@ -432,5 +432,5 @@ class TestAuthBoundaryConditions:
         # Empty api_keys + non-empty admin_api_keys must NOT disable auth (kills L198 Delete_Not)
         admin_only = Settings(api_keys=[], admin_api_keys=["root:topsecret"])
         with pytest.raises(HTTPException) as exc:
-            verify_api_key(credentials=None, settings=admin_only)
+            asyncio.run(verify_api_key(_bare_request(), credentials=None, settings=admin_only))
         assert exc.value.status_code == 401

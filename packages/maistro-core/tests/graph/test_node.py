@@ -902,7 +902,6 @@ async def test_node_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
 
     # L300: backoff_config=None defaults to BackoffConfig() (not None) and explicit config preserved
     seen_cfgs: list[Any] = []
-    real_compute = node_mod.compute_backoff
 
     def spy_compute(attempt: int, cfg: Any, **kw: Any) -> float:
         seen_cfgs.append(cfg)

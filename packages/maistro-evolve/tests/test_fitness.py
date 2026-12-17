@@ -476,6 +476,9 @@ class TestFitnessMutationContracts:
             "latency_evidence": None,
             "elo_evidence": None,
             "elo_battles_evidence": None,
+            "transfer_evidence": None,
+            "transfer_epsilon": fitness_mod.TRANSFER_EPSILON,
+            "approved_for_promotion": False,
             "self_traits": [2.123456789],
             "population_traits": [
                 ("g_aaa", [0.123456789]),

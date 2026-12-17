@@ -462,6 +462,8 @@ def _capture_stage_retro(
     error: str | None = None,
     force_mine: bool = False,
 ) -> AttemptRetro | None:
+    if run.context.get("_disable_retro_capture"):
+        return None
     attempt_id = ctx.attempt_id or f"{stage_name}-{int(run.revisions.get(stage_name, 0)) + 1}"
     retro = (
         parse_attempt_retro(

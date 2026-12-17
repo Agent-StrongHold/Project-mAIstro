@@ -213,227 +213,11 @@ def test_capture_limits_refuse_negative_requests() -> None:
         SandboxConfig(max_stdout_bytes=-1, max_stderr_bytes=-1)
 
 
-@pytest.mark.asyncio
-async def test_capture_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
-    # L20/L23 constants + L26/L37/L40/L43 frozen dataclasses & truncated property
-    assert _READ_CHUNK_BYTES == 65536
-    assert _TERMINATION_WAIT_S == 1.0
-
-    co_out = CapturedOutput(b"", b"", True, False, False, False)
-    assert co_out.truncated is True
-    co_err = CapturedOutput(b"", b"", False, True, False, False)
-    assert co_err.truncated is True
-    co_none = CapturedOutput(b"", b"", False, False, False, False)
-    assert co_none.truncated is False
-    with pytest.raises(FrozenInstanceError):
-        co_out.timed_out = True  # type: ignore[misc]
-
-    sc = _StreamCapture(b"x", False)
-    with pytest.raises(FrozenInstanceError):
-        sc.truncated = True  # type: ignore[misc]
-
-    # L130/L155/L197 keyword-only parameter enforcement
-    assert (
-        inspect.signature(_race_termination).parameters["timeout_s"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-    assert (
-        inspect.signature(_reap_process).parameters["started"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-    assert (
-        inspect.signature(capture_process).parameters["timeout_s"].kind
-        is inspect.Parameter.KEYWORD_ONLY
-    )
-
-    # L57/L60/L64 _read_stream exact remaining = limit - len(retained) and read(min(..., remaining + 1))
-    # limit=5, first read returns 2 bytes -> remaining=3 (5-2=3 vs 5^2=7, 5>>2=1); read arg=4 (3+1=4 vs 3+2=5, 3|1=3, 3^1=2)
-    read_sizes: list[int] = []
-    chunks = iter([b"aa", b"bbb", b""])
-
-    class _SpyReader:
-        async def read(self, n: int) -> bytes:
-            read_sizes.append(n)
-            return next(chunks)
-
-    ev = asyncio.Event()
-    cap5 = await _read_stream(_SpyReader(), 5, ev)  # type: ignore[arg-type]
-    assert read_sizes[:2] == [6, 4]
-    assert cap5.data == b"aabbb" and cap5.truncated is False
-
-    # limit=1, chunk=b"xy" -> remaining=1 > 0 retains b"x" (kills remaining > 1)
-    chunks1 = iter([b"xy"])
-
-    class _SpyReader1:
-        async def read(self, n: int) -> bytes:
-            return next(chunks1)
-
-    ev1 = asyncio.Event()
-    cap1 = await _read_stream(_SpyReader1(), 1, ev1)  # type: ignore[arg-type]
-    assert cap1.data == b"x" and cap1.truncated is True and ev1.is_set()
-
-    # L109/L110 _collect_streams cancels ONLY non-done task on TimeoutError
-    done_cancel = 0
-    pend_cancel = 0
-
-    class _FakeCollectTask:
-        def __init__(self, *, done_flag: bool) -> None:
-            self._done = done_flag
-
-        def done(self) -> bool:
-            return self._done
-
-        def cancelled(self) -> bool:
-            return not self._done
-
-        def exception(self) -> BaseException | None:
-            return None
-
-        def result(self) -> _StreamCapture:
-            return _StreamCapture(b"ok", False)
-
-        def cancel(self) -> bool:
-            nonlocal done_cancel, pend_cancel
-            if self._done:
-                done_cancel += 1
-            else:
-                pend_cancel += 1
-            return True
-
-    orig_wait_for = asyncio.wait_for
-    orig_gather = asyncio.gather
-
-    async def _timeout_wait_for(coro: object, *, timeout: float | None = None) -> object:
-        if hasattr(coro, "close"):
-            coro.close()  # type: ignore[union-attr]
-        raise TimeoutError()
-
-    async def _noop_gather(*args: object, return_exceptions: bool = False) -> list[object]:
-        return []
-
-    monkeypatch.setattr(capture_mod.asyncio, "wait_for", _timeout_wait_for)
-    monkeypatch.setattr(capture_mod.asyncio, "gather", _noop_gather)
-    c_out, c_err = await _collect_streams(
-        _FakeCollectTask(done_flag=True),  # type: ignore[arg-type]
-        _FakeCollectTask(done_flag=False),  # type: ignore[arg-type]
-    )
-    assert done_cancel == 0 and pend_cancel == 1
-    assert c_out.data == b"ok" and c_err.data == b""
-    monkeypatch.setattr(capture_mod.asyncio, "wait_for", orig_wait_for)
-    monkeypatch.setattr(capture_mod.asyncio, "gather", orig_gather)
-
-    # L143/L147/L148 _race_termination: timeout=max(timeout_s, 0), timed_out vs output_limit_exceeded, _terminate calls
-    term_calls: list[object] = []
-
-    async def _rec_term(proc: object) -> None:
-        term_calls.append(proc)
-
-    monkeypatch.setattr(capture_mod, "_terminate", _rec_term)
-
-    wait_timeouts: list[float | None] = []
-    race_done: set[object] = set()
-
-    async def _fake_wait(
-        aws: object, *, timeout: float | None = None, return_when: object = None
-    ) -> tuple[set[object], set[object]]:
-        wait_timeouts.append(timeout)
-        return set(race_done), set()
-
-    orig_wait = asyncio.wait
-    monkeypatch.setattr(capture_mod.asyncio, "wait", _fake_wait)
-    proc = _StubProcess()
-    s_tok, o_tok = object(), object()
-
-    # Negative timeout_s clamped to exact 0 (kills max(..., 1) and max(..., -1)); neither done -> timed_out=True
-    race_done = set()
-    to, ole = await _race_termination(proc, s_tok, o_tok, timeout_s=-5.0)  # type: ignore[arg-type]
-    assert wait_timeouts[-1] == 0
-    assert (to, ole) == (True, False)
-    assert len(term_calls) == 1
-
-    # Both done -> overflow wins: timed_out=False, output_limit_exceeded=True, terminates
-    race_done = {s_tok, o_tok}
-    to, ole = await _race_termination(proc, s_tok, o_tok, timeout_s=5.0)  # type: ignore[arg-type]
-    assert (to, ole) == (False, True)
-    assert len(term_calls) == 2
-
-    # Only streams_done -> timed_out=False, output_limit_exceeded=False, does NOT terminate
-    race_done = {s_tok}
-    to, ole = await _race_termination(proc, s_tok, o_tok, timeout_s=5.0)  # type: ignore[arg-type]
-    assert (to, ole) == (False, False)
-    assert len(term_calls) == 2
-
-    # L167/L171/L174/L175 _reap_process exact remaining=max(timeout_s - (now - started), 0)
-    reap_timeouts: list[float | None] = []
-    reap_raise = {"on": False}
-
-    async def _spy_reap_wait_for(coro: object, *, timeout: float | None = None) -> object:
-        reap_timeouts.append(timeout)
-        if hasattr(coro, "close"):
-            coro.close()  # type: ignore[union-attr]
-        if reap_raise["on"]:
-            raise TimeoutError()
-        return 0
-
-    monkeypatch.setattr(capture_mod.asyncio, "wait_for", _spy_reap_wait_for)
-    # timed_out=True alone OR output_limit_exceeded=True alone uses _TERMINATION_WAIT_S
-    await _reap_process(
-        proc,
-        started=0.0,
-        timeout_s=12.0,
-        timed_out=True,
-        output_limit_exceeded=False,  # type: ignore[arg-type]
-    )
-    assert reap_timeouts[-1] == _TERMINATION_WAIT_S
-    await _reap_process(
-        proc,
-        started=0.0,
-        timeout_s=12.0,
-        timed_out=False,
-        output_limit_exceeded=True,  # type: ignore[arg-type]
-    )
-    assert reap_timeouts[-1] == _TERMINATION_WAIT_S
-
-    # Normal path: timeout_s=12.0, started=3.0, now=6.0 -> remaining == 9.0 (distinct from ALL 22 binop mutants!)
-    loop = asyncio.get_running_loop()
-    orig_loop_time = loop.time
-    clock_now = {"t": 6.0}
-    monkeypatch.setattr(loop, "time", lambda: clock_now["t"])
-    r_to, r_ole = await _reap_process(
-        proc,
-        started=3.0,
-        timeout_s=12.0,
-        timed_out=False,
-        output_limit_exceeded=False,  # type: ignore[arg-type]
-    )
-    assert reap_timeouts[-1] == pytest.approx(9.0)
-    assert (r_to, r_ole) == (False, False)
-
-    # Elapsed > timeout_s -> remaining clamped to exact 0
-    clock_now["t"] = 20.0
-    await _reap_process(
-        proc,
-        started=3.0,
-        timeout_s=12.0,
-        timed_out=False,
-        output_limit_exceeded=False,  # type: ignore[arg-type]
-    )
-    assert reap_timeouts[-1] == 0
-
-    # TimeoutError during wait -> timed_out=True and _terminate called
-    reap_raise["on"] = True
-    prev_terms = len(term_calls)
-    r_to2, _ = await _reap_process(
-        proc,
-        started=3.0,
-        timeout_s=12.0,
-        timed_out=False,
-        output_limit_exceeded=False,  # type: ignore[arg-type]
-    )
-    assert r_to2 is True and len(term_calls) == prev_terms + 1
-    monkeypatch.setattr(loop, "time", orig_loop_time)
-    monkeypatch.setattr(capture_mod.asyncio, "wait_for", orig_wait_for)
-
+async def _assert_capture_cancel_overflow_and_process(
+    term_calls: list[object],
+    orig_wait: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # L182/L183/L185/L190/L192 _cancel_capture_tasks & _dispose_overflow cancel pending, skip done, absorb exceptions
     async def _boom() -> None:
         raise RuntimeError("boom")
@@ -519,3 +303,241 @@ async def test_capture_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> No
         p_tr.stderr.feed_eof()  # type: ignore[attr-defined]
         out_tr = await capture_process(p_tr, timeout_s=5.0)  # type: ignore[arg-type]
         assert out_tr.output_limit_exceeded is True
+
+
+async def _assert_capture_reap_and_process_contracts(
+    proc: _StubProcess,
+    term_calls: list[object],
+    orig_wait: object,
+    orig_wait_for: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # L167/L171/L174/L175 _reap_process exact remaining=max(timeout_s - (now - started), 0)
+    reap_timeouts: list[float | None] = []
+    reap_raise = {"on": False}
+
+    async def _spy_reap_wait_for(coro: object, *, timeout: float | None = None) -> object:
+        reap_timeouts.append(timeout)
+        if hasattr(coro, "close"):
+            coro.close()  # type: ignore[union-attr]
+        if reap_raise["on"]:
+            raise TimeoutError()
+        return 0
+
+    monkeypatch.setattr(capture_mod.asyncio, "wait_for", _spy_reap_wait_for)
+    # timed_out=True alone OR output_limit_exceeded=True alone uses _TERMINATION_WAIT_S
+    await _reap_process(
+        proc,
+        started=0.0,
+        timeout_s=12.0,
+        timed_out=True,
+        output_limit_exceeded=False,  # type: ignore[arg-type]
+    )
+    assert reap_timeouts[-1] == _TERMINATION_WAIT_S
+    await _reap_process(
+        proc,
+        started=0.0,
+        timeout_s=12.0,
+        timed_out=False,
+        output_limit_exceeded=True,  # type: ignore[arg-type]
+    )
+    assert reap_timeouts[-1] == _TERMINATION_WAIT_S
+
+    # Normal path: timeout_s=12.0, started=3.0, now=6.0 -> remaining == 9.0 (distinct from ALL 22 binop mutants!)
+    loop = asyncio.get_running_loop()
+    orig_loop_time = loop.time
+    clock_now = {"t": 6.0}
+    monkeypatch.setattr(loop, "time", lambda: clock_now["t"])
+    r_to, r_ole = await _reap_process(
+        proc,
+        started=3.0,
+        timeout_s=12.0,
+        timed_out=False,
+        output_limit_exceeded=False,  # type: ignore[arg-type]
+    )
+    assert reap_timeouts[-1] == pytest.approx(9.0)
+    assert (r_to, r_ole) == (False, False)
+
+    # Elapsed > timeout_s -> remaining clamped to exact 0
+    clock_now["t"] = 20.0
+    await _reap_process(
+        proc,
+        started=3.0,
+        timeout_s=12.0,
+        timed_out=False,
+        output_limit_exceeded=False,  # type: ignore[arg-type]
+    )
+    assert reap_timeouts[-1] == 0
+
+    # TimeoutError during wait -> timed_out=True and _terminate called
+    reap_raise["on"] = True
+    prev_terms = len(term_calls)
+    r_to2, _ = await _reap_process(
+        proc,
+        started=3.0,
+        timeout_s=12.0,
+        timed_out=False,
+        output_limit_exceeded=False,  # type: ignore[arg-type]
+    )
+    assert r_to2 is True and len(term_calls) == prev_terms + 1
+    monkeypatch.setattr(loop, "time", orig_loop_time)
+    monkeypatch.setattr(capture_mod.asyncio, "wait_for", orig_wait_for)
+    await _assert_capture_cancel_overflow_and_process(term_calls, orig_wait, monkeypatch)
+
+
+class _FakeCollectTask:
+    def __init__(self, *, done_flag: bool, counts: dict[str, int]) -> None:
+        self._done = done_flag
+        self._counts = counts
+
+    def done(self) -> bool:
+        return self._done
+
+    def cancelled(self) -> bool:
+        return not self._done
+
+    def exception(self) -> BaseException | None:
+        return None
+
+    def result(self) -> _StreamCapture:
+        return _StreamCapture(b"ok", False)
+
+    def cancel(self) -> bool:
+        key = "done" if self._done else "pend"
+        self._counts[key] += 1
+        return True
+
+
+async def _assert_capture_collect_streams(
+    orig_wait_for: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # L109/L110 _collect_streams cancels ONLY non-done task on TimeoutError
+    counts = {"done": 0, "pend": 0}
+    orig_gather = asyncio.gather
+
+    async def _timeout_wait_for(coro: object, *, timeout: float | None = None) -> object:
+        if hasattr(coro, "close"):
+            coro.close()  # type: ignore[union-attr]
+        raise TimeoutError()
+
+    async def _noop_gather(*args: object, return_exceptions: bool = False) -> list[object]:
+        return []
+
+    monkeypatch.setattr(capture_mod.asyncio, "wait_for", _timeout_wait_for)
+    monkeypatch.setattr(capture_mod.asyncio, "gather", _noop_gather)
+    c_out, c_err = await _collect_streams(
+        _FakeCollectTask(done_flag=True, counts=counts),  # type: ignore[arg-type]
+        _FakeCollectTask(done_flag=False, counts=counts),  # type: ignore[arg-type]
+    )
+    assert counts["done"] == 0 and counts["pend"] == 1
+    assert c_out.data == b"ok" and c_err.data == b""
+    monkeypatch.setattr(capture_mod.asyncio, "wait_for", orig_wait_for)
+    monkeypatch.setattr(capture_mod.asyncio, "gather", orig_gather)
+
+
+@pytest.mark.asyncio
+async def test_capture_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L20/L23 constants + L26/L37/L40/L43 frozen dataclasses & truncated property
+    assert _READ_CHUNK_BYTES == 65536
+    assert _TERMINATION_WAIT_S == 1.0
+
+    co_out = CapturedOutput(b"", b"", True, False, False, False)
+    assert co_out.truncated is True
+    co_err = CapturedOutput(b"", b"", False, True, False, False)
+    assert co_err.truncated is True
+    co_none = CapturedOutput(b"", b"", False, False, False, False)
+    assert co_none.truncated is False
+    with pytest.raises(FrozenInstanceError):
+        co_out.timed_out = True  # type: ignore[misc]
+
+    sc = _StreamCapture(b"x", False)
+    with pytest.raises(FrozenInstanceError):
+        sc.truncated = True  # type: ignore[misc]
+
+    # L130/L155/L197 keyword-only parameter enforcement
+    assert (
+        inspect.signature(_race_termination).parameters["timeout_s"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(_reap_process).parameters["started"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(capture_process).parameters["timeout_s"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # L57/L60/L64 _read_stream exact remaining = limit - len(retained) and read(min(..., remaining + 1))
+    # limit=5, first read returns 2 bytes -> remaining=3 (5-2=3 vs 5^2=7, 5>>2=1); read arg=4 (3+1=4 vs 3+2=5, 3|1=3, 3^1=2)
+    read_sizes: list[int] = []
+    chunks = iter([b"aa", b"bbb", b""])
+
+    class _SpyReader:
+        async def read(self, n: int) -> bytes:
+            read_sizes.append(n)
+            return next(chunks)
+
+    ev = asyncio.Event()
+    cap5 = await _read_stream(_SpyReader(), 5, ev)  # type: ignore[arg-type]
+    assert read_sizes[:2] == [6, 4]
+    assert cap5.data == b"aabbb" and cap5.truncated is False
+
+    # limit=1, chunk=b"xy" -> remaining=1 > 0 retains b"x" (kills remaining > 1)
+    chunks1 = iter([b"xy"])
+
+    class _SpyReader1:
+        async def read(self, n: int) -> bytes:
+            return next(chunks1)
+
+    ev1 = asyncio.Event()
+    cap1 = await _read_stream(_SpyReader1(), 1, ev1)  # type: ignore[arg-type]
+    assert cap1.data == b"x" and cap1.truncated is True and ev1.is_set()
+
+    orig_wait_for = asyncio.wait_for
+    await _assert_capture_collect_streams(orig_wait_for, monkeypatch)
+
+    # L143/L147/L148 _race_termination: timeout=max(timeout_s, 0), timed_out vs output_limit_exceeded, _terminate calls
+    term_calls: list[object] = []
+
+    async def _rec_term(proc: object) -> None:
+        term_calls.append(proc)
+
+    monkeypatch.setattr(capture_mod, "_terminate", _rec_term)
+
+    wait_timeouts: list[float | None] = []
+    race_done: set[object] = set()
+
+    async def _fake_wait(
+        aws: object, *, timeout: float | None = None, return_when: object = None
+    ) -> tuple[set[object], set[object]]:
+        wait_timeouts.append(timeout)
+        return set(race_done), set()
+
+    orig_wait = asyncio.wait
+    monkeypatch.setattr(capture_mod.asyncio, "wait", _fake_wait)
+    proc = _StubProcess()
+    s_tok, o_tok = object(), object()
+
+    # Negative timeout_s clamped to exact 0 (kills max(..., 1) and max(..., -1)); neither done -> timed_out=True
+    race_done = set()
+    to, ole = await _race_termination(proc, s_tok, o_tok, timeout_s=-5.0)  # type: ignore[arg-type]
+    assert wait_timeouts[-1] == 0
+    assert (to, ole) == (True, False)
+    assert len(term_calls) == 1
+
+    # Both done -> overflow wins: timed_out=False, output_limit_exceeded=True, terminates
+    race_done = {s_tok, o_tok}
+    to, ole = await _race_termination(proc, s_tok, o_tok, timeout_s=5.0)  # type: ignore[arg-type]
+    assert (to, ole) == (False, True)
+    assert len(term_calls) == 2
+
+    # Only streams_done -> timed_out=False, output_limit_exceeded=False, does NOT terminate
+    race_done = {s_tok}
+    to, ole = await _race_termination(proc, s_tok, o_tok, timeout_s=5.0)  # type: ignore[arg-type]
+    assert (to, ole) == (False, False)
+    assert len(term_calls) == 2
+    await _assert_capture_reap_and_process_contracts(
+        proc, term_calls, orig_wait, orig_wait_for, monkeypatch
+    )

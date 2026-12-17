@@ -532,6 +532,18 @@ class LiteLLMCallable:
 
         return body
 
+    @staticmethod
+    def _retry_after_seconds(resp: Any) -> float:
+        ra = (
+            getattr(resp, "headers", {}).get("retry-after", "60")
+            if hasattr(resp, "headers")
+            else "60"
+        )
+        try:
+            return min(float(ra), 120.0)
+        except ValueError:
+            return 60.0
+
     def _post_with_pacing(self, body: dict[str, Any], _time: Any) -> dict[str, Any]:
         """Post ``body``, throttling ahead of the provider ceiling and retrying 429s."""
         resp: Any = None
@@ -548,15 +560,7 @@ class LiteLLMCallable:
             self._observe_rate_headers(resp)
 
             if resp.status_code == 429:
-                ra = (
-                    getattr(resp, "headers", {}).get("retry-after", "60")
-                    if hasattr(resp, "headers")
-                    else "60"
-                )
-                try:
-                    wait = min(float(ra), 120.0)
-                except ValueError:
-                    wait = 60.0
+                wait = self._retry_after_seconds(resp)
                 logger.warning(
                     "rate_pacer 429, backing off %.0fs (attempt %d/4)", wait, _attempt + 1
                 )
@@ -591,5 +595,5 @@ class LiteLLMCallable:
         }
 
 
-# Backwards-compat alias — the TUI imported this name.
+# Backward-compatible alias — the TUI and maistro-rsi import this name.
 ResponsesAPICallable = LiteLLMCallable

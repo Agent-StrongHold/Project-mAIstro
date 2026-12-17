@@ -87,7 +87,7 @@ def run_validation_in_container(
         from maistro.builders.container_sandbox import ContainerBuilderSandbox
     except ImportError as exc:  # pragma: no cover - exercised by the import test
         raise ContainmentUnavailable(
-            f"container isolation needs maistro-bootstrap's container sandbox: {exc}"
+            f"container isolation needs maistro-core's container sandbox: {exc}"
         ) from exc
 
     try:

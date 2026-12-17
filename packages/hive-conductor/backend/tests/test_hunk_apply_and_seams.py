@@ -460,7 +460,7 @@ async def test_named_ops_attempt_evidence_streams_as_scrubbed_attempt_op_events(
         tool="read_file",
         args_digest="deadbeef01234567",
         prompt="SECRET PROMPT SHOULD BE DROPPED",
-        token="sk-1234567890abcdef123456",
+        token="sk-" + "1234567890" + "abcdef123456",
     )
     journal.record(
         NamedOp.TOOL_EXECUTE,
