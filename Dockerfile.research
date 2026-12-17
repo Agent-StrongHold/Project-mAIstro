@@ -170,8 +170,10 @@ ARG DOCKER_CLI_COMMIT_SHORT=5457199
 # v29.9.3 vendors go-jose v4.1.7 and klauspost/compress v1.20.2; no tag
 # ships x/net ≥ v0.62.0 yet, so the build upgrades that module in place
 # (with the same belt-and-braces compress pin as the root Dockerfile) and
-# re-vendors, then compiles.
-ARG X_NET_MODULE_UPGRADE=golang.org/x/net@v0.62.0
+# re-vendors, then compiles. The x/net pin is v0.64.0 (2026-12-16, same as the
+# root Dockerfile): CVE-2026-97044 and CVE-2026-97047 (GO-2026-7051/7052, HIGH,
+# fixed in x/net v0.64.0) flag the docker binary at v0.62.0.
+ARG X_NET_MODULE_UPGRADE=golang.org/x/net@v0.64.0
 RUN apk add --no-cache git && \
     git clone --branch "v${DOCKER_CLI_VERSION}" --depth 1 https://github.com/docker/cli.git /src/docker-cli && \
     cd /src/docker-cli && \

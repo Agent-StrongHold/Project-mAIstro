@@ -205,9 +205,16 @@ ARG DOCKER_CLI_COMMIT_SHORT=5457199
 # in module mode (vendor.mod -> go.mod above), and vendor.mod's own header
 # names `go mod vendor` as the way it is managed. Both pins below are exact,
 # and the commit assert still fails the build if the tag moves under us.
+# 2026-12-16: the x/net pin moved v0.62.0 -> v0.64.0. CVE-2026-97044 (IDNA
+# hostname conversion size limit, GO-2026-7051) and CVE-2026-97047 (httputil
+# ReverseProxy trailers, GO-2026-7052) are HIGH in x/net below v0.64.0 and
+# flagged usr/local/bin/docker in the Container scan gate (security.yml run
+# 49962650036 job 154001418703). v0.64.0 is the fix version in the Go
+# vulnerability database and is on the module proxy; v0.62.0 stays the floor
+# for CVE-2026-78661.
 # Exact module pin for the vendored upgrade; keep in sync with the comment
 # block above and with Dockerfile.research's identical stage.
-ARG X_NET_MODULE_UPGRADE=golang.org/x/net@v0.62.0
+ARG X_NET_MODULE_UPGRADE=golang.org/x/net@v0.64.0
 RUN apk add --no-cache git && \
     git clone --branch "v${DOCKER_CLI_VERSION}" --depth 1 https://github.com/docker/cli.git /src/docker-cli && \
     cd /src/docker-cli && \

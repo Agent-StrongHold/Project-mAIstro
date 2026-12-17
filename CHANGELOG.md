@@ -111,15 +111,20 @@ or placeholder-only section.
 
 ### Security
 
-- **Rebuild age + docker CLI on Go 1.27.5 for five stdlib HIGH advisories
-  (no linked issue: Container scan gate regression, security.yml run
-  49950069748).** Trivy HIGH on `usr/bin/age` / `age-keygen` (and the same stdlib in the
-  static docker CLI) when built on `golang:1.27.4-alpine`: CVE-2026-97044,
-  -97047, -97048, -97049 and -97053 in the Go standard library, fixed in
-  go1.26.12/1.27.5. The digest-pinned builder in
-  `packages/hive-conductor/Dockerfile`, root `Dockerfile`, and
-  `Dockerfile.research` moves to `golang:1.27.5-alpine`;
-  `quality/image-pins.json` keeps a single golang row.
+- **Rebuild age + docker CLI on Go 1.27.5 and x/net v0.64.0 for five stdlib
+  and two x/net HIGH advisories (no linked issue: Container scan gate
+  regression, security.yml runs 49950069748 and 49962650036).** Trivy HIGH on
+  `usr/bin/age` / `age-keygen` (and the same stdlib in the static docker CLI)
+  when built on `golang:1.27.4-alpine`: CVE-2026-97044, -97047, -97048,
+  -97049 and -97053 in the Go standard library, fixed in go1.26.12/1.27.5.
+  The digest-pinned builder in `packages/hive-conductor/Dockerfile`, root
+  `Dockerfile`, and `Dockerfile.research` moves to `golang:1.27.5-alpine`;
+  `quality/image-pins.json` keeps a single golang row. With the Conductor
+  scan green, the engine image scan then reported two of the same CVEs
+  (CVE-2026-97044, -97047, HIGH) in `golang.org/x/net` inside
+  `usr/local/bin/docker`, fixed in x/net v0.64.0 (GO-2026-7051/7052); the
+  `X_NET_MODULE_UPGRADE` patch in both docker CLI builder stages moves from
+  v0.62.0 to v0.64.0, and the two Dockerfile-content tests follow.
 
 - **Keep Conductor decryption keys and SQLite sidecars out of backup artifacts
   (#88, #2254).** Capture only the online database snapshot, documented
