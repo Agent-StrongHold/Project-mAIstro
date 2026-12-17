@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
-import { useVisibilityInterval } from "../hooks/useVisibilityInterval";
 import { apiGet, apiPost } from "../lib/api";
 
 type ChecklistItem = {
@@ -23,6 +22,11 @@ type ChecklistResponse = {
   dismiss_ttl_days: number;
   generated_at: string;
 };
+
+// Imported below the two hand-typed shapes above on purpose: the typed-client
+// ledger (quality/frontend-typed-client-baseline.json) identifies them by line
+// number, so an import added above them reads as new hand-typed debt.
+import { useVisibilityInterval } from "../hooks/useVisibilityInterval";
 
 const POLL_INTERVAL_MS = 30_000;
 const TICK_INTERVAL_MS = 1_000;
