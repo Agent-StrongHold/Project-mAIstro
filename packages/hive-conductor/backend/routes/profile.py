@@ -151,3 +151,20 @@ def delete_profile(request: Request) -> dict:
     except ProfilePersistenceError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {"deleted": existed}
+
+
+@router.get("/decision-preferences")
+async def get_decision_preferences(request: Request) -> dict:
+    """Inspect learned routing preference head for the caller (SPEC-121626-d7f3)."""
+    from services.decision_routing import inspect_preferences
+
+    user_id = _user_id(request)
+    return await inspect_preferences(user_id)
+
+
+@router.post("/decision-preferences/reset")
+async def reset_decision_preferences(request: Request) -> dict:
+    from services.decision_routing import reset_preferences
+
+    user_id = _user_id(request)
+    return await reset_preferences(user_id)

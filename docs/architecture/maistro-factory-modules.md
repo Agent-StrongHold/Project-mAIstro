@@ -36,7 +36,7 @@ records — no runtime wiring, no scheduler, no lifecycle:
 
 Tests live beside the module per scar class under
 `packages/maistro-core/tests/factory/` (see the
-[2625 inventory note](../testing/inventory-notes/2625-maistro-factory-contracts.md)).
+[2625 inventory note](../testing/inventory-notes/README.md) (folded slug `2625-maistro-factory-contracts`)).
 Contract-based acceptance follows
 [ADR-032](../adr/ADR-032-contracts-as-acceptance-criteria.md); the
 close-at-merge standard follows the #1199 precedent that certification is
