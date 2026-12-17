@@ -286,10 +286,6 @@ class SessionWorkingSet:
         """All episodes currently in this working set (including soft-deleted rows)."""
         return list(self._episodes_by_id.values())
 
-    def live_episodes(self) -> list[EpisodicMemory]:
-        """Non-deleted episodes currently in this working set."""
-        return [m for m in self._episodes_by_id.values() if not m.deleted]
-
     def _delta_for_episode(self, memory: EpisodicMemory) -> tuple[int, int]:
         new_size = estimate_episode_bytes(memory)
         old_size = self._episode_bytes.get(memory.memory_id, 0)

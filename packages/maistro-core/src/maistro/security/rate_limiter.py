@@ -107,7 +107,6 @@ class InMemoryRateLimiter:
         self._max_keys = max(1, max_keys)
         self._clock = clock
         self._check_count = 0
-        self._last_eviction = time.monotonic()
 
     def _now(self) -> float:
         return self._clock() if self._clock is not None else time.monotonic()
@@ -235,7 +234,6 @@ class InMemoryRateLimiter:
 
     def _evict_stale_keys(self, now: float) -> None:
         self._check_count = 0
-        self._last_eviction = now
         eviction_cutoff = now - _KEY_EVICTION_AGE_S
         stale_keys = [k for k, v in self._windows.items() if not v or v[-1] < eviction_cutoff]
         for k in stale_keys:

@@ -104,11 +104,6 @@ def _pre_auth_client_key_from_scope(scope: MutableMapping[str, Any]) -> str:
     return ":".join(("ip", ip))
 
 
-def _pre_auth_client_key(request: Request) -> str:
-    """Compatibility wrapper over ``_pre_auth_client_key_from_scope``."""
-    return _pre_auth_client_key_from_scope(request.scope)
-
-
 class RateLimitMiddleware:
     """Pure-ASGI per-client rate limiting via a pluggable ``RateLimiterBackend``."""
 
