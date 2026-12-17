@@ -324,7 +324,6 @@ export function EventStreamProvider({
   useEffect(() => {
     if (!enabled) {
       controller.stop();
-      setConnected(false);
       return;
     }
     controller.start();

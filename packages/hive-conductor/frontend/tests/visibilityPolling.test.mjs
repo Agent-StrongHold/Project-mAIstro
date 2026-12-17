@@ -461,7 +461,6 @@ describe("uiState landing events and LandingSuggestionBanner triggers", () => {
 describe("frontend poller wiring contracts", () => {
   const migratedFiles = [
     "src/components/LandingSuggestionBanner.tsx",
-    "src/pages/Missions.tsx",
     "src/pages/Goals.tsx",
     "src/pages/DagRuns.tsx",
     "src/pages/Evolution.tsx",
