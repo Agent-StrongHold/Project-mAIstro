@@ -15,6 +15,7 @@ import {
   openChatStream,
   sessionsListPath,
 } from "../lib/chatSessions";
+import { fetchDecisionStaging, type DecisionStagingSnapshot } from "../lib/decisionRouting";
 import { useWorkspaces } from "../context/WorkspaceContext";
 
 /**
@@ -87,6 +88,7 @@ function WorkspaceAgentConversation({
 }) {
   const [model, setModel] = useState("");
   const [modelsLoaded, setModelsLoaded] = useState(false);
+  const [staging, setStaging] = useState<DecisionStagingSnapshot | null>(null);
   const [session, setSession] = useState<ChatSessionSummary | null>(null);
   const [turns, setTurns] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -124,6 +126,21 @@ function WorkspaceAgentConversation({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchDecisionStaging(workspaceId)
+      .then((snap) => {
+        if (cancelled) return;
+        setStaging(snap);
+      })
+      .catch(() => {
+        if (!cancelled) setStaging(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceId]);
 
   useEffect(() => {
     // Unmount (or Workspace switch via remount) kills any in-flight stream.
@@ -390,6 +407,17 @@ function WorkspaceAgentConversation({
       )}
       {session && (
         <>
+          {staging && (
+            <div
+              className="agent-dock-staging"
+              role="status"
+              data-testid="decision-staging-badge"
+              style={{ padding: "8px 12px", fontSize: "0.85rem", borderBottom: "1px dashed var(--border-subtle, #8884)" }}
+            >
+              <strong>Agent</strong> staged model: {staging.model_id}
+              {staging.shadow_mode ? " (shadow)" : ""} · {staging.reason}
+            </div>
+          )}
           <div className="agent-dock-messages" role="log" aria-live="polite" aria-label="Workshop Agent messages">
             {turns.length === 0 && (
               <div className="agent-dock-empty" role="status">

@@ -27,6 +27,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+from maistro.decisions.utility import MULTIPLIER_MAX, MULTIPLIER_MIN
 from maistro.router.scarcity import INELIGIBLE_COST, OVER_QUOTA_FLOOR, compute_effective_cost
 from maistro.router.speed import compute_speed_bonus
 
@@ -76,6 +77,8 @@ def score_candidate(
     intent: Intent,
     routing_cfg: RoutingConfig,
     usage_pct: float,
+    *,
+    preference_multiplier: float = 1.0,
 ) -> ModelCandidate | None:
     """Score a single model candidate. Returns None if ineligible (filtered).
 
@@ -130,6 +133,9 @@ def score_candidate(
     # [1, 2] across the realistic band, up to 4 on fumes, beyond for paygo.
     c_factor = (1.0 + norm_cost) ** cost_weight
     score = q_factor / c_factor
+
+    clamped_mult = max(MULTIPLIER_MIN, min(MULTIPLIER_MAX, preference_multiplier))
+    score *= clamped_mult
 
     return ModelCandidate(
         model_id=model_id,

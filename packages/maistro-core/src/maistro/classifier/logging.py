@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from maistro.decisions.types import DecisionPropensityRecord
+
 logger = logging.getLogger("maistro.classifier.logging")
 
 
@@ -35,6 +37,7 @@ class ClassifierLogger:
     def __init__(self) -> None:
         """Initialize ClassifierLogger."""
         self._decisions: list[ClassificationDecision] = []
+        self._propensity: list[DecisionPropensityRecord] = []
         self._audit_enabled = True
 
     def log_decision(
@@ -101,9 +104,30 @@ class ClassifierLogger:
             "agent_distribution": agents,
         }
 
+    def log_decision_propensity(self, record: DecisionPropensityRecord) -> None:
+        """Log routing propensity for offline replay (SPEC-121626-6522 AC-4)."""
+        if not self._audit_enabled:
+            return
+        self._propensity.append(record)
+        logger.info(
+            "Decision propensity: family=%s chosen=%s p=%.4f shadow=%s reasons=%s",
+            record.family.value,
+            record.chosen_id,
+            record.propensity,
+            record.shadow_mode,
+            ",".join(record.reasons),
+        )
+
+    def get_propensity_records(
+        self,
+        limit: int = 100,
+    ) -> list[DecisionPropensityRecord]:
+        return self._propensity[-limit:] if limit else list(self._propensity)
+
     def clear(self) -> None:
         """Clear all logged decisions."""
         self._decisions.clear()
+        self._propensity.clear()
 
     def enable_audit(self) -> None:
         """Enable audit logging."""
