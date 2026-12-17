@@ -21,6 +21,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
@@ -763,3 +765,813 @@ class TestMutationRoutesEmitInvalidations:
                 assert q_admin.empty()
         finally:
             stores.users.pop("sse-auth-u", None)
+
+
+# ---------------------------------------------------------------------------
+# 5. Event validation, wire decoding, and stream edge cases
+# ---------------------------------------------------------------------------
+
+
+class TestInvalidationEventContract:
+    def test_event_rejects_unknown_types_and_blank_users(self) -> None:
+        with pytest.raises(ValueError, match="Unsupported event_type"):
+            UserInvalidationEvent(event_type="document.body", user_id="u-1")  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="user_id must be a non-empty string"):
+            UserInvalidationEvent(event_type="profile.updated", user_id="   ")
+        with pytest.raises(ValueError, match="user_id must be a non-empty string"):
+            UserInvalidationEvent(event_type="profile.updated", user_id=7)  # type: ignore[arg-type]
+
+    def test_event_normalizes_user_id_and_drops_blank_detail_keys(self) -> None:
+        event = UserInvalidationEvent(
+            event_type="profile.updated",
+            user_id="  u-1  ",
+            detail={"  ": "dropped", " op ": "put", "revision": 7},  # type: ignore[dict-item]
+        )
+
+        assert event.user_id == "u-1"
+        assert event.detail == {"op": "put", "revision": "7"}
+
+    def test_wire_payload_round_trips_and_client_frame_omits_the_user_id(self) -> None:
+        event = UserInvalidationEvent(
+            event_type="permissions.changed",
+            user_id="u-1",
+            version="4",
+            ts=1_900_000_000.123456,
+            detail={"action": "elevated"},
+        )
+
+        decoded = UserInvalidationEvent.from_wire_json(event.to_wire_json().encode("utf-8"))
+
+        assert decoded is not None
+        assert decoded.event_type == "permissions.changed"
+        assert decoded.user_id == "u-1"
+        assert decoded.version == "4"
+        assert decoded.ts == 1_900_000_000.123
+        assert decoded.detail == {"action": "elevated"}
+        assert json.loads(event.to_client_json()) == {
+            "event_type": "permissions.changed",
+            "version": "4",
+            "ts": 1_900_000_000.123,
+            "detail": {"action": "elevated"},
+        }
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            "{not json",
+            b"\xff\xfe",
+            "[1, 2, 3]",
+            '"just a string"',
+            '{"event_type": "document.body", "user_id": "u-1"}',
+            '{"event_type": "profile.updated"}',
+            '{"event_type": "profile.updated", "user_id": "   "}',
+            '{"event_type": "profile.updated", "user_id": 42}',
+        ],
+        ids=[
+            "malformed-json",
+            "undecodable-bytes",
+            "array",
+            "bare-string",
+            "unknown-event-type",
+            "missing-user",
+            "blank-user",
+            "non-text-user",
+        ],
+    )
+    def test_untrusted_wire_payloads_that_are_not_events_decode_to_none(
+        self, payload: str | bytes
+    ) -> None:
+        assert UserInvalidationEvent.from_wire_json(payload) is None
+
+    def test_wire_payload_with_unusable_timestamp_or_detail_is_still_delivered(self) -> None:
+        before = time.time()
+        decoded = UserInvalidationEvent.from_wire_json(
+            '{"event_type": "profile.updated", "user_id": "u-1", '
+            '"ts": "yesterday", "detail": ["not", "a", "mapping"], "version": null}'
+        )
+        after = time.time()
+
+        assert decoded is not None
+        assert before <= decoded.ts <= after
+        assert decoded.detail == {}
+        assert decoded.version == ""
+
+
+class TestStreamGeneratorEdges:
+    @staticmethod
+    def _request(disconnect_answers: list[bool]) -> Request:
+        request = Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "path": "/v1/events/stream",
+                "headers": [],
+                "query_string": b"",
+            }
+        )
+        answers = iter(disconnect_answers)
+
+        async def _is_disconnected() -> bool:
+            return next(answers, True)
+
+        request.is_disconnected = _is_disconnected  # type: ignore[method-assign]
+        return request
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("", 25.0),
+            ("12.5", 12.5),
+            ("soon", 25.0),
+            ("0.01", 1.0),
+            ("86400", 300.0),
+        ],
+        ids=["unset", "configured", "unparseable", "floor", "ceiling"],
+    )
+    def test_keepalive_interval_is_read_from_the_environment_and_bounded(
+        self, monkeypatch: pytest.MonkeyPatch, raw: str, expected: float
+    ) -> None:
+        monkeypatch.setenv("HIVE_EVENTS_KEEPALIVE_SECONDS", raw)
+
+        assert events_stream_routes._keepalive_interval_seconds() == expected
+
+    async def test_idle_stream_keeps_sending_keepalives_until_the_client_leaves(
+        self, _fresh_event_fanout: InProcessFanout
+    ) -> None:
+        # Connected for two idle intervals, then gone when the third one elapses.
+        request = self._request([False, False, False, False, False, True])
+
+        frames = [
+            frame
+            async for frame in events_stream_routes._user_event_generator(
+                user_id="user",
+                request=request,
+                fanout=_fresh_event_fanout,
+                keepalive_seconds=0.02,
+            )
+        ]
+
+        assert frames == [": connected\n\n", ": keepalive\n\n", ": keepalive\n\n"]
+        assert _fresh_event_fanout.subscriber_count() == 0
+
+    async def test_stream_never_frames_an_event_addressed_to_another_user(self) -> None:
+        """Even a fanout that hands over a foreign event must not leak it."""
+        queue: asyncio.Queue[UserInvalidationEvent] = asyncio.Queue()
+        queue.put_nowait(
+            UserInvalidationEvent(event_type="permissions.changed", user_id="someone-else")
+        )
+        queue.put_nowait(
+            UserInvalidationEvent(event_type="profile.updated", user_id="user", version="9")
+        )
+
+        class _MisdeliveringFanout(InProcessFanout):
+            @contextlib.asynccontextmanager
+            async def subscribe(self, user_id: str) -> AsyncIterator[asyncio.Queue[Any]]:  # type: ignore[override]
+                yield queue
+
+        request = self._request([False, False, False, True])
+
+        frames = [
+            frame
+            async for frame in events_stream_routes._user_event_generator(
+                user_id="user",
+                request=request,
+                fanout=_MisdeliveringFanout(),
+                keepalive_seconds=0.02,
+            )
+        ]
+
+        assert frames[0] == ": connected\n\n"
+        assert len(frames) == 2
+        assert frames[1].startswith("event: profile.updated\n")
+        assert "permissions.changed" not in "".join(frames)
+        assert _parse_sse_frame(frames[1])[1]["version"] == "9"
+
+
+# ---------------------------------------------------------------------------
+# 6. Local hub robustness
+# ---------------------------------------------------------------------------
+
+
+class TestLocalHubRobustness:
+    def test_queue_size_must_be_positive(self) -> None:
+        with pytest.raises(ValueError, match="max_queue_size must be >= 1"):
+            InProcessFanout(max_queue_size=0)
+
+    async def test_blank_subscriber_is_refused(self) -> None:
+        fanout = InProcessFanout()
+        with pytest.raises(ValueError, match="user_id must be a non-empty string"):
+            async with fanout.subscribe("   "):
+                raise AssertionError("a blank subscriber must not be given a queue")
+        assert fanout.subscriber_count() == 0
+
+    async def test_failing_observer_does_not_block_delivery_or_later_observers(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[str] = []
+
+        def _broken(_event: UserInvalidationEvent) -> None:
+            raise RuntimeError("observer bug")
+
+        monkeypatch.setattr(event_fanout, "_deliver_observers", [])
+        event_fanout.register_deliver_observer(_broken)
+        event_fanout.register_deliver_observer(lambda event: seen.append(event.user_id))
+        event_fanout.register_deliver_observer(_broken)  # registering twice adds nothing
+        assert len(event_fanout._deliver_observers) == 2
+
+        fanout = InProcessFanout()
+        async with fanout.subscribe("u-1") as queue:
+            await fanout.publish(UserInvalidationEvent(event_type="profile.updated", user_id="u-1"))
+
+            assert queue.qsize() == 1
+        assert seen == ["u-1"]
+
+    def test_backends_report_their_tier(self) -> None:
+        assert InProcessFanout().backend_kind == "in_process"
+        postgres = PostgresListenNotifyFanout(
+            database_url="postgresql://u:p@db/maistro", channel="hive_custom_events"
+        )
+        assert postgres.backend_kind == "postgres"
+        assert postgres.channel == "hive_custom_events"
+        assert postgres.dropped_count == 0
+        assert postgres.active_user_count() == 0
+
+    async def test_publish_from_another_thread_reaches_a_subscriber_on_the_serving_loop(
+        self,
+    ) -> None:
+        fanout = InProcessFanout()
+        async with fanout.subscribe("u-1") as queue:
+            await asyncio.to_thread(
+                fanout.publish_nowait,
+                UserInvalidationEvent(event_type="profile.updated", user_id="u-1", version="3"),
+            )
+
+            delivered = await asyncio.wait_for(queue.get(), timeout=1.0)
+        assert delivered.version == "3"
+
+
+# ---------------------------------------------------------------------------
+# 7. PostgreSQL LISTEN/NOTIFY lifecycle
+# ---------------------------------------------------------------------------
+
+
+class _AcquireContext:
+    """What ``pool.acquire()`` returns: awaitable, and an async context manager."""
+
+    def __init__(self, pool: _LendingPool) -> None:
+        self._pool = pool
+        self._conn: _FakeAsyncpgConnection | None = None
+
+    async def _lend(self) -> _FakeAsyncpgConnection:
+        conn = _FakeAsyncpgConnection()
+        conn.pool = self._pool  # type: ignore[attr-defined]
+        self._pool.lent.append(conn)
+        return conn
+
+    def __await__(self) -> Any:
+        return self._lend().__await__()
+
+    async def __aenter__(self) -> Any:
+        pool = self._pool
+
+        class _Publisher:
+            async def execute(self, sql: str, *args: Any) -> str:
+                pool.published.append((sql, args))
+                for conn in pool.lent:
+                    if conn not in pool.released:
+                        conn.simulate_notify(str(args[0]), str(args[1]))
+                return "SELECT 1"
+
+        return _Publisher()
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+
+class _LendingPool:
+    """A pool that lends its own connections for LISTEN, as asyncpg's does."""
+
+    def __init__(self) -> None:
+        self.lent: list[_FakeAsyncpgConnection] = []
+        self.released: list[_FakeAsyncpgConnection] = []
+        self.published: list[tuple[str, tuple[Any, ...]]] = []
+
+    def acquire(self) -> _AcquireContext:
+        return _AcquireContext(self)
+
+    async def release(self, conn: _FakeAsyncpgConnection) -> None:
+        self.released.append(conn)
+
+
+async def _until(condition: Any, *, timeout: float = 2.0) -> None:
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not condition():
+        if asyncio.get_running_loop().time() > deadline:
+            raise AssertionError("condition was not reached in time")
+        await asyncio.sleep(0.01)
+
+
+class TestPostgresFanoutLifecycle:
+    def test_fanout_needs_somewhere_to_listen(self) -> None:
+        with pytest.raises(ValueError, match="requires database_url, pool, or connect_fn"):
+            PostgresListenNotifyFanout()
+
+    async def test_starting_twice_opens_one_listener(self) -> None:
+        conns: list[_FakeAsyncpgConnection] = []
+
+        async def _connect(_dsn: str) -> _FakeAsyncpgConnection:
+            conns.append(_FakeAsyncpgConnection())
+            return conns[-1]
+
+        fanout = PostgresListenNotifyFanout(connect_fn=_connect)
+        await fanout.start()
+        await fanout.start()
+        try:
+            assert len(conns) == 1
+        finally:
+            await fanout.stop()
+
+    async def test_listener_is_borrowed_from_the_pool_and_given_back_on_stop(self) -> None:
+        pool = _LendingPool()
+        fanout = PostgresListenNotifyFanout(pool=pool, channel="hive_pool_events")
+        await fanout.start()
+        assert len(pool.lent) == 1
+        listener = pool.lent[0]
+        assert ("LISTEN hive_pool_events", ()) in listener.executed
+
+        async with fanout.subscribe("u-1") as queue:
+            await fanout.publish(
+                UserInvalidationEvent(event_type="profile.updated", user_id="u-1", version="2")
+            )
+            delivered = await asyncio.wait_for(queue.get(), timeout=1.0)
+            assert delivered.version == "2"
+            assert queue.empty()  # delivered once, by the notification
+
+        await fanout.stop()
+
+        assert pool.released == [listener]
+        assert listener.closed is False  # a borrowed connection is returned, not closed
+        assert ("UNLISTEN hive_pool_events", ()) in listener.executed
+
+    async def test_dedicated_connection_is_opened_with_the_configured_dsn(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        dialled: list[str] = []
+        conn = _FakeAsyncpgConnection()
+
+        async def _connect(dsn: str) -> _FakeAsyncpgConnection:
+            dialled.append(dsn)
+            return conn
+
+        monkeypatch.setattr(event_fanout.asyncpg, "connect", _connect)
+        fanout = PostgresListenNotifyFanout(database_url="postgresql://u:p@db:5432/maistro")
+
+        await fanout.start()
+        try:
+            assert dialled == ["postgresql://u:p@db:5432/maistro"]
+            # With no pool, NOTIFY goes out on the listening connection itself.
+            await fanout.publish(
+                UserInvalidationEvent(event_type="profile.updated", user_id="u-1", version="5")
+            )
+            sql, args = conn.executed[-1]
+            assert sql == "SELECT pg_notify($1, $2)"
+            assert args[0] == DEFAULT_PG_CHANNEL
+            assert json.loads(args[1])["version"] == "5"
+        finally:
+            await fanout.stop()
+        assert conn.closed is True
+
+    async def test_failed_listen_closes_the_half_open_connection(self) -> None:
+        class _RefusesListen(_FakeAsyncpgConnection):
+            async def execute(self, sql: str, *args: Any) -> str:
+                if sql.startswith("LISTEN"):
+                    raise ConnectionError("server closed the connection")
+                return await super().execute(sql, *args)
+
+        conn = _RefusesListen()
+
+        async def _connect(_dsn: str) -> _FakeAsyncpgConnection:
+            return conn
+
+        fanout = PostgresListenNotifyFanout(connect_fn=_connect)
+
+        with pytest.raises(ConnectionError):
+            await fanout.start()
+
+        assert conn.closed is True
+        assert conn.listeners[DEFAULT_PG_CHANNEL] == []
+        await fanout.stop()
+
+    async def test_notification_on_another_channel_is_ignored(self) -> None:
+        conn = _FakeAsyncpgConnection()
+
+        async def _connect(_dsn: str) -> _FakeAsyncpgConnection:
+            return conn
+
+        fanout = PostgresListenNotifyFanout(connect_fn=_connect)
+        await fanout.start()
+        try:
+            async with fanout.subscribe("u-1") as queue:
+                payload = UserInvalidationEvent(
+                    event_type="profile.updated", user_id="u-1"
+                ).to_wire_json()
+                callback = conn.listeners[DEFAULT_PG_CHANNEL][0]
+
+                callback(conn, 99, "some_other_channel", payload)
+                assert queue.empty()
+
+                callback(conn, 99, DEFAULT_PG_CHANNEL, payload)
+                assert queue.qsize() == 1
+        finally:
+            await fanout.stop()
+
+    async def test_while_the_listener_is_down_this_pods_own_events_still_reach_its_streams(
+        self,
+    ) -> None:
+        conns: list[_FakeAsyncpgConnection] = []
+
+        async def _connect(_dsn: str) -> _FakeAsyncpgConnection:
+            conns.append(_FakeAsyncpgConnection())
+            return conns[-1]
+
+        # Without a pool there is nothing to NOTIFY through once the listener drops.
+        solo = PostgresListenNotifyFanout(connect_fn=_connect, reconnect_delay_seconds=30.0)
+        await solo.start()
+        try:
+            conns[0].simulate_terminate()
+            async with solo.subscribe("u-1") as queue:
+                await solo.publish(
+                    UserInvalidationEvent(event_type="profile.updated", user_id="u-1", version="1")
+                )
+                assert queue.get_nowait().version == "1"
+        finally:
+            await solo.stop()
+
+        # With a pool the NOTIFY still goes out for peers, and local streams are served too.
+        listener = _FakeAsyncpgConnection()
+        pool = _FakeAsyncpgPool(listener)
+
+        async def _connect_pooled(_dsn: str) -> _FakeAsyncpgConnection:
+            return listener
+
+        pooled = PostgresListenNotifyFanout(
+            pool=pool, connect_fn=_connect_pooled, reconnect_delay_seconds=30.0
+        )
+        await pooled.start()
+        try:
+            listener.simulate_terminate()
+            listener.listeners.clear()  # a dead connection delivers nothing
+            async with pooled.subscribe("u-1") as queue:
+                await pooled.publish(
+                    UserInvalidationEvent(event_type="profile.updated", user_id="u-1", version="2")
+                )
+                assert queue.get_nowait().version == "2"
+            assert [sql for sql, _args in pool.published] == ["SELECT pg_notify($1, $2)"]
+        finally:
+            await pooled.stop()
+
+    async def test_stale_connection_termination_does_not_open_another_listener(self) -> None:
+        conns: list[_FakeAsyncpgConnection] = []
+
+        async def _connect(_dsn: str) -> _FakeAsyncpgConnection:
+            conns.append(_FakeAsyncpgConnection())
+            return conns[-1]
+
+        fanout = PostgresListenNotifyFanout(connect_fn=_connect, reconnect_delay_seconds=0.05)
+        await fanout.start()
+        try:
+            conns[0].simulate_terminate()
+            await _until(lambda: len(conns) == 2)
+
+            # The first connection reports its termination a second time.
+            conns[0].simulate_terminate()
+            await asyncio.sleep(0.2)
+
+            assert len(conns) == 2
+        finally:
+            await fanout.stop()
+
+    async def test_stopping_abandons_a_pending_reconnect(self) -> None:
+        conns: list[_FakeAsyncpgConnection] = []
+
+        async def _connect(_dsn: str) -> _FakeAsyncpgConnection:
+            conns.append(_FakeAsyncpgConnection())
+            return conns[-1]
+
+        # Stopped before the reconnect was even scheduled.
+        early = PostgresListenNotifyFanout(connect_fn=_connect, reconnect_delay_seconds=0.05)
+        await early.start()
+        conns[0].simulate_terminate()
+        await early.stop()
+
+        # Stopped while the reconnect was waiting out its backoff.
+        late = PostgresListenNotifyFanout(connect_fn=_connect, reconnect_delay_seconds=0.05)
+        await late.start()
+        conns[1].simulate_terminate()
+        await asyncio.sleep(0.01)
+        await late.stop()
+
+        await asyncio.sleep(0.2)
+        assert len(conns) == 2, "neither stopped fanout may dial again"
+
+    async def test_reconnect_is_retried_with_backoff_and_observers_run_once_connected(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        conns: list[_FakeAsyncpgConnection] = []
+        attempts = 0
+
+        async def _connect(_dsn: str) -> _FakeAsyncpgConnection:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 2:
+                raise ConnectionError("database is restarting")
+            conns.append(_FakeAsyncpgConnection())
+            return conns[-1]
+
+        reconnected: list[str] = []
+
+        def _broken() -> None:
+            raise RuntimeError("observer bug")
+
+        monkeypatch.setattr(event_fanout, "_listen_reconnect_observers", [])
+        event_fanout.register_listen_reconnect_observer(_broken)
+        event_fanout.register_listen_reconnect_observer(lambda: reconnected.append("flushed"))
+        event_fanout.register_listen_reconnect_observer(_broken)  # no duplicate entry
+        assert len(event_fanout._listen_reconnect_observers) == 2
+
+        fanout = PostgresListenNotifyFanout(connect_fn=_connect, reconnect_delay_seconds=0.05)
+        await fanout.start()
+        try:
+            with caplog.at_level(logging.WARNING, logger="hive.event_fanout"):
+                conns[0].simulate_terminate()
+                await _until(lambda: len(conns) == 2)
+
+            assert attempts == 3
+            assert "PostgreSQL LISTEN reconnect failed" in caplog.text
+            assert "database is restarting" in caplog.text
+            assert reconnected == ["flushed"]
+            assert (f"LISTEN {DEFAULT_PG_CHANNEL}", ()) in conns[1].executed
+        finally:
+            await fanout.stop()
+
+
+# ---------------------------------------------------------------------------
+# 8. Redis pub/sub construction and reader robustness
+# ---------------------------------------------------------------------------
+
+
+class _ScriptedPubSub:
+    def __init__(self, messages: list[Any], *, then_fail: bool = False) -> None:
+        self._messages = messages
+        self._then_fail = then_fail
+        self.subscribed: list[str] = []
+        self.closed = False
+
+    async def subscribe(self, channel: str) -> None:
+        self.subscribed.append(channel)
+
+    async def unsubscribe(self, channel: str) -> None:
+        raise ConnectionError("already disconnected")
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+    async def listen(self) -> AsyncIterator[Any]:
+        for message in self._messages:
+            yield message
+        if self._then_fail:
+            raise ConnectionError("redis went away")
+        await asyncio.Event().wait()
+
+
+class _ScriptedRedis:
+    def __init__(self, pubsub: _ScriptedPubSub) -> None:
+        self._pubsub = pubsub
+        self.pubsub_calls = 0
+        self.closed = False
+
+    def pubsub(self) -> _ScriptedPubSub:
+        self.pubsub_calls += 1
+        return self._pubsub
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+class TestRedisFanoutRobustness:
+    def test_fanout_needs_a_url_or_a_client(self) -> None:
+        with pytest.raises(ValueError, match="redis_url or client is required"):
+            RedisPubSubFanout()
+
+    def test_url_without_the_redis_package_is_a_clear_import_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(event_fanout, "_redis_async", None)
+
+        with pytest.raises(ImportError, match="optional 'redis' package"):
+            RedisPubSubFanout("redis://cache:6379/0")
+
+    async def test_client_built_from_a_url_is_owned_and_closed_on_stop(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        client = _ScriptedRedis(_ScriptedPubSub([]))
+        built: list[tuple[str, dict[str, Any]]] = []
+
+        class _RedisModule:
+            @staticmethod
+            def from_url(url: str, **kwargs: Any) -> _ScriptedRedis:
+                built.append((url, kwargs))
+                return client
+
+        monkeypatch.setattr(event_fanout, "_redis_async", _RedisModule)
+
+        fanout = create_event_fanout(
+            database_url="postgresql://u:p@db/maistro", redis_url="  redis://cache:6379/0  "
+        )
+
+        assert isinstance(fanout, RedisPubSubFanout)
+        assert built == [("redis://cache:6379/0", {"decode_responses": True})]
+        assert fanout.backend_kind == "redis"
+        assert fanout.channel == "hive:user_events"
+
+        await fanout.start()
+        await fanout.start()
+        assert client.pubsub_calls == 1
+        await fanout.stop()
+
+        assert client.closed is True
+
+    async def test_supplied_client_is_left_open_on_stop(self) -> None:
+        pubsub = _ScriptedPubSub([])
+        client = _ScriptedRedis(pubsub)
+        fanout = RedisPubSubFanout(client=client, channel="hive:custom")
+
+        await fanout.start()
+        assert pubsub.subscribed == ["hive:custom"]
+        await fanout.stop()
+
+        # A failing unsubscribe did not stop the pub/sub handle being closed.
+        assert pubsub.closed is True
+        assert client.closed is False
+
+    async def test_reader_skips_what_is_not_an_event_and_delivers_what_is(self) -> None:
+        good = UserInvalidationEvent(event_type="profile.updated", user_id="u-1", version="8")
+        pubsub = _ScriptedPubSub(
+            [
+                {"type": "subscribe", "data": 1},
+                "not-a-message",
+                {"type": "message", "data": 12345},
+                {"type": "message", "data": "{not json"},
+                {"type": "message", "data": good.to_wire_json().encode("utf-8")},
+            ]
+        )
+        fanout = RedisPubSubFanout(client=_ScriptedRedis(pubsub))
+
+        async with fanout.subscribe("u-1") as queue:
+            await fanout.start()
+            delivered = await asyncio.wait_for(queue.get(), timeout=1.0)
+
+            assert delivered.version == "8"
+            assert queue.empty()
+            assert fanout.dropped_count == 0
+            assert fanout.active_user_count() == 1
+        await fanout.stop()
+
+    async def test_reader_failure_is_logged_and_does_not_escape(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        fanout = RedisPubSubFanout(client=_ScriptedRedis(_ScriptedPubSub([], then_fail=True)))
+
+        with caplog.at_level(logging.WARNING, logger="hive.event_fanout"):
+            await fanout.start()
+            await _until(lambda: "Redis pubsub reader stopped" in caplog.text)
+
+        assert "redis went away" in caplog.text
+        await fanout.stop()
+
+
+# ---------------------------------------------------------------------------
+# 9. publish_user_event / publish_user_event_async on a networked fanout
+# ---------------------------------------------------------------------------
+
+
+class _RecordingFanout:
+    """A non-local fanout: publishing is a coroutine that must be scheduled."""
+
+    def __init__(self, *, fail: bool = False) -> None:
+        self.published: list[UserInvalidationEvent] = []
+        self._fail = fail
+
+    async def start(self) -> None:
+        return None
+
+    async def stop(self) -> None:
+        return None
+
+    async def publish(self, event: UserInvalidationEvent) -> None:
+        if self._fail:
+            raise ConnectionError("notify channel unavailable")
+        self.published.append(event)
+
+    def subscribe(self, user_id: str) -> Any:
+        raise NotImplementedError
+
+
+class TestPublishHelpers:
+    @pytest.fixture(autouse=True)
+    def _unbound_loop(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(event_fanout, "_bound_loop", None)
+
+    async def test_blank_user_publishes_nothing(self) -> None:
+        fanout = _RecordingFanout()
+        set_event_fanout(fanout)
+
+        await event_fanout.publish_user_event_async("profile.updated", "   ")
+        event_fanout.publish_user_event("profile.updated", "")
+        await asyncio.sleep(0)
+
+        assert fanout.published == []
+
+    async def test_unknown_event_type_is_logged_and_not_published(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        fanout = _RecordingFanout()
+        set_event_fanout(fanout)
+
+        with caplog.at_level(logging.WARNING, logger="hive.event_fanout"):
+            event_fanout.publish_user_event("document.body", "u-1")  # type: ignore[arg-type]
+            await event_fanout.publish_user_event_async("document.body", "u-1")  # type: ignore[arg-type]
+            await asyncio.sleep(0)
+
+        assert fanout.published == []
+        assert "event_fanout invalid event (document.body)" in caplog.text
+        assert "event_fanout publish failed (document.body)" in caplog.text
+
+    async def test_async_publish_failure_is_logged_not_raised(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        set_event_fanout(_RecordingFanout(fail=True))
+
+        with caplog.at_level(logging.WARNING, logger="hive.event_fanout"):
+            await event_fanout.publish_user_event_async("session.invalidated", "u-1")
+
+        assert "event_fanout publish failed (session.invalidated)" in caplog.text
+        assert "notify channel unavailable" in caplog.text
+
+    async def test_publish_on_the_serving_loop_is_scheduled_and_completes(self) -> None:
+        fanout = _RecordingFanout()
+        set_event_fanout(fanout)
+
+        event_fanout.publish_user_event(
+            "permissions.changed", "u-1", version="6", detail={"action": "elevated"}
+        )
+        assert fanout.published == []  # not run inline: the caller is never blocked
+        await _until(lambda: len(fanout.published) == 1)
+
+        event = fanout.published[0]
+        assert (event.event_type, event.user_id, event.version) == (
+            "permissions.changed",
+            "u-1",
+            "6",
+        )
+        assert event.detail == {"action": "elevated"}
+        await _until(lambda: not event_fanout._background_tasks)
+
+    async def test_scheduled_publish_failure_is_logged(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        set_event_fanout(_RecordingFanout(fail=True))
+
+        with caplog.at_level(logging.WARNING, logger="hive.event_fanout"):
+            event_fanout.publish_user_event("session.invalidated", "u-1")
+            await _until(lambda: "event_fanout publish failed" in caplog.text)
+
+        assert "notify channel unavailable" in caplog.text
+        assert not event_fanout._background_tasks
+
+    async def test_publish_from_a_worker_thread_uses_the_bound_serving_loop(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        fanout = _RecordingFanout()
+        set_event_fanout(fanout)
+        event_fanout.bind_event_fanout_loop(asyncio.get_running_loop())
+
+        await asyncio.to_thread(event_fanout.publish_user_event, "session.invalidated", "u-1")
+        await _until(lambda: len(fanout.published) == 1)
+        assert fanout.published[0].event_type == "session.invalidated"
+
+        # A failure on the serving loop is reported from the thread-safe future.
+        set_event_fanout(_RecordingFanout(fail=True))
+        with caplog.at_level(logging.WARNING, logger="hive.event_fanout"):
+            await asyncio.to_thread(event_fanout.publish_user_event, "session.invalidated", "u-2")
+            await _until(lambda: "event_fanout publish failed" in caplog.text)
+
+    async def test_publish_from_a_worker_thread_without_a_bound_loop_is_dropped(self) -> None:
+        fanout = _RecordingFanout()
+        set_event_fanout(fanout)
+        event_fanout.bind_event_fanout_loop(None)
+
+        await asyncio.to_thread(event_fanout.publish_user_event, "session.invalidated", "u-1")
+        await asyncio.sleep(0.05)
+
+        assert fanout.published == []
