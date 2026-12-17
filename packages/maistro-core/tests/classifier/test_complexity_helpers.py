@@ -95,8 +95,8 @@ class TestPlannerModelTier:
 
 class TestComplexityExactBoundaries:
     def test_estimate_complexity_word_count_and_signal_boundaries(self) -> None:
-        # 14 words < 15 -> simple even for code; 15 words -> falls through to code=moderate
-        assert estimate_complexity(" ".join(["word"] * 14), "code") == "simple"
+        # Short prompts are not hard-clamped to simple (SPEC-121626-c4b4 AC-4); code task_type still moderates.
+        assert estimate_complexity(" ".join(["word"] * 14), "code") == "moderate"
         assert estimate_complexity(" ".join(["word"] * 15), "code") == "moderate"
 
         # 80 words (no signals, chat) -> simple; 81 words -> moderate
