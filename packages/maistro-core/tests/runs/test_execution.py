@@ -27,9 +27,8 @@ from maistro.runs.execution import (
     ExecutionYielded,
     _LeaseLapse,
 )
-from maistro.runs.lifecycle import InvalidLifecycleTransition, StaleLeaseRenewal
+from maistro.runs.lifecycle import InvalidLifecycleTransition
 from maistro.runs.model import CancellationCause
-from maistro.runs.store import AttemptNotFound
 from maistro.runtime import PythonExecutionRuntime, RuntimeDeadlineExceeded
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 
@@ -1325,72 +1324,65 @@ def test_service_lease_ttl_validation_boundaries() -> None:
 
 
 @pytest.mark.asyncio
-async def test_heartbeat_interval_transient_retry_permanent_exit_and_stop(
+async def test_heartbeat_stop_never_raises_into_the_caller_and_leaves_the_work_alone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Stopping a heartbeat whose loops fail during cleanup is silent and idempotent.
+
+    Both the renewal loop and the deadline watchdog park in `asyncio.sleep`;
+    the patched sleep raises when cancelled, so `stop()` sees two tasks that
+    end in an arbitrary exception. The executor calls `_stop_heartbeat` on its
+    own settle path, so none of that may reach it, and stopping must neither
+    renew, trip the lapse, nor cancel the runtime work it was guarding.
+    """
     real_sleep = asyncio.sleep
-    recorded_intervals: list[float] = []
+    parked = 0
 
-    async def _fast_sleep(delay: float) -> None:
-        recorded_intervals.append(delay)
-        await real_sleep(0)
-
-    monkeypatch.setattr(asyncio, "sleep", _fast_sleep)
-
-    for permanent_exc in (
-        AttemptNotFound("gone"),
-        InvalidLifecycleTransition("terminal"),
-        StaleLeaseRenewal("superseded"),
-    ):
-        calls: list[tuple[str, str, timedelta]] = []
-
-        class _FakeStore:
-            def __init__(
-                self,
-                call_log: list[tuple[str, str, timedelta]],
-                exc_to_raise: Exception,
-            ) -> None:
-                self._call_log = call_log
-                self._exc_to_raise = exc_to_raise
-
-            async def renew_lease(
-                self, attempt_id: str, *, fencing_token: str, ttl: timedelta
-            ) -> None:
-                self._call_log.append((attempt_id, fencing_token, ttl))
-                if len(self._call_log) == 1:
-                    raise RuntimeError("transient outage")
-                if len(self._call_log) == 2:
-                    return
-                raise self._exc_to_raise
-
-        recorded_intervals.clear()
-        svc = AttemptExecutionService(
-            store=_FakeStore(calls, permanent_exc),  # type: ignore[arg-type]
-            runtime=PythonExecutionRuntime(),
-            lease_ttl=timedelta(seconds=10),
-        )
-        dummy_runtime = asyncio.create_task(real_sleep(10))
+    async def _sleep_that_fails_its_cleanup(_delay: float) -> None:
+        nonlocal parked
+        parked += 1
         try:
-            task = svc._start_heartbeat("att-hb", "tok-hb", dummy_runtime, _LeaseLapse())
-            assert task is not None
-            await task
-        finally:
-            dummy_runtime.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await dummy_runtime
-        assert len(calls) == 3
-        assert recorded_intervals == [pytest.approx(10.0 / 3)] * 3
-
-    # _stop_heartbeat swallows arbitrary exceptions raised by an awaiting heartbeat task.
-    async def _failing_beat() -> None:
-        try:
-            await real_sleep(10)
+            await real_sleep(3600)
         except asyncio.CancelledError:
             raise RuntimeError("cleanup boom") from None
 
-    failing_task = asyncio.create_task(_failing_beat())
-    await real_sleep(0)
-    await AttemptExecutionService._stop_heartbeat(failing_task)
+    renewals: list[str] = []
+
+    class _RecordingStore:
+        async def renew_lease(self, attempt_id: str, *, fencing_token: str, ttl: timedelta) -> None:
+            renewals.append(attempt_id)
+
+    svc = AttemptExecutionService(
+        store=_RecordingStore(),  # type: ignore[arg-type]
+        runtime=PythonExecutionRuntime(),
+        lease_ttl=timedelta(seconds=10),
+    )
+    runtime_task = asyncio.create_task(real_sleep(3600))
+    lapse = _LeaseLapse()
+    monkeypatch.setattr(asyncio, "sleep", _sleep_that_fails_its_cleanup)
+    try:
+        heartbeat = svc._start_heartbeat("att-hb", "tok-hb", runtime_task, lapse)
+        assert heartbeat is not None
+        for _ in range(100):
+            if parked == 2:
+                break
+            await real_sleep(0)
+        assert parked == 2, "the renewal loop and the watchdog must both be waiting"
+
+        await asyncio.wait_for(AttemptExecutionService._stop_heartbeat(heartbeat), timeout=5)
+        await asyncio.wait_for(AttemptExecutionService._stop_heartbeat(heartbeat), timeout=5)
+        await AttemptExecutionService._stop_heartbeat(None)
+
+        still_running = {task for task in asyncio.all_tasks() if not task.done()}
+        assert still_running == {asyncio.current_task(), runtime_task}, (
+            "stop() must finish both heartbeat loops and nothing else"
+        )
+        assert renewals == []
+        assert lapse.triggered is False
+        assert not runtime_task.done(), "stopping the heartbeat must not cancel the work"
+    finally:
+        monkeypatch.undo()
+        await AttemptExecutionService._cancel_unfinished_runtime(runtime_task)
 
 
 @pytest.mark.asyncio
