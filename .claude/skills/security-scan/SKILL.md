@@ -105,8 +105,8 @@ Locally, scan the **actual built tags** when possible; otherwise scan the real b
 # Actual base images in use (grep '^FROM' across Dockerfile, Dockerfile.research,
 # Dockerfile.rsi-runner, packages/hive-conductor/Dockerfile):
 #   python:3.13.18-slim-bookworm (Dockerfile), python:3.12-slim (Dockerfile.research, Dockerfile.rsi-runner),
-#   node:26-alpine, golang:1.27.4-alpine, cgr.dev/chainguard/python:latest[-dev] (hive-conductor)
-for img in python:3.13.18-slim-bookworm python:3.12-slim node:26-alpine golang:1.27.4-alpine cgr.dev/chainguard/python:latest; do
+#   node:26-alpine, golang:1.27.x-alpine (agebuild + root dockerclibuild)
+for img in python:3.13.18-slim-bookworm python:3.15.2-slim-bookworm python:3.12-slim node:26-alpine golang:1.27.5-alpine; do
   echo "### trivy image $img ###"
   trivy image --scanners vuln,secret,misconfig --severity MEDIUM,HIGH,CRITICAL --no-progress -q \
     --ignorefile .trivyignore.yaml "$img" > /tmp/trivy-image.out 2>&1; rc=$?
@@ -114,22 +114,20 @@ for img in python:3.13.18-slim-bookworm python:3.12-slim node:26-alpine golang:1
   grype "$img" --only-fixed > /tmp/grype-image.out 2>&1; rc=$?
   tail -25 /tmp/grype-image.out; echo "grype($img) rc=$rc"
 done
-dockle --exit-code 0 cgr.dev/chainguard/python:latest > /tmp/dockle.out 2>&1; rc=$?
-tail -20 /tmp/dockle.out; echo "dockle rc=$rc"
 # If images are built locally/in CI, scan the ACTUAL tag instead of the base:
 #   trivy image --severity HIGH,CRITICAL --ignorefile .trivyignore.yaml <registry>/<image>:<tag>
 ```
 
 **Reality check — what it takes to truthfully say "zero Medium+":** the Debian-based images
-(`python:3.12-slim`, `python:3.13.18-slim-bookworm`) carry HIGH/CRITICAL OS-package CVEs at any given
-time that you often cannot fix (they wait on upstream). This repo already adopted the mitigations —
-`packages/hive-conductor/Dockerfile` builds on **`cgr.dev/chainguard/python`** (Wolfi, scans near-zero),
-and the rest are gated by CI's nightly trivy/grype job. To *mean* the claim you need one of:
+(`python:3.12-slim`, `python:3.13.18-slim-bookworm`, hive-conductor's grafted runtime stack) carry
+HIGH/CRITICAL OS-package CVEs at any given time that you often cannot fix (they wait on upstream).
+CI's container gate (trivy + grype on built images) is the enforcement surface. To *mean* the claim
+you need one of:
 
-1. **A continuously-patched minimal base** — `cgr.dev/chainguard/python` (already in use for
-   hive-conductor). CAUTION: do NOT reach blindly for "distroless" — a distroless tag can be *staler
-   than `python:3.12-slim`*. Always scan the candidate base before adopting it; "distroless" is not a
-   synonym for "fewer CVEs".
+1. **A continuously-patched minimal base** — e.g. Chainguard/DHI/distroless runtime after a proven
+   multi-stage migration (not shipped for hive-conductor today). CAUTION: do NOT reach blindly for
+   "distroless" — a distroless tag can be *staler than `python:3.12-slim`*. Always scan the candidate
+   base before adopting it; "distroless" is not a synonym for "fewer CVEs".
 2. **A documented VEX / triage allowlist** — this repo's is **`.trivyignore.yaml`** (version-scoped
    CVE entries, each with a written `statement` justification and an `expired_at` date). CI passes
    `trivyignores: .trivyignore.yaml` on every image scan; a bare suppression without justification

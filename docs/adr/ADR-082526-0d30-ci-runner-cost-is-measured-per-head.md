@@ -65,7 +65,7 @@ workflows that run only on the default branch (`workflow_run` consumers such as
 Gates Ran) are outside the head query; their costs are neither zero nor counted
 here. Full candidate-attribution and fleet-cost accounting remain open under
 the #1357 audit — see
-[ci-1357-cost-collection](../testing/inventory-notes/ci-1357-cost-collection.md).
+[ci-1357-cost-collection](../testing/inventory-notes/README.md) (folded slug; counts in [baseline.json](../testing/inventory/baseline.json)).
 No time window, no PR-volume confound, and the two figures come from the same
 run so nothing drifts between them.
 
