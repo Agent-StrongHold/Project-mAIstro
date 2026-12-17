@@ -48,6 +48,12 @@ from maistro.protocols.spec import SpecStore, SpecVerifier
 from maistro.protocols.strikes import StrikeTracker
 from maistro.protocols.tools import ToolExecutor, ToolPlugin, ToolRegistry
 from maistro.protocols.tracing import Span, Trace, TracingBackend
+from maistro.protocols.version_control import (
+    Revision,
+    VersionControl,
+    VersionControlError,
+    WorkingCopy,
+)
 from maistro.protocols.workshop import (
     CompositionRuntime,
     WidgetRegistry,
@@ -90,6 +96,7 @@ __all__ = [
     "PromptManager",
     "QuotaTracker",
     "RCAExtractor",
+    "Revision",
     "Score",
     "Scorer",
     "SecretBackend",
@@ -108,8 +115,11 @@ __all__ = [
     "ToolRegistry",
     "Trace",
     "TracingBackend",
+    "VersionControl",
+    "VersionControlError",
     "ViolationStore",
     "WidgetRegistry",
+    "WorkingCopy",
     "WorkspaceExporter",
     "WorkspaceImporter",
     "WorkspaceLayoutStore",

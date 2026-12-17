@@ -318,6 +318,16 @@
         "maistro.graph.executor",
         "maistro.graph.run"
       ]
+    },
+    {
+      "id": "builders-five-stage-pipeline",
+      "subsystem": "Builders pipeline",
+      "disposition": "RETIRE",
+      "rationale": "#2826: the five-stage pipeline definition (stages, gates and the BuildersDAG runner). The Workshop no longer projects its stage list; it admits a Builder Run instead (maistro.builders.builder_loop / builder_run, driven by services.workshop_builder), which removed the module's only process entry point. Owner decision, 2026-12-17: keep the module until the pack-driven lanes port has taken what it needs from the stage and gate definitions. RETIRE is the decision, not the deletion: physical deletion waits on #2826.",
+      "modules": [
+        "maistro.builders.dag"
+      ],
+      "replaced_by": "maistro.builders.builder_loop / builder_run (the Builder Run the Workshop admits) today; pack-driven lanes (#2826) for the stage and gate semantics"
     }
   ]
 }

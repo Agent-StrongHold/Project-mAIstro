@@ -46,7 +46,6 @@ from maistro.builders.ci_triage import (
     classify_cross_lane_failure,
 )
 from maistro.builders.context import AdmissionHold, check_admission_holds
-from maistro.builders.dag import default_builders_dag
 from maistro.builders.grants import (
     DelegationGrant,
     GrantRejectedError,
@@ -67,7 +66,6 @@ from maistro.builders.worktree_resume import (
 )
 from maistro.governance.promotion import ActivationStatus, PromotionLedger
 from maistro.governance.shadow import ShadowAgreementStats, ShadowRecorder
-from maistro.graph.definitions import Graph, Node
 from maistro.quota.pacing import QuotaPaceSnapshot, compute_quota_pace
 from maistro.router.scarcity import INELIGIBLE_COST, compute_shadow_price
 from maistro.runs.model import RunStatus
@@ -80,6 +78,12 @@ from services import engine as engine_service
 from services.dag_run_inspection import list_visible_runs, visible_run_detail
 from services.dag_run_store import MAX_RUNS, get_dag_run_store
 from services.model_store import JsonStore
+from services.workshop_builder import (
+    BUILDER_NODE_ID,
+    builder_graph,
+    builder_provenance,
+    grant_verifier,
+)
 from services.workspace_authority import canonical_workspace_store
 
 logger = logging.getLogger("hive.workshop_events")
@@ -248,21 +252,20 @@ async def _admit_canonical_builders_run(
 
     ws_store = await canonical_workspace_store()
     root_project = await ws_store.project_store.root_for_workspace(workspace_id)
-    builders_dag = default_builders_dag()
-    graph = Graph(
+    # One node the Builder worker claims and runs (`services.workshop_builder`).
+    # The provenance is what makes the Run that worker's: a Run without it is
+    # never picked up, whatever its Graph looks like.
+    graph = builder_graph(
         workspace_id=workspace_id,
         project_id=root_project.project_id,
         name=dag_template or "builders-verify-and-revise",
-        nodes=[
-            Node(
-                node_id=stage.name,
-                node_type="builders.pipeline_stage",
-                name=stage.name.title(),
-            )
-            for stage in builders_dag.stages
-        ],
+        item_id=item_id,
+        issue_number=issue_number,
+        declared_surfaces=list(declared_surfaces),
     )
-    run = await run_store.create_run(graph, actor_principal_id=actor)
+    run = await run_store.create_run(
+        graph, actor_principal_id=actor, provenance=builder_provenance(item_id)
+    )
     await run_store.transition_run(run.run_id, RunStatus.QUEUED)
 
     # Mirror read-only projection so Workshop UI surfaces observe the newly admitted Run.
@@ -279,7 +282,7 @@ async def _admit_canonical_builders_run(
         role="orchestrator",
         capability="builders.spawn",
         payload={
-            "node_id": "implement",
+            "node_id": BUILDER_NODE_ID,
             "item_id": item_id,
             "issue_number": issue_number,
             "declared_surfaces": list(declared_surfaces),
@@ -464,7 +467,9 @@ class WorkshopEventBus:
         resolved_grant_digest = grant_digest
         if delegation_grant is not None:
             try:
-                validated_grant = validate_delegation_grant(delegation_grant, now=_now())
+                validated_grant = validate_delegation_grant(
+                    delegation_grant, now=_now(), signature_verifier=grant_verifier()
+                )
             except GrantRejectedError as exc:
                 return self._record_receipt(
                     WorkshopEventReceipt(

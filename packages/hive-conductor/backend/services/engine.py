@@ -474,6 +474,14 @@ class EngineService:
             # (ADR-019); this process is their operator (#62).
             start_canonical_recovery()
             unwind.append(("canonical_recovery", stop_canonical_recovery))
+            # Workshop Builder Runs are admitted QUEUED; this is what runs them.
+            from services.workshop_builder import (
+                start_workshop_builder,
+                stop_workshop_builder,
+            )
+
+            start_workshop_builder()
+            unwind.append(("workshop_builder", stop_workshop_builder))
 
             # Canonical Evolve Run recovery (#1064) is bracketed by the Evolve
             # service's own lifecycle (`services.evolution.start_evolution`/
@@ -668,8 +676,10 @@ class EngineService:
     async def stop(self) -> None:
         from services.canonical_recovery import stop_canonical_recovery
         from services.dag_recovery import stop_dag_recovery
+        from services.workshop_builder import stop_workshop_builder
 
         await stop_dag_recovery()
+        await stop_workshop_builder()
         await stop_canonical_recovery()
         # Evolve recovery cadence stop moved to `services.evolution.stop_evolution`
         # (#1064) -- see the matching note in `start()`.
