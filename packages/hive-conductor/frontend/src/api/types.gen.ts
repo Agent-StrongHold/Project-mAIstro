@@ -1675,7 +1675,7 @@ export interface paths {
          *
          *     Strictly scoped via ``visible_run_detail`` (404 outside Workspace boundary)
          *     and canonical Workspace role check (403 for read-only viewer role). Requires
-         *     explicit ``confirmed=True`` and validates ``worktree_root`` strictly inside
+         *     explicit ``confirmed=True`` and accepts ``worktree_root`` only when it names
          *     a server-authorized worktree for this Run before calling
          *     ``maistro.builders.hunk_apply.apply_selected_hunks``.
          */
