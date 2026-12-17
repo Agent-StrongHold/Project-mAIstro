@@ -80,6 +80,7 @@ class _SpyLimiter(InMemoryRateLimiter):
         super().__init__()
         self.charged: list[str] = []
         self.refunded: list[str] = []
+        self.refund_calls: list[tuple[str, float, int]] = []
 
     async def check_and_increment(self, key: str, limit: int, window_seconds: float):  # type: ignore[no-untyped-def]
         self.charged.append(key)
@@ -87,6 +88,7 @@ class _SpyLimiter(InMemoryRateLimiter):
 
     async def refund(self, key: str, window_seconds: float, count: int = 1) -> None:
         self.refunded.append(key)
+        self.refund_calls.append((key, window_seconds, count))
         await super().refund(key, window_seconds, count)
 
 
@@ -243,6 +245,113 @@ def test_budgets_are_charged_narrowest_first() -> None:
 
     assert [key.split(":")[2] for key in spy.charged] == ["c", "a", "global"]
     assert spy.refunded == ["auth:login:global"]
+    # Handed back in the window it was charged in, and exactly one attempt: on
+    # the fixed-window stores a wrong window gives back nothing, and a larger
+    # count gives back other callers' attempts.
+    assert spy.refund_calls == [("auth:login:global", AuthLimits().window_seconds, 1)]
+
+
+class _StoreKeyLimitLimiter(InMemoryRateLimiter):
+    """A shared backend whose store refuses a key that is too long to index.
+
+    PostgreSQL cannot index a text key past about 2.7 KB, and Redis keys are
+    bounded too, so a limiter write with a caller-sized key fails in the store.
+    """
+
+    MAX_KEY = 512
+
+    async def check_and_increment(self, key: str, limit: int, window_seconds: float):  # type: ignore[no-untyped-def]
+        if len(key) > self.MAX_KEY:
+            raise ValueError("index row size exceeds the maximum")
+        return await super().check_and_increment(key, limit, window_seconds)
+
+
+class _ClientBucketDownLimiter(InMemoryRateLimiter):
+    """A shared backend that cannot serve the per-address bucket, only."""
+
+    async def check_and_increment(self, key: str, limit: int, window_seconds: float):  # type: ignore[no-untyped-def]
+        if ":c:" in key:
+            raise ConnectionError("rate-limit store unreachable")
+        return await super().check_and_increment(key, limit, window_seconds)
+
+
+def test_short_names_keep_their_bucket_keys() -> None:
+    assert auth_routes._shared_scope_keys("login", "203.0.113.9", "  Alice ") == (
+        "auth:login:c:203.0.113.9",
+        "auth:login:a:alice",
+        "auth:login:global",
+    )
+
+
+@pytest.mark.parametrize("action", ["login", "register"])
+def test_an_overlong_name_or_address_is_hashed_into_a_short_bucket_key(action: str) -> None:
+    long_name = "n" * 5000
+    long_address = "a" * 5000
+
+    client_key, account_key, global_key = auth_routes._shared_scope_keys(
+        action, long_address, long_name
+    )
+
+    assert max(len(client_key), len(account_key)) < 200
+    assert global_key == f"auth:{action}:global"
+    # Distinct inputs stay distinct, and the same input maps to the same bucket.
+    assert auth_routes._shared_scope_keys(action, long_address, long_name)[1] == account_key
+    assert auth_routes._shared_scope_keys(action, long_address, long_name + "x")[1] != account_key
+    assert auth_routes._shared_scope_keys(action, long_address + "x", long_name)[0] != client_key
+
+
+def test_an_overlong_username_still_spends_the_cluster_wide_budget() -> None:
+    limiter = _StoreKeyLimitLimiter()
+    auth_routes.configure_auth_rate_limiter(limiter)
+    client = TestClient(app)
+
+    _fresh_pod()
+    response = client.post(
+        "/v1/auth/login", json={"username": "n" * 5000, "password": "wrong-password"}
+    )
+
+    assert response.status_code == 401
+    # The store would have refused a 5 KB key; because the key is bounded the
+    # per-account bucket is charged and so is the cluster-wide one behind it.
+    assert _global_bucket_size(limiter) == 1
+    assert max(len(key) for key in limiter._buckets) <= _StoreKeyLimitLimiter.MAX_KEY
+
+
+def test_an_exhausted_cluster_wide_budget_refuses_an_overlong_username() -> None:
+    limiter = _StoreKeyLimitLimiter()
+    auth_routes.configure_auth_rate_limiter(limiter)
+    client = TestClient(app)
+    limits = AuthLimits()
+    for _ in range(limits.global_failures):
+        asyncio.run(
+            limiter.check_and_increment(
+                "auth:login:global", limits.global_failures, limits.window_seconds
+            )
+        )
+
+    _fresh_pod()
+    response = client.post(
+        "/v1/auth/login", json={"username": "n" * 5000, "password": "wrong-password"}
+    )
+
+    assert response.status_code == 429
+
+
+def test_a_bucket_the_store_cannot_serve_does_not_skip_the_ones_behind_it(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    limiter = _ClientBucketDownLimiter()
+    auth_routes.configure_auth_rate_limiter(limiter)
+    client = TestClient(app)
+
+    with caplog.at_level(logging.WARNING, logger="hive.auth"):
+        assert _login(client, "wrong-password") == 401
+
+    # The per-address bucket was unavailable; the account and cluster-wide
+    # buckets after it were still charged, and the outage was logged once.
+    assert len(limiter._buckets.get("auth:login:a:testuser", ())) == 1
+    assert _global_bucket_size(limiter) == 1
+    assert caplog.text.count("shared auth rate-limiter unavailable") == 1
 
 
 def test_failure_to_give_the_global_attempt_back_does_not_fail_the_login(

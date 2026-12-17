@@ -783,7 +783,11 @@ def _stores_stay_as_they_are(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.usefixtures("_restore_store_bindings")
 @pytest.mark.parametrize(
     "fails_in",
-    ["loading the stores", "wiring the node metrics (after the run history is bound)"],
+    [
+        "loading the stores",
+        "wiring the node metrics (after the run history is bound)",
+        "creating the rate limiter (after the node metrics are bound)",
+    ],
 )
 async def test_postgres_start_that_fails_after_the_stores_are_wired_puts_them_back(
     _pg_pool: Any,
@@ -804,15 +808,19 @@ async def test_postgres_start_that_fails_after_the_stores_are_wired_puts_them_ba
     )
     from services.dag_run_store import get_dag_run_store
     from services.foundation import Foundation
+    from services.node_metrics_store import get_store as get_metrics_store
 
-    def _lose_the_database(*_args: Any) -> None:
+    def _lose_the_database(*_args: Any, **_kwargs: Any) -> None:
         raise ConnectionError(f"connection lost while {fails_in}")
 
     if fails_in == "loading the stores":
         monkeypatch.setattr(stores, "initialize_stores", _lose_the_database)
-    else:
+    elif fails_in.startswith("wiring the node metrics"):
         monkeypatch.setattr(stores, "initialize_stores", lambda: None)
         monkeypatch.setattr(foundation_mod, "configure_metrics_store", _lose_the_database)
+    else:
+        monkeypatch.setattr(stores, "initialize_stores", lambda: None)
+        monkeypatch.setattr(foundation_mod, "create_rate_limiter_backend", _lose_the_database)
     before = (
         stores._persisted,
         stores.persistence_backend_descriptor(),
@@ -822,6 +830,7 @@ async def test_postgres_start_that_fails_after_the_stores_are_wired_puts_them_ba
         interaction_invitations._store,
         auth_routes.get_auth_rate_limiter(),
     )
+    metrics_before = get_metrics_store()
     fnd = Foundation()
 
     with pytest.raises(RuntimeError, match="STATE_UNAVAILABLE") as raised:
@@ -841,8 +850,10 @@ async def test_postgres_start_that_fails_after_the_stores_are_wired_puts_them_ba
     ) == before
     assert fnd.state_available is False
     assert fnd.state_backend is None
-    # Run history is not left riding the discarded adapter either.
+    # Run history is not left riding the discarded adapter either, and neither
+    # is the node-metrics projection.
     assert get_dag_run_store().is_durable is False
+    assert get_metrics_store() is metrics_before
     # /health says so: every family reports the failed initialization.
     report = _clean_persistence_health.recovery_report()
     assert set(report.values()) == {_clean_persistence_health.RECOVERY_INIT_FAILED}

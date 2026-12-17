@@ -16,7 +16,7 @@ import json
 import sys
 import threading
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -269,16 +269,32 @@ async def test_a_socket_handshake_refuses_an_unknown_session(pg: PgConductor) ->
     assert socket.closed == (1008, "Authentication required")
 
 
+async def _last_activity(pg: PgConductor, session_id: str) -> datetime:
+    stored = json.loads(await pg.backend.get_raw("sessions", session_id) or "{}")
+    return datetime.fromisoformat(stored["last_activity_at"])
+
+
 async def test_a_socket_handshake_touches_activity_only_after_it_passes(pg: PgConductor) -> None:
-    account = make_account("u-alice", "alice")
-    session_id = await pg.login(account, "cookie-alice")
-    before = dict(pg.session_row(session_id) or {})
-    socket = _FakeWebSocket(cookies={"hive_session": session_id})
+    long_ago = auth_routes._session_now() - timedelta(minutes=10)
+    session_id = await pg.login(
+        make_account("u-alice", "alice"), "cookie-alice", last_activity_at=long_ago
+    )
+    denied = _FakeWebSocket(cookies={"hive_session": session_id})
 
-    assert await ws_routes._refresh_authenticated_activity(socket) is not None  # type: ignore[arg-type]
+    # A handshake that fails the permission check must not slide the idle window.
+    assert (
+        await ws_routes._refresh_authenticated_activity(  # type: ignore[arg-type]
+            denied, permission="dags.write"
+        )
+        is None
+    )
+    assert denied.closed is not None
+    assert await _last_activity(pg, session_id) == long_ago
 
-    assert before
-    assert pg.session_row(session_id) is not None
+    # One that passes does.
+    passing = _FakeWebSocket(cookies={"hive_session": session_id})
+    assert await ws_routes._refresh_authenticated_activity(passing) is not None  # type: ignore[arg-type]
+    assert await _last_activity(pg, session_id) > long_ago
 
 
 async def test_the_dag_socket_reports_a_missing_dag_instead_of_crashing(pg: PgConductor) -> None:
@@ -290,6 +306,26 @@ async def test_the_dag_socket_reports_a_missing_dag_instead_of_crashing(pg: PgCo
     await ws_routes._stream_dag_run(socket, "no-such-dag", user, scope=None)  # type: ignore[arg-type]
 
     assert socket.sent == [{"error": "dag not found"}]
+    assert socket.closed is not None
+
+
+async def test_the_dag_socket_answers_a_failing_lookup_instead_of_dropping_the_socket(
+    pg: PgConductor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session_id = await _elevated_dag_writer(pg)
+    socket = _FakeWebSocket(cookies={"hive_session": session_id})
+    user = await ws_routes._authenticate(socket, permission="dags.write")  # type: ignore[arg-type]
+    assert user is not None
+
+    def unreachable(_dag_id: str) -> None:
+        raise TimeoutError("password=hunter2 store timed out")
+
+    monkeypatch.setattr(stores.dags, "get", unreachable)
+
+    await ws_routes._stream_dag_run(socket, "d-1", user, scope=None)  # type: ignore[arg-type]
+
+    assert [frame["status"] for frame in socket.sent] == ["failed"]
+    assert "hunter2" not in json.dumps(socket.sent)
     assert socket.closed is not None
 
 
@@ -348,3 +384,56 @@ async def test_deleting_a_mission_revokes_the_elevation_granted_for_it(
 
     stored = json.loads(await pg.backend.get_raw("sessions", "cookie-alice") or "{}")
     assert stored["elevated_grants"] == {"other-task": ["rsi.execute"]}
+
+
+class _CountingLock:
+    """Stands in for the session lock and counts how often it is taken."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self.entered = 0
+
+    def __enter__(self) -> Any:
+        self.entered += 1
+        return self._inner.__enter__()
+
+    def __exit__(self, *exc: Any) -> Any:
+        return self._inner.__exit__(*exc)
+
+
+async def test_revoking_a_task_elevation_reads_every_session_once_and_locks_only_the_holders(
+    pg: PgConductor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expires = (auth_routes._session_now() + timedelta(minutes=10)).isoformat()
+    for index in range(30):
+        account = make_account(f"u-{index}", f"user{index}", permissions=["rsi.execute"])
+        await pg.add_account(account)
+        holds = index in (3, 17)
+        await pg.add_session(
+            f"cookie-{index}",
+            session_document(
+                account,
+                elevated_grants={"ops-console": ["rsi.execute"]} if holds else {},
+                elevated_grant_expires={"ops-console": expires} if holds else {},
+            ),
+        )
+    lock = _CountingLock(auth_routes._SESSION_LOCK)
+    monkeypatch.setattr(auth_routes, "_SESSION_LOCK", lock)
+    row_reads: list[str] = []
+    real_get = stores.sessions.get
+    monkeypatch.setattr(
+        stores.sessions,
+        "get",
+        lambda key, *a, **k: (row_reads.append(key), real_get(key, *a, **k))[1],
+    )
+
+    revoked = await asyncio.to_thread(auth_routes.revoke_task_elevation_for_task, "ops-console")
+
+    assert revoked == 2
+    # No row-by-row ``get`` walk, and the process-wide lock is taken once per
+    # session that actually holds the grant, not across the whole table.
+    assert row_reads == []
+    assert lock.entered == 2
+    for index in range(30):
+        stored = json.loads(await pg.backend.get_raw("sessions", f"cookie-{index}") or "{}")
+        assert "ops-console" not in stored["elevated_grants"]

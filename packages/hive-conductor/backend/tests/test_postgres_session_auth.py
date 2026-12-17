@@ -26,7 +26,12 @@ from routes import auth as auth_routes
 from services import session_principal_cache as cache_mod
 from services import username_registry
 from services.conductor_persistence import StoredSessionTokenHash, session_token_hash
-from services.event_fanout import InProcessFanout, UserInvalidationEvent, set_event_fanout
+from services.event_fanout import (
+    InProcessFanout,
+    UserInvalidationEvent,
+    bind_event_fanout_loop,
+    set_event_fanout,
+)
 from services.session_principal_cache import get_session_principal_cache
 
 from maistro.security.passwords import hash_password
@@ -1441,6 +1446,7 @@ class _SharedFanout:
 
     def __init__(self, *, publish_fails: bool) -> None:
         self.publish_fails = publish_fails
+        self.attempts = 0
         self.published: list[UserInvalidationEvent] = []
 
     async def start(self) -> None:
@@ -1450,6 +1456,7 @@ class _SharedFanout:
         return None
 
     async def publish(self, event: UserInvalidationEvent) -> None:
+        self.attempts += 1
         if self.publish_fails:
             raise ConnectionError("NOTIFY could not be sent")
         self.published.append(event)
@@ -1459,11 +1466,24 @@ class _SharedFanout:
 
 
 @pytest.fixture
-def shared_fanout(request: pytest.FixtureRequest) -> Any:
+async def shared_fanout(request: pytest.FixtureRequest) -> Any:
     installed = _SharedFanout(publish_fails=getattr(request, "param", False))
     set_event_fanout(installed)  # type: ignore[arg-type]
+    # Sync routes run on worker threads and hand their notice to the server's
+    # loop; without the binding the publish would be skipped, not attempted.
+    bind_event_fanout_loop(asyncio.get_running_loop())
     yield installed
+    bind_event_fanout_loop(None)
     set_event_fanout(None)
+
+
+async def _publish_attempted(fanout: _SharedFanout) -> None:
+    """Wait for the notice a sync route queued to reach the fanout."""
+    for _ in range(200):
+        if fanout.attempts:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("no notice was handed to the fanout")
 
 
 @pytest.mark.parametrize("shared_fanout", [False, True], indirect=True, ids=["sent", "not-sent"])
@@ -1488,6 +1508,10 @@ async def test_the_pod_that_assigns_permissions_stops_serving_the_old_ones_at_on
     after = await auth_routes.get_current_user_async(alice)
     assert after is not None
     assert after["permissions"] == []
+    # The notice really was handed to the fanout, and it is the failure of that
+    # hand-off that the "not-sent" case exercises.
+    await _publish_attempted(shared_fanout)
+    assert bool(shared_fanout.published) is not shared_fanout.publish_fails
 
 
 @pytest.mark.parametrize("shared_fanout", [False, True], indirect=True, ids=["sent", "not-sent"])
@@ -1518,10 +1542,12 @@ async def test_the_pod_that_revokes_an_elevation_stops_honouring_it_at_once(
     after = await auth_routes.get_current_user_async(alice)
     assert after is not None
     assert after["elevated_permissions"] == []
+    await _publish_attempted(shared_fanout)
+    assert bool(shared_fanout.published) is not shared_fanout.publish_fails
 
 
 @pytest.mark.parametrize("kind", ["in-process", "shared"])
-async def test_this_pods_observers_hear_each_published_notice_exactly_once(
+async def test_this_pods_observers_hear_each_notice_once_from_the_publishing_path(
     monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     from services import event_fanout
@@ -1538,5 +1564,8 @@ async def test_this_pods_observers_hear_each_published_notice_exactly_once(
         set_event_fanout(None)
 
     # In-process fanout delivers synchronously and a shared one is helped along
-    # locally: either way, once per notice, never twice.
+    # locally: either way, once per notice from this publishing path. A real
+    # shared fanout also carries the notice to this pod's own listener, so
+    # observers must be idempotent: they run again on that echo, which this
+    # stand-in (it never echoes) does not model.
     assert heard == ["u-1", "u-2"]

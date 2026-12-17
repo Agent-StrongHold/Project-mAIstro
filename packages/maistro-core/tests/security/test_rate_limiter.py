@@ -536,6 +536,24 @@ async def test_in_memory_refund_returns_the_newest_attempts_and_never_goes_below
     assert "never-charged" not in limiter._buckets
 
 
+async def test_in_memory_refund_takes_back_the_newest_attempt_not_the_oldest() -> None:
+    now = [1000.0]
+    limiter = InMemoryRateLimiter(clock=lambda: now[0])
+    for _ in range(3):
+        now[0] += 1.0
+        await limiter.check_and_increment("k", limit=5, window_seconds=60.0)  # at 1001, 1002, 1003
+
+    await limiter.refund("k", window_seconds=60.0)
+
+    # Once the first attempt has aged out, what is left tells which one went:
+    # the 1002 attempt alone if the newest was given back (room for one more
+    # under a limit of two), the 1002 and 1003 attempts if the oldest was.
+    now[0] = 1061.5
+    decision = await limiter.check_and_increment("k", limit=2, window_seconds=60.0)
+    assert decision.allowed is True
+    assert decision.remaining == 0
+
+
 async def test_in_memory_refund_leaves_other_keys_alone_and_ignores_expired_attempts() -> None:
     now = [1000.0]
     limiter = InMemoryRateLimiter(clock=lambda: now[0])

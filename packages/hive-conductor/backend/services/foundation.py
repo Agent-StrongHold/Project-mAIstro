@@ -35,7 +35,9 @@ from services.event_fanout import (
     set_event_fanout,
 )
 from services.node_metrics_store import configure_store as configure_metrics_store
+from services.node_metrics_store import get_store as get_metrics_store
 from services.node_metrics_store import node_metrics
+from services.node_metrics_store import set_store as set_metrics_store
 
 if TYPE_CHECKING:
     from config import Settings
@@ -137,8 +139,12 @@ class Foundation:
             # another pod's sign-out or permission change, so the short-lived
             # principal cache would serve those revocations until each entry
             # ages out. Reading the database on every request instead makes a
-            # revocation take effect at once, at the cost of one read per
-            # request, and it says so at ERROR rather than quietly degrading.
+            # revocation take effect at once, at the cost of two joined session
+            # reads per request (one to authorize, one to record activity), for
+            # the life of the process. That is why it says so at ERROR rather
+            # than quietly degrading. It covers revocations that arrive here;
+            # one made on this pod still reaches the others only when their
+            # own cache entries age out.
             logger.error(
                 "Event fanout (%s) failed to start (%s); falling back to in-process "
                 "fanout and turning the session principal cache off so revocations "
@@ -182,6 +188,7 @@ class Foundation:
         previous_profiles_store = profile_store._store
         previous_registration_store = registration_policy._store
         previous_invitation_store = interaction_invitations._store
+        previous_metrics_store = get_metrics_store()
         try:
             backend = PostgresConductorBackend(database_url=database_url)
             await backend.initialize()
@@ -222,6 +229,7 @@ class Foundation:
             registration_policy.reset(store=previous_registration_store)
             interaction_invitations.reset(store=previous_invitation_store)
             configure_dag_run_store(None)
+            set_metrics_store(previous_metrics_store)
             record_init_failure(exc)
             raise RuntimeError(
                 f"STATE_UNAVAILABLE: persistence initialization failed ({exc})"

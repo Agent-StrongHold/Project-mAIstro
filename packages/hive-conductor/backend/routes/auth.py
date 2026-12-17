@@ -7,6 +7,7 @@ when the task completes, fails, or is cancelled.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import logging
 import os
@@ -115,10 +116,23 @@ async def _run_store_op(fn: Callable[[], _R]) -> _R:
     return fn()
 
 
+#: Longest caller-supplied text kept verbatim in a shared bucket key. The
+#: username and, behind a proxy, the forwarded address are both chosen by the
+#: caller; a bucket key is a database primary key and a Redis key, so an
+#: unbounded one lets a request make its own limiter write fail.
+_SHARED_KEY_PART_MAX = 128
+
+
+def _bounded_key_part(value: str) -> str:
+    if len(value) <= _SHARED_KEY_PART_MAX:
+        return value
+    return "sha256:" + hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()
+
+
 def _shared_scope_keys(action: str, client_key: str, account: str) -> tuple[str, str, str]:
-    normalized_account = account.strip().casefold()
+    normalized_account = _bounded_key_part(account.strip().casefold())
     return (
-        f"auth:{action}:c:{client_key}",
+        f"auth:{action}:c:{_bounded_key_part(client_key)}",
         f"auth:{action}:a:{normalized_account}",
         f"auth:{action}:global",
     )
@@ -136,29 +150,39 @@ async def _check_shared_rate_limit(
     if backend is None:
         return True, 60
     client_bucket, account_bucket, global_bucket = _shared_scope_keys(action, client_key, account)
-    try:
-        # Narrowest scope first. Every bucket charged is a spend, so an attempt
-        # that one address or one account has already used up must be refused
-        # *before* it reaches the cluster-wide bucket: otherwise a single noisy
-        # address drains the budget every other caller shares, and the whole
-        # deployment is locked out by one client that was itself being refused.
-        for bucket, limit in (
-            (client_bucket, limits.per_client),
-            (account_bucket, limits.per_account),
-            (global_bucket, limits.global_failures),
-        ):
+    unavailable: list[str] = []
+    # Narrowest scope first. Every bucket charged is a spend, so an attempt
+    # that one address or one account has already used up must be refused
+    # *before* it reaches the cluster-wide bucket: otherwise a single noisy
+    # address drains the budget every other caller shares, and the whole
+    # deployment is locked out by one client that was itself being refused.
+    for bucket, limit in (
+        (client_bucket, limits.per_client),
+        (account_bucket, limits.per_account),
+        (global_bucket, limits.global_failures),
+    ):
+        try:
             decision = await backend.check_and_increment(
                 bucket,
                 limit=limit,
                 window_seconds=limits.window_seconds,
             )
-            if not decision.allowed:
-                retry_after = max(1, int(decision.retry_after_seconds or 60))
-                return False, retry_after
-    except Exception as exc:
-        # Fail safe (maistro.security.auth_throttle): degrade to in-process
-        # limiter rather than failing completely open or taking down all logins.
-        logger.warning("shared auth rate-limiter unavailable (%s); using local throttle", exc)
+        except Exception as exc:
+            # Fail safe (maistro.security.auth_throttle): a bucket the store
+            # cannot serve is skipped and the in-process limiter covers it,
+            # rather than failing completely open or taking down all logins.
+            # Each bucket stands alone, so a narrow one that errors must not
+            # also skip the cluster-wide one behind it.
+            unavailable.append(f"{type(exc).__name__}: {exc}")
+            continue
+        if not decision.allowed:
+            retry_after = max(1, int(decision.retry_after_seconds or 60))
+            return False, retry_after
+    if unavailable:
+        logger.warning(
+            "shared auth rate-limiter unavailable (%s); using local throttle",
+            "; ".join(unavailable),
+        )
     return True, 60
 
 
@@ -1014,17 +1038,21 @@ def revoke_task_elevation(session_id: str, task_id: str) -> None:
 
 def revoke_task_elevation_for_task(task_id: str) -> int:
     """Revoke elevation for ``task_id`` across every active session (#1239)."""
-    revoked = 0
-    with _SESSION_LOCK:
-        for session_id in list(stores.sessions.keys()):
-            sess = stores.sessions.get(session_id)
-            if not _is_session_record(sess):
-                continue
-            raw_grants = sess.get("elevated_grants", {})
-            if isinstance(raw_grants, dict) and task_id in raw_grants:
-                revoke_task_elevation(session_id, task_id)
-                revoked += 1
-    return revoked
+    # One read of every session, taking no lock: on PostgreSQL each ``get`` is a
+    # database round trip, and holding the process-wide session lock across a
+    # row-by-row walk stalled every sign-in on the pod behind it. The lock is
+    # taken only for the few sessions that hold the grant, and
+    # ``revoke_task_elevation`` re-reads each one under it before writing.
+    holders = [
+        session_id
+        for session_id, sess in list(stores.sessions.items())
+        if _is_session_record(sess)
+        and isinstance(sess.get("elevated_grants"), dict)
+        and task_id in sess["elevated_grants"]
+    ]
+    for session_id in holders:
+        revoke_task_elevation(session_id, task_id)
+    return len(holders)
 
 
 def _normalized_oauth_provider(provider: str) -> str:

@@ -111,8 +111,11 @@ class RateLimiterBackend(Protocol):
         that it should not have counted (a login that turned out to be valid).
         ``window_seconds`` must be the value the attempt was charged with: the
         fixed-window backends use it to find the window. A counter never goes
-        below zero, and a refund for a window that has already ended changes
-        nothing it should not.
+        below zero. The fixed-window backends find the window from the clock at
+        the moment of the refund, so one that straddles a window boundary
+        lowers the new window's count (or nothing, if it is empty) and leaves
+        the charge in the window that has ended; it is bounded by one attempt
+        per refund and lasts no longer than that window.
         """
         ...
 

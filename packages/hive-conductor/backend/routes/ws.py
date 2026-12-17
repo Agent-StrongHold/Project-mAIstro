@@ -171,7 +171,19 @@ async def _stream_dag_run(
     websocket: WebSocket, dag_id: str, user: dict, *, scope: DagExecutionScope
 ) -> None:
     await websocket.accept()
-    dag = await stores.run_blocking_store_call(lambda: stores.dags.get(dag_id))
+    try:
+        dag = await stores.run_blocking_store_call(lambda: stores.dags.get(dag_id))
+    except Exception as exc:
+        # The lookup is real database work on the PostgreSQL tier; a store that
+        # is slow or down answers the way the rest of this handler does rather
+        # than dropping an accepted socket with no frame.
+        from services.graph_runner import public_failure
+
+        logger.warning("dag_lookup_failed dag_id=%s", dag_id, exc_info=exc)
+        with contextlib.suppress(Exception):
+            await websocket.send_json({"status": "failed", "error": public_failure(exc)})
+            await websocket.close()
+        return
     if dag is None:
         await websocket.send_json({"error": "dag not found"})
         await websocket.close()
