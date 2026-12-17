@@ -6,7 +6,13 @@
       "reason": "The seam #231 exists to have the live Hive scheduler build against, not yet a consumed dependency: the migration is blocked on maistro.runs.consumption's deliberate single-node-Run scope (#44/#34), since Hive's bundled daily-status DAG is multi-node and a straight swap today would leave firings QUEUED forever. Exposed ahead of its reader so the constructor exists in one reviewed place before the migration lands, following template_store's own precedent (#251) of exposing a store ahead of the routes that consume it."
     }
   },
-  "ac-state": {},
+  "ac-state": {
+    "design_coverage@46.3207": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "Measured re-anchor, owner-authorized 2026-12-17 as a bank for today. The folded floor 46.9377 comes from quality/ac-state-notes/feat-decision-engine-preference-learning.json, landed with the Decision Engine in #3088 (develop e7bba27ad). CI measures design_coverage 46.3207 over 172 taken decisions (86 at zero) on every develop-based candidate, so the Quality-gate ratchet is unpassable for them. Grants are read at the base, so this PR cannot authorize itself: it is expected to carry the red undercut and lands the authorization for subsequent candidates (two-merge rule, precedent #1853 and #2145). Permits this one fall, not open season. The fall is banked, not root-caused: restoring the evidence for the decision(s) that lost it is the follow-up."
+    }
+  },
   "reachability": {
     "maistro.events.convergence": {
       "owner": "@BlakeMatthews-dev",
