@@ -12,6 +12,11 @@ dependencies = [
     "pytest>=8.0",
     "pytest-timeout>=2.3",
     "pydantic>=2.0",
+    # The server middleware and cross-package suites drive real ASGI apps through
+    # fastapi.testclient, which needs httpx. Floors match maistro-core's `asgi` extra.
+    "fastapi>=0.115,<1",
+    "starlette>=1.3.1,<2",
+    "httpx>=0.28,<1",
 ]
 
 [project.optional-dependencies]
