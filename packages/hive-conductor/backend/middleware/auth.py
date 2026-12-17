@@ -244,7 +244,7 @@ class AuthMiddleware:
         ):
             return None
 
-        if self._is_pre_setup_public(request.method, path):
+        if await self._is_pre_setup_public_async(request.method, path):
             return None
 
         if request.method == "OPTIONS":
@@ -387,17 +387,31 @@ class AuthMiddleware:
 
         return None
 
+    @staticmethod
+    def _is_pre_setup_route(method: str, path: str) -> bool:
+        return any(
+            _matches_public_prefix(path, p) for p in _PRE_SETUP_PUBLIC_PREFIXES
+        ) or _public_pre_setup_route(method, path)
+
     def _is_pre_setup_public(self, method: str, path: str) -> bool:
-        return (
-            any(_matches_public_prefix(path, p) for p in _PRE_SETUP_PUBLIC_PREFIXES)
-            or _public_pre_setup_route(method, path)
-        ) and not self._setup_complete()
+        return self._is_pre_setup_route(method, path) and not self._setup_complete()
+
+    async def _is_pre_setup_public_async(self, method: str, path: str) -> bool:
+        """``_is_pre_setup_public`` for the PostgreSQL tier's async path.
+
+        Reading whether setup is done is store work, so it runs off the event
+        loop; only the paths that can be public before setup pay for it.
+        """
+        if not self._is_pre_setup_route(method, path):
+            return False
+        return not await stores.run_blocking_store_call(self._setup_complete)
 
     def _setup_complete(self) -> bool:
         try:
             return bool(setup_routes._is_setup_complete())
         except Exception:
             # Fail closed: if setup state can't be read, require auth.
+            logger.warning("setup state unreadable; treating setup as complete", exc_info=True)
             return True
 
     async def _get_user_async(
@@ -415,7 +429,14 @@ class AuthMiddleware:
             return user
         request.state.session_id = None
         if _matches_public_prefix(request.url.path, _VOICE_PREFIX):
-            return voice_identity.principal_for(authorization)
+            try:
+                return await stores.run_blocking_store_call(
+                    lambda: voice_identity.principal_for(authorization)
+                )
+            except Exception:
+                # Same as a session that cannot be resolved: refuse, don't 500.
+                logger.warning("voice device credential check failed", exc_info=True)
+                return None
         return None
 
     def _get_user(

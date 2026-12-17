@@ -14,9 +14,11 @@ agents seed is demo-mode-only (#840).
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 from uuid import uuid4
 
 from models.backlog import BacklogItem
@@ -227,6 +229,22 @@ def configure_persistence(
         store._persisted = persisted_store
     for store in _all_json_stores:
         store._persisted = persisted_store
+
+
+_T = TypeVar("_T")
+
+
+async def run_blocking_store_call(fn: Callable[[], _T]) -> _T:
+    """Run synchronous store work from async code without blocking the loop.
+
+    On the PostgreSQL tier the stores are backed by a synchronous adapter that
+    refuses to run on the event loop (it would deadlock it), so the call goes
+    to a worker thread. On every other tier the stores are in-memory or local
+    and the call is made in place, exactly as before.
+    """
+    if getattr(_persisted, "bypass_local_cache", False):
+        return await asyncio.to_thread(fn)
+    return fn()
 
 
 def persistence_backend() -> Any | None:

@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from main import app
 from routes import auth as auth_routes
 
-from maistro.security.auth_throttle import AuthThrottle
+from maistro.security.auth_throttle import AuthLimits, AuthThrottle
 from maistro.security.rate_limiter import InMemoryRateLimiter
 
 
@@ -64,6 +64,40 @@ class _ResetFailsLimiter(InMemoryRateLimiter):
 
     async def reset(self, key: str) -> None:
         raise ConnectionError("rate-limit store unreachable")
+
+
+class _RefundFailsLimiter(InMemoryRateLimiter):
+    """A shared backend that counts and clears normally but cannot give an attempt back."""
+
+    async def refund(self, key: str, window_seconds: float, count: int = 1) -> None:
+        raise ConnectionError("rate-limit store unreachable")
+
+
+class _SpyLimiter(InMemoryRateLimiter):
+    """A real shared backend that remembers which buckets were charged, in order."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.charged: list[str] = []
+        self.refunded: list[str] = []
+
+    async def check_and_increment(self, key: str, limit: int, window_seconds: float):  # type: ignore[no-untyped-def]
+        self.charged.append(key)
+        return await super().check_and_increment(key, limit, window_seconds)
+
+    async def refund(self, key: str, window_seconds: float, count: int = 1) -> None:
+        self.refunded.append(key)
+        await super().refund(key, window_seconds, count)
+
+
+def _global_bucket_size(limiter: InMemoryRateLimiter, action: str = "login") -> int:
+    return len(limiter._buckets.get(f"auth:{action}:global", ()))
+
+
+def _login_pod_with_global_budget(budget: int) -> None:
+    """A fresh pod whose cluster-wide failure budget is ``budget`` attempts wide."""
+    _fresh_pod()
+    auth_routes._LOGIN_THROTTLE = AuthThrottle(AuthLimits(global_failures=budget))
 
 
 def test_shared_backend_is_installed_and_cleared() -> None:
@@ -140,6 +174,104 @@ def test_failure_to_clear_shared_counters_does_not_fail_the_login(
     assert status == 200
     assert client.get("/v1/auth/whoami").json()["authenticated"] is True
     assert "shared auth rate-limiter reset failed" in caplog.text
+
+
+def test_ordinary_successful_logins_do_not_spend_the_cluster_wide_failure_budget() -> None:
+    limiter = InMemoryRateLimiter()
+    auth_routes.configure_auth_rate_limiter(limiter)
+    client = TestClient(app)
+
+    statuses = []
+    for _ in range(8):
+        _login_pod_with_global_budget(3)
+        response = client.post(
+            "/v1/auth/login", json={"username": "testuser", "password": "testpass"}
+        )
+        statuses.append(response.status_code)
+
+    # Eight valid sign-ins against a budget of three: if they were charged, the
+    # fourth would be refused and the whole deployment locked out of login.
+    assert statuses == [200] * 8
+    assert _global_bucket_size(limiter) == 0
+
+
+def test_failed_logins_still_spend_the_cluster_wide_failure_budget() -> None:
+    limiter = InMemoryRateLimiter()
+    auth_routes.configure_auth_rate_limiter(limiter)
+    client = TestClient(app)
+
+    statuses = []
+    for password in ("wrong-1", "wrong-2", "wrong-3", "wrong-4", "testpass"):
+        _login_pod_with_global_budget(3)
+        response = client.post(
+            "/v1/auth/login", json={"username": "testuser", "password": password}
+        )
+        statuses.append(response.status_code)
+
+    # Three failures use the budget; the fourth attempt and even the right
+    # password after it are refused by the cluster-wide bucket (the per-account
+    # limit of five is not what stopped them).
+    assert statuses == [401, 401, 401, 429, 429]
+    # The in-memory backend does not count the attempts it refuses.
+    assert _global_bucket_size(limiter) == 3
+
+
+def test_an_attempt_refused_by_its_own_account_never_reaches_the_cluster_wide_bucket() -> None:
+    spy = _SpyLimiter()
+    auth_routes.configure_auth_rate_limiter(spy)
+    client = TestClient(app)
+
+    for _ in range(5):
+        assert _login(client, "wrong-password") == 401
+    assert _global_bucket_size(spy) == 5
+
+    spy.charged.clear()
+    assert _login(client, "wrong-password") == 429
+
+    # The sixth attempt was stopped by the account bucket; the one shared by
+    # every caller was not charged for it.
+    assert [key.split(":")[2] for key in spy.charged] == ["c", "a"]
+    assert _global_bucket_size(spy) == 5
+
+
+def test_budgets_are_charged_narrowest_first() -> None:
+    spy = _SpyLimiter()
+    auth_routes.configure_auth_rate_limiter(spy)
+    client = TestClient(app)
+
+    assert _login(client, "testpass") == 200
+
+    assert [key.split(":")[2] for key in spy.charged] == ["c", "a", "global"]
+    assert spy.refunded == ["auth:login:global"]
+
+
+def test_failure_to_give_the_global_attempt_back_does_not_fail_the_login(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    limiter = _RefundFailsLimiter()
+    auth_routes.configure_auth_rate_limiter(limiter)
+    client = TestClient(app)
+
+    with caplog.at_level(logging.WARNING, logger="hive.auth"):
+        before = [_login(client, "wrong-password") for _ in range(4)]
+        success = _login(client, "testpass")
+        after = [_login(client, "wrong-password") for _ in range(4)]
+
+    assert success == 200
+    assert "shared auth rate-limiter reset failed" in caplog.text
+    # The failed refund did not stop the per-client and per-account counters
+    # from being cleared: nine attempts against an account limit of five, and
+    # still no lockout.
+    assert before + after == [401] * 8
+
+
+def test_failure_to_clear_the_counters_does_not_stop_the_global_attempt_being_given_back() -> None:
+    limiter = _ResetFailsLimiter()
+    auth_routes.configure_auth_rate_limiter(limiter)
+    client = TestClient(app)
+
+    assert _login(client, "testpass") == 200
+    assert _global_bucket_size(limiter) == 0
 
 
 def test_oauth_start_budget_is_shared_across_pods(authed_client: TestClient) -> None:

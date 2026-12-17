@@ -289,7 +289,7 @@ async def delete_mission(mission_id: str, request: Request) -> None:
                 status_code=404,
                 detail="Mission not found or still running (only completed/failed can be deleted)",
             )
-        _revoke_task_elevation(request, mission_id)
+        await stores.run_blocking_store_call(lambda: _revoke_task_elevation(request, mission_id))
         log_audit("mission_delete", uid, target=mission_id)
         return
     uid = _user_id(request)
@@ -298,7 +298,7 @@ async def delete_mission(mission_id: str, request: Request) -> None:
         raise HTTPException(status_code=404, detail="mission not found")
     stores.missions.pop(mission_id, None)
     stores.mission_steps.pop(mission_id, None)
-    _revoke_task_elevation(request, mission_id)
+    await stores.run_blocking_store_call(lambda: _revoke_task_elevation(request, mission_id))
     log_audit("mission_delete", uid, target=mission_id)
 
 

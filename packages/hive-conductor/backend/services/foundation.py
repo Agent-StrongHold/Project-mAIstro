@@ -125,19 +125,32 @@ class Foundation:
             pool=pool,
             redis_url=resolve_redis_url(),
         )
+        from services.session_principal_cache import (
+            get_session_principal_cache,
+            wire_session_principal_cache,
+        )
+
         try:
             await fanout.start()
         except Exception as exc:
-            logger.warning(
-                "Event fanout (%s) failed to start (%s); falling back to in-process fanout",
+            # In-process fanout keeps this pod working, but it cannot hear
+            # another pod's sign-out or permission change, so the short-lived
+            # principal cache would serve those revocations until each entry
+            # ages out. Reading the database on every request instead makes a
+            # revocation take effect at once, at the cost of one read per
+            # request, and it says so at ERROR rather than quietly degrading.
+            logger.error(
+                "Event fanout (%s) failed to start (%s); falling back to in-process "
+                "fanout and turning the session principal cache off so revocations "
+                "made on other pods still take effect",
                 type(fanout).__name__,
                 exc,
             )
             fanout = InProcessFanout()
             await fanout.start()
+            get_session_principal_cache().configure_ttl(0.0)
         self.event_fanout = fanout
         set_event_fanout(fanout)
-        from services.session_principal_cache import wire_session_principal_cache
 
         wire_session_principal_cache()
         logger.info("Event fanout started (%s)", type(fanout).__name__)
@@ -156,7 +169,19 @@ class Foundation:
 
     async def _init_postgres_state(self, database_url: str) -> None:
         """Initialize multi-pod PostgreSQL durable state and shared rate limiting."""
+        from services.persistence_health import record_init_failure, record_init_success
+
         backend: PostgresConductorBackend | None = None
+        # What this method rebinds, as it found it. A failure after the stores
+        # are wired must leave exactly that behind (the SQLite path does the
+        # same): stores still pointing at an adapter whose pool has been handed
+        # back are a mixed authority, and /health would not say init failed.
+        previous_persisted = stores._persisted
+        previous_descriptor = stores.persistence_backend_descriptor()
+        previous_settings_store = settings_store._store
+        previous_profiles_store = profile_store._store
+        previous_registration_store = registration_policy._store
+        previous_invitation_store = interaction_invitations._store
         try:
             backend = PostgresConductorBackend(database_url=database_url)
             await backend.initialize()
@@ -176,6 +201,7 @@ class Foundation:
 
             self.state_backend = backend
             self.state_available = True
+            record_init_success()
             logger.info(
                 "Stores wired to PostgreSQL persistence (rate_limiter=%s)",
                 type(self.rate_limiter).__name__,
@@ -190,6 +216,13 @@ class Foundation:
                         "STATE_UNAVAILABLE: failed to close PostgreSQL backend (%s)",
                         close_exc,
                     )
+            stores.configure_persistence(previous_persisted, previous_descriptor)
+            settings_store.reset(store=previous_settings_store)
+            profile_store.reset(store=previous_profiles_store)
+            registration_policy.reset(store=previous_registration_store)
+            interaction_invitations.reset(store=previous_invitation_store)
+            configure_dag_run_store(None)
+            record_init_failure(exc)
             raise RuntimeError(
                 f"STATE_UNAVAILABLE: persistence initialization failed ({exc})"
             ) from exc

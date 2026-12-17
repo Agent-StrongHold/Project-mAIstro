@@ -716,3 +716,221 @@ async def test_stop_releases_the_shared_rate_limiter_and_survives_a_failing_fano
         event_fanout._fanout = previous_fanout
         event_fanout._bound_loop = previous_loop
         auth_routes.configure_auth_rate_limiter(previous_limiter)
+
+
+# --- Failures that leave a half-started deployment behind -------------------
+
+
+@pytest.fixture
+def _clean_persistence_health() -> Any:
+    from services import persistence_health
+
+    persistence_health.reset_for_tests()
+    yield persistence_health
+    persistence_health.reset_for_tests()
+
+
+@pytest.fixture
+def _restore_store_bindings() -> Any:
+    """Put the process-wide store bindings back after a test that rebinds them."""
+    import stores
+    from routes import auth as auth_routes
+    from services import (
+        dag_run_store,
+        interaction_invitations,
+        node_metrics_store,
+        profile_store,
+        registration_policy,
+        settings_store,
+    )
+
+    saved = (
+        stores._persisted,
+        stores.persistence_backend_descriptor(),
+        settings_store._store,
+        profile_store._store,
+        registration_policy._store,
+        interaction_invitations._store,
+        auth_routes.get_auth_rate_limiter(),
+        dag_run_store._global_store,
+        node_metrics_store._store,
+    )
+    yield
+    stores.configure_persistence(saved[0], saved[1])
+    settings_store.reset(store=saved[2])
+    profile_store.reset(store=saved[3])
+    registration_policy.reset(store=saved[4])
+    interaction_invitations.reset(store=saved[5])
+    auth_routes.configure_auth_rate_limiter(saved[6])
+    dag_run_store._global_store = saved[7]
+    node_metrics_store.set_store(saved[8])
+
+
+@pytest.fixture
+def _stores_stay_as_they_are(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Do not let a startup test load the stores for real.
+
+    A real load reads the (empty) database double and replaces the contents of
+    the process-wide in-memory stores, including the accounts and sessions the
+    rest of the suite's shared client depends on. These tests are about what
+    startup binds and reports, not about loading.
+    """
+    import stores
+
+    monkeypatch.setattr(stores, "initialize_stores", lambda: None)
+
+
+@pytest.mark.usefixtures("_restore_store_bindings")
+@pytest.mark.parametrize(
+    "fails_in",
+    ["loading the stores", "wiring the node metrics (after the run history is bound)"],
+)
+async def test_postgres_start_that_fails_after_the_stores_are_wired_puts_them_back(
+    _pg_pool: Any,
+    _clean_persistence_health: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    fails_in: str,
+) -> None:
+    import stores
+    from routes import auth as auth_routes
+    from services import (
+        foundation as foundation_mod,
+    )
+    from services import (
+        interaction_invitations,
+        profile_store,
+        registration_policy,
+        settings_store,
+    )
+    from services.dag_run_store import get_dag_run_store
+    from services.foundation import Foundation
+
+    def _lose_the_database(*_args: Any) -> None:
+        raise ConnectionError(f"connection lost while {fails_in}")
+
+    if fails_in == "loading the stores":
+        monkeypatch.setattr(stores, "initialize_stores", _lose_the_database)
+    else:
+        monkeypatch.setattr(stores, "initialize_stores", lambda: None)
+        monkeypatch.setattr(foundation_mod, "configure_metrics_store", _lose_the_database)
+    before = (
+        stores._persisted,
+        stores.persistence_backend_descriptor(),
+        settings_store._store,
+        profile_store._store,
+        registration_policy._store,
+        interaction_invitations._store,
+        auth_routes.get_auth_rate_limiter(),
+    )
+    fnd = Foundation()
+
+    with pytest.raises(RuntimeError, match="STATE_UNAVAILABLE") as raised:
+        await fnd._init_postgres_state("postgresql://hive:pw@db:5432/maistro")
+
+    assert f"connection lost while {fails_in}" in str(raised.value)
+    # The pool went back, and nothing is left bound to the adapter that used it.
+    assert _pg_pool.released == [_pg_pool.pool]
+    assert (
+        stores._persisted,
+        stores.persistence_backend_descriptor(),
+        settings_store._store,
+        profile_store._store,
+        registration_policy._store,
+        interaction_invitations._store,
+        auth_routes.get_auth_rate_limiter(),
+    ) == before
+    assert fnd.state_available is False
+    assert fnd.state_backend is None
+    # Run history is not left riding the discarded adapter either.
+    assert get_dag_run_store().is_durable is False
+    # /health says so: every family reports the failed initialization.
+    report = _clean_persistence_health.recovery_report()
+    assert set(report.values()) == {_clean_persistence_health.RECOVERY_INIT_FAILED}
+    assert _clean_persistence_health.error_report()["initialization"][0]["error_class"] == (
+        "ConnectionError"
+    )
+
+
+@pytest.mark.usefixtures("_restore_store_bindings", "_stores_stay_as_they_are")
+async def test_a_postgres_start_that_succeeds_clears_an_earlier_failure(
+    _pg_pool: Any, _clean_persistence_health: Any
+) -> None:
+    from services.foundation import Foundation
+
+    _clean_persistence_health.record_init_failure(ConnectionError("an earlier attempt"))
+    fnd = Foundation()
+
+    try:
+        await fnd._init_postgres_state("postgresql://hive:pw@db:5432/maistro")
+        assert fnd.state_available is True
+        assert set(_clean_persistence_health.recovery_report().values()) == {
+            _clean_persistence_health.RECOVERY_OK
+        }
+        assert "initialization" not in _clean_persistence_health.error_report()
+    finally:
+        await fnd.stop()
+
+
+class _FailingFanout:
+    async def start(self) -> None:
+        raise ConnectionError("LISTEN connection refused")
+
+    async def stop(self) -> None:
+        return None
+
+
+@pytest.fixture
+def _fanout_globals() -> Any:
+    """Restore the process-wide fanout and session cache after a startup test."""
+    from services import event_fanout
+    from services.session_principal_cache import get_session_principal_cache
+
+    cache = get_session_principal_cache()
+    saved = (event_fanout._fanout, event_fanout._bound_loop, cache._ttl)
+    yield cache
+    event_fanout._fanout, event_fanout._bound_loop = saved[0], saved[1]
+    cache._ttl = saved[2]
+
+
+async def test_a_fanout_that_cannot_start_turns_the_principal_cache_off_and_says_so(
+    _fanout_globals: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    from services import foundation as foundation_mod
+    from services.event_fanout import InProcessFanout
+    from services.foundation import Foundation
+
+    cache = _fanout_globals
+    cache.configure_ttl(8.0)
+    monkeypatch.setattr(foundation_mod, "create_event_fanout", lambda **_kw: _FailingFanout())
+    fnd = Foundation()
+
+    with caplog.at_level(logging.WARNING, logger="hive.foundation"):
+        await fnd._init_event_fanout(None)
+
+    # The pod still serves, on in-process fanout, but it cannot hear other pods'
+    # revocations, so it must not keep serving a cached copy of anything.
+    assert isinstance(fnd.event_fanout, InProcessFanout)
+    assert cache._ttl == 0.0
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert errors
+    assert "LISTEN connection refused" in errors[0].getMessage()
+    assert "principal cache off" in errors[0].getMessage()
+
+
+async def test_a_fanout_that_starts_leaves_the_principal_cache_alone(
+    _fanout_globals: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services import foundation as foundation_mod
+    from services.event_fanout import InProcessFanout
+    from services.foundation import Foundation
+
+    cache = _fanout_globals
+    cache.configure_ttl(8.0)
+    monkeypatch.setattr(foundation_mod, "create_event_fanout", lambda **_kw: InProcessFanout())
+    fnd = Foundation()
+
+    await fnd._init_event_fanout(None)
+
+    assert cache._ttl == 8.0

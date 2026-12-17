@@ -279,6 +279,13 @@ class _FakeAsyncpgConn:
             for k in expired:
                 del self._rows[k]
             return f"DELETE {len(expired)}"
+        if sql.lstrip().startswith("UPDATE conductor_rate_limit_windows"):
+            # refund: count = GREATEST(count - $3, 0) for one (bucket_key, window_start) row
+            row = self._rows.get((str(args[0]), float(args[1])))
+            if row is None:
+                return "UPDATE 0"
+            row[0] = max(row[0] - int(args[2]), 0)
+            return "UPDATE 1"
         if "WHERE bucket_key = $1" in sql:
             target = str(args[0])
             matched = [k for k in self._rows if k[0] == target]
@@ -321,9 +328,16 @@ class _FakeRedisClient:
         self._expires_ms: dict[str, float] = {}
         self.eval_scripts: list[str] = []
 
-    async def eval(self, script: str, numkeys: int, key: str, ttl_ms: int) -> list[int]:
+    async def eval(self, script: str, numkeys: int, key: str, arg: int) -> Any:
         assert numkeys == 1
         self.eval_scripts.append(script)
+        if script == rate_limiter_mod._REDIS_REFUND_LUA:
+            current = self._counts.get(key, 0)
+            if current <= 0:
+                return 0
+            self._counts[key] = current - min(arg, current)
+            return self._counts[key]
+        ttl_ms = arg
         now_ms = self._clock[0] * 1000.0
         exp = self._expires_ms.get(key)
         if exp is not None and now_ms >= exp:
@@ -493,3 +507,133 @@ def test_create_rate_limiter_backend_factory_priority(monkeypatch: pytest.Monkey
         pool=pool, redis_url="redis://localhost:6379/0"
     )
     assert isinstance(rd, rate_limiter_mod.RedisRateLimiter)
+
+
+# --- refund: give back an attempt that was charged up front -----------------
+
+
+async def test_in_memory_refund_returns_the_newest_attempts_and_never_goes_below_zero() -> None:
+    now = [1000.0]
+    limiter = InMemoryRateLimiter(clock=lambda: now[0])
+
+    for _ in range(3):
+        now[0] += 1.0
+        await limiter.check_and_increment("k", limit=3, window_seconds=60.0)
+    assert (await limiter.check_and_increment("k", limit=3, window_seconds=60.0)).allowed is False
+
+    await limiter.refund("k", window_seconds=60.0)
+    decision = await limiter.check_and_increment("k", limit=3, window_seconds=60.0)
+    assert decision.allowed is True
+    assert decision.remaining == 0
+
+    # More refunded than charged: the bucket empties, it does not go negative,
+    # and the next attempt starts from a clean slate rather than a credit.
+    await limiter.refund("k", window_seconds=60.0, count=50)
+    assert "k" not in limiter._buckets
+    decision = await limiter.check_and_increment("k", limit=3, window_seconds=60.0)
+    assert decision.remaining == 2
+    await limiter.refund("never-charged", window_seconds=60.0)
+    assert "never-charged" not in limiter._buckets
+
+
+async def test_in_memory_refund_leaves_other_keys_alone_and_ignores_expired_attempts() -> None:
+    now = [1000.0]
+    limiter = InMemoryRateLimiter(clock=lambda: now[0])
+    await limiter.check_and_increment("a", limit=5, window_seconds=60.0)
+    await limiter.check_and_increment("b", limit=5, window_seconds=60.0)
+
+    await limiter.refund("a", window_seconds=60.0)
+    assert "a" not in limiter._buckets
+    assert len(limiter._buckets["b"]) == 1
+
+    # An attempt that already aged out of the window is not refunded a second time.
+    now[0] += 30.0
+    await limiter.check_and_increment("b", limit=5, window_seconds=60.0)
+    now[0] += 45.0  # the first "b" attempt is now outside the window, the second is not
+    await limiter.refund("b", window_seconds=60.0)
+    assert "b" not in limiter._buckets
+
+
+async def test_refund_rejects_a_bad_window_or_count_on_every_backend() -> None:
+    now = [1000.0]
+    backends: list[Any] = [
+        InMemoryRateLimiter(clock=lambda: now[0]),
+        rate_limiter_mod.PostgresRateLimiter(_FakeAsyncpgPool(), clock=lambda: now[0]),
+        rate_limiter_mod.RedisRateLimiter(client=_FakeRedisClient(now), clock=lambda: now[0]),
+    ]
+    for backend in backends:
+        with pytest.raises(ValueError, match="window_seconds"):
+            await backend.refund("k", window_seconds=0.0)
+        with pytest.raises(ValueError, match="count"):
+            await backend.refund("k", window_seconds=60.0, count=0)
+        with pytest.raises(ValueError, match="count"):
+            await backend.refund("k", window_seconds=60.0, count=-1)
+
+
+async def test_in_memory_refund_is_a_no_op_when_the_limiter_is_disabled() -> None:
+    limiter = InMemoryRateLimiter(RateLimitConfig(enabled=False))
+    await limiter.refund("k", window_seconds=60.0)
+    assert limiter._buckets == {}
+
+
+async def test_postgres_refund_lowers_the_current_window_across_pods_and_floors_at_zero() -> None:
+    pool = _FakeAsyncpgPool()
+    now = [125.0]  # mid-window, so the window start (120) differs from the clock
+    pod_a = rate_limiter_mod.PostgresRateLimiter(pool, clock=lambda: now[0])
+    pod_b = rate_limiter_mod.PostgresRateLimiter(pool, clock=lambda: now[0])
+
+    for _ in range(2):
+        await pod_a.check_and_increment("user:alice", limit=2, window_seconds=60.0)
+    assert (
+        await pod_a.check_and_increment("user:alice", limit=2, window_seconds=60.0)
+    ).allowed is False
+
+    # The row count is now 3 (the refused attempt was charged too); one pod
+    # refunds, another pod sees the room.
+    await pod_b.refund("user:alice", window_seconds=60.0, count=2)
+    assert pool.rows[("user:alice", 120.0)][0] == 1
+    assert (
+        await pod_a.check_and_increment("user:alice", limit=2, window_seconds=60.0)
+    ).allowed is True
+
+    await pod_a.refund("user:alice", window_seconds=60.0, count=99)
+    assert pool.rows[("user:alice", 120.0)][0] == 0
+
+    # Nothing charged in this window: nothing to give back, and no row appears.
+    await pod_a.refund("user:nobody", window_seconds=60.0)
+    assert all(k[0] != "user:nobody" for k in pool.rows)
+
+    # The refund names the row the same way the charge did: keyed on the window
+    # start the clock gives now, so a window that has ended is not touched.
+    await pod_a.check_and_increment("user:alice", limit=2, window_seconds=60.0)
+    now[0] = 200.0
+    await pod_a.refund("user:alice", window_seconds=60.0)
+    assert pool.rows[("user:alice", 120.0)][0] == 1
+    assert any(
+        "GREATEST(count - $3, 0)" in sql and "window_start = $2" in sql for sql in pool.sql_log
+    )
+
+
+async def test_redis_refund_is_guarded_so_a_counter_never_goes_negative() -> None:
+    now = [1000.0]
+    client = _FakeRedisClient(now)
+    pod_a = rate_limiter_mod.RedisRateLimiter(client=client, clock=lambda: now[0])
+    pod_b = rate_limiter_mod.RedisRateLimiter(client=client, clock=lambda: now[0])
+
+    await pod_a.check_and_increment("ip:1.2.3.4", limit=2, window_seconds=30.0)
+    await pod_b.check_and_increment("ip:1.2.3.4", limit=2, window_seconds=30.0)
+    assert (
+        await pod_a.check_and_increment("ip:1.2.3.4", limit=2, window_seconds=30.0)
+    ).allowed is False
+
+    await pod_b.refund("ip:1.2.3.4", window_seconds=30.0, count=2)
+    assert (
+        await pod_a.check_and_increment("ip:1.2.3.4", limit=2, window_seconds=30.0)
+    ).allowed is True
+
+    await pod_a.refund("ip:1.2.3.4", window_seconds=30.0, count=99)
+    redis_key = "maistro:rl:ip:1.2.3.4:990"
+    assert client._counts[redis_key] == 0
+    await pod_a.refund("ip:never", window_seconds=30.0)
+    assert not any("never" in k for k in client._counts)
+    assert any("DECRBY" in script and "math.min" in script for script in client.eval_scripts)

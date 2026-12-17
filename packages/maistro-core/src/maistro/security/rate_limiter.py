@@ -1,8 +1,8 @@
 """Protocol-driven rate limiters: InMemory, PostgreSQL, and optional Redis.
 
 Provides both:
-- The ``RateLimiterBackend`` protocol (``check_and_increment`` + ``reset``)
-  for cluster-wide multi-pod rate limiting and auth throttling across
+- The ``RateLimiterBackend`` protocol (``check_and_increment`` + ``refund`` +
+  ``reset``) for cluster-wide multi-pod rate limiting and auth throttling across
   PostgreSQL (``PostgresRateLimiter``), optional Redis (``RedisRateLimiter``),
   and single-node in-memory deployments (``InMemoryRateLimiter``).
 - The legacy ``InMemoryRateLimiter.check`` / ``record`` sliding-window API
@@ -39,6 +39,12 @@ ON CONFLICT (bucket_key, window_start) DO UPDATE
 RETURNING count
 """
 
+_PG_REFUND_SQL = """
+UPDATE conductor_rate_limit_windows
+    SET count = GREATEST(count - $3, 0)
+WHERE bucket_key = $1 AND window_start = $2
+"""
+
 _PG_PRUNE_SQL = "DELETE FROM conductor_rate_limit_windows WHERE expires_at <= $1"
 _PG_RESET_KEY_SQL = "DELETE FROM conductor_rate_limit_windows WHERE bucket_key = $1"
 _PG_RESET_ALL_SQL = "DELETE FROM conductor_rate_limit_windows"
@@ -55,6 +61,19 @@ return {current, pttl}
 """
 
 
+# Give back attempts that were charged up front, never taking a counter below
+# zero. Guarded in Lua so a refund that races an expiry cannot leave a negative
+# counter behind (which would grant extra attempts in the next window).
+_REDIS_REFUND_LUA = """
+local current = tonumber(redis.call('GET', KEYS[1]))
+if current == nil or current <= 0 then
+    return 0
+end
+local give_back = math.min(tonumber(ARGV[1]), current)
+return redis.call('DECRBY', KEYS[1], give_back)
+"""
+
+
 @dataclass(frozen=True)
 class RateLimitDecision:
     """Outcome of a single ``RateLimiterBackend.check_and_increment`` call."""
@@ -63,6 +82,13 @@ class RateLimitDecision:
     remaining: int
     reset_after_seconds: float
     retry_after_seconds: float
+
+
+def _validate_refund(window_seconds: float, count: int) -> None:
+    if window_seconds <= 0:
+        raise ValueError("window_seconds must be positive")
+    if count < 1:
+        raise ValueError("count must be at least 1")
 
 
 @runtime_checkable
@@ -76,6 +102,18 @@ class RateLimiterBackend(Protocol):
         window_seconds: float,
     ) -> RateLimitDecision:
         """Atomically evaluate and increment the bucket for ``key``."""
+        ...
+
+    async def refund(self, key: str, window_seconds: float, count: int = 1) -> None:
+        """Give back ``count`` attempts charged to ``key`` in the current window.
+
+        For a caller that charges an attempt up front and learns afterwards
+        that it should not have counted (a login that turned out to be valid).
+        ``window_seconds`` must be the value the attempt was charged with: the
+        fixed-window backends use it to find the window. A counter never goes
+        below zero, and a refund for a window that has already ended changes
+        nothing it should not.
+        """
         ...
 
     async def reset(self, key: str | None = None) -> None:
@@ -219,6 +257,20 @@ class InMemoryRateLimiter:
             retry_after_seconds=0.0,
         )
 
+    async def refund(self, key: str, window_seconds: float, count: int = 1) -> None:
+        """Drop the newest ``count`` attempts still inside the window for ``key``."""
+        _validate_refund(window_seconds, count)
+        if not self._enabled:
+            return
+        bucket = self._live_bucket(key, self._now(), window_seconds)
+        if bucket is None:
+            return
+        for _ in range(min(count, len(bucket))):
+            bucket.pop()
+        if not bucket:
+            self._buckets.pop(key, None)
+            self._bucket_touched.pop(key, None)
+
     async def reset(self, key: str | None = None) -> None:
         if key is None:
             self._windows.clear()
@@ -307,6 +359,14 @@ class PostgresRateLimiter:
             retry_after_seconds=reset_after,
         )
 
+    async def refund(self, key: str, window_seconds: float, count: int = 1) -> None:
+        """Lower the current window's counter for ``key`` by ``count`` (floor of zero)."""
+        _validate_refund(window_seconds, count)
+        now = float(self._clock())
+        window_start = math.floor(now / window_seconds) * window_seconds
+        async with self._pool.acquire() as conn:
+            await conn.execute(_PG_REFUND_SQL, key, window_start, count)
+
     async def reset(self, key: str | None = None) -> None:
         async with self._pool.acquire() as conn:
             if key is None:
@@ -385,6 +445,14 @@ class RedisRateLimiter:
             reset_after_seconds=reset_after,
             retry_after_seconds=reset_after,
         )
+
+    async def refund(self, key: str, window_seconds: float, count: int = 1) -> None:
+        """Lower the current window's counter for ``key`` by ``count`` (floor of zero)."""
+        _validate_refund(window_seconds, count)
+        now = float(self._clock())
+        window_start = int(math.floor(now / window_seconds) * window_seconds)
+        redis_key = f"{self._key_prefix}:{key}:{window_start}"
+        await self._client.eval(_REDIS_REFUND_LUA, 1, redis_key, count)
 
     async def reset(self, key: str | None = None) -> None:
         pattern = f"{self._key_prefix}:*" if key is None else f"{self._key_prefix}:{key}:*"

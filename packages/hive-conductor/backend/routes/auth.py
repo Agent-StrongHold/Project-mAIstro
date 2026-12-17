@@ -13,7 +13,7 @@ import os
 import re
 import threading
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, TypeGuard, TypeVar
 from uuid import uuid4
@@ -137,10 +137,15 @@ async def _check_shared_rate_limit(
         return True, 60
     client_bucket, account_bucket, global_bucket = _shared_scope_keys(action, client_key, account)
     try:
+        # Narrowest scope first. Every bucket charged is a spend, so an attempt
+        # that one address or one account has already used up must be refused
+        # *before* it reaches the cluster-wide bucket: otherwise a single noisy
+        # address drains the budget every other caller shares, and the whole
+        # deployment is locked out by one client that was itself being refused.
         for bucket, limit in (
-            (global_bucket, limits.global_failures),
             (client_bucket, limits.per_client),
             (account_bucket, limits.per_account),
+            (global_bucket, limits.global_failures),
         ):
             decision = await backend.check_and_increment(
                 bucket,
@@ -157,17 +162,40 @@ async def _check_shared_rate_limit(
     return True, 60
 
 
-async def _reset_shared_rate_limit(action: str, *, client_key: str, account: str) -> None:
-    """Clear per-client and per-account shared counters after a verified success."""
+async def _reset_shared_rate_limit(
+    action: str,
+    *,
+    client_key: str,
+    account: str,
+    limits: AuthLimits | None,
+) -> None:
+    """Settle the shared budgets after a verified success.
+
+    Clears this caller's per-client and per-account counters, and gives back the
+    one attempt the cluster-wide bucket was charged up front. That bucket is a
+    budget of *failures* spread across every account and address (the same
+    meaning the in-process throttle gives it); without the refund, ordinary
+    successful sign-ins would spend it, and a deployment with enough real users
+    would lock itself out of login without anyone guessing a password.
+    """
     backend = _AUTH_RATE_LIMITER
     if backend is None:
         return
-    client_bucket, account_bucket, _global_bucket = _shared_scope_keys(action, client_key, account)
-    try:
-        await backend.reset(client_bucket)
-        await backend.reset(account_bucket)
-    except Exception as exc:
-        logger.warning("shared auth rate-limiter reset failed (%s)", exc)
+    client_bucket, account_bucket, global_bucket = _shared_scope_keys(action, client_key, account)
+    steps: list[Callable[[], Awaitable[None]]] = [
+        lambda: backend.reset(client_bucket),
+        lambda: backend.reset(account_bucket),
+    ]
+    if limits is not None:
+        window = limits.window_seconds
+        steps.append(lambda: backend.refund(global_bucket, window_seconds=window))
+    # Each step stands alone: a store that cannot clear one counter is no
+    # reason to leave the others charged.
+    for step in steps:
+        try:
+            await step()
+        except Exception as exc:
+            logger.warning("shared auth rate-limiter reset failed (%s)", exc)
 
 
 def _client_key(request: Request) -> str:
@@ -746,7 +774,16 @@ async def _maybe_touch_session_postgres(
     session_id: str,
     sess: dict[str, Any],
     current: datetime,
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
+    """Record activity on a session, or return ``None`` if the session is gone.
+
+    The update is conditional, so it also matches nothing when a peer pod
+    recorded activity a moment ago. It cannot say which of the two happened, so
+    when it matches nothing the row is read again: still there means a peer got
+    there first (and its newer state is what this request should see), missing
+    means the session was ended elsewhere and must not be served from a copy
+    this pod already holds.
+    """
     previous = _session_timestamp(sess.get("last_activity_at"))
     if (
         previous is not None
@@ -765,7 +802,10 @@ async def _maybe_touch_session_postgres(
     )
     if touched:
         return updated
-    return sess
+    reread = await backend.get_session_with_user(session_id)
+    if reread is None or not _is_session_record(reread[0]):
+        return None
+    return dict(reread[0])
 
 
 async def _load_session_and_user(
@@ -825,7 +865,11 @@ async def get_current_user_async(
         await backend.delete_session(session_id)
         return None
     if refresh_activity:
-        sess = await _maybe_touch_session_postgres(backend, session_id, sess, current)
+        touched_session = await _maybe_touch_session_postgres(backend, session_id, sess, current)
+        if touched_session is None:
+            cache.evict_session(session_id)
+            return None
+        sess = touched_session
 
     principal = await _run_store_op(lambda: _build_principal(user, sess, current))
     if principal is None:
@@ -1672,7 +1716,12 @@ async def login(body: LoginBody, request: Request, response: Response) -> dict[s
             match = await _run_store_op(_update_rehash)
         client_key = _client_key(request)
         _LOGIN_THROTTLE.record_success(client_key=client_key, account=body.username)
-        await _reset_shared_rate_limit("login", client_key=client_key, account=body.username)
+        await _reset_shared_rate_limit(
+            "login",
+            client_key=client_key,
+            account=body.username,
+            limits=getattr(_LOGIN_THROTTLE, "_limits", None),
+        )
         log_audit("login", match.username)
         return await _run_store_op(lambda: _issue_session(match, response))
 
@@ -1787,7 +1836,12 @@ async def elevate(
         log_audit("elevate_failed", sess.get("username", "unknown"), severity="warning")
         raise HTTPException(status_code=401, detail="Invalid password")
     _ELEVATE_THROTTLE.record_success(client_key=client_key, account=throttle_account)
-    await _reset_shared_rate_limit("elevate", client_key=client_key, account=throttle_account)
+    await _reset_shared_rate_limit(
+        "elevate",
+        client_key=client_key,
+        account=throttle_account,
+        limits=getattr(_ELEVATE_THROTTLE, "_limits", None),
+    )
 
     requested = body.permissions if body.permissions else list(user.permissions)
     granted = [p for p in requested if user.has_permission(p)]

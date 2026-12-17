@@ -749,6 +749,21 @@ def _track_task(task: asyncio.Task[None], event_type: str) -> None:
     task.add_done_callback(_done)
 
 
+def _apply_in_this_process(fanout: EventFanout, event: UserInvalidationEvent) -> None:
+    """Let this process's observers act on an event it is about to publish.
+
+    A shared fanout reaches the publishing pod only when the notice comes back
+    on its own LISTEN connection. The route does not wait for that, and it never
+    happens if the publish itself fails, so without this the pod that just
+    changed a permission or revoked an elevation would keep honouring a cached
+    copy of the old one. The observers (the session principal cache) run now;
+    they run again on the echo, which is harmless because eviction is
+    idempotent. In-process fanout delivers synchronously, so it needs no help.
+    """
+    if not isinstance(fanout, InProcessFanout):
+        _notify_deliver_observers(event)
+
+
 async def publish_user_event_async(
     event_type: UserEventType,
     user_id: str,
@@ -766,7 +781,9 @@ async def publish_user_event_async(
             version=version,
             detail=detail or {},
         )
-        await get_event_fanout().publish(event)
+        fanout = get_event_fanout()
+        _apply_in_this_process(fanout, event)
+        await fanout.publish(event)
     except Exception as exc:
         logger.warning("event_fanout publish failed (%s): %s", event_type, exc)
 
@@ -796,6 +813,7 @@ def publish_user_event(
     if isinstance(fanout, InProcessFanout):
         fanout.publish_nowait(event)
         return
+    _apply_in_this_process(fanout, event)
 
     try:
         running_loop = asyncio.get_running_loop()

@@ -395,6 +395,62 @@ async def test_activity_already_recorded_by_another_pod_is_not_overwritten(
     assert pg.session_row(session_id)["last_activity_at"] == peer_activity.timestamp()
 
 
+async def test_activity_recorded_by_another_pod_is_what_this_request_is_served(
+    pg: PgConductor, now: _Now, cache_clock: _CacheClock
+) -> None:
+    session_id = await pg.login(make_account("u-alice", "alice"), "cookie-alice")
+    assert await auth_routes.get_current_user_async(session_id) is not None
+
+    now.advance(seconds=90)
+    peer_activity = now.value - timedelta(seconds=10)
+    row = pg.session_row(session_id)
+    row["last_activity_at"] = peer_activity.timestamp()
+    row["payload"]["last_activity_at"] = peer_activity.isoformat()
+
+    principal = await auth_routes.get_current_user_async(session_id, refresh_activity=True)
+
+    # The idle deadline follows the peer's newer activity, not this pod's older copy.
+    assert principal is not None
+    assert (
+        principal["session_policy"]["idle_expires_at"]
+        == (peer_activity + timedelta(minutes=30)).isoformat()
+    )
+
+
+async def test_a_session_ended_by_another_pod_is_not_served_when_activity_is_recorded(
+    pg: PgConductor, now: _Now, cache_clock: _CacheClock
+) -> None:
+    session_id = await pg.login(make_account("u-alice", "alice"), "cookie-alice")
+    assert await auth_routes.get_current_user_async(session_id) is not None
+    cache = get_session_principal_cache()
+    assert cache.get(session_id) is not None
+
+    now.advance(seconds=90)
+    # A peer pod signed the session out and this pod has not heard yet.
+    await pg.backend.delete_session(session_id)
+
+    assert await auth_routes.refresh_session_activity_async(session_id) is False
+    assert cache.get(session_id) is None
+    assert await auth_routes.get_current_user_async(session_id) is None
+
+
+async def test_a_session_ended_between_the_read_and_the_activity_write_is_not_cached(
+    pg: PgConductor, now: _Now, cache_clock: _CacheClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session_id = await pg.login(make_account("u-alice", "alice"), "cookie-alice")
+    now.advance(seconds=90)
+    real_touch = pg.backend.touch_session_activity
+
+    async def _touch_after_the_row_is_gone(*args: Any, **kwargs: Any) -> bool:
+        await pg.backend.delete_session(session_id)
+        return await real_touch(*args, **kwargs)
+
+    monkeypatch.setattr(pg.backend, "touch_session_activity", _touch_after_the_row_is_gone)
+
+    assert await auth_routes.refresh_session_activity_async(session_id) is False
+    assert get_session_principal_cache().get(session_id) is None
+
+
 async def test_resolving_without_refresh_never_touches_activity(pg: PgConductor, now: _Now) -> None:
     session_id = await pg.login(make_account("u-alice", "alice"), "cookie-alice")
     issued = pg.session_row(session_id)["last_activity_at"]
@@ -811,6 +867,9 @@ class _RecordingLimiter:
             retry_after_seconds=60.0,
         )
 
+    async def refund(self, key: str, window_seconds: float, count: int = 1) -> None:
+        self.keys.append(f"refund:{key}")
+
     async def reset(self, key: str | None = None) -> None:
         self.keys.append(f"reset:{key}")
 
@@ -852,6 +911,30 @@ async def test_elevating_never_gives_the_shared_limiter_the_session_cookie(
     assert limiter.keys
     assert not any(cookie in key for key in limiter.keys)
     assert f"auth:elevate:a:{session_token_hash(cookie)}" in limiter.keys
+
+
+@pytest.mark.usefixtures("_fresh_throttles", "fanout")
+@pytest.mark.parametrize(
+    ("password", "refunded"),
+    [(_PASSWORD, True), ("not-the-password", False)],
+    ids=["right", "wrong"],
+)
+async def test_only_a_verified_elevation_gives_back_its_global_attempt(
+    pg: PgConductor, monkeypatch: pytest.MonkeyPatch, password: str, refunded: bool
+) -> None:
+    await _register_login_capable(pg, "u-alice", "alice", permissions=["rsi.execute"])
+    limiter = _RecordingLimiter()
+    monkeypatch.setattr(auth_routes, "_AUTH_RATE_LIMITER", limiter)
+    async with pg.client() as client:
+        await client.post("/v1/auth/login", json={"username": "alice", "password": _PASSWORD})
+        limiter.keys.clear()
+
+        await client.post(
+            "/v1/auth/elevate",
+            json={"password": password, "permissions": ["rsi.execute"], "task_id": "ops-console"},
+        )
+
+    assert ("refund:auth:elevate:global" in limiter.keys) is refunded
 
 
 @pytest.mark.usefixtures("_fresh_throttles", "fanout")
@@ -1346,3 +1429,114 @@ async def test_a_purge_that_fails_part_way_still_tells_the_owners(
         assert len(pg.hub.tables["conductor_sessions"]) == 1
         assert alice_notices.qsize() == 1
         assert bob_notices.qsize() == 1
+
+
+# ---------------------------------------------------------------------------
+# The pod that makes a change stops honouring the old state at once
+# ---------------------------------------------------------------------------
+
+
+class _SharedFanout:
+    """A fanout that carries notices to other pods and never echoes them back here."""
+
+    def __init__(self, *, publish_fails: bool) -> None:
+        self.publish_fails = publish_fails
+        self.published: list[UserInvalidationEvent] = []
+
+    async def start(self) -> None:
+        return None
+
+    async def stop(self) -> None:
+        return None
+
+    async def publish(self, event: UserInvalidationEvent) -> None:
+        if self.publish_fails:
+            raise ConnectionError("NOTIFY could not be sent")
+        self.published.append(event)
+
+    def subscribe(self, user_id: str) -> Any:
+        raise NotImplementedError
+
+
+@pytest.fixture
+def shared_fanout(request: pytest.FixtureRequest) -> Any:
+    installed = _SharedFanout(publish_fails=getattr(request, "param", False))
+    set_event_fanout(installed)  # type: ignore[arg-type]
+    yield installed
+    set_event_fanout(None)
+
+
+@pytest.mark.parametrize("shared_fanout", [False, True], indirect=True, ids=["sent", "not-sent"])
+async def test_the_pod_that_assigns_permissions_stops_serving_the_old_ones_at_once(
+    pg: PgConductor, cache_clock: _CacheClock, shared_fanout: _SharedFanout
+) -> None:
+    admin = await pg.login(make_account("u-root", "root", role="admin"), "cookie-root")
+    alice = await pg.login(make_account("u-alice", "alice", permissions=["dags.write"]), "cookie-a")
+    before = await auth_routes.get_current_user_async(alice)
+    assert before is not None
+    assert before["permissions"] == ["dags.write"]
+
+    async with pg.client(admin) as client:
+        response = await client.patch(
+            "/v1/auth/users/u-alice/permissions", json={"permissions": []}
+        )
+
+    assert response.status_code == 200
+    # No time has passed and no notice has come back from the database: the
+    # pod that made the change did not wait for either, and, with the notice
+    # unsent, never could have.
+    after = await auth_routes.get_current_user_async(alice)
+    assert after is not None
+    assert after["permissions"] == []
+
+
+@pytest.mark.parametrize("shared_fanout", [False, True], indirect=True, ids=["sent", "not-sent"])
+async def test_the_pod_that_revokes_an_elevation_stops_honouring_it_at_once(
+    pg: PgConductor, cache_clock: _CacheClock, shared_fanout: _SharedFanout
+) -> None:
+    alice = await pg.login(
+        make_account("u-alice", "alice", permissions=["rsi.execute"]), "cookie-a"
+    )
+    await asyncio.to_thread(
+        lambda: stores.sessions.__setitem__(
+            alice,
+            {
+                **stores.sessions[alice],
+                "elevated_grants": {"ops-console": ["rsi.execute"]},
+                "elevated_grant_expires": {"ops-console": "2999-01-01T00:00:00+00:00"},
+            },
+        )
+    )
+    cache = get_session_principal_cache()
+    cache.flush()
+    before = await auth_routes.get_current_user_async(alice)
+    assert before is not None
+    assert before["elevated_permissions"] == ["rsi.execute"]
+
+    await asyncio.to_thread(auth_routes.revoke_task_elevation_for_task, "ops-console")
+
+    after = await auth_routes.get_current_user_async(alice)
+    assert after is not None
+    assert after["elevated_permissions"] == []
+
+
+@pytest.mark.parametrize("kind", ["in-process", "shared"])
+async def test_this_pods_observers_hear_each_published_notice_exactly_once(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    from services import event_fanout
+
+    fanout = InProcessFanout() if kind == "in-process" else _SharedFanout(publish_fails=False)
+    heard: list[str] = []
+    monkeypatch.setattr(event_fanout, "_deliver_observers", [lambda e: heard.append(e.user_id)])
+    set_event_fanout(fanout)  # type: ignore[arg-type]
+    try:
+        await event_fanout.publish_user_event_async("permissions.changed", "u-1")
+        await asyncio.to_thread(event_fanout.publish_user_event, "permissions.changed", "u-2")
+        await asyncio.sleep(0)
+    finally:
+        set_event_fanout(None)
+
+    # In-process fanout delivers synchronously and a shared one is helped along
+    # locally: either way, once per notice, never twice.
+    assert heard == ["u-1", "u-2"]
