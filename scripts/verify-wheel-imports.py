@@ -131,6 +131,12 @@ CORE_PUBLIC_SURFACE = [
     "maistro.skills",
     "maistro.testing",
     "maistro.types",
+    # Workshop core protocols and models (#2861, ADR-121326-2861): template
+    # store, importer/exporter, widget registry, composition runtime and
+    # durable layout boundary. Pure-library surface (pydantic + stdlib;
+    # optional sqlite/pg drivers imported lazily/by store), so bare imports
+    # cleanly.
+    "maistro.workshop",
     "maistro.workspaces",
     # Root-level modules (reactor loop, secrets vault, privilege split, state).
     "maistro.privilege",

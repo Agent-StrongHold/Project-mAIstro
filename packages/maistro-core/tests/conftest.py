@@ -164,6 +164,9 @@ _PG_SCRATCH_TABLES = (
     # (#845) Host delegation grants carry deterministic test principals for the
     # same reason: a leftover valid grant would answer for the wrong test.
     "delegation_grants",
+    # (#2882) Workspace-scoped Workshop Agent delegation grants carry
+    # deterministic test agent principals and enforce one active grant per agent.
+    "canonical_workshop_agent_grants",
     "handler_invocations",
     "trigger_definitions",
     "event_log",

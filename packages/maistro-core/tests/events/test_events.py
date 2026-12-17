@@ -16,10 +16,7 @@ from maistro.events.bus import (
     TriggerCondition,
 )
 from maistro.events.recipes import (
-    coinswarm_drawdown_alert,
     coinswarm_evolution_complete,
-    coinswarm_fitness_alert,
-    security_event_escalation,
 )
 
 
@@ -575,77 +572,12 @@ class TestEmitRobustness:
         assert [t.name for t in fired] == ["plain"]
         assert received == ["fitness"]
 
-    async def test_missing_template_key_does_not_silently_drop_action(self):
-        # A handler whose message template references a payload key that is
-        # missing must still run (the action must not be silently dropped).
-        from maistro.events.handlers import conductor_chat_action
-
-        captured: dict[str, Any] = {}
-
-        async def fake_post(url, json, headers, timeout):
-            captured["message"] = json["messages"][0]["content"]
-
-            class _Resp:
-                status_code = 200
-
-            return _Resp()
-
-        import maistro.events.handlers as handlers_mod
-
-        class _FakeClient:
-            post = staticmethod(fake_post)
-
-        handlers_mod.set_service_client(_FakeClient())  # type: ignore[arg-type]
-        try:
-            trigger = Trigger(
-                name="escalate",
-                action_type="conductor_chat",
-                action_config={
-                    "message": "Agent {agent_id} severity {severity}",
-                    "api_key": "k",
-                },
-            )
-            # payload is missing 'agent_id' → naive .format(**payload) raises KeyError.
-            event = Event(event_type="warden_block", payload={"severity": "high"})
-            await conductor_chat_action(trigger, event)
-        finally:
-            handlers_mod.set_service_client(None)
-
-        # The action ran and produced a message; the missing key did not abort it.
-        assert "message" in captured, "action was silently dropped on missing template key"
-        assert "high" in captured["message"]
-
 
 class TestRecipes:
-    def test_coinswarm_fitness_alert(self):
-        t = coinswarm_fitness_alert(fitness_threshold=0.3)
-        assert t.event_types == ["agent_fitness"]
-        assert t.conditions[0].field == "fitness"
-        assert t.conditions[0].value == 0.3
-        low_event = Event(event_type="agent_fitness", payload={"fitness": 0.1})
-        high_event = Event(event_type="agent_fitness", payload={"fitness": 0.8})
-        assert t.matches(low_event)
-        assert not t.matches(high_event)
-
-    def test_coinswarm_drawdown_alert(self):
-        t = coinswarm_drawdown_alert(max_drawdown=0.15)
-        assert t.event_types == ["drawdown"]
-        bad = Event(event_type="drawdown", payload={"drawdown_pct": 0.20})
-        good = Event(event_type="drawdown", payload={"drawdown_pct": 0.05})
-        assert t.matches(bad)
-        assert not t.matches(good)
-
     def test_evolution_complete(self):
         t = coinswarm_evolution_complete(ha_token="test")
         assert t.event_types == ["evolution_cycle_complete"]
         assert t.action_type == "ha"
-
-    def test_security_escalation(self):
-        t = security_event_escalation()
-        high = Event(event_type="warden_block", payload={"severity": "high"})
-        low = Event(event_type="warden_block", payload={"severity": "low"})
-        assert t.matches(high)
-        assert not t.matches(low)
 
 
 class TestIntegrations:

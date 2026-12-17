@@ -29,7 +29,14 @@ export const UI_STATE_KEYS = [
     key: "hive_landing_suggestion_suppressed",
     what: "Landing surfaces whose learned proposal was dismissed (#1050)",
   },
+  {
+    key: "maistro_project_active_views",
+    what: "Last active worksurface view tab per Project (#2806 / #1050)",
+  },
 ] as const;
+
+/** localStorage key for per-Project active worksurface view restore (#2806). */
+export const PROJECT_ACTIVE_VIEWS_KEY = "maistro_project_active_views";
 
 /** localStorage key for the recent-return surface blob (JSON RecentSurface). */
 export const LAST_SURFACE_KEY = "hive_last_surface";
@@ -39,6 +46,14 @@ export const LANDING_NAV_PATTERN_KEY = "hive_landing_nav_pattern";
 
 /** JSON string[] of paths whose landing suggestion was dismissed. */
 export const LANDING_SUGGESTION_SUPPRESSED_KEY = "hive_landing_suggestion_suppressed";
+
+/** Same-tab DOM event emitted whenever learned-landing UI state changes. */
+export const LANDING_UI_STATE_EVENT = "hive:landing-ui-state-changed";
+
+export function notifyLandingUiStateChanged(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event(LANDING_UI_STATE_EVENT));
+}
 
 const OWNER_KEY = "hive_ui_state_owner";
 
@@ -70,6 +85,7 @@ export function clearUiState(): void {
   } catch {
     // Storage unavailable (private window, blocked): nothing was kept.
   }
+  notifyLandingUiStateChanged();
 }
 
 /** Stamp the signed-in user as the owner of the stored state, clearing it
@@ -157,6 +173,7 @@ export function writeLandingNavPattern(pattern: LandingNavPattern): void {
       LANDING_NAV_PATTERN_KEY,
       JSON.stringify({ path, streak: pattern.streak, lastAtMs: pattern.lastAtMs }),
     );
+    notifyLandingUiStateChanged();
   } catch {
     // Storage unavailable — no learned proposal.
   }
@@ -186,7 +203,44 @@ export function suppressLandingSuggestion(path: string): void {
   next.add(target);
   try {
     localStorage.setItem(LANDING_SUGGESTION_SUPPRESSED_KEY, JSON.stringify([...next]));
+    notifyLandingUiStateChanged();
   } catch {
     // ignore
+  }
+}
+
+function readProjectActiveViewsMap(): Record<string, string> {
+  if (!hasUiStateOwner()) return {};
+  const raw = read(PROJECT_ACTIVE_VIEWS_KEY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === "string" && v.length > 0 && v.length <= 64) {
+        out[k] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Remembered active worksurface view for `(workspaceId, projectId)` (#2806 / #1050). */
+export function readProjectActiveView(workspaceId: string, projectId: string): string | null {
+  const map = readProjectActiveViewsMap();
+  return map[`${workspaceId}:${projectId}`] ?? null;
+}
+
+export function writeProjectActiveView(workspaceId: string, projectId: string, viewId: string): void {
+  if (!hasUiStateOwner()) return;
+  const map = readProjectActiveViewsMap();
+  map[`${workspaceId}:${projectId}`] = viewId;
+  try {
+    localStorage.setItem(PROJECT_ACTIVE_VIEWS_KEY, JSON.stringify(map));
+  } catch {
+    // Storage unavailable — session-only selection.
   }
 }

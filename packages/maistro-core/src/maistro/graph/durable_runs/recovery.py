@@ -13,7 +13,7 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
-from typing import Any, Literal, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkable
 
 from maistro.graph.execution_state import GraphExecutionState
 from maistro.runs.model import Run, RunStatus
@@ -27,6 +27,9 @@ from .fair_scan import DEFAULT_MAX_INSPECTED, ScanContinuation, ScanPage, fair_p
 from .launch import launch_state_from_run
 from .protocol import DurableRunStore, RecoveryInfrastructureError
 from .types import DurableRunRecord
+
+if TYPE_CHECKING:
+    from maistro.runs.store_boundary import RunStoreBoundary
 
 logger = logging.getLogger(__name__)
 
@@ -268,6 +271,7 @@ async def resume_due_graph_runs(
     node_resolver: NodeResolver | None = None,
     node_resolver_factory: QueuedNodeResolverFactory | None = None,
     runtime: ExecutionRuntime | None = None,
+    run_boundary: RunStoreBoundary | None = None,
     now: datetime | None = None,
     limit: int = 100,
     eligible: QueuedRunPredicate | None = None,
@@ -351,6 +355,7 @@ async def resume_due_graph_runs(
             run_store=run_store,
             resolver_for=resolver_for,
             runtime=runtime,
+            run_boundary=run_boundary,
             moment=moment,
             events=events,
         ):
@@ -366,6 +371,7 @@ async def _resume_due_candidate(
     run_store: RunStore | None,
     resolver_for: Callable[[Run], NodeResolver],
     runtime: ExecutionRuntime | None,
+    run_boundary: RunStoreBoundary | None,
     moment: datetime,
     events: RecoveryEventSink | None,
 ) -> bool:
@@ -381,6 +387,7 @@ async def _resume_due_candidate(
             node_resolver=_lazy_resolver(candidate.run, resolver_for),
             runtime=runtime,
             run_store=candidate_run_store,
+            run_boundary=run_boundary,
             events=events,
             now=moment,
         )
@@ -520,6 +527,7 @@ async def _resume_queued_candidate(
     run_store: RunStore,
     node_resolver_factory: QueuedNodeResolverFactory,
     runtime: ExecutionRuntime | None,
+    run_boundary: RunStoreBoundary | None,
     events: RecoveryEventSink | None,
 ) -> bool:
     current = await _claim_initial_continuation(store, run)
@@ -533,6 +541,7 @@ async def _resume_queued_candidate(
             node_resolver=node_resolver_factory(run),
             runtime=runtime,
             run_store=run_store,
+            run_boundary=run_boundary,
             events=events,
         )
     except LiveAttemptOwned:
@@ -578,6 +587,7 @@ async def recover_queued_graph_runs(
     node_resolver_factory: QueuedNodeResolverFactory,
     eligible: QueuedRunPredicate,
     runtime: ExecutionRuntime | None = None,
+    run_boundary: RunStoreBoundary | None = None,
     limit: int = 100,
     admission_source: str | None = None,
     events: RecoveryEventSink | None = None,
@@ -644,6 +654,7 @@ async def recover_queued_graph_runs(
             run_store=run_store,
             node_resolver_factory=node_resolver_factory,
             runtime=runtime,
+            run_boundary=run_boundary,
             events=events,
         ):
             recovered += 1

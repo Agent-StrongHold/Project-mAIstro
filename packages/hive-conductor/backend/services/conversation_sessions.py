@@ -10,6 +10,14 @@ Unscoped legacy `stores.chat_sessions` rows are not migrated and remain
 unreachable through these APIs (AC-6). Disposition: **quarantine in place** —
 no broad admin/membership bypass. Any future attach-or-delete migration is
 owned by the #1822 closeout follow-up (not this module's runtime path).
+
+Session `kind` (`chat` | `workspace_agent`) identifies the Workspace Agent
+dock's transcript; it replaced matching on the dock title ("Workspace Agent" /
+"Workshop Agent"), which any user session could share. Rows written before
+`kind` existed load as `chat`. Migration: the first `workspace_agent` create
+for a (user, Workspace) adopts that user's oldest pre-`kind` dock row there,
+once, so existing dock history is carried over rather than silently replaced
+(see `_adopt_legacy_dock_session` for the bounds).
 """
 
 from __future__ import annotations
@@ -21,6 +29,7 @@ from uuid import uuid4
 
 import stores
 from fastapi import HTTPException
+from models.schemas import ChatSessionKind
 from pydantic import BaseModel, ConfigDict, Field
 
 from maistro.sessions.search import SessionSummary, search_sessions
@@ -56,6 +65,10 @@ class ConversationSessionRecord(BaseModel):
     # in-flight turn to the Project just left.
     project_id: str | None = None
     title: str
+    # What the session is for (`models.schemas.ChatSessionKind`). Defaulted so
+    # rows written before the field load as ordinary chats; the Workspace
+    # Agent dock adopts only `workspace_agent` rows, never a title match.
+    kind: ChatSessionKind = "chat"
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
@@ -90,7 +103,12 @@ def _load(session_id: str) -> ConversationSessionRecord | None:
 
 
 def _write(record: ConversationSessionRecord) -> ConversationSessionRecord:
-    session_meta_store[record.session_id] = record.model_dump(mode="json")
+    # A row loaded without a stored `kind` (written before the field existed)
+    # keeps it unstored on rewrite (turn append, Project scope): that absence
+    # is the only durable mark `adopt_legacy_dock_session` can trust, and a
+    # rewrite must not turn a legacy row into an explicit `chat` row.
+    exclude = None if "kind" in record.model_fields_set else {"kind"}
+    session_meta_store[record.session_id] = record.model_dump(mode="json", exclude=exclude)
     return record
 
 
@@ -115,14 +133,73 @@ def require_owned(
     return record
 
 
-async def create(user_id: str, workspace_id: str, title: str) -> ConversationSessionRecord:
+#: The titles the Workspace/Workshop Agent dock gave its session before `kind`
+#: existed (before and after #2881). Used only by `_adopt_legacy_dock_session`,
+#: never to find a current session.
+LEGACY_DOCK_SESSION_TITLES: frozenset[str] = frozenset({"Workspace Agent", "Workshop Agent"})
+
+
+def _adopt_legacy_dock_session(user_id: str, workspace_id: str) -> ConversationSessionRecord | None:
+    """One-time adoption of a pre-`kind` dock transcript as `workspace_agent`.
+
+    Before sessions carried a `kind`, the dock found its transcript by the
+    title "Workspace Agent" (later renamed to "Workshop Agent" in #2881).
+    Those rows load as `chat`, so without this the dock would open an empty
+    new session and the user's existing dock history (including brief-interview
+    exchanges persisted there on purpose) would silently drop out of the dock.
+
+    Bounded so it cannot reopen the title-spoofing hole `kind` closed:
+
+    * only rows with **no stored `kind`** qualify — every row written since the
+      field exists stores one (`create` sets it explicitly, and `_write` keeps
+      a legacy row's absence intact on rewrite), so a session created today
+      with either title is never adopted;
+    * only rows owned by this user in this Workspace;
+    * only when the user has no `workspace_agent` session there yet, and only
+      the oldest candidate — after it is adopted (its `kind` is stored), the
+      same (user, Workspace) never adopts again.
+    """
+    candidates: list[ConversationSessionRecord] = []
+    for key in list(session_meta_store.keys()):
+        raw = session_meta_store.get(key)
+        if not isinstance(raw, dict):
+            continue
+        if raw.get("user_id") != user_id or raw.get("workspace_id") != workspace_id:
+            continue
+        if raw.get("kind") == "workspace_agent":
+            return None
+        if "kind" in raw or raw.get("title") not in LEGACY_DOCK_SESSION_TITLES:
+            continue
+        record = _load(key)
+        if record is not None:
+            candidates.append(record)
+    if not candidates:
+        return None
+    oldest = min(candidates, key=lambda record: record.created_at)
+    return _write(oldest.model_copy(update={"kind": "workspace_agent"}))
+
+
+async def create(
+    user_id: str, workspace_id: str, title: str, *, kind: ChatSessionKind = "chat"
+) -> ConversationSessionRecord:
+    """Create a session — or, for the dock, adopt its pre-`kind` transcript once.
+
+    A `workspace_agent` create first tries `_adopt_legacy_dock_session`, so an
+    existing user's dock history carries over the first time the dock opens
+    after `kind` shipped instead of being replaced by an empty session.
+    """
     await _require_member(user_id, workspace_id)
+    if kind == "workspace_agent":
+        adopted = _adopt_legacy_dock_session(user_id, workspace_id)
+        if adopted is not None:
+            return adopted
     t = _now()
     record = ConversationSessionRecord(
         session_id=str(uuid4()),
         user_id=user_id,
         workspace_id=workspace_id,
         title=title or "New chat",
+        kind=kind,
         created_at=t,
         updated_at=t,
     )

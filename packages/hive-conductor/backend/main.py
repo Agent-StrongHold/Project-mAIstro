@@ -38,6 +38,7 @@ from routes import (
     discovery,
     eval_judge,
     feedback,
+    github_worksurface,
     goals,
     harness,
     health,
@@ -332,7 +333,7 @@ def create_app() -> FastAPI:
     # #2671: the OpenAPI title is the product's self-declared name (served at
     # /openapi.json and baked into the frontend's generated client) — it ships
     # the owner-ratified orchestra vocabulary, not the retired bee branding.
-    app = FastAPI(title="Maistro Conductor", version="0.9.0", lifespan=lifespan, docs_url=None)
+    app = FastAPI(title="mAIstro's Workshop", version="0.9.0", lifespan=lifespan, docs_url=None)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=get_settings().cors_origins,
@@ -458,6 +459,7 @@ def create_app() -> FastAPI:
     # registers a path the other does.
     app.include_router(project_widgets.router, prefix="/v1/workspaces")
     app.include_router(composition.router, prefix="/v1/workspaces")
+    app.include_router(github_worksurface.router, prefix="/v1/workspaces")
     app.include_router(mcp.router, prefix="/v1/mcp")
     app.include_router(cli.router, prefix="/v1/cli")
     app.include_router(containers.router, prefix="/v1/containers")

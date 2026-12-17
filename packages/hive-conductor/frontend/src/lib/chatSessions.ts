@@ -1,10 +1,15 @@
 /** Durable Workspace chat session wire shapes (#1822). Under `lib/` for typed-client. */
 
+/** What a session is for, set server-side at creation. The Workspace Agent
+ * dock adopts only `workspace_agent` sessions — never one by title. */
+export type ChatSessionKind = "chat" | "workspace_agent";
+
 export type ChatSessionSummary = {
   id: string;
   user_id: string;
   workspace_id: string | null;
   title: string;
+  kind?: ChatSessionKind;
   message_count: number;
   updated_at: string;
 };
@@ -22,6 +27,7 @@ export type ChatSessionDetail = {
   user_id: string;
   workspace_id: string | null;
   title: string;
+  kind?: ChatSessionKind;
   messages: ChatApiMessage[];
   created_at: string;
   updated_at: string;

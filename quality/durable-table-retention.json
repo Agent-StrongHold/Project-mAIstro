@@ -1733,6 +1733,59 @@
       "deletion_path": null,
       "issue": "#2717",
       "notes": "One row per customer with referral provenance; the unique index on (tenant_id, customer_id) enforces exactly one eligible attribution. Created by alembic 076 on PostgreSQL and by SqliteReferralAttributionStore.ensure_schema on SQLite. Stores only opaque identifiers (customer_id, referrer_id, referral_token) and policy metadata; no PII. Kept as durable evidence for downstream settlement (#2723); no purge path exists today."
+    },
+    {
+      "table": "workshop_widget_registrations",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/workshop/sqlite_store.py",
+      "data_class": "runtime_state",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#2861",
+      "notes": "One row per (widget_id, host) the host's registry governs, contributed by mounted package manifests. Rows are re-derived from manifests at mount time; no production-driven deletion path yet - the retirement seam follows the shell/host split (#2862)."
+    },
+    {
+      "table": "workshop_workspace_templates",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/workshop/sqlite_store.py",
+      "data_class": "user_content",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#2861",
+      "notes": "One row per (template_id, version) of a stored workspace template (a pattern). User-imported data; no production-driven deletion path yet - delete_template exists on the store, host wiring follows the shell split (#2862)."
+    },
+    {
+      "table": "workshop_compositions",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/workshop/sqlite_store.py",
+      "data_class": "user_content",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#2861",
+      "notes": "One row per composition scope key (home:{workspace} or project:{workspace}:{project}) - the generalized durable layout boundary. Presentation state over canonical resources; no production-driven deletion path yet (#2862 owns the host wiring)."
+    },
+    {
+      "table": "canonical_workshop_agent_grants",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/workspaces/agent_delegation/sqlite_store.py",
+      "data_class": "security_evidence",
+      "retention": "bounded_by_parent",
+      "deletion_path": "maistro.workspaces.sqlite_store:SqliteWorkspaceStore.delete",
+      "issue": "#2882",
+      "parent": "canonical_workspaces",
+      "notes": "Workspace-scoped Workshop Agent delegation grants (#2882). Created by alembic 079 on PostgreSQL and by SqliteWorkshopAgentGrantStore.ensure_schema on SQLite. Historical revoked grants stay durable as security evidence and cascade-delete with their owning Workspace (ON DELETE CASCADE on canonical_workspaces)."
     }
   ]
 }

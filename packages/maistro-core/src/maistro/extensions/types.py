@@ -509,6 +509,53 @@ class ExtensionDependency:
     range_spec: str
 
 
+#: Surfaces a manifest ``ui`` widget or view may require. Closed on purpose —
+#: a declared surface nothing renders is an honest refusal, not a guessing
+#: game. The first-party module registry hosts representations on the same
+#: vocabulary (``services.module_registry.HOSTS``), and tests pin the two
+#: sides equal so neither can drift from the hosting contract (#2551).
+WIDGET_HOST_SURFACES: tuple[str, ...] = ("home", "project", "inspector", "dialog", "editor")
+
+
+@dataclass(frozen=True)
+class ManifestWidget:
+    """A widget a package's manifest declares: what it is and where it may
+    render.
+
+    Inspection is the only authority here: a widget is data derived from the
+    manifest bytes, never a constructor the host runs. The host's widget
+    registry admits these as registrations once the package actually mounts.
+    """
+
+    id: str
+    host: str
+    title: str
+
+
+@dataclass(frozen=True)
+class ManifestView:
+    """A view a package's manifest declares: a whole surface (not a widget)
+    requiring one host surface."""
+
+    id: str
+    host: str
+    title: str
+
+
+@dataclass(frozen=True)
+class ManifestUi:
+    """The ``ui`` contribution of one manifest: declared widgets, declared
+    views, each naming the host surface it requires.
+
+    Like every manifest field this is inspectable without importing package
+    code — it rides the same bytes-only pipeline, and the snapshot digest
+    anchors whatever an operator was shown.
+    """
+
+    widgets: tuple[ManifestWidget, ...]
+    views: tuple[ManifestView, ...]
+
+
 @dataclass(frozen=True)
 class ExtensionManifest:
     """The immutable snapshot of one inspected extension manifest.
@@ -532,6 +579,11 @@ class ExtensionManifest:
     artifact_size: int
     source_sha256: str
     raw: bytes = field(repr=False, compare=False)
+    #: The optional ``ui`` contribution (widgets, views, required host
+    #: surfaces), when the manifest declares one. Data derived from the same
+    #: inspected bytes — the host populates its widget registry from this,
+    #: before any layout renders (#2861).
+    ui: ManifestUi | None = None
 
 
 @dataclass(frozen=True)
