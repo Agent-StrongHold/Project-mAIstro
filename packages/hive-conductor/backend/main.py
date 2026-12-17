@@ -472,6 +472,7 @@ def create_app() -> FastAPI:
     app.include_router(containers.router, prefix="/v1/containers")
     app.include_router(memory.router, prefix="/v1/memory")
     app.include_router(profile.router, prefix="/v1/profile")
+    app.include_router(decision_routing.profile_router, prefix="/v1/profile")
     app.include_router(settings_r.router, prefix="/v1/settings")
     app.include_router(capabilities.router, prefix="/v1/capabilities")
     app.include_router(harness.router, prefix="/v1/harness")

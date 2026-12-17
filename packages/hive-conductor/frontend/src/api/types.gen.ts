@@ -3532,7 +3532,7 @@ export interface paths {
         };
         /**
          * Get Decision Preferences
-         * @description Inspect learned routing preference head for the caller (SPEC-121626-d7f3).
+         * @description Inspect the caller's learned routing preference head (SPEC-121626-d7f3).
          */
         get: operations["get_decision_preferences_v1_profile_decision_preferences_get"];
         put?: never;
@@ -3552,7 +3552,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reset Decision Preferences */
+        /**
+         * Reset Decision Preferences
+         * @description Clear the caller's learned routing preferences, and nobody else's.
+         */
         post: operations["reset_decision_preferences_v1_profile_decision_preferences_reset_post"];
         delete?: never;
         options?: never;
