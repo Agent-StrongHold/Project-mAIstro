@@ -809,3 +809,123 @@ async def test_build_fetches_learnings_and_memory_concurrently_with_deterministi
     assert content.index("SOUL_HEADER") < content.index("promoted rule")
     assert content.index("promoted rule") < content.index("matched rule")
     assert content.index("matched rule") < content.index("episodic fact")
+
+
+_EPHEMERAL = {"type": "ephemeral"}
+
+
+def test_assemble_places_dynamic_context_after_history_and_before_the_latest_user_turn() -> None:
+    messages = [
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": "answer"},
+        {"role": "user", "content": "second"},
+    ]
+
+    result = _assemble_messages(messages, ["soul", "learnings"], enable_cache_breakpoints=False)
+
+    # The soul and the earlier turns stay a stable prefix; what changes per
+    # turn sits right before the turn it was assembled for.
+    assert result == [
+        {"role": "system", "content": "soul"},
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": "answer"},
+        {"role": "system", "content": "learnings"},
+        {"role": "user", "content": "second"},
+    ]
+
+
+def test_assemble_drops_an_empty_incoming_system_message() -> None:
+    result = _assemble_messages(
+        [{"role": "system", "content": ""}, {"role": "user", "content": "hi"}],
+        ["soul"],
+        enable_cache_breakpoints=False,
+    )
+
+    assert result == [
+        {"role": "system", "content": "soul"},
+        {"role": "user", "content": "hi"},
+    ]
+
+
+def test_cache_breakpoints_leave_a_lone_message_untouched() -> None:
+    lone = [{"role": "user", "content": "hi"}]
+
+    assert _assemble_messages(lone, [], enable_cache_breakpoints=True) == lone
+
+
+def test_cache_breakpoint_lands_on_the_last_turn_before_a_trailing_dynamic_block() -> None:
+    # No user turn, so the dynamic block is the suffix and must stay uncached.
+    result = _assemble_messages(
+        [{"role": "assistant", "content": "earlier answer"}],
+        ["soul", "learnings"],
+        enable_cache_breakpoints=True,
+    )
+
+    assert result == [
+        {
+            "role": "system",
+            "content": [{"type": "text", "text": "soul", "cache_control": _EPHEMERAL}],
+        },
+        {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "earlier answer", "cache_control": _EPHEMERAL}],
+        },
+        {"role": "system", "content": "learnings"},
+    ]
+
+
+def test_cache_breakpoint_on_block_content_marks_only_the_last_block() -> None:
+    blocks = [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]
+
+    result = _assemble_messages(
+        [{"role": "user", "content": "q"}, {"role": "assistant", "content": blocks}],
+        ["soul"],
+        enable_cache_breakpoints=True,
+    )
+
+    assert result[-1]["content"] == [
+        {"type": "text", "text": "a"},
+        {"type": "text", "text": "b", "cache_control": _EPHEMERAL},
+    ]
+    # The caller's own message objects are copied, never edited in place.
+    assert blocks == [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        # A breakpoint the caller already chose is kept exactly as written.
+        [{"type": "text", "text": "a", "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
+        # Nothing to mark: a tool-call turn carries no text, and an empty list no block.
+        None,
+        [],
+    ],
+)
+def test_cache_breakpoint_leaves_marked_or_textless_content_as_it_was(content: Any) -> None:
+    last = {"role": "assistant", "content": content}
+
+    result = _assemble_messages(
+        [{"role": "user", "content": "q"}, last],
+        ["soul"],
+        enable_cache_breakpoints=True,
+    )
+
+    assert result[-1] == {"role": "assistant", "content": content}
+
+
+def test_cache_breakpoints_mark_only_the_stable_prefix_when_no_turn_follows_it() -> None:
+    # Every message after the merged system prefix is itself a system note, so
+    # there is no conversational turn to carry a second breakpoint.
+    result = _assemble_messages(
+        [{"role": "system", "content": "a"}, {"role": "system", "content": "b"}],
+        ["soul"],
+        enable_cache_breakpoints=True,
+    )
+
+    assert result == [
+        {
+            "role": "system",
+            "content": [{"type": "text", "text": "soul\n\na", "cache_control": _EPHEMERAL}],
+        },
+        {"role": "system", "content": "b"},
+    ]
