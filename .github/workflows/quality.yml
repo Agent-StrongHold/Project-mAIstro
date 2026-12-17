@@ -1864,7 +1864,13 @@ jobs:
           # ceiling to 123 for its own row; the radon ledger dropped both rows,
           # so the ceiling follows it to 122 as test_complexity_gate_scope.py
           # requires.
-          XENON_BASELINE: 122
+          #
+          # 122 -> 120: absorbing the multi-pod scaling branch split
+          # ContextBuilder.build's fetch and assembly into helpers, so
+          # `ContextBuilder` and `ContextBuilder.build` left the C band and
+          # their radon rows were pruned; Agent._handle_traced was re-pinned
+          # lower (17 -> 15) in the same change.
+          XENON_BASELINE: 120
 
           # Module rank was never gated at all. The old count matched only
           # '^ERROR:xenon:block', so a whole module drifting to C passed in

@@ -83,6 +83,23 @@ async def _purge_batched(
     return messages_removed, may_hold_more
 
 
+def _admitted_rows(
+    messages: list[dict[str, str]], next_seq: int
+) -> tuple[list[int], list[str], list[str]]:
+    """Sequence the user/assistant messages from ``next_seq``; other roles take no seq."""
+    seqs: list[int] = []
+    roles: list[str] = []
+    contents: list[str] = []
+    for msg in messages:
+        role = msg.get("role", "")
+        if role in ("user", "assistant"):
+            seqs.append(next_seq)
+            roles.append(role)
+            contents.append(msg.get("content", ""))
+            next_seq += 1
+    return seqs, roles, contents
+
+
 class PgSessionStore:
     """PostgreSQL-backed session store."""
 
@@ -191,18 +208,7 @@ class PgSessionStore:
                 session_id,
             )
             next_seq: int = row["next_seq"] if row else 0
-
-            seqs: list[int] = []
-            roles: list[str] = []
-            contents: list[str] = []
-            for msg in messages:
-                role = msg.get("role", "")
-                content = msg.get("content", "")
-                if role in ("user", "assistant"):
-                    seqs.append(next_seq)
-                    roles.append(role)
-                    contents.append(content)
-                    next_seq += 1
+            seqs, roles, contents = _admitted_rows(messages, next_seq)
 
             if len(seqs) == 1:
                 await conn.execute(

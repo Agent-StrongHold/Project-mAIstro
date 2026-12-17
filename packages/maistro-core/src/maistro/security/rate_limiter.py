@@ -152,6 +152,20 @@ class InMemoryRateLimiter:
             return
         self._windows[key].append(time.monotonic())
 
+    def _live_bucket(self, key: str, now: float, window_seconds: float) -> deque[float] | None:
+        """Drop expired timestamps from ``key``'s bucket; forget a bucket left empty."""
+        bucket = self._buckets.get(key)
+        if bucket is None:
+            return None
+        cutoff = now - window_seconds
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if bucket:
+            return bucket
+        self._buckets.pop(key, None)
+        self._bucket_touched.pop(key, None)
+        return None
+
     async def check_and_increment(
         self,
         key: str,
@@ -177,15 +191,7 @@ class InMemoryRateLimiter:
             )
 
         now = self._now()
-        bucket = self._buckets.get(key)
-        if bucket is not None:
-            cutoff = now - window_seconds
-            while bucket and bucket[0] <= cutoff:
-                bucket.popleft()
-            if not bucket:
-                self._buckets.pop(key, None)
-                self._bucket_touched.pop(key, None)
-                bucket = None
+        bucket = self._live_bucket(key, now, window_seconds)
 
         if bucket is not None and len(bucket) >= limit:
             reset_after = max(0.0, window_seconds - (now - bucket[0]))

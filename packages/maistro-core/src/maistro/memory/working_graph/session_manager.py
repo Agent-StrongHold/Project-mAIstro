@@ -367,6 +367,26 @@ class SessionWorkingSet:
         self.unflushed_turns = 0
 
 
+def _validate_manager_limits(
+    *,
+    max_active_sessions: int,
+    idle_ttl_seconds: float,
+    max_total_bytes: int,
+    max_session_bytes: int,
+    checkpoint_every_n_turns: int,
+) -> None:
+    if max_active_sessions < 1:
+        raise ValueError("max_active_sessions must be at least 1")
+    if idle_ttl_seconds <= 0:
+        raise ValueError("idle_ttl_seconds must be positive")
+    if max_total_bytes < _BASE_SESSION_BYTES:
+        raise ValueError(f"max_total_bytes must be at least {_BASE_SESSION_BYTES}")
+    if max_session_bytes < _BASE_SESSION_BYTES:
+        raise ValueError(f"max_session_bytes must be at least {_BASE_SESSION_BYTES}")
+    if checkpoint_every_n_turns < 0:
+        raise ValueError("checkpoint_every_n_turns must be >= 0")
+
+
 class SessionWorkingSetManager:
     """Bounded per-session read/write working-set manager with idempotent consolidation."""
 
@@ -386,16 +406,13 @@ class SessionWorkingSetManager:
         rehydrate_fn: RehydrateFn | None = None,
         clock: Callable[[], float] | None = None,
     ) -> None:
-        if max_active_sessions < 1:
-            raise ValueError("max_active_sessions must be at least 1")
-        if idle_ttl_seconds <= 0:
-            raise ValueError("idle_ttl_seconds must be positive")
-        if max_total_bytes < _BASE_SESSION_BYTES:
-            raise ValueError(f"max_total_bytes must be at least {_BASE_SESSION_BYTES}")
-        if max_session_bytes < _BASE_SESSION_BYTES:
-            raise ValueError(f"max_session_bytes must be at least {_BASE_SESSION_BYTES}")
-        if checkpoint_every_n_turns < 0:
-            raise ValueError("checkpoint_every_n_turns must be >= 0")
+        _validate_manager_limits(
+            max_active_sessions=max_active_sessions,
+            idle_ttl_seconds=idle_ttl_seconds,
+            max_total_bytes=max_total_bytes,
+            max_session_bytes=max_session_bytes,
+            checkpoint_every_n_turns=checkpoint_every_n_turns,
+        )
 
         self._durable_store = durable_store
         self._durable_accepts_actor = (
