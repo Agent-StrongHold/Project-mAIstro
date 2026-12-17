@@ -179,6 +179,10 @@ _PG_SCRATCH_TABLES = (
     # read a previous run's row. A regression that stopped `put` writing would
     # have been masked by data the fixture never cleared.
     "node_templates",
+    # Decision preference heads and feedback are keyed by fixed test user ids;
+    # a head left by one test would refuse the next test's first save as stale.
+    "decision_feedback_events",
+    "decision_preference_heads",
 )
 
 
