@@ -515,6 +515,15 @@ jobs:
       # the store scores as untested code. The suite is self-contained (its
       # stores create their own schema tables on the migrated chain applied
       # above) and shares this job's service only.
+      #
+      # The decision preference store parity suite joins by that same rule:
+      # it is parametrised over memory/sqlite/postgres and gates the
+      # PostgreSQL leg on MAISTRO_TEST_PG_DSN, so everywhere else that leg
+      # skips and the diff gate scored `persistence/pg_decision_preferences.py`
+      # at 0% of its 38 changed lines while the same arcs pass against a real
+      # server. One file, not the whole `decisions` suite: the rest of it is
+      # server-free and runs in `coverage (no services)`. The PostgreSQL leg
+      # uses the tables migration 080 creates, applied by the chain above.
       - name: Apply the chain, then the suites that need a schema (under coverage)
         run: |
           uv run alembic upgrade head
@@ -529,6 +538,7 @@ jobs:
             packages/maistro-core/tests/projects \
             packages/maistro-core/tests/workspaces \
             packages/maistro-core/tests/personas \
+            packages/maistro-core/tests/decisions/test_preference_store_twins.py \
             packages/maistro-core/tests/goals \
             packages/maistro-core/tests/scheduling \
             packages/maistro-core/tests/tasks/test_idempotency_purge_driven.py \

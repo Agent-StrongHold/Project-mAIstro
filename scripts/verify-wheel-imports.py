@@ -90,6 +90,12 @@ CORE_PUBLIC_SURFACE = [
     "maistro.conduit",
     "maistro.container",
     "maistro.credentials",
+    # Decision engine and per-user preference learning (ADR-121626-ebe5):
+    # candidate scoring, the bounded preference multiplier the router applies,
+    # the two-trigger routing coordinator and the preference stores. Pure
+    # library surface: stdlib plus maistro-internal imports, with aiosqlite
+    # and asyncpg named only under TYPE_CHECKING, so the bare tier imports it.
+    "maistro.decisions",
     "maistro.events",
     # The canonical Goal store (#1572): ontology owner of the shared Goal
     # concept, shipped public surface like runs/workspaces beside it.

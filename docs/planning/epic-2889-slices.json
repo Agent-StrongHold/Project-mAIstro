@@ -1,9 +1,0 @@
-[
-  {"slug": "wallet-balance-model", "title": "Per-Principal Balance & CoinLedger Integration", "p": "P0"},
-  {"slug": "subagent-wallet-spawn", "title": "Subagent Creation with Wallet Allocation", "p": "P0"},
-  {"slug": "admission-balance-gate", "title": "Zero-Balance Admission Refusal", "p": "P0"},
-  {"slug": "revocation-cascade", "title": "Three-Axis Revocation Propagation", "p": "P0"},
-  {"slug": "settlement-reconciliation", "title": "Settle Ledger vs Lightning Node", "p": "P1"},
-  {"slug": "credit-exchange-loop", "title": "Sats \u2192 Provider Credits at Shadow Price", "p": "P1"},
-  {"slug": "platform-fee-conductor-wallet", "title": "Transaction Fee \u2192 System Conductor Wallet", "p": "P2"}
-]

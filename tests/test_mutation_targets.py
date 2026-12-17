@@ -625,7 +625,7 @@ class TestAgentContextPrSurfacesStillTrigger:
         """If it did not, the honest fix would be deleting the trigger
         entry rather than adding a path filter for nothing."""
         assert (self.CONTEXT_TREE / "README.md").is_file()
-        assert (self.CONTEXT_TREE / "cr-2694-eslint10-blocked.md").is_file()
+        assert (self.CONTEXT_TREE / "pi-foremen-recovery.md").is_file()
 
     def test_an_agent_context_note_pr_triggers_the_gate(self):
         """The #2694 surface: the eslint-10 repair note — and any other
@@ -633,7 +633,7 @@ class TestAgentContextPrSurfacesStillTrigger:
         it — must start the job."""
         declared = self._declared_paths()
         assert ".cursor/context/**" in declared
-        assert _paths_match(declared, [".cursor/context/cr-2694-eslint10-blocked.md"])
+        assert _paths_match(declared, [".cursor/context/pi-foremen-recovery.md"])
         assert _paths_match(declared, [".cursor/context/README.md"])
         assert _paths_match(declared, [".cursor/context/onboarding/memory-tiers.md"])
 

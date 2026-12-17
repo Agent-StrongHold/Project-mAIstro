@@ -26,7 +26,7 @@ The shared Python runtime — and the consolidation monorepo — behind the Mais
 
 - **A monorepo** — the shared Python runtime under `packages/maistro-core`, its sibling packages, the **Agent Conductor** app (`packages/hive-conductor`, the personal/homelab product), and the **canvas ability** (`packages/maistro-canvas`). One `uv` workspace, one git repo.
 - **Library-first** — `maistro-core` is a pure Python library; the FastAPI surface (`maistro-server`) is a thin wrapper. The app is optional.
-- **Canonical ADRs & specs** — architectural decisions and specifications under `docs/adr/` and `docs/specs/`.
+- **Canonical ADRs & specs** — architectural decisions and specifications under `docs/adr/` and `docs/specs/`. Start at [`docs/README.md`](docs/README.md) for the folder map and authority order.
 - **Registry CI host** — the front-matter validator, link-checker, and registry generator that enforce doc conventions (`packages/maistro-registry`).
 - **A fresh cut** — this repository began as a single snapshot commit of a longer private development history. Issue and PR numbers cited in `docs/` and in code comments (e.g. `#350`, `#479`) predate that cut and refer to the private repository's numbering; they are preserved as historical rationale, not links into this repository. New work references this repository's own numbering.
 
@@ -281,6 +281,21 @@ authorization today, and whether it is being kept, migrated, retired or connecte
 CI-checked against the code it describes, so a stale row fails the build rather than
 misleading a reader.
 
+## Documentation
+
+| Doc | Role |
+|---|---|
+| [`docs/README.md`](docs/README.md) | Folder map, authority hierarchy, validation commands |
+| [`ROADMAP.md`](ROADMAP.md) | Release horizons and v1.0 contract |
+| [`BACKLOG.md`](BACKLOG.md) | Item-level work (`engine-NNN`, `conductor-NNN`, …) |
+| [`docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md`](docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md) | Canonical Projects tabs, Home scope, module/widget composition (page-shape authority) |
+| [`docs/architecture/WORKSPACE-CUTOVER-PLAN.md`](docs/architecture/WORKSPACE-CUTOVER-PLAN.md) | Cutover seam contracts, retirement ledger, M1/M3 gates |
+| [`docs/quality-gates.md`](docs/quality-gates.md) | What CI ratchets enforce |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | ADR/spec authoring, branch model, pre-merge checklist |
+| [`docs/WAYS-OF-WORKING.md`](docs/WAYS-OF-WORKING.md) | Day-to-day field guide (common CI failure modes) |
+
+Per-change test-count deltas belong in `docs/testing/inventory-notes/` as front-matter-only slug-named markdown files; folded counts live in [`docs/testing/inventory/baseline.json`](docs/testing/inventory/baseline.json) ([`ADR-082526-547c`](docs/adr/ADR-082526-547c-the-inventory-count-is-a-sum-of-deltas.md)). Do not add repair-round evidence as root-level `REPAIR-NOTES-*.md` — use `docs/testing/inventory-notes/` or the PR body.
+
 ## ADRs and specs
 
 - All architectural decisions are recorded as ADRs under `docs/adr/`.
@@ -292,7 +307,7 @@ misleading a reader.
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the full author guide. The essentials:
 
 - Branch model is `feat/* → develop → integration → main` — topic branches use the accepted prefixes (`feat/`, `bug/`, `fix/`, `idea/`, `doc/`, `docs/`, `chore/`, the set [`branch-protection.json`](.github/branch-protection.json) defines and CI validates); base feature work off `develop`, never open PRs against `main` directly ([`ADR-095`](docs/adr/ADR-095-four-tier-branch-model.md)).
-- ADRs live in `docs/adr/ADR-NNN-<slug>.md` with required front-matter ([`ADR-031`](docs/adr/ADR-031-front-matter-and-registry.md)); validate with `python -m maistro_registry.cli lint .`.
+- New ADRs and specs use date-based IDs `ADR-MMDDYY-xxxx` / `SPEC-MMDDYY-xxxx` ([`ADR-062026-9b30`](docs/adr/ADR-062026-9b30-date-based-adr-spec-ids.md)); legacy `ADR-NNN` / `SPEC-NNN` files remain frozen. See [`CONTRIBUTING.md`](CONTRIBUTING.md) and validate with `uv run python -m maistro_registry.cli lint .`.
 - Tests carry `@pytest.mark.contract` and `@pytest.mark.scope(...)` ([`ADR-032`](docs/adr/ADR-032-contracts-as-acceptance-criteria.md)).
 - External-library adoption follows [`ADR-039`](docs/adr/ADR-039-external-library-adoption-policy.md): import / service-boundary / pattern-reference / reject.
 
@@ -301,8 +316,14 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the full author guide. The essentia
 ```
 maistro-engine/
 ├── docs/
-│   ├── adr/                          # Architecture Decision Records
-│   ├── specs/                        # Numbered engine specs (SPEC-NNN)
+│   ├── README.md                     # Documentation map (start here)
+│   ├── adr/                          # Architecture Decision Records + ADR-INDEX.md
+│   ├── specs/                        # Engine specs (date-based SPEC-MMDDYY-xxxx; legacy SPEC-NNN frozen)
+│   ├── architecture/                 # Cutover, convergence, feature-parity, project-first composition
+│   ├── ci/                           # Branch protection, merge queue, required checks
+│   ├── testing/                      # Suite inventory baseline + durable proof schemas
+│   ├── install/                      # Bootstrap and deployment topology
+│   └── …                             # product/, security/, workshop/, research/, … (see docs/README.md)
 ├── packages/
 │   ├── maistro-core/                 # The library
 │   ├── maistro-server/               # FastAPI surface

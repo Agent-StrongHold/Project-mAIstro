@@ -60,10 +60,12 @@
 # digest-pinned Node binary from the official glibc image (this
 # runtime is Debian slim, so the musl alpine build is the wrong ABI).
 # The donor line moved from 24.22.3 to 26.13.1 with the Dependabot bump
-# (#2431), then from 26.13.1 to 26.14.0 with #2683; every line since
-# 24.22.3 carries the same seven fixes, so only the donor version
-# annotation and the assertion below change.
-FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS node-driver-patch
+# (#2431), then along the 26.x line with Dependabot (#2683, #3092). Grype
+# 0.116.0 --only-fixed --fail-on high now flags the 26.13.x/26.14.x driver
+# binaries for CVE-2026-143941/948/942/943 (HIGH, fixed in 26.15.0) on both
+# patchright's driver and playwright 1.65.2's bundled node, so the overlay
+# below replaces both wheel-shipped drivers until upstream wheels ship 26.15+.
+FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS node-driver-patch
 
 # ─── Build stage ───────────────────────────────────────
 # Digest-pinned (#349): python:3.12-slim resolved to this index digest on
@@ -264,10 +266,10 @@ COPY --from=dockerclibuild /out/docker /usr/local/bin/docker
 # The lock-built venv (third-party pins hash-verified, members non-editable).
 COPY --from=builder /app/venv /app/venv
 
-# Overlay the fixed Node onto patchright's driver (see node-driver-patch).
-# Assert the path and version so a silent wheel layout change fails the build
-# instead of shipping the vulnerable binary again.
-COPY --from=node-driver-patch /usr/local/bin/node /tmp/node-26.14.0
+# Overlay the fixed Node onto patchright and playwright driver binaries (see
+# node-driver-patch). Assert paths and version so a silent wheel layout change
+# fails the build instead of shipping vulnerable binaries again.
+COPY --from=node-driver-patch /usr/local/bin/node /tmp/node-26.15.0
 RUN python - <<'PY'
 from __future__ import annotations
 
@@ -277,18 +279,27 @@ import subprocess
 from pathlib import Path
 
 import patchright
+import playwright
 
-dst = Path(patchright.__file__).resolve().parent / "driver" / "node"
-src = Path("/tmp/node-26.14.0")
-if not dst.is_file():
-    raise SystemExit(f"patchright driver node missing at {dst}")
-shutil.copy2(src, dst)
-os.chmod(dst, 0o755)
-ver = subprocess.check_output([str(dst), "-v"], text=True).strip()
-if ver != "v26.14.0":
-    raise SystemExit(f"expected v26.14.0 after overlay, got {ver!r}")
-src.unlink()
-print(f"patched patchright driver node -> {ver} at {dst}")
+DONOR = Path("/tmp/node-26.15.0")
+EXPECTED = "v26.15.0"
+
+
+def overlay_driver(package_file: str, label: str) -> None:
+    dst = Path(package_file).resolve().parent / "driver" / "node"
+    if not dst.is_file():
+        raise SystemExit(f"{label} driver node missing at {dst}")
+    shutil.copy2(DONOR, dst)
+    os.chmod(dst, 0o755)
+    ver = subprocess.check_output([str(dst), "-v"], text=True).strip()
+    if ver != EXPECTED:
+        raise SystemExit(f"{label}: expected {EXPECTED} after overlay, got {ver!r}")
+    print(f"patched {label} driver node -> {ver} at {dst}")
+
+
+overlay_driver(patchright.__file__, "patchright")
+overlay_driver(playwright.__file__, "playwright")
+DONOR.unlink()
 PY
 
 # Application sources — on-disk assets the app reads at runtime (agent YAML,
