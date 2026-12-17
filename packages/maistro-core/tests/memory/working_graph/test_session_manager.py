@@ -161,6 +161,7 @@ async def test_parameter_and_key_validation() -> None:
         await mgr.get_or_create("ws-1", "")
 
 
+@pytest.mark.contract("boundary")
 async def test_cross_session_and_cross_workspace_isolation() -> None:
     mgr = SessionWorkingSetManager()
 
@@ -242,6 +243,7 @@ async def test_concurrent_hot_turns_across_sessions_do_not_contend_on_global_loc
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.contract("behavioral")
 async def test_lru_eviction_consolidates_and_flushes_oldest_session() -> None:
     durable = _BatchRecordingStore()
     mgr = SessionWorkingSetManager(
