@@ -27,7 +27,9 @@ from typing import Any, Protocol, runtime_checkable
 
 from maistro.memory.episodic.consolidation import (
     SIMILARITY_MERGE_THRESHOLD,
+    ContradictionFlag,
     ContradictionFn,
+    MergeProposal,
     SimilarityFn,
     apply_contradiction,
     apply_merge,
@@ -232,6 +234,43 @@ def _belongs_to_session(memory: EpisodicMemory, session_id: str) -> bool:
 
 def _pair_key(id_a: str, id_b: str) -> tuple[str, str]:
     return (id_a, id_b) if id_a <= id_b else (id_b, id_a)
+
+
+def _apply_merges(merges: Sequence[MergeProposal], by_id: dict[str, EpisodicMemory]) -> None:
+    """Record each merge's surviving and absorbed records in ``by_id``."""
+    for proposal in merges:
+        primary, absorbed = apply_merge(proposal)
+        by_id[primary.memory_id] = primary
+        for item in absorbed:
+            by_id[item.memory_id] = item
+
+
+def _apply_contradictions(
+    contradictions: Sequence[ContradictionFlag],
+    by_id: dict[str, EpisodicMemory],
+    *,
+    already_flagged: set[tuple[str, str]],
+) -> set[tuple[str, str]]:
+    """Apply each contradiction once, against the records as merged so far.
+
+    A pair flagged in an earlier pass, or earlier in this one, is skipped, as
+    is a pair with a member a merge already absorbed. Returns the pairs this
+    pass flagged.
+    """
+    new_flagged_pairs: set[tuple[str, str]] = set()
+    for flag in contradictions:
+        pair = _pair_key(flag.a.memory_id, flag.b.memory_id)
+        if pair in already_flagged or pair in new_flagged_pairs:
+            continue
+        a_cur = by_id[flag.a.memory_id]
+        b_cur = by_id[flag.b.memory_id]
+        if a_cur.deleted or b_cur.deleted:
+            continue
+        updated_a, updated_b = apply_contradiction(dataclasses.replace(flag, a=a_cur, b=b_cur))
+        by_id[updated_a.memory_id] = updated_a
+        by_id[updated_b.memory_id] = updated_b
+        new_flagged_pairs.add(pair)
+    return new_flagged_pairs
 
 
 def _store_accepts_actor(store: EpisodicStore) -> bool:
@@ -727,46 +766,21 @@ class SessionWorkingSetManager:
     ) -> None:
         """Upsert a session-local working-graph node under byte bounds."""
         key = _validate_key(workspace_id, session_id)
-        effective_cap = min(self._max_session_bytes, self._max_total_bytes)
-        if estimate_node_bytes(node) + _BASE_SESSION_BYTES > effective_cap:
-            raise SessionMemoryLimitError(
-                f"node {node.node_id!r} exceeds working-set byte bound ({effective_cap})"
-            )
 
-        while True:
-            blocked_victim: SessionKey | None = None
-            async with self._session_lock(key):
-                ws = self._sessions.get(key)
-                if ws is None:
-                    blocked_victim = await self._ensure_capacity_locked(
-                        exclude=key,
-                        need_slot=True,
-                        need_bytes=_BASE_SESSION_BYTES + estimate_node_bytes(node),
-                    )
-                    if blocked_victim is None:
-                        ws = await self._create_session_locked(key, rehydrate_scope=rehydrate_scope)
-                if ws is not None:
-                    _, delta = ws._delta_for_node(node)
-                    if delta > 0 and ws.estimated_bytes + delta > self._max_session_bytes:
-                        raise SessionMemoryLimitError(
-                            f"session {key!r} would exceed max_session_bytes "
-                            f"({ws.estimated_bytes + delta} > {self._max_session_bytes})"
-                        )
-                    if delta > 0:
-                        blocked_victim = await self._ensure_capacity_locked(
-                            exclude=key, need_slot=False, need_bytes=delta
-                        )
-                    if blocked_victim is None:
-                        if delta > 0 and self.total_estimated_bytes + delta > self._max_total_bytes:
-                            raise SessionMemoryLimitError(
-                                f"pod working-set RAM cap exceeded "
-                                f"({self.total_estimated_bytes + delta} > {self._max_total_bytes})"
-                            )
-                        await ws.put_node(node)
-                        self._touch(ws)
-                        return
-            assert blocked_victim is not None
-            await self._evict_victim_unlocked(blocked_victim, reason="ram")
+        def _delta(ws: SessionWorkingSet) -> int:
+            return ws._delta_for_node(node)[1]
+
+        async def _put(ws: SessionWorkingSet) -> None:
+            await ws.put_node(node)
+
+        await self._upsert_bounded(
+            key,
+            label=f"node {node.node_id!r}",
+            item_bytes=estimate_node_bytes(node),
+            delta_for=_delta,
+            put=_put,
+            rehydrate_scope=rehydrate_scope,
+        )
 
     async def upsert_edge(
         self,
@@ -778,46 +792,112 @@ class SessionWorkingSetManager:
     ) -> None:
         """Upsert a session-local working-graph edge under byte bounds."""
         key = _validate_key(workspace_id, session_id)
+
+        def _delta(ws: SessionWorkingSet) -> int:
+            return ws._delta_for_edge(edge)[1]
+
+        async def _put(ws: SessionWorkingSet) -> None:
+            await ws.put_edge(edge)
+
+        await self._upsert_bounded(
+            key,
+            label=f"edge {edge.edge_id!r}",
+            item_bytes=estimate_edge_bytes(edge),
+            delta_for=_delta,
+            put=_put,
+            rehydrate_scope=rehydrate_scope,
+        )
+
+    async def _upsert_bounded(
+        self,
+        key: SessionKey,
+        *,
+        label: str,
+        item_bytes: int,
+        delta_for: Callable[[SessionWorkingSet], int],
+        put: Callable[[SessionWorkingSet], Awaitable[None]],
+        rehydrate_scope: RehydrateScope | None,
+    ) -> None:
+        """Write one graph item into ``key``'s working set, evicting for room.
+
+        Shared by ``upsert_node`` and ``upsert_edge``: each attempt runs under
+        the session lock, and an attempt that needs another session's memory
+        releases the lock, evicts that session, and tries again.
+        """
         effective_cap = min(self._max_session_bytes, self._max_total_bytes)
-        if estimate_edge_bytes(edge) + _BASE_SESSION_BYTES > effective_cap:
+        if item_bytes + _BASE_SESSION_BYTES > effective_cap:
             raise SessionMemoryLimitError(
-                f"edge {edge.edge_id!r} exceeds working-set byte bound ({effective_cap})"
+                f"{label} exceeds working-set byte bound ({effective_cap})"
             )
 
         while True:
-            blocked_victim: SessionKey | None = None
             async with self._session_lock(key):
-                ws = self._sessions.get(key)
-                if ws is None:
-                    blocked_victim = await self._ensure_capacity_locked(
-                        exclude=key,
-                        need_slot=True,
-                        need_bytes=_BASE_SESSION_BYTES + estimate_edge_bytes(edge),
-                    )
-                    if blocked_victim is None:
-                        ws = await self._create_session_locked(key, rehydrate_scope=rehydrate_scope)
-                if ws is not None:
-                    _, delta = ws._delta_for_edge(edge)
-                    if delta > 0 and ws.estimated_bytes + delta > self._max_session_bytes:
-                        raise SessionMemoryLimitError(
-                            f"session {key!r} would exceed max_session_bytes "
-                            f"({ws.estimated_bytes + delta} > {self._max_session_bytes})"
-                        )
-                    if delta > 0:
-                        blocked_victim = await self._ensure_capacity_locked(
-                            exclude=key, need_slot=False, need_bytes=delta
-                        )
-                    if blocked_victim is None:
-                        if delta > 0 and self.total_estimated_bytes + delta > self._max_total_bytes:
-                            raise SessionMemoryLimitError(
-                                f"pod working-set RAM cap exceeded "
-                                f"({self.total_estimated_bytes + delta} > {self._max_total_bytes})"
-                            )
-                        await ws.put_edge(edge)
-                        self._touch(ws)
-                        return
-            assert blocked_victim is not None
+                blocked_victim = await self._try_upsert_locked(
+                    key,
+                    item_bytes=item_bytes,
+                    delta_for=delta_for,
+                    put=put,
+                    rehydrate_scope=rehydrate_scope,
+                )
+            if blocked_victim is None:
+                return
             await self._evict_victim_unlocked(blocked_victim, reason="ram")
+
+    async def _try_upsert_locked(
+        self,
+        key: SessionKey,
+        *,
+        item_bytes: int,
+        delta_for: Callable[[SessionWorkingSet], int],
+        put: Callable[[SessionWorkingSet], Awaitable[None]],
+        rehydrate_scope: RehydrateScope | None,
+    ) -> SessionKey | None:
+        """One attempt under the session lock.
+
+        Returns ``None`` once the item is written, or the session that must be
+        evicted (outside this lock) before the write can fit.
+        """
+        ws = self._sessions.get(key)
+        if ws is None:
+            blocked_victim = await self._ensure_capacity_locked(
+                exclude=key,
+                need_slot=True,
+                need_bytes=_BASE_SESSION_BYTES + item_bytes,
+            )
+            if blocked_victim is not None:
+                return blocked_victim
+            ws = await self._create_session_locked(key, rehydrate_scope=rehydrate_scope)
+        delta = delta_for(ws)
+        if delta > 0:
+            blocked_victim = await self._reserve_growth_locked(key, ws, delta)
+            if blocked_victim is not None:
+                return blocked_victim
+        await put(ws)
+        self._touch(ws)
+        return None
+
+    async def _reserve_growth_locked(
+        self, key: SessionKey, ws: SessionWorkingSet, delta: int
+    ) -> SessionKey | None:
+        """Make room for ``delta`` more bytes in ``ws``, or refuse.
+
+        Raises when the session or the pod would exceed its cap even after
+        eviction; returns the session to evict when one stands in the way.
+        """
+        if ws.estimated_bytes + delta > self._max_session_bytes:
+            raise SessionMemoryLimitError(
+                f"session {key!r} would exceed max_session_bytes "
+                f"({ws.estimated_bytes + delta} > {self._max_session_bytes})"
+            )
+        blocked_victim = await self._ensure_capacity_locked(
+            exclude=key, need_slot=False, need_bytes=delta
+        )
+        if blocked_victim is None and self.total_estimated_bytes + delta > self._max_total_bytes:
+            raise SessionMemoryLimitError(
+                f"pod working-set RAM cap exceeded "
+                f"({self.total_estimated_bytes + delta} > {self._max_total_bytes})"
+            )
+        return blocked_victim
 
     async def search_graph(
         self,
@@ -1120,26 +1200,10 @@ class SessionWorkingSetManager:
                 contradiction_fn=self._contradiction_fn,
                 similarity_threshold=self._similarity_threshold,
             )
-            for proposal in result.merges:
-                primary, absorbed = apply_merge(proposal)
-                by_id[primary.memory_id] = primary
-                for item in absorbed:
-                    by_id[item.memory_id] = item
-
-            for flag in result.contradictions:
-                pair = _pair_key(flag.a.memory_id, flag.b.memory_id)
-                if pair in ws._flagged_pairs or pair in new_flagged_pairs:
-                    continue
-                a_cur = by_id[flag.a.memory_id]
-                b_cur = by_id[flag.b.memory_id]
-                if a_cur.deleted or b_cur.deleted:
-                    continue
-                updated_a, updated_b = apply_contradiction(
-                    dataclasses.replace(flag, a=a_cur, b=b_cur)
-                )
-                by_id[updated_a.memory_id] = updated_a
-                by_id[updated_b.memory_id] = updated_b
-                new_flagged_pairs.add(pair)
+            _apply_merges(result.merges, by_id)
+            new_flagged_pairs = _apply_contradictions(
+                result.contradictions, by_id, already_flagged=ws._flagged_pairs
+            )
 
         return list(by_id.values()), new_flagged_pairs
 
