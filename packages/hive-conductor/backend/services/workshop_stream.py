@@ -24,6 +24,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from maistro.builders.named_ops import named_ops_from_metadata
 from maistro.builders.worktree_resume import WORKTREE_RESUME_EVIDENCE_KEY
 from maistro.runs.lineage import UNKNOWN_COST, export_run_evidence_bundle
 from maistro.runs.model import AttemptStatus
@@ -112,6 +113,23 @@ _ALLOWED_OP_EVENT_KEYS: frozenset[str] = frozenset(
     }
 )
 
+_ALLOWED_NAMED_OP_PAYLOAD_KEYS: frozenset[str] = frozenset(
+    {
+        "tool",
+        "ok",
+        "error_code",
+        "args_digest",
+        "pack_id",
+        "trust",
+        "status",
+        "stop_reason",
+        "node_id",
+        "stage",
+        "role",
+        "capability",
+    }
+)
+
 
 def _scrub_string(value: str) -> str:
     return _SECRET_VALUE_RE.sub("[REDACTED]", value)
@@ -189,6 +207,109 @@ def _optional_run_store() -> Any | None:
     return getattr(engine, "run_store", None)
 
 
+def _attempt_metadata_events(
+    att_meta: Mapping[str, Any] | None,
+    *,
+    run_id: str,
+    node_run_id: str,
+    node_id: str,
+    attempt_id: str,
+    started_at: str | None,
+    finished_at: str | None,
+    now: datetime,
+    now_iso: str,
+) -> list[tuple[str, dict[str, Any]]]:
+    if att_meta is None:
+        return []
+    events: list[tuple[str, dict[str, Any]]] = []
+    wt_evidence = att_meta.get(WORKTREE_RESUME_EVIDENCE_KEY)
+    if isinstance(wt_evidence, Mapping):
+        salvaged_at = str(
+            wt_evidence.get("resumed_at")
+            or wt_evidence.get("salvaged_at")
+            or finished_at
+            or now_iso
+        )
+        branch = str(wt_evidence.get("branch") or "")
+        digest = str(
+            wt_evidence.get("tree_digest_after")
+            or wt_evidence.get("salvage_tree_digest")
+            or wt_evidence.get("tree_digest")
+            or ""
+        )
+        events.append(
+            (
+                f"worktree.salvaged:{run_id}:{attempt_id}:{digest or branch}",
+                {
+                    "event_type": "worktree.salvaged",
+                    "run_id": run_id,
+                    "node_run_id": node_run_id,
+                    "attempt_id": attempt_id,
+                    "timestamp": salvaged_at,
+                    "actor": "System",
+                    "tier": "info",
+                    "wait_age": _wait_age_seconds(salvaged_at, now=now),
+                    "origin": "builders.worktree_resume",
+                    "payload": {
+                        "branch": branch,
+                        "source": str(wt_evidence.get("source") or "worktree_resume"),
+                        "tree_digest": digest,
+                        "patch_applied": bool(wt_evidence.get("patch_applied", False)),
+                        "conflicts": list(wt_evidence.get("conflicts") or ()),
+                        "files_salvaged": list(
+                            wt_evidence.get("files_salvaged")
+                            or wt_evidence.get("untracked_restored")
+                            or ()
+                        ),
+                        "warning": str(wt_evidence.get("warning") or ""),
+                    },
+                },
+            )
+        )
+
+    for op_entry in named_ops_from_metadata(att_meta):
+        op_name = str(op_entry.get("op") or "").strip()
+        if not op_name:
+            continue
+        op_step = op_entry.get("step")
+        op_attempt_id = str(op_entry.get("attempt_id") or attempt_id)
+        raw_op_payload = op_entry.get("payload")
+        allowlisted_op_payload = (
+            {
+                key: raw_op_payload[key]
+                for key in _ALLOWED_NAMED_OP_PAYLOAD_KEYS
+                if key in raw_op_payload
+            }
+            if isinstance(raw_op_payload, Mapping)
+            else {}
+        )
+        op_ts = str(finished_at or started_at or now_iso)
+        events.append(
+            (
+                f"attempt.op:named:{run_id}:{op_attempt_id}:{op_step}:{op_name}",
+                {
+                    "event_type": "attempt.op",
+                    "run_id": run_id,
+                    "node_run_id": node_run_id,
+                    "attempt_id": op_attempt_id or attempt_id,
+                    "timestamp": op_ts,
+                    "actor": "Agent",
+                    "tier": "info",
+                    "wait_age": _wait_age_seconds(op_ts, now=now),
+                    "origin": "builders.named_ops",
+                    "payload": {
+                        "op": op_name,
+                        "step": op_step,
+                        "attempt_id": op_attempt_id or attempt_id,
+                        "node_id": node_id,
+                        **allowlisted_op_payload,
+                    },
+                },
+            )
+        )
+    return events
+
+
 async def _canonical_events_for_run(
     *,
     run_store: Any,
@@ -240,58 +361,28 @@ async def _canonical_events_for_run(
                     },
                 )
             )
-            # Extract worktree salvage/resume provenance attached on canonical Attempts.
+            # Extract worktree salvage/resume and named-ops journal evidence from canonical Attempts.
             att_model = await run_store.get_attempt(attempt_id) if attempt_id else None
             att_result = getattr(att_model, "result", None) if att_model is not None else None
-            att_meta = att_result.get("metadata") if isinstance(att_result, Mapping) else None
-            wt_evidence = (
-                att_meta.get(WORKTREE_RESUME_EVIDENCE_KEY)
-                if isinstance(att_meta, Mapping)
-                else None
+            raw_meta = (
+                att_result.get("metadata")
+                if isinstance(att_result, Mapping)
+                else getattr(att_result, "metadata", None)
             )
-            if isinstance(wt_evidence, Mapping):
-                salvaged_at = str(
-                    wt_evidence.get("resumed_at")
-                    or wt_evidence.get("salvaged_at")
-                    or att.get("finished_at")
-                    or now_iso
+            att_meta = raw_meta if isinstance(raw_meta, Mapping) else None
+            emitted.extend(
+                _attempt_metadata_events(
+                    att_meta,
+                    run_id=run_id,
+                    node_run_id=node_run_id,
+                    node_id=node_id,
+                    attempt_id=attempt_id,
+                    started_at=started_at,
+                    finished_at=att.get("finished_at"),
+                    now=now,
+                    now_iso=now_iso,
                 )
-                branch = str(wt_evidence.get("branch") or "")
-                digest = str(
-                    wt_evidence.get("tree_digest_after")
-                    or wt_evidence.get("salvage_tree_digest")
-                    or wt_evidence.get("tree_digest")
-                    or ""
-                )
-                emitted.append(
-                    (
-                        f"worktree.salvaged:{run_id}:{attempt_id}:{digest or branch}",
-                        {
-                            "event_type": "worktree.salvaged",
-                            "run_id": run_id,
-                            "node_run_id": node_run_id,
-                            "attempt_id": attempt_id,
-                            "timestamp": salvaged_at,
-                            "actor": "System",
-                            "tier": "info",
-                            "wait_age": _wait_age_seconds(salvaged_at, now=now),
-                            "origin": "builders.worktree_resume",
-                            "payload": {
-                                "branch": branch,
-                                "source": str(wt_evidence.get("source") or "worktree_resume"),
-                                "tree_digest": digest,
-                                "patch_applied": bool(wt_evidence.get("patch_applied", False)),
-                                "conflicts": list(wt_evidence.get("conflicts") or ()),
-                                "files_salvaged": list(
-                                    wt_evidence.get("files_salvaged")
-                                    or wt_evidence.get("untracked_restored")
-                                    or ()
-                                ),
-                                "warning": str(wt_evidence.get("warning") or ""),
-                            },
-                        },
-                    )
-                )
+            )
             issued_at = att.get("lease_issued_at")
             expires_at = att.get("lease_expires_at")
             if status == AttemptStatus.RUNNING.value and issued_at:

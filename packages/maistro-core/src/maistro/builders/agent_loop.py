@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import logging
 import os
 from collections.abc import Callable
@@ -243,22 +245,48 @@ class TurnRunner:
             )
         return self._llm
 
-    async def execute_turn(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
-        import asyncio
-        import functools
+    def _prepare_turn_messages(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        full_messages = list(messages)
+        profile = self._turn_ctx.profile
+        pack_prompt = (profile.system_prompt_resolved if profile else "").strip()
+        if pack_prompt and not any(
+            item.get("role") == "system" for item in full_messages if isinstance(item, dict)
+        ):
+            full_messages.insert(0, {"role": "system", "content": pack_prompt})
+        return full_messages
 
+    def _dispatch_turn_tool(self, name: str, raw_input: dict[str, Any]) -> str:
+        return dispatch_builders_tool(self._session, name, raw_input, self._turn_ctx)
+
+    def _run_tool_blocks(self, content: Any) -> tuple[list[Any], list[dict[str, Any]]]:
+        blocks = content if isinstance(content, list) else []
+        tool_results: list[dict[str, Any]] = []
+        for block in blocks:
+            if not (isinstance(block, dict) and block.get("type") == "tool_use"):
+                continue
+            tool_out = execute_tool_with_journal(
+                self._op_journal,
+                block["name"],
+                block.get("input", {}),
+                self._dispatch_turn_tool,
+            )
+            tool_results.append(
+                {
+                    "type": "tool_result",
+                    "tool_use_id": block["id"],
+                    "content": tool_out,
+                }
+            )
+            logger.debug("tool=%s result_len=%d", block["name"], len(tool_out))
+        return blocks, tool_results
+
+    async def execute_turn(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
         # One journal per outer execute_turn — RSI resumes by calling execute_turn
         # again on the same runner; step budget is per turn, not per session.
         self._op_journal = TurnOpJournal(attempt_id=self._journal_attempt_id())
         llm = self._get_llm()
         tools = _make_sandbox_tools(self._session)
-        full_messages = list(messages)
-        ctx = self._turn_ctx
-        pack_prompt = (ctx.profile.system_prompt_resolved if ctx.profile else "").strip()
-        if pack_prompt and not any(
-            item.get("role") == "system" for item in full_messages if isinstance(item, dict)
-        ):
-            full_messages.insert(0, {"role": "system", "content": pack_prompt})
+        full_messages = self._prepare_turn_messages(messages)
 
         for _ in range(self._config.max_turns):
             call = functools.partial(
@@ -273,33 +301,7 @@ class TurnRunner:
                 self._session.add_assistant(result.get("content", ""))
                 return result
 
-            tool_results = []
-            content = result.get("content", "")
-            blocks = content if isinstance(content, list) else []
-            for block in blocks:
-                if isinstance(block, dict) and block.get("type") == "tool_use":
-                    raw_input = block.get("input", {})
-
-                    def _dispatch(
-                        n: str, i: dict[str, Any], *, _ctx: BuildersTurnContext = ctx
-                    ) -> str:
-                        return dispatch_builders_tool(self._session, n, i, _ctx)
-
-                    tool_out = execute_tool_with_journal(
-                        self._op_journal,
-                        block["name"],
-                        raw_input,
-                        _dispatch,
-                    )
-                    tool_results.append(
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": block["id"],
-                            "content": tool_out,
-                        }
-                    )
-                    logger.debug("tool=%s result_len=%d", block["name"], len(tool_out))
-
+            blocks, tool_results = self._run_tool_blocks(result.get("content", ""))
             full_messages.append({"role": "assistant", "content": blocks})
             full_messages.append({"role": "user", "content": tool_results})
 

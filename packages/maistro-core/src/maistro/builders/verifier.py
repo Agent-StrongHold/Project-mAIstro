@@ -32,6 +32,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal, NoReturn, Protocol, runtime_checkable
 
+from maistro.builders.lane_permissions import intersect_permissions
+from maistro.security._types import PermissionTable
 from maistro.types.spec import Spec, VerificationResult
 
 VERIFICATION_REPORT_EVIDENCE_KEY = "builders_verification_report"
@@ -158,6 +160,30 @@ def intersect_read_only_permissions(
     }
 
 
+def read_only_permission_table(
+    roles: frozenset[str],
+    *,
+    allowed_tools: frozenset[str] = READ_ONLY_TOOLS,
+    denied_tools: frozenset[str] = MUTATING_TOOLS,
+) -> PermissionTable:
+    """Build a fail-closed :data:`PermissionTable` granting *roles* read-only tools only."""
+    # SECURITY-REVIEW: Any mutating tool in allowed_tools is rejected fail-closed,
+    # and all mutating/denied tools are explicitly bound to empty role sets so
+    # lane_permissions.intersect_permissions can never inherit parent grants.
+    forbidden = frozenset(allowed_tools) & MUTATING_TOOLS
+    if forbidden:
+        names = ", ".join(sorted(forbidden))
+        raise VerificationPermissionError(
+            f"read_only_permission_table refuses mutating tools: {names}"
+        )
+    grant_roles = frozenset(roles)
+    table: PermissionTable = dict.fromkeys(allowed_tools, grant_roles)
+    for denied in MUTATING_TOOLS | frozenset(denied_tools):
+        if denied not in table:
+            table[denied] = frozenset()
+    return table
+
+
 class ReadOnlyVerificationGate:
     """Authorizes read-only tools only and refuses mutations, effects, and checkpoints."""
 
@@ -167,6 +193,7 @@ class ReadOnlyVerificationGate:
         allowed_tools: frozenset[str] = READ_ONLY_TOOLS,
         parent_permissions: Mapping[str, frozenset[str]] | None = None,
         intersector: PermissionIntersector = intersect_read_only_permissions,
+        permission_table: PermissionTable | None = None,
     ) -> None:
         # SECURITY-REVIEW: Refuse mutating tool names even if supplied via a
         # caller-configured allowlist, and narrow further via PermissionIntersector.
@@ -185,11 +212,57 @@ class ReadOnlyVerificationGate:
         self._effective_tools = (
             frozenset(intersected.get("tools", frozenset())) & self._configured_tools
         ) - MUTATING_TOOLS
+        self._permission_table: PermissionTable | None = (
+            dict(permission_table) if permission_table is not None else None
+        )
+
+    @classmethod
+    def from_permission_table(
+        cls,
+        parent: PermissionTable,
+        *,
+        actor_roles: frozenset[str],
+        allowed_tools: frozenset[str] = READ_ONLY_TOOLS,
+    ) -> ReadOnlyVerificationGate:
+        """Construct a read-only gate directly from a Sentinel :data:`PermissionTable`.
+
+        Delegates permission narrowing to
+        :func:`maistro.builders.lane_permissions.intersect_permissions` while
+        explicitly binding every non-allowlisted and mutating tool to an empty
+        role set so a child verification lane can never widen a parent deny or
+        execute any mutating tool.
+        """
+        # SECURITY-REVIEW: Fail-closed intersection via lane_permissions.intersect_permissions;
+        # parent denies (absent keys or empty role sets) and all mutating tools stay denied.
+        non_allowlisted_parent_tools = frozenset(parent.keys()) - frozenset(allowed_tools)
+        lane_table = read_only_permission_table(
+            actor_roles,
+            allowed_tools=allowed_tools,
+            denied_tools=MUTATING_TOOLS | non_allowlisted_parent_tools,
+        )
+        effective_table = intersect_permissions(parent, lane_table)
+        effective_tools = frozenset(
+            tool
+            for tool, granted_roles in effective_table.items()
+            if tool in allowed_tools
+            and tool not in MUTATING_TOOLS
+            and bool(granted_roles & actor_roles)
+        )
+        return cls(
+            allowed_tools=allowed_tools,
+            parent_permissions={"tools": effective_tools},
+            permission_table=effective_table,
+        )
 
     @property
     def effective_tools(self) -> frozenset[str]:
         """Effective read-only tool names after parent/lane permission intersection."""
         return self._effective_tools
+
+    @property
+    def permission_table(self) -> PermissionTable | None:
+        """Effective intersected :data:`PermissionTable` when built from one."""
+        return dict(self._permission_table) if self._permission_table is not None else None
 
     def is_allowed(self, tool_name: str) -> bool:
         """Return True iff *tool_name* is authorized for read-only verification."""
@@ -277,23 +350,8 @@ def _assert_within_worktree(root: Path, candidate: Path, rel_display: str) -> Pa
     return resolved
 
 
-def compute_tree_digest(worktree: Path) -> str:
-    """Compute a deterministic SHA-256 digest of all entries under *worktree*.
-
-    Excludes ``.git`` directories, sorts paths deterministically in POSIX form,
-    hashes both path names and file bytes with length prefixes, and fails
-    closed (:class:`WorktreePathEscapeError`) if any file or symlink resolves
-    outside *worktree*.
-    """
-    # SECURITY-REVIEW: Read-only filesystem walk with followlinks=False and
-    # strict realpath containment guarantees tamper detection cannot be bypassed
-    # or redirected to files outside the worktree.
-    if not worktree.exists() or not worktree.is_dir():
-        raise ValueError(f"Worktree does not exist or is not a directory: {worktree}")
-
-    root = Path(os.path.realpath(worktree))
+def _collect_worktree_entries(root: Path) -> list[tuple[str, Path, bool]]:
     entries: list[tuple[str, Path, bool]] = []
-
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         current_dir = Path(dirpath)
         kept_dirs: list[str] = []
@@ -316,35 +374,63 @@ def compute_tree_digest(worktree: Path) -> str:
             entries.append((rel_posix, file_entry, os.path.islink(file_entry)))
 
     entries.sort(key=lambda item: item[0])
-    hasher = hashlib.sha256()
-    for rel_posix, full_path, is_symlink in entries:
-        path_bytes = rel_posix.encode("utf-8")
-        if is_symlink:
-            target_bytes = os.readlink(full_path).encode("utf-8")
-            hasher.update(b"SYMLINK\0")
-            hasher.update(str(len(path_bytes)).encode("ascii"))
-            hasher.update(b":")
-            hasher.update(path_bytes)
-            hasher.update(b"\0")
-            hasher.update(str(len(target_bytes)).encode("ascii"))
-            hasher.update(b":")
-            hasher.update(target_bytes)
-            hasher.update(b"\n")
-            continue
+    return entries
 
-        file_size = full_path.stat().st_size
-        hasher.update(b"FILE\0")
+
+def _hash_worktree_entry(
+    hasher: Any,
+    rel_posix: str,
+    full_path: Path,
+    *,
+    is_symlink: bool,
+) -> None:
+    path_bytes = rel_posix.encode("utf-8")
+    if is_symlink:
+        target_bytes = os.readlink(full_path).encode("utf-8")
+        hasher.update(b"SYMLINK\0")
         hasher.update(str(len(path_bytes)).encode("ascii"))
         hasher.update(b":")
         hasher.update(path_bytes)
         hasher.update(b"\0")
-        hasher.update(str(file_size).encode("ascii"))
+        hasher.update(str(len(target_bytes)).encode("ascii"))
         hasher.update(b":")
-        with full_path.open("rb") as handle:
-            while chunk := handle.read(_HASH_CHUNK_BYTES):
-                hasher.update(chunk)
+        hasher.update(target_bytes)
         hasher.update(b"\n")
+        return
 
+    file_size = full_path.stat().st_size
+    hasher.update(b"FILE\0")
+    hasher.update(str(len(path_bytes)).encode("ascii"))
+    hasher.update(b":")
+    hasher.update(path_bytes)
+    hasher.update(b"\0")
+    hasher.update(str(file_size).encode("ascii"))
+    hasher.update(b":")
+    with full_path.open("rb") as handle:
+        while chunk := handle.read(_HASH_CHUNK_BYTES):
+            hasher.update(chunk)
+    hasher.update(b"\n")
+
+
+def compute_tree_digest(worktree: Path) -> str:
+    """Compute a deterministic SHA-256 digest of all entries under *worktree*.
+
+    Excludes ``.git`` directories, sorts paths deterministically in POSIX form,
+    hashes both path names and file bytes with length prefixes, and fails
+    closed (:class:`WorktreePathEscapeError`) if any file or symlink resolves
+    outside *worktree*.
+    """
+    # SECURITY-REVIEW: Read-only filesystem walk with followlinks=False and
+    # strict realpath containment guarantees tamper detection cannot be bypassed
+    # or redirected to files outside the worktree.
+    if not worktree.exists() or not worktree.is_dir():
+        raise ValueError(f"Worktree does not exist or is not a directory: {worktree}")
+
+    root = Path(os.path.realpath(worktree))
+    entries = _collect_worktree_entries(root)
+    hasher = hashlib.sha256()
+    for rel_posix, full_path, is_symlink in entries:
+        _hash_worktree_entry(hasher, rel_posix, full_path, is_symlink=is_symlink)
     return f"sha256:{hasher.hexdigest()}"
 
 

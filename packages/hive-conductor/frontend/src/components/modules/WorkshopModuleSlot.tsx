@@ -34,6 +34,7 @@ export function WorkshopModuleSlot({
   onSteerAttempt,
   onExportEvidence,
   onHunkDecision,
+  onApplyHunks,
   onSettleGate,
   onTrunkIncidentAction,
   kanbanItems,
@@ -93,6 +94,7 @@ export function WorkshopModuleSlot({
           assist={resolvedAssist}
           streamState={streamState}
           onHunkDecision={onHunkDecision}
+          onApplyHunks={onApplyHunks}
           mountedModules={mountedModules}
         />
       );

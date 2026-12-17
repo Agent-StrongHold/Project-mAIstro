@@ -113,22 +113,15 @@ def _unknown_snapshot(
     )
 
 
-def _resolve_usage_numbers(
-    *,
-    cap: float | None,
+def _is_optional_non_negative(value: float | None) -> bool:
+    return value is None or _is_valid_non_negative(value)
+
+
+def _reconcile_usage_numbers(
+    cap_f: float,
     used: float | None,
     remaining: float | None,
 ) -> tuple[float, float, float] | None:
-    if cap is None or not _is_valid_non_negative(cap):
-        return None
-    cap_f = float(cap)
-    if used is None and remaining is None:
-        return None
-    if used is not None and not _is_valid_non_negative(used):
-        return None
-    if remaining is not None and not _is_valid_non_negative(remaining):
-        return None
-
     if used is not None and remaining is not None:
         used_f = float(used)
         rem_f = float(remaining)
@@ -144,6 +137,21 @@ def _resolve_usage_numbers(
     assert remaining is not None
     rem_f = float(remaining)
     return cap_f, max(0.0, cap_f - rem_f), rem_f
+
+
+def _resolve_usage_numbers(
+    *,
+    cap: float | None,
+    used: float | None,
+    remaining: float | None,
+) -> tuple[float, float, float] | None:
+    if cap is None or not _is_valid_non_negative(cap):
+        return None
+    if used is None and remaining is None:
+        return None
+    if not (_is_optional_non_negative(used) and _is_optional_non_negative(remaining)):
+        return None
+    return _reconcile_usage_numbers(float(cap), used, remaining)
 
 
 def _clamp_pressure(window_left_fraction: float, quota_left_fraction: float) -> float:
@@ -251,24 +259,7 @@ def _compute_active_window_snapshot(
     )
 
 
-def compute_quota_pace(
-    *,
-    provider: str,
-    window: str,
-    unit: str = "tokens",
-    source: str = "telemetry",
-    cap: float | None = None,
-    used: float | None = None,
-    remaining: float | None = None,
-    window_start: datetime | None = None,
-    window_end: datetime | None = None,
-    now: datetime | None = None,
-    stale: bool = False,
-    unlimited: bool = False,
-    hot_burn_threshold: float = 1.25,
-    advisory_only: bool = True,
-) -> QuotaPaceSnapshot:
-    """Compute advisory hourly quota pacing with strict ``UNKNOWN != 0%`` honesty."""
+def _validate_pace_params(provider: str, window: str, hot_burn_threshold: float) -> None:
     if not provider.strip() or not window.strip():
         raise ValueError("provider and window must be non-empty strings")
     if (
@@ -278,49 +269,51 @@ def compute_quota_pace(
     ):
         raise ValueError("hot_burn_threshold must be a positive finite number")
 
-    if stale:
-        return _unknown_snapshot(
-            provider=provider,
-            window=window,
-            unit=unit,
-            source=source,
-            advisory_only=advisory_only,
-        )
 
-    if unlimited:
-        used_opt = float(used) if (used is not None and _is_valid_non_negative(used)) else None
-        return QuotaPaceSnapshot(
-            provider=provider,
-            window=window,
-            unit=unit,
-            source=source,
-            status=QuotaPaceStatus.UNLIMITED,
-            remaining=None,
-            cap=None,
-            used=used_opt,
-            hours_left=None,
-            per_hour_budget=None,
-            burn_ratio=None,
-            variance_pct=None,
-            pressure_multiplier=SHADOW_PRESSURE_FLOOR,
-            advisory_only=advisory_only,
-            eligible_for_dispatch=True,
-        )
+def _unlimited_snapshot(
+    *,
+    provider: str,
+    window: str,
+    unit: str,
+    source: str,
+    used: float | None,
+    advisory_only: bool,
+) -> QuotaPaceSnapshot:
+    used_opt = float(used) if (used is not None and _is_valid_non_negative(used)) else None
+    return QuotaPaceSnapshot(
+        provider=provider,
+        window=window,
+        unit=unit,
+        source=source,
+        status=QuotaPaceStatus.UNLIMITED,
+        remaining=None,
+        cap=None,
+        used=used_opt,
+        hours_left=None,
+        per_hour_budget=None,
+        burn_ratio=None,
+        variance_pct=None,
+        pressure_multiplier=SHADOW_PRESSURE_FLOOR,
+        advisory_only=advisory_only,
+        eligible_for_dispatch=True,
+    )
 
-    usage = _resolve_usage_numbers(cap=cap, used=used, remaining=remaining)
-    bounds = _resolve_window_bounds(window_start, window_end, now)
-    if usage is None or bounds is None:
-        return _unknown_snapshot(
-            provider=provider,
-            window=window,
-            unit=unit,
-            source=source,
-            advisory_only=advisory_only,
-        )
 
-    cap_f, used_f, rem_f = usage
-    w_start, w_end, effective_now, total_s = bounds
-
+def _out_of_window_snapshot(
+    *,
+    provider: str,
+    window: str,
+    unit: str,
+    source: str,
+    cap_f: float,
+    used_f: float,
+    rem_f: float,
+    w_start: datetime,
+    w_end: datetime,
+    effective_now: datetime,
+    total_s: float,
+    advisory_only: bool,
+) -> QuotaPaceSnapshot | None:
     if effective_now < w_start:
         return QuotaPaceSnapshot(
             provider=provider,
@@ -339,7 +332,6 @@ def compute_quota_pace(
             advisory_only=advisory_only,
             eligible_for_dispatch=False,
         )
-
     if effective_now >= w_end:
         return QuotaPaceSnapshot(
             provider=provider,
@@ -358,9 +350,78 @@ def compute_quota_pace(
             advisory_only=advisory_only,
             eligible_for_dispatch=False,
         )
+    return None
 
-    elapsed_s = (effective_now - w_start).total_seconds()
-    remaining_s = (w_end - effective_now).total_seconds()
+
+def compute_quota_pace(
+    *,
+    provider: str,
+    window: str,
+    unit: str = "tokens",
+    source: str = "telemetry",
+    cap: float | None = None,
+    used: float | None = None,
+    remaining: float | None = None,
+    window_start: datetime | None = None,
+    window_end: datetime | None = None,
+    now: datetime | None = None,
+    stale: bool = False,
+    unlimited: bool = False,
+    hot_burn_threshold: float = 1.25,
+    advisory_only: bool = True,
+) -> QuotaPaceSnapshot:
+    """Compute advisory hourly quota pacing with strict ``UNKNOWN != 0%`` honesty."""
+    _validate_pace_params(provider, window, hot_burn_threshold)
+
+    if stale:
+        return _unknown_snapshot(
+            provider=provider,
+            window=window,
+            unit=unit,
+            source=source,
+            advisory_only=advisory_only,
+        )
+
+    if unlimited:
+        return _unlimited_snapshot(
+            provider=provider,
+            window=window,
+            unit=unit,
+            source=source,
+            used=used,
+            advisory_only=advisory_only,
+        )
+
+    usage = _resolve_usage_numbers(cap=cap, used=used, remaining=remaining)
+    bounds = _resolve_window_bounds(window_start, window_end, now)
+    if usage is None or bounds is None:
+        return _unknown_snapshot(
+            provider=provider,
+            window=window,
+            unit=unit,
+            source=source,
+            advisory_only=advisory_only,
+        )
+
+    cap_f, used_f, rem_f = usage
+    w_start, w_end, effective_now, total_s = bounds
+    out_of_window = _out_of_window_snapshot(
+        provider=provider,
+        window=window,
+        unit=unit,
+        source=source,
+        cap_f=cap_f,
+        used_f=used_f,
+        rem_f=rem_f,
+        w_start=w_start,
+        w_end=w_end,
+        effective_now=effective_now,
+        total_s=total_s,
+        advisory_only=advisory_only,
+    )
+    if out_of_window is not None:
+        return out_of_window
+
     return _compute_active_window_snapshot(
         provider=provider,
         window=window,
@@ -369,8 +430,8 @@ def compute_quota_pace(
         cap_f=cap_f,
         used_f=used_f,
         rem_f=rem_f,
-        elapsed_s=elapsed_s,
-        remaining_s=remaining_s,
+        elapsed_s=(effective_now - w_start).total_seconds(),
+        remaining_s=(w_end - effective_now).total_seconds(),
         total_s=total_s,
         hot_burn_threshold=hot_burn_threshold,
         advisory_only=advisory_only,

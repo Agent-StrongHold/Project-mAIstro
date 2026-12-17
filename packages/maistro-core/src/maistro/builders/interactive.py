@@ -11,7 +11,7 @@ import asyncio
 import getpass
 import os
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -106,6 +106,35 @@ class _ReActDispatcher:
     def supports(self, agent_name: str, node_name: str) -> bool:
         return agent_name == "builders-react" and node_name == _TURN_NODE_NAME
 
+    def _journal_evidence(self) -> dict[str, Any]:
+        if hasattr(self._runner, "op_journal"):
+            return journal_attempt_evidence(self._runner.op_journal)
+        return {}
+
+    def _result_to_dispatch(
+        self,
+        result: dict[str, Any],
+        evidence: dict[str, Any],
+    ) -> DispatchResult:
+        stop_reason = result.get("stop_reason")
+        if stop_reason in _FAILED_TURN_STOP_REASONS:
+            return DispatchResult(
+                ok=False,
+                error=str(result.get("error") or f"interactive turn stopped: {stop_reason}"),
+                attempt_evidence=evidence,
+            )
+        if stop_reason in _TRUNCATED_TURN_STOP_REASONS:
+            # A truncated turn did not finish the work the operator asked for.
+            # Recording it COMPLETED would project a failed turn as success
+            # (#1068 acceptance: no failure projected as a successful turn).
+            return DispatchResult(
+                ok=False,
+                error=str(result.get("error") or f"interactive turn truncated: {stop_reason}"),
+                attempt_evidence=evidence,
+            )
+        self.output = _join_content(result.get("content", ""))
+        return DispatchResult(ok=True, output=self.output, attempt_evidence=evidence)
+
     async def run(
         self,
         *,
@@ -127,28 +156,61 @@ class _ReActDispatcher:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            return DispatchResult(ok=False, error=str(exc) or type(exc).__name__)
+            return DispatchResult(
+                ok=False,
+                error=str(exc) or type(exc).__name__,
+                attempt_evidence=self._journal_evidence(),
+            )
 
         self.raw_result = result
-        stop_reason = result.get("stop_reason")
-        if stop_reason in _FAILED_TURN_STOP_REASONS:
-            return DispatchResult(
-                ok=False,
-                error=str(result.get("error") or f"interactive turn stopped: {stop_reason}"),
+        return self._result_to_dispatch(result, self._journal_evidence())
+
+
+def _build_turn_domain_run(
+    *,
+    session_id: str,
+    repo: str,
+    prompt: str,
+    prior_ctx: str,
+    prior_retros: Sequence[AttemptRetro],
+    worktree: Path | None,
+) -> PipelineRun:
+    domain_run = PipelineRun(
+        id=f"builders-turn-{uuid.uuid4().hex}",
+        issue_number=0,
+        title=prompt[:200] or "Builders interactive turn",
+        repo=repo,
+        stages=[
+            PipelineStage(
+                name=_TURN_NODE_NAME,
+                agent_name="builders-react",
+                prompt_template="{prompt}",
             )
-        if stop_reason in _TRUNCATED_TURN_STOP_REASONS:
-            # A truncated turn did not finish the work the operator asked for.
-            # Recording it COMPLETED would project a failed turn as success
-            # (#1068 acceptance: no failure projected as a successful turn).
-            return DispatchResult(
-                ok=False,
-                error=str(result.get("error") or f"interactive turn truncated: {stop_reason}"),
-            )
-        self.output = _join_content(result.get("content", ""))
-        evidence: dict[str, Any] = {}
-        if hasattr(self._runner, "op_journal"):
-            evidence = journal_attempt_evidence(self._runner.op_journal)
-        return DispatchResult(ok=True, output=self.output, attempt_evidence=evidence)
+        ],
+    )
+    domain_run.context.update(
+        {
+            "prompt": prompt,
+            "repo": repo,
+            "session_id": session_id,
+            "interactive": True,
+            "capture_retros": bool(prior_retros or worktree is not None),
+        }
+    )
+    if prior_ctx:
+        domain_run.context["prior_attempts_context"] = prior_ctx
+    if prior_retros:
+        domain_run.context["prior_attempt_retros"] = list(prior_retros)
+    if worktree is not None:
+        domain_run.context["worktree"] = worktree
+    return domain_run
+
+
+def _latest_captured_retro(context: Mapping[str, Any]) -> AttemptRetro | None:
+    captured = context.get("attempt_retros")
+    if isinstance(captured, list) and captured and isinstance(captured[-1], AttemptRetro):
+        return captured[-1]
+    return None
 
 
 class CanonicalInteractiveTurnExecutor:
@@ -186,19 +248,6 @@ class CanonicalInteractiveTurnExecutor:
         worktree: Path | None = None,
     ) -> InteractiveTurnResult:
         """Execute a bounded ReAct continuation as one canonical Run."""
-        domain_run = PipelineRun(
-            id=f"builders-turn-{uuid.uuid4().hex}",
-            issue_number=0,
-            title=prompt[:200] or "Builders interactive turn",
-            repo=repo,
-            stages=[
-                PipelineStage(
-                    name=_TURN_NODE_NAME,
-                    agent_name="builders-react",
-                    prompt_template="{prompt}",
-                )
-            ],
-        )
         prior_ctx = (
             render_prior_attempts_context(prior_retros, max_chars=retro_max_chars)
             if prior_retros
@@ -207,21 +256,14 @@ class CanonicalInteractiveTurnExecutor:
         effective_messages = (
             [{"role": "system", "content": prior_ctx}, *messages] if prior_ctx else list(messages)
         )
-        domain_run.context.update(
-            {
-                "prompt": prompt,
-                "repo": repo,
-                "session_id": session_id,
-                "interactive": True,
-                "capture_retros": bool(prior_retros or worktree is not None),
-            }
+        domain_run = _build_turn_domain_run(
+            session_id=session_id,
+            repo=repo,
+            prompt=prompt,
+            prior_ctx=prior_ctx,
+            prior_retros=prior_retros,
+            worktree=worktree,
         )
-        if prior_ctx:
-            domain_run.context["prior_attempts_context"] = prior_ctx
-        if prior_retros:
-            domain_run.context["prior_attempt_retros"] = list(prior_retros)
-        if worktree is not None:
-            domain_run.context["worktree"] = worktree
 
         dispatcher = _ReActDispatcher(runner, effective_messages)
         graph = PipelineGraph(
@@ -241,19 +283,13 @@ class CanonicalInteractiveTurnExecutor:
             project_id=self._project_id,
             actor_principal_id=self._actor_principal_id,
         ).execute(graph, domain_run)
-        captured = domain_run.context.get("attempt_retros")
-        latest_retro = (
-            captured[-1]
-            if isinstance(captured, list) and captured and isinstance(captured[-1], AttemptRetro)
-            else None
-        )
         return InteractiveTurnResult(
             run_id=record.run_id,
             status=record.run.status,
             output=dispatcher.output,
             raw_result=dispatcher.raw_result,
             error=domain_run.failed_stage_error,
-            retro=latest_retro,
+            retro=_latest_captured_retro(domain_run.context),
         )
 
 

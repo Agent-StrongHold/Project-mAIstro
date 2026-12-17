@@ -148,6 +148,33 @@ def _fetch_page_checked(
         raise ContextIncompleteError(f"API fetch failed for {path!r} page {page}: {exc}") from exc
 
 
+def _record_page_items(
+    items: Sequence[dict[str, Any]],
+    *,
+    seen_fingerprints: set[str],
+    collected: list[dict[str, Any]],
+    path: str,
+    page: int,
+) -> None:
+    fingerprint = _page_fingerprint(items)
+    if fingerprint in seen_fingerprints:
+        raise ContextIncompleteError(f"Pagination offset loop detected for {path!r} on page {page}")
+    seen_fingerprints.add(fingerprint)
+    collected.extend(items)
+
+
+def _is_pagination_complete(
+    items: Sequence[dict[str, Any]],
+    *,
+    per_page: int,
+    collected_count: int,
+    expected_total: int | None,
+) -> bool:
+    if expected_total is not None and collected_count >= expected_total:
+        return True
+    return len(items) < per_page
+
+
 def collect_all_pages(
     api: PaginatedApiClient,
     path: str,
@@ -169,21 +196,23 @@ def collect_all_pages(
     for page in range(1, max_pages + 1):
         raw = _fetch_page_checked(api, path, page=page, per_page=per_page, budget=budget)
         items, page_total = _extract_page_items(raw, key=key)
-        if page_total is not None and expected_total is None:
+        if expected_total is None:
             expected_total = page_total
         if not items:
             break
 
-        fingerprint = _page_fingerprint(items)
-        if fingerprint in seen_fingerprints:
-            raise ContextIncompleteError(
-                f"Pagination offset loop detected for {path!r} on page {page}"
-            )
-        seen_fingerprints.add(fingerprint)
-        collected.extend(items)
-
-        if (expected_total is not None and len(collected) >= expected_total) or (
-            len(items) < per_page
+        _record_page_items(
+            items,
+            seen_fingerprints=seen_fingerprints,
+            collected=collected,
+            path=path,
+            page=page,
+        )
+        if _is_pagination_complete(
+            items,
+            per_page=per_page,
+            collected_count=len(collected),
+            expected_total=expected_total,
         ):
             break
         if page == max_pages:
@@ -299,6 +328,31 @@ class DispatchContextCache:
         key_hash = hashlib.sha256(f"{repo_slug.lower()}:{issue_number}".encode()).hexdigest()
         return self._cache_dir / f"dispatch_ctx_{key_hash}.json"
 
+    def _load_payload(self, repo_slug: str, issue_number: int) -> dict[str, Any] | None:
+        key = (repo_slug.lower(), issue_number)
+        payload = self._memory.get(key)
+        if payload is not None or self._cache_dir is None:
+            return payload
+        path = self._entry_path(repo_slug, issue_number)
+        if not path.exists():
+            return None
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        return loaded if isinstance(loaded, dict) else None
+
+    @staticmethod
+    def _is_fresh(payload: Mapping[str, Any], *, ttl_s: float, now: datetime) -> bool:
+        raw_ts = payload.get("collected_at")
+        if not isinstance(raw_ts, str):
+            return False
+        try:
+            collected_at = datetime.fromisoformat(raw_ts)
+        except ValueError:
+            return False
+        return now - collected_at < timedelta(seconds=ttl_s)
+
     def get(
         self,
         repo_slug: str,
@@ -309,27 +363,8 @@ class DispatchContextCache:
     ) -> dict[str, Any] | None:
         if ttl_s <= 0:
             return None
-        key = (repo_slug.lower(), issue_number)
-        payload = self._memory.get(key)
-        if payload is None and self._cache_dir is not None:
-            path = self._entry_path(repo_slug, issue_number)
-            if path.exists():
-                try:
-                    loaded = json.loads(path.read_text(encoding="utf-8"))
-                    if isinstance(loaded, dict):
-                        payload = loaded
-                except (OSError, json.JSONDecodeError):
-                    return None
-        if payload is None:
-            return None
-        raw_ts = payload.get("collected_at")
-        if not isinstance(raw_ts, str):
-            return None
-        try:
-            collected_at = datetime.fromisoformat(raw_ts)
-        except ValueError:
-            return None
-        if now - collected_at >= timedelta(seconds=ttl_s):
+        payload = self._load_payload(repo_slug, issue_number)
+        if payload is None or not self._is_fresh(payload, ttl_s=ttl_s, now=now):
             return None
         return dict(payload)
 
@@ -354,23 +389,26 @@ class DispatchContextCache:
             path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
 
 
+def _append_nonempty_str(parts: list[str], value: Any) -> None:
+    if isinstance(value, str) and value.strip():
+        parts.append(value)
+
+
+def _extract_comment_texts(comments: Any) -> list[str]:
+    if not isinstance(comments, Sequence) or isinstance(comments, (str, bytes)):
+        return []
+    extracted: list[str] = []
+    for comment in comments:
+        candidate = comment.get("body") if isinstance(comment, Mapping) else comment
+        _append_nonempty_str(extracted, candidate)
+    return extracted
+
+
 def _extract_item_text(item: Mapping[str, Any]) -> str:
     parts: list[str] = []
-    title = item.get("title")
-    if isinstance(title, str) and title.strip():
-        parts.append(title)
-    body = item.get("body")
-    if isinstance(body, str) and body.strip():
-        parts.append(body)
-    comments = item.get("comments")
-    if isinstance(comments, Sequence) and not isinstance(comments, (str, bytes)):
-        for comment in comments:
-            if isinstance(comment, Mapping):
-                c_body = comment.get("body")
-                if isinstance(c_body, str) and c_body.strip():
-                    parts.append(c_body)
-            elif isinstance(comment, str) and comment.strip():
-                parts.append(comment)
+    _append_nonempty_str(parts, item.get("title"))
+    _append_nonempty_str(parts, item.get("body"))
+    parts.extend(_extract_comment_texts(item.get("comments")))
     return "\n\n".join(parts)
 
 
@@ -442,6 +480,44 @@ async def _scan_untrusted_sections(
     return tuple(flags)
 
 
+def _bundle_from_cache_hit(
+    hit: Mapping[str, Any],
+    *,
+    prior_retros: tuple[Any, ...],
+) -> DispatchContextBundle:
+    return DispatchContextBundle(
+        repo_slug=str(hit["repo_slug"]),
+        issue_number=int(hit["issue_number"]),
+        content_sha=str(hit["content_sha"]),
+        primary_item=dict(hit["primary_item"]),
+        referenced_items=tuple(dict(item) for item in hit["referenced_items"]),
+        open_prs_scanned=tuple(dict(pr) for pr in hit["open_prs_scanned"]),
+        untrusted_evidence_framed=str(hit["untrusted_evidence_framed"]),
+        warden_flags=tuple(str(flag) for flag in hit["warden_flags"]),
+        cached=True,
+        collected_at=datetime.fromisoformat(str(hit["collected_at"])),
+        prior_retros=prior_retros,
+    )
+
+
+def _build_evidence_sections(
+    slug: str,
+    issue_number: int,
+    *,
+    primary_text: str,
+    ref_numbers: Sequence[int],
+    referenced: Sequence[Mapping[str, Any]],
+    open_prs: Sequence[Mapping[str, Any]],
+) -> list[tuple[str, str]]:
+    sections: list[tuple[str, str]] = [(f"issue:{slug}#{issue_number}", primary_text)]
+    for ref_num, ref_item in zip(ref_numbers, referenced, strict=True):
+        sections.append((f"reference:{slug}#{ref_num}", _extract_item_text(ref_item)))
+    for pr in open_prs:
+        pr_num = pr.get("number", "unknown")
+        sections.append((f"open_pr:{slug}#{pr_num}", _extract_item_text(pr)))
+    return sections
+
+
 async def collect_dispatch_context(
     *,
     api: PaginatedApiClient,
@@ -469,19 +545,7 @@ async def collect_dispatch_context(
     if cache is not None:
         hit = cache.get(slug, issue_number, ttl_s=cache_ttl_s, now=effective_now)
         if hit is not None:
-            return DispatchContextBundle(
-                repo_slug=str(hit["repo_slug"]),
-                issue_number=int(hit["issue_number"]),
-                content_sha=str(hit["content_sha"]),
-                primary_item=dict(hit["primary_item"]),
-                referenced_items=tuple(dict(item) for item in hit["referenced_items"]),
-                open_prs_scanned=tuple(dict(pr) for pr in hit["open_prs_scanned"]),
-                untrusted_evidence_framed=str(hit["untrusted_evidence_framed"]),
-                warden_flags=tuple(str(flag) for flag in hit["warden_flags"]),
-                cached=True,
-                collected_at=datetime.fromisoformat(str(hit["collected_at"])),
-                prior_retros=fresh_retros,
-            )
+            return _bundle_from_cache_hit(hit, prior_retros=fresh_retros)
 
     budget = _coerce_budget(call_budget)
     resolved_primary = (
@@ -509,13 +573,14 @@ async def collect_dispatch_context(
         for ref_num in ref_numbers
     ]
 
-    sections: list[tuple[str, str]] = [(f"issue:{slug}#{issue_number}", primary_text)]
-    for ref_num, ref_item in zip(ref_numbers, referenced, strict=True):
-        sections.append((f"reference:{slug}#{ref_num}", _extract_item_text(ref_item)))
-    for pr in open_prs:
-        pr_num = pr.get("number", "unknown")
-        sections.append((f"open_pr:{slug}#{pr_num}", _extract_item_text(pr)))
-
+    sections = _build_evidence_sections(
+        slug,
+        issue_number,
+        primary_text=primary_text,
+        ref_numbers=ref_numbers,
+        referenced=referenced,
+        open_prs=open_prs,
+    )
     effective_warden = warden if warden is not None else Warden()
     warden_flags = await _scan_untrusted_sections(sections, effective_warden)
     framed = frame_untrusted_evidence(sections, warden_flags=warden_flags)

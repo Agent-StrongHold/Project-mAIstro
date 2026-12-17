@@ -18,13 +18,18 @@ import { assistText } from "../../lib/assist";
 import { evaluateSoftDependencies } from "../../lib/workshopModules";
 import type {
   DiffReviewModuleProps,
+  HunkApplyFeedback,
   HunkDecisionKind,
 } from "../../lib/workshopModules";
 import {
+  applyRunHunks,
+  buildApplyHunksRequest,
+  normalizeHunkDecision,
   normalizeStreamActor,
   normalizeStreamTier,
 } from "../../lib/workshopStream";
 import type {
+  DiffReviewHunk,
   SecondaryVerifyLane,
   VerificationAcceptanceItem,
   VerificationFinding,
@@ -108,6 +113,7 @@ export function DiffReviewModule({
   assist,
   streamState,
   onHunkDecision,
+  onApplyHunks,
   mountedModules,
 }: DiffReviewModuleProps) {
   const hookAssist = useAssist();
@@ -116,8 +122,12 @@ export function DiffReviewModule({
   const stream = streamState ?? liveStream;
 
   const [localDecisions, setLocalDecisions] = useState<Record<string, HunkDecisionKind>>({});
+  const [editedDiffs, setEditedDiffs] = useState<Record<string, string>>({});
   const [editingHunkId, setEditingHunkId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
+  const [applyConfirmed, setApplyConfirmed] = useState(false);
+  const [applyingHunks, setApplyingHunks] = useState(false);
+  const [applyFeedback, setApplyFeedback] = useState<HunkApplyFeedback | null>(null);
 
   const activeRunId = resolveVerdictRunId(runId, stream);
   const verdicts = activeRunId ? stream.verdictsByRunId[activeRunId] ?? [] : [];
@@ -130,12 +140,60 @@ export function DiffReviewModule({
     editedDiff?: string,
   ) {
     setLocalDecisions((prev) => ({ ...prev, [hunkId]: decision }));
+    if (editedDiff !== undefined) {
+      setEditedDiffs((prev) => ({ ...prev, [hunkId]: editedDiff }));
+    }
+    setApplyFeedback(null);
     if (editingHunkId === hunkId) {
       setEditingHunkId(null);
       setEditDraft("");
     }
     if (onHunkDecision) {
       await onHunkDecision(targetRunId, hunkId, decision, editedDiff);
+    }
+  }
+
+  async function submitAcceptedHunks(targetRunId: string, hunks: readonly DiffReviewHunk[]) {
+    if (!applyConfirmed) {
+      setApplyFeedback({
+        kind: "error",
+        message: "Confirm applying accepted hunks before running git apply.",
+      });
+      return;
+    }
+    const payload = buildApplyHunksRequest(hunks, localDecisions, editedDiffs, true);
+    if (!payload) {
+      setApplyFeedback({ kind: "error", message: "No patch hunks available to apply." });
+      return;
+    }
+    const acceptedCount = Object.values(payload.decisions).filter(
+      (dec) => normalizeHunkDecision(dec) !== "reject",
+    ).length;
+    if (acceptedCount === 0) {
+      setApplyFeedback({
+        kind: "error",
+        message: "Accept or edit at least one hunk before applying.",
+      });
+      return;
+    }
+    setApplyingHunks(true);
+    setApplyFeedback(null);
+    try {
+      const response = onApplyHunks
+        ? await onApplyHunks(targetRunId, payload)
+        : await applyRunHunks(targetRunId, payload);
+      setApplyFeedback({
+        kind: "ok",
+        message: `Applied ${response.applied_indices.length} hunk(s) to run ${response.run_id}.`,
+      });
+      setApplyConfirmed(false);
+    } catch (err) {
+      setApplyFeedback({
+        kind: "error",
+        message: err instanceof Error ? err.message : "Failed to apply selected hunks.",
+      });
+    } finally {
+      setApplyingHunks(false);
     }
   }
 
@@ -451,6 +509,45 @@ export function DiffReviewModule({
                           </div>
                         );
                       })}
+                      <div className="ws-mod-subblock" data-testid="diff-review-apply-bar">
+                        <label
+                          style={{ display: "flex", alignItems: "center", gap: 8 }}
+                          htmlFor={`ws-apply-confirm-${verdict.run_id}-${idx}`}
+                        >
+                          <input
+                            id={`ws-apply-confirm-${verdict.run_id}-${idx}`}
+                            type="checkbox"
+                            aria-label="Confirm applying accepted hunks to the authorized run worktree"
+                            data-testid="diff-review-apply-confirm"
+                            checked={applyConfirmed}
+                            onChange={(e) => setApplyConfirmed(e.target.checked)}
+                          />
+                          <span className="ws-mod-subtitle">
+                            Confirm applying accepted hunks to the authorized run worktree
+                          </span>
+                        </label>
+                        <div className="ws-actions-row" style={{ marginTop: 8 }}>
+                          <button
+                            type="button"
+                            className="ws-btn ws-btn-primary"
+                            data-testid="diff-review-apply-hunks-btn"
+                            disabled={applyingHunks || !applyConfirmed}
+                            onClick={() => void submitAcceptedHunks(verdict.run_id, hunks)}
+                          >
+                            {applyingHunks ? "Applying hunks..." : "Apply accepted hunks"}
+                          </button>
+                        </div>
+                        {applyFeedback && (
+                          <div
+                            className={`ws-mod-alert ${applyFeedback.kind === "ok" ? "ws-mod-pill-ok" : "ws-mod-alert-danger"}`}
+                            role={applyFeedback.kind === "error" ? "alert" : "status"}
+                            data-testid="diff-review-apply-feedback"
+                            style={{ marginTop: 8 }}
+                          >
+                            {applyFeedback.message}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>

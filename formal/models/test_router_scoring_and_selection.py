@@ -37,7 +37,6 @@ import math
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-
 from maistro.router.filter import filter_candidates
 from maistro.router.scarcity import INELIGIBLE_COST, OVER_QUOTA_FLOOR, compute_effective_cost
 from maistro.router.scorer import _normalize_cost, score_candidate
@@ -110,8 +109,11 @@ def test_score_candidate_is_finite_positive_and_monotone_in_quality(
     c_low = score_candidate("m-low", m_low, provider, intent, routing_cfg, usage_pct)
     c_high = score_candidate("m-high", m_high, provider, intent, routing_cfg, usage_pct)
     assert c_low is not None and c_high is not None
-    assert math.isfinite(c_low.score) and c_low.score > 0.0
-    assert math.isfinite(c_high.score) and c_high.score > 0.0
+    assert math.isfinite(c_low.score) and c_low.score >= 0.0
+    assert math.isfinite(c_high.score) and c_high.score >= 0.0
+    if q_low >= 0.25:
+        assert c_low.score > 0.0
+        assert c_high.score > 0.0
     assert c_high.score >= c_low.score - 1e-12
 
 

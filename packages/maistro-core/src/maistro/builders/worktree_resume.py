@@ -238,6 +238,55 @@ def _resolve_commit(repo: Path, rev: str) -> str | None:
     return commit or None
 
 
+def _resolve_origin_branch(
+    repo: Path,
+    clean_branch: str,
+    *,
+    allow_fetch: bool,
+) -> ResumeResolution | None:
+    local_ref = f"refs/heads/{clean_branch}"
+    origin_ref = f"refs/remotes/origin/{clean_branch}"
+    if allow_fetch:
+        _run_git(
+            repo,
+            ["fetch", "--no-tags", "origin", f"{local_ref}:{origin_ref}"],
+            check=False,
+        )
+    if not _ref_exists(repo, origin_ref):
+        return None
+    return ResumeResolution(
+        branch=clean_branch,
+        source=ResumeSource.ORIGIN_BRANCH,
+        base_ref=origin_ref,
+        warning="",
+    )
+
+
+def _resolve_pr_head(
+    repo: Path,
+    clean_branch: str,
+    pr_head: str | None,
+    *,
+    allow_fetch: bool,
+) -> ResumeResolution | None:
+    if pr_head is None or not pr_head.strip():
+        return None
+    clean_pr_head = _validate_ref_token(pr_head, field_name="pr_head")
+    pr_commit = _resolve_commit(repo, clean_pr_head)
+    if pr_commit is None and allow_fetch:
+        fetched = _run_git(repo, ["fetch", "--no-tags", "origin", clean_pr_head], check=False)
+        if fetched.returncode == 0:
+            pr_commit = _resolve_commit(repo, "FETCH_HEAD")
+    if pr_commit is None:
+        return None
+    return ResumeResolution(
+        branch=clean_branch,
+        source=ResumeSource.PR_HEAD,
+        base_ref=pr_commit,
+        warning="",
+    )
+
+
 def resolve_resume_branch(
     repo: Path,
     branch: str,
@@ -269,35 +318,13 @@ def resolve_resume_branch(
             warning="",
         )
 
-    origin_ref = f"refs/remotes/origin/{clean_branch}"
-    if allow_fetch:
-        _run_git(
-            repo,
-            ["fetch", "--no-tags", "origin", f"{local_ref}:{origin_ref}"],
-            check=False,
-        )
-    if _ref_exists(repo, origin_ref):
-        return ResumeResolution(
-            branch=clean_branch,
-            source=ResumeSource.ORIGIN_BRANCH,
-            base_ref=origin_ref,
-            warning="",
-        )
+    origin_resolution = _resolve_origin_branch(repo, clean_branch, allow_fetch=allow_fetch)
+    if origin_resolution is not None:
+        return origin_resolution
 
-    if pr_head is not None and pr_head.strip():
-        clean_pr_head = _validate_ref_token(pr_head, field_name="pr_head")
-        pr_commit = _resolve_commit(repo, clean_pr_head)
-        if pr_commit is None and allow_fetch:
-            fetched = _run_git(repo, ["fetch", "--no-tags", "origin", clean_pr_head], check=False)
-            if fetched.returncode == 0:
-                pr_commit = _resolve_commit(repo, "FETCH_HEAD")
-        if pr_commit is not None:
-            return ResumeResolution(
-                branch=clean_branch,
-                source=ResumeSource.PR_HEAD,
-                base_ref=pr_commit,
-                warning="",
-            )
+    pr_resolution = _resolve_pr_head(repo, clean_branch, pr_head, allow_fetch=allow_fetch)
+    if pr_resolution is not None:
+        return pr_resolution
 
     return ResumeResolution(
         branch=clean_branch,

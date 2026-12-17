@@ -1,5 +1,10 @@
 """Builders 2.0 workflow runtime package."""
 
+from __future__ import annotations
+
+import importlib
+from typing import Any
+
 from maistro.builders.contracts import (
     ArtifactRef,
     RunRequest,
@@ -8,43 +13,9 @@ from maistro.builders.contracts import (
     WorkerName,
     WorkerStatus,
 )
-from maistro.builders.dag import (
-    BuildersDAG,
-    BuildersDagFailure,
-    BuildersDagResult,
-    DagRun,
-    Gate,
-    StageResult,
-    StageSpec,
-    builders_dag_to_graph,
-    coverage_gate,
-    default_builders_dag,
-    review_gate,
-    run_builders_dag,
-    to_pipeline_graph,
-    verdict_gate,
-)
 from maistro.builders.graph import PipelineGraph, PipelineNode, RunContext
-from maistro.builders.graph_executor import (
-    CanonicalGraphPipelineExecutor,
-    DispatchResult,
-    PipelineDispatcher,
-)
-from maistro.builders.interactive import (
-    BuildersExecutionSpine,
-    CanonicalInteractiveTurnExecutor,
-    InteractiveTurnResult,
-)
 from maistro.builders.logger import BuilderAction, BuildersLogger, LearningEvent
 from maistro.builders.orchestrator import BuildersOrchestrator, RunState
-from maistro.builders.pipeline import (
-    BUILDER_PIPELINE,
-    BuilderPipeline,
-    PipelineRun,
-    PipelineStage,
-    RuntimeDispatcher,
-    StageStatus,
-)
 from maistro.builders.retro import (
     ATTEMPT_RETRO_EVIDENCE_KEY,
     DEFAULT_RETRO_MAX_CHARS,
@@ -90,7 +61,51 @@ from maistro.builders.verifier import (
     derive_acceptance_criteria,
     intersect_read_only_permissions,
     parse_verification_result,
+    read_only_permission_table,
 )
+
+#: Canonical graph/pipeline/interactive execution seams load lazily via PEP 562
+#: (matching ``maistro.personas`` #552): the RSI promotion path imports the
+#: Builders sandbox and loop submodules, so the package initializer keeps its
+#: static import graph free of ``maistro.container`` and ``maistro.codebase``.
+_LAZY_EXPORTS: dict[str, str] = {
+    "BUILDER_PIPELINE": "maistro.builders.pipeline",
+    "BuilderPipeline": "maistro.builders.pipeline",
+    "PipelineRun": "maistro.builders.pipeline",
+    "PipelineStage": "maistro.builders.pipeline",
+    "RuntimeDispatcher": "maistro.builders.pipeline",
+    "StageStatus": "maistro.builders.pipeline",
+    "BuildersDAG": "maistro.builders.dag",
+    "BuildersDagFailure": "maistro.builders.dag",
+    "BuildersDagResult": "maistro.builders.dag",
+    "DagRun": "maistro.builders.dag",
+    "Gate": "maistro.builders.dag",
+    "StageResult": "maistro.builders.dag",
+    "StageSpec": "maistro.builders.dag",
+    "builders_dag_to_graph": "maistro.builders.dag",
+    "coverage_gate": "maistro.builders.dag",
+    "default_builders_dag": "maistro.builders.dag",
+    "review_gate": "maistro.builders.dag",
+    "run_builders_dag": "maistro.builders.dag",
+    "to_pipeline_graph": "maistro.builders.dag",
+    "verdict_gate": "maistro.builders.dag",
+    "CanonicalGraphPipelineExecutor": "maistro.builders.graph_executor",
+    "DispatchResult": "maistro.builders.graph_executor",
+    "PipelineDispatcher": "maistro.builders.graph_executor",
+    "BuildersExecutionSpine": "maistro.builders.interactive",
+    "CanonicalInteractiveTurnExecutor": "maistro.builders.interactive",
+    "InteractiveTurnResult": "maistro.builders.interactive",
+}
+
+
+def __getattr__(name: str) -> Any:
+    """Resolve lazy execution-seam re-exports on first attribute access."""
+    module_name = _LAZY_EXPORTS.get(name)
+    if module_name is not None:
+        module = importlib.import_module(module_name)
+        return getattr(module, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "ATTEMPT_RETRO_EVIDENCE_KEY",
@@ -167,6 +182,7 @@ __all__ = [
     "mine_attempt_retro",
     "parse_attempt_retro",
     "parse_verification_result",
+    "read_only_permission_table",
     "render_prior_attempts_context",
     "retro_telemetry_counts",
     "review_gate",

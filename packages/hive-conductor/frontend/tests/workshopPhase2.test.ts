@@ -35,13 +35,18 @@ import {
 import { computeSevenDayVelocity } from "../src/lib/workshopModules.ts";
 import {
   ALLOWED_WORKSHOP_STREAM_EVENT_TYPES,
+  applyRunHunks,
   applyWorkshopStreamEvent,
+  buildApplyHunksRequest,
   createInitialWorkshopStreamState,
   fetchWorkshopAutoActions,
   fetchWorkshopLibraryStatus,
+  normalizeHunkDecision,
   parseWorkshopStreamEvent,
   triggerWorkshopEvent,
   updateWorkshopAutoActions,
+  type ApplyRunHunksResponse,
+  type DiffReviewHunk,
   type WorkshopLibraryStatusResponse,
   type WorkshopStreamEvent,
 } from "../src/lib/workshopStream.ts";
@@ -705,5 +710,151 @@ describe("Slice 2G — 4 Remaining Phase 2 Modules & Persona Starter Packs", () 
     assert.ok(html.includes('data-activation-status="criteria-pending"'));
     assert.ok(html.includes('data-activation-status="activated-unproven"'));
     assert.ok(html.includes('data-activation-status="verified"'));
+  });
+});
+
+describe("Seam 4 & Seam 5 — Hunk decision normalization, applyRunHunks client, DiffReviewModule apply bar, and named_ops stream projection", () => {
+  it("normalizes both UI and canonical HunkDecision variants exhaustively", () => {
+    assert.equal(normalizeHunkDecision("accept"), "accept");
+    assert.equal(normalizeHunkDecision("accepted"), "accept");
+    assert.equal(normalizeHunkDecision("reject"), "reject");
+    assert.equal(normalizeHunkDecision("rejected"), "reject");
+    assert.equal(normalizeHunkDecision("edit"), "edit");
+    assert.equal(normalizeHunkDecision("edited"), "edit");
+  });
+
+  it("builds normalized ApplyRunHunksRequest and posts to /v1/dag-runs/{runId}/hunks/apply", async () => {
+    const hunks: DiffReviewHunk[] = [
+      {
+        id: "h-0",
+        index: 0,
+        path: "src/app.py",
+        header: "@@ -1,3 +1,3 @@",
+        diff: "@@ -1,3 +1,3 @@\n-old\n+new\n",
+      },
+      {
+        id: "h-1",
+        index: 1,
+        path: "src/app.py",
+        header: "@@ -10,3 +10,3 @@",
+        diff: "@@ -10,3 +10,3 @@\n-a\n+b\n",
+      },
+    ];
+
+    const req = buildApplyHunksRequest(
+      hunks,
+      { "h-0": "accepted", "h-1": "rejected" },
+      {},
+      true,
+    );
+    assert.ok(req);
+    assert.equal(req.confirmed, true);
+    assert.equal(req.file_header, "--- a/src/app.py\n+++ b/src/app.py\n");
+    assert.deepEqual(req.decisions, { 0: "accept", 1: "reject" });
+
+    const posted: Array<{ path: string; body: unknown }> = [];
+    const response = await applyRunHunks(
+      "run/42",
+      {
+        ...req,
+        decisions: { 0: "accepted", 1: "edited" },
+      },
+      async <T>(path: string, body?: unknown) => {
+        posted.push({ path, body });
+        return {
+          run_id: "run/42",
+          applied: true,
+          applied_indices: [0, 1],
+          rejected_indices: [],
+          edited_indices: [1],
+          decisions: { "0": "accept", "1": "edit" },
+        } as T;
+      },
+    );
+
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0]?.path, "/v1/dag-runs/run%2F42/hunks/apply");
+    const sent = posted[0]?.body as { decisions: Record<number, string>; confirmed: boolean };
+    assert.deepEqual(sent.decisions, { 0: "accept", 1: "edit" });
+    assert.equal(sent.confirmed, true);
+    assert.equal((response as ApplyRunHunksResponse).applied, true);
+  });
+
+  it("renders confirmation-gated Apply accepted hunks bar in DiffReviewModule and applies named_ops attempt.op events", () => {
+    let state = createInitialWorkshopStreamState("ws-s4");
+    state = applyWorkshopStreamEvent(state, {
+      event_type: "attempt.op",
+      seq: 1,
+      workspace_id: "ws-s4",
+      timestamp: "2026-12-16T20:00:00Z",
+      run_id: "run-hunk-1",
+      node_run_id: "nr-1",
+      attempt_id: "att-1",
+      actor: "Agent",
+      tier: "info",
+      wait_age: 0,
+      origin: "builders.named_ops",
+      payload: {
+        op: "tool.execute",
+        step: 3,
+        attempt_id: "att-1",
+        tool: "read_file",
+        ok: true,
+        args_digest: "deadbeef01234567",
+      },
+    });
+    assert.equal(state.opsByRunId["run-hunk-1"]?.length, 1);
+    assert.equal(state.opsByRunId["run-hunk-1"]?.[0]?.op, "tool.execute");
+    assert.equal(state.opsByRunId["run-hunk-1"]?.[0]?.step, 3);
+
+    state = applyWorkshopStreamEvent(state, {
+      event_type: "verification.verdict",
+      seq: 2,
+      workspace_id: "ws-s4",
+      timestamp: "2026-12-16T20:01:00Z",
+      run_id: "run-hunk-1",
+      node_run_id: "nr-1",
+      attempt_id: "att-1",
+      actor: "Gate",
+      tier: "info",
+      wait_age: 0,
+      origin: "builders.verifier",
+      payload: {
+        verdict: "MERGE-READY",
+        tampered: false,
+        findings: [],
+        acceptance: [],
+        derived_acs: ["AC-1"],
+        ac_issues: [],
+        tree_digest_before: "sha256:aaa",
+        tree_digest_after: "sha256:aaa",
+        secondary_lanes: [],
+        summary: "Clean patch",
+        hunks: [
+          {
+            id: "h-0",
+            index: 0,
+            path: "src/app.py",
+            header: "@@ -1,2 +1,2 @@",
+            diff: "@@ -1,2 +1,2 @@\n-old\n+new\n",
+            decision: "accepted",
+          },
+        ],
+      },
+    });
+
+    const html = renderToStaticMarkup(
+      React.createElement(DiffReviewModule, {
+        workspaceId: "ws-s4",
+        runId: "run-hunk-1",
+        assist: DEFAULT_ASSIST_PREFERENCES,
+        streamState: state,
+      }),
+    );
+    assert.ok(html.includes('data-testid="diff-review-apply-bar"'));
+    assert.ok(html.includes('data-testid="diff-review-apply-confirm"'));
+    assert.ok(html.includes('data-testid="diff-review-apply-hunks-btn"'));
+    assert.ok(html.includes("Apply accepted hunks"));
+    assert.ok(html.includes("disabled"));
   });
 });

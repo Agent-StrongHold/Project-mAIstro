@@ -19,6 +19,7 @@ its entry is deleted.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,6 +29,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+import services.audit_bridge as audit_bridge
 import services.chat_completion as chat_completion
 from services.workspace_authority import canonical_store_for_tests, create_workspace
 
@@ -281,7 +283,6 @@ async def test_sync_audit_bridge_is_visible_in_memory_pages_and_export(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The sync route writer must maintain the same indexes as async log()."""
-    import asyncio
 
     from routes.audit import log_audit
 
@@ -543,3 +544,30 @@ def test_pm_audit_contract_against_each_production_authority(
         namespace["TestAuditTrail"]().test_audit_log_has_entries(
             pm, login.cookies.get("hive_session")
         )
+
+
+@pytest.mark.asyncio
+async def test_write_core_audit_sync_from_running_event_loop_does_not_deadlock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Calling sync audit bridge from an async route on PgAuditLog must not self-deadlock."""
+    recorded: list[AuditEntry] = []
+
+    class _AsyncOnlyPgAuditStub:
+        async def log(self, entry: AuditEntry) -> None:
+            recorded.append(entry)
+
+    def _forbid_cross_thread_deadlock(*_args: Any, **_kwargs: Any) -> Any:
+        pytest.fail("run_coroutine_threadsafe on the currently running loop deadlocks the loop")
+
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(audit_bridge, "_main_loop", loop)
+    monkeypatch.setattr(audit_bridge, "core_audit_log", lambda: _AsyncOnlyPgAuditStub())
+    monkeypatch.setattr(audit_bridge, "_engine_container", lambda: None)
+    monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", _forbid_cross_thread_deadlock)
+
+    entry = AuditEntry(boundary="workshop_auto_actions_update", user_id="u-1", detail="{}")
+    audit_bridge.write_core_audit_sync(entry)
+    await asyncio.sleep(0)
+
+    assert recorded == [entry]

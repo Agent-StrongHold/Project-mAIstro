@@ -42,29 +42,40 @@ class _CompoundSplitter:
         self._i = 0
         self._n = len(command)
 
+    def _step_quoted_or_grouped(self, ch: str) -> bool:
+        if ch in {"'", '"'}:
+            self._read_quote(ch)
+            return True
+        if ch == "\\" and self._i + 1 < self._n:
+            self._current.append(self._command[self._i : self._i + 2])
+            self._i += 2
+            return True
+        if ch == "(":
+            self._open_paren()
+            return True
+        if ch == ")":
+            self._close_paren()
+            return True
+        return False
+
+    def _step_top_level(self, ch: str) -> None:
+        if self._paren_depth > 0:
+            self._current.append(ch)
+            self._i += 1
+        elif ch in {";", "\n"}:
+            self._break_segment(advance=1)
+        elif ch in {"&", "|"}:
+            advance = 2 if self._i + 1 < self._n and self._command[self._i + 1] == ch else 1
+            self._break_segment(advance=advance)
+        else:
+            self._current.append(ch)
+            self._i += 1
+
     def finish(self) -> tuple[list[str], list[str]]:
         while self._i < self._n:
             ch = self._command[self._i]
-            if ch in {"'", '"'}:
-                self._read_quote(ch)
-            elif ch == "\\" and self._i + 1 < self._n:
-                self._current.append(self._command[self._i : self._i + 2])
-                self._i += 2
-            elif ch == "(":
-                self._open_paren()
-            elif ch == ")":
-                self._close_paren()
-            elif self._paren_depth > 0:
-                self._current.append(ch)
-                self._i += 1
-            elif ch in {";", "\n"}:
-                self._break_segment(advance=1)
-            elif ch in {"&", "|"}:
-                advance = 2 if self._i + 1 < self._n and self._command[self._i + 1] == ch else 1
-                self._break_segment(advance=advance)
-            else:
-                self._current.append(ch)
-                self._i += 1
+            if not self._step_quoted_or_grouped(ch):
+                self._step_top_level(ch)
         if self._paren_depth > 0:
             raise UnclassifiableBashError(self._command)
         return self._parts, self._current

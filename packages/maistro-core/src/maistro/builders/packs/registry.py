@@ -59,6 +59,15 @@ class ModelPackRegistry:
     def get(self, pack_id: str) -> AdapterProfile | None:
         return self._active.get(pack_id)
 
+    def list_active(self) -> tuple[AdapterProfile, ...]:
+        """Return active compiled packs sorted by pack_id (read-only snapshot)."""
+        return tuple(self._active[key] for key in sorted(self._active))
+
+    @property
+    def promotion_ledger(self) -> PromotionLedger:
+        """Read-only access to the underlying governance PromotionLedger."""
+        return self._contract.ledger
+
 
 def activate_pack_candidate(
     registry: ModelPackRegistry,

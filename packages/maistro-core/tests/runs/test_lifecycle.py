@@ -40,6 +40,7 @@ from maistro.runs.lifecycle import (
     settle_open_node_run,
     transition_path,
 )
+from maistro.runs.model import CancellationCause
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 
 
@@ -454,12 +455,20 @@ def test_lifecycle_mutation_contracts() -> None:
         node_run_id="nr-1",
         ordinal=1,
         status=AttemptStatus.CANCELLED,
+        cancellation_cause=CancellationCause.RECOVERED,
         error=reclaimed_attempt_error("worker-1"),
         created_at=t0,
     )
     assert is_reclaimed_attempt(att_reclaimed) is True
-    assert is_reclaimed_attempt(att_reclaimed.model_copy(update={"error": None})) is False
-    assert is_reclaimed_attempt(att_reclaimed.model_copy(update={"error": "user"})) is False
+    assert (
+        is_reclaimed_attempt(att_reclaimed.model_copy(update={"cancellation_cause": None})) is False
+    )
+    assert (
+        is_reclaimed_attempt(
+            att_reclaimed.model_copy(update={"cancellation_cause": CancellationCause.REQUESTED})
+        )
+        is False
+    )
     assert (
         is_reclaimed_attempt(att_reclaimed.model_copy(update={"status": AttemptStatus.FAILED}))
         is False
@@ -583,8 +592,9 @@ def test_lifecycle_mutation_contracts() -> None:
 
     rec_with_holder = reclaim_attempt(_att(AttemptStatus.RUNNING, lease_past), at=t1)
     assert "'h1'" in (rec_with_holder.error or "")
-    rec_no_lease = reclaim_attempt(_att(AttemptStatus.RUNNING, None), at=t1)
-    assert "'unknown'" in (rec_no_lease.error or "")
+    assert rec_with_holder.cancellation_cause is CancellationCause.RECOVERED
+    with pytest.raises(InvalidLifecycleTransition, match="no execution lease"):
+        reclaim_attempt(_att(AttemptStatus.RUNNING, None), at=t1)
 
     # refuse_completion_under_terminal_run (L504)
     refuse_completion_under_terminal_run(RunStatus.RUNNING, "att-1")

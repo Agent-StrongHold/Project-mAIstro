@@ -34,11 +34,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any
+import os
+from pathlib import Path
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from services import engine as engine_service
 from services.dag_run_inspection import (
     CanonicalReaderUnavailable,
@@ -56,7 +58,9 @@ from services.dag_run_time_travel import (
     time_travel_timeline,
 )
 from services.request_principal import require_actor_id
+from services.workspace_authority import member_role
 
+from maistro.builders.hunk_apply import DiffHunk, HunkDecision, apply_selected_hunks
 from maistro.graph.durable_runs.time_travel import (
     SequenceOutOfRangeError,
     StateHistoryIntegrityError,
@@ -92,6 +96,187 @@ class CancelRunResponse(BaseModel):
     cause: str
     diagnosis: str
     attempts: list[CancelAttemptReceipt] = Field(default_factory=list)
+
+
+HunkDecisionInput = Literal["accept", "reject", "edit", "accepted", "rejected", "edited"]
+
+_HUNK_DECISION_MAP: dict[str, HunkDecision] = {
+    "accept": HunkDecision.ACCEPT,
+    "accepted": HunkDecision.ACCEPT,
+    "reject": HunkDecision.REJECT,
+    "rejected": HunkDecision.REJECT,
+    "edit": HunkDecision.EDIT,
+    "edited": HunkDecision.EDIT,
+}
+
+_AUTHORIZED_RUN_WORKTREES: dict[str, Path] = {}
+
+
+def register_run_worktree(run_id: str, worktree_root: Path | str) -> Path:
+    """Register an authorized server-side worktree root for one Run."""
+    # SECURITY-REVIEW: Only trusted server-side run setup / tests may register
+    # an authorized worktree root; HTTP callers can never introduce arbitrary roots.
+    resolved = Path(os.path.realpath(Path(worktree_root)))
+    _AUTHORIZED_RUN_WORKTREES[run_id] = resolved
+    return resolved
+
+
+def clear_registered_run_worktrees_for_tests() -> None:
+    """Clear registered run worktree bindings between tests."""
+    _AUTHORIZED_RUN_WORKTREES.clear()
+
+
+class HunkSpecBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    index: int = Field(ge=0)
+    text: str = Field(min_length=1)
+
+
+class ApplyHunksRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    file_header: str = Field(min_length=1)
+    hunks: list[HunkSpecBody] = Field(min_length=1)
+    decisions: dict[int, HunkDecisionInput] = Field(default_factory=dict)
+    confirmed: bool = False
+    worktree_root: str | None = None
+
+
+class ApplyHunksResponse(BaseModel):
+    run_id: str
+    applied: bool
+    applied_indices: list[int]
+    rejected_indices: list[int]
+    edited_indices: list[int]
+    decisions: dict[str, str]
+
+
+def _validate_file_header_safe(file_header: str) -> None:
+    # SECURITY-REVIEW: Reject path traversal or absolute patch targets before
+    # invoking `git apply` inside the authorized run worktree.
+    for line in file_header.splitlines():
+        stripped = line.strip()
+        if not (
+            stripped.startswith("--- ")
+            or stripped.startswith("+++ ")
+            or stripped.startswith("diff --git ")
+        ):
+            continue
+        if "\x00" in stripped:
+            raise HTTPException(status_code=400, detail="invalid patch header")
+        tokens = stripped.split()[1:]
+        for tok in tokens:
+            if tok == "/dev/null":
+                continue
+            cleaned = tok[2:] if tok.startswith(("a/", "b/")) else tok
+            parts = cleaned.replace("\\", "/").split("/")
+            if cleaned.startswith("/") or ".." in parts:
+                raise HTTPException(
+                    status_code=400,
+                    detail="patch header path must stay relative within the worktree",
+                )
+
+
+def _extract_worktree_strings(mapping: dict[str, Any], fields: tuple[str, ...]) -> list[str | Path]:
+    found: list[str | Path] = []
+    for field_name in fields:
+        val = mapping.get(field_name)
+        if isinstance(val, (str, Path)) and str(val).strip():
+            found.append(val)
+    return found
+
+
+def _detail_worktree_candidates(detail: dict[str, Any]) -> list[str | Path]:
+    candidates = _extract_worktree_strings(detail, ("worktree_root", "worktree", "workspace_path"))
+    events = detail.get("events")
+    if isinstance(events, list):
+        for ev in events:
+            if not isinstance(ev, dict):
+                continue
+            payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else ev
+            candidates.extend(_extract_worktree_strings(payload, ("worktree_root", "worktree")))
+    return candidates
+
+
+async def _canonical_run_worktree_candidates(canonical_run_id: str) -> list[str | Path]:
+    if not canonical_run_id:
+        return []
+    try:
+        engine = engine_service.get_engine()
+        run_store = getattr(engine, "run_store", None)
+    except RuntimeError:
+        return []
+    if run_store is None:
+        return []
+    try:
+        canonical_run = await run_store.get_run(canonical_run_id)
+    except RunNotFound:
+        return []
+    provenance = getattr(canonical_run, "provenance", None)
+    if not isinstance(provenance, dict):
+        return []
+    return _extract_worktree_strings(provenance, ("worktree_root", "worktree", "workspace_path"))
+
+
+async def _collect_authorized_worktree_roots(
+    detail: dict[str, Any],
+    run_id: str,
+) -> list[Path]:
+    # SECURITY-REVIEW: Gather authorized worktree roots strictly from server-side
+    # bindings, run detail provenance, or canonical Run/Attempt metadata — never
+    # trusting arbitrary paths supplied by the HTTP client.
+    canonical_run_id = str(detail.get("canonical_run_id") or run_id)
+    raw_candidates: list[str | Path] = [
+        _AUTHORIZED_RUN_WORKTREES[key]
+        for key in (run_id, canonical_run_id)
+        if key in _AUTHORIZED_RUN_WORKTREES
+    ]
+    raw_candidates.extend(_detail_worktree_candidates(detail))
+    raw_candidates.extend(await _canonical_run_worktree_candidates(canonical_run_id))
+
+    resolved_roots: list[Path] = []
+    seen: set[Path] = set()
+    for raw in raw_candidates:
+        resolved = Path(os.path.realpath(Path(raw)))
+        if resolved.is_dir() and resolved not in seen:
+            seen.add(resolved)
+            resolved_roots.append(resolved)
+    return resolved_roots
+
+
+async def _resolve_authorized_worktree_root(
+    detail: dict[str, Any],
+    run_id: str,
+    requested_root: str | None,
+) -> Path:
+    # SECURITY-REVIEW: Enforce strict realpath containment within an authorized
+    # worktree root for this Run; arbitrary client paths always fail closed (403).
+    authorized_roots = await _collect_authorized_worktree_roots(detail, run_id)
+    if requested_root is not None:
+        if not requested_root.strip():
+            raise HTTPException(status_code=400, detail="worktree_root must be non-empty")
+        candidate = Path(os.path.realpath(Path(requested_root)))
+        if not authorized_roots:
+            raise HTTPException(
+                status_code=403,
+                detail="worktree_root is not authorized for this run",
+            )
+        if not candidate.is_dir() or not any(
+            candidate == root or candidate.is_relative_to(root) for root in authorized_roots
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="worktree_root is not authorized for this run",
+            )
+        return candidate
+
+    if not authorized_roots:
+        raise HTTPException(
+            status_code=409,
+            detail="no authorized worktree attached to this run",
+        )
+    return authorized_roots[0]
 
 
 def _user_id(request: Request) -> str:
@@ -270,6 +455,108 @@ async def cancel_run(run_id: str, request: Request) -> dict[str, Any]:
         "cause": cancellation.cause.value,
         "diagnosis": cancellation.diagnosis,
         "attempts": [row.model_dump(mode="json") for row in cancellation.attempts],
+    }
+
+
+@router.post("/{run_id}/hunks/apply", response_model=ApplyHunksResponse)
+async def apply_run_hunks(
+    run_id: str,
+    body: ApplyHunksRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """Apply human-confirmed diff hunks to an authorized Run worktree (Seam 4).
+
+    Strictly scoped via ``visible_run_detail`` (404 outside Workspace boundary)
+    and canonical Workspace role check (403 for read-only viewer role). Requires
+    explicit ``confirmed=True`` and validates ``worktree_root`` strictly inside
+    a server-authorized worktree for this Run before calling
+    ``maistro.builders.hunk_apply.apply_selected_hunks``.
+    """
+    # SECURITY-REVIEW: Fail-closed scoping (visible_run_detail -> 404 outside
+    # Workspace), viewer-role write denial (403), explicit confirmation gate
+    # (409), patch-header traversal check (400), and realpath worktree pinning.
+    uid = _user_id(request)
+    detail = await _resolve_visible_detail(uid, run_id)
+    workspace_id = str(detail.get("workspace_id") or "")
+    role = await member_role(uid, workspace_id) if workspace_id else None
+    if role is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    if role == "viewer":
+        raise HTTPException(
+            status_code=403,
+            detail="viewers can inspect Run diffs but cannot apply hunks",
+        )
+
+    if not body.confirmed:
+        raise HTTPException(
+            status_code=409,
+            detail="human confirmation is required before applying hunks",
+        )
+
+    _validate_file_header_safe(body.file_header)
+    repo_root = await _resolve_authorized_worktree_root(detail, run_id, body.worktree_root)
+
+    diff_hunks = [
+        DiffHunk(index=h.index, text=h.text if h.text.endswith("\n") else f"{h.text}\n")
+        for h in body.hunks
+    ]
+    valid_indices = {h.index for h in diff_hunks}
+
+    normalized: dict[int, HunkDecision] = {}
+    for idx, raw_decision in body.decisions.items():
+        if idx not in valid_indices:
+            raise HTTPException(
+                status_code=400,
+                detail=f"decision references unknown hunk index {idx}",
+            )
+        normalized[idx] = _HUNK_DECISION_MAP[raw_decision]
+
+    accepted_indices = {
+        idx
+        for idx, decision in normalized.items()
+        if decision in (HunkDecision.ACCEPT, HunkDecision.EDIT)
+    }
+    rejected_indices = {
+        idx for idx, decision in normalized.items() if decision is HunkDecision.REJECT
+    }
+    edited_indices = {idx for idx, decision in normalized.items() if decision is HunkDecision.EDIT}
+
+    if not accepted_indices:
+        raise HTTPException(status_code=400, detail="no accepted hunks selected")
+
+    try:
+        apply_selected_hunks(
+            repo_root,
+            file_header=body.file_header,
+            hunks=diff_hunks,
+            accepted=accepted_indices,
+            confirmed=True,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    log_audit(
+        "dag_run_hunks_applied",
+        uid,
+        target=run_id,
+        detail={
+            "workspace_id": workspace_id,
+            "applied_indices": sorted(accepted_indices),
+            "rejected_indices": sorted(rejected_indices),
+            "edited_indices": sorted(edited_indices),
+        },
+    )
+    return {
+        "run_id": run_id,
+        "applied": True,
+        "applied_indices": sorted(accepted_indices),
+        "rejected_indices": sorted(rejected_indices),
+        "edited_indices": sorted(edited_indices),
+        "decisions": {str(idx): decision.value for idx, decision in sorted(normalized.items())},
     }
 
 

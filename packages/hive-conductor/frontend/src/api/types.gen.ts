@@ -1660,6 +1660,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dag-runs/{run_id}/hunks/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Run Hunks
+         * @description Apply human-confirmed diff hunks to an authorized Run worktree (Seam 4).
+         *
+         *     Strictly scoped via ``visible_run_detail`` (404 outside Workspace boundary)
+         *     and canonical Workspace role check (403 for read-only viewer role). Requires
+         *     explicit ``confirmed=True`` and validates ``worktree_root`` strictly inside
+         *     a server-authorized worktree for this Run before calling
+         *     ``maistro.builders.hunk_apply.apply_selected_hunks``.
+         */
+        post: operations["apply_run_hunks_v1_dag_runs__run_id__hunks_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/dag-runs/{run_id}/nodes/{node_id}/feedback": {
         parameters: {
             query?: never;
@@ -6730,6 +6756,41 @@ export interface components {
              */
             role: "user" | "assistant" | "system" | "tool";
         };
+        /** ApplyHunksRequest */
+        ApplyHunksRequest: {
+            /**
+             * Confirmed
+             * @default false
+             */
+            confirmed: boolean;
+            /** Decisions */
+            decisions?: {
+                [key: string]: "accept" | "reject" | "edit" | "accepted" | "rejected" | "edited";
+            };
+            /** File Header */
+            file_header: string;
+            /** Hunks */
+            hunks: components["schemas"]["HunkSpecBody"][];
+            /** Worktree Root */
+            worktree_root?: string | null;
+        };
+        /** ApplyHunksResponse */
+        ApplyHunksResponse: {
+            /** Applied */
+            applied: boolean;
+            /** Applied Indices */
+            applied_indices: number[];
+            /** Decisions */
+            decisions: {
+                [key: string]: string;
+            };
+            /** Edited Indices */
+            edited_indices: number[];
+            /** Rejected Indices */
+            rejected_indices: number[];
+            /** Run Id */
+            run_id: string;
+        };
         /** ApproveServerBody */
         ApproveServerBody: {
             /**
@@ -8226,6 +8287,13 @@ export interface components {
             note?: string | null;
             /** Reviewer Id */
             reviewer_id: string;
+        };
+        /** HunkSpecBody */
+        HunkSpecBody: {
+            /** Index */
+            index: number;
+            /** Text */
+            text: string;
         };
         /** InterviewAnswerBody */
         InterviewAnswerBody: {
@@ -12834,6 +12902,41 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_run_hunks_v1_dag_runs__run_id__hunks_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyHunksRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplyHunksResponse"];
                 };
             };
             /** @description Validation Error */

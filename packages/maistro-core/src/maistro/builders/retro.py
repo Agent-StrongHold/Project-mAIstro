@@ -218,6 +218,19 @@ def parse_attempt_retro(
     )
 
 
+def _parse_git_diff_stat(stdout: str) -> tuple[tuple[str, ...], str]:
+    files: list[str] = []
+    summary_line = ""
+    for line in stdout.splitlines():
+        if "|" in line:
+            path_part = line.split("|", 1)[0].strip()
+            if path_part:
+                files.append(path_part)
+        elif "changed" in line:
+            summary_line = " ".join(line.split())
+    return _dedupe_strings(files), summary_line
+
+
 def _git_diff_stat(worktree: Path | None) -> tuple[tuple[str, ...], str]:
     """Run bounded read-only ``git diff --stat`` safely; swallow git failures."""
     if worktree is None or not worktree.exists() or not worktree.is_dir():
@@ -237,17 +250,51 @@ def _git_diff_stat(worktree: Path | None) -> tuple[tuple[str, ...], str]:
 
     if proc.returncode != 0 or not proc.stdout.strip():
         return (), ""
+    return _parse_git_diff_stat(proc.stdout)
 
-    files: list[str] = []
-    summary_line = ""
-    for line in proc.stdout.splitlines():
-        if "|" in line:
-            path_part = line.split("|", 1)[0].strip()
-            if path_part:
-                files.append(path_part)
-        elif "changed" in line:
-            summary_line = " ".join(line.split())
-    return _dedupe_strings(files), summary_line
+
+_EVENT_LABEL_KEYS: tuple[str, ...] = ("op", "tool", "stage", "event", "type", "name")
+_EVENT_DETAIL_KEYS: tuple[str, ...] = ("detail", "target")
+_FAILED_EVENT_STATUSES: frozenset[str] = frozenset({"failed", "error", "timed_out", "blocked"})
+_OK_EVENT_STATUSES: frozenset[str] = frozenset({"ok", "passed", "completed", "succeeded"})
+
+
+def _first_event_field(event: Mapping[str, Any], keys: tuple[str, ...]) -> str:
+    for key in keys:
+        value = event.get(key)
+        if value:
+            return str(value).strip()
+    return ""
+
+
+def _format_event_entry(label: str, detail: str) -> str:
+    if label and detail:
+        return f"{label}: {detail}"
+    return label or detail
+
+
+def _format_failed_event(*, label: str, entry: str, err: str, status: str) -> str:
+    if label and err:
+        return f"{label}: {err}"
+    return err or f"{entry} ({status})"
+
+
+def _classify_event_outcome(
+    event: Mapping[str, Any],
+    *,
+    label: str,
+    entry: str,
+) -> tuple[str | None, str | None]:
+    err = str(event.get("error") or "").strip()
+    status = str(event.get("status") or "").strip().lower()
+    ok_flag = event.get("ok")
+    is_failed = bool(err) or ok_flag is False or status in _FAILED_EVENT_STATUSES
+    if is_failed:
+        return None, _format_failed_event(label=label, entry=entry, err=err, status=status)
+    is_ok = ok_flag is True or status in _OK_EVENT_STATUSES
+    if entry and is_ok:
+        return entry, None
+    return None, None
 
 
 def _extract_event_signals(
@@ -257,27 +304,16 @@ def _extract_event_signals(
     worked: list[str] = []
     didnt: list[str] = []
     for event in event_tail[-_MAX_EVENT_TAIL:]:
-        label = str(
-            event.get("op")
-            or event.get("tool")
-            or event.get("stage")
-            or event.get("event")
-            or event.get("type")
-            or event.get("name")
-            or ""
-        ).strip()
-        detail = str(event.get("detail") or event.get("target") or "").strip()
-        entry = f"{label}: {detail}" if label and detail else (label or detail)
+        label = _first_event_field(event, _EVENT_LABEL_KEYS)
+        detail = _first_event_field(event, _EVENT_DETAIL_KEYS)
+        entry = _format_event_entry(label, detail)
         if entry:
             tried.append(entry)
-
-        err = str(event.get("error") or "").strip()
-        status = str(event.get("status") or "").strip().lower()
-        ok_flag = event.get("ok")
-        if err or ok_flag is False or status in {"failed", "error", "timed_out", "blocked"}:
-            didnt.append(f"{label}: {err}" if label and err else (err or f"{entry} ({status})"))
-        elif entry and (ok_flag is True or status in {"ok", "passed", "completed", "succeeded"}):
-            worked.append(entry)
+        worked_item, didnt_item = _classify_event_outcome(event, label=label, entry=entry)
+        if didnt_item is not None:
+            didnt.append(didnt_item)
+        elif worked_item is not None:
+            worked.append(worked_item)
     return tried, worked, didnt
 
 
@@ -471,6 +507,26 @@ def render_prior_attempts_context(
     return _clip(newest_only, max_chars)
 
 
+def _accumulate_retro_telemetry(
+    retro: AttemptRetro,
+    *,
+    didnt_attempt_counts: dict[str, int],
+) -> tuple[int, int, int]:
+    edit_format_signals = 0
+    decode_signals = 0
+    timeout_signals = 1 if _TIMEOUT_SIGNAL_RE.search(retro.outcome) else 0
+    seen_norm: set[str] = set()
+    for item in retro.what_didnt:
+        norm = item.lower()
+        if norm not in seen_norm:
+            seen_norm.add(norm)
+            didnt_attempt_counts[norm] = didnt_attempt_counts.get(norm, 0) + 1
+        edit_format_signals += int(bool(_EDIT_FORMAT_RE.search(item)))
+        decode_signals += int(bool(_DECODE_SIGNAL_RE.search(item)))
+        timeout_signals += int(bool(_TIMEOUT_SIGNAL_RE.search(item)))
+    return edit_format_signals, decode_signals, timeout_signals
+
+
 def retro_telemetry_counts(retros: Sequence[AttemptRetro]) -> dict[str, int]:
     """Compute pure telemetry counts over deduplicated retrospectives for PackRefinery."""
     ordered = dedupe_retros(retros)
@@ -483,20 +539,13 @@ def retro_telemetry_counts(retros: Sequence[AttemptRetro]) -> dict[str, int]:
     timeout_signals = 0
 
     for retro in ordered:
-        seen_norm: set[str] = set()
-        if _TIMEOUT_SIGNAL_RE.search(retro.outcome):
-            timeout_signals += 1
-        for item in retro.what_didnt:
-            norm = item.lower()
-            if norm not in seen_norm:
-                seen_norm.add(norm)
-                didnt_attempt_counts[norm] = didnt_attempt_counts.get(norm, 0) + 1
-            if _EDIT_FORMAT_RE.search(item):
-                edit_format_signals += 1
-            if _DECODE_SIGNAL_RE.search(item):
-                decode_signals += 1
-            if _TIMEOUT_SIGNAL_RE.search(item):
-                timeout_signals += 1
+        edit_delta, decode_delta, timeout_delta = _accumulate_retro_telemetry(
+            retro,
+            didnt_attempt_counts=didnt_attempt_counts,
+        )
+        edit_format_signals += edit_delta
+        decode_signals += decode_delta
+        timeout_signals += timeout_delta
 
     repeated_error_patterns = sum(1 for count in didnt_attempt_counts.values() if count >= 2)
     return {
