@@ -12,8 +12,10 @@ Covers:
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -45,6 +47,13 @@ from services.username_registry import UsernameRegistry, UsernameTakenError
 
 from maistro.security.auth_throttle import AuthThrottle
 from maistro.security.rate_limiter import InMemoryRateLimiter, PostgresRateLimiter
+from maistro.state import PersistedStore, State
+
+_TESTS = Path(__file__).resolve().parent
+if str(_TESTS) not in sys.path:
+    sys.path.insert(0, str(_TESTS))
+
+from _scaling_pg_double import ScalingPgPool, make_account  # noqa: E402
 
 
 class _FakePgTransaction:
@@ -762,3 +771,762 @@ async def test_foundation_postgres_startup_and_health_ack_mode(
     }
     assert rows_after == rows_before
     assert authed_client.get("/v1/auth/whoami").status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Backend selection and derived columns
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("postgresql://u:p@db:5432/maistro", True),
+        ("  POSTGRES://u:p@db/maistro  ", True),
+        ("sqlite:///var/lib/state.db", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_only_postgres_urls_select_the_postgres_tier(url: str | None, expected: bool) -> None:
+    assert cp_mod.is_postgres_url(url) is expected
+
+
+def test_conductor_database_url_prefers_its_own_variable_and_ignores_non_postgres(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CONDUCTOR_DATABASE_URL", "postgresql://conductor@db/hive")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://shared@db/maistro")
+    assert resolve_conductor_database_url() == "postgresql://conductor@db/hive"
+
+    monkeypatch.setenv("CONDUCTOR_DATABASE_URL", "sqlite:///state.db")
+    assert resolve_conductor_database_url() == "postgresql://shared@db/maistro"
+
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///state.db")
+    assert resolve_conductor_database_url() is None
+
+
+def test_redis_url_is_none_unless_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    assert cp_mod.resolve_redis_url() is None
+    monkeypatch.setenv("REDIS_URL", "   ")
+    assert cp_mod.resolve_redis_url() is None
+    monkeypatch.setenv("REDIS_URL", " redis://cache:6379/0 ")
+    assert cp_mod.resolve_redis_url() == "redis://cache:6379/0"
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        ({"b": 1, "a": 2}, '{"a": 2, "b": 1}'),
+        ('{"b": 1, "a": 2}', '{"a": 2, "b": 1}'),
+        ([3, 1], "[3, 1]"),
+        ("not json at all", "not json at all"),
+    ],
+    ids=["decoded-object", "json-text", "decoded-array", "non-json-text-passes-through"],
+)
+def test_stored_payload_is_returned_as_canonical_json_text(stored: Any, expected: str) -> None:
+    assert cp_mod._payload_to_json_str(stored) == expected
+
+
+async def test_session_columns_are_derived_from_the_session_document() -> None:
+    pool = ScalingPgPool()
+    backend = PostgresConductorBackend(pool=pool)
+    await backend.initialize()
+    sessions = pool.hub.tables["conductor_sessions"]
+    created = datetime(2030, 1, 1, 12, 0, 0, tzinfo=UTC)
+    active = created + timedelta(minutes=10)
+
+    await backend.put_raw(
+        "sessions",
+        "cookie-active",
+        json.dumps(
+            {
+                "user_id": "u-1",
+                "created_at": created.isoformat(),
+                "last_activity_at": active.isoformat(),
+            }
+        ),
+    )
+    row = sessions[session_token_hash("cookie-active")]
+    assert row["user_id"] == "u-1"
+    assert row["last_activity_at"] == active.timestamp()
+    assert row["expires_at"] == (active + timedelta(minutes=30)).timestamp()
+
+    # No activity recorded yet: the idle window runs from creation. A timestamp
+    # written without an offset is read as UTC.
+    await backend.put_raw(
+        "sessions",
+        "cookie-naive",
+        json.dumps({"user_id": "u-1", "created_at": "2030-01-01T12:00:00"}),
+    )
+    row = sessions[session_token_hash("cookie-naive")]
+    assert row["last_activity_at"] == created.timestamp()
+    assert row["expires_at"] == (created + timedelta(minutes=30)).timestamp()
+
+    # Close to the absolute lifetime, that limit is the earlier one.
+    late = created + timedelta(days=7) - timedelta(minutes=5)
+    await backend.put_raw(
+        "sessions",
+        "cookie-old",
+        json.dumps(
+            {
+                "user_id": "u-1",
+                "created_at": created.isoformat(),
+                "last_activity_at": late.isoformat(),
+            }
+        ),
+    )
+    row = sessions[session_token_hash("cookie-old")]
+    assert row["expires_at"] == (created + timedelta(days=7)).timestamp()
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"claimed_at": "2030-01-01T00:00:00+00:00"},
+        {"user_id": "u-1"},
+        {"user_id": "", "created_at": "2030-01-01T00:00:00+00:00"},
+        {"user_id": "u-1", "created_at": "the first of January"},
+        {"user_id": "u-1", "created_at": ""},
+        {"user_id": 7, "created_at": "2030-01-01T00:00:00+00:00"},
+        ["not", "an", "object"],
+    ],
+    ids=[
+        "setup-marker",
+        "no-creation-time",
+        "empty-user",
+        "unparseable-creation-time",
+        "empty-creation-time",
+        "non-text-user",
+        "not-an-object",
+    ],
+)
+async def test_non_session_records_in_the_sessions_store_are_never_pruned(
+    document: Any,
+) -> None:
+    pool = ScalingPgPool()
+    backend = PostgresConductorBackend(pool=pool)
+    await backend.initialize()
+    await backend.put_raw("sessions", "setup:marker", json.dumps(document))
+
+    far_future = datetime(2099, 1, 1, tzinfo=UTC).timestamp()
+    assert await backend.prune_expired_sessions(far_future) == 0
+
+    raw = await backend.get_raw("sessions", "setup:marker")
+    assert raw is not None and json.loads(raw) == document
+    row = pool.hub.tables["conductor_sessions"][session_token_hash("setup:marker")]
+    assert row["user_id"] == ""
+
+
+@pytest.mark.parametrize("unreadable", ["{not json", None], ids=["malformed-json", "not-text"])
+def test_unreadable_documents_derive_no_session_or_user_columns(unreadable: Any) -> None:
+    assert cp_mod._extract_session_columns(unreadable) == ("", 0.0, cp_mod._NON_EXPIRING_EPOCH_S)
+    assert cp_mod._extract_user_columns("u-key", unreadable) == ("u-key", None)
+
+
+async def test_user_columns_are_derived_from_the_account_document() -> None:
+    pool = ScalingPgPool()
+    backend = PostgresConductorBackend(pool=pool)
+    await backend.initialize()
+    users = pool.hub.tables["conductor_users"]
+
+    await backend.put_raw(
+        "users",
+        "u-aware",
+        json.dumps({"username": "Aware", "created_at": "2030-01-01T09:00:00+02:00"}),
+    )
+    assert users["u-aware"]["username"] == "Aware"
+    assert users["u-aware"]["created_at"] == datetime(2030, 1, 1, 7, 0, tzinfo=UTC)
+
+    await backend.put_raw(
+        "users", "u-naive", json.dumps({"username": "Naive", "created_at": "2030-01-01T09:00:00"})
+    )
+    assert users["u-naive"]["created_at"] == datetime(2030, 1, 1, 9, 0, tzinfo=UTC)
+
+    # No usable name or creation time: the key stands in for the name and the
+    # database supplies the timestamp.
+    await backend.put_raw("users", "u-bare", json.dumps({"created_at": "last Tuesday"}))
+    assert users["u-bare"]["username"] == "u-bare"
+    assert users["u-bare"]["created_at"] is None
+
+    await backend.put_raw("users", "u-list", json.dumps(["not", "an", "account"]))
+    assert users["u-list"]["username"] == "u-list"
+    assert users["u-list"]["created_at"] is None
+
+
+# ---------------------------------------------------------------------------
+# SqliteConductorBackend construction and atomic claims
+# ---------------------------------------------------------------------------
+
+
+def test_sqlite_backend_needs_a_path_a_state_or_a_persisted_store() -> None:
+    with pytest.raises(ValueError, match="db_path, state, or persisted is required"):
+        SqliteConductorBackend()
+
+
+async def test_sqlite_backend_over_a_borrowed_state_leaves_it_open(tmp_path: Path) -> None:
+    state = State(db_path=str(tmp_path / "borrowed.db"))
+    try:
+        backend = SqliteConductorBackend(state=state)
+        assert backend.state is state
+        await backend.initialize()
+        await backend.put_raw("notes", "n-1", json.dumps({"text": "kept"}))
+
+        await backend.aclose()
+
+        # The caller still owns the State: it keeps serving after aclose().
+        assert backend.persisted.get_raw("notes", "n-1") == json.dumps({"text": "kept"})
+    finally:
+        state.close()
+
+
+async def test_sqlite_backend_over_a_persisted_store_reuses_that_store(tmp_path: Path) -> None:
+    state = State(db_path=str(tmp_path / "shared.db"))
+    try:
+        persisted = PersistedStore(state)
+        persisted.initialize()
+        backend = SqliteConductorBackend(persisted=persisted)
+
+        assert backend.persisted is persisted
+        assert backend.state is state
+        assert backend.as_sync_store() is persisted
+        assert backend.as_sync_store(loop=asyncio.get_running_loop()) is persisted
+
+        await backend.put_raw("notes", "n-1", json.dumps({"text": "one"}))
+        await backend.put_raw("notes", "n-2", json.dumps({"text": "two"}))
+        listed = dict(await backend.list_all_raw("notes"))
+        assert {key: json.loads(raw) for key, raw in listed.items()} == {
+            "n-1": {"text": "one"},
+            "n-2": {"text": "two"},
+        }
+        assert await backend.list_all_raw("empty-namespace") == []
+    finally:
+        state.close()
+
+
+async def test_sqlite_backend_claims_and_releases_a_username_atomically(tmp_path: Path) -> None:
+    backend = SqliteConductorBackend(db_path=str(tmp_path / "claims.db"))
+    await backend.initialize()
+    try:
+        claim = ("username_claims", "alice", json.dumps({"user_id": "u-1"}))
+        record = ("users", "u-1", json.dumps({"id": "u-1", "username": "Alice"}))
+        assert await backend.put_raw_with_unique_claims([claim], [record]) is True
+
+        rival_claim = ("username_claims", "alice", json.dumps({"user_id": "u-2"}))
+        rival_record = ("users", "u-2", json.dumps({"id": "u-2", "username": "alice"}))
+        assert await backend.put_raw_with_unique_claims([rival_claim], [rival_record]) is False
+        assert await backend.contains("users", "u-2") is False
+
+        # A rollback naming the wrong owner releases nothing.
+        assert (
+            await backend.delete_raw_with_unique_claims(
+                [("username_claims", "alice", "u-2")], [("users", "u-1")]
+            )
+            is False
+        )
+        assert await backend.contains("users", "u-1") is True
+
+        assert (
+            await backend.delete_raw_with_unique_claims(
+                [("username_claims", "alice", "u-1")], [("users", "u-1")]
+            )
+            is True
+        )
+        assert await backend.contains("users", "u-1") is False
+        assert await backend.contains("username_claims", "alice") is False
+    finally:
+        await backend.aclose()
+
+
+# ---------------------------------------------------------------------------
+# PostgresConductorBackend: construction, routing, and atomic claims
+# ---------------------------------------------------------------------------
+
+
+def test_postgres_backend_needs_a_pool_or_a_database_url() -> None:
+    with pytest.raises(ValueError, match="pool or database_url is required"):
+        PostgresConductorBackend()
+
+
+async def test_postgres_backend_refuses_use_before_it_is_initialized() -> None:
+    backend = PostgresConductorBackend(database_url="postgresql://u:p@db/maistro")
+
+    with pytest.raises(RuntimeError, match="not initialized"):
+        await backend.get_raw("users", "u-1")
+
+
+async def test_postgres_backend_opens_and_releases_its_own_pool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pool = ScalingPgPool()
+    opened: list[str] = []
+    released: list[Any] = []
+
+    async def _get_pool(url: str) -> ScalingPgPool:
+        opened.append(url)
+        return pool
+
+    async def _release_pool(released_pool: Any) -> bool:
+        released.append(released_pool)
+        return True
+
+    monkeypatch.setattr(cp_mod, "get_pool", _get_pool)
+    monkeypatch.setattr(cp_mod, "release_pool", _release_pool)
+    backend = PostgresConductorBackend(database_url="postgresql://u:p@db/maistro")
+
+    await backend.initialize()
+    assert opened == ["postgresql://u:p@db/maistro"]
+    assert backend.pool is pool
+    assert any("CREATE TABLE IF NOT EXISTS conductor_sessions" in sql for sql in pool.hub.sql_log)
+
+    await backend.aclose()
+    await backend.aclose()  # a second close has nothing left to release
+    assert released == [pool]
+    with pytest.raises(RuntimeError, match="not initialized"):
+        _ = backend.pool
+
+
+async def test_postgres_backend_does_not_release_a_pool_it_was_handed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    released: list[Any] = []
+
+    async def _release_pool(released_pool: Any) -> bool:
+        released.append(released_pool)
+        return True
+
+    monkeypatch.setattr(cp_mod, "release_pool", _release_pool)
+    pool = ScalingPgPool()
+    backend = PostgresConductorBackend(pool=pool)
+    await backend.initialize()
+
+    await backend.aclose()
+
+    assert released == []
+    assert backend.pool is pool
+
+
+_STORE_FAMILIES = [
+    ("users", "conductor_users"),
+    ("sessions", "conductor_sessions"),
+    ("user_profiles", "conductor_profiles"),
+    ("profiles", "conductor_profiles"),
+    ("conductor_settings", "conductor_settings"),
+    ("settings", "conductor_settings"),
+    ("registration_policy", "conductor_registration_policy"),
+    ("registration_invitations", "conductor_kv_records"),
+]
+
+
+def _family_document(store_name: str, marker: str) -> str:
+    if store_name == "users":
+        return json.dumps({"id": "k-1", "username": f"name-{marker}", "marker": marker})
+    if store_name == "sessions":
+        return json.dumps(
+            {"user_id": "u-1", "created_at": "2030-01-01T00:00:00+00:00", "marker": marker}
+        )
+    return json.dumps({"marker": marker})
+
+
+@pytest.mark.parametrize(("store_name", "table"), _STORE_FAMILIES)
+async def test_every_store_family_round_trips_through_its_own_table(
+    store_name: str, table: str
+) -> None:
+    pool = ScalingPgPool()
+    backend = PostgresConductorBackend(pool=pool)
+    await backend.initialize()
+
+    assert await backend.contains(store_name, "k-1") is False
+    assert await backend.get_raw(store_name, "k-1") is None
+    assert await backend.list_all_raw(store_name) == []
+
+    # The first insert wins; a second insert-if-absent leaves it untouched.
+    assert await backend.put_raw_if_absent(store_name, "k-1", _family_document(store_name, "first"))
+    assert not await backend.put_raw_if_absent(
+        store_name, "k-1", _family_document(store_name, "second")
+    )
+    assert len(pool.hub.tables[table]) == 1
+    assert await backend.contains(store_name, "k-1") is True
+    raw = await backend.get_raw(store_name, "k-1")
+    assert raw is not None and json.loads(raw)["marker"] == "first"
+
+    # A plain put overwrites, and listing reports the one row under its key.
+    await backend.put_raw(store_name, "k-1", _family_document(store_name, "third"))
+    listed = await backend.list_all_raw(store_name)
+    assert [json.loads(raw)["marker"] for _key, raw in listed] == ["third"]
+    expected_key = session_token_hash("k-1") if store_name == "sessions" else "k-1"
+    assert [key for key, _raw in listed] == [expected_key]
+    # No other family's table was written to.
+    assert [name for name, rows in pool.hub.tables.items() if rows] == [table]
+
+    await backend.delete(store_name, "k-1")
+    assert await backend.contains(store_name, "k-1") is False
+    assert pool.hub.tables[table] == {}
+
+
+async def test_listing_one_namespace_does_not_return_another_namespaces_records() -> None:
+    backend = PostgresConductorBackend(pool=ScalingPgPool())
+    await backend.initialize()
+    await backend.put_raw("registration_invitations", "inv-1", json.dumps({"n": 1}))
+    await backend.put_raw("dashboard_layouts", "inv-1", json.dumps({"n": 2}))
+
+    listed = await backend.list_all_raw("registration_invitations")
+
+    assert [(key, json.loads(raw)) for key, raw in listed] == [("inv-1", {"n": 1})]
+    await backend.delete("registration_invitations", "inv-1")
+    assert await backend.contains("dashboard_layouts", "inv-1") is True
+
+
+async def test_username_stays_unique_when_an_account_is_saved() -> None:
+    pool = ScalingPgPool()
+    backend = PostgresConductorBackend(pool=pool)
+    await backend.initialize()
+    alice = make_account("u-alice", "Alice")
+    assert await backend.put_model_unique("users", "u-alice", alice, ("username",)) is True
+
+    # The holder may be saved again, including with a changed permission set.
+    updated = alice.model_copy(update={"permissions": ["dags.write"]})
+    assert await backend.put_model_unique("users", "u-alice", updated, ("username",)) is True
+    raw = await backend.get_raw("users", "u-alice")
+    assert raw is not None and json.loads(raw)["permissions"] == ["dags.write"]
+
+    # Another account may not take the name in any letter case.
+    rival = make_account("u-rival", "ALICE")
+    assert await backend.put_model_unique("users", "u-rival", rival, ("username",)) is False
+    assert await backend.contains("users", "u-rival") is False
+    assert list(pool.hub.tables["conductor_users"]) == ["u-alice"]
+
+    bob = make_account("u-bob", "Bob")
+    assert await backend.put_model_unique("users", "u-bob", bob, ("username",)) is True
+
+
+async def test_first_account_to_claim_a_username_keeps_it() -> None:
+    backend = PostgresConductorBackend(pool=ScalingPgPool())
+    await backend.initialize()
+
+    first = make_account("u-first", "Contested")
+    second = make_account("u-second", "contested")
+
+    assert await backend.put_model_if_unique("users", "u-first", first, "username") is True
+    assert await backend.put_model_if_unique("users", "u-second", second, "username") is False
+    assert await backend.contains("users", "u-second") is False
+
+
+async def test_claim_transaction_needs_both_claims_and_records() -> None:
+    backend = PostgresConductorBackend(pool=ScalingPgPool())
+    await backend.initialize()
+    claim = ("username_claims", "alice", json.dumps({"user_id": "u-1"}))
+    record = ("users", "u-1", json.dumps({"id": "u-1", "username": "alice"}))
+
+    with pytest.raises(ValueError, match="needs claims and records"):
+        await backend.put_raw_with_unique_claims([], [record])
+    with pytest.raises(ValueError, match="needs claims and records"):
+        await backend.put_raw_with_unique_claims([claim], [])
+    with pytest.raises(ValueError, match="needs claims and records"):
+        await backend.delete_raw_with_unique_claims([], [("users", "u-1")])
+    with pytest.raises(ValueError, match="needs claims and records"):
+        await backend.delete_raw_with_unique_claims([("username_claims", "alice", "u-1")], [])
+
+
+async def test_lost_claim_or_record_conflict_rolls_the_whole_allocation_back() -> None:
+    pool = ScalingPgPool()
+    backend = PostgresConductorBackend(pool=pool)
+    await backend.initialize()
+    claim = ("username_claims", "alice", json.dumps({"user_id": "u-1"}))
+    record = ("users", "u-1", json.dumps({"id": "u-1", "username": "alice"}))
+    assert await backend.put_raw_with_unique_claims([claim], [record]) is True
+
+    # The claim is already held: nothing of the rival allocation is written.
+    rival_claim = ("username_claims", "alice", json.dumps({"user_id": "u-2"}))
+    rival_record = ("users", "u-2", json.dumps({"id": "u-2", "username": "alice2"}))
+    assert await backend.put_raw_with_unique_claims([rival_claim], [rival_record]) is False
+    assert await backend.contains("users", "u-2") is False
+
+    # A free claim whose account row collides is rolled back with its claim.
+    free_claim = ("username_claims", "bob", json.dumps({"user_id": "u-1"}))
+    assert await backend.put_raw_with_unique_claims([free_claim], [record]) is False
+    assert await backend.contains("username_claims", "bob") is False
+    held = await backend.get_raw("username_claims", "alice")
+    assert held is not None and json.loads(held) == {"user_id": "u-1"}
+
+
+async def test_rollback_releases_a_claim_only_for_the_account_that_holds_it() -> None:
+    pool = ScalingPgPool()
+    backend = PostgresConductorBackend(pool=pool)
+    await backend.initialize()
+    await backend.put_raw_with_unique_claims(
+        [("username_claims", "alice", json.dumps({"user_id": "u-1"}))],
+        [("users", "u-1", json.dumps({"id": "u-1", "username": "alice"}))],
+    )
+
+    async def _rollback(claim_key: str, owner: str) -> bool:
+        return await backend.delete_raw_with_unique_claims(
+            [("username_claims", claim_key, owner)], [("users", "u-1")]
+        )
+
+    assert await _rollback("alice", "u-someone-else") is False
+    assert await _rollback("never-claimed", "u-1") is False
+    await backend.put_raw("username_claims", "listed", json.dumps(["u-1"]))
+    assert await _rollback("listed", "u-1") is False
+    pool.hub.tables["conductor_kv_records"][("username_claims", "garbled")] = {
+        "namespace": "username_claims",
+        "record_key": "garbled",
+        "payload": "{truncated",
+    }
+    assert await _rollback("garbled", "u-1") is False
+    assert await backend.contains("users", "u-1") is True
+    assert await backend.contains("username_claims", "alice") is True
+
+    assert await _rollback("alice", "u-1") is True
+    assert await backend.contains("users", "u-1") is False
+    assert await backend.contains("username_claims", "alice") is False
+
+
+# ---------------------------------------------------------------------------
+# PostgresConductorBackend: the session hot path
+# ---------------------------------------------------------------------------
+
+
+def _session_doc(user_id: str, created: datetime, active: datetime | None = None) -> str:
+    return json.dumps(
+        {
+            "user_id": user_id,
+            "created_at": created.isoformat(),
+            "last_activity_at": (active or created).isoformat(),
+        }
+    )
+
+
+async def test_expired_sessions_are_pruned_and_live_ones_kept() -> None:
+    pool = ScalingPgPool()
+    backend = PostgresConductorBackend(pool=pool)
+    await backend.initialize()
+    created = datetime(2030, 1, 1, 12, 0, 0, tzinfo=UTC)
+    await backend.put_raw("sessions", "cookie-stale", _session_doc("u-1", created))
+    await backend.put_raw(
+        "sessions", "cookie-fresh", _session_doc("u-1", created, created + timedelta(minutes=20))
+    )
+
+    cutoff = (created + timedelta(minutes=30)).timestamp()
+    assert await backend.prune_expired_sessions(cutoff) == 1
+
+    assert await backend.contains("sessions", "cookie-stale") is False
+    assert await backend.contains("sessions", "cookie-fresh") is True
+    assert await backend.prune_expired_sessions(cutoff) == 0
+    # With no cutoff given the wall clock decides: 2030 is still in the future.
+    assert await backend.prune_expired_sessions() == 0
+    assert await backend.contains("sessions", "cookie-fresh") is True
+
+
+@pytest.mark.parametrize("status", ["DELETE", "DELETE many", None])
+async def test_prune_reports_zero_when_the_driver_status_carries_no_count(status: Any) -> None:
+    class _StatusConn:
+        async def execute(self, _sql: str, *_args: Any) -> Any:
+            return status
+
+    class _StatusPool:
+        def acquire(self) -> Any:
+            class _Acquire:
+                async def __aenter__(self) -> _StatusConn:
+                    return _StatusConn()
+
+                async def __aexit__(self, *_exc: object) -> None:
+                    return None
+
+            return _Acquire()
+
+    backend = PostgresConductorBackend(pool=_StatusPool())
+
+    assert await backend.prune_expired_sessions(1.0) == 0
+
+
+async def test_session_and_account_are_loaded_together_by_cookie_value() -> None:
+    pool = ScalingPgPool()
+    backend = PostgresConductorBackend(pool=pool)
+    await backend.initialize()
+    account = make_account("u-alice", "alice", permissions=["dags.write"])
+    await backend.put_raw("users", "u-alice", account.model_dump_json())
+    created = datetime(2030, 1, 1, 12, 0, 0, tzinfo=UTC)
+    await backend.put_raw("sessions", "cookie-alice", _session_doc("u-alice", created))
+
+    loaded = await backend.get_session_with_user("cookie-alice")
+
+    assert loaded is not None
+    session, user = loaded
+    assert session["user_id"] == "u-alice"
+    assert session["created_at"] == created.isoformat()
+    assert user["username"] == "alice"
+    assert user["permissions"] == ["dags.write"]
+
+    assert await backend.get_session_with_user("") is None
+    assert await backend.get_session_with_user("cookie-unknown") is None
+    await backend.delete("users", "u-alice")
+    assert await backend.get_session_with_user("cookie-alice") is None
+
+
+@pytest.mark.parametrize(
+    ("session_payload", "user_payload", "resolves"),
+    [
+        ('{"user_id": "u-1", "created_at": "2030-01-01T00:00:00+00:00"}', '{"id": "u-1"}', True),
+        ("{truncated", '{"id": "u-1"}', False),
+        ('{"user_id": "u-1"}', '["not", "an", "object"]', False),
+        ('{"user_id": "u-1"}', None, False),
+        ({}, {"id": "u-1"}, False),
+    ],
+    ids=["json-text", "malformed-session", "non-object-account", "null-account", "empty-session"],
+)
+async def test_payloads_the_driver_returns_as_text_are_decoded_or_refused(
+    session_payload: Any, user_payload: Any, resolves: bool
+) -> None:
+    pool = ScalingPgPool()
+    backend = PostgresConductorBackend(pool=pool)
+    await backend.initialize()
+    pool.hub.tables["conductor_users"]["u-1"] = {
+        "id": "u-1",
+        "username": "one",
+        "payload": user_payload,
+    }
+    pool.hub.tables["conductor_sessions"][session_token_hash("cookie-1")] = {
+        "token_hash": session_token_hash("cookie-1"),
+        "user_id": "u-1",
+        "payload": session_payload,
+        "last_activity_at": 0.0,
+        "expires_at": 0.0,
+    }
+
+    loaded = await backend.get_session_with_user("cookie-1")
+
+    if resolves:
+        assert loaded == (
+            {"user_id": "u-1", "created_at": "2030-01-01T00:00:00+00:00"},
+            {"id": "u-1"},
+        )
+    else:
+        assert loaded is None
+
+
+async def test_activity_touch_only_moves_a_session_that_is_older_than_the_cutoff() -> None:
+    pool = ScalingPgPool()
+    backend = PostgresConductorBackend(pool=pool)
+    await backend.initialize()
+    created = datetime(2030, 1, 1, 12, 0, 0, tzinfo=UTC)
+    await backend.put_raw("sessions", "cookie-1", _session_doc("u-1", created))
+    later = created + timedelta(minutes=5)
+
+    async def _touch(session_key: str, cutoff: datetime) -> bool:
+        return await backend.touch_session_activity(
+            session_key,
+            activity_epoch=later.timestamp(),
+            activity_iso=later.isoformat(),
+            expires_at=(later + timedelta(minutes=30)).timestamp(),
+            previous_activity_cutoff_epoch=cutoff.timestamp(),
+        )
+
+    row = pool.hub.tables["conductor_sessions"][session_token_hash("cookie-1")]
+
+    # Activity newer than the cutoff is already recorded: nothing is written.
+    assert await _touch("cookie-1", created - timedelta(seconds=1)) is False
+    assert row["last_activity_at"] == created.timestamp()
+
+    assert await _touch("cookie-1", later - timedelta(minutes=1)) is True
+    assert row["last_activity_at"] == later.timestamp()
+    assert row["expires_at"] == (later + timedelta(minutes=30)).timestamp()
+    raw = await backend.get_raw("sessions", "cookie-1")
+    assert raw is not None and json.loads(raw)["last_activity_at"] == later.isoformat()
+
+    assert await _touch("", later) is False
+    assert await _touch("cookie-unknown", later + timedelta(hours=1)) is False
+
+
+async def test_deleting_a_session_removes_only_that_session() -> None:
+    pool = ScalingPgPool()
+    backend = PostgresConductorBackend(pool=pool)
+    await backend.initialize()
+    created = datetime(2030, 1, 1, 12, 0, 0, tzinfo=UTC)
+    await backend.put_raw("sessions", "cookie-laptop", _session_doc("u-1", created))
+    await backend.put_raw("sessions", "cookie-phone", _session_doc("u-1", created))
+
+    await backend.delete_session("")
+    assert len(pool.hub.tables["conductor_sessions"]) == 2
+
+    await backend.delete_session("cookie-laptop")
+
+    assert await backend.contains("sessions", "cookie-laptop") is False
+    assert await backend.contains("sessions", "cookie-phone") is True
+
+
+# ---------------------------------------------------------------------------
+# The synchronous facade over the PostgreSQL backend
+# ---------------------------------------------------------------------------
+
+
+async def test_sync_facade_refuses_to_block_the_loop_it_is_bound_to() -> None:
+    backend = PostgresConductorBackend(pool=ScalingPgPool())
+    await backend.initialize()
+    facade = backend.as_sync_store(loop=asyncio.get_running_loop())
+
+    with pytest.raises(RuntimeError, match="called on the running event loop"):
+        facade.get_raw("users", "u-1")
+
+    # The same call from a worker thread is served by that loop.
+    await asyncio.to_thread(facade.put_raw, "notes", "n-1", json.dumps({"text": "hello"}))
+    assert await asyncio.to_thread(facade.get_raw, "notes", "n-1") == json.dumps({"text": "hello"})
+    assert await asyncio.to_thread(facade.get_raw, "notes", "n-missing") is None
+
+
+def test_sync_facade_drives_an_idle_loop_it_was_given() -> None:
+    loop = asyncio.new_event_loop()
+    try:
+        backend = PostgresConductorBackend(pool=ScalingPgPool())
+        facade = backend.as_sync_store(loop=loop)
+
+        facade.initialize()
+        facade.put_raw("notes", "n-1", json.dumps({"text": "hello"}))
+
+        assert facade.contains("notes", "n-1") is True
+        assert facade.list_all_raw("notes") == [("n-1", json.dumps({"text": "hello"}))]
+    finally:
+        loop.close()
+
+
+def test_sync_facade_serves_models_and_atomic_claims_without_a_loop() -> None:
+    pool = ScalingPgPool()
+    facade = PostgresConductorBackend(pool=pool).as_sync_store()
+    assert facade.backend_kind == "postgres"
+    facade.initialize()
+
+    alice = make_account("u-alice", "Alice")
+    facade.put("users", "u-alice", alice)
+    loaded = facade.get("users", "u-alice", HiveAccount)
+    assert loaded is not None and loaded.username == "Alice"
+    assert facade.get("users", "u-missing", HiveAccount) is None
+    assert [account.id for account in facade.list_all("users", HiveAccount)] == ["u-alice"]
+
+    assert facade.put_model_unique("users", "u-alice", alice, ("username",)) is True
+    rival = make_account("u-rival", "alice")
+    assert facade.put_model_unique("users", "u-rival", rival, ("username",)) is False
+    assert facade.put_model_if_unique("users", "u-rival", rival, "username") is False
+    bob = make_account("u-bob", "Bob")
+    assert facade.put_model_if_unique("users", "u-bob", bob, "username") is True
+
+    claim = ("username_claims", "carol", json.dumps({"user_id": "u-carol"}))
+    record = ("users", "u-carol", make_account("u-carol", "Carol").model_dump_json())
+    assert facade.put_raw_with_unique_claims([claim], [record]) is True
+    assert facade.put_raw_with_unique_claims([claim], [record]) is False
+    assert (
+        facade.delete_raw_with_unique_claims(
+            [("username_claims", "carol", "u-not-carol")], [("users", "u-carol")]
+        )
+        is False
+    )
+    assert (
+        facade.delete_raw_with_unique_claims(
+            [("username_claims", "carol", "u-carol")], [("users", "u-carol")]
+        )
+        is True
+    )
+    assert facade.contains("users", "u-carol") is False
+
+    facade.delete("users", "u-bob")
+    assert sorted(pool.hub.tables["conductor_users"]) == ["u-alice"]
