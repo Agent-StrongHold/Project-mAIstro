@@ -13,6 +13,7 @@ from maistro.decisions import (
     RoutingCandidate,
     RoutingMode,
 )
+from maistro.decisions.linear_ts import LinearThompsonSamplingHead
 from maistro.decisions.preference_store import InMemoryPreferenceStore
 from maistro.decisions.types import DecisionFamily
 
@@ -98,7 +99,6 @@ async def record_feedback(
     )
     await _preference_store.append_feedback(event)
     head = await _preference_store.load_head(user_id)
-    from maistro.decisions.linear_ts import LinearThompsonSamplingHead
 
     ts = LinearThompsonSamplingHead(feature_dim=8)
     updated = ts.rank1_update(head, list(event.features), reward=reward)

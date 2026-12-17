@@ -147,7 +147,6 @@
         "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'TURN_END'",
         "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'TURN_START'",
         "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'USER_INTAKE'",
-        "packages/maistro-core/src/maistro/builders/packs/schema.py::unused variable 'tools_allow'",
         "packages/maistro-core/src/maistro/builders/worktree_resume.py::unused variable 'files_salvaged'",
         "packages/maistro-core/src/maistro/builders/worktree_resume.py::unused variable 'salvage_tree_digest'",
         "packages/maistro-core/src/maistro/capabilities/slots/self_repair.py::unused variable 'symptom'",

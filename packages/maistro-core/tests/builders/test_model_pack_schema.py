@@ -5,8 +5,9 @@ from __future__ import annotations
 import pytest
 
 from maistro.builders.packs.compile import compile_pack
-from maistro.builders.packs.policy import tool_permitted_for_profile
+from maistro.builders.packs.policy import tool_allowed_by_pack, tool_permitted_for_profile
 from maistro.builders.packs.schema import ModelPackManifest, PackTrust, validate_pack_chain
+from maistro.builders.tool_dispatch import BuildersTurnContext, gate_tool
 
 
 def _manifest(**kwargs: object) -> ModelPackManifest:
@@ -34,6 +35,51 @@ def test_inferred_pack_blocks_mutating_tool_in_auto_autonomy() -> None:
 def test_verified_pack_allows_mutating_tools_in_auto() -> None:
     profile = compile_pack(_manifest(), files={"prompt.md": "prompt"})
     assert tool_permitted_for_profile(profile, "write_file", autonomy="auto") is True
+
+
+@pytest.mark.ac("SPEC-121526-2cb5/AC-4")
+def test_a_verified_pack_with_an_explicit_allowlist_loses_every_other_tool() -> None:
+    profile = compile_pack(_manifest(tools_allow=["read_file"]), files={"prompt.md": "prompt"})
+    assert profile.tools_allow == frozenset({"read_file"})
+    assert tool_permitted_for_profile(profile, "read_file", autonomy="auto") is True
+    for denied in ("write_file", "edit_file", "run_command", "search"):
+        assert tool_permitted_for_profile(profile, denied, autonomy="auto") is False
+        assert tool_permitted_for_profile(profile, denied, autonomy="supervised") is False
+    assert tool_allowed_by_pack(profile, "write_file") is False
+
+
+@pytest.mark.ac("SPEC-121526-2cb5/AC-4")
+def test_an_empty_allowlist_allows_no_tool_and_no_allowlist_restricts_nothing() -> None:
+    none_allowed = compile_pack(_manifest(tools_allow=[]), files={"prompt.md": "prompt"})
+    assert none_allowed.tools_allow == frozenset()
+    assert tool_permitted_for_profile(none_allowed, "read_file") is False
+    unrestricted = compile_pack(_manifest(), files={"prompt.md": "prompt"})
+    assert unrestricted.tools_allow is None
+    assert tool_permitted_for_profile(unrestricted, "run_command") is True
+
+
+@pytest.mark.ac("SPEC-121526-2cb5/AC-4")
+def test_an_allowlist_only_narrows_an_inferred_pack_never_widens_it() -> None:
+    profile = compile_pack(
+        _manifest(trust=PackTrust.INFERRED, tools_allow=["read_file", "write_file"]),
+        files={"prompt.md": "prompt"},
+    )
+    assert tool_permitted_for_profile(profile, "read_file", autonomy="auto") is True
+    # Listed, but still a mutating tool from an inferred pack under auto autonomy.
+    assert tool_permitted_for_profile(profile, "write_file", autonomy="auto") is False
+    assert tool_permitted_for_profile(profile, "write_file", autonomy="supervised") is True
+    # Not listed: refused whatever the autonomy.
+    assert tool_permitted_for_profile(profile, "run_command", autonomy="supervised") is False
+
+
+@pytest.mark.ac("SPEC-121526-2cb5/AC-4")
+def test_the_dispatch_gate_names_the_allowlist_when_it_refuses_a_tool() -> None:
+    profile = compile_pack(_manifest(tools_allow=["read_file"]), files={"prompt.md": "prompt"})
+    ctx = BuildersTurnContext(profile=profile, autonomy="auto")
+    assert gate_tool("read_file", ctx) is None
+    refused = gate_tool("run_command", ctx)
+    assert refused is not None
+    assert "does not allow run_command" in refused
 
 
 @pytest.mark.ac("SPEC-121526-2cb5/AC-5")

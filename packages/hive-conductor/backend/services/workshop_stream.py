@@ -37,6 +37,7 @@ from services.attention import (
 )
 from services.dag_run_inspection import list_visible_runs, visible_run_detail
 from services.dag_run_store import MAX_RUNS
+from services.stacked_run_decisions import STACKED_RUN_SOURCE_KIND
 from services.workshop_events import (
     collect_workspace_quota_pace,
     default_workshop_event_bus,
@@ -93,7 +94,7 @@ _SECRET_VALUE_RE = re.compile(
 _GATE_ATTENTION_KINDS: frozenset[str] = frozenset(
     {
         "hitl_node_run",
-        "stacked_dependent_runs",
+        STACKED_RUN_SOURCE_KIND,
         "builders_repair_exhausted",
         "evolve_pack_promotion",
         "mandatory_effect_approval",

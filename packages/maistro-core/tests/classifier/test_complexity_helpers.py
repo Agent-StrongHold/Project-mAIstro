@@ -95,9 +95,11 @@ class TestPlannerModelTier:
 
 class TestComplexityExactBoundaries:
     def test_estimate_complexity_word_count_and_signal_boundaries(self) -> None:
-        # Short prompts are not hard-clamped to simple (SPEC-121626-c4b4 AC-4); code task_type still moderates.
-        assert estimate_complexity(" ".join(["word"] * 14), "code") == "moderate"
-        assert estimate_complexity(" ".join(["word"] * 15), "code") == "moderate"
+        # There is no 15-word cutoff any more (SPEC-121626-c4b4/AC-4): the task type
+        # moderates a short prompt exactly as it does a longer one.
+        for words in (14, 15):
+            assert estimate_complexity(" ".join(["word"] * words), "code") == "moderate"
+            assert estimate_complexity(" ".join(["word"] * words), "chat") == "simple"
 
         # 80 words (no signals, chat) -> simple; 81 words -> moderate
         assert estimate_complexity(" ".join(["word"] * 80), "chat") == "simple"
