@@ -108,7 +108,8 @@ missing.
 
 - Behavioral AC tests under `packages/maistro-core/tests/decisions/`.
 - Formal invariants in `formal/models/test_decision_engine_invariants.py`.
-- Mutation targets in `quality/mutation-critical-files.json`.
+- `router/scorer.py`, where the bounded multiplier enters the score, is already listed in
+  `quality/mutation-critical-files.json`; the `maistro/decisions/` modules are not listed yet.
 
 ## Open questions
 
