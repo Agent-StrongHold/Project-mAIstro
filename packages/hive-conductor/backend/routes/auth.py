@@ -122,11 +122,25 @@ async def _run_store_op(fn: Callable[[], _R]) -> _R:
 #: unbounded one lets a request make its own limiter write fail.
 _SHARED_KEY_PART_MAX = 128
 
+#: An overlong part is replaced by a stretched digest (PBKDF2-HMAC-SHA256), the
+#: same derivation services/airtable_cache.py uses for its fingerprints, so a key
+#: read back out of the limiter store is no cheap oracle for the name or address
+#: it stands for. The salt is fixed rather than drawn per process: every pod must
+#: derive the same key for the same caller, or the shared budgets stop being shared.
+_SHARED_KEY_PART_SALT = b"maistro.hive.auth.shared-rate-limit-key.v1"
+_SHARED_KEY_PART_ITERATIONS = 10_000
+
 
 def _bounded_key_part(value: str) -> str:
     if len(value) <= _SHARED_KEY_PART_MAX:
         return value
-    return "sha256:" + hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        value.encode("utf-8", "replace"),
+        _SHARED_KEY_PART_SALT,
+        _SHARED_KEY_PART_ITERATIONS,
+    )
+    return "pbkdf2:" + digest.hex()
 
 
 def _shared_scope_keys(action: str, client_key: str, account: str) -> tuple[str, str, str]:

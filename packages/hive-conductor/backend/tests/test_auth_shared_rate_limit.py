@@ -300,6 +300,25 @@ def test_an_overlong_name_or_address_is_hashed_into_a_short_bucket_key(action: s
     assert auth_routes._shared_scope_keys(action, long_address + "x", long_name)[0] != client_key
 
 
+def test_an_overlong_part_maps_to_the_same_stretched_key_on_every_pod() -> None:
+    # Spelled out from literals, not read from the module: a per-process salt or
+    # a bare fast digest would pass a self-comparison but not this one.
+    import hashlib
+
+    long_name = "n" * 5000
+    expected = hashlib.pbkdf2_hmac(
+        "sha256",
+        long_name.encode("utf-8"),
+        b"maistro.hive.auth.shared-rate-limit-key.v1",
+        10_000,
+    ).hex()
+
+    _, account_key, _ = auth_routes._shared_scope_keys("login", "203.0.113.9", long_name)
+
+    assert account_key == f"auth:login:a:pbkdf2:{expected}"
+    assert hashlib.sha256(long_name.encode("utf-8")).hexdigest() not in account_key
+
+
 def test_an_overlong_username_still_spends_the_cluster_wide_budget() -> None:
     limiter = _StoreKeyLimitLimiter()
     auth_routes.configure_auth_rate_limiter(limiter)

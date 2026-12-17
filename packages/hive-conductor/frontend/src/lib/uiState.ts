@@ -237,7 +237,7 @@ export function suppressLandingSuggestion(path: string): void {
 export interface LandingTriggerWindow {
   addEventListener(type: string, listener: (event: Event) => void): void;
   removeEventListener(type: string, listener: (event: Event) => void): void;
-  setTimeout(handler: () => void, timeout?: number): number;
+  setTimeout(handler: () => void, timeout?: number): number; // DevSkim: ignore DS172411 until 2027-12-31 — type signature only; the handler is a function, never a string
   clearTimeout(id: number): void;
 }
 
@@ -276,7 +276,7 @@ export function subscribeLandingSuggestionTriggers(
 
   let wasHidden = doc ? doc.hidden : false;
   // Deferred so a caller's first refresh is not synchronous in its effect body.
-  const boot = win.setTimeout(() => onRefresh(), 0);
+  const boot = win.setTimeout(() => onRefresh(), 0); // DevSkim: ignore DS172411 until 2027-12-31 — fixed callback, no string or request data reaches the timer
   const onStorage = (event: Event) => {
     if (isLandingStorageKey((event as StorageEvent).key ?? null)) onRefresh();
   };
