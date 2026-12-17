@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import copy
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,8 +29,10 @@ from models.schemas import HiveAccount
 from routes import auth as auth_routes
 from routes.health import _persistence_status
 from services import conductor_persistence as cp_mod
+from services import dag_run_store as dag_run_store_mod
 from services import foundation as foundation_mod
-from services import profile_store, registration_policy, settings_store
+from services import interaction_invitations, profile_store, registration_policy, settings_store
+from services import node_metrics_store as node_metrics_store_mod
 from services.conductor_persistence import (
     ConductorStateBackend,
     PostgresConductorBackend,
@@ -651,9 +655,54 @@ def test_shared_rate_limiter_enforces_login_limit_across_independent_throttles()
         auth_routes._LOGIN_THROTTLE = prev_login_throttle
 
 
+@contextmanager
+def _preserved_conductor_process_state() -> Iterator[None]:
+    """Put back every piece of process state a real ``Foundation.start`` rebinds.
+
+    Starting the Foundation against PostgreSQL rebinds every store in
+    ``stores`` to a backend that keeps no local cache, which empties each
+    store's in-memory rows, and replaces the record stores and the run and
+    metrics projections. The rest of the suite shares those module-level
+    stores (the session-scoped logged-in clients live in ``stores.sessions``),
+    so all of it is restored, not only the rows this test reads.
+    """
+    all_stores = [*stores._all_model_stores, *stores._all_json_stores]
+    # The container object is kept as well as its rows: the audit store's is an
+    # indexed mapping, not a dict, and must be refilled rather than replaced.
+    store_state = [
+        (store, store._data, dict(store._data), store._persisted) for store in all_stores
+    ]
+    prev_persisted = stores._persisted
+    prev_descriptor = stores._backend_descriptor
+    prev_limiter = auth_routes.get_auth_rate_limiter()
+    prev_settings = settings_store._store
+    prev_profiles = profile_store._store
+    prev_reg = registration_policy._store
+    prev_invitations = interaction_invitations._store
+    prev_dag_runs = dag_run_store_mod._global_store
+    prev_metrics = node_metrics_store_mod.get_store()
+    try:
+        yield
+    finally:
+        stores.configure_persistence(prev_persisted, prev_descriptor)
+        for store, container, rows, persisted in store_state:
+            store._persisted = persisted
+            container.clear()
+            container.update(rows)
+            store._data = container
+        settings_store.reset(store=prev_settings)
+        profile_store.reset(store=prev_profiles)
+        registration_policy.reset(store=prev_reg)
+        interaction_invitations.reset(store=prev_invitations)
+        dag_run_store_mod._global_store = prev_dag_runs
+        node_metrics_store_mod.set_store(prev_metrics)
+        auth_routes.configure_auth_rate_limiter(prev_limiter)
+
+
 async def test_foundation_postgres_startup_and_health_ack_mode(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    authed_client: TestClient,
 ) -> None:
 
     db = _FakePgDatabase()
@@ -671,42 +720,45 @@ async def test_foundation_postgres_startup_and_health_ack_mode(
 
     assert resolve_conductor_database_url() == "postgresql://user:pass@localhost:5432/maistro"
 
-    prev_persisted = stores._persisted
-    prev_users_data = dict(stores.users._data)
-    prev_limiter = auth_routes.get_auth_rate_limiter()
-    prev_settings = settings_store._store
-    prev_profiles = profile_store._store
-    prev_reg = registration_policy._store
+    rows_before = {
+        store._store_name: dict(store._data)
+        for store in (*stores._all_model_stores, *stores._all_json_stores)
+    }
+    assert rows_before["sessions"], "the logged-in suite client must hold a session"
 
-    fnd = foundation_mod.Foundation()
-    try:
-        settings = SimpleNamespace(
-            conductor_data_dir=str(tmp_path),
-            conductor_vault_path="",
-            conductor_identity_path="",
-            conductor_state_db="",
-            conductor_admin_public_key="",
-            conductor_user_public_key="",
-        )
-        await fnd.start(settings)  # type: ignore[arg-type]
-        assert fnd.state_available is True
-        assert isinstance(fnd.state_backend, PostgresConductorBackend)
-        assert isinstance(fnd.rate_limiter, PostgresRateLimiter)
-        assert auth_routes.get_auth_rate_limiter() is fnd.rate_limiter
+    with _preserved_conductor_process_state():
+        fnd = foundation_mod.Foundation()
+        try:
+            settings = SimpleNamespace(
+                conductor_data_dir=str(tmp_path),
+                conductor_vault_path="",
+                conductor_identity_path="",
+                conductor_state_db="",
+                conductor_admin_public_key="",
+                conductor_user_public_key="",
+            )
+            await fnd.start(settings)  # type: ignore[arg-type]
+            assert fnd.state_available is True
+            assert isinstance(fnd.state_backend, PostgresConductorBackend)
+            assert isinstance(fnd.rate_limiter, PostgresRateLimiter)
+            assert auth_routes.get_auth_rate_limiter() is fnd.rate_limiter
 
-        status = _persistence_status()
-        assert status["ack"] == "postgres-commit"
-        assert status["families"]["model_json_stores"] == "durable-ack"
-        assert status["families"]["settings"] == "durable-ack"
-        assert status["families"]["profiles"] == "durable-ack"
-        assert status["families"]["registration_policy"] == "durable-ack"
-    finally:
-        await fnd.stop()
-        assert auth_routes.get_auth_rate_limiter() is None
-        stores.configure_persistence(prev_persisted)
-        stores.users._data.clear()
-        stores.users._data.update(prev_users_data)
-        settings_store.reset(store=prev_settings)
-        profile_store.reset(store=prev_profiles)
-        registration_policy.reset(store=prev_reg)
-        auth_routes.configure_auth_rate_limiter(prev_limiter)
+            status = _persistence_status()
+            assert status["ack"] == "postgres-commit"
+            assert status["families"]["model_json_stores"] == "durable-ack"
+            assert status["families"]["settings"] == "durable-ack"
+            assert status["families"]["profiles"] == "durable-ack"
+            assert status["families"]["registration_policy"] == "durable-ack"
+        finally:
+            await fnd.stop()
+            assert auth_routes.get_auth_rate_limiter() is None
+
+    # The suite shares these module-level stores: every row another test put
+    # there is back, and the session the suite's client logged in with still
+    # resolves.
+    rows_after = {
+        store._store_name: dict(store._data)
+        for store in (*stores._all_model_stores, *stores._all_json_stores)
+    }
+    assert rows_after == rows_before
+    assert authed_client.get("/v1/auth/whoami").status_code == 200
