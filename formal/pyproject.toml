@@ -11,6 +11,10 @@ dependencies = [
     "hypothesis>=6.130",
     "pytest>=8.0",
     "pytest-timeout>=2.3",
+    # The concurrency models are `async def` tests run under asyncio_mode = "auto"
+    # (below). This job installs with pip, not `uv sync`, so the plugin has to be
+    # named here. Floor matches the root dev extra.
+    "pytest-asyncio>=0.25",
     "pydantic>=2.0",
     # The server middleware and cross-package suites drive real ASGI apps through
     # fastapi.testclient, which needs httpx. Floors match maistro-core's `asgi` extra.

@@ -9,7 +9,8 @@ Implements Slice 2A of the Fleet & Factory Builders integration
   ``signature``.
 - :class:`GrantSignatureVerifier`, :func:`sign_delegation_grant`,
   :func:`verify_grant_signature`, :class:`HmacGrantSignatureVerifier`:
-  HMAC-SHA256 signing and constant-time verification using caller-supplied keys.
+  HMAC-SHA256 signing and verification using caller-supplied keys; the
+  comparison never exits early on a mismatch.
 - :func:`validate_delegation_grant`: fail-closed, model-independent validation
   (even for ``model_construct``-created instances or untrusted mappings).
 - :data:`APPROVAL_REQUIRED_EFFECTS`, :func:`requires_human_approval`,
@@ -220,7 +221,7 @@ def sign_delegation_grant(grant: DelegationGrant, *, key: bytes) -> DelegationGr
 
 
 def verify_grant_signature(grant: DelegationGrant, *, key: bytes) -> bool:
-    """Verify *grant*'s HMAC-SHA256 signature in constant time."""
+    """Verify *grant*'s HMAC-SHA256 signature without an early-exit comparison."""
     # SECURITY-REVIEW: Uses hmac.compare_digest to prevent timing side channels.
     raw_key = _require_non_empty_key(key)
     if not isinstance(grant.signature, str) or not grant.signature.startswith(_HMAC_PREFIX):

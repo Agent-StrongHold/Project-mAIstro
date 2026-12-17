@@ -270,7 +270,10 @@ class _SessionConsolidationMachine(RuleBasedStateMachine):
                 prev = self._durable_expected_live[row.memory_id]
                 floor = clamp_weight(row.tier, float("-inf"))
                 assert row.weight >= floor - 1e-9
-                assert row.weight <= prev.weight + 1e-9
+                # tick_decay clamps to the tier floor, so a row that a
+                # contradiction penalty left below its floor is lifted back to
+                # the floor by the sweep; every other row only ever loses weight.
+                assert row.weight <= max(prev.weight, floor) + 1e-9
                 self._durable_expected_live[row.memory_id] = row
 
     @invariant()
@@ -303,7 +306,12 @@ class _SessionConsolidationMachine(RuleBasedStateMachine):
                 assert r.user_id == uid
                 assert not r.deleted
                 assert r.memory_id not in self._durable_expected_deleted
-                assert r.weight >= clamp_weight(r.tier, float("-inf")) - 1e-9
+                # A contradiction penalty floors at zero, not at the tier floor
+                # (apply_contradiction, pinned by the core suite's
+                # test_apply_contradiction_exact_subtraction_and_zero_floor), so
+                # only rows never flagged for review are held to the tier floor.
+                floor = 0.0 if r.flagged_for_review else clamp_weight(r.tier, float("-inf"))
+                assert r.weight >= floor - 1e-9
             observed_ids.update(ids)
 
         # 3) Unrelated user inside org-a sees ZERO private USER-scoped consolidated rows.
