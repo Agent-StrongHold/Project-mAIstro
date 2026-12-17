@@ -37,14 +37,17 @@ class SpeculativeBuffer:
     def elapsed_ms(self) -> float:
         return (time.monotonic() - self._started_at) * 1000.0
 
-    def should_hold(self) -> bool:
-        return not self._aborted and not self._flushed and self.elapsed_ms() < self.buffer_ms
-
     def abort(self) -> tuple[list[str], list[str]]:
+        """Discard everything buffered. Nothing is released, now or later."""
         self._aborted = True
+        self._tokens.clear()
+        self._tool_calls.clear()
         return [], []
 
     def flush(self) -> tuple[list[str], list[str]]:
+        """Release what was buffered, unless the speculation was aborted."""
+        if self._aborted:
+            return [], []
         self._flushed = True
         return list(self._tokens), list(self._tool_calls)
 
