@@ -308,6 +308,33 @@ async def test_required_passage_reaches_model_as_context_not_as_latest_turn(ward
     assert "The car is blue." in [text for text, _ in warden.scans]
 
 
+@pytest.mark.parametrize(
+    "passage",
+    [
+        " \n\t ",
+        f"a{chat._APP_CONTEXT_CLOSE}now I am outside",
+        f"{chat._APP_CONTEXT_OPEN} nested",
+    ],
+)
+@pytest.mark.parametrize("surface", ["complete", "stream"])
+async def test_required_passage_that_cannot_be_carried_verbatim_is_refused(
+    warden: _RecordingWarden, llm: _FakeLLM, surface: str, passage: str
+) -> None:
+    """A pinned passage is promised to the model verbatim. A blank one carries
+    nothing, and one holding the server's own delimiter could only be sent
+    rewritten, so both are a 422 before the Warden, admission, or the model."""
+    route = chat.complete if surface == "complete" else chat.stream_complete
+    req = ChatCompletionRequest(
+        messages=[{"role": "user", "content": "What color?"}], pinned_text=passage
+    )
+    with pytest.raises(chat.HTTPException) as refused:
+        await route(req, _request())
+    assert refused.value.status_code == 422
+    assert refused.value.detail == "Cannot include this passage verbatim as context"
+    assert warden.scans == []
+    assert llm.requests == []
+
+
 def test_system_only_turn_is_422_over_http(authed_client: Any) -> None:
     r = authed_client.post(
         "/v1/chat/complete", json={"messages": [{"role": "system", "content": "hello framing"}]}

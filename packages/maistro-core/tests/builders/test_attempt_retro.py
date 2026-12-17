@@ -23,6 +23,11 @@ from maistro.builders.retro import (
     render_prior_attempts_context,
     retro_telemetry_counts,
 )
+from maistro.builders.verifier import (
+    VERIFICATION_REPORT_EVIDENCE_KEY,
+    VerificationReport,
+    VerificationVerdict,
+)
 from maistro.graph.durable_runs import (
     CanonicalDurableRunStore,
     InMemoryGraphContinuationStore,
@@ -442,6 +447,342 @@ async def test_interactive_turn_executor_injects_prior_retros_and_mines_failure(
     node_runs = await run_store.list_node_runs(turn_result.run_id)
     attempts = await run_store.list_attempts(node_runs[0].node_run_id)
     assert ATTEMPT_RETRO_EVIDENCE_KEY in _attempt_metadata(attempts[0].result)
+
+
+# ── Stage retro inputs the run context can carry ─────────────────────────────
+
+
+class _OneStageDispatcher:
+    """Answers the single ``implement`` stage with one fixed result."""
+
+    def __init__(self, result: DispatchResult) -> None:
+        self._result = result
+        self.prompts: list[str] = []
+
+    def supports(self, agent_name: str, node_name: str) -> bool:
+        return True
+
+    async def run(
+        self,
+        *,
+        run_id: str,
+        node_name: str,
+        agent_name: str,
+        prompt: str,
+        context: RunContext,
+    ) -> DispatchResult:
+        self.prompts.append(prompt)
+        return self._result
+
+
+def _one_stage_dag() -> BuildersDAG:
+    return BuildersDAG(
+        stages=(
+            StageSpec(
+                name="implement",
+                agent_name="mason",
+                role=AgentRole.CODER,
+                prompt_template="Implement {title}",
+            ),
+        ),
+        edges=(),
+    )
+
+
+async def _run_one_stage(
+    dispatcher: _OneStageDispatcher, params: dict[str, Any]
+) -> tuple[Any, list[dict[str, Any]]]:
+    """Run the one-stage DAG canonically; return its result and Attempt metadata."""
+    project_store = InMemoryProjectScopeStore()
+    workspace_id = "ws-retro-inputs"
+    project = await project_store.create_root(workspace_id)
+    run_store = InMemoryRunStore(project_store=project_store)
+    durable_store = CanonicalDurableRunStore(run_store, InMemoryGraphContinuationStore())
+    result = await run_builders_dag(
+        _one_stage_dag(),
+        dispatcher,
+        params=params,
+        run_store=run_store,
+        durable_store=durable_store,
+        workspace_id=workspace_id,
+        project_id=project.project_id,
+    )
+    assert result.run.canonical_run_id is not None
+    return result, await _persisted_attempt_metadata(run_store, result.run.canonical_run_id)
+
+
+async def _persisted_attempt_metadata(
+    run_store: InMemoryRunStore, canonical_run_id: str
+) -> list[dict[str, Any]]:
+    persisted: list[dict[str, Any]] = []
+    for node_run in await run_store.list_node_runs(canonical_run_id):
+        for attempt in await run_store.list_attempts(node_run.node_run_id):
+            persisted.append(_attempt_metadata(attempt.result))
+    return persisted
+
+
+def _git_repo_with_pending_edit(root: Path) -> Path:
+    repo = root / "repo"
+    repo.mkdir()
+    for args in (
+        ("init",),
+        ("config", "user.email", "test@example.com"),
+        ("config", "user.name", "Tester"),
+    ):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    target = repo / "app.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "app.py"], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True
+    )
+    target.write_text("x = 2\ny = 3\n", encoding="utf-8")
+    return repo
+
+
+@pytest.mark.asyncio
+async def test_graph_executor_restores_prior_retros_from_serialized_attempt_evidence() -> None:
+    """Prior retros arrive as stored Attempt evidence, not only as live objects.
+
+    A resumed run reads them back from canonical evidence as plain dicts; an
+    entry that is neither a retro nor evidence is left out, not a crash.
+    """
+    prior = AttemptRetro(
+        run_id="run-prev",
+        attempt_id="att-prev",
+        outcome="failed",
+        source="mined",
+        what_didnt=("Old test failed",),
+        what_next=("Check fixture wiring",),
+    )
+    dispatcher = _OneStageDispatcher(DispatchResult(ok=True, output="Implemented change."))
+
+    result, _metadata = await _run_one_stage(
+        dispatcher,
+        {
+            "title": "Serialized retros",
+            "prior_attempt_retros": [prior.to_evidence_dict(), "not a retro", 42],
+        },
+    )
+
+    assert result.ok is True
+    assert len(dispatcher.prompts) == 1
+    assert "Prior Attempts Context" in dispatcher.prompts[0]
+    assert "Old test failed" in dispatcher.prompts[0]
+    assert "Check fixture wiring" in dispatcher.prompts[0]
+    assert "not a retro" not in dispatcher.prompts[0]
+    # The stage's own prompt still follows the injected context.
+    assert dispatcher.prompts[0].endswith("Implement Serialized retros")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("worktree_as", [Path, str], ids=["path", "str"])
+async def test_failed_stage_mines_its_retro_from_the_context_worktree_and_event_tail(
+    tmp_path: Path, worktree_as: Any
+) -> None:
+    """A failed stage's mined retro is built from what the run context holds.
+
+    The worktree (handed over as a ``Path`` or as its string form) supplies the
+    changed files, and the recorded event tail supplies what was tried.
+    """
+    repo = _git_repo_with_pending_edit(tmp_path)
+    dispatcher = _OneStageDispatcher(DispatchResult(ok=False, error="compile failed"))
+
+    result, metadata = await _run_one_stage(
+        dispatcher,
+        {
+            "title": "Mined inputs",
+            "worktree": worktree_as(repo),
+            "event_tail": [
+                {"op": "read_file", "target": "app.py", "ok": True},
+                {"tool": "pytest", "status": "failed", "error": "AssertionError on line 4"},
+            ],
+        },
+    )
+
+    assert result.ok is False
+    assert result.failure is not None
+    assert result.failure.kind == "stage_failed"
+    assert result.failure.detail == "compile failed"
+
+    retros = result.run.context["attempt_retros"]
+    assert retros
+    for retro in retros:
+        assert retro.source == "mined"
+        assert retro.outcome == "failed"
+        assert retro.files_changed == ("app.py",)
+        assert any("read_file: app.py" in item for item in retro.what_worked)
+        assert any("AssertionError" in item for item in retro.what_didnt)
+        assert "compile failed" in retro.what_didnt
+    # The same retro is the failed Attempt's canonical evidence.
+    persisted = [meta[ATTEMPT_RETRO_EVIDENCE_KEY] for meta in metadata if meta]
+    assert persisted
+    assert all(item["files_changed"] == ["app.py"] for item in persisted)
+
+
+class _TypedReportDispatcher:
+    """A verifier that records typed ``VerificationReport`` objects in the context."""
+
+    def __init__(self) -> None:
+        self.reports: list[VerificationReport] = []
+
+    def supports(self, agent_name: str, node_name: str) -> bool:
+        return True
+
+    async def run(
+        self,
+        *,
+        run_id: str,
+        node_name: str,
+        agent_name: str,
+        prompt: str,
+        context: RunContext,
+    ) -> DispatchResult:
+        if node_name == "implement":
+            return DispatchResult(ok=True, output="Implemented change.")
+        needs_repair = not self.reports
+        report = VerificationReport(
+            verdict=(
+                VerificationVerdict.NEEDS_REPAIR
+                if needs_repair
+                else VerificationVerdict.MERGE_READY
+            ),
+            findings=("Missing null check",) if needs_repair else (),
+            acceptance=(),
+            derived_acs=(),
+            ac_issues=(),
+            tree_digest_before="digest-a",
+            tree_digest_after="digest-a",
+            tampered=False,
+        )
+        self.reports.append(report)
+        context["verification_report"] = report
+        return DispatchResult(ok=True, output=f"verdict: {report.verdict.value}")
+
+
+@pytest.mark.asyncio
+async def test_typed_verification_report_feeds_the_mined_retro_and_attempt_evidence() -> None:
+    """A verifier that hands over a ``VerificationReport`` object is honoured.
+
+    Its findings reach the retro mined for the rejected attempt, and the report
+    itself is serialized onto the canonical Attempt — the same evidence a
+    verdict dict would have produced.
+    """
+    project_store = InMemoryProjectScopeStore()
+    workspace_id = "ws-typed-report"
+    project = await project_store.create_root(workspace_id)
+    run_store = InMemoryRunStore(project_store=project_store)
+    durable_store = CanonicalDurableRunStore(run_store, InMemoryGraphContinuationStore())
+    dag = BuildersDAG(
+        stages=(
+            StageSpec(
+                name="implement",
+                agent_name="mason",
+                role=AgentRole.CODER,
+                prompt_template="Implement {title}",
+            ),
+            StageSpec(
+                name="verify",
+                agent_name="verifier",
+                role=AgentRole.REVIEWER,
+                prompt_template="Verify {implement}",
+            ),
+        ),
+        edges=(("implement", "verify"),),
+        gates={"verify": verdict_gate(max_iterations=2)},
+        loop_targets={"verify": "implement"},
+    )
+    dispatcher = _TypedReportDispatcher()
+
+    result = await run_builders_dag(
+        dag,
+        dispatcher,
+        params={"title": "Typed report"},
+        run_store=run_store,
+        durable_store=durable_store,
+        workspace_id=workspace_id,
+        project_id=project.project_id,
+    )
+
+    assert result.ok is True
+    assert [report.verdict for report in dispatcher.reports] == [
+        VerificationVerdict.NEEDS_REPAIR,
+        VerificationVerdict.MERGE_READY,
+    ]
+    mined = [r for r in result.run.context["attempt_retros"] if r.outcome == "needs_repair"]
+    assert len(mined) == 1
+    assert "Missing null check" in mined[0].what_didnt
+    assert "Fix verification finding: Missing null check" in mined[0].what_next
+
+    assert result.run.canonical_run_id is not None
+    metadata = await _persisted_attempt_metadata(run_store, result.run.canonical_run_id)
+    persisted_reports = [
+        meta[VERIFICATION_REPORT_EVIDENCE_KEY]
+        for meta in metadata
+        if VERIFICATION_REPORT_EVIDENCE_KEY in meta
+    ]
+    assert dispatcher.reports[0].to_dict() in persisted_reports
+    assert dispatcher.reports[1].to_dict() in persisted_reports
+
+
+@pytest.mark.asyncio
+async def test_caller_owned_immutable_retro_history_is_read_but_never_rewritten() -> None:
+    """A caller may hand its retro history over as a tuple.
+
+    It still informs the prompt, and the stage's own retro still lands on the
+    canonical Attempt, but the executor does not replace the caller's sequence.
+    """
+    prior = AttemptRetro(
+        run_id="run-prev",
+        attempt_id="att-prev",
+        outcome="failed",
+        source="mined",
+        what_didnt=("Old test failed",),
+    )
+    history = (prior,)
+    dispatcher = _OneStageDispatcher(
+        DispatchResult(
+            ok=True,
+            output="Implemented change.\n## What I tried\n- Edited handler\n",
+        )
+    )
+
+    result, metadata = await _run_one_stage(
+        dispatcher, {"title": "Immutable history", "attempt_retros": history}
+    )
+
+    assert result.ok is True
+    assert "Old test failed" in dispatcher.prompts[0]
+    assert result.run.context["attempt_retros"] is history
+    assert history == (prior,)
+    persisted = [
+        meta[ATTEMPT_RETRO_EVIDENCE_KEY] for meta in metadata if ATTEMPT_RETRO_EVIDENCE_KEY in meta
+    ]
+    assert [item["what_tried"] for item in persisted] == [["Edited handler"]]
+    assert persisted[0]["source"] == "agent"
+
+
+@pytest.mark.asyncio
+async def test_disabled_retro_capture_fails_the_stage_without_retro_evidence() -> None:
+    """With retro capture switched off a failed stage still fails as itself.
+
+    Nothing is mined, nothing is added to the context, and the failed Attempt
+    carries no retro evidence.
+    """
+    dispatcher = _OneStageDispatcher(DispatchResult(ok=False, error="compile failed"))
+
+    result, metadata = await _run_one_stage(
+        dispatcher, {"title": "No retros", "_disable_retro_capture": True}
+    )
+
+    assert result.ok is False
+    assert result.failure is not None
+    assert result.failure.kind == "stage_failed"
+    assert result.failure.stage == "implement"
+    assert result.failure.detail == "compile failed"
+    assert "attempt_retros" not in result.run.context
+    assert metadata
+    assert all(ATTEMPT_RETRO_EVIDENCE_KEY not in meta for meta in metadata)
 
 
 # ── Hypothesis property tests ────────────────────────────────────────────────

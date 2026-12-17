@@ -43,12 +43,15 @@ from services import (
     worksurface_views,
 )
 from services.home_layouts import (
+    AdaptiveSlotsFullError,
     CompositionScope,
+    DirtyRegionConflictError,
     HomeLayout,
     LayoutConflictError,
     LayoutError,
     LayoutPersistenceError,
     PinnedRegionWriteError,
+    PlacementUndoConflictError,
     SlotRole,
 )
 from services.maistro_projects_scope import project_scope_store_or_unavailable
@@ -145,6 +148,41 @@ def _view_refuse(exc: Exception, what: str) -> HTTPException:
                 "expectedRevision": exc.expected,
                 "revision": exc.stored.revision,
                 "views": [v.model_dump(mode="json") for v in exc.stored.views],
+            },
+        )
+    if isinstance(exc, AdaptiveSlotsFullError):
+        return HTTPException(
+            status_code=409,
+            detail={
+                "code": "adaptive_slots_full",
+                "message": str(exc),
+                "choices": ["replace", "new_view", "cancel"],
+                "replaceable": exc.replaceable,
+                "dirtyBlocked": exc.dirty_blocked,
+                "lockedCount": exc.locked_count,
+                "revision": exc.stored.revision,
+                "regions": [r.model_dump(mode="json") for r in exc.stored.layout.regions],
+            },
+        )
+    if isinstance(exc, DirtyRegionConflictError):
+        return HTTPException(
+            status_code=409,
+            detail={
+                "code": "dirty_region_conflict",
+                "message": str(exc),
+                "regionId": exc.region_id,
+                "revision": exc.stored.revision,
+                "regions": [r.model_dump(mode="json") for r in exc.stored.layout.regions],
+            },
+        )
+    if isinstance(exc, PlacementUndoConflictError):
+        return HTTPException(
+            status_code=409,
+            detail={
+                "code": exc.code,
+                "message": str(exc),
+                "revision": exc.stored.revision,
+                "regions": [r.model_dump(mode="json") for r in exc.stored.layout.regions],
             },
         )
     if isinstance(exc, ValidationError):
@@ -256,6 +294,42 @@ class CloseViewBody(BaseModel):
 class ClearAdaptiveBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class PlaceAdaptiveBody(BaseModel):
+    """Governed 'bring it here' adaptive placement request (#2809).
+
+    Every module, representation, config and binding is validated against the
+    hosted module registry; arbitrary URLs and client-supplied operations have
+    nowhere to land.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    module: str = Field(min_length=1, max_length=64)
+    representation: str | None = None
+    config: dict[str, Any] = Field(default_factory=dict)
+    resourceType: str = "none"
+    resourceId: str | None = None
+    reason: str | None = Field(default=None, max_length=512)
+    replaceRegionId: str | None = Field(default=None, min_length=1, max_length=64)
+    dirtyRegionIds: list[str] = Field(default_factory=list, max_length=48)
+    forceNewSlot: bool = False
+    requestId: str | None = Field(default=None, min_length=1, max_length=128)
+    runId: str | None = Field(default=None, min_length=1, max_length=128)
+    expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class UndoAdaptiveBody(BaseModel):
+    """Surgical undo of one still-matching adaptive placement (#2809)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    undoToken: str = Field(min_length=1, max_length=64)
+    dirtyRegionIds: list[str] = Field(default_factory=list, max_length=48)
     expectedRevision: int | None = None
     idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
 
@@ -1211,6 +1285,121 @@ async def clear_project_view_adaptive(
     ) as exc:
         raise _view_refuse(exc, "clear adaptive") from exc
     return {"ok": True, **_layout_dict(record)}
+
+
+@router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/place")
+async def place_project_view_adaptive(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    body: PlaceAdaptiveBody,
+    request: Request,
+) -> dict[str, Any]:
+    """Governed 'bring it here' adaptive placement for one worksurface view (#2809).
+
+    Routes through `#2806`'s `compose_adaptive_scope` under `_save_lock`,
+    respects Lock protection and dirty-input boundaries, prefers an already
+    open matching panel, refuses silent eviction when both adaptive slots are
+    full, and returns a surgical undo token with provenance.
+    """
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        scope = worksurface_views.view_layout_scope_for_write(
+            workspace_id, project_id, view_id, owner_id=user_id
+        )
+        outcome = home_layouts.place_adaptive_scope(
+            scope,
+            module=body.module,
+            representation=body.representation,
+            config=body.config,
+            resource_type=body.resourceType,
+            resource_id=body.resourceId,
+            reason=body.reason,
+            replace_region_id=body.replaceRegionId,
+            dirty_region_ids=set(body.dirtyRegionIds),
+            force_new_slot=body.forceNewSlot,
+            actor_id=user_id,
+            request_id=body.requestId or getattr(request.state, "request_id", None),
+            run_id=body.runId,
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (
+        ViewNotFoundError,
+        ValidationError,
+        AdaptiveSlotsFullError,
+        DirtyRegionConflictError,
+        LayoutConflictError,
+        PinnedRegionWriteError,
+        LayoutPersistenceError,
+        LayoutError,
+    ) as exc:
+        raise _view_refuse(exc, "adaptive placement") from exc
+    return {
+        "ok": True,
+        "outcome": outcome.outcome,
+        "placedRegion": (
+            outcome.placed_region.model_dump(mode="json")
+            if outcome.placed_region is not None
+            else None
+        ),
+        "replacedRegion": (
+            outcome.replaced_region.model_dump(mode="json")
+            if outcome.replaced_region is not None
+            else None
+        ),
+        "matchedRegionId": outcome.matched_region_id,
+        "reason": outcome.reason,
+        "provenance": outcome.provenance,
+        "undo": outcome.undo,
+        **_layout_dict(outcome.record),
+    }
+
+
+@router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/undo")
+async def undo_project_view_adaptive(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    body: UndoAdaptiveBody,
+    request: Request,
+) -> dict[str, Any]:
+    """Surgically undo a still-matching adaptive placement without reverting external work (#2809)."""
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        scope = worksurface_views.view_layout_scope_for_write(
+            workspace_id, project_id, view_id, owner_id=user_id
+        )
+        outcome = home_layouts.undo_adaptive_placement_scope(
+            scope,
+            undo_token=body.undoToken,
+            dirty_region_ids=set(body.dirtyRegionIds),
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (
+        ViewNotFoundError,
+        PlacementUndoConflictError,
+        DirtyRegionConflictError,
+        LayoutConflictError,
+        PinnedRegionWriteError,
+        LayoutPersistenceError,
+        LayoutError,
+    ) as exc:
+        raise _view_refuse(exc, "layout undo") from exc
+    return {
+        "ok": True,
+        "undoToken": outcome.undo_token,
+        "removedRegionId": outcome.removed_region_id,
+        "restoredRegion": (
+            outcome.restored_region.model_dump(mode="json")
+            if outcome.restored_region is not None
+            else None
+        ),
+        **_layout_dict(outcome.record),
+    }
 
 
 @router.get(

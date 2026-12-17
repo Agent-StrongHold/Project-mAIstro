@@ -24,6 +24,7 @@ from typing import Any
 
 import pytest
 from fastapi import HTTPException
+from routes import dag_runs as dag_runs_routes
 from routes.dag_runs import (
     ApplyHunksRequest,
     HunkSpecBody,
@@ -39,7 +40,12 @@ from services.workshop_events import (
     reset_workshop_events_for_tests,
     set_workspace_library_sources,
 )
-from services.workspace_authority import canonical_store_for_tests, create_workspace, set_member
+from services.workspace_authority import (
+    canonical_store_for_tests,
+    create_workspace,
+    remove_member,
+    set_member,
+)
 
 from maistro.builders.hunk_apply import split_unified_diff
 from maistro.builders.named_ops import (
@@ -414,6 +420,390 @@ async def test_apply_run_hunks_enforces_scope_role_confirmation_path_and_applies
     assert "line 1 MODIFIED" in updated_text
     assert "line 25 MODIFIED" not in updated_text
     assert "line 25" in updated_text
+
+
+async def _seam4_workspace(owner: str, name: str) -> Any:
+    return await create_workspace(
+        creator_user_id=owner,
+        name=name,
+        persona_template_id="engineering",
+        checklist=[],
+        theme_id="default",
+        voice_tone_override=None,
+    )
+
+
+async def _seam4_canonical_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    owner: str,
+    name: str,
+) -> SimpleNamespace:
+    """A canonical Run with a projection row and a registered two-hunk worktree."""
+    ws = await _seam4_workspace(owner, name)
+    ws_store = canonical_store_for_tests()
+    root_project = await ws_store.project_store.root_for_workspace(ws.id)
+    run_store = InMemoryRunStore(project_store=ws_store.project_store)
+    reader = ScopedRunReader(run_store, ws_store, ws_store.project_store)
+    fake_engine = SimpleNamespace(run_store=run_store, run_reader=reader)
+    monkeypatch.setattr(engine_service, "get_engine", lambda: fake_engine)
+
+    graph = Graph(
+        workspace_id=ws.id,
+        project_id=root_project.project_id,
+        name=name,
+        nodes=[Node(node_id="implement", node_type="builders.pipeline_stage", name="Implement")],
+    )
+    run = await run_store.create_run(graph, actor_principal_id=owner)
+    await get_dag_run_store().start_run(
+        run_id=run.run_id,
+        canonical_run_id=run.run_id,
+        workspace_id=ws.id,
+        dag_id=name,
+    )
+    repo_dir, file_header, hunks = _init_git_repo_with_two_hunks(tmp_path / "authorized-worktree")
+    register_run_worktree(run.run_id, repo_dir)
+    return SimpleNamespace(
+        ws=ws,
+        run_id=run.run_id,
+        repo=repo_dir,
+        file_header=file_header,
+        specs=[HunkSpecBody(index=h.index, text=h.text) for h in hunks],
+    )
+
+
+@pytest.mark.asyncio
+async def test_apply_run_hunks_refuses_malformed_header_root_and_decisions_without_touching_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seam = await _seam4_canonical_run(
+        tmp_path, monkeypatch, owner="owner-s4-refuse", name="builders-hunk-refusals"
+    )
+    owner = _MockRequest("owner-s4-refuse")
+    before = (seam.repo / "sample.txt").read_text(encoding="utf-8")
+
+    # A NUL byte inside a patch header line is refused before git ever sees it.
+    with pytest.raises(HTTPException) as exc_nul:
+        await apply_run_hunks(
+            seam.run_id,
+            ApplyHunksRequest(
+                file_header="--- a/sample.txt\x00\n+++ b/sample.txt\n",
+                hunks=seam.specs,
+                decisions={0: "accepted"},
+                confirmed=True,
+            ),
+            owner,  # type: ignore[arg-type]
+        )
+    assert exc_nul.value.status_code == 400
+    assert exc_nul.value.detail == "invalid patch header"
+
+    # A blank worktree_root is a malformed request, not "use the default root".
+    with pytest.raises(HTTPException) as exc_blank_root:
+        await apply_run_hunks(
+            seam.run_id,
+            ApplyHunksRequest(
+                file_header=seam.file_header,
+                hunks=seam.specs,
+                decisions={0: "accepted"},
+                confirmed=True,
+                worktree_root="   ",
+            ),
+            owner,  # type: ignore[arg-type]
+        )
+    assert exc_blank_root.value.status_code == 400
+    assert exc_blank_root.value.detail == "worktree_root must be non-empty"
+
+    # A decision for a hunk the request never carried is refused by index.
+    with pytest.raises(HTTPException) as exc_unknown:
+        await apply_run_hunks(
+            seam.run_id,
+            ApplyHunksRequest(
+                file_header=seam.file_header,
+                hunks=seam.specs,
+                decisions={0: "accepted", 7: "accepted"},
+                confirmed=True,
+            ),
+            owner,  # type: ignore[arg-type]
+        )
+    assert exc_unknown.value.status_code == 400
+    assert exc_unknown.value.detail == "decision references unknown hunk index 7"
+
+    # Rejecting every hunk leaves nothing to apply.
+    with pytest.raises(HTTPException) as exc_none_accepted:
+        await apply_run_hunks(
+            seam.run_id,
+            ApplyHunksRequest(
+                file_header=seam.file_header,
+                hunks=seam.specs,
+                decisions={0: "rejected", 1: "reject"},
+                confirmed=True,
+            ),
+            owner,  # type: ignore[arg-type]
+        )
+    assert exc_none_accepted.value.status_code == 400
+    assert exc_none_accepted.value.detail == "no accepted hunks selected"
+
+    assert (seam.repo / "sample.txt").read_text(encoding="utf-8") == before
+
+
+@pytest.mark.asyncio
+async def test_apply_run_hunks_defaults_to_registered_worktree_and_creates_file_from_dev_null(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seam = await _seam4_canonical_run(
+        tmp_path, monkeypatch, owner="owner-s4-new", name="builders-hunk-new-file"
+    )
+
+    # No worktree_root in the request: the server-registered root is the target,
+    # and `/dev/null` (the "no such file" side of a new-file patch) is not a path.
+    result = await apply_run_hunks(
+        seam.run_id,
+        ApplyHunksRequest(
+            file_header=(
+                "diff --git a/notes.txt b/notes.txt\n"
+                "new file mode 100644\n"
+                "--- /dev/null\n"
+                "+++ b/notes.txt\n"
+            ),
+            hunks=[HunkSpecBody(index=0, text="@@ -0,0 +1,2 @@\n+first note\n+second note")],
+            decisions={0: "edited"},
+            confirmed=True,
+        ),
+        _MockRequest("owner-s4-new"),  # type: ignore[arg-type]
+    )
+
+    assert result == {
+        "run_id": seam.run_id,
+        "applied": True,
+        "applied_indices": [0],
+        "rejected_indices": [],
+        "edited_indices": [0],
+        "decisions": {"0": "edit"},
+    }
+    assert (seam.repo / "notes.txt").read_text(encoding="utf-8") == "first note\nsecond note\n"
+    assert "MODIFIED" not in (seam.repo / "sample.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_apply_run_hunks_maps_blank_patch_to_400_and_drifted_worktree_to_409(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seam = await _seam4_canonical_run(
+        tmp_path, monkeypatch, owner="owner-s4-drift", name="builders-hunk-drift"
+    )
+    owner = _MockRequest("owner-s4-drift")
+
+    # An accepted hunk whose patch text is only whitespace selects nothing.
+    with pytest.raises(HTTPException) as exc_blank:
+        await apply_run_hunks(
+            seam.run_id,
+            ApplyHunksRequest(
+                file_header=" ",
+                hunks=[HunkSpecBody(index=0, text=" ")],
+                decisions={0: "accepted"},
+                confirmed=True,
+            ),
+            owner,  # type: ignore[arg-type]
+        )
+    assert exc_blank.value.status_code == 400
+    assert exc_blank.value.detail == "no hunks selected"
+
+    # The worktree moved on after the diff was captured: `git apply --check`
+    # refuses, the caller is told it is a conflict, and nothing is written.
+    target = seam.repo / "sample.txt"
+    drifted = target.read_text(encoding="utf-8").replace("line 1\n", "line 1 DRIFTED\n", 1)
+    target.write_text(drifted, encoding="utf-8")
+    with pytest.raises(HTTPException) as exc_drift:
+        await apply_run_hunks(
+            seam.run_id,
+            ApplyHunksRequest(
+                file_header=seam.file_header,
+                hunks=seam.specs,
+                decisions={0: "accepted", 1: "accepted"},
+                confirmed=True,
+            ),
+            owner,  # type: ignore[arg-type]
+        )
+    assert exc_drift.value.status_code == 409
+    assert "sample.txt" in str(exc_drift.value.detail)
+    assert target.read_text(encoding="utf-8") == drifted
+
+
+@pytest.mark.asyncio
+async def test_apply_run_hunks_uses_worktree_named_by_run_event_when_engine_is_not_started(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = await _seam4_workspace("owner-s4-event", "Seam 4 Event Worktree")
+    repo_dir, file_header, hunks = _init_git_repo_with_two_hunks(tmp_path / "event-worktree")
+    outside_repo, _, _ = _init_git_repo_with_two_hunks(tmp_path / "outside-repo")
+
+    # A projection-only row: no canonical Run, no registered binding. The only
+    # server-side record of where the Run worked is its own event payload.
+    dag_store = get_dag_run_store()
+    await dag_store.start_run(
+        run_id="row-s4-event-worktree",
+        workspace_id=ws.id,
+        dag_id="builders-hunk-event",
+    )
+    await dag_store.append_event(
+        "row-s4-event-worktree",
+        event_type="pm_node_completed",
+        role="builders",
+        capability="implement",
+        payload={"worktree_root": str(repo_dir)},
+    )
+    # The engine never started: `get_engine()` raises and contributes no roots.
+    monkeypatch.setattr(engine_service, "_singleton", None)
+    body_specs = [HunkSpecBody(index=h.index, text=h.text) for h in hunks]
+
+    # A root the Run's events never named stays refused.
+    with pytest.raises(HTTPException) as exc_escape:
+        await apply_run_hunks(
+            "row-s4-event-worktree",
+            ApplyHunksRequest(
+                file_header=file_header,
+                hunks=body_specs,
+                decisions={1: "accept"},
+                confirmed=True,
+                worktree_root=str(outside_repo),
+            ),
+            _MockRequest("owner-s4-event"),  # type: ignore[arg-type]
+        )
+    assert exc_escape.value.status_code == 403
+
+    result = await apply_run_hunks(
+        "row-s4-event-worktree",
+        ApplyHunksRequest(
+            file_header=file_header,
+            hunks=body_specs,
+            decisions={1: "accept"},
+            confirmed=True,
+        ),
+        _MockRequest("owner-s4-event"),  # type: ignore[arg-type]
+    )
+    assert result["applied_indices"] == [1]
+    applied_text = (repo_dir / "sample.txt").read_text(encoding="utf-8")
+    assert "line 25 MODIFIED" in applied_text
+    assert "line 1 MODIFIED" not in applied_text
+    assert "MODIFIED" not in (outside_repo / "sample.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_apply_run_hunks_answers_409_when_no_worktree_is_authorized_for_the_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = await _seam4_workspace("owner-s4-none", "Seam 4 No Worktree")
+    repo_dir, file_header, hunks = _init_git_repo_with_two_hunks(tmp_path / "unbound-repo")
+    body_specs = [HunkSpecBody(index=h.index, text=h.text) for h in hunks]
+    owner = _MockRequest("owner-s4-none")
+    dag_store = get_dag_run_store()
+
+    # 1) The engine is up but holds no canonical RunStore to ask.
+    await dag_store.start_run(
+        run_id="row-s4-no-run-store", workspace_id=ws.id, dag_id="builders-hunk-none"
+    )
+    monkeypatch.setattr(
+        engine_service, "get_engine", lambda: SimpleNamespace(run_store=None, run_reader=None)
+    )
+    with pytest.raises(HTTPException) as exc_no_store:
+        await apply_run_hunks(
+            "row-s4-no-run-store",
+            ApplyHunksRequest(
+                file_header=file_header,
+                hunks=body_specs,
+                decisions={0: "accepted"},
+                confirmed=True,
+            ),
+            owner,  # type: ignore[arg-type]
+        )
+    assert exc_no_store.value.status_code == 409
+    assert exc_no_store.value.detail == "no authorized worktree attached to this run"
+
+    # 2) The row points at a canonical Run the RunStore does not hold.
+    ws_store = canonical_store_for_tests()
+    run_store = InMemoryRunStore(project_store=ws_store.project_store)
+    reader = ScopedRunReader(run_store, ws_store, ws_store.project_store)
+    monkeypatch.setattr(
+        engine_service,
+        "get_engine",
+        lambda: SimpleNamespace(run_store=run_store, run_reader=reader),
+    )
+    await dag_store.start_run(
+        run_id="row-s4-missing-canonical",
+        canonical_run_id="canonical-run-that-does-not-exist",
+        workspace_id=ws.id,
+        dag_id="builders-hunk-none",
+    )
+    with pytest.raises(HTTPException) as exc_missing:
+        await apply_run_hunks(
+            "row-s4-missing-canonical",
+            ApplyHunksRequest(
+                file_header=file_header,
+                hunks=body_specs,
+                decisions={0: "accepted"},
+                confirmed=True,
+            ),
+            owner,  # type: ignore[arg-type]
+        )
+    assert exc_missing.value.status_code == 409
+    assert exc_missing.value.detail == "no authorized worktree attached to this run"
+
+    # Naming a real git checkout does not authorize it.
+    with pytest.raises(HTTPException) as exc_named:
+        await apply_run_hunks(
+            "row-s4-missing-canonical",
+            ApplyHunksRequest(
+                file_header=file_header,
+                hunks=body_specs,
+                decisions={0: "accepted"},
+                confirmed=True,
+                worktree_root=str(repo_dir),
+            ),
+            owner,  # type: ignore[arg-type]
+        )
+    assert exc_named.value.status_code == 403
+    assert "MODIFIED" not in (repo_dir / "sample.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_apply_run_hunks_answers_404_when_membership_is_revoked_after_the_visibility_read(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seam = await _seam4_canonical_run(
+        tmp_path, monkeypatch, owner="owner-s4-revoke", name="builders-hunk-revoked"
+    )
+    await set_member(seam.ws.id, user_id="editor-s4-revoke", role="editor")
+
+    real_visible_run_detail = dag_runs_routes.visible_run_detail
+
+    async def _visible_then_revoked(user_id: str, run_id: str) -> dict[str, Any] | None:
+        detail = await real_visible_run_detail(user_id, run_id)
+        await remove_member(seam.ws.id, user_id=user_id)
+        return detail
+
+    monkeypatch.setattr(dag_runs_routes, "visible_run_detail", _visible_then_revoked)
+
+    with pytest.raises(HTTPException) as exc_revoked:
+        await apply_run_hunks(
+            seam.run_id,
+            ApplyHunksRequest(
+                file_header=seam.file_header,
+                hunks=seam.specs,
+                decisions={0: "accepted"},
+                confirmed=True,
+            ),
+            _MockRequest("editor-s4-revoke"),  # type: ignore[arg-type]
+        )
+    assert exc_revoked.value.status_code == 404
+    assert exc_revoked.value.detail == "run not found"
+    assert "MODIFIED" not in (seam.repo / "sample.txt").read_text(encoding="utf-8")
 
 
 # ── Seam 5: builders_named_ops Attempt evidence -> Workshop SSE attempt.op ──

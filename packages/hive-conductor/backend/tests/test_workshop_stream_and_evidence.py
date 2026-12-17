@@ -170,6 +170,80 @@ async def test_evidence_endpoint_workspace_scoping_and_unavailable_spine(
     assert exc_503.value.status_code == 503
 
 
+@pytest.mark.asyncio
+async def test_evidence_endpoint_answers_503_when_engine_is_not_started(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws_id = await _create_ws("member-unstarted", "Evidence WS Unstarted")
+    await get_dag_run_store().start_run(
+        run_id="proj-engine-not-started", workspace_id=ws_id, dag_id="builders"
+    )
+    # No published engine at all: `get_engine()` raises instead of returning a
+    # degraded service, and the visible row must still not be answered 404/500.
+    monkeypatch.setattr(engine_service, "_singleton", None)
+
+    with pytest.raises(HTTPException) as exc_unstarted:
+        await get_run_evidence(
+            "proj-engine-not-started",
+            _MockRequest("member-unstarted"),  # type: ignore[arg-type]
+        )
+    assert exc_unstarted.value.status_code == 503
+    assert exc_unstarted.value.detail == "canonical execution spine unavailable"
+
+
+@pytest.mark.asyncio
+async def test_evidence_endpoint_hides_missing_and_foreign_workspace_canonical_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws_mine = await _create_ws("member-link", "Evidence WS Mine")
+    ws_foreign = await _create_ws("foreign-owner", "Evidence WS Foreign")
+
+    ws_store = canonical_store_for_tests()
+    foreign_root = await ws_store.project_store.root_for_workspace(ws_foreign)
+    store = InMemoryRunStore(project_store=ws_store.project_store)
+    foreign_run = await store.create_run(
+        Graph(
+            workspace_id=ws_foreign,
+            project_id=foreign_root.project_id,
+            name="Foreign Evidence Run",
+            nodes=[Node(node_id="verify", node_type="builders.pipeline_stage", name="Verify")],
+        ),
+        actor_principal_id="foreign-owner",
+    )
+    _wire_canonical_store(monkeypatch, store)
+    proj = get_dag_run_store()
+
+    # A visible projection row whose canonical Run the RunStore does not hold.
+    await proj.start_run(
+        run_id="proj-canonical-gone",
+        canonical_run_id="canonical-run-that-does-not-exist",
+        workspace_id=ws_mine,
+        dag_id="builders",
+    )
+    with pytest.raises(HTTPException) as exc_gone:
+        await get_run_evidence("proj-canonical-gone", _MockRequest("member-link"))  # type: ignore[arg-type]
+    assert exc_gone.value.status_code == 404
+    assert exc_gone.value.detail == "run not found"
+
+    # A row in the caller's Workspace that names another Workspace's Run must
+    # not export that Run's evidence: the bundle's Workspace is not the row's.
+    await proj.start_run(
+        run_id="proj-foreign-link",
+        canonical_run_id=foreign_run.run_id,
+        workspace_id=ws_mine,
+        dag_id="builders",
+    )
+    with pytest.raises(HTTPException) as exc_foreign:
+        await get_run_evidence("proj-foreign-link", _MockRequest("member-link"))  # type: ignore[arg-type]
+    assert exc_foreign.value.status_code == 404
+    assert exc_foreign.value.detail == "run not found"
+
+    # The foreign Run's own member still reads it, so the 404 above is scoping.
+    body = await get_run_evidence(foreign_run.run_id, _MockRequest("foreign-owner"))  # type: ignore[arg-type]
+    assert body["run_id"] == foreign_run.run_id
+    assert body["workspace_id"] == ws_foreign
+
+
 @pytest.mark.ac("SPEC-121626-52fd/AC-8")
 @pytest.mark.contract("boundary")
 @pytest.mark.asyncio
