@@ -2183,6 +2183,11 @@
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Reviewed authenticated-only prefix (personal work-item drafts); exempt_reason declaration lands under cutover Wave 2 Lane B P0.2."
+    },
+    "exempt::/v1/events": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "Reviewed authenticated-only prefix: GET /v1/events/stream is a per-user server-sent-events channel of cache-invalidation notices (profile.updated, permissions.changed, session.invalidated). The subscription is keyed on the authenticated principal's own user id, carries only an event type and version, and exposes no other user's data. Granted first so the multi-pod fanout change (PR 3091) can declare the exempt_reason row in quality/route-permissions.json."
     }
   }
 }
