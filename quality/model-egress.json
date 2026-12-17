@@ -4,8 +4,6 @@
     "maistro-canvas-frontend-server::mcp.character",
     "maistro-canvas-frontend-server::mcp.story",
     "maistro.capabilities.providers.llm_gateway",
-    "maistro.events.handlers",
-    "maistro.builders.model_selector",
     "maistro.builders.responses_callable",
     "maistro_evolve.providers.openai_compatible",
     "maistro_rsi.autorun",

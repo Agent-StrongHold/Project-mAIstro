@@ -346,7 +346,7 @@ class TestBuiltinHandlers:
 
 class TestHandlersMutationContracts:
     @pytest.mark.asyncio
-    async def test_default_timeouts_stream_false_and_priority_bounds(
+    async def test_default_timeouts_and_priority_bounds(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         seen_shared_timeouts: list[Any] = []
@@ -362,25 +362,22 @@ class TestHandlersMutationContracts:
             lambda **kw: _SpySharedClient(**kw),
         )
 
-        # Fallback (shared_client) timeouts: webhook=10, conductor_chat=30, coinswarm=15, ha=10, ntfy=10
+        # Fallback (shared_client) timeouts: webhook=10, coinswarm=15, ha=10, ntfy=10
         await handlers.webhook_action(_trigger(action_config={"url": "http://w.local"}), _event())
-        await handlers.conductor_chat_action(_trigger(action_config={}), _event())
-        assert _seen[-1]["json"]["stream"] is False  # L112
         await handlers.coinswarm_action(_trigger(action_config={"endpoint": "/x"}), _event())
         await handlers.ha_action(_trigger(action_config={}), _event())
         await handlers.ntfy_action(
             _trigger(action_config={"ntfy_url": "http://n.local", "topic": "t"}), _event()
         )
-        assert seen_shared_timeouts == [10, 30, 15, 10, 10]
+        assert seen_shared_timeouts == [10, 15, 10, 10]
 
-        # ServiceKeyClient timeouts: webhook=10, conductor_chat=30, coinswarm=15, ha=10
+        # ServiceKeyClient timeouts: webhook=10, coinswarm=15, ha=10
         svc = _FakeServiceClient()
         handlers.set_service_client(svc)  # type: ignore[arg-type]
         await handlers.webhook_action(_trigger(action_config={"url": "http://w.local"}), _event())
-        await handlers.conductor_chat_action(_trigger(action_config={}), _event())
         await handlers.coinswarm_action(_trigger(action_config={"endpoint": "/x"}), _event())
         await handlers.ha_action(_trigger(action_config={}), _event())
-        assert [c["timeout"] for c in svc.calls] == [10, 30, 15, 10]
+        assert [c["timeout"] for c in svc.calls] == [10, 15, 10]
 
         # L205: exact priority range 1 <= priority <= 5 and priority != 3
         handlers.set_service_client(None)

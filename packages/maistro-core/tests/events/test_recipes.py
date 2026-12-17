@@ -7,27 +7,9 @@ import inspect
 from maistro.events.bus import EventBus
 from maistro.events.recipes import (
     BUILTIN_RECIPE_BUILDERS,
-    coinswarm_drawdown_alert,
-    coinswarm_fitness_alert,
-    ha_device_triggers_conductor,
     install_builtin_recipes,
     turing_reflection_trigger,
 )
-
-
-class TestHaDeviceTriggersConductor:
-    def test_builds_trigger_named_after_entity_id(self) -> None:
-        trigger = ha_device_triggers_conductor(entity_id="sensor.front_door")
-        assert trigger.name == "ha-sensor.front_door-trigger"
-        assert trigger.conditions[0].value == "sensor.front_door"
-
-    def test_default_message_references_entity_id_when_not_provided(self) -> None:
-        trigger = ha_device_triggers_conductor(entity_id="sensor.front_door")
-        assert "sensor.front_door" in trigger.action_config["message"]
-
-    def test_explicit_message_overrides_default(self) -> None:
-        trigger = ha_device_triggers_conductor(entity_id="sensor.front_door", message="custom")
-        assert trigger.action_config["message"] == "custom"
 
 
 class TestTuringReflectionTrigger:
@@ -51,10 +33,14 @@ class TestInstallBuiltinRecipes:
         installed = install_builtin_recipes(bus, enabled=True)
         assert all(trigger.enabled for trigger in installed)
 
-    def test_recipe_default_thresholds_and_kwonly_install_boundary(self) -> None:
-        assert coinswarm_fitness_alert().conditions[0].value == 0.3
-        assert coinswarm_drawdown_alert().conditions[0].value == 0.15
+    def test_builders_is_keyword_only(self) -> None:
         assert (
             inspect.signature(install_builtin_recipes).parameters["builders"].kind
             is inspect.Parameter.KEYWORD_ONLY
         )
+
+
+def test_catalog_only_uses_installed_action_types() -> None:
+    from maistro.events.handlers import BUILTIN_HANDLERS
+
+    assert {builder().action_type for builder in BUILTIN_RECIPE_BUILDERS} <= set(BUILTIN_HANDLERS)

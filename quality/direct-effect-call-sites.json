@@ -375,28 +375,6 @@
       "owner": "#59",
       "rationale": "Canvas MCP-hosted model/provider effect bypasses canonical authorization; #59 owns MCP convergence using #56 model egress."
     },
-    "packages/maistro-core/src/maistro/builders/model_selector.py::_probe_model::MODEL_EFFECT:openai-compatible-http#1": {
-      "path": "packages/maistro-core/src/maistro/builders/model_selector.py",
-      "qualname": "_probe_model",
-      "line": 228,
-      "category": "MODEL_EFFECT",
-      "entry_point": "openai-compatible-http",
-      "callee": "client.post",
-      "disposition": "INTENTIONAL_LIBRARY/INFRASTRUCTURE",
-      "owner": "builders",
-      "rationale": "Explicit operator-only diagnostic probe; ordinary product composition is cache-only and cannot invoke this physical effect."
-    },
-    "packages/maistro-core/src/maistro/builders/model_selector.py::_run_code_probe::MODEL_EFFECT:openai-compatible-http#1": {
-      "path": "packages/maistro-core/src/maistro/builders/model_selector.py",
-      "qualname": "_run_code_probe",
-      "line": 183,
-      "category": "MODEL_EFFECT",
-      "entry_point": "openai-compatible-http",
-      "callee": "client.post",
-      "disposition": "INTENTIONAL_LIBRARY/INFRASTRUCTURE",
-      "owner": "builders",
-      "rationale": "Explicit operator-only diagnostic probe; ordinary product composition is cache-only and cannot invoke this physical effect."
-    },
     "packages/maistro-core/src/maistro/builders/responses_callable.py::LiteLLMCallable._post_with_pacing::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/maistro-core/src/maistro/builders/responses_callable.py",
       "qualname": "LiteLLMCallable._post_with_pacing",
@@ -473,28 +451,6 @@
       "disposition": "INTENTIONAL_LIBRARY/INFRASTRUCTURE",
       "owner": "56",
       "rationale": "The approved Provider implementation's protocol-fallback helper: the one module #56 authorizes to hold an HTTP client for a model endpoint. The call executes beneath a resolved canonical Binding and a governed Invocation, so this site IS the governed egress, not a bypass."
-    },
-    "packages/maistro-core/src/maistro/events/handlers.py::conductor_chat_action::MODEL_EFFECT:openai-compatible-http#1": {
-      "path": "packages/maistro-core/src/maistro/events/handlers.py",
-      "qualname": "conductor_chat_action",
-      "line": 121,
-      "category": "MODEL_EFFECT",
-      "entry_point": "openai-compatible-http",
-      "callee": "svc.post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
-      "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
-    },
-    "packages/maistro-core/src/maistro/events/handlers.py::conductor_chat_action::MODEL_EFFECT:openai-compatible-http#2": {
-      "path": "packages/maistro-core/src/maistro/events/handlers.py",
-      "qualname": "conductor_chat_action",
-      "line": 126,
-      "category": "MODEL_EFFECT",
-      "entry_point": "openai-compatible-http",
-      "callee": "client.post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
-      "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
     },
     "packages/maistro-evolve/src/maistro_evolve/providers/openai_compatible.py::OpenAICompatibleProvider.__call__::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/maistro-evolve/src/maistro_evolve/providers/openai_compatible.py",
