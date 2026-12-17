@@ -851,10 +851,17 @@ jobs:
   coverage-scripts:
     name: coverage (root gates tree)
     runs-on: ubuntu-latest
-    # 30: the root tree measured 7m49s on #1591 and 17m39s (6081 tests) after
-    # #1064; setup plus the leg keeps this ceiling with the same 1.5x margin
-    # the old gate's raises used.
-    timeout-minutes: 30
+    # 45: the root tree measured 7m49s on #1591 and 17m39s (6081 tests) after
+    # #1064. Across the 144 runs from 2026-12-16 01:10Z the passing ones took
+    # 17.4 to 30.0 minutes (median 23.4), and 18 runs were cancelled at the
+    # old 30-minute ceiling while executing the same test sequence as a
+    # passing run, about 1.45 times slower: runner-speed variance, not a hang.
+    # A cancelled producer reds the required Coverage gate through its
+    # "Refuse failed, cancelled or skipped producers" step and the merge queue
+    # rejects pull requests that did not cause it. 45 is 1.5x the slowest
+    # passing run and 1.5x the old ceiling, and stays well inside the queue's
+    # 90-minute check_response_timeout_minutes.
+    timeout-minutes: 45
     env:
       # The root suite carries the shipped-state `check-*` self-checks. On a
       # push to `develop` the resolver's local fallback degenerates to HEAD
