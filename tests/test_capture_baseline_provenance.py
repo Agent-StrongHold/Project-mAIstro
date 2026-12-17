@@ -3,7 +3,8 @@
 Issue #2884 AC-3: provenance is written by the capture tooling, not by hand.
 These tests drive `scripts/capture-baseline-provenance.py` through its loaded
 module on a synthetic repository (the same shape the drift gate's own suite
-uses) so every refusal is exercised against a real git history, then close
+uses) so every refusal is exercised against a real git index and working
+tree, including the squash-merge shape a merge queue produces, then close
 with the production contract itself: the committed inventory must verify
 against the real tree.
 """
@@ -13,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -75,11 +77,18 @@ def write_artifact(root: Path, payload: bytes) -> None:
     (root / "oracle.json").write_bytes(payload)
 
 
-def input_frontier(root: Path) -> str:
-    return git(root, "log", "-1", "--format=%H", "--", "src/input.py")
+def inputs_digest_of(root: Path, files: list[str]) -> str:
+    """The documented inputs digest, written out independently of the gate."""
+    digest = hashlib.sha256()
+    for name in sorted(files, key=lambda path: path.encode("utf-8")):
+        content = hashlib.sha256((root / name).read_bytes()).hexdigest()
+        digest.update(name.encode("utf-8") + b"\0" + content.encode("ascii") + b"\n")
+    return digest.hexdigest()
 
 
-def ledger_spec(adapter: ModuleType) -> ModuleType.ArtifactSpec:
+def ledger_spec(
+    adapter: ModuleType, paths: tuple[str, ...] = ("src/input.py",)
+) -> ModuleType.ArtifactSpec:
     """A generated-ledger spec: capture rewrites bytes from the derivation."""
 
     def verify_content(root: Path) -> str | None:
@@ -92,7 +101,7 @@ def ledger_spec(adapter: ModuleType) -> ModuleType.ArtifactSpec:
 
     return adapter.ArtifactSpec(
         artifact="oracle.json",
-        derivation_paths=("src/input.py",),
+        derivation_paths=paths,
         verify_content=verify_content,
         rewrite=rewrite,
     )
@@ -139,8 +148,10 @@ def test_capture_records_what_the_derivation_produced(repo, adapter):
     ]
     row = row_of(inventory)
     assert row["sha256"] == hashlib.sha256((repo / "oracle.json").read_bytes()).hexdigest()
-    assert row["derived_from_commit"] == input_frontier(repo)
+    assert row["inputs_sha256"] == inputs_digest_of(repo, ["src/input.py"])
     assert row["derivation_paths"] == ["src/input.py"]
+    assert list(row) == ["artifact", "derivation_paths", "inputs_sha256", "sha256"]
+    assert json.loads(inventory.read_text())["schema_version"] == 2
 
 
 def test_capture_rewrites_generated_bytes_when_the_derivation_moves(repo, adapter):
@@ -151,7 +162,7 @@ def test_capture_rewrites_generated_bytes_when_the_derivation_moves(repo, adapte
     adapter.capture(repo, inventory, {"oracle.json": ledger_spec(adapter)})
     row = row_of(inventory)
     assert row["sha256"] == hashlib.sha256(derived_bytes(repo)).hexdigest()
-    assert row["derived_from_commit"] == input_frontier(repo)
+    assert row["inputs_sha256"] == inputs_digest_of(repo, ["src/input.py"])
 
 
 def test_capture_refuses_to_repin_bytes_that_are_not_the_derivation_output(repo, adapter):
@@ -193,14 +204,16 @@ def test_verify_refuses_a_hand_edited_digest(repo, adapter):
         adapter.verify(repo, inventory, {"oracle.json": ledger_spec(adapter)})
 
 
-def test_verify_refuses_a_hand_pinned_commit(repo, adapter):
-    """Bumping derived_from_commit past the frontier is the staleness silencer."""
+def test_verify_refuses_a_hand_pinned_inputs_digest(repo, gate, adapter):
+    """Re-pinning inputs_sha256 to anything but the capture's digest is refused."""
     inventory = capture_and_commit(repo, adapter)
     row = row_of(inventory)
-    assert row["derived_from_commit"] == input_frontier(repo)
-    row["derived_from_commit"] = git(repo, "rev-parse", "HEAD")  # hand pin: not the frontier
+    last = row["inputs_sha256"][-1]
+    row["inputs_sha256"] = row["inputs_sha256"][:-1] + ("0" if last != "0" else "1")
     replace_row(inventory, row)
-    with pytest.raises(adapter.CaptureError, match="derivation frontier"):
+    with pytest.raises(gate.BaselineError, match="derivation inputs changed since the capture"):
+        gate.check_inventory(repo, inventory)
+    with pytest.raises(adapter.CaptureError, match="derivation inputs changed since the capture"):
         adapter.verify(repo, inventory, {"oracle.json": ledger_spec(adapter)})
 
 
@@ -216,7 +229,7 @@ def test_verify_refuses_derivation_paths_that_differ_from_the_declared_inputs(re
 def test_verify_refuses_an_artifact_missing_from_the_inventory(repo, adapter):
     capture_and_commit(repo, adapter)
     empty = repo / "empty-inventory.json"
-    empty.write_text(json.dumps({"schema_version": 1, "artifacts": []}))
+    empty.write_text(json.dumps({"schema_version": 2, "artifacts": []}))
     with pytest.raises(adapter.CaptureError, match="not registered"):
         adapter.verify(repo, empty, {"oracle.json": ledger_spec(adapter)})
 
@@ -228,10 +241,263 @@ def test_moved_input_requires_recapture_then_capture_resolves_it(repo, adapter):
     (repo / "src/input.py").write_text("version = 2\n")
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "product moved")
-    with pytest.raises(adapter.CaptureError, match=r"derivation frontier|stale since"):
+    with pytest.raises(adapter.CaptureError, match="derivation inputs changed since the capture"):
         adapter.verify(repo, inventory, {"oracle.json": ledger_spec(adapter)})
     adapter.capture(repo, inventory, {"oracle.json": ledger_spec(adapter)})
     assert adapter.verify(repo, inventory, {"oracle.json": ledger_spec(adapter)}) == ["oracle.json"]
+
+
+# --- content-digest provenance: squash safety, drift, hand edits, algorithm ---
+
+
+@pytest.fixture
+def captured_dir(repo, adapter):
+    """`src` as a directory input with two tracked files, captured and committed."""
+    (repo / "src/helper.py").write_text("helper = 1\n")
+    write_artifact(repo, derived_bytes(repo))
+    git(repo, "add", "src", "oracle.json")
+    inventory = repo / "inventory.json"
+    adapter.capture(repo, inventory, {"oracle.json": ledger_spec(adapter, ("src",))})
+    git(repo, "add", "inventory.json")
+    git(repo, "commit", "-qm", "trunk capture")
+    return repo, inventory
+
+
+def assert_both_pass(root: Path, gate: ModuleType, adapter: ModuleType, spec) -> None:
+    inventory = root / "inventory.json"
+    assert gate.check_inventory(root, inventory) == 1
+    assert adapter.verify(root, inventory, {"oracle.json": spec}) == ["oracle.json"]
+
+
+def assert_both_refuse(root: Path, gate: ModuleType, adapter: ModuleType, spec, match: str) -> None:
+    inventory = root / "inventory.json"
+    with pytest.raises(gate.BaselineError, match=match):
+        gate.check_inventory(root, inventory)
+    with pytest.raises(adapter.CaptureError, match=match):
+        adapter.verify(root, inventory, {"oracle.json": spec})
+
+
+def test_squash_merged_recapture_verifies_without_the_branch_commit(
+    captured_dir, gate, adapter, tmp_path_factory
+):
+    """The merge-queue shape: one parent, carrying the branch tip's tree.
+
+    The branch commit that ran the capture is not in the squashed history, and
+    a checkout may hold only HEAD; neither gate may need either commit.
+    """
+    repo, inventory = captured_dir
+    spec = ledger_spec(adapter, ("src",))
+    trunk = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-qb", "feature")
+    (repo / "src/helper.py").write_text("helper = 2\n")
+    adapter.capture(repo, inventory, {"oracle.json": spec})
+    git(repo, "commit", "-qam", "edit an input and re-capture")
+    branch = git(repo, "rev-parse", "HEAD")
+    squash = git(repo, "commit-tree", f"{branch}^{{tree}}", "-p", trunk, "-m", "squash")
+    git(repo, "update-ref", "refs/heads/trunk", squash)
+    assert trunk not in inventory.read_text() and branch not in inventory.read_text()
+
+    queue = tmp_path_factory.mktemp("queue")
+    git(queue, "clone", "-q", "--single-branch", "--branch", "trunk", repo.as_uri(), ".")
+    assert git(queue, "log", "-1", "--format=%P") == trunk
+    absent = subprocess.run(
+        ["git", "-C", str(queue), "cat-file", "-e", f"{branch}^{{commit}}"], capture_output=True
+    )
+    assert absent.returncode != 0
+    assert_both_pass(queue, gate, adapter, spec)
+
+    solo = tmp_path_factory.mktemp("solo")
+    git(solo, "clone", "-q", "--depth", "1", "--branch", "trunk", repo.as_uri(), ".")
+    assert git(solo, "rev-list", "--all", "--count") == "1"
+    assert_both_pass(solo, gate, adapter, spec)
+
+
+def _move_inputs(repo: Path, state: str) -> None:
+    helper = repo / "src/helper.py"
+    if state in {"edited", "edited-committed"}:
+        helper.write_text("helper = 2\n")
+        if state == "edited-committed":
+            git(repo, "commit", "-qam", "input moved")
+    elif state == "deleted":
+        helper.unlink()
+    elif state == "git-rm":
+        git(repo, "rm", "-q", "src/helper.py")
+    elif state == "renamed":
+        # Same sort position, so only the path itself can tell the trees apart.
+        git(repo, "mv", "src/helper.py", "src/helper_renamed.py")
+    elif state == "symlink":
+        (repo / "src/link.py").symlink_to("helper.py")
+        git(repo, "add", "src/link.py")
+    else:
+        (repo / "src/new.py").write_text("new input\n")
+        if state == "new-tracked":
+            git(repo, "add", "src/new.py")
+        if state == "ignored":
+            (repo / ".gitignore").write_text("src/new.py\n")
+
+
+@pytest.mark.parametrize(
+    ("state", "match"),
+    [
+        ("edited", "oracle.json: derivation inputs changed since the capture"),
+        ("edited-committed", "oracle.json: derivation inputs changed since the capture"),
+        ("deleted", "src/helper.py is missing, a symlink, or not a regular file"),
+        ("git-rm", "derivation inputs changed since the capture"),
+        ("renamed", "derivation inputs changed since the capture"),
+        ("new-tracked", "derivation inputs changed since the capture"),
+        ("untracked", "untracked files under derivation paths: src/new.py"),
+        ("ignored", "untracked files under derivation paths: src/new.py"),
+        ("symlink", "src/link.py is missing, a symlink, or not a regular file"),
+    ],
+)
+def test_moved_directory_inputs_fail_the_gate_and_verify(captured_dir, gate, adapter, state, match):
+    repo, _ = captured_dir
+    _move_inputs(repo, state)
+    assert_both_refuse(repo, gate, adapter, ledger_spec(adapter, ("src",)), match)
+
+
+def test_restored_unrelated_and_mode_only_changes_pass(captured_dir, gate, adapter):
+    repo, _ = captured_dir
+    spec = ledger_spec(adapter, ("src",))
+    (repo / "src/helper.py").write_text("helper = 2\n")
+    assert_both_refuse(repo, gate, adapter, spec, "derivation inputs changed")
+    (repo / "src/helper.py").write_text("helper = 1\n")
+    (repo / "unrelated.txt").write_text("not an input\n")
+    git(repo, "add", "unrelated.txt")
+    (repo / "src/helper.py").chmod(0o755)
+    git(repo, "commit", "-qam", "unrelated and mode-only")
+    assert git(repo, "ls-files", "-s", "src/helper.py").startswith("100755")
+    assert_both_pass(repo, gate, adapter, spec)
+
+
+def test_verify_refuses_reordered_derivation_paths_the_gate_cannot_see(repo, gate, adapter):
+    """The inputs digest ignores declaration order; the captured row does not."""
+    (repo / "src/helper.py").write_text("helper = 1\n")
+    write_artifact(repo, derived_bytes(repo))
+    git(repo, "add", "src", "oracle.json")
+    inventory = repo / "inventory.json"
+    spec = ledger_spec(adapter, ("src/input.py", "src/helper.py"))
+    adapter.capture(repo, inventory, {"oracle.json": spec})
+    row = row_of(inventory)
+    row["derivation_paths"] = ["src/helper.py", "src/input.py"]
+    replace_row(inventory, row)
+    assert gate.check_inventory(repo, inventory) == 1
+    with pytest.raises(adapter.CaptureError, match=r"derivation_paths is not what a capture"):
+        adapter.verify(repo, inventory, {"oracle.json": spec})
+
+
+@pytest.mark.parametrize(
+    ("edit", "match"),
+    [
+        ({"derived_from_commit": "0" * 40}, "must name exactly artifact"),
+        ({"inputs_sha256": None}, "must name exactly artifact"),
+        ({"inputs_sha256": "0" * 63}, "inputs_sha256 must be a full lowercase digest"),
+        ({"sha256": "0" * 64}, "artifact digest mismatch"),
+    ],
+)
+def test_verify_refuses_hand_edited_rows(captured_dir, adapter, edit, match):
+    repo, inventory = captured_dir
+    row = {**row_of(inventory), **edit}
+    replace_row(inventory, {key: value for key, value in row.items() if value is not None})
+    with pytest.raises(adapter.CaptureError, match=match):
+        adapter.verify(repo, inventory, {"oracle.json": ledger_spec(adapter, ("src",))})
+
+
+@pytest.mark.parametrize("version", [1, "2", True, 3])
+def test_verify_refuses_any_schema_but_2(captured_dir, adapter, version):
+    repo, inventory = captured_dir
+    document = json.loads(inventory.read_text())
+    inventory.write_text(json.dumps({**document, "schema_version": version}))
+    with pytest.raises(adapter.CaptureError, match=r"schema_version is .*--mode capture"):
+        adapter.verify(repo, inventory, {"oracle.json": ledger_spec(adapter, ("src",))})
+
+
+def test_verify_refuses_a_document_that_is_not_an_object(captured_dir, adapter):
+    repo, inventory = captured_dir
+    inventory.write_text("[]")
+    with pytest.raises(adapter.CaptureError, match="not a stale-baseline inventory document"):
+        adapter.verify(repo, inventory, {"oracle.json": ledger_spec(adapter, ("src",))})
+
+
+def test_inputs_digest_algorithm_is_locked(tmp_path, gate):
+    """Byte-order of UTF-8 paths, `path NUL hex LF` per file, each file once."""
+    git(tmp_path, "init", "-q")
+    files = {"B.txt": b"beta\n", "a/x.txt": b"alpha\n", "\u00e9.txt": b"accent\n"}
+    for name, content in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(content)
+    git(tmp_path, "add", *files)
+
+    def entry(path: bytes, content: bytes) -> bytes:
+        return path + b"\0" + hashlib.sha256(content).hexdigest().encode("ascii") + b"\n"
+
+    expected = hashlib.sha256(
+        entry(b"B.txt", b"beta\n")
+        + entry(b"a/x.txt", b"alpha\n")
+        + entry(b"\xc3\xa9.txt", b"accent\n")
+    ).hexdigest()
+    assert expected == "464aa63148bf11fcec55dcca5c5b57fffdd98cad18af63db7499cdce34335769"
+    assert gate.inputs_digest(tmp_path, ["\u00e9.txt", "a", "B.txt"]) == expected
+    assert gate.inputs_digest(tmp_path, ["B.txt", "a", "\u00e9.txt"]) == expected
+    assert gate.inputs_digest(tmp_path, ["a", "a/x.txt", "B.txt", "\u00e9.txt"]) == expected
+
+
+def test_capture_is_byte_identical_when_rerun(captured_dir, adapter):
+    repo, inventory = captured_dir
+    first = inventory.read_bytes()
+    adapter.capture(repo, inventory, {"oracle.json": ledger_spec(adapter, ("src",))})
+    assert inventory.read_bytes() == first
+
+
+def test_full_capture_repairs_a_schema_1_inventory_and_a_filtered_one_refuses(
+    captured_dir, gate, adapter
+):
+    repo, inventory = captured_dir
+    spec = {"oracle.json": ledger_spec(adapter, ("src",))}
+    legacy = {
+        "schema_version": 1,
+        "artifacts": [
+            {
+                "artifact": "oracle.json",
+                "derived_from_commit": git(repo, "rev-parse", "HEAD"),
+                "derivation_paths": ["src"],
+                "sha256": row_of(inventory)["sha256"],
+            }
+        ],
+    }
+    inventory.write_text(json.dumps(legacy, indent=2) + "\n")
+    with pytest.raises(gate.BaselineError, match="schema_version 1"):
+        gate.check_inventory(repo, inventory)
+    with pytest.raises(adapter.CaptureError, match="without --only"):
+        adapter.capture(repo, inventory, spec, only="oracle.json")
+    assert json.loads(inventory.read_text()) == legacy
+    assert adapter.capture(repo, inventory, spec) == ["oracle.json"]
+    assert json.loads(inventory.read_text())["schema_version"] == 2
+    assert "derived_from_commit" not in row_of(inventory)
+    assert_both_pass(repo, gate, adapter, spec["oracle.json"])
+
+
+def test_filtered_capture_rewrites_one_row_and_keeps_the_others(captured_dir, adapter):
+    repo, inventory = captured_dir
+    (repo / "second.json").write_text("{}\n")
+    git(repo, "add", "second.json")
+    specs = {
+        "oracle.json": ledger_spec(adapter, ("src",)),
+        "second.json": adapter.ArtifactSpec(
+            artifact="second.json",
+            derivation_paths=("src/input.py",),
+            verify_content=lambda root: None,
+        ),
+    }
+    adapter.capture(repo, inventory, specs)
+    second = row_of(inventory, "second.json")
+    (repo / "src/helper.py").write_text("helper = 2\n")
+    assert adapter.capture(repo, inventory, specs, only="oracle.json") == ["oracle.json"]
+    assert row_of(inventory, "second.json") == second
+    assert row_of(inventory)["inputs_sha256"] == inputs_digest_of(
+        repo, ["src/helper.py", "src/input.py"]
+    )
+    assert sorted(adapter.verify(repo, inventory, specs)) == ["oracle.json", "second.json"]
 
 
 # Both full-derivation tests below re-derive the entire committed production
@@ -263,10 +529,11 @@ def test_the_registered_production_inventory_verifies(adapter):
 def test_registered_derivation_paths_exclude_mutable_quality_ledgers(adapter):
     """Derivation paths must name generator machinery, never mutable quality/*.json ledgers.
 
-    Data ledgers under quality/ are edited by feature/cleanup PRs (e.g. retiring
-    a direct-effect call site) and ratcheted by their own gates; listing one as
-    a derivation_path records a PR-internal commit SHA in
-    quality/stale-baseline-inventory.json that disappears under squash merge queue.
+    Derivation paths name the machinery that produces an artifact, not the data
+    a scan happens to read: drift of a data ledger under quality/ (edited by
+    feature/cleanup PRs, e.g. retiring a direct-effect call site) is owned by
+    that ledger's own ratchet, while drift of the generator itself -- which no
+    other gate watches -- is owned by the stale-baseline gate.
     """
     offending = [
         (artifact, path)
@@ -320,8 +587,8 @@ def committed_row(repo: Path, *, sha: str | None = None) -> dict:
     git(repo, "commit", "-qm", "initial capture inputs")
     return {
         "artifact": "oracle.json",
-        "derived_from_commit": git(repo, "rev-parse", "HEAD"),
         "derivation_paths": ["src/input.py"],
+        "inputs_sha256": inputs_digest_of(repo, ["src/input.py"]),
         "sha256": sha or hashlib.sha256((repo / "oracle.json").read_bytes()).hexdigest(),
     }
 
@@ -341,10 +608,21 @@ def test_gate_relative_path_rejects_malformed_values(gate, value):
 
 def test_gate_check_artifact_rejects_malformed_rows(repo, gate):
     row = committed_row(repo)
-    with pytest.raises(gate.BaselineError, match="must name artifact"):
-        gate.check_artifact(repo, {**row, "extra": 1})
-    with pytest.raises(gate.BaselineError, match="must be a full commit SHA"):
-        gate.check_artifact(repo, {**row, "derived_from_commit": "HEAD"})
+    gate.check_artifact(repo, row)
+    without_inputs = {key: value for key, value in row.items() if key != "inputs_sha256"}
+    for malformed in (
+        {**row, "extra": 1},
+        {**row, "derived_from_commit": git(repo, "rev-parse", "HEAD")},
+        without_inputs,
+        [row],
+    ):
+        with pytest.raises(gate.BaselineError, match="must name exactly artifact"):
+            gate.check_artifact(repo, malformed)
+    for bad_digest in ("HEAD", "0" * 63, row["inputs_sha256"].upper()):
+        with pytest.raises(gate.BaselineError, match="inputs_sha256 must be a full lowercase"):
+            gate.check_artifact(repo, {**row, "inputs_sha256": bad_digest})
+    with pytest.raises(gate.BaselineError, match="sha256 must be a full lowercase digest"):
+        gate.check_artifact(repo, {**row, "sha256": row["sha256"].upper()})
     with pytest.raises(gate.BaselineError, match="derivation_paths must be nonempty"):
         gate.check_artifact(repo, {**row, "derivation_paths": []})
     with pytest.raises(gate.BaselineError, match="duplicate derivation paths"):
@@ -361,27 +639,33 @@ def test_gate_check_inventory_rejects_malformed_documents(repo, gate):
     row = committed_row(repo)
     inventory = repo / "inventory.json"
     bad_documents = [
-        {"schema_version": "1", "artifacts": [row]},
-        {"schema_version": 2, "artifacts": [row]},
-        {"schema_version": 1},
-        {"schema_version": 1, "artifacts": []},
-        {"schema_version": 1, "artifacts": [row], "extra": True},
+        {"schema_version": "2", "artifacts": [row]},
+        {"schema_version": True, "artifacts": [row]},
+        {"schema_version": 3, "artifacts": [row]},
+        {"schema_version": 2},
+        {"schema_version": 2, "artifacts": []},
+        {"schema_version": 2, "artifacts": row},
+        {"schema_version": 2, "artifacts": [row], "extra": True},
+        [row],
     ]
     for document in bad_documents:
         inventory.write_text(json.dumps(document))
-        with pytest.raises(gate.BaselineError, match="schema_version 1 and a nonempty"):
+        with pytest.raises(gate.BaselineError, match="exactly schema_version 2 and a nonempty"):
             gate.check_inventory(repo, inventory)
-    inventory.write_text(json.dumps({"schema_version": 1, "artifacts": [row, row]}))
+    inventory.write_text(json.dumps({"schema_version": 1, "artifacts": [row]}))
+    with pytest.raises(gate.BaselineError, match=r"schema_version 1.*--mode capture"):
+        gate.check_inventory(repo, inventory)
+    inventory.write_text(json.dumps({"schema_version": 2, "artifacts": [row, row]}))
     with pytest.raises(gate.BaselineError, match="duplicate artifact"):
         gate.check_inventory(repo, inventory)
-    inventory.write_text(json.dumps({"schema_version": 1, "artifacts": [row]}))
+    inventory.write_text(json.dumps({"schema_version": 2, "artifacts": [row]}))
     assert gate.check_inventory(repo, inventory) == 1
 
 
 def test_gate_main_reports_success_and_failure(repo, gate, monkeypatch, capsys):
     row = committed_row(repo)
     inventory = repo / "inventory.json"
-    inventory.write_text(json.dumps({"schema_version": 1, "artifacts": [row]}))
+    inventory.write_text(json.dumps({"schema_version": 2, "artifacts": [row]}))
     monkeypatch.setattr(
         sys,
         "argv",
@@ -391,7 +675,7 @@ def test_gate_main_reports_success_and_failure(repo, gate, monkeypatch, capsys):
     assert "1 artifact(s)" in capsys.readouterr().out
     (repo / "src/input.py").write_text("version = 2\n")  # unstaged drift
     assert gate.main() == 1
-    assert "stale since" in capsys.readouterr().err
+    assert "oracle.json: derivation inputs changed since the capture" in capsys.readouterr().err
 
 
 # --- in-process coverage of the adapter's derivation comparators ---
@@ -411,8 +695,12 @@ def test_adapter_load_refuses_a_module_that_raises(tmp_path, adapter):
 
 
 def test_adapter_git_failure_is_refused(tmp_path, adapter):
-    with pytest.raises(adapter.CaptureError, match="git status"):
-        adapter.git(tmp_path, "status")
+    (tmp_path / "oracle.json").write_text("{}\n")  # present, but not in a repository
+    spec = adapter.ArtifactSpec(
+        artifact="oracle.json", derivation_paths=("src",), verify_content=lambda root: None
+    )
+    with pytest.raises(adapter.CaptureError, match=re.escape("oracle.json: git ls-files")):
+        adapter.capture(tmp_path, tmp_path / "inventory.json", {"oracle.json": spec})
 
 
 def manifest_root(tmp_path: Path, fixtures: list[dict]) -> Path:
@@ -535,10 +823,19 @@ def test_adapter_egress_verify_refuses_drift_and_capture_rewrites(tmp_path, adap
     assert adapter._verify_model_egress(root) is None
 
 
-def test_adapter_frontier_refuses_inputs_with_no_history(repo, adapter):
-    git(repo, "rev-parse", "HEAD")  # repo has commits, but not over this path
-    with pytest.raises(adapter.CaptureError, match="no commit ever touched"):
-        adapter._frontier(repo, ("never/committed.py",))
+def test_adapter_capture_refuses_inputs_with_no_tracked_file(repo, adapter):
+    write_artifact(repo, derived_bytes(repo))
+    git(repo, "add", "oracle.json")
+    spec = adapter.ArtifactSpec(
+        artifact="oracle.json",
+        derivation_paths=("src/input.py", "never/other.py"),
+        verify_content=lambda root: None,
+    )
+    with pytest.raises(
+        adapter.CaptureError, match=re.escape("'never/other.py' matches no tracked file")
+    ):
+        adapter.capture(repo, repo / "inventory.json", {"oracle.json": spec})
+    assert not (repo / "inventory.json").exists()
 
 
 def test_adapter_capture_refuses_a_missing_artifact(repo, adapter):
@@ -556,7 +853,7 @@ def test_adapter_capture_refuses_a_malformed_inventory(repo, adapter):
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "capture")
     malformed = repo / "inventory.json"
-    malformed.write_text(json.dumps({"schema_version": 1, "artifacts": [], "surprise": True}))
+    malformed.write_text(json.dumps({"schema_version": 2, "artifacts": [], "surprise": True}))
     with pytest.raises(adapter.CaptureError, match="not a stale-baseline inventory document"):
         adapter.capture(repo, malformed, {"oracle.json": ledger_spec(adapter)})
 
