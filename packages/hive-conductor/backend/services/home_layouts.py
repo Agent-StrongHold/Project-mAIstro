@@ -62,6 +62,7 @@ import logging
 import re
 import threading
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import count
 from typing import Any, Literal
@@ -169,6 +170,7 @@ _IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _MODULE_ID = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 _RESOURCE_ID = re.compile(r"^.{1,256}$", re.DOTALL)
 _MAX_IDEMPOTENCY_ENTRIES = 32
+_MAX_PLACEMENT_RECEIPTS = 16
 
 
 class LayoutError(Exception):
@@ -184,6 +186,46 @@ class PinnedRegionWriteError(LayoutError):
     not the Agent's to edit; the route and the chat tool both go through
     `compose_adaptive`, so this holds no matter which door the Agent takes.
     """
+
+
+class AdaptiveSlotsFullError(LayoutError):
+    """Both adaptive rail slots are occupied; user must choose Replace, New view, or Cancel (#2809)."""
+
+    def __init__(
+        self,
+        *,
+        stored: HomeLayoutRecord,
+        replaceable: list[dict[str, Any]],
+        dirty_blocked: list[str],
+        locked_count: int,
+    ) -> None:
+        self.stored = stored
+        self.replaceable = replaceable
+        self.dirty_blocked = dirty_blocked
+        self.locked_count = locked_count
+        super().__init__(
+            "both adaptive slots are occupied; choose a slot to replace, open a new view, or cancel"
+        )
+
+
+class DirtyRegionConflictError(LayoutError):
+    """Agent placement or undo refused because the target panel has unsaved edits (#2809)."""
+
+    def __init__(self, region_id: str, stored: HomeLayoutRecord) -> None:
+        self.region_id = region_id
+        self.stored = stored
+        super().__init__(
+            f"region {region_id!r} has unsaved edits; save or discard them before replacing"
+        )
+
+
+class PlacementUndoConflictError(LayoutError):
+    """Undo refused because the placed panel no longer matches or was already reverted (#2809)."""
+
+    def __init__(self, code: str, message: str, stored: HomeLayoutRecord) -> None:
+        self.code = code
+        self.stored = stored
+        super().__init__(message)
 
 
 class HomeRegion(BaseModel):
@@ -372,6 +414,8 @@ class HomeLayoutRecord(BaseModel):
     layout: HomeLayout = Field(default_factory=HomeLayout)
     #: Bounded idempotency receipt ring for retry-safe saves (#2806 AC4).
     idempotency_receipts: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    #: Bounded adaptive placement receipts for surgical Undo layout (#2809).
+    placement_receipts: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
 class CompositionScope(BaseModel):
@@ -756,6 +800,7 @@ def save_layout(
     expected_revision: int | None = None,
     idempotency_key: str | None = None,
     _idempotency_fingerprint: str | None = None,
+    _placement_receipts: dict[str, dict[str, Any]] | None = None,
 ) -> HomeLayoutRecord:
     """Store the user's full layout, or raise. Returns what was read back.
 
@@ -788,6 +833,11 @@ def save_layout(
             layout=resolved,
             idempotency_receipts=record_idempotency_receipt(
                 stored.idempotency_receipts, key, fingerprint, next_revision
+            ),
+            placement_receipts=(
+                dict(_placement_receipts)
+                if _placement_receipts is not None
+                else dict(stored.placement_receipts)
             ),
         )
         _write(workspace_id, written)
@@ -1326,6 +1376,8 @@ def compose_adaptive_scope(
     *,
     expected_revision: int | None = None,
     idempotency_key: str | None = None,
+    _idempotency_fingerprint: str | None = None,
+    _placement_receipts: dict[str, dict[str, Any]] | None = None,
 ) -> HomeLayoutRecord:
     """Write the Agent's composition of the unpinned space. Pinned space is refused."""
     key = validate_idempotency_key(idempotency_key)
@@ -1337,9 +1389,13 @@ def compose_adaptive_scope(
     _validate_resource_pairs(adaptive_regions)
     _validate_module_kinds(adaptive_regions)
     resolved = _resolve_regions(adaptive_regions)
-    fingerprint = payload_fingerprint(
-        "compose_adaptive",
-        [r.model_dump(mode="json") for r in resolved],
+    fingerprint = (
+        _idempotency_fingerprint
+        if _idempotency_fingerprint is not None
+        else payload_fingerprint(
+            "compose_adaptive",
+            [r.model_dump(mode="json") for r in resolved],
+        )
     )
     scope_key = scope.durable_key()
     with _save_lock:
@@ -1401,6 +1457,464 @@ def compose_adaptive_scope(
             idempotency_receipts=record_idempotency_receipt(
                 stored.idempotency_receipts, key, fingerprint, next_revision
             ),
+            placement_receipts=(
+                dict(_placement_receipts)
+                if _placement_receipts is not None
+                else dict(stored.placement_receipts)
+            ),
         )
         _write(scope_key, written)
         return _read_back(scope_key, written)
+
+
+# ---------------------------------------------------------------------------
+# Governed "bring it here" adaptive placement & surgical Undo layout (#2809)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AdaptivePlaceOutcome:
+    """Result of one governed adaptive placement attempt (#2809)."""
+
+    outcome: Literal["placed", "replaced", "focused_existing"]
+    record: HomeLayoutRecord
+    placed_region: HomeRegion | None
+    replaced_region: HomeRegion | None
+    matched_region_id: str | None
+    reason: str
+    provenance: dict[str, Any]
+    undo: dict[str, Any] | None
+
+
+@dataclass(frozen=True)
+class AdaptiveUndoOutcome:
+    """Result of one surgical adaptive placement undo (#2809)."""
+
+    record: HomeLayoutRecord
+    removed_region_id: str
+    restored_region: HomeRegion | None
+    undo_token: str
+
+
+def _region_placement_fingerprint(region: HomeRegion) -> str:
+    """Stable content fingerprint of a placed region so Undo only reverts an unmodified match."""
+    return payload_fingerprint(
+        "placed_region",
+        {
+            "id": region.id,
+            "module": region.module,
+            "module_version": region.module_version,
+            "representation": region.representation,
+            "config": region.config,
+            "resource_type": region.resource_type,
+            "resource_id": region.resource_id,
+            "slot_role": region.slot_role,
+            "adaptive_slot": region.adaptive_slot,
+        },
+    )
+
+
+def _record_placement_receipt(
+    existing: dict[str, dict[str, Any]],
+    token: str,
+    receipt: dict[str, Any],
+) -> dict[str, dict[str, Any]]:
+    updated = dict(existing)
+    updated[token] = receipt
+    while len(updated) > _MAX_PLACEMENT_RECEIPTS:
+        oldest = next(iter(updated))
+        updated.pop(oldest, None)
+    return updated
+
+
+def _matching_open_region(
+    regions: list[HomeRegion],
+    *,
+    module_id: str,
+    resource_type: str,
+    resource_id: str | None,
+    config: dict[str, Any],
+) -> HomeRegion | None:
+    """Prefer an already-open panel showing the same module & binding (#2809 Contract #5)."""
+    for region in regions:
+        region_module = region.module
+        if region_module != module_id:
+            continue
+        if resource_id is not None:
+            if region.resource_type == resource_type and region.resource_id == resource_id:
+                return region
+        elif region.resource_type in ("none", None) and region.resource_id is None:
+            if module_id == "note":
+                if region.config.get("text", "") == config.get("text", ""):
+                    return region
+            else:
+                return region
+    return None
+
+
+def _replay_placement_outcome(
+    stored: HomeLayoutRecord,
+    key: str | None,
+    clean_reason: str,
+    provenance: dict[str, Any],
+) -> AdaptivePlaceOutcome:
+    matching_receipt = next(
+        (
+            r
+            for r in reversed(list(stored.placement_receipts.values()))
+            if r.get("idempotency_key") == key
+        ),
+        None,
+    )
+    placed = (
+        next(
+            (
+                reg
+                for reg in stored.layout.regions
+                if matching_receipt and reg.id == matching_receipt.get("placed_region_id")
+            ),
+            None,
+        )
+        if matching_receipt
+        else None
+    )
+    prev_raw = matching_receipt.get("previous_region") if matching_receipt else None
+    return AdaptivePlaceOutcome(
+        outcome="replaced" if prev_raw else "placed",
+        record=stored,
+        placed_region=placed,
+        replaced_region=HomeRegion.model_validate(prev_raw) if isinstance(prev_raw, dict) else None,
+        matched_region_id=None,
+        reason=clean_reason,
+        provenance=provenance,
+        undo=(
+            {
+                "token": matching_receipt["token"],
+                "placedRegionId": matching_receipt["placed_region_id"],
+                "adaptiveSlot": matching_receipt["adaptive_slot"],
+                "afterRevision": matching_receipt["after_revision"],
+            }
+            if matching_receipt and not matching_receipt.get("undone")
+            else None
+        ),
+    )
+
+
+def _resolve_placement_target(
+    stored: HomeLayoutRecord,
+    *,
+    replace_region_id: str | None,
+    dirty_ids: set[str],
+) -> tuple[int, list[HomeRegion], HomeRegion | None]:
+    adaptive_existing = [r for r in stored.layout.regions if r.slot_role == "adaptive"]
+    unlocked_adaptive = [r for r in adaptive_existing if not r.pinned]
+    locked_adaptive = [r for r in adaptive_existing if r.pinned]
+    occupied_slots = {r.adaptive_slot for r in adaptive_existing if r.adaptive_slot is not None}
+
+    if replace_region_id is not None:
+        target = next((r for r in stored.layout.regions if r.id == replace_region_id), None)
+        if target is None:
+            raise LayoutError(f"no region {replace_region_id!r} in this view")
+        if target.slot_role != "adaptive":
+            raise PinnedRegionWriteError("fixed panels cannot be displaced by adaptive placement")
+        if target.pinned:
+            raise PinnedRegionWriteError(
+                f"region {target.id!r} is locked; unlock it before replacing"
+            )
+        if target.id in dirty_ids:
+            raise DirtyRegionConflictError(target.id, stored)
+        target_slot = (
+            target.adaptive_slot
+            if target.adaptive_slot is not None
+            else next((s for s in range(MAX_ADAPTIVE_SLOTS) if s not in occupied_slots), 0)
+        )
+        kept = [r.model_copy() for r in unlocked_adaptive if r.id != target.id]
+        return target_slot, kept, target
+
+    free_slots = [s for s in range(MAX_ADAPTIVE_SLOTS) if s not in occupied_slots]
+    if free_slots and len(adaptive_existing) < MAX_ADAPTIVE_SLOTS:
+        return free_slots[0], [r.model_copy() for r in unlocked_adaptive], None
+
+    if len(locked_adaptive) >= MAX_ADAPTIVE_SLOTS or not unlocked_adaptive:
+        raise PinnedRegionWriteError(
+            "both adaptive slots are locked; unlock a slot or open a new view"
+        )
+    replaceable = [
+        {
+            "id": r.id,
+            "module": r.module,
+            "adaptiveSlot": r.adaptive_slot,
+            "title": (composition_modules.resolve(r.module).title if r.module else r.kind.title()),
+        }
+        for r in unlocked_adaptive
+        if r.id not in dirty_ids
+    ]
+    dirty_blocked = [r.id for r in unlocked_adaptive if r.id in dirty_ids]
+    raise AdaptiveSlotsFullError(
+        stored=stored,
+        replaceable=replaceable,
+        dirty_blocked=dirty_blocked,
+        locked_count=len(locked_adaptive),
+    )
+
+
+def place_adaptive_scope(
+    scope: CompositionScope,
+    *,
+    module: str,
+    representation: str | None = None,
+    config: dict[str, Any] | None = None,
+    resource_type: str = "none",
+    resource_id: str | None = None,
+    reason: str | None = None,
+    replace_region_id: str | None = None,
+    dirty_region_ids: set[str] | None = None,
+    force_new_slot: bool = False,
+    actor_id: str = "",
+    request_id: str | None = None,
+    run_id: str | None = None,
+    expected_revision: int | None = None,
+    idempotency_key: str | None = None,
+) -> AdaptivePlaceOutcome:
+    """Governed 'bring it here' placement routed through `compose_adaptive_scope` (#2809).
+
+    Policy (Contract #3-#5):
+    1. Validate module, representation, closed config schema, and resource binding
+       (unknown module -> LayoutError/422; no arbitrary URLs or operations).
+    2. Check expectedRevision atomically under `_save_lock` (stale -> 409, never retry).
+    3. Prefer an already-open matching panel without duplicating or stealing focus.
+    4. Else place into an empty adaptive slot without displacing fixed or locked panels.
+    5. If both adaptive slots are full, never silently evict:
+       - If all slots are locked -> PinnedRegionWriteError (403).
+       - Else if no explicit `replace_region_id` -> AdaptiveSlotsFullError (409) with choices.
+       - If explicit `replace_region_id` is fixed/locked -> PinnedRegionWriteError (403);
+         if dirty -> DirtyRegionConflictError (409).
+    6. Persist through `compose_adaptive_scope` and record an undo receipt on the same row.
+    """
+    key = validate_idempotency_key(idempotency_key)
+    dirty_ids = set(dirty_region_ids or ())
+    try:
+        spec = composition_modules.resolve(module)
+        chosen_representation = composition_modules.resolve_representation(spec, representation)
+        normalized_config = composition_modules.validate_config(spec, config)
+        composition_modules.validate_binding(spec, resource_type, resource_id)
+    except (
+        composition_modules.ModuleUnavailable,
+        composition_modules.ConfigInvalid,
+    ) as exc:
+        raise LayoutError(str(exc)) from exc
+
+    clean_reason = (reason or f"Opened {spec.title} in Agent space").strip()[:512]
+    provenance = {
+        "actorId": actor_id,
+        "requestId": request_id,
+        "runId": run_id,
+        "source": "workspace_agent",
+        "module": f"{spec.module_id}@{spec.version}",
+    }
+    op_fingerprint = payload_fingerprint(
+        "place_adaptive",
+        {
+            "module": spec.module_id,
+            "representation": chosen_representation,
+            "config": normalized_config,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "reason": clean_reason,
+            "replace_region_id": replace_region_id,
+            "force_new_slot": force_new_slot,
+        },
+    )
+
+    with _save_lock:
+        stored = _visible_for_write(scope)
+        if check_idempotency_replay(stored.idempotency_receipts, key, op_fingerprint):
+            return _replay_placement_outcome(stored, key, clean_reason, provenance)
+
+        _conflict_check(stored, expected_revision)
+
+        if replace_region_id is None and not force_new_slot:
+            existing = _matching_open_region(
+                stored.layout.regions,
+                module_id=spec.module_id,
+                resource_type=resource_type,
+                resource_id=resource_id,
+                config=normalized_config,
+            )
+            if existing is not None:
+                return AdaptivePlaceOutcome(
+                    outcome="focused_existing",
+                    record=stored,
+                    placed_region=None,
+                    replaced_region=None,
+                    matched_region_id=existing.id,
+                    reason=f"{spec.title} is already open in this view",
+                    provenance=provenance,
+                    undo=None,
+                )
+
+        target_slot, kept_unlocked, replaced_region = _resolve_placement_target(
+            stored, replace_region_id=replace_region_id, dirty_ids=dirty_ids
+        )
+
+        new_region = HomeRegion(
+            id=_mint_instance_id(spec.module_id),
+            kind=spec.kind,
+            pinned=False,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            position=len(stored.layout.regions),
+            size="1",
+            reason=clean_reason,
+            module=spec.module_id,
+            module_version=spec.version,
+            representation=chosen_representation,
+            config=normalized_config,
+            slot_role="adaptive",
+            adaptive_slot=target_slot,
+            col_span=ADAPTIVE_MAX_COLS,
+            min_cols=ADAPTIVE_MAX_COLS,
+            temporary=True,
+        )
+
+        undo_token = f"undo-{uuid.uuid4().hex[:12]}"
+        next_revision = stored.revision + 1
+        receipt = {
+            "token": undo_token,
+            "placed_region_id": new_region.id,
+            "placed_fingerprint": _region_placement_fingerprint(new_region),
+            "adaptive_slot": target_slot,
+            "previous_region": (
+                replaced_region.model_dump(mode="json") if replaced_region is not None else None
+            ),
+            "after_revision": next_revision,
+            "reason": clean_reason,
+            "provenance": provenance,
+            "idempotency_key": key,
+            "undone": False,
+        }
+        next_receipts = _record_placement_receipt(stored.placement_receipts, undo_token, receipt)
+        record = compose_adaptive_scope(
+            scope,
+            [*kept_unlocked, new_region],
+            expected_revision=stored.revision,
+            idempotency_key=key,
+            _idempotency_fingerprint=op_fingerprint,
+            _placement_receipts=next_receipts,
+        )
+        placed_saved = next(
+            (r for r in record.layout.regions if r.id == new_region.id),
+            new_region,
+        )
+        return AdaptivePlaceOutcome(
+            outcome="replaced" if replaced_region is not None else "placed",
+            record=record,
+            placed_region=placed_saved,
+            replaced_region=replaced_region,
+            matched_region_id=None,
+            reason=clean_reason,
+            provenance=provenance,
+            undo={
+                "token": undo_token,
+                "placedRegionId": placed_saved.id,
+                "adaptiveSlot": target_slot,
+                "afterRevision": record.revision,
+            },
+        )
+
+
+def undo_adaptive_placement_scope(
+    scope: CompositionScope,
+    *,
+    undo_token: str,
+    dirty_region_ids: set[str] | None = None,
+    expected_revision: int | None = None,
+    idempotency_key: str | None = None,
+) -> AdaptiveUndoOutcome:
+    """Surgically revert ONLY the still-matching adaptive placement (#2809 Contract #5).
+
+    Never undoes external edits, never touches fixed panels, and refuses 403 if
+    the placed panel was locked (`pinned=True`) after placement.
+    """
+    key = validate_idempotency_key(idempotency_key)
+    dirty_ids = set(dirty_region_ids or ())
+    fingerprint = payload_fingerprint("undo_adaptive", {"undo_token": undo_token})
+    scope_key = scope.durable_key()
+
+    with _save_lock:
+        stored = _visible_for_write(scope)
+        if check_idempotency_replay(stored.idempotency_receipts, key, fingerprint):
+            receipt = stored.placement_receipts.get(undo_token) or {}
+            prev = receipt.get("previous_region")
+            return AdaptiveUndoOutcome(
+                record=stored,
+                removed_region_id=str(receipt.get("placed_region_id", "")),
+                restored_region=HomeRegion.model_validate(prev) if isinstance(prev, dict) else None,
+                undo_token=undo_token,
+            )
+
+        _conflict_check(stored, expected_revision)
+
+        receipt = stored.placement_receipts.get(undo_token)
+        if not isinstance(receipt, dict) or receipt.get("undone"):
+            raise PlacementUndoConflictError(
+                "undo_not_available",
+                "That layout placement can no longer be undone.",
+                stored,
+            )
+
+        placed_id = str(receipt.get("placed_region_id", ""))
+        target = next((r for r in stored.layout.regions if r.id == placed_id), None)
+        if target is None:
+            raise PlacementUndoConflictError(
+                "placement_not_found",
+                "That placed panel was already removed; undo skipped to preserve your layout.",
+                stored,
+            )
+        if target.pinned:
+            raise PinnedRegionWriteError(
+                "Cannot undo layout: this panel was locked. Unlock it first."
+            )
+        if target.id in dirty_ids:
+            raise DirtyRegionConflictError(target.id, stored)
+
+        if _region_placement_fingerprint(target) != receipt.get("placed_fingerprint"):
+            raise PlacementUndoConflictError(
+                "placement_modified",
+                "That panel was edited after placement; undo skipped to preserve your edits.",
+                stored,
+            )
+
+        remaining = [r.model_copy() for r in stored.layout.regions if r.id != placed_id]
+        restored: HomeRegion | None = None
+        prev_raw = receipt.get("previous_region")
+        if isinstance(prev_raw, dict):
+            candidate = HomeRegion.model_validate(prev_raw)
+            occupied_slots = {
+                r.adaptive_slot
+                for r in remaining
+                if r.slot_role == "adaptive" and r.adaptive_slot is not None
+            }
+            existing_ids = {r.id for r in remaining}
+            if candidate.id not in existing_ids and (
+                candidate.adaptive_slot is None or candidate.adaptive_slot not in occupied_slots
+            ):
+                remaining.append(candidate)
+                restored = candidate
+
+        next_receipts = dict(stored.placement_receipts)
+        next_receipts[undo_token] = {**receipt, "undone": True}
+        record = save_layout(
+            scope_key,
+            HomeLayout(regions=remaining),
+            expected_revision=stored.revision,
+            idempotency_key=key,
+            _idempotency_fingerprint=fingerprint,
+            _placement_receipts=next_receipts,
+        )
+        return AdaptiveUndoOutcome(
+            record=record,
+            removed_region_id=placed_id,
+            restored_region=restored,
+            undo_token=undo_token,
+        )
