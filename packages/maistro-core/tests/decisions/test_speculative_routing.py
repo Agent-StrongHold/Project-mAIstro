@@ -10,17 +10,17 @@ from maistro.decisions.types import DecisionContext, RoutingCandidate
 
 
 def _ctx(**kwargs: object) -> DecisionContext:
-    base = dict(
-        user_id="u",
-        workspace_id="w",
-        session_id="sess",
-        mounted_tool_hash="",
-        widget_fingerprint="tabs",
-        word_count=12,
-        complexity_label="simple",
-        priority="P2",
-        coordinator_tier="cheap",
-    )
+    base = {
+        "user_id": "u",
+        "workspace_id": "w",
+        "session_id": "sess",
+        "mounted_tool_hash": "",
+        "widget_fingerprint": "tabs",
+        "word_count": 12,
+        "complexity_label": "simple",
+        "priority": "P2",
+        "coordinator_tier": "cheap",
+    }
     base.update(kwargs)
     return DecisionContext(**base)  # type: ignore[arg-type]
 

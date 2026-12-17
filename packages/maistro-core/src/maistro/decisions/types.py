@@ -4,17 +4,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class DecisionFamily(str, Enum):
+class DecisionFamily(StrEnum):
     COORDINATOR_TIER = "coordinator_tier"
     DELEGATION_MODEL = "delegation_model"
     NOUL = "noul"
 
 
-class FeedbackKind(str, Enum):
+class FeedbackKind(StrEnum):
     OVERRIDE = "override"
     PIN = "pin"
     NOT_THIS = "not_this"

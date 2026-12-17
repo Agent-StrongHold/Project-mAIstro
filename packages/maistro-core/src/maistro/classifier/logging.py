@@ -9,9 +9,13 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from maistro.decisions.types import DecisionPropensityRecord
+if TYPE_CHECKING:
+    # Annotation-only: maistro.decisions imports this module (the routing
+    # coordinator logs through ClassifierLogger), so a runtime import here
+    # would make maistro.container unimportable.
+    from maistro.decisions.types import DecisionPropensityRecord
 
 logger = logging.getLogger("maistro.classifier.logging")
 
