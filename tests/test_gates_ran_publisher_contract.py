@@ -285,13 +285,15 @@ def _measure_step() -> dict:
     return next(step for step in steps if step.get("name", "").startswith("Measure changed files"))
 
 
-def test_capped_scope_measurement_is_a_checked_in_script_step_not_inline_python():
+def test_capped_scope_measurement_is_a_plain_bash_step_with_no_inline_interpreter():
     step = _measure_step()
-    assert step["uses"].startswith("actions/github-script@")
-    assert "run" not in step
-    script = step["with"]["script"]
+    assert "uses" not in step
+    assert step["shell"] == "bash"
+    script = step["run"]
+    assert "set -euo pipefail" in script
     assert "--no-renames" in script
     assert "--name-only" in script
+    assert "<<" not in script
     assert "<<'PY'" not in WORKFLOW.read_text(encoding="utf-8")
 
 
@@ -311,28 +313,22 @@ def _git(cwd: Path, *args: str) -> str:
 
 
 def _run_measure_script(cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    """Execute the shipped measurement step under node with a CommonJS wrapper.
+    """Execute the shipped measurement step's ``run`` body under bash.
 
-    actions/github-script provides ``require`` and ``core`` and runs the inline
-    script inside an async function; this reproduces just that, against a real
-    git checkout, so the test exercises the artifact that ships.
+    The step declares ``shell: bash``, which GitHub runs with ``-eo pipefail``; this
+    reproduces just that, against a real git checkout and the real ``jq``, so the test
+    exercises the artifact that ships.
     """
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("node is required to execute the measurement script")
-    script = _measure_step()["with"]["script"]
-    prelude = "const core = { info: (m) => console.log('info: ' + m) };\n"
-    program = (
-        prelude
-        + "(async () => {\n"
-        + script
-        + "\n})().catch((e) => { console.error(e.message); process.exit(1); });"
-    )
+    bash = shutil.which("bash")
+    jq = shutil.which("jq")
+    if bash is None or jq is None:
+        pytest.skip("bash and jq are required to execute the measurement step")
+    script = _measure_step()["run"]
     return subprocess.run(
-        [node, "-e", program],
+        [bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
         cwd=cwd,
         env={
-            "PATH": os.pathsep.join([str(Path(node).parent), os.environ.get("PATH", os.defpath)]),
+            "PATH": os.environ.get("PATH", os.defpath),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
             **env,
