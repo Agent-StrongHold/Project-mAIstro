@@ -6,7 +6,13 @@
       "reason": "The seam #231 exists to have the live Hive scheduler build against, not yet a consumed dependency: the migration is blocked on maistro.runs.consumption's deliberate single-node-Run scope (#44/#34), since Hive's bundled daily-status DAG is multi-node and a straight swap today would leave firings QUEUED forever. Exposed ahead of its reader so the constructor exists in one reviewed place before the migration lands, following template_store's own precedent (#251) of exposing a store ahead of the routes that consume it."
     }
   },
-  "ac-state": {},
+  "ac-state": {
+    "design_coverage@47.241": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "Measured re-anchor, owner-authorized 2026-12-17 as a bank for today. PR 3091 (multi-pod conductor state, fanout and session working sets) is measured by CI at design_coverage 47.241 against the folded floor 47.3975 of its base, so its Quality-gate ratchet cannot pass. Grants are read at the base, so the grant lands here first and 3091 reads it once it is rebased on this branch (two-merge rule, precedent #1853 and #2145). Permits this one fall, not open season. The fall is banked, not root-caused; restoring the evidence for the decision(s) that lost it is the follow-up."
+    }
+  },
   "reachability": {
     "maistro.events.convergence": {
       "owner": "@BlakeMatthews-dev",
