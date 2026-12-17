@@ -27,6 +27,7 @@ COPY frontend/src/packages/canvas/DeckBuilder.tsx /tests/frontend/src/packages/c
 COPY frontend/src/packages/canvas/DesignStudio.tsx /tests/frontend/src/packages/canvas/DesignStudio.tsx
 COPY frontend/src/packages/canvas/FixedPageArtifactEditor.tsx /tests/frontend/src/packages/canvas/FixedPageArtifactEditor.tsx
 COPY frontend/src/packages/canvas/FixedPageEditor.tsx /tests/frontend/src/packages/canvas/FixedPageEditor.tsx
+COPY frontend/src/packages/canvas/lib/attachmentScene.ts /tests/frontend/src/packages/canvas/lib/attachmentScene.ts
 COPY frontend/src/packages/canvas/lib/visualArtifactRenderer.tsx /tests/frontend/src/packages/canvas/lib/visualArtifactRenderer.tsx
 COPY frontend/src/packages/canvas/lib/deckSanitizer.ts /tests/frontend/src/packages/canvas/lib/deckSanitizer.ts
 COPY frontend/src/packages/canvas/lib/deckTemplates.ts /tests/frontend/src/packages/canvas/lib/deckTemplates.ts
