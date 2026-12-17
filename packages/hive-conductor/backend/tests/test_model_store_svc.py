@@ -628,3 +628,201 @@ def test_json_store_refresh_adopts_a_record_written_after_load() -> None:
     assert s.refresh("k") is True
     assert s["k"] == {"owner": "other"}
     assert JsonStore("js").refresh("k") is False
+
+
+# --- Direct multi-pod persistence (no process-local cache) --------------
+#
+# A backend that reports ``bypass_local_cache`` is shared by several pods, so
+# every read and removal has to go to it: a row another pod wrote must be
+# visible at once, and a row another pod removed must be gone at once.
+
+
+def _two_pods() -> tuple[Any, Any, dict[Any, dict[str, Any]]]:
+    """Two sync facades over one PostgreSQL double: (pod_a, pod_b, kv rows)."""
+    from services.conductor_persistence import PostgresConductorBackend
+
+    _tests = pathlib.Path(__file__).resolve().parent
+    if str(_tests) not in sys.path:
+        sys.path.insert(0, str(_tests))
+    from _scaling_pg_double import ScalingPgPool
+
+    pool = ScalingPgPool()
+    pod_a = PostgresConductorBackend(pool=pool).as_sync_store()
+    pod_b = PostgresConductorBackend(pool=ScalingPgPool(pool.hub)).as_sync_store()
+    return pod_a, pod_b, pool.hub.tables["conductor_kv_records"]
+
+
+def test_model_store_on_shared_persistence_reads_another_pods_rows() -> None:
+    from services.model_store import ModelStore
+
+    pod_a, pod_b, rows = _two_pods()
+    store_a = ModelStore("widgets", _Model, persisted=pod_a)
+    store_b = ModelStore("widgets", _Model, persisted=pod_b)
+    store_a._data["stale"] = _Model(id="stale", value=0)  # left over from before the bind
+    store_a.initialize()
+    store_b.initialize()
+    assert "stale" not in store_a
+
+    store_a["w-1"] = _Model(id="w-1", value=1)
+    store_a["w-2"] = _Model(id="w-2", value=2)
+
+    assert store_b["w-1"].value == 1
+    assert store_b.get("w-2").value == 2
+    assert store_b.get("w-missing", "fallback") == "fallback"
+    assert "w-1" in store_b and "w-missing" not in store_b
+    assert len(store_b) == 2
+    assert sorted(store_b) == ["w-1", "w-2"]
+    assert sorted(store_b.keys()) == ["w-1", "w-2"]
+    assert sorted(model.value for model in store_b.values()) == [1, 2]
+    assert sorted((key, model.value) for key, model in store_b.items()) == [("w-1", 1), ("w-2", 2)]
+    with pytest.raises(KeyError):
+        store_b["w-missing"]
+    # Neither pod kept a private copy, and the rows are in the shared table.
+    assert store_a._data == {} and store_b._data == {}
+    assert sorted(key for _namespace, key in rows) == ["w-1", "w-2"]
+
+    # persist() has nothing local to flush and must not write anything.
+    store_b.persist("w-1")
+    assert store_a["w-1"].value == 1
+
+
+def test_model_store_on_shared_persistence_pops_a_row_another_pod_wrote(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services import model_store
+    from services.model_store import ModelStore
+
+    pod_a, pod_b, _rows = _two_pods()
+    store_a = ModelStore("widgets", _Model, persisted=pod_a)
+    store_b = ModelStore("widgets", _Model, persisted=pod_b)
+    hooked: list[tuple[str, bool]] = []
+    # The hook sees the parent still present: a failing cascade leaves it retryable.
+    monkeypatch.setitem(
+        model_store._POP_HOOKS, "widgets", [lambda key: hooked.append((key, key in store_a))]
+    )
+    store_a["w-1"] = _Model(id="w-1", value=1)
+
+    popped = store_b.pop("w-1")
+
+    assert popped.value == 1
+    assert hooked == [("w-1", True)]
+    assert "w-1" not in store_a
+    assert store_b.pop("w-1", "already-gone") == "already-gone"
+    with pytest.raises(KeyError):
+        store_b.pop("w-1")
+    assert hooked == [("w-1", True)]
+
+
+def test_model_store_on_shared_persistence_discards_with_and_without_a_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services import model_store
+    from services.model_store import ModelStore
+
+    pod_a, pod_b, _rows = _two_pods()
+    store_a = ModelStore("widgets", _Model, persisted=pod_a)
+    store_b = ModelStore("widgets", _Model, persisted=pod_b)
+    hooked: list[str] = []
+    monkeypatch.setitem(model_store._POP_HOOKS, "widgets", [hooked.append])
+    store_a["w-1"] = _Model(id="w-1", value=1)
+
+    store_b.discard("w-1")
+    store_b.discard("w-never-existed")
+
+    assert "w-1" not in store_a
+    assert hooked == ["w-1"]
+
+
+def test_model_store_on_shared_persistence_retires_a_record_without_hooks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services import model_store
+    from services.model_store import ModelStore
+
+    pod_a, pod_b, _rows = _two_pods()
+    store_a = ModelStore("widgets", _Model, persisted=pod_a)
+    store_b = ModelStore("widgets", _Model, persisted=pod_b)
+    hooked: list[str] = []
+    monkeypatch.setitem(model_store._POP_HOOKS, "widgets", [hooked.append])
+    store_a["w-1"] = _Model(id="w-1", value=1)
+
+    retired = store_b.retire_record("w-1")
+
+    assert retired.value == 1
+    assert "w-1" not in store_a
+    assert hooked == []
+    assert store_b.retire_record("w-1", None) is None
+    with pytest.raises(KeyError):
+        store_b.retire_record("w-1")
+
+
+def test_model_store_on_shared_persistence_inserts_once_across_pods() -> None:
+    from services.model_store import ModelStore
+
+    pod_a, pod_b, _rows = _two_pods()
+    store_a = ModelStore("widgets", _Model, persisted=pod_a)
+    store_b = ModelStore("widgets", _Model, persisted=pod_b)
+
+    assert store_a.put_if_absent("w-1", _Model(id="w-1", value=1)) is True
+    assert store_b.put_if_absent("w-1", _Model(id="w-1", value=99)) is False
+
+    assert store_b["w-1"].value == 1
+    assert store_a._data == {} and store_b._data == {}
+
+
+def test_json_store_on_shared_persistence_reads_another_pods_documents() -> None:
+    from services.model_store import JsonStore
+
+    pod_a, pod_b, rows = _two_pods()
+    store_a = JsonStore("layouts", persisted=pod_a)
+    store_b = JsonStore("layouts", persisted=pod_b)
+    store_a._data["stale"] = {"left": "over"}
+    store_a.initialize()
+    assert "stale" not in store_a
+
+    store_a["home"] = {"columns": 3}
+    store_a["inbox"] = {"columns": 1}
+
+    assert store_b["home"] == {"columns": 3}
+    assert store_b.get("inbox") == {"columns": 1}
+    assert store_b.get("missing", "fallback") == "fallback"
+    assert "home" in store_b and "missing" not in store_b
+    assert len(store_b) == 2
+    assert sorted(store_b.keys()) == ["home", "inbox"]
+    assert sorted(doc["columns"] for doc in store_b.values()) == [1, 3]
+    assert sorted((key, doc["columns"]) for key, doc in store_b.items()) == [
+        ("home", 3),
+        ("inbox", 1),
+    ]
+    with pytest.raises(KeyError):
+        store_b["missing"]
+    assert store_b.refresh("home") is True
+    assert store_b.refresh("missing") is False
+    assert store_a._data == {} and store_b._data == {}
+    assert sorted(key for _namespace, key in rows) == ["home", "inbox"]
+
+
+def test_json_store_on_shared_persistence_removes_for_every_pod() -> None:
+    from services.model_store import JsonStore
+
+    pod_a, pod_b, rows = _two_pods()
+    store_a = JsonStore("layouts", persisted=pod_a)
+    store_b = JsonStore("layouts", persisted=pod_b)
+    store_a["home"] = {"columns": 3}
+    store_a["inbox"] = {"columns": 1}
+    store_a["sent"] = {"columns": 2}
+
+    assert store_b.pop("home") == {"columns": 3}
+    assert "home" not in store_a
+    assert store_b.pop("home", "already-gone") == "already-gone"
+    with pytest.raises(KeyError):
+        store_b.pop("home")
+
+    assert store_a.put_if_absent("inbox", {"columns": 9}) is False
+    assert store_b["inbox"] == {"columns": 1}
+    assert store_a.put_if_absent("drafts", {"columns": 4}) is True
+    assert store_b["drafts"] == {"columns": 4}
+
+    assert store_b.clear() == 3
+    assert len(store_a) == 0
+    assert rows == {}
