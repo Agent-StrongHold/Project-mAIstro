@@ -69,12 +69,14 @@ ac-modules:
   AC-6: maistro.builders.retro
   AC-7: maistro.runs.lineage
   AC-8: maistro.runs.lineage
+  AC-9: '@flat/hive-conductor/services.workshop_stream'
   AC-10: maistro.builders.grants
   AC-11: maistro.builders.worktree_resume
   AC-12: maistro.builders.context
   AC-13: maistro.builders.ci_triage
   AC-14: maistro.quota.pacing
   AC-15: maistro.governance.shadow
+  AC-16: '@flat/hive-conductor/services.workshop_events'
 layer: Orchestration
 owners:
   - '@BlakeMatthews-dev'
