@@ -438,6 +438,7 @@ def create_app() -> FastAPI:
     # router declares the rest of the path itself.
     app.include_router(workspace_projects.router)
     app.include_router(attention.router, prefix="/v1/workspaces")
+    app.include_router(decision_routing.router, prefix="/v1/workspaces")
     # Unified CodeSaber-class Workshop run stream (Slice 1C / ADR-121626-c306):
     # mounted under the already-declared /v1/workspaces prefix with strict
     # canonical membership authorization (404 outside membership).
