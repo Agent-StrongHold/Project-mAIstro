@@ -111,6 +111,16 @@ or placeholder-only section.
 
 ### Security
 
+- **Rebuild age + docker CLI on Go 1.27.5 for five stdlib HIGH advisories
+  (no linked issue: Container scan gate regression, security.yml run
+  49950069748).** Trivy HIGH on `usr/bin/age` / `age-keygen` (and the same stdlib in the
+  static docker CLI) when built on `golang:1.27.4-alpine`: CVE-2026-97044,
+  -97047, -97048, -97049 and -97053 in the Go standard library, fixed in
+  go1.26.12/1.27.5. The digest-pinned builder in
+  `packages/hive-conductor/Dockerfile`, root `Dockerfile`, and
+  `Dockerfile.research` moves to `golang:1.27.5-alpine`;
+  `quality/image-pins.json` keeps a single golang row.
+
 - **Keep Conductor decryption keys and SQLite sidecars out of backup artifacts
   (#88, #2254).** Capture only the online database snapshot, documented
   ciphertext, and wizard-authored `persona_templates/*.yaml`; reject

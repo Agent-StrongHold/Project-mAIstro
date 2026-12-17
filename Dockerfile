@@ -156,7 +156,11 @@ RUN python /tmp/prune-dependency-namespaces.py \
 # in turn: CVE-2026-97054 (net/http MaxBytesReader connection handling, HIGH,
 # fixed in go1.26.11/1.27.4) flags the 1.27.3 stdlib inside the built binary
 # (#2375 Container scan gate, security.yml run 44477475371, 2026-11-19), so the
-# builder moved to 1.27.4-alpine, retiring both 1.27.3 indexes.
+# builder moved to 1.27.4-alpine, retiring both 1.27.3 indexes. The 1.27.4
+# builder then aged out too: five stdlib HIGHs (CVE-2026-97044/97047/97048/
+# 97049/97053, fixed in go1.26.12/1.27.5) flag the 1.27.4 stdlib inside the
+# built binary (Container scan gate, security.yml run 49950069748 job
+# 153959445807, 2026-12-16), so the builder moved to 1.27.5-alpine.
 #
 # 29.9.3 bump (CR1373 CI repair, 2026-11-16): trivy flagged the vendored
 # dependency set of v29.9.1 — go-jose/v4 4.1.5 (CVE-2026-116587, DoS via
@@ -174,15 +178,15 @@ RUN python /tmp/prune-dependency-namespaces.py \
 # 2026-11-16); it is patched onto the pinned tag below alongside x/net so
 # neither the Trivy gate (HIGH, exit-code 1) nor Grype fails on
 # /usr/local/bin/docker.
-# Digest-pinned (#349); re-pinned 2026-11-19 (#2375 container-gate repair) to
-# golang:1.27.4-alpine for CVE-2026-97054 (stdlib MaxBytesReader HTTP/1 hang,
-# HIGH, fixed 1.26.11/1.27.4; index created 2026-11-10; verified live:
-# `go version` reads go1.27.4 linux/amd64 on Alpine 3.24.4).
+# Digest-pinned (#349); re-pinned 2026-12-16 (container-gate repair, security.yml
+# run 49950069748) to golang:1.27.5-alpine (the five stdlib HIGHs above, fixed
+# in go1.26.12/1.27.5; index linux/amd64 child config reads GOLANG_VERSION=1.27.5
+# on Alpine 3.25). Earlier: 2026-11-19 (#2375) 1.27.4-alpine for CVE-2026-97054.
 # #2120 note: the earlier v29.9.1 repair round pinned go-jose/v4 4.1.6 and
 # klauspost/compress 1.20.2 onto the tag; v29.9.3 vendors both fix versions
 # upstream (go-jose 4.1.7, compress 1.20.2 — verified in its vendor.sum), so
 # only the x/net patch below remains.
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS dockerclibuild
+FROM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS dockerclibuild
 ARG DOCKER_CLI_VERSION=29.9.3
 ARG DOCKER_CLI_COMMIT_SHORT=5457199
 # 2026-11-16 (#2110 CI-repair round): the v29.9.1 vendored tree carried three
