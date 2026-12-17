@@ -255,8 +255,10 @@ Feature: Builders named-ops and strict tool decode
     Given IDENTICAL_CALL_LIMIT is 3
     When the same tool name and args digest occur 4 times in one turn without state change
     Then the turn ends failed before MAX_STEPS_PER_TURN if needed
+```
 
-Rule: Model packs and inferred trust cap
+```gherkin
+Feature: Model packs and inferred trust cap
 
   @AC-4
   Scenario: Inferred pack cannot auto-run mutating tools
@@ -276,8 +278,10 @@ Rule: Model packs and inferred trust cap
     Given pack C extends B extends A extends root
     When validating pack C
     Then validation fails with cycle or depth exceeded
+```
 
-Rule: Compound bash and permissions
+```gherkin
+Feature: Compound bash and permissions
 
   @AC-7
   Scenario: Compound command uses most restrictive fragment verdict
@@ -297,8 +301,10 @@ Rule: Compound bash and permissions
     Given parent denies tool git_push and lane allows git_push
     When intersect_permissions runs
     Then effective table denies git_push
+```
 
-Rule: Hunk approval and Pack Refinery
+```gherkin
+Feature: Hunk approval and Pack Refinery
 
   @AC-10
   Scenario: Rejected hunks are omitted from apply
