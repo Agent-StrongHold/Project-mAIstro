@@ -348,15 +348,17 @@ export function EventStreamProvider({
   return <EventStreamCtx.Provider value={value}>{children}</EventStreamCtx.Provider>;
 }
 
-/**
- * Subscribe to a user-scoped SSE invalidation event on the tab's shared stream.
- * Safely degrades to a no-op if rendered outside `EventStreamProvider`.
- */
+/** Whether the tab's shared stream is connected; false outside `EventStreamProvider`. */
 // eslint-disable-next-line react-refresh/only-export-components
 export function useEventStreamConnected(): boolean {
   return useContext(EventStreamCtx)?.connected ?? false;
 }
 
+/**
+ * Subscribe to a user-scoped SSE invalidation event on the tab's shared stream.
+ * Safely degrades to a no-op if rendered outside `EventStreamProvider`.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
 export function useEventStreamSubscription(
   eventType: UserInvalidationEventType,
   handler: EventStreamListener,
