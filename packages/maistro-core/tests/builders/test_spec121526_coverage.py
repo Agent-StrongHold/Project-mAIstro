@@ -18,8 +18,8 @@ from maistro.builders.bash_guard import (
 from maistro.builders.hunk_apply import (
     DiffHunk,
     apply_selected_hunks,
-    apply_worktree_diff,
     build_partial_diff,
+    finalize_worktree_diff,
     iter_diff_file_sections,
     split_unified_diff,
 )
@@ -331,4 +331,4 @@ def test_hunk_apply_worktree_and_iter(git_repo: Path) -> None:
     if not sections:
         pytest.skip("git produced no diff sections in this environment")
     with pytest.raises(PermissionError):
-        apply_worktree_diff(git_repo, full, confirmed=False)
+        finalize_worktree_diff(git_repo, full, confirmed=False)

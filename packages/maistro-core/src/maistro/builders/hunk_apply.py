@@ -109,35 +109,6 @@ def iter_diff_file_sections(diff: str) -> Iterator[tuple[str, list[DiffHunk]]]:
         yield part[: first_hunk.start()], split_unified_diff(part)
 
 
-def apply_worktree_diff(
-    repo_root: Path,
-    diff: str,
-    *,
-    accepted_hunk_indices: set[int] | None = None,
-    confirmed: bool,
-) -> int:
-    """Apply selected hunks across every file section; returns hunk apply count."""
-    if not confirmed:
-        raise PermissionError("human confirmation required for hunk apply")
-    applied = 0
-    for header, hunks in iter_diff_file_sections(diff):
-        indices = (
-            accepted_hunk_indices if accepted_hunk_indices is not None else {h.index for h in hunks}
-        )
-        selected = indices.intersection(h.index for h in hunks)
-        if not selected:
-            continue
-        apply_selected_hunks(
-            repo_root,
-            file_header=header,
-            hunks=hunks,
-            accepted=selected,
-            confirmed=True,
-        )
-        applied += len(selected)
-    return applied
-
-
 def _git_apply(repo_root: Path, patch: str, *flags: str) -> None:
     proc = subprocess.run(
         ["git", "apply", *flags, "-"],
@@ -160,7 +131,7 @@ def finalize_worktree_diff(
 ) -> int:
     """Settle a diff whose changes are already in the working tree.
 
-    ``apply_worktree_diff`` is for a diff produced somewhere else. When the
+    ``apply_selected_hunks`` is for a diff produced somewhere else. When the
     diff was read from ``repo_root`` itself, as it is after an agent edits the
     directory in place, its changes are already there and applying it a second
     time can only fail (``patch does not apply``). Settling such a diff means
@@ -177,18 +148,27 @@ def finalize_worktree_diff(
     # Every change must still be present, exactly as captured.
     _git_apply(repo_root, diff, "--reverse", "--check")
     kept = 0
-    reverts: list[str] = []
+    reverts: list[tuple[str, list[DiffHunk], set[int]]] = []
     for header, hunks in iter_diff_file_sections(diff):
         present = {h.index for h in hunks}
         selected = present if accepted_hunk_indices is None else present & accepted_hunk_indices
         kept += len(selected)
         rejected = present - selected
         if rejected:
-            reverts.append(build_partial_diff(header, hunks, rejected))
-    for revert in reverts:
-        _git_apply(repo_root, revert, "--reverse", "--check")
-    for revert in reverts:
-        _git_apply(repo_root, revert, "--reverse")
+            reverts.append((header, hunks, rejected))
+    # Check every file's rejected hunks before touching any of them, so a
+    # refusal part-way through leaves the directory as it was found.
+    for header, hunks, rejected in reverts:
+        _git_apply(repo_root, build_partial_diff(header, hunks, rejected), "--reverse", "--check")
+    for header, hunks, rejected in reverts:
+        apply_selected_hunks(
+            repo_root,
+            file_header=header,
+            hunks=hunks,
+            accepted=rejected,
+            confirmed=True,
+            reverse=True,
+        )
     return kept
 
 
@@ -206,30 +186,19 @@ def apply_selected_hunks(
     hunks: list[DiffHunk],
     accepted: set[int],
     confirmed: bool,
+    reverse: bool = False,
 ) -> None:
-    """Apply only accepted hunks; runs ``git apply --check`` before apply."""
+    """Apply only the selected hunks; runs ``git apply --check`` before apply.
+
+    With ``reverse`` the selected hunks are taken back out of a working tree
+    that already contains them, which is how rejected hunks are removed when
+    a diff is settled in place.
+    """
     if not confirmed:
         raise PermissionError("human confirmation required for hunk apply")
     partial = build_partial_diff(file_header, hunks, accepted)
     if not partial.strip():
         raise ValueError("no hunks selected")
-    proc = subprocess.run(
-        ["git", "apply", "--check", "-"],
-        input=partial,
-        text=True,
-        cwd=repo_root,
-        capture_output=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(proc.stderr or proc.stdout or "git apply --check failed")
-    apply_proc = subprocess.run(
-        ["git", "apply", "-"],
-        input=partial,
-        text=True,
-        cwd=repo_root,
-        capture_output=True,
-        check=False,
-    )
-    if apply_proc.returncode != 0:
-        raise RuntimeError(apply_proc.stderr or apply_proc.stdout or "git apply failed")
+    flags = ("--reverse",) if reverse else ()
+    _git_apply(repo_root, partial, *flags, "--check")
+    _git_apply(repo_root, partial, *flags)

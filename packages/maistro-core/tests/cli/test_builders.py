@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 import typer
 
+from maistro.builders import hunk_apply as _real_hunk_apply
 from maistro.cli._builders import _launch_app, builders_main
 
 
@@ -689,6 +690,10 @@ class TestApplySettlesChangesAlreadyInTheDirectory:
             monkeypatch, tmp_path, spine=_RecordingSpine(None)
         )
         screen.action_show_diff = lambda: None  # type: ignore[method-assign]
+        # The bootstrap stubs replace the `maistro.builders` package entry, so
+        # the real module Apply imports by name is put back explicitly. Without
+        # this the test passes only when another file has imported it first.
+        monkeypatch.setitem(sys.modules, "maistro.builders.hunk_apply", _real_hunk_apply)
         # An agent turn edited the file in place; the pending diff is read back
         # from the same directory, exactly as `_refresh_pending_diff` does.
         target.write_text("alpha\nagent-edit\nbravo\n", encoding="utf-8")

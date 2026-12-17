@@ -10,11 +10,25 @@ import pytest
 from maistro.builders.hunk_apply import (
     DiffHunk,
     apply_selected_hunks,
-    apply_worktree_diff,
     finalize_worktree_diff,
     iter_diff_file_sections,
     split_unified_diff,
 )
+
+
+def _apply_each_section(repo: Path, diff: str) -> int:
+    """Apply every hunk of a diff produced elsewhere, one file section at a time."""
+    applied = 0
+    for header, hunks in iter_diff_file_sections(diff):
+        apply_selected_hunks(
+            repo,
+            file_header=header,
+            hunks=hunks,
+            accepted={hunk.index for hunk in hunks},
+            confirmed=True,
+        )
+        applied += len(hunks)
+    return applied
 
 
 def _diff(repo: Path, content: str) -> str:
@@ -62,11 +76,11 @@ def test_iter_diff_file_sections_splits_git_diff(git_repo: Path) -> None:
 
 
 @pytest.mark.ac("SPEC-121526-2cb5/AC-10")
-def test_apply_worktree_diff_applies_all_hunks_by_default(git_repo: Path) -> None:
+def test_every_hunk_of_a_diff_from_elsewhere_applies(git_repo: Path) -> None:
     target = git_repo / "sample.txt"
     full = _diff(git_repo, "alpha\nbravo\nagent-edit\ncharlie\ndelta\n")
     subprocess.run(["git", "checkout", "--", "sample.txt"], cwd=git_repo, check=True)
-    count = apply_worktree_diff(git_repo, full, confirmed=True)
+    count = _apply_each_section(git_repo, full)
     assert count >= 1
     assert "agent-edit" in target.read_text(encoding="utf-8")
 
@@ -103,7 +117,7 @@ def test_hunk_ending_in_blank_context_line_still_applies(git_repo: Path) -> None
     subprocess.run(["git", "checkout", "--", "sample.txt"], cwd=git_repo, check=True)
 
     assert split_unified_diff(full)[0].text.endswith(" charlie\n \n")
-    assert apply_worktree_diff(git_repo, full, confirmed=True) == 1
+    assert _apply_each_section(git_repo, full) == 1
     assert (git_repo / "sample.txt").read_text(encoding="utf-8") == (
         "alpha\nbravo\nagent-edit\ncharlie\n\n"
     )
@@ -116,7 +130,7 @@ def test_trailing_spaces_in_the_last_patch_line_are_applied(git_repo: Path) -> N
 
     sections = list(iter_diff_file_sections(full))
     assert sections[0][1][-1].text.endswith("+trailing  \n")
-    assert apply_worktree_diff(git_repo, full, confirmed=True) == 1
+    assert _apply_each_section(git_repo, full) == 1
     assert (git_repo / "sample.txt").read_text(encoding="utf-8").endswith("delta\ntrailing  \n")
 
 
@@ -160,7 +174,7 @@ def test_a_diff_read_from_the_edited_directory_is_settled_not_replayed(git_repo:
     # pending diff describes changes that are already there.
     full = _two_hunk_edit(git_repo)
     with pytest.raises(RuntimeError):
-        apply_worktree_diff(git_repo, full, confirmed=True)
+        _apply_each_section(git_repo, full)
 
     assert finalize_worktree_diff(git_repo, full, confirmed=True) == 2
     assert (git_repo / "sample.txt").read_text(encoding="utf-8") == _EDITED
