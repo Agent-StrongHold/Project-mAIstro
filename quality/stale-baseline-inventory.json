@@ -6,10 +6,9 @@
       "derived_from_commit": "25a03ea835bfaff91af3dc7bfeb392535a8dae40",
       "derivation_paths": [
         "scripts/check-model-egress.py",
-        "scripts/check_direct_effects.py",
-        "quality/direct-effect-call-sites.json"
+        "scripts/check_direct_effects.py"
       ],
-      "sha256": "d5992853b333866b9bb5555a517fa23da993467d3ad042c8df519150ed1b6d2f"
+      "sha256": "80921e63f39ff82be6a5e4caaaa45c0b1517fe00dcd914fca6a4e277b6a2b811"
     },
     {
       "artifact": "quality/reachability-baseline.json",
@@ -17,7 +16,7 @@
       "derivation_paths": [
         "scripts/check-reachability.py"
       ],
-      "sha256": "2e2db802ac904ef95acac233261526558eb3f3b4ebb45bd55669c597e06f5461"
+      "sha256": "d27e9aa20838c5621e59b5d299492b1cb82008d1732e767462c568ae33380c2e"
     },
     {
       "artifact": "tests/golden_baselines/manifest.json",
