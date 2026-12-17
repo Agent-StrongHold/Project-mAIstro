@@ -200,3 +200,103 @@ def test_is_engine_root_handles_compose_and_pyproject_edge_cases(
 
     monkeypatch.setattr(Path, "read_text", _fail_pyproject)
     assert repo_root._is_engine_root(other_pyproject) is True
+
+
+# ── 429 back-off (rate-limit pacing) ─────────────────────────────────────────
+
+
+class _GatewayReply:
+    """A gateway response; ``headers=None`` models a reply that carries none."""
+
+    def __init__(
+        self,
+        status_code: int,
+        *,
+        headers: dict[str, str] | None = None,
+        text: str = "",
+    ) -> None:
+        self.status_code = status_code
+        self.text = text
+        if headers is not None:
+            self.headers = headers
+
+    def json(self) -> dict[str, object]:
+        return {
+            "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 2},
+        }
+
+
+def _scripted_gateway(
+    monkeypatch: pytest.MonkeyPatch, replies: list[_GatewayReply]
+) -> tuple[list[str], list[float]]:
+    """Serve ``replies`` in order; return the posted URLs and the recorded sleeps."""
+    from types import SimpleNamespace
+
+    from maistro.builders import responses_callable as rc
+
+    _clear_env(monkeypatch)
+    monkeypatch.setenv("LITELLM_URL", "http://gw.test:4000")
+    monkeypatch.setenv("LITELLM_MASTER_KEY", "sk-test")
+    posted: list[str] = []
+    sleeps: list[float] = []
+    remaining = list(replies)
+
+    def fake_post(url: str, **_kwargs: object) -> _GatewayReply:
+        posted.append(url)
+        return remaining.pop(0)
+
+    monkeypatch.setattr(rc, "_post", fake_post)
+    # No real waiting: the pacer's sleeps are recorded instead of slept.
+    monkeypatch.setattr(rc, "_time", SimpleNamespace(sleep=sleeps.append))
+    return posted, sleeps
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected_wait"),
+    [
+        pytest.param({"retry-after": "7"}, 7.0, id="honours-retry-after"),
+        pytest.param({"retry-after": "600"}, 120.0, id="caps-a-long-retry-after"),
+        pytest.param({"retry-after": "soon"}, 60.0, id="unparseable-retry-after"),
+        pytest.param({}, 60.0, id="no-retry-after-header"),
+        pytest.param(None, 60.0, id="reply-without-headers"),
+    ],
+)
+def test_rate_limited_call_backs_off_then_returns_the_retried_answer(
+    monkeypatch: pytest.MonkeyPatch,
+    headers: dict[str, str] | None,
+    expected_wait: float,
+) -> None:
+    posted, sleeps = _scripted_gateway(
+        monkeypatch,
+        [_GatewayReply(429, headers=headers, text="slow down"), _GatewayReply(200, headers={})],
+    )
+
+    result = LiteLLMCallable(model="m")([{"role": "user", "content": "hi"}])
+
+    assert posted == ["http://gw.test:4000/v1/chat/completions"] * 2
+    assert sleeps == [expected_wait]
+    assert result == {
+        "content": "ok",
+        "stop_reason": "stop",
+        "usage": {"input_tokens": 3, "output_tokens": 2},
+    }
+
+
+def test_persistent_rate_limit_stops_after_four_attempts_and_reports_the_last_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    posted, sleeps = _scripted_gateway(
+        monkeypatch,
+        [
+            _GatewayReply(429, headers={"retry-after": "1"}, text=f"slow down #{attempt}")
+            for attempt in range(1, 5)
+        ],
+    )
+
+    with pytest.raises(RuntimeError, match=r"429: exhausted retries\. Last: slow down #4$"):
+        LiteLLMCallable(model="m")([{"role": "user", "content": "hi"}])
+
+    # One try plus three retries, each preceded by its own back-off — and no fifth post.
+    assert len(posted) == 4
+    assert sleeps == [1.0, 1.0, 1.0, 1.0]
