@@ -21,8 +21,9 @@
 # builder's exact CPython installation so the copied venv runs on the contract
 # interpreter without any managed download. See the stage comments below.
 # ---- frontend build ----
-# Digest-pinned (#349); node:26-alpine resolved to this index digest 2026-10-25.
-FROM node:26-alpine@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797 AS frontend
+# Digest-pinned (#349); node:26.15.0-alpine index digest verified 2026-12-17 (#3092:
+# grype HIGH CVE-2026-143941 on 26.13.x/26.14.x frontend bases; fixed in 26.15.0).
+FROM node:26.15.0-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS frontend
 WORKDIR /build
 COPY packages/hive-conductor/frontend/package.json packages/hive-conductor/frontend/package-lock.json ./
 # `--audit-level=high` as a flag, not `npm config set audit-level=high && npm ci`:

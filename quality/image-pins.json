@@ -73,11 +73,11 @@
     },
     {
       "image": "node",
-      "tag": "26-alpine",
-      "digest": "sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797",
-      "recorded": "2026-10-25",
-      "recorded_in": "#2120",
-      "note": "Node 26.x line (dependabot bump from 22-alpine in #2120, superseding the closed 25-alpine bump #1775). Frontend build stage only. Dependabot index pin verified against Docker Hub on 2026-10-25: the tag resolves to this OCI image index (4 platform manifests, linux/amd64 present).",
+      "tag": "26.15.0-alpine",
+      "digest": "sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3",
+      "recorded": "2026-12-17",
+      "recorded_in": "#3092",
+      "note": "Hive Conductor frontend build stage only (packages/hive-conductor/Dockerfile). Container gate grype cross-check flagged CVE-2026-143941 (HIGH) on the prior 26-alpine index pin (Node 26.13.x/26.14.x); fixed in 26.15.0 per vendor advisories. Hub index digest verified 2026-12-17: `docker buildx imagetools inspect node:26.15.0-alpine` resolves to this OCI image index (linux/amd64 child sha256:25b52ad77...). Supersedes the #2120 26-alpine pin at sha256:40cd011b...",
       "used_by": [
         "packages/hive-conductor/Dockerfile"
       ]
