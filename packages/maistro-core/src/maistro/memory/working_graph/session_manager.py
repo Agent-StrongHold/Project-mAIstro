@@ -300,7 +300,6 @@ class SessionWorkingSet:
         self.episodic = InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
         self.created_at = created_at
         self.last_activity_at = created_at
-        self.turn_count = 0
         self.unflushed_turns = 0
         self.dirty = False
         self.rehydrated = False
@@ -671,7 +670,6 @@ class SessionWorkingSetManager:
         memory_id = await ws.put_episode(memory, actor=actor, mark_dirty=True)
         self._touch(ws)
         if count_turn:
-            ws.turn_count += 1
             ws.unflushed_turns += 1
             if (
                 self._checkpoint_every_n_turns > 0
@@ -1188,9 +1186,9 @@ class SessionWorkingSetManager:
         self, ws: SessionWorkingSet
     ) -> tuple[list[EpisodicMemory], set[tuple[str, str]]]:
         """Pure ADR-080 consolidation pass over live working-set episodes."""
-        all_records = ws.episodes()
-        live_records = [m for m in all_records if not m.deleted]
-        by_id: dict[str, EpisodicMemory] = {m.memory_id: m for m in all_records}
+        session_records = ws.episodes()
+        live_records = [m for m in session_records if not m.deleted]
+        by_id: dict[str, EpisodicMemory] = {m.memory_id: m for m in session_records}
         new_flagged_pairs: set[tuple[str, str]] = set()
 
         if len(live_records) >= 2:
