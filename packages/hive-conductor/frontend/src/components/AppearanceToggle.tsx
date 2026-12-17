@@ -1,10 +1,18 @@
 import { useState } from "react";
 import { Moon, Sun } from "lucide-react";
 import { resolveAppearance, setAppearance } from "../lib/appearance";
+import { resetLook } from "../lib/looks";
+import { useLook } from "../hooks/useWorkshopLayers";
 
-/** Compact light/dark appearance switch for the Chrome top bar. */
+/** Compact light/dark appearance switch for the Chrome top bar.
+ *
+ * A Look is drawn for one scheme, so while one is chosen the switch shows the
+ * Look's scheme, and using it switches the Look off: the person asked for the
+ * other scheme, and the Workspace's own theme is what has both. */
 export function AppearanceToggle() {
-  const [appearance, setLocal] = useState(resolveAppearance());
+  const [chosen, setLocal] = useState(resolveAppearance());
+  const look = useLook().active;
+  const appearance = look?.scheme ?? chosen;
   const next = appearance === "dark" ? "light" : "dark";
 
   return (
@@ -12,6 +20,7 @@ export function AppearanceToggle() {
       type="button"
       className="chrome-util-btn appearance-toggle"
       onClick={() => {
+        if (look) resetLook();
         setAppearance(next);
         setLocal(next);
       }}

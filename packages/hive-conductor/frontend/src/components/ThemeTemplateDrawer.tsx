@@ -55,11 +55,19 @@ export function ThemeTemplateDrawer({
   open,
   onClose,
   onOpenLibrary,
+  layers,
 }: {
   open: boolean;
   onClose: () => void;
   onOpenLibrary: () => void;
+  /** Which of the optional layers the shell hosting this panel can actually
+   * show. A layer it cannot show is left out rather than offered as a control
+   * that changes nothing. Look and Assist work in any shell. */
+  layers?: { frame?: boolean; view?: boolean };
 }) {
+  const showFrame = layers?.frame ?? true;
+  const showView = layers?.view ?? true;
+  const layerNames = ["Look", showFrame && "Frame", showView && "View", "Assist"].filter(Boolean);
   const lookState = useLook();
   const frameId = useFrame();
   const assist = useAssist();
@@ -116,7 +124,7 @@ export function ThemeTemplateDrawer({
     resetAssist();
     resetHomeSpaces();
     setCustomError(null);
-    setCustomSuccess("Restored default Look, Frame, View spaces, and Assist settings.");
+    setCustomSuccess("Back to the Workspace theme and the default settings.");
   }
 
   return (
@@ -145,7 +153,7 @@ export function ThemeTemplateDrawer({
           <div>
             <h2>Customize Workshop</h2>
             <p style={{ margin: "2px 0 0", fontSize: 13, color: "var(--muted)" }}>
-              4 independent layers: Look · Frame · View · Assist
+              {layerNames.length} independent layers: {layerNames.join(" · ")}
             </p>
           </div>
           <button
@@ -161,13 +169,30 @@ export function ThemeTemplateDrawer({
         <div className="ws-customize-body">
           {/* Layer 1 — Look (colour only) */}
           <section className="ws-customize-section" aria-label="Look colour packs">
-            <h3>1. Look (colour only · ADR-091626-ba4f §3)</h3>
+            <h3>Look (colour only)</h3>
             <p style={{ margin: 0, fontSize: 13, color: "var(--muted)" }}>
               Sets only the 5 colour tokens (<code>--bg</code>, <code>--surface</code>,{" "}
               <code>--bloom</code>, <code>--accent</code>, <code>--accent-on</code>). Body text
               stays ≥16px and touch targets ≥44px.
             </p>
             <div className="ws-look-grid" role="group" aria-label="Choose colour look">
+              <button
+                type="button"
+                className="ws-look-card"
+                aria-pressed={lookState.activeId === null}
+                data-testid="look-option-workspace-theme"
+                onClick={() => resetLook()}
+              >
+                <div className="ws-look-swatches" aria-hidden="true">
+                  <span className="ws-look-swatch ws-look-swatch-none" />
+                  <span className="ws-look-swatch ws-look-swatch-none" />
+                  <span className="ws-look-swatch ws-look-swatch-none" />
+                </div>
+                <strong style={{ fontSize: 14 }}>Workspace theme</strong>
+                <span style={{ fontSize: 12, color: "var(--muted)" }}>
+                  No Look · each Workspace keeps its own colours, in light or dark
+                </span>
+              </button>
               {lookState.packs.map((pack) => {
                 const selected = pack.id === lookState.activeId;
                 return (
@@ -253,8 +278,9 @@ export function ThemeTemplateDrawer({
           </section>
 
           {/* Layer 2 — Frame (per device) */}
+          {showFrame && (
           <section className="ws-customize-section" aria-label="Shell frame layout">
-            <h3>2. Frame (per device)</h3>
+            <h3>Frame (per device)</h3>
             <div className="ws-segmented" role="group" aria-label="Select shell frame" style={{ width: "100%" }}>
               {BUILTIN_FRAMES.map((frame) => (
                 <button
@@ -274,9 +300,12 @@ export function ThemeTemplateDrawer({
             </p>
           </section>
 
+          )}
+
           {/* Layer 3 — View Template (per space) */}
+          {showView && (
           <section className="ws-customize-section" aria-label="Active space view template">
-            <h3>3. View Template {activeSpace ? `(${activeSpace.name} space)` : ""}</h3>
+            <h3>View Template {activeSpace ? `(${activeSpace.name} space)` : ""}</h3>
             {activeSpace ? (
               <>
                 <select
@@ -321,9 +350,11 @@ export function ThemeTemplateDrawer({
             )}
           </section>
 
+          )}
+
           {/* Layer 4 — Assist overlay */}
           <section className="ws-customize-section" aria-label="Assist accessibility overlay">
-            <h3>4. Assist (layers over any Look + Frame + View)</h3>
+            <h3>Assist (works with any Look)</h3>
             <label
               htmlFor="ws-assist-enabled"
               style={{

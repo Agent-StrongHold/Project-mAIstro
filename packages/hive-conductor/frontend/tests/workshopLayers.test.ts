@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 
 // Minimal browser storage & document shim for deterministic Node unit testing.
-function installBrowserShim() {
-  const store = new Map<string, string>();
+/** A fresh page. Pass an earlier page's `store` to model a reload: what was
+ * saved is still there, what was stamped on <html> is not. */
+function installBrowserShim(store = new Map<string, string>()) {
   const styleProps = new Map<string, string>();
   const dataset: Record<string, string | undefined> = {};
 
@@ -62,6 +63,8 @@ function installBrowserShim() {
 
 let env = installBrowserShim();
 
+import { applyAppearance } from "../src/lib/appearance.ts";
+
 import {
   ALLOWED_LOOK_TOKEN_KEYS,
   BUILTIN_LOOK_PACKS,
@@ -70,7 +73,9 @@ import {
   registerLookPack,
   resetLook,
   resetLookRegistryCacheForTest,
-  resolveLook,
+  getActiveLook,
+  getLookSnapshot,
+  removeCustomLookPack,
   setLook,
   validateLookPack,
 } from "../src/lib/looks.ts";
@@ -226,21 +231,89 @@ describe("Layer 1 — Colour-only Look registry (ADR-091626-ba4f §3 / Q2)", () 
     assert.ok(getAllLookPacks().some((p) => p.id === "custom-moss"));
 
     setLook("custom-moss");
-    assert.equal(resolveLook().id, "custom-moss");
+    assert.equal(getActiveLook()?.id, "custom-moss");
     assert.equal(env.dataset.look, "custom-moss");
     assert.equal(env.dataset.scheme, "dark");
     assert.deepEqual([...env.styleProps.keys()].sort(), [...ALLOWED_LOOK_TOKEN_KEYS].sort());
     assert.equal(env.styleProps.get("--accent"), "#87d3a0");
 
     resetLook();
-    assert.equal(resolveLook().id, "calm-daylight");
+    assert.equal(getActiveLook(), null);
+    assert.equal(env.dataset.look, undefined);
+    assert.equal(env.styleProps.size, 0);
     assert.equal(env.dataset.scheme, undefined);
   });
 
-  it("applyLook stamps default look cleanly", () => {
+  it("applyLook stamps a named look cleanly", () => {
     const applied = applyLook("calm-slate");
-    assert.equal(applied.id, "calm-slate");
+    assert.equal(applied?.id, "calm-slate");
     assert.equal(env.dataset.scheme, "dark");
+  });
+
+  it("touches nothing until a Look is chosen: the persona theme and dark mode stay", () => {
+    localStorage.setItem("hive_appearance", "dark");
+    applyAppearance();
+
+    assert.equal(applyLook(), null);
+
+    assert.equal(env.dataset.look, undefined);
+    assert.equal(env.styleProps.size, 0);
+    assert.equal(env.dataset.scheme, "dark");
+    assert.equal(getLookSnapshot().activeId, null);
+    assert.equal(getLookSnapshot().active, null);
+  });
+
+  it("a Look brings its own scheme and hands the person's choice back when switched off", () => {
+    localStorage.setItem("hive_appearance", "dark");
+    applyAppearance();
+
+    setLook("calm-daylight");
+    assert.equal(env.dataset.scheme, undefined, "a light Look shows light");
+    assert.equal(localStorage.getItem("hive_appearance"), "dark", "the choice itself is kept");
+    assert.equal(getLookSnapshot().activeId, "calm-daylight");
+
+    // Anything else that re-stamps the scheme (a Workspace switch does) must
+    // not put a dark scheme under a light Look's colours.
+    applyAppearance();
+    assert.equal(env.dataset.scheme, undefined);
+
+    resetLook();
+    assert.equal(env.dataset.scheme, "dark", "back to the person's own dark mode");
+    assert.equal(env.styleProps.size, 0);
+  });
+
+  it("the chosen Look is put back on the next page load", () => {
+    setLook("calm-slate");
+    env = installBrowserShim(env.store);
+    resetLookRegistryCacheForTest();
+
+    assert.equal(applyLook()?.id, "calm-slate");
+    assert.equal(env.dataset.look, "calm-slate");
+    assert.equal(env.dataset.scheme, "dark");
+    assert.equal(env.styleProps.size, ALLOWED_LOOK_TOKEN_KEYS.length);
+  });
+
+  it("removing the custom Look that is showing switches it off", () => {
+    registerLookPack({
+      id: "custom-ink",
+      name: "Custom Ink",
+      description: "Ink on paper",
+      scheme: "light",
+      tokens: {
+        "--bg": "#ffffff",
+        "--surface": "#fafafa",
+        "--bloom": "#ffffff",
+        "--accent": "#111111",
+        "--accent-on": "#ffffff",
+      },
+    });
+    setLook("custom-ink");
+
+    removeCustomLookPack("custom-ink");
+
+    assert.equal(getActiveLook(), null);
+    assert.equal(env.dataset.look, undefined);
+    assert.equal(env.styleProps.size, 0);
   });
 });
 

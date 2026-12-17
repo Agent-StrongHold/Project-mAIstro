@@ -1750,3 +1750,11 @@ body {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* The "Workspace theme" card stands for "no Look": it cannot show one set of
+ * colours, because each Workspace has its own, so its swatches are empty. */
+.ws-look-swatch-none {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--ws-border-strong);
+}

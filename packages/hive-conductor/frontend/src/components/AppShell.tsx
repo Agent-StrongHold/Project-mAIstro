@@ -19,6 +19,7 @@ import { contributions } from "../packageRegistry";
 import { useUser } from "../App";
 import { AddonLibraryModal } from "./AddonLibraryModal";
 import { AppearanceToggle } from "./AppearanceToggle";
+import { ThemeTemplateDrawer } from "./ThemeTemplateDrawer";
 import { DegradedBanner } from "./DegradedBanner";
 import { LandingSuggestionBanner } from "./LandingSuggestionBanner";
 import { LastSurfaceTracker } from "./LastSurfaceTracker";
@@ -65,6 +66,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const drawerRef = useRef<HTMLElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -297,6 +299,18 @@ export function AppShell({ children }: { children?: ReactNode }) {
             <span className="chrome-util-label">Settings</span>
           </NavLink>
 
+          <button
+            type="button"
+            className="chrome-util-btn"
+            data-testid="open-customize"
+            onClick={() => setCustomizeOpen(true)}
+            title="Customize colours and reading comfort"
+            aria-haspopup="dialog"
+          >
+            <Palette size={14} strokeWidth={1.7} aria-hidden="true" />
+            <span className="chrome-util-label">Customize</span>
+          </button>
+
           <AppearanceToggle />
 
           {user && (
@@ -405,6 +419,14 @@ export function AppShell({ children }: { children?: ReactNode }) {
       </main>
 
       <AddonLibraryModal open={libraryOpen} onClose={() => setLibraryOpen(false)} />
+      {/* This shell is the tabbed one and Home does not render view spaces, so
+          the panel offers the two layers that work here: Look and Assist. */}
+      <ThemeTemplateDrawer
+        open={customizeOpen}
+        onClose={() => setCustomizeOpen(false)}
+        onOpenLibrary={() => setLibraryOpen(true)}
+        layers={{ frame: false, view: false }}
+      />
     </div>
   );
 }

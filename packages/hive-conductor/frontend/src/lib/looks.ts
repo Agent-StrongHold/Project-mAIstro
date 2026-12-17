@@ -9,9 +9,15 @@
  *
  * Subtle borders and muted surfaces derive cleanly in CSS (`src/styles/looks.css`)
  * via `color-mix()` from these five tokens and `data-scheme`.
+ *
+ * A Look is something a person switches on. Until they do, nothing here touches
+ * the page: the Workspace's persona theme (`data-theme`) and the person's
+ * light/dark choice (`lib/appearance`) decide every colour. Applying a default
+ * Look at startup is what once pinned five colours over every persona theme
+ * and switched dark mode off.
  */
 
-import { setAppearance } from "./appearance.ts";
+import { setSchemeOverride } from "./appearance.ts";
 
 export const LOOK_STORAGE_KEY = "hive_workshop_look";
 export const CUSTOM_LOOKS_STORAGE_KEY = "hive_workshop_custom_looks";
@@ -41,8 +47,6 @@ export type LookPack = {
 export type LookValidationResult =
   | { ok: true; pack: LookPack }
   | { ok: false; errors: string[] };
-
-export const DEFAULT_LOOK_ID = "calm-daylight";
 
 /** Four built-in calm editorial Looks — zero neon AI glass. */
 export const BUILTIN_LOOK_PACKS: readonly LookPack[] = [
@@ -218,8 +222,9 @@ let customPacksCache: LookPack[] | null = null;
 const listeners = new Set<() => void>();
 
 export type LookSnapshot = {
-  activeId: string;
-  active: LookPack;
+  /** The chosen Look, or `null` when the Workspace's own theme is showing. */
+  activeId: string | null;
+  active: LookPack | null;
   packs: readonly LookPack[];
 };
 
@@ -275,30 +280,31 @@ export function getStoredLookId(): string | null {
   return raw && getLookPack(raw) ? raw : null;
 }
 
-export function resolveLook(): LookPack {
-  const stored = getStoredLookId();
-  if (stored) {
-    const pack = getLookPack(stored);
-    if (pack) return pack;
-  }
-  return BUILTIN_LOOK_PACKS[0];
+/** The Look the person chose, or `null` when they have chosen none. */
+export function getActiveLook(): LookPack | null {
+  return getLookPack(getStoredLookId());
 }
 
-/** Apply ONLY the 5 colour tokens + scheme attribute onto <html>. */
-export function applyLook(lookId?: string): LookPack {
-  const pack = (lookId ? getLookPack(lookId) : null) ?? resolveLook();
-  if (typeof document !== "undefined") {
-    const root = document.documentElement;
-    root.dataset.look = pack.id;
-    if (pack.scheme === "dark") {
-      root.dataset.scheme = "dark";
-    } else {
-      delete root.dataset.scheme;
-    }
+/** Put the chosen Look on <html>: its 5 colour tokens and its scheme, nothing
+ * else. With no Look chosen (and none named), take any earlier Look back off
+ * and leave the page to the persona theme and the person's light/dark choice. */
+export function applyLook(lookId?: string): LookPack | null {
+  const pack = (lookId ? getLookPack(lookId) : null) ?? getActiveLook();
+  if (typeof document === "undefined") return pack;
+  const root = document.documentElement;
+  if (!pack) {
+    delete root.dataset.look;
     for (const key of ALLOWED_LOOK_TOKEN_KEYS) {
-      root.style.setProperty(key, pack.tokens[key]);
+      root.style.removeProperty(key);
     }
+    setSchemeOverride(null);
+    return null;
   }
+  root.dataset.look = pack.id;
+  for (const key of ALLOWED_LOOK_TOKEN_KEYS) {
+    root.style.setProperty(key, pack.tokens[key]);
+  }
+  setSchemeOverride(pack.scheme);
   return pack;
 }
 
@@ -308,7 +314,6 @@ export function setLook(lookId: string): LookPack {
     throw new Error(`Unknown Look pack "${lookId}".`);
   }
   safeWriteStorage(LOOK_STORAGE_KEY, pack.id);
-  setAppearance(pack.scheme);
   applyLook(pack.id);
   invalidateSnapshot();
   return pack;
@@ -330,27 +335,31 @@ export function registerLookPack(candidate: unknown): LookValidationResult {
 }
 
 export function removeCustomLookPack(lookId: string): void {
+  // Asked before the pack goes: afterwards the stored id no longer names a
+  // pack, reads as "none chosen", and the removed Look's colours would stay.
+  const wasShowing = getStoredLookId() === lookId;
   const next = getCustomPacks().filter((p) => p.id !== lookId);
   persistCustomPacks(next);
-  if (getStoredLookId() === lookId) {
+  if (wasShowing) {
     safeRemoveStorage(LOOK_STORAGE_KEY);
-    applyLook(DEFAULT_LOOK_ID);
+    applyLook();
   }
   invalidateSnapshot();
 }
 
-export function resetLook(): LookPack {
+/** Switch the Look off: back to the Workspace's theme, in whichever of light
+ * or dark the person had chosen before. */
+export function resetLook(): void {
   safeRemoveStorage(LOOK_STORAGE_KEY);
-  setAppearance("light");
-  const pack = applyLook(DEFAULT_LOOK_ID);
+  applyLook();
   invalidateSnapshot();
-  return pack;
 }
 
 /** Reset in-memory cache (helpful for tests swapping localStorage). */
 export function resetLookRegistryCacheForTest(): void {
   customPacksCache = null;
   cachedSnapshot = null;
+  setSchemeOverride(null);
 }
 
 export function subscribeLooks(listener: () => void): () => void {
@@ -361,8 +370,8 @@ export function subscribeLooks(listener: () => void): () => void {
 export function getLookSnapshot(): LookSnapshot {
   if (!cachedSnapshot) {
     const packs = getAllLookPacks();
-    const active = resolveLook();
-    cachedSnapshot = { activeId: active.id, active, packs };
+    const active = getActiveLook();
+    cachedSnapshot = { activeId: active?.id ?? null, active, packs };
   }
   return cachedSnapshot;
 }
