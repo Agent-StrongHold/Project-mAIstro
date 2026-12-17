@@ -436,8 +436,14 @@ test("a late detail response cannot open a stream for a deselected Run", async (
       (window as unknown as { inspectionSources: { url: string; closed: boolean }[] })
         .inspectionSources.map(({ url, closed }) => ({ url, closed })),
     );
-    expect(sources.filter((source) => !source.closed).map((source) => source.url))
-      .toEqual([`/v1/dag-runs/${RUN_ID}/events`]);
+    // Run streams only: the signed-in shell also holds the app-wide
+    // `/v1/events/stream` open, which is not a Run's stream and is not what
+    // a late detail response could wrongly open.
+    expect(
+      sources
+        .filter((source) => !source.closed && source.url.startsWith("/v1/dag-runs/"))
+        .map((source) => source.url),
+    ).toEqual([`/v1/dag-runs/${RUN_ID}/events`]);
     await expect(fresh.getByLabel("Canonical execution evidence")).not.toContainText(`at-${CHILD_RUN_ID}`);
   } finally {
     release();
