@@ -112,6 +112,4 @@ def should_promote(
     gate = sentinel or PromotionSentinel()
     if candidate.ece > gate.max_ece:
         return False
-    if candidate.holdout_loss > baseline.holdout_loss + gate.max_holdout_regression:
-        return False
-    return True
+    return not candidate.holdout_loss > baseline.holdout_loss + gate.max_holdout_regression

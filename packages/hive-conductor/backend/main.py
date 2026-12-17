@@ -35,6 +35,7 @@ from routes import (
     dag_runs,
     dags,
     dashboard_layout,
+    decision_routing,
     discovery,
     eval_judge,
     feedback,

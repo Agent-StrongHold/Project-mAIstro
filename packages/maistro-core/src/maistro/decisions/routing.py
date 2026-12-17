@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 from maistro.classifier.logging import ClassifierLogger
 from maistro.decisions.linear_ts import LinearThompsonSamplingHead
@@ -18,12 +18,11 @@ from maistro.decisions.types import (
     RoutingCandidate,
 )
 from maistro.decisions.utility import preference_multiplier
-from maistro.router.scorer import score_candidate
 from maistro.types.config import RoutingConfig
 from maistro.types.model import ModelCandidate
 
 
-class RoutingMode(str, Enum):
+class RoutingMode(StrEnum):
     LIVE = "live"
     SHADOW = "shadow"
 
@@ -201,6 +200,11 @@ def score_with_preference(
     preference_multiplier_value: float = 1.0,
 ) -> ModelCandidate | None:
     """Score via router/scorer with optional bounded personalization multiplier."""
+    # Imported here, not at module top: maistro.router.scorer reads its
+    # multiplier bounds from maistro.decisions.utility, and importing that runs
+    # this package's __init__, which imports this module.
+    from maistro.router.scorer import score_candidate
+
     return score_candidate(
         model_id=model_id,
         model_cfg=model_cfg,  # type: ignore[arg-type]
