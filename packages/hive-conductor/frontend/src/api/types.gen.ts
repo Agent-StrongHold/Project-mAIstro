@@ -3496,6 +3496,46 @@ export interface paths {
         patch: operations["patch_profile_v1_profile_patch"];
         trace?: never;
     };
+    "/v1/profile/decision-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Decision Preferences
+         * @description Inspect the caller's learned routing preference head (SPEC-121626-d7f3).
+         */
+        get: operations["get_decision_preferences_v1_profile_decision_preferences_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/profile/decision-preferences/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Decision Preferences
+         * @description Clear the caller's learned routing preferences, and nobody else's.
+         */
+        post: operations["reset_decision_preferences_v1_profile_decision_preferences_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/program/brief": {
         parameters: {
             query?: never;
@@ -5538,6 +5578,40 @@ export interface paths {
          *     never a second capability registry (#2552 owns governed actions).
          */
         get: operations["list_composition_modules_v1_workspaces__workspace_id__composition_modules_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/decision/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Decision Feedback */
+        post: operations["post_decision_feedback_v1_workspaces__workspace_id__decision_feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/decision/staging": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Decision Staging */
+        get: operations["get_decision_staging_v1_workspaces__workspace_id__decision_staging_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8426,6 +8500,38 @@ export interface components {
             widgets: components["schemas"]["WidgetConfig"][];
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * DecisionFamily
+         * @enum {string}
+         */
+        DecisionFamily: "coordinator_tier" | "delegation_model" | "noul";
+        /** DecisionFeedbackBody */
+        DecisionFeedbackBody: {
+            /** @default coordinator_tier */
+            family: components["schemas"]["DecisionFamily"];
+            /** Features */
+            features?: number[] | null;
+            /**
+             * Kind
+             * @default override
+             * @enum {string}
+             */
+            kind: "override" | "pin" | "not_this" | "silent_approval";
+            /** Option Id */
+            option_id: string;
+            /**
+             * Propensity
+             * @default 1
+             */
+            propensity: number;
+            /**
+             * Reward
+             * @default 1
+             */
+            reward: number;
+            /** Session Id */
+            session_id: string;
         };
         /** DefaultWorkspaceResponse */
         DefaultWorkspaceResponse: {
@@ -17004,6 +17110,50 @@ export interface operations {
             };
         };
     };
+    get_decision_preferences_v1_profile_decision_preferences_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    reset_decision_preferences_v1_profile_decision_preferences_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     get_brief_interview_v1_program_brief_get: {
         parameters: {
             query?: {
@@ -20804,6 +20954,76 @@ export interface operations {
         };
     };
     list_composition_modules_v1_workspaces__workspace_id__composition_modules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_decision_feedback_v1_workspaces__workspace_id__decision_feedback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionFeedbackBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_decision_staging_v1_workspaces__workspace_id__decision_staging_get: {
         parameters: {
             query?: never;
             header?: never;

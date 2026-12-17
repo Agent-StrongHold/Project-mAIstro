@@ -519,9 +519,12 @@ def _assert_losslessly_migrated() -> None:
     # `elevation_grants`, the discriminated invocation scope revision (#56)
     # appends past that as `078` on `capability_invocations`, and
     # Workspace-scoped Workshop Agent delegation grants (#2882) append past
-    # that as `079` — its own table, no ownership column touched — so none of
-    # them touches the ownership rows asserted above.
-    assert _versions() == {"079"}
+    # that as `079` — its own table, no ownership column touched — and the
+    # decision preference heads and feedback events (ADR-121626-ebe5) append
+    # past that as `080` — two tables of their own, keyed by user id, with no
+    # ownership column — so none of them touches the ownership rows asserted
+    # above.
+    assert _versions() == {"080"}
 
 
 class TestMixedDataMigratesLosslessly:

@@ -16,6 +16,7 @@ import {
   sessionsListPath,
 } from "../lib/chatSessions";
 import { regionTitle } from "../lib/composition";
+import { fetchDecisionStaging, type DecisionStagingSnapshot } from "../lib/decisionRouting";
 import { isFrameForActiveContext, shouldSubmitComposerKey } from "../lib/dictation";
 import { useWorkspaces } from "../context/WorkspaceContext";
 import { useWorksurfaceContext } from "../lib/worksurfaceState";
@@ -91,6 +92,7 @@ function WorkspaceAgentConversation({
   const { active: worksurface } = useWorksurfaceContext();
   const [model, setModel] = useState("");
   const [modelsLoaded, setModelsLoaded] = useState(false);
+  const [staging, setStaging] = useState<DecisionStagingSnapshot | null>(null);
   const [session, setSession] = useState<ChatSessionSummary | null>(null);
   const [turns, setTurns] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -131,6 +133,21 @@ function WorkspaceAgentConversation({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchDecisionStaging(workspaceId)
+      .then((snap) => {
+        if (cancelled) return;
+        setStaging(snap);
+      })
+      .catch(() => {
+        if (!cancelled) setStaging(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceId]);
 
   useEffect(() => {
     // Unmount (or Workspace switch via remount) kills any in-flight stream.
@@ -436,6 +453,17 @@ function WorkspaceAgentConversation({
       )}
       {session && (
         <>
+          {staging && (
+            <div
+              className="agent-dock-staging"
+              role="status"
+              data-testid="decision-staging-badge"
+              style={{ padding: "8px 12px", fontSize: "0.85rem", borderBottom: "1px dashed var(--border-subtle, #8884)" }}
+            >
+              <strong>Agent</strong> staged model: {staging.model_id}
+              {staging.shadow_mode ? " (shadow)" : ""} · {staging.reason}
+            </div>
+          )}
           {worksurface && worksurface.workspaceId === workspaceId && (
             <div className="agent-dock-context-bar" data-testid="agent-dock-worksurface-context">
               <span>
