@@ -2,6 +2,18 @@
 
 Revision ID: 080
 Revises: 079
+
+Adds ``decision_preference_heads`` and ``decision_feedback_events`` to
+PostgreSQL deployments. SQLite deployments create the same pair via
+``maistro.decisions.preference_store.SqlitePreferenceStore.ensure_schema``.
+
+``decision_preference_heads`` holds one row per user: the learned residual
+weights as JSON and the version the store's optimistic concurrency check
+compares. ``decision_feedback_events`` is append-only; the index serves the
+store's one read, the newest events for a user.
+
+Both tables are new and additive, so the downgrade drops them. Learned
+preferences and recorded feedback do not survive a downgrade.
 """
 
 from __future__ import annotations
@@ -50,5 +62,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DROP INDEX IF EXISTS ix_decision_feedback_events_user_recorded")
     op.execute("DROP TABLE IF EXISTS decision_feedback_events")
     op.execute("DROP TABLE IF EXISTS decision_preference_heads")
