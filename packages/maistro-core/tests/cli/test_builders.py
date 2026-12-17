@@ -664,6 +664,49 @@ class TestCodingScreenExecutesOnTheCanonicalSpine:
         assert chat.lines == ["[red]Error: canonical admission refused[/red]"]
 
 
+class TestApplySettlesChangesAlreadyInTheDirectory:
+    """The session edits `work_dir` in place, so Apply must not replay its diff."""
+
+    def test_apply_keeps_the_edits_that_are_already_in_the_working_directory(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import subprocess
+
+        def _git(*args: str) -> str:
+            return subprocess.run(
+                ["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True
+            ).stdout
+
+        _git("init")
+        _git("config", "user.email", "builders@test.local")
+        _git("config", "user.name", "Builders Test")
+        target = tmp_path / "sample.txt"
+        target.write_text("alpha\nbravo\n", encoding="utf-8")
+        _git("add", "sample.txt")
+        _git("commit", "-m", "init")
+
+        _tui, screen, chat, _bar, _bootstrap = _drive_coding_screen(
+            monkeypatch, tmp_path, spine=_RecordingSpine(None)
+        )
+        screen.action_show_diff = lambda: None  # type: ignore[method-assign]
+        # An agent turn edited the file in place; the pending diff is read back
+        # from the same directory, exactly as `_refresh_pending_diff` does.
+        target.write_text("alpha\nagent-edit\nbravo\n", encoding="utf-8")
+        screen._pending_diff = _git("diff")
+
+        screen.action_apply_changes()
+
+        assert chat.lines == ["[green]Applied 1 hunk(s).[/green]"]
+        assert target.read_text(encoding="utf-8") == "alpha\nagent-edit\nbravo\n"
+        assert screen._pending_diff == ""
+
+        # A diff that no longer matches the directory is refused, not forced.
+        screen._pending_diff = "diff --git a/sample.txt b/sample.txt\n--- a/sample.txt\n+++ b/sample.txt\n@@ -1 +1 @@\n-nothing like the file\n+replacement\n"
+        screen.action_apply_changes()
+        assert chat.lines[-1].startswith("[red]Apply failed: ")
+        assert target.read_text(encoding="utf-8") == "alpha\nagent-edit\nbravo\n"
+
+
 class TestResumeCarriesTheCanonicalRunIdentity:
     """Resume restores the exact Run ids the session produced."""
 

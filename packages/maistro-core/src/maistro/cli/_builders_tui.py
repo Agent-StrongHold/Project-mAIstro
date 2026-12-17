@@ -273,14 +273,19 @@ class CodingScreen(Vertical):
         viewer.write(self._pending_diff)
 
     def action_apply_changes(self) -> None:
-        from maistro.builders.hunk_apply import apply_worktree_diff
+        from maistro.builders.hunk_apply import finalize_worktree_diff
 
         chat = self.query_one("#chat-log", RichLog)
         if not self._pending_diff.strip():
             chat.write("[dim]No changes to apply.[/dim]")
             return
         try:
-            count = apply_worktree_diff(
+            # The session's sandbox edits ``work_dir`` in place and the pending
+            # diff is read back from that same directory, so the changes are
+            # already there. Replaying the patch onto them cannot apply; the
+            # action settles them instead: accepted hunks stay, rejected ones
+            # are taken back out.
+            count = finalize_worktree_diff(
                 self.work_dir,
                 self._pending_diff,
                 accepted_hunk_indices=self._accepted_hunk_indices,

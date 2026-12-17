@@ -339,6 +339,7 @@ async def test_attention_projects_repair_exhausted_and_stale_or_missing_heartbea
     await store.transition_attempt(
         att_stale.attempt_id,
         AttemptStatus.RUNNING,
+        metrics={"last_heartbeat_at": (now - timedelta(minutes=10)).isoformat()},
         fencing_token=att_stale_after.execution_lease.fencing_token,
     )
 
@@ -387,6 +388,34 @@ async def test_attention_projects_repair_exhausted_and_stale_or_missing_heartbea
         fencing_token=att_healthy_after.execution_lease.fencing_token,
     )
 
+    # 6. Long-running healthy worker: leased well over the threshold ago and still
+    #    renewing. Renewal moves only the expiry, so the lease's issue time is the
+    #    Attempt's age, not its heartbeat's -> NO Attention alert.
+    r_long = await store.create_run(_graph("LongRunning"), actor_principal_id="att-builder-user")
+    await store.transition_run(r_long.run_id, RunStatus.QUEUED)
+    await store.transition_run(r_long.run_id, RunStatus.RUNNING)
+    nr_long = await store.create_node_run(r_long.run_id, node_id="worker")
+    att_long = await store.create_attempt(
+        nr_long.node_run_id,
+        lease_holder="w-long",
+        lease_ttl=timedelta(minutes=20),
+    )
+    assert att_long.execution_lease is not None
+    assert now - att_long.execution_lease.issued_at > timedelta(minutes=5)
+    await store.renew_lease(
+        att_long.attempt_id,
+        fencing_token=att_long.execution_lease.fencing_token,
+        ttl=timedelta(minutes=5),
+        at=now - timedelta(seconds=30),
+    )
+    att_long_after = await store.get_attempt(att_long.attempt_id)
+    assert att_long_after is not None and att_long_after.execution_lease is not None
+    await store.transition_attempt(
+        att_long.attempt_id,
+        AttemptStatus.RUNNING,
+        fencing_token=att_long_after.execution_lease.fencing_token,
+    )
+
     _wire_canonical_store(monkeypatch, store)
 
     body = await list_attention(
@@ -419,6 +448,7 @@ async def test_attention_projects_repair_exhausted_and_stale_or_missing_heartbea
     assert by_id[r_exited.run_id]["evidence"]["telemetry_state"] == "exited_unreconciled"
 
     assert r_healthy.run_id not in by_id
+    assert r_long.run_id not in by_id
 
 
 @pytest.mark.ac("SPEC-121626-52fd/AC-9")
@@ -512,3 +542,65 @@ async def test_stream_emits_gate_queued_gate_resolved_run_stale_and_heartbeat(
     assert "gate.resolved" in types
     assert "run.stale" in types
     assert types.issubset(ALLOWED_STREAM_EVENT_TYPES)
+
+
+@pytest.mark.ac("SPEC-121626-52fd/AC-8")
+@pytest.mark.asyncio
+async def test_stream_resends_the_snapshot_when_runs_change_while_connected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services import workshop_stream
+
+    def _snapshot(*runs: tuple[str, str]) -> dict[str, Any]:
+        return {
+            "runs": [
+                {"run_id": run_id, "status": status, "node_states": {}, "cost_usd": UNKNOWN_COST}
+                for run_id, status in runs
+            ],
+            "attention_summary": {},
+            "pending_gates_count": 0,
+            "stale_runs_count": 0,
+        }
+
+    polls = [
+        _snapshot(("run-1", "running")),
+        _snapshot(("run-1", "running")),  # nothing changed: no second snapshot
+        _snapshot(("run-1", "completed")),  # an existing run finished
+        _snapshot(("run-1", "completed"), ("run-2", "running")),  # admitted after subscribing
+    ]
+    remaining = iter(polls)
+
+    async def _collect(
+        user_id: str, workspace_id: str, *, now: datetime | None = None
+    ) -> tuple[dict[str, Any], list[tuple[str, dict[str, Any]]]]:
+        return next(remaining), []
+
+    checks = 0
+
+    async def _is_disconnected() -> bool:
+        nonlocal checks
+        checks += 1
+        return checks > len(polls)
+
+    monkeypatch.setattr(workshop_stream, "collect_workspace_stream_batch", _collect)
+    chunks = [
+        chunk
+        async for chunk in workshop_stream.stream_workspace_events(
+            user_id="stream-live-user",
+            workspace_id="ws-live",
+            is_disconnected=_is_disconnected,
+            poll_interval_s=0,
+        )
+    ]
+    snapshots = [
+        data for ev_type, data in _parse_sse_frames("".join(chunks)) if ev_type == "snapshot"
+    ]
+
+    assert [
+        [(r["run_id"], r["status"]) for r in snap["payload"]["runs"]] for snap in snapshots
+    ] == [
+        [("run-1", "running")],
+        [("run-1", "completed")],
+        [("run-1", "completed"), ("run-2", "running")],
+    ]
+    assert [snap["seq"] for snap in snapshots] == [1, 2, 3]

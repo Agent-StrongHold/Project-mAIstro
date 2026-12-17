@@ -408,7 +408,8 @@ def _inspect_running_attempt_lease(
             dag_id=dag_id,
         )
     metrics = att.metrics if isinstance(att.metrics, dict) else {}
-    last_hb = _parse_timestamp(metrics.get("last_heartbeat_at")) or lease.issued_at
+    reported_hb = _parse_timestamp(metrics.get("last_heartbeat_at"))
+    last_hb = reported_hb or lease.issued_at
     if lease.expires_at is not None and lease.expires_at <= now:
         age_s = max(0, int((now - last_hb).total_seconds()))
         return _stale_heartbeat_item(
@@ -422,6 +423,14 @@ def _inspect_running_attempt_lease(
             attempt_id=att.attempt_id,
             dag_id=dag_id,
         )
+    if reported_hb is None and lease.expires_at is not None:
+        # Renewing a lease moves only ``expires_at``: ``issued_at`` stays the
+        # moment the Attempt was first leased, so it is the Attempt's age, not
+        # its heartbeat's. A finite lease that has not expired is itself the
+        # proof that its holder renewed within the lease's lifetime, and a
+        # worker that stops renewing is reported above as ``lease_expired``.
+        # Without a reported heartbeat time there is nothing older to measure.
+        return None
     if now - last_hb > threshold:
         age_s = max(0, int((now - last_hb).total_seconds()))
         return _stale_heartbeat_item(

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import IO, Any
 
 from maistro.builders.verifier import WorktreePathEscapeError, compute_tree_digest
 
@@ -25,6 +25,7 @@ WORKTREE_RESUME_EVIDENCE_KEY = "builders_worktree_resume"
 _PATCH_FILENAME = "changes.patch"
 _UNTRACKED_ARCHIVE_FILENAME = "untracked.tar.gz"
 _GIT_TIMEOUT_S = 60.0
+_COMPARE_CHUNK = 1 << 16
 
 
 class WorktreeResumeError(RuntimeError):
@@ -415,32 +416,82 @@ def _validate_archive_members(
     return validated
 
 
-def _extract_salvaged_untracked(worktree_path: Path, archive_path: Path) -> tuple[str, ...]:
+def _same_bytes(existing: Path, src: IO[bytes], size: int) -> bool:
+    if existing.stat().st_size != size:
+        return False
+    with existing.open("rb") as current:
+        while True:
+            ours = current.read(_COMPARE_CHUNK)
+            theirs = src.read(_COMPARE_CHUNK)
+            if ours != theirs:
+                return False
+            if not ours:
+                return True
+
+
+def _blocking_ancestor(root: Path, dest: Path) -> bool:
+    """Whether a path component between ``root`` and ``dest`` is not a directory."""
+    return any(
+        parent.exists() and not parent.is_dir()
+        for parent in dest.parents
+        if parent != root and parent.is_relative_to(root)
+    )
+
+
+def _extract_salvaged_untracked(
+    worktree_path: Path, archive_path: Path
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Restore salvaged untracked files; returns ``(restored, collisions)``.
+
+    A file that was untracked when it was salvaged can exist in the revision
+    being resumed, for example because someone committed that path while the
+    attempt was paused. Untracked files get no three-way merge, so writing the
+    archive over the checkout would silently replace the newer implementation
+    with stale bytes. Such a path is left exactly as checked out and returned
+    as a collision; the salvaged version stays in the archive, which is never
+    modified, so both versions survive and the caller reports a conflict.
+    """
     # SECURITY-REVIEW: Two-pass archive extraction validates every member for
     # path traversal, symlinks, hardlinks, and device nodes BEFORE writing any
     # bytes into worktree_path.
     if not archive_path.exists():
-        return ()
+        return (), ()
     restored: list[str] = []
+    collisions: list[str] = []
+    root = Path(os.path.realpath(worktree_path))
     with tarfile.open(archive_path, mode="r:gz") as tar:
         members = tar.getmembers()
         validated = _validate_archive_members(worktree_path, members)
         for member, rel in validated:
             dest = _ensure_contained_path(worktree_path, rel)
+            if _blocking_ancestor(root, dest):
+                collisions.append(rel.as_posix())
+                continue
             if member.isdir():
+                if dest.exists() and not dest.is_dir():
+                    collisions.append(rel.as_posix())
+                    continue
                 dest.mkdir(parents=True, exist_ok=True)
                 continue
-            dest.parent.mkdir(parents=True, exist_ok=True)
             src = tar.extractfile(member)
             if src is None:
                 continue
-            with src, dest.open("wb") as out:
-                shutil.copyfileobj(src, out)
+            with src:
+                if os.path.lexists(dest):
+                    if dest.is_file() and _same_bytes(dest, src, member.size):
+                        restored.append(rel.as_posix())
+                    else:
+                        collisions.append(rel.as_posix())
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                # "xb" refuses a destination that appeared since the check above.
+                with dest.open("xb") as out:
+                    shutil.copyfileobj(src, out)
             # Preserve ordinary user executable bit without setuid/setgid bits.
             safe_mode = 0o755 if (member.mode & 0o100) else 0o644
             os.chmod(dest, safe_mode)
             restored.append(rel.as_posix())
-    return tuple(sorted(restored))
+    return tuple(sorted(restored)), tuple(sorted(collisions))
 
 
 def restore_worktree_with_salvage(
@@ -471,10 +522,13 @@ def restore_worktree_with_salvage(
     if salvage is not None:
         salvage_digest = salvage.tree_digest
         patch_applied, conflicts = _apply_salvaged_patch(worktree_path, salvage.patch_path)
-        untracked_restored = _extract_salvaged_untracked(
+        untracked_restored, untracked_collisions = _extract_salvaged_untracked(
             worktree_path,
             salvage.untracked_archive_path,
         )
+        # A salvaged untracked file that the resumed revision already has is a
+        # conflict to resolve, exactly like an unmerged tracked path.
+        conflicts = tuple(sorted({*conflicts, *untracked_collisions}))
 
     tree_digest_after = compute_tree_digest(worktree_path)
     provenance: dict[str, Any] = {

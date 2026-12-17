@@ -823,6 +823,7 @@ async def stream_workspace_events(
     """Yield allowlisted SSE frames for one authorized Workspace (`subscribe_runs`)."""
     seq = 0
     seen_keys: set[str] = set()
+    last_snapshot: str | None = None
 
     while True:
         if await is_disconnected():
@@ -834,7 +835,13 @@ async def stream_workspace_events(
             break
 
         snapshot_payload, keyed_events = batch
-        if seq == 0:
+        # The snapshot is the only frame that carries the run list, each run's
+        # status and node states, and its cost, so it is sent again whenever
+        # any of that changes: a run admitted after the client subscribed, or
+        # one that finished, must reach a client that stays connected.
+        snapshot_state = json.dumps(snapshot_payload, sort_keys=True, default=str)
+        if snapshot_state != last_snapshot:
+            last_snapshot = snapshot_state
             seq += 1
             snap_env = _envelope(
                 event_type="snapshot",

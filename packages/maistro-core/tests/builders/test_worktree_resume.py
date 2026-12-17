@@ -268,6 +268,90 @@ class TestSalvageAndRestore:
         assert "worker" in content
         assert "upstream" in content
 
+    def test_salvaged_untracked_file_never_overwrites_one_the_resumed_revision_has(
+        self, tmp_path: Path
+    ) -> None:
+        _, _, repo = _init_origin_and_clone(tmp_path)
+        wt1 = tmp_path / "wt-untracked-1"
+        _git(repo, "worktree", "add", "-b", "feat/untracked", str(wt1), "origin/develop")
+
+        # The paused worker left three untracked files behind.
+        (wt1 / "helper.py").write_text("stale = 'worker draft'\n", encoding="utf-8")
+        (wt1 / "same.txt").write_text("identical\n", encoding="utf-8")
+        (wt1 / "sized.txt").write_text("aaaa\n", encoding="utf-8")
+        (wt1 / "fresh.txt").write_text("only in the salvage\n", encoding="utf-8")
+        (wt1 / "pkg").mkdir()
+        (wt1 / "pkg" / "inner.txt").write_text("under a directory\n", encoding="utf-8")
+        bundle = salvage_worktree(wt1, tmp_path / "salvage-untracked")
+        _git(repo, "worktree", "remove", "--force", str(wt1))
+
+        # While it was paused, someone committed two of those paths, one with
+        # different content, and a plain file where the worker had a directory.
+        wt_mid = tmp_path / "wt-untracked-mid"
+        _git(repo, "worktree", "add", str(wt_mid), "feat/untracked")
+        (wt_mid / "helper.py").write_text(
+            "current = 'committed implementation'\n", encoding="utf-8"
+        )
+        (wt_mid / "same.txt").write_text("identical\n", encoding="utf-8")
+        (wt_mid / "sized.txt").write_text("bbbb\n", encoding="utf-8")
+        (wt_mid / "pkg").write_text("now a file\n", encoding="utf-8")
+        _git(wt_mid, "add", "helper.py", "same.txt", "sized.txt", "pkg")
+        _git(wt_mid, "commit", "-m", "commit paths the paused worker had untracked")
+        _git(repo, "worktree", "remove", str(wt_mid))
+
+        wt2 = tmp_path / "wt-untracked-2"
+        result = restore_worktree_with_salvage(
+            repo, wt2, "feat/untracked", salvage=bundle, allow_fetch=False
+        )
+
+        # The committed implementation is untouched and the clash is reported.
+        assert (wt2 / "helper.py").read_text(encoding="utf-8") == (
+            "current = 'committed implementation'\n"
+        )
+        assert (wt2 / "pkg").read_text(encoding="utf-8") == "now a file\n"
+        assert (wt2 / "sized.txt").read_text(encoding="utf-8") == "bbbb\n"
+        assert result.conflicts == ("helper.py", "pkg/inner.txt", "sized.txt")
+        assert result.provenance["conflicts"] == ["helper.py", "pkg/inner.txt", "sized.txt"]
+        # Files that do not clash, or already hold the same bytes, are restored.
+        assert result.untracked_restored == ("fresh.txt", "same.txt")
+        assert (wt2 / "fresh.txt").read_text(encoding="utf-8") == "only in the salvage\n"
+        # The salvaged version is still in the archive, so nothing was lost.
+        with tarfile.open(bundle.untracked_archive_path, mode="r:gz") as tar:
+            member = tar.extractfile("helper.py")
+            assert member is not None
+            assert member.read() == b"stale = 'worker draft'\n"
+
+    def test_salvaged_directory_never_replaces_a_file_the_resumed_revision_has(
+        self, tmp_path: Path
+    ) -> None:
+        _, _, repo = _init_origin_and_clone(tmp_path)
+        archive = tmp_path / "dir-over-file.tar.gz"
+        with tarfile.open(archive, mode="w:gz") as tar:
+            as_dir = tarfile.TarInfo(name="app.py")
+            as_dir.type = tarfile.DIRTYPE
+            tar.addfile(as_dir)
+            child = tarfile.TarInfo(name="app.py/child.txt")
+            child.size = 6
+            tar.addfile(child, io.BytesIO(b"child\n"))
+        bundle = SalvageBundle(
+            worktree=tmp_path,
+            patch_path=tmp_path / "does-not-exist.patch",
+            untracked_archive_path=archive,
+            tree_digest="sha256:0",
+            files_salvaged=(),
+            created_at=salvage_worktree(repo, tmp_path / "seed-dir-over-file").created_at,
+        )
+
+        wt = tmp_path / "wt-dir-over-file"
+        before = (repo / "app.py").read_text(encoding="utf-8")
+        result = restore_worktree_with_salvage(
+            repo, wt, "feat/dir-over-file", salvage=bundle, allow_fetch=False
+        )
+
+        assert (wt / "app.py").read_text(encoding="utf-8") == before
+        assert result.conflicts == ("app.py", "app.py/child.txt")
+        assert result.untracked_restored == ()
+
     def test_corrupt_patch_and_empty_patch_handling(self, tmp_path: Path) -> None:
         _, _, repo = _init_origin_and_clone(tmp_path)
         wt_clean = tmp_path / "wt-clean"
