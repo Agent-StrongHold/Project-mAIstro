@@ -35,35 +35,69 @@ def _max_entries() -> int:
 
 
 @dataclass(slots=True)
-class _CacheEntry:
+class CachedPrincipal:
     principal: dict[str, Any]
     session: dict[str, Any]
     user_payload: dict[str, Any]
     user_active: bool
     cached_at: float
+    read_id: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ReadStamp:
+    """What a request knew when it began resolving a session.
+
+    ``epoch`` counts the evictions and flushes the cache had seen by then, and
+    ``started_at`` is the time before any lookup or database read. A request
+    hands the stamp back with its ``put``; the cache stores nothing if an
+    eviction has happened in between, because the request may be holding what
+    that eviction was meant to remove.
+    """
+
+    epoch: int
+    started_at: float
 
 
 class SessionPrincipalCache:
     """Bounded TTL cache keyed by ``token_hash`` with user-scoped eviction.
 
-    An entry's age counts from the database read that produced it. Serving or
+    An entry's age counts from the moment the request that read it from the
+    database began, so it is never counted younger than its data. Serving or
     refreshing an entry never makes it younger, so every session is read from
     the database again at least once per TTL however busy it is. A TTL of zero
     turns the cache off.
+
+    An eviction (of a session, of a user, or a flush) that lands while a request
+    is between its lookup and its ``put`` is not lost: the request carries a
+    :class:`ReadStamp` and the cache refuses the write when the stamp is out of
+    date, so a principal read before a revocation is never stored after it.
     """
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self._entries: OrderedDict[str, _CacheEntry] = OrderedDict()
+        self._entries: OrderedDict[str, CachedPrincipal] = OrderedDict()
         self._user_index: dict[str, set[str]] = {}
         self._ttl = _cache_ttl_seconds()
         self._max_entries = _max_entries()
+        self._epoch = 0
+        self._reads = 0
+
+    def begin_read(self) -> ReadStamp:
+        """Stamp a request that is about to look a session up and maybe read it."""
+        with self._lock:
+            return ReadStamp(self._epoch, time.monotonic())
 
     def configure_ttl(self, ttl_seconds: float) -> None:
+        """Set the TTL (0 to 60 seconds). Zero turns the cache off and empties it."""
         with self._lock:
             self._ttl = max(0.0, min(float(ttl_seconds), 60.0))
+            if self._ttl <= 0:
+                self._epoch += 1
+                self._entries.clear()
+                self._user_index.clear()
 
-    def get(self, session_id: str) -> _CacheEntry | None:
+    def get(self, session_id: str) -> CachedPrincipal | None:
         if not session_id:
             return None
         key = session_token_hash(session_id)
@@ -87,15 +121,20 @@ class SessionPrincipalCache:
         user_payload: dict[str, Any],
         user_active: bool,
         user_id: str,
-        from_database: bool = True,
+        stamp: ReadStamp | None = None,
+        served: CachedPrincipal | None = None,
     ) -> None:
         """Store one resolved session.
 
-        ``from_database`` says whether the session and user were just read from
-        the database. When they were served from this cache instead, the call
-        only refreshes the contents of the entry that is still there and keeps
-        its age; if that entry has gone in the meantime (expired, evicted by an
-        invalidation), nothing is stored.
+        ``stamp`` is the :meth:`begin_read` stamp taken before the request first
+        looked the session up. If any eviction or flush has happened since,
+        nothing is stored. Without a stamp the write is not guarded.
+
+        ``served`` is the entry this request was served from the cache, or
+        ``None`` when the session and user were just read from the database.
+        A write-back only refreshes the contents of that same entry and keeps
+        its age; if it is no longer the entry stored (expired, evicted, or
+        replaced by a newer database read), nothing is stored.
         """
         if not session_id:
             return
@@ -105,44 +144,66 @@ class SessionPrincipalCache:
             if self._ttl <= 0:
                 self._remove_locked(key)
                 return
-            cached_at = now
-            if not from_database:
-                existing = self._entries.get(key)
-                if existing is None or (now - existing.cached_at) > self._ttl:
-                    self._remove_locked(key)
-                    return
-                cached_at = existing.cached_at
+            if stamp is not None and stamp.epoch != self._epoch:
+                return
+            age = self._age_of_write_locked(key, now, stamp, served)
+            if age is None:
+                return
+            cached_at, read_id = age
             if key in self._entries:
                 self._remove_locked(key)
             while len(self._entries) >= self._max_entries:
                 oldest_key, _ = self._entries.popitem(last=False)
                 self._drop_from_user_index(oldest_key)
-            self._entries[key] = _CacheEntry(
+            self._entries[key] = CachedPrincipal(
                 principal=principal,
                 session=session,
                 user_payload=dict(user_payload),
                 user_active=user_active,
                 cached_at=cached_at,
+                read_id=read_id,
             )
             self._user_index.setdefault(user_id, set()).add(key)
+
+    def _age_of_write_locked(
+        self,
+        key: str,
+        now: float,
+        stamp: ReadStamp | None,
+        served: CachedPrincipal | None,
+    ) -> tuple[float, int] | None:
+        """Where a write comes from: ``(cached_at, read_id)``, or ``None`` to store nothing."""
+        if served is None:
+            self._reads += 1
+            return (stamp.started_at if stamp is not None else now), self._reads
+        existing = self._entries.get(key)
+        if existing is not None and (now - existing.cached_at) > self._ttl:
+            self._remove_locked(key)
+            return None
+        if existing is None or existing.read_id != served.read_id:
+            return None
+        return existing.cached_at, existing.read_id
 
     def evict_session(self, session_id: str) -> None:
         if not session_id:
             return
         key = session_token_hash(session_id)
         with self._lock:
+            self._epoch += 1
             self._remove_locked(key)
 
     def evict_user(self, user_id: str) -> None:
         if not user_id:
             return
         with self._lock:
+            self._epoch += 1
             keys = list(self._user_index.get(user_id, ()))
             for key in keys:
                 self._remove_locked(key)
 
     def flush(self) -> None:
         with self._lock:
+            self._epoch += 1
             self._entries.clear()
             self._user_index.clear()
         logger.info("session_principal_cache flushed")

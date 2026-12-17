@@ -201,7 +201,11 @@ class TestElevationIsBoundedOnTheSession:
         )
         elevate = source[source.index('@router.post("/elevate")') :]
 
-        assert "_enforce(_ELEVATE_THROTTLE, request, hive_session" in elevate
+        # Keyed on the session, by a hash of it: the key reaches the shared
+        # rate-limit store and the audit log, which must not hold a cookie.
+        assert "throttle_account = session_token_hash(hive_session)" in elevate
+        assert "_enforce(_ELEVATE_THROTTLE, request, throttle_account" in elevate
+        assert "_enforce(_ELEVATE_THROTTLE, request, hive_session" not in elevate
 
 
 class TestTheClientKeyCannotBeSpoofed:

@@ -24,7 +24,7 @@ from fastapi import APIRouter, Cookie, HTTPException, Request, Response
 from models.schemas import HiveAccount
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from services import authorization, registration_policy, username_registry
-from services.conductor_persistence import PostgresConductorBackend
+from services.conductor_persistence import PostgresConductorBackend, session_token_hash
 from services.engine import get_engine
 from services.event_fanout import publish_user_event, publish_user_event_async
 from services.human_auth_mode import HumanAuthModePolicy
@@ -39,7 +39,7 @@ from services.oauth_login import (
     oauth_conversion_cookie_name,
     oauth_state_cookie_name,
 )
-from services.session_principal_cache import get_session_principal_cache
+from services.session_principal_cache import CachedPrincipal, get_session_principal_cache
 from starlette.responses import JSONResponse, RedirectResponse
 
 from maistro.security.auth_throttle import (  # pyright: ignore[reportMissingImports]
@@ -770,11 +770,11 @@ async def _maybe_touch_session_postgres(
 
 async def _load_session_and_user(
     backend: PostgresConductorBackend, session_id: str
-) -> tuple[dict[str, Any], HiveAccount, bool] | None:
+) -> tuple[dict[str, Any], HiveAccount, CachedPrincipal | None] | None:
     """Return the session and its user from the principal cache or PostgreSQL.
 
-    The third item says whether they were just read from PostgreSQL (``True``)
-    or served from the cache (``False``).
+    The third item is the cache entry they were served from, or ``None`` when
+    they were just read from PostgreSQL.
     """
     cache = get_session_principal_cache()
     cached = cache.get(session_id)
@@ -784,7 +784,7 @@ async def _load_session_and_user(
             cache.evict_session(session_id)
             return None
         try:
-            return sess, HiveAccount.model_validate(cached.user_payload), False
+            return sess, HiveAccount.model_validate(cached.user_payload), cached
         except Exception:
             cache.evict_session(session_id)
             return None
@@ -795,7 +795,7 @@ async def _load_session_and_user(
     if not _is_session_record(sess_raw):
         return None
     try:
-        return dict(sess_raw), HiveAccount.model_validate(user_raw), True
+        return dict(sess_raw), HiveAccount.model_validate(user_raw), None
     except Exception:
         return None
 
@@ -813,10 +813,11 @@ async def get_current_user_async(
 
     current = _session_now()
     cache = get_session_principal_cache()
+    stamp = cache.begin_read()
     loaded = await _load_session_and_user(backend, session_id)
     if loaded is None:
         return None
-    sess, user, from_database = loaded
+    sess, user, served = loaded
 
     expiries = _session_expiries(sess, current)
     if expiries is None or current >= min(expiries) or not user.is_active:
@@ -837,7 +838,8 @@ async def get_current_user_async(
         user_payload=user.model_dump(mode="json"),
         user_active=user.is_active,
         user_id=user.id,
-        from_database=from_database,
+        stamp=stamp,
+        served=served,
     )
     return principal
 
@@ -1768,8 +1770,11 @@ async def elevate(
     #
     # Keyed on the session rather than the username: two people are not
     # sharing a session, and keying on the account would let one compromised
-    # session lock out the real owner's other ones.
-    await _enforce(_ELEVATE_THROTTLE, request, hive_session, "elevate")
+    # session lock out the real owner's other ones. The key is a hash of the
+    # session id, never the id itself: it reaches the shared rate-limit store
+    # and the audit log, and neither may hold a value that works as a cookie.
+    throttle_account = session_token_hash(hive_session)
+    await _enforce(_ELEVATE_THROTTLE, request, throttle_account, "elevate")
 
     verified = await _equal_cost_verify_offloaded(
         body.password, user.password_hash if user else None
@@ -1778,11 +1783,11 @@ async def elevate(
     if user is None or not verified:
         # Equal cost here too: a session whose user row has been deleted must
         # not answer faster than one whose password is merely wrong.
-        _ELEVATE_THROTTLE.record_failure(client_key=client_key, account=hive_session)
+        _ELEVATE_THROTTLE.record_failure(client_key=client_key, account=throttle_account)
         log_audit("elevate_failed", sess.get("username", "unknown"), severity="warning")
         raise HTTPException(status_code=401, detail="Invalid password")
-    _ELEVATE_THROTTLE.record_success(client_key=client_key, account=hive_session)
-    await _reset_shared_rate_limit("elevate", client_key=client_key, account=hive_session)
+    _ELEVATE_THROTTLE.record_success(client_key=client_key, account=throttle_account)
+    await _reset_shared_rate_limit("elevate", client_key=client_key, account=throttle_account)
 
     requested = body.permissions if body.permissions else list(user.permissions)
     granted = [p for p in requested if user.has_permission(p)]

@@ -263,7 +263,9 @@ def purge_all_sessions() -> int:
     The purge also empties this process's session principal cache and sends
     each affected user a ``session.invalidated`` notice, so other pods drop
     their cached copies too. A pod the notice does not reach reads the session
-    from the database again within the cache TTL and then refuses it.
+    from the database again within the cache TTL and then refuses it. Both
+    happen even when clearing the store fails part-way, because the rows that
+    were already deleted must stop resolving; the failure is then raised.
     """
     # Share the auth boundary's lock so a purge cannot race a sliding idle
     # update and leave one session valid after the operator revoked it.
@@ -271,18 +273,26 @@ def purge_all_sessions() -> int:
     from services.event_fanout import publish_user_event
     from services.session_principal_cache import get_session_principal_cache
 
-    with _SESSION_LOCK:
-        owners = {
-            record["user_id"]
-            for record in list(sessions.values())
-            if isinstance(record, dict)
-            and isinstance(record.get("user_id"), str)
-            and record["user_id"]
-        }
-        revoked = sessions.clear()
-        get_session_principal_cache().flush()
-    for user_id in sorted(owners):
-        publish_user_event("session.invalidated", user_id, detail={"action": "sessions_purged"})
+    owners: set[str] = set()
+    try:
+        with _SESSION_LOCK:
+            owners = {
+                record["user_id"]
+                for record in list(sessions.values())
+                if isinstance(record, dict)
+                and isinstance(record.get("user_id"), str)
+                and record["user_id"]
+            }
+            try:
+                revoked = sessions.clear()
+            finally:
+                # Rows may already be gone when the clear fails part-way, so
+                # the cache is emptied whether or not it finished.
+                get_session_principal_cache().flush()
+    finally:
+        # The same goes for the other pods: tell them whatever happened here.
+        for user_id in sorted(owners):
+            publish_user_event("session.invalidated", user_id, detail={"action": "sessions_purged"})
     logger.warning("sessions_purged count=%d", revoked)
     return revoked
 

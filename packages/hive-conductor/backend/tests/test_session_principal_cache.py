@@ -20,6 +20,7 @@ from services.event_fanout import (
     UserInvalidationEvent,
 )
 from services.session_principal_cache import (
+    CachedPrincipal,
     SessionPrincipalCache,
     get_session_principal_cache,
     wire_session_principal_cache,
@@ -41,6 +42,10 @@ class _Clock:
 def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     fake = _Clock()
     monkeypatch.setattr(cache_mod.time, "monotonic", fake)
+    # A cache's limits come from the environment when it is built; these tests
+    # are about the defaults, whatever the machine running them has set.
+    monkeypatch.delenv("CONDUCTOR_SESSION_CACHE_TTL_S", raising=False)
+    monkeypatch.delenv("CONDUCTOR_SESSION_CACHE_MAX_ENTRIES", raising=False)
     return fake
 
 
@@ -131,8 +136,15 @@ def test_a_hit_does_not_extend_an_entrys_lifetime(clock: _Clock) -> None:
     assert cache.get("sess-a") is None
 
 
-def _refresh(cache: SessionPrincipalCache, session_id: str, user_id: str, **principal: Any) -> None:
+def _refresh(
+    cache: SessionPrincipalCache,
+    session_id: str,
+    user_id: str,
+    served: CachedPrincipal | None,
+    **principal: Any,
+) -> None:
     """Write back an entry that was served from the cache, not read from the database."""
+    assert served is not None
     cache.put(
         session_id,
         principal={"id": user_id, **principal},
@@ -140,7 +152,7 @@ def _refresh(cache: SessionPrincipalCache, session_id: str, user_id: str, **prin
         user_payload={"id": user_id, "username": f"name-{user_id}"},
         user_active=True,
         user_id=user_id,
-        from_database=False,
+        served=served,
     )
 
 
@@ -150,7 +162,7 @@ def test_refreshing_a_served_entry_updates_it_without_making_it_younger(clock: _
     _put(cache, "sess-a", "user-a", role="user")
 
     clock.advance(5.0)
-    _refresh(cache, "sess-a", "user-a", role="admin")
+    _refresh(cache, "sess-a", "user-a", cache.get("sess-a"), role="admin")
     entry = cache.get("sess-a")
     assert entry is not None
     assert entry.principal["role"] == "admin"
@@ -168,8 +180,9 @@ def test_an_entry_refreshed_on_every_request_still_expires_on_time(clock: _Clock
 
     for _ in range(8):
         clock.advance(1.0)
-        assert cache.get("sess-a") is not None
-        _refresh(cache, "sess-a", "user-a")
+        served = cache.get("sess-a")
+        assert served is not None
+        _refresh(cache, "sess-a", "user-a", served)
 
     clock.advance(1.0)
     assert cache.get("sess-a") is None
@@ -179,9 +192,10 @@ def test_refreshing_an_entry_that_was_evicted_stores_nothing(clock: _Clock) -> N
     cache = SessionPrincipalCache()
     cache.configure_ttl(8.0)
     _put(cache, "sess-a", "user-a")
+    served = cache.get("sess-a")
     cache.evict_user("user-a")
 
-    _refresh(cache, "sess-a", "user-a")
+    _refresh(cache, "sess-a", "user-a", served)
 
     assert cache.get("sess-a") is None
 
@@ -190,11 +204,141 @@ def test_refreshing_an_entry_that_has_expired_stores_nothing(clock: _Clock) -> N
     cache = SessionPrincipalCache()
     cache.configure_ttl(8.0)
     _put(cache, "sess-a", "user-a")
+    served = cache.get("sess-a")
     clock.advance(9.0)
 
-    _refresh(cache, "sess-a", "user-a")
+    _refresh(cache, "sess-a", "user-a", served)
 
     clock.advance(-9.0)
+    assert cache.get("sess-a") is None
+
+
+def test_a_write_back_cannot_replace_a_newer_database_read(clock: _Clock) -> None:
+    cache = SessionPrincipalCache()
+    cache.configure_ttl(8.0)
+    _put(cache, "sess-a", "user-a", role="admin")
+    served = cache.get("sess-a")
+    # While that request is still running the account is demoted, the cache is
+    # told, and another request reads the new state from the database.
+    cache.evict_user("user-a")
+    _put(cache, "sess-a", "user-a", role="user")
+
+    _refresh(cache, "sess-a", "user-a", served, role="admin")
+
+    entry = cache.get("sess-a")
+    assert entry is not None
+    assert entry.principal["role"] == "user"
+
+
+def test_a_write_back_cannot_replace_an_entry_that_expired_and_was_read_again(
+    clock: _Clock,
+) -> None:
+    cache = SessionPrincipalCache()
+    cache.configure_ttl(8.0)
+    _put(cache, "sess-a", "user-a", role="admin")
+    served = cache.get("sess-a")
+    clock.advance(9.0)
+    # No eviction at all: the entry simply aged out and a newer read replaced it.
+    _put(cache, "sess-a", "user-a", role="user")
+
+    _refresh(cache, "sess-a", "user-a", served, role="admin")
+
+    entry = cache.get("sess-a")
+    assert entry is not None
+    assert entry.principal["role"] == "user"
+    assert entry.cached_at == clock.now
+
+
+def test_a_write_back_to_the_same_read_may_be_followed_by_another(clock: _Clock) -> None:
+    cache = SessionPrincipalCache()
+    cache.configure_ttl(8.0)
+    _put(cache, "sess-a", "user-a", role="user")
+    served = cache.get("sess-a")
+
+    # Two requests served the same entry both write back: neither is refused.
+    _refresh(cache, "sess-a", "user-a", served, role="user", seen=1)
+    _refresh(cache, "sess-a", "user-a", served, role="user", seen=2)
+
+    entry = cache.get("sess-a")
+    assert entry is not None
+    assert entry.principal["seen"] == 2
+
+
+@pytest.mark.parametrize(
+    "eviction",
+    [
+        lambda cache: cache.evict_session("sess-a"),
+        lambda cache: cache.evict_user("user-a"),
+        lambda cache: cache.flush(),
+    ],
+    ids=["session", "user", "flush"],
+)
+def test_an_eviction_during_a_request_stops_that_request_storing_what_it_read(
+    clock: _Clock, eviction: Any
+) -> None:
+    cache = SessionPrincipalCache()
+    cache.configure_ttl(8.0)
+    stamp = cache.begin_read()
+    # The request reads the account from the database ... and meanwhile the
+    # account is demoted and this pod is told. Nothing was cached to evict.
+    eviction(cache)
+
+    cache.put(
+        "sess-a",
+        principal={"id": "user-a", "role": "admin"},
+        session={"user_id": "user-a"},
+        user_payload={"id": "user-a"},
+        user_active=True,
+        user_id="user-a",
+        stamp=stamp,
+    )
+
+    assert cache.get("sess-a") is None
+
+
+def test_an_eviction_for_someone_else_also_discards_a_write_in_flight(clock: _Clock) -> None:
+    cache = SessionPrincipalCache()
+    cache.configure_ttl(8.0)
+    stamp = cache.begin_read()
+    # Evictions are not tracked per user, so any one makes a request that was
+    # in flight skip caching: the next request just reads the database again.
+    cache.evict_user("someone-else")
+
+    cache.put(
+        "sess-a",
+        principal={"id": "user-a"},
+        session={"user_id": "user-a"},
+        user_payload={"id": "user-a"},
+        user_active=True,
+        user_id="user-a",
+        stamp=stamp,
+    )
+
+    assert cache.get("sess-a") is None
+
+
+def test_a_write_with_a_current_stamp_is_stored_and_ages_from_the_start_of_the_read(
+    clock: _Clock,
+) -> None:
+    cache = SessionPrincipalCache()
+    cache.configure_ttl(8.0)
+    stamp = cache.begin_read()
+    clock.advance(5.0)  # a slow database read
+
+    cache.put(
+        "sess-a",
+        principal={"id": "user-a"},
+        session={"user_id": "user-a"},
+        user_payload={"id": "user-a"},
+        user_active=True,
+        user_id="user-a",
+        stamp=stamp,
+    )
+
+    clock.advance(3.0)
+    assert cache.get("sess-a") is not None
+    clock.advance(0.5)
+    # Eight and a half seconds after the read began, not after it ended.
     assert cache.get("sess-a") is None
 
 
@@ -220,12 +364,23 @@ def test_a_ttl_of_zero_turns_the_cache_off(clock: _Clock) -> None:
     cache.configure_ttl(0.0)
     _put(cache, "sess-after", "user-a")
 
-    assert cache.get("sess-before") is None
-    assert cache.get("sess-after") is None
-    # Nothing was kept back for later either.
+    # Nothing was kept back for later: with the cache on again, neither is
+    # there. (Asking while it is off would throw the entries away and prove
+    # nothing about what ``put`` stored.)
     cache.configure_ttl(8.0)
     assert cache.get("sess-before") is None
     assert cache.get("sess-after") is None
+
+
+def test_turning_the_cache_off_forgets_what_it_held(clock: _Clock) -> None:
+    cache = SessionPrincipalCache()
+    cache.configure_ttl(8.0)
+    _put(cache, "sess-a", "user-a")
+
+    cache.configure_ttl(0.0)
+    cache.configure_ttl(8.0)
+
+    assert cache.get("sess-a") is None
 
 
 def test_configured_ttl_is_capped_at_sixty_seconds(clock: _Clock) -> None:

@@ -793,6 +793,93 @@ async def test_elevation_is_visible_to_the_very_next_request(pg: PgConductor) ->
     assert after.status_code == 200
 
 
+class _RecordingLimiter:
+    """A shared rate limiter that remembers every key it is asked about."""
+
+    def __init__(self, *, allow: bool = True) -> None:
+        self.allow = allow
+        self.keys: list[str] = []
+
+    async def check_and_increment(self, key: str, limit: int, window_seconds: float) -> Any:
+        from maistro.security.rate_limiter import RateLimitDecision
+
+        self.keys.append(key)
+        return RateLimitDecision(
+            allowed=self.allow,
+            remaining=limit,
+            reset_after_seconds=window_seconds,
+            retry_after_seconds=60.0,
+        )
+
+    async def reset(self, key: str | None = None) -> None:
+        self.keys.append(f"reset:{key}")
+
+
+async def _audit_actors(pg: PgConductor, action: str) -> list[str]:
+    for _ in range(50):
+        actors = [
+            row["payload"]["actor"]
+            for (namespace, _key), row in pg.hub.tables["conductor_kv_records"].items()
+            if namespace == "audit_log" and row["payload"]["action"] == action
+        ]
+        if actors:
+            return actors
+        await asyncio.sleep(0.01)
+    return []
+
+
+@pytest.mark.usefixtures("_fresh_throttles", "fanout")
+@pytest.mark.parametrize("password", [_PASSWORD, "not-the-password"], ids=["right", "wrong"])
+async def test_elevating_never_gives_the_shared_limiter_the_session_cookie(
+    pg: PgConductor, monkeypatch: pytest.MonkeyPatch, password: str
+) -> None:
+    await _register_login_capable(pg, "u-alice", "alice", permissions=["rsi.execute"])
+    limiter = _RecordingLimiter()
+    monkeypatch.setattr(auth_routes, "_AUTH_RATE_LIMITER", limiter)
+    async with pg.client() as client:
+        login = await client.post(
+            "/v1/auth/login", json={"username": "alice", "password": _PASSWORD}
+        )
+        cookie = login.cookies.get("hive_session")
+        assert cookie
+        limiter.keys.clear()
+
+        await client.post(
+            "/v1/auth/elevate",
+            json={"password": password, "permissions": ["rsi.execute"], "task_id": "ops-console"},
+        )
+
+    assert limiter.keys
+    assert not any(cookie in key for key in limiter.keys)
+    assert f"auth:elevate:a:{session_token_hash(cookie)}" in limiter.keys
+
+
+@pytest.mark.usefixtures("_fresh_throttles", "fanout")
+async def test_a_refused_elevation_is_audited_without_the_session_cookie(
+    pg: PgConductor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _register_login_capable(pg, "u-alice", "alice", permissions=["rsi.execute"])
+    async with pg.client() as client:
+        login = await client.post(
+            "/v1/auth/login", json={"username": "alice", "password": _PASSWORD}
+        )
+        cookie = login.cookies.get("hive_session")
+        assert cookie
+        # The shared budget has run out for everyone.
+        monkeypatch.setattr(auth_routes, "_AUTH_RATE_LIMITER", _RecordingLimiter(allow=False))
+
+        refused = await client.post(
+            "/v1/auth/elevate",
+            json={"password": _PASSWORD, "permissions": ["rsi.execute"], "task_id": "ops-console"},
+        )
+
+    assert refused.status_code == 429
+    actors = await _audit_actors(pg, "elevate_throttled")
+    assert actors
+    assert cookie not in actors
+    assert actors == [session_token_hash(cookie)]
+
+
 # ---------------------------------------------------------------------------
 # Session keys and the row keys they are stored under
 # ---------------------------------------------------------------------------
@@ -831,6 +918,100 @@ async def test_a_sessions_row_key_is_not_accepted_in_place_of_its_session_key(
     assert by_bearer.status_code == 401
     # The session itself is untouched and its real key still resolves.
     assert pg.session_row(session_id) is not None
+    principal = await auth_routes.get_current_user_async(session_id)
+    assert principal is not None
+    assert principal["id"] == "u-alice"
+
+
+_OLD_SESSION = {"user_id": "u-alice", "last_activity_at": "2020-01-01T00:00:00+00:00"}
+
+
+async def _get_raw(pg: PgConductor, key: str) -> None:
+    assert await pg.backend.get_raw("sessions", key) is None
+
+
+async def _contains(pg: PgConductor, key: str) -> None:
+    assert await pg.backend.contains("sessions", key) is False
+
+
+async def _delete(pg: PgConductor, key: str) -> None:
+    await pg.backend.delete("sessions", key)
+
+
+async def _delete_session(pg: PgConductor, key: str) -> None:
+    await pg.backend.delete_session(key)
+
+
+async def _put_raw(pg: PgConductor, key: str) -> None:
+    await pg.backend.put_raw("sessions", key, json.dumps({"user_id": "u-mallory"}))
+
+
+async def _put_raw_if_absent(pg: PgConductor, key: str) -> None:
+    await pg.backend.put_raw_if_absent("sessions", key, json.dumps({"user_id": "u-mallory"}))
+
+
+async def _touch(pg: PgConductor, key: str) -> None:
+    touched = await pg.backend.touch_session_activity(
+        key,
+        activity_epoch=9_999_999_999.0,
+        activity_iso="2286-11-20T17:46:39+00:00",
+        expires_at=9_999_999_999.0,
+        previous_activity_cutoff_epoch=9_999_999_999.0,
+    )
+    assert touched is False
+
+
+async def _joined(pg: PgConductor, key: str) -> None:
+    assert await pg.backend.get_session_with_user(key) is None
+
+
+async def _sync_get_raw(pg: PgConductor, key: str) -> None:
+    assert await asyncio.to_thread(pg.adapter.get_raw, "sessions", key) is None
+
+
+async def _sync_contains(pg: PgConductor, key: str) -> None:
+    assert await asyncio.to_thread(pg.adapter.contains, "sessions", key) is False
+
+
+async def _sync_delete(pg: PgConductor, key: str) -> None:
+    await asyncio.to_thread(pg.adapter.delete, "sessions", key)
+
+
+async def _sync_put_raw(pg: PgConductor, key: str) -> None:
+    await asyncio.to_thread(
+        pg.adapter.put_raw, "sessions", key, json.dumps({"user_id": "u-mallory"})
+    )
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        _get_raw,
+        _contains,
+        _delete,
+        _delete_session,
+        _put_raw,
+        _put_raw_if_absent,
+        _touch,
+        _joined,
+        _sync_get_raw,
+        _sync_contains,
+        _sync_delete,
+        _sync_put_raw,
+    ],
+    ids=lambda op: op.__name__.lstrip("_"),
+)
+async def test_no_operation_on_a_session_accepts_its_row_key_as_the_session_key(
+    pg: PgConductor, operation: Any
+) -> None:
+    session_id = await pg.login(make_account("u-alice", "alice"), "cookie-alice")
+    row_key = session_token_hash(session_id)
+    before = dict(pg.hub.tables["conductor_sessions"][row_key])
+
+    await operation(pg, str(row_key))
+
+    # Whatever the operation did, it did not reach alice's row.
+    assert pg.hub.tables["conductor_sessions"][row_key] == before
     principal = await auth_routes.get_current_user_async(session_id)
     assert principal is not None
     assert principal["id"] == "u-alice"
@@ -911,20 +1092,158 @@ async def test_session_removed_elsewhere_stops_resolving_within_one_ttl_however_
 
 
 async def test_with_the_cache_turned_off_every_resolution_reads_the_database(
-    pg: PgConductor, cache_clock: _CacheClock
+    pg: PgConductor, cache_clock: _CacheClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session_id = await pg.login(make_account("u-alice", "alice"), "cookie-alice")
-    cache = get_session_principal_cache()
-    cache.configure_ttl(0.0)
-    try:
-        assert await auth_routes.get_current_user_async(session_id) is not None
-        assert await auth_routes.get_current_user_async(session_id) is not None
-        assert pg.session_reads() == 2
+    # monkeypatch puts the configured TTL back, whatever the environment set.
+    monkeypatch.setattr(get_session_principal_cache(), "_ttl", 0.0)
 
-        await pg.backend.delete("sessions", session_id)
-        assert await auth_routes.get_current_user_async(session_id) is None
-    finally:
-        cache.configure_ttl(8.0)
+    assert await auth_routes.get_current_user_async(session_id) is not None
+    assert await auth_routes.get_current_user_async(session_id) is not None
+    assert pg.session_reads() == 2
+
+    await pg.backend.delete("sessions", session_id)
+    assert await auth_routes.get_current_user_async(session_id) is None
+
+
+# ---------------------------------------------------------------------------
+# Requests that are running when the account changes
+# ---------------------------------------------------------------------------
+
+
+def _park_the_next_principal_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[asyncio.Event, asyncio.Event]:
+    """Make the first request to build a principal wait until the test lets it go.
+
+    The build happens after the request has looked the session up (in the cache
+    or the database) and before it puts the result in the cache, so a request
+    parked there is the "still running" request of an interleaving. Only that
+    first request waits; every later one goes straight through.
+    """
+    parked = asyncio.Event()
+    release = asyncio.Event()
+    real = auth_routes._run_store_op
+    waiting = [True]
+
+    async def slow(fn: Any) -> Any:
+        if waiting[0]:
+            waiting[0] = False
+            parked.set()
+            await release.wait()
+        return await real(fn)
+
+    monkeypatch.setattr(auth_routes, "_run_store_op", slow)
+    return parked, release
+
+
+async def test_a_request_served_from_the_cache_cannot_bring_back_a_role_that_was_taken_away(
+    pg: PgConductor, cache_clock: _CacheClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    account = make_account("u-alice", "alice", role="admin")
+    session_id = await pg.login(account, "cookie-alice")
+    first = await auth_routes.get_current_user_async(session_id)
+    assert first is not None
+    assert first["role"] == "admin"
+    parked, release = _park_the_next_principal_build(monkeypatch)
+
+    # Request A is served alice's cached admin entry and stops mid-request.
+    request_a = asyncio.create_task(auth_routes.get_current_user_async(session_id))
+    await parked.wait()
+    # Alice is demoted, this pod is told, and request B reads the new state.
+    await pg.add_account(account.model_copy(update={"role": "user"}))
+    _invalidate("permissions.changed", "u-alice")
+    second = await auth_routes.get_current_user_async(session_id)
+    assert second is not None
+    assert second["role"] == "user"
+    # Request A carries on and writes back what it was served.
+    release.set()
+    stale = await request_a
+    assert stale is not None
+
+    # The write-back did not put the admin role back for the next request.
+    cache_clock.value += 7.0
+    third = await auth_routes.get_current_user_async(session_id)
+    assert third is not None
+    assert third["role"] == "user"
+
+
+async def test_a_request_that_read_the_database_before_a_demotion_does_not_cache_it_after(
+    pg: PgConductor, cache_clock: _CacheClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    account = make_account("u-alice", "alice", role="admin")
+    session_id = await pg.login(account, "cookie-alice")
+    parked, release = _park_the_next_principal_build(monkeypatch)
+
+    # Request A reads alice as an admin from the database and stops mid-request.
+    request_a = asyncio.create_task(auth_routes.get_current_user_async(session_id))
+    await parked.wait()
+    assert pg.session_reads() == 1
+    # She is demoted and this pod is told before A gets to cache anything.
+    await pg.add_account(account.model_copy(update={"role": "user"}))
+    _invalidate("permissions.changed", "u-alice")
+    assert get_session_principal_cache().get(session_id) is None
+    release.set()
+    assert await request_a is not None
+
+    # A cached nothing, so the next request reads the demoted account itself.
+    principal = await auth_routes.get_current_user_async(session_id)
+    assert principal is not None
+    assert principal["role"] == "user"
+    assert pg.session_reads() == 2
+
+
+async def test_a_demotion_that_lands_while_the_database_is_being_read_is_not_lost(
+    pg: PgConductor, cache_clock: _CacheClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    account = make_account("u-alice", "alice", role="admin")
+    session_id = await pg.login(account, "cookie-alice")
+    parked = asyncio.Event()
+    release = asyncio.Event()
+    real_read = pg.backend.get_session_with_user
+    waiting = [True]
+
+    async def read_then_wait(session_key: str) -> Any:
+        result = await real_read(session_key)  # alice, still an admin
+        if waiting[0]:
+            waiting[0] = False
+            parked.set()
+            await release.wait()
+        return result
+
+    monkeypatch.setattr(pg.backend, "get_session_with_user", read_then_wait)
+
+    request_a = asyncio.create_task(auth_routes.get_current_user_async(session_id))
+    await parked.wait()
+    # The read has returned the admin account; before the request has used it,
+    # alice is demoted and this pod is told.
+    await pg.add_account(account.model_copy(update={"role": "user"}))
+    _invalidate("permissions.changed", "u-alice")
+    release.set()
+    assert await request_a is not None
+
+    principal = await auth_routes.get_current_user_async(session_id)
+    assert principal is not None
+    assert principal["role"] == "user"
+    assert pg.session_reads() == 2
+
+
+async def test_a_session_logged_out_while_a_request_is_in_flight_is_not_cached_after(
+    pg: PgConductor, cache_clock: _CacheClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session_id = await pg.login(make_account("u-alice", "alice"), "cookie-alice")
+    parked, release = _park_the_next_principal_build(monkeypatch)
+
+    request_a = asyncio.create_task(auth_routes.get_current_user_async(session_id))
+    await parked.wait()
+    # A peer pod logs alice out and the notice reaches this one.
+    await pg.backend.delete_session(session_id)
+    _invalidate("session.invalidated", "u-alice")
+    release.set()
+    await request_a
+
+    assert get_session_principal_cache().get(session_id) is None
+    assert await auth_routes.get_current_user_async(session_id) is None
 
 
 # ---------------------------------------------------------------------------
@@ -933,6 +1252,37 @@ async def test_with_the_cache_turned_off_every_resolution_reads_the_database(
 
 
 async def test_purging_every_session_takes_effect_on_the_very_next_request(
+    pg: PgConductor, cache_clock: _CacheClock, fanout: InProcessFanout
+) -> None:
+    alice = await pg.login(make_account("u-alice", "alice"), "cookie-alice")
+    bob = await pg.login(make_account("u-bob", "bob"), "cookie-bob")
+    # A record in the same store that is not a session and has no owner.
+    await pg.backend.put_raw("sessions", "__hive_setup__", json.dumps({"configured": True}))
+    assert await auth_routes.get_current_user_async(alice) is not None
+    assert await auth_routes.get_current_user_async(bob) is not None
+    assert get_session_principal_cache().get(alice) is not None
+
+    async with (
+        fanout.subscribe("u-alice") as alice_notices,
+        fanout.subscribe("u-bob") as bob_notices,
+    ):
+        await asyncio.to_thread(stores.purge_all_sessions)
+
+        assert pg.hub.tables["conductor_sessions"] == {}
+        # No time has passed: the cached copies went with the rows.
+        assert get_session_principal_cache().get(alice) is None
+        assert get_session_principal_cache().get(bob) is None
+        assert await auth_routes.get_current_user_async(alice) is None
+        assert await auth_routes.get_current_user_async(bob) is None
+        # Each owner, and only each owner, was told once.
+        for owner, notices in (("u-alice", alice_notices), ("u-bob", bob_notices)):
+            event = notices.get_nowait()
+            assert (event.event_type, event.user_id) == ("session.invalidated", owner)
+            assert event.detail == {"action": "sessions_purged"}
+            assert notices.empty()
+
+
+async def test_a_purge_that_fails_part_way_empties_the_cache_even_if_no_notice_gets_out(
     pg: PgConductor, cache_clock: _CacheClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from services import event_fanout
@@ -941,26 +1291,58 @@ async def test_purging_every_session_takes_effect_on_the_very_next_request(
     bob = await pg.login(make_account("u-bob", "bob"), "cookie-bob")
     assert await auth_routes.get_current_user_async(alice) is not None
     assert await auth_routes.get_current_user_async(bob) is not None
-    assert get_session_principal_cache().get(alice) is not None
-    published: list[tuple[str, str, dict[str, str]]] = []
-    monkeypatch.setattr(
-        event_fanout,
-        "publish_user_event",
-        lambda event_type, user_id, *, version="", detail=None: published.append(
-            (event_type, user_id, dict(detail or {}))
-        ),
-    )
+    real_delete = pg.backend.delete
+    deletes = [0]
 
-    revoked = await asyncio.to_thread(stores.purge_all_sessions)
+    async def second_delete_fails(store_name: str, key: str) -> None:
+        deletes[0] += 1
+        if deletes[0] == 2:
+            raise ConnectionError("connection to PostgreSQL was lost")
+        await real_delete(store_name, key)
 
-    assert revoked == 2
-    assert pg.hub.tables["conductor_sessions"] == {}
-    # No time has passed: the cached copies went with the rows.
+    monkeypatch.setattr(pg.backend, "delete", second_delete_fails)
+    # A notice delivered on this pod empties the cache too, so take it away to
+    # see the purge's own flush on its own.
+    monkeypatch.setattr(event_fanout, "publish_user_event", lambda *a, **k: None)
+
+    with pytest.raises(ConnectionError):
+        await asyncio.to_thread(stores.purge_all_sessions)
+
+    assert len(pg.hub.tables["conductor_sessions"]) == 1
     assert get_session_principal_cache().get(alice) is None
     assert get_session_principal_cache().get(bob) is None
-    assert await auth_routes.get_current_user_async(alice) is None
-    assert await auth_routes.get_current_user_async(bob) is None
-    assert published == [
-        ("session.invalidated", "u-alice", {"action": "sessions_purged"}),
-        ("session.invalidated", "u-bob", {"action": "sessions_purged"}),
-    ]
+
+
+async def test_a_purge_that_fails_part_way_still_tells_the_owners(
+    pg: PgConductor,
+    cache_clock: _CacheClock,
+    fanout: InProcessFanout,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    alice = await pg.login(make_account("u-alice", "alice"), "cookie-alice")
+    bob = await pg.login(make_account("u-bob", "bob"), "cookie-bob")
+    assert await auth_routes.get_current_user_async(alice) is not None
+    assert await auth_routes.get_current_user_async(bob) is not None
+    real_delete = pg.backend.delete
+    deletes = [0]
+
+    async def second_delete_fails(store_name: str, key: str) -> None:
+        deletes[0] += 1
+        if deletes[0] == 2:
+            raise ConnectionError("connection to PostgreSQL was lost")
+        await real_delete(store_name, key)
+
+    monkeypatch.setattr(pg.backend, "delete", second_delete_fails)
+
+    async with (
+        fanout.subscribe("u-alice") as alice_notices,
+        fanout.subscribe("u-bob") as bob_notices,
+    ):
+        with pytest.raises(ConnectionError):
+            await asyncio.to_thread(stores.purge_all_sessions)
+
+        # One row was deleted and one was not, and both owners were told, so
+        # no pod keeps serving either session from its cache.
+        assert len(pg.hub.tables["conductor_sessions"]) == 1
+        assert alice_notices.qsize() == 1
+        assert bob_notices.qsize() == 1
