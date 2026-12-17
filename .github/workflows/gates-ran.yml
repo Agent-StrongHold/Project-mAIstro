@@ -216,16 +216,7 @@ jobs:
           if [[ ! -f changed-files.json ]]; then
             exit 0
           fi
-          truncated="$(
-            python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          data = json.loads(Path("changed-files.json").read_text(encoding="utf-8"))
-          print("yes" if data.get("truncated") else "no")
-          PY
-          )"
-          if [[ "$truncated" != yes ]]; then
+          if [[ "$(jq -r '.truncated // false' changed-files.json)" != "true" ]]; then
             exit 0
           fi
           # Same measurement contract as integration-scope.yml (#1351): a full
@@ -233,17 +224,9 @@ jobs:
           # are collapsed to destinations only so classification matches CI.
           git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA"
           git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA" > /tmp/changed-paths.txt
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          files = Path("/tmp/changed-paths.txt").read_text(encoding="utf-8").splitlines()
-          Path("changed-files.json").write_text(
-              json.dumps({"measured": True, "truncated": False, "files": files}),
-              encoding="utf-8",
-          )
-          print(f"measured {len(files)} changed path(s) via git diff after listFiles cap")
-          PY
+          jq -R -s '{measured: true, truncated: false, files: (split("\n") | map(select(length > 0)))}' \
+            /tmp/changed-paths.txt > changed-files.json
+          echo "measured $(jq '.files | length' changed-files.json) changed path(s) via git diff after listFiles cap"
 
       - name: Evaluate required execution evidence
         id: evaluate
