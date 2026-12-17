@@ -18,7 +18,7 @@ synthetic sleeps pretending to be work:
    tracemalloc peak memory, and MB per active session.
 
 Usage:
-    uv run python scripts/bench_concurrent_users.py --users 50 \
+    uv run python tools/bench_concurrent_users.py --users 50 \
         --turns-per-session 5 --pods 2 --backend memory --strict
 """
 

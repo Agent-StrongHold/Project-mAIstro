@@ -1,4 +1,4 @@
-"""Unit and smoke tests for scripts/bench_concurrent_users.py (4-axis load harness)."""
+"""Unit and smoke tests for tools/bench_concurrent_users.py (4-axis load harness)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 _ROOT = Path(__file__).resolve().parents[1]
-_SCRIPT = _ROOT / "scripts" / "bench_concurrent_users.py"
+_SCRIPT = _ROOT / "tools" / "bench_concurrent_users.py"
 
 
 def _load_bench_module() -> Any:
