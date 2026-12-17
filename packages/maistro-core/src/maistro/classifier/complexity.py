@@ -60,6 +60,8 @@ _COMPLEX_SIGNALS = [
 def estimate_complexity(text: str, task_type: str) -> Complexity:
     """Estimate task complexity from message text."""
     word_count = len(text.split())
+    if word_count < 15:
+        return "simple"
     if word_count > 200:
         return "complex"
 
