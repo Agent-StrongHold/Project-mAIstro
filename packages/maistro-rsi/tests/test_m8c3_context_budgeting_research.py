@@ -94,7 +94,7 @@ ADVISORY_ONLY = True
 
 CHARS_PER_TOKEN = 4  # context_assembly.py / context_builder.py
 
-#: The shipped seam's final gate (``context_builder._apply_memory``): the
+#: The shipped seam's final gate (``context_builder._append_memory_block``): the
 #: assembled text is wrapped in a ``<maistro:memory>`` block and delivered
 #: whole or not at all — wrapper chars included in the check.
 BLOCK_OPEN = "<maistro:memory>\n"
@@ -689,7 +689,7 @@ def _finish(
     layer 3 after layer 1 — and because the pack's band takes weight >= 0.9
     whatever the budget says, it lands in every assembly and overspends the
     tight ones. The shipped seam then answers that overspend all-or-nothing:
-    ``_apply_memory`` wraps the assembled text in ``<maistro:memory>`` tags and
+    ``_append_memory_block`` wraps the assembled text in ``<maistro:memory>`` tags and
     drops the entire block when the wrapper pushes it past the remaining
     budget. That final check is modeled here — assembled chars plus wrapper
     vs ``budget * CHARS_PER_TOKEN`` — so recall, band survival, and spend
@@ -1394,7 +1394,7 @@ class TestPolicyMechanics:
 
     def test_pressure_delivers_nothing_when_the_gate_trips(self) -> None:
         # The tier engages on the pre-gate drop set, but delivery is the
-        # shipped seam's: ``_apply_memory`` takes the whole block or nothing,
+        # shipped seam's: ``_append_memory_block`` takes the whole block or nothing,
         # and the summary spend rides on top of the items' budget. At the
         # tight window the engaged block trips the gate: no memory ships.
         complex_query = QUERY_BY_ID["q_dep_complex"]
@@ -1428,7 +1428,7 @@ class TestBenchmarkFindings:
     def test_always_include_band_trips_the_whole_block_gate(self) -> None:
         # The shipped pack lets weight >= 0.6 overspend and the Layer 3
         # wisdom seed is forced into every assembly — but the shipped seam
-        # answers that overspend all-or-nothing: ``_apply_memory`` drops the
+        # answers that overspend all-or-nothing: ``_append_memory_block`` drops the
         # entire wrapped block when it exceeds the budget. Measured at the
         # swept fixed points: below the gate-fit threshold nothing is
         # delivered at all, overspend included. The pack-level overspend is

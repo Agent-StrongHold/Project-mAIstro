@@ -40,7 +40,10 @@ from maistro.tasks.http_contract import DELEGATION_HEADER, sign_delegation_conte
 from maistro_server.api import auth as auth_module
 from maistro_server.api import rate_limit as rate_limit_mod
 from maistro_server.api.auth import build_auth_providers
-from maistro_server.api.rate_limit import RateLimitMiddleware, _match_route_template
+from maistro_server.api.rate_limit import (
+    RateLimitMiddleware,
+    _match_route_template_for_scope,
+)
 
 
 def _make_app() -> FastAPI:
@@ -883,14 +886,13 @@ class TestRateLimitExactContracts:
         assert client.get("/exact-dur").status_code == 429
         assert _sum_for("/exact-dur", "4xx") - before_429 == pytest.approx(7.0)
 
-        # _match_route_template catches unexpected errors and returns "unrouted"
+        # _match_route_template_for_scope catches unexpected errors and returns "unrouted"
         class _BrokenApp:
             @property
             def routes(self) -> list[object]:
                 raise RuntimeError("broken route table")
 
-        broken_req = SimpleNamespace(app=_BrokenApp(), scope={})
-        assert _match_route_template(broken_req) == "unrouted"  # type: ignore[arg-type]
+        assert _match_route_template_for_scope(_BrokenApp(), {}) == "unrouted"
 
 
 class TestRateLimitPureASGIStreaming:

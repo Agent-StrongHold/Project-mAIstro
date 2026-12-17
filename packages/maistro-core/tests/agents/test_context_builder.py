@@ -13,8 +13,8 @@ import pytest
 from maistro.agents.context_builder import (
     _DEFAULT_SYSTEM_TOKEN_BUDGET,
     ContextBuilder,
+    _append_memory_block,
     _apply_learnings,
-    _apply_memory,
     _assemble_messages,
     _estimate_tokens,
     _render_learnings_block,
@@ -443,7 +443,7 @@ class TestContextBuilderMutationHardening:
             is inspect.Parameter.KEYWORD_ONLY
         )
         assert (
-            inspect.signature(_apply_memory).parameters["project_id"].kind
+            inspect.signature(_append_memory_block).parameters["budget_chars"].kind
             is inspect.Parameter.KEYWORD_ONLY
         )
         assert (
@@ -510,7 +510,7 @@ class TestContextBuilderMutationHardening:
         assert ids2_tight == [1] and added2_tight == 1 and block2_tight is not None
 
     @pytest.mark.asyncio
-    async def test_apply_memory_exact_budget_and_floor_div(
+    async def test_memory_block_exact_budget_and_floor_div(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         seen_tokens: list[int] = []
@@ -523,105 +523,56 @@ class TestContextBuilderMutationHardening:
                 seen_tokens.append(kwargs["budget_tokens"])
                 return self._payload
 
-        parts: list[str] = []
-        # budget_chars <= 0 (0 and -5) -> skipped without calling policy; budget_chars == 1 -> calls policy!
-        assert (
-            await _apply_memory(
-                _SpyPolicy("m"),
-                project_id="",
-                org_id="",
-                run_id="",
-                agent_id="",
-                session_id="",
-                query="",
-                budget_chars=0,
-                system_parts=parts,
+        async def _build_with(
+            policy: _SpyPolicy, *, soul: str, budget_tokens: int
+        ) -> list[dict[str, Any]]:
+            built, _ids = await ContextBuilder().build(
+                [{"role": "user", "content": "hi"}],
+                _identity(),
+                prompt_manager=_FakePromptManager({"agent.tester.soul": soul}),
+                context_assembly_policy=policy,  # type: ignore[arg-type]
+                system_token_budget=budget_tokens,
             )
-            == 0
-        )
-        assert (
-            await _apply_memory(
-                _SpyPolicy("m"),
-                project_id="",
-                org_id="",
-                run_id="",
-                agent_id="",
-                session_id="",
-                query="",
-                budget_chars=-5,
-                system_parts=parts,
-            )
-            == -5
-        )
+            return built
+
+        # Budget left after the soul <= 0 (4 - 4 == 0 and 4 - 5 == -1) -> the policy is never asked.
+        await _build_with(_SpyPolicy("m"), soul="abcd", budget_tokens=1)
+        await _build_with(_SpyPolicy("m"), soul="abcde", budget_tokens=1)
         assert seen_tokens == []
 
-        # budget_chars == 1 (tests <= 0 vs <= 1) with empty assembled -> returns 1 without appending (L239, L250).
-        assert (
-            await _apply_memory(
-                _SpyPolicy(""),
-                project_id="",
-                org_id="",
-                run_id="",
-                agent_id="",
-                session_id="",
-                query="",
-                budget_chars=1,
-                system_parts=parts,
-            )
-            == 1
-        )
-        assert seen_tokens == [0] and parts == []
+        # Budget left == 1 (tests <= 0 vs <= 1) -> the policy IS asked, with 1 // 4 == 0 tokens,
+        # and an empty answer adds no block and spends nothing.
+        one_left = await _build_with(_SpyPolicy(""), soul="abc", budget_tokens=1)
+        assert seen_tokens == [0]
+        assert "<maistro:memory>" not in str(one_left)
+        parts: list[str] = []
+        assert _append_memory_block("", budget_chars=1, system_parts=parts) == 1
+        assert parts == []
 
-        # Exact block length fit vs 1-char overflow + floor-div budget_tokens (77 // 4 == 19) + remaining budget math.
+        # Exact block length fit vs 1-char overflow + remaining budget math.
         payload = "hello"
         expected_block = f"<maistro:memory>\n{payload}\n</maistro:memory>"
         exact_len = len(expected_block)  # 39
 
-        # 1 char short -> dropped (L253 `>` vs `==`, `<`, `<=`, `is`, etc.)
-        seen_tokens.clear()
-        rem_short = await _apply_memory(
-            _SpyPolicy(payload),
-            project_id="",
-            org_id="",
-            run_id="",
-            agent_id="",
-            session_id="",
-            query="",
-            budget_chars=exact_len - 1,
-            system_parts=parts,
-        )
+        # 1 char short -> dropped (`>` vs `==`, `<`, `<=`, `is`, etc.)
+        rem_short = _append_memory_block(payload, budget_chars=exact_len - 1, system_parts=parts)
         assert rem_short == exact_len - 1 and parts == []
 
-        # Exact fit -> appended and remaining == 0 (L253 `>` vs `>=`, `!=`, `is not`)
-        rem_exact = await _apply_memory(
-            _SpyPolicy(payload),
-            project_id="",
-            org_id="",
-            run_id="",
-            agent_id="",
-            session_id="",
-            query="",
-            budget_chars=exact_len,
-            system_parts=parts,
-        )
+        # Exact fit -> appended and remaining == 0 (`>` vs `>=`, `!=`, `is not`)
+        rem_exact = _append_memory_block(payload, budget_chars=exact_len, system_parts=parts)
         assert rem_exact == 0 and parts == [expected_block]
 
-        # Larger non-multiple budget (77 -> 77 // 4 == 19, remaining == 77 - 39 == 38) kills ALL L247 // and L257 - mutations.
+        # Larger budget: remaining == 77 - 39 == 38 kills the `-` mutations.
         parts.clear()
-        seen_tokens.clear()
-        rem_big = await _apply_memory(
-            _SpyPolicy(payload),
-            project_id="",
-            org_id="",
-            run_id="",
-            agent_id="",
-            session_id="",
-            query="",
-            budget_chars=77,
-            system_parts=parts,
-        )
-        assert seen_tokens == [19] and isinstance(seen_tokens[0], int)
+        rem_big = _append_memory_block(payload, budget_chars=77, system_parts=parts)
         assert rem_big == 77 - exact_len
+
+        # Floor division where build asks the policy: 80 - 3 == 77 chars left -> 77 // 4 == 19
+        # tokens (a non-multiple of 4 tells // from /), and the block lands in the prompt.
+        seen_tokens.clear()
+        built = await _build_with(_SpyPolicy(payload), soul="abc", budget_tokens=20)
+        assert seen_tokens == [19] and isinstance(seen_tokens[0], int)
+        assert expected_block in str(built[0]["content"])
 
     def test_apply_learnings_dropped_debug_log_and_exact_count(
         self, caplog: pytest.LogCaptureFixture
@@ -790,23 +741,9 @@ class TestContextBuilderMutationHardening:
             )
         assert not any("exceeds token budget" in r.message for r in caplog.records)
 
-        # L257: budget_chars - len(block) vs budget_chars % len(block).
-        class _StaticPolicy:
-            async def assemble(self, **_kw: Any) -> str:
-                return "mem"
-
+        # budget_chars - len(block) vs budget_chars % len(block).
         parts: list[str] = []
-        rem = await _apply_memory(
-            _StaticPolicy(),
-            budget_chars=80,
-            system_parts=parts,
-            project_id="p",
-            run_id="r",
-            agent_id="a",
-            session_id="s",
-            query="q",
-            org_id="o",
-        )
+        rem = _append_memory_block("mem", budget_chars=80, system_parts=parts)
         # block = "<maistro:memory>\nmem\n</maistro:memory>" (len 38): 80 - 38 == 42, while 80 % 38 == 4.
         assert rem == 80 - len(parts[0]) == 42
 

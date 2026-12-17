@@ -273,29 +273,6 @@ def _append_memory_block(
     budget_chars: int,
     system_parts: list[str],
 ) -> int:
-    """Neutralize delimiters and append an assembled memory block if it fits."""
-    if not assembled:
-        return budget_chars
-    block = f"<maistro:memory>\n{_neutralize_delimiters(assembled)}\n</maistro:memory>"
-    if len(block) > budget_chars:
-        logger.debug("Context budget: dropped the memory block (%d chars)", len(block))
-        return budget_chars
-    system_parts.append(block)
-    return budget_chars - len(block)
-
-
-async def _apply_memory(
-    policy: ContextAssemblyPolicy | None,
-    *,
-    project_id: str,
-    org_id: str,
-    run_id: str,
-    agent_id: str,
-    session_id: str,
-    query: str,
-    budget_chars: int,
-    system_parts: list[str],
-) -> int:
     """Append the assembled memory block and return the remaining budget.
 
     The content is sanitized for the same reason learnings are, and the reason
@@ -309,27 +286,15 @@ async def _apply_memory(
     The block is rendered whole or not at all: `assemble` has already spent its
     own budget on whole memories, so slicing the result here would reintroduce
     the fragment that packing exists to prevent.
-
-    "No policy wired" and "no budget left" are answered here rather than at the
-    call site so `build`, which is already at the complexity ceiling, gains a
-    call and not a branch.
     """
-    if policy is None or budget_chars <= 0:
+    if not assembled:
         return budget_chars
-    assembled = await policy.assemble(
-        project_id=project_id,
-        run_id=run_id,
-        agent_id=agent_id,
-        org_id=org_id,
-        session_id=session_id,
-        budget_tokens=budget_chars // _CHARS_PER_TOKEN,
-        query=query,
-    )
-    return _append_memory_block(
-        assembled,
-        budget_chars=budget_chars,
-        system_parts=system_parts,
-    )
+    block = f"<maistro:memory>\n{_neutralize_delimiters(assembled)}\n</maistro:memory>"
+    if len(block) > budget_chars:
+        logger.debug("Context budget: dropped the memory block (%d chars)", len(block))
+        return budget_chars
+    system_parts.append(block)
+    return budget_chars - len(block)
 
 
 def _apply_learnings(

@@ -340,8 +340,3 @@ def _match_route_template_for_scope(app: Any, scope: MutableMapping[str, Any]) -
     except Exception:  # never let metric labelling break a request
         return "unrouted"
     return "unrouted"
-
-
-def _match_route_template(request: Request) -> str:
-    """Compatibility wrapper accepting a request-like object with ``.app`` and ``.scope``."""
-    return _match_route_template_for_scope(request.app, request.scope)

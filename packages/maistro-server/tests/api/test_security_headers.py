@@ -67,7 +67,7 @@ class TestSecurityHeadersPresence:
 
     def test_hsts_absent_over_plain_http(self, client: TestClient) -> None:
         """TestClient issues plain-HTTP requests (scheme "http"), so HSTS —
-        gated behind _is_https — must not be sent; sending it would tell
+        gated behind _scope_is_https — must not be sent; sending it would tell
         browsers to force HTTPS for a host that isn't serving it."""
         response = client.get("/health")
         assert "Strict-Transport-Security" not in response.headers

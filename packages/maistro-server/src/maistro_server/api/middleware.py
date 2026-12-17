@@ -26,7 +26,6 @@ from maistro.security.transport import parse_trusted_proxies, request_is_https
 if TYPE_CHECKING:
     from collections.abc import MutableMapping
 
-    from starlette.requests import Request
 
 _SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
     (b"x-frame-options", b"DENY"),
@@ -190,11 +189,6 @@ def _scope_is_https(scope: MutableMapping[str, Any]) -> bool:
         client_host=client_host,
         trusted_proxies=parse_trusted_proxies(os.environ.get("MAISTRO_TRUSTED_PROXY_IPS", "")),
     )
-
-
-def _is_https(request: Request) -> bool:
-    """Compatibility wrapper over ``_scope_is_https``."""
-    return _scope_is_https(request.scope)
 
 
 class SecurityHeadersMiddleware:
