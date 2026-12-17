@@ -95,9 +95,11 @@ class TestPlannerModelTier:
 
 class TestComplexityExactBoundaries:
     def test_estimate_complexity_word_count_and_signal_boundaries(self) -> None:
-        # 14 words < 15 -> simple even for code; 15 words -> falls through to code=moderate
-        assert estimate_complexity(" ".join(["word"] * 14), "code") == "simple"
-        assert estimate_complexity(" ".join(["word"] * 15), "code") == "moderate"
+        # There is no 15-word cutoff any more (SPEC-121626-c4b4/AC-4): the task type
+        # moderates a short prompt exactly as it does a longer one.
+        for words in (14, 15):
+            assert estimate_complexity(" ".join(["word"] * words), "code") == "moderate"
+            assert estimate_complexity(" ".join(["word"] * words), "chat") == "simple"
 
         # 80 words (no signals, chat) -> simple; 81 words -> moderate
         assert estimate_complexity(" ".join(["word"] * 80), "chat") == "simple"
@@ -114,3 +116,32 @@ class TestComplexityExactBoundaries:
     def test_automation_min_tier_four_meaningful_words_boundary(self) -> None:
         assert automation_min_tier("turn on living", "small") == "small"
         assert automation_min_tier("turn on living room", "small") == "medium"
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("SPEC-121626-c4b4/AC-4")
+class TestShortPromptsAreNotForcedSimple:
+    """Word count is one input among several; under 15 words is not a verdict."""
+
+    @pytest.mark.parametrize(
+        ("text", "task_type", "expected"),
+        [
+            # Two complexity signals in six words.
+            ("refactor and compare the trade-offs thoroughly", "chat", "complex"),
+            # One signal in three words.
+            ("migrate the database", "chat", "moderate"),
+            # No signal, but the task type alone moderates.
+            ("fix it", "code", "moderate"),
+            ("why", "reasoning", "moderate"),
+        ],
+    )
+    def test_short_prompt_is_scored_on_its_content(
+        self, text: str, task_type: str, expected: str
+    ) -> None:
+        assert len(text.split()) < 15
+        assert estimate_complexity(text, task_type) == expected
+
+    def test_short_plain_chat_is_still_simple(self) -> None:
+        # Not forced, and not inflated either: nothing here asks for more.
+        assert estimate_complexity("hello there", "chat") == "simple"
+        assert estimate_complexity(" ".join(["word"] * 14), "chat") == "simple"

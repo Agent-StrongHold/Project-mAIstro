@@ -618,6 +618,44 @@ export function parseWorkshopStreamEvent(raw: unknown): WorkshopStreamEvent | nu
 
 /** Pure immutable reducer applying any allowlisted SSE `WorkshopStreamEvent`.
  *  Uses an exhaustive discriminated-union `switch` with a `never` guard. */
+const TERMINAL_RUN_STATUSES: ReadonlySet<string> = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "timed_out",
+]);
+
+/** The stale map without `runId`, or null when it held no record for that run. */
+function withoutStaleRecord(
+  stale: Record<string, WorkshopStaleRecord>,
+  runId: string,
+): Record<string, WorkshopStaleRecord> | null {
+  if (!(runId in stale)) return null;
+  const rest = { ...stale };
+  delete rest[runId];
+  return rest;
+}
+
+/**
+ * Reconcile retained stale records against a snapshot of current server state:
+ * a run that finished (or is gone) is no longer stale, and a snapshot that
+ * reports no stale runs clears them all.
+ */
+function reconcileStaleRecords(
+  stale: Record<string, WorkshopStaleRecord>,
+  runs: Record<string, WorkshopRunRecord>,
+  serverStaleCount: number | undefined,
+): Record<string, WorkshopStaleRecord> {
+  if (serverStaleCount === 0) return {};
+  const kept: Record<string, WorkshopStaleRecord> = {};
+  for (const [runId, record] of Object.entries(stale)) {
+    const run = runs[runId];
+    if (!run || TERMINAL_RUN_STATUSES.has(String(run.status).toLowerCase())) continue;
+    kept[runId] = record;
+  }
+  return kept;
+}
+
 export function applyWorkshopStreamEvent(
   state: WorkshopStreamState,
   event: WorkshopStreamEvent,
@@ -645,10 +683,16 @@ export function applyWorkshopStreamEvent(
           ...trust,
         };
       }
+      const nextStale = reconcileStaleRecords(
+        state.staleByRunId,
+        nextRuns,
+        event.payload.stale_runs_count,
+      );
       return {
         ...state,
         workspaceId: event.workspace_id,
         runsById: nextRuns,
+        staleByRunId: nextStale,
         attentionSummary: { ...(event.payload.attention_summary ?? {}) },
         pendingGatesCount:
           typeof event.payload.pending_gates_count === "number"
@@ -657,7 +701,7 @@ export function applyWorkshopStreamEvent(
         staleRunsCount:
           typeof event.payload.stale_runs_count === "number"
             ? event.payload.stale_runs_count
-            : state.staleRunsCount,
+            : Object.keys(nextStale).length,
         lastSeq: nextSeq,
         connected: true,
         error: null,
@@ -705,6 +749,8 @@ export function applyWorkshopStreamEvent(
         node_run_id: event.node_run_id,
         attempt_id: attemptId,
       };
+      // A live heartbeat is the worker recovering: the run is no longer stale.
+      const recovered = event.run_id ? withoutStaleRecord(state.staleByRunId, event.run_id) : null;
       return {
         ...state,
         workspaceId: event.workspace_id,
@@ -712,6 +758,9 @@ export function applyWorkshopStreamEvent(
           ...state.heartbeatsByAttemptId,
           [attemptId]: record,
         },
+        ...(recovered
+          ? { staleByRunId: recovered, staleRunsCount: Object.keys(recovered).length }
+          : {}),
         lastSeq: nextSeq,
         connected: true,
         error: null,

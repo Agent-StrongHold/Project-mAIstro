@@ -13,7 +13,11 @@ from typing import Any
 from maistro.builders.bash_guard import guard_compound_shell_argv_error
 from maistro.builders.errors import BlockedCommandError
 from maistro.builders.packs.compile import AdapterProfile, compile_pack, load_pack_from_directory
-from maistro.builders.packs.policy import Autonomy, tool_permitted_for_profile
+from maistro.builders.packs.policy import (
+    Autonomy,
+    tool_allowed_by_pack,
+    tool_permitted_for_profile,
+)
 from maistro.builders.packs.schema import PackTrust
 from maistro.builders.session import BuilderSession
 
@@ -93,6 +97,8 @@ def gate_tool(name: str, ctx: BuildersTurnContext) -> str | None:
         return None
     if tool_permitted_for_profile(ctx.profile, name, autonomy=ctx.autonomy):
         return None
+    if not tool_allowed_by_pack(ctx.profile, name):
+        return f"[tool error] pack {ctx.profile.pack_id} does not allow {name}"
     return f"[tool error] pack trust {ctx.profile.trust.value} blocks {name} under this autonomy"
 
 

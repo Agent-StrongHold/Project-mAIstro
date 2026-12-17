@@ -713,6 +713,26 @@
       "effect_owner": "services.dashboard_layouts store"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/decision_routing.py",
+      "method": "POST",
+      "route": "/decision-preferences/reset",
+      "handler": "reset_decision_preferences",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "clears the caller's own learned routing preference head and recorded feedback (SPEC-121626-d7f3), and nobody else's; the store is process memory, so there is nothing durable to clear and each worker holds its own copy",
+      "effect_owner": "services.decision_routing reset_preferences -> maistro.decisions.preference_store.InMemoryPreferenceStore (process memory, not durable)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/decision_routing.py",
+      "method": "POST",
+      "route": "/{workspace_id}/decision/feedback",
+      "handler": "post_decision_feedback",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records a Workspace member's routing feedback and applies a rank-1 update to the caller's preference head (SPEC-121626-d7f3); the store is process memory and unbounded, so heads and feedback are lost on restart and are not shared between workers, and routing runs in shadow mode, so nothing learned changes live model selection",
+      "effect_owner": "services.decision_routing record_feedback -> maistro.decisions.preference_store.InMemoryPreferenceStore (process memory, not durable)"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/design.py",
       "method": "POST",
       "route": "/projects",

@@ -20,13 +20,25 @@ MUTATING_BUILDER_TOOLS = frozenset(
 )
 
 
+def tool_allowed_by_pack(profile: AdapterProfile, tool_name: str) -> bool:
+    """Does the pack's own explicit allowlist (if it declares one) name ``tool_name``?"""
+    return profile.tools_allow is None or tool_name in profile.tools_allow
+
+
 def tool_permitted_for_profile(
     profile: AdapterProfile,
     tool_name: str,
     *,
     autonomy: Autonomy = "auto",
 ) -> bool:
-    """Inferred packs cannot run mutating tools under ``auto`` autonomy."""
+    """A tool needs the pack's allowlist to name it AND its trust/autonomy to permit it.
+
+    The allowlist only ever narrows: a verified pack that declares
+    ``tools_allow`` loses every other tool, and an inferred pack still cannot
+    run mutating tools under ``auto`` autonomy whatever it lists.
+    """
+    if not tool_allowed_by_pack(profile, tool_name):
+        return False
     if profile.trust != PackTrust.INFERRED:
         return True
     if tool_name not in MUTATING_BUILDER_TOOLS:

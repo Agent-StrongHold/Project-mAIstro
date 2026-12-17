@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from maistro.builders.errors import WorkspaceTeardownError
 from maistro.builders.interactive import CanonicalInteractiveTurnExecutor
 from maistro.builders.named_ops import (
     BUILDERS_NAMED_OPS_METADATA_KEY,
@@ -294,6 +295,62 @@ def test_git_worktree_workspace_salvages_on_error_and_resumes_dirty_edits(tmp_pa
         assert (resumed.path / "app.py").read_text(encoding="utf-8") == "value = 42\n"
         assert (resumed.path / "notes.txt").read_text(encoding="utf-8") == "untracked work\n"
     assert not resumed_path.exists()
+
+
+def test_a_failed_salvage_keeps_the_worktree_and_says_where_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_git_repo(tmp_path / "repo")
+
+    def _disk_full(*_args: object, **_kwargs: object) -> None:
+        raise OSError("artifact storage is full")
+
+    monkeypatch.setattr("maistro.builders.sandbox.salvage_worktree", _disk_full)
+    ws = GitWorktreeWorkspace(repo, salvage_dir=tmp_path / "salvage", salvage_on_error=True)
+    with pytest.raises(WorkspaceTeardownError, match="kept at") as raised, ws:
+        worktree_path = ws.path
+        (worktree_path / "app.py").write_text("value = 42\n", encoding="utf-8")
+        (worktree_path / "notes.txt").write_text("untracked work\n", encoding="utf-8")
+        raise RuntimeError("simulated crash")
+
+    # The only copy of the uncommitted work is still there, intact, and named.
+    assert str(worktree_path) in str(raised.value)
+    assert (worktree_path / "app.py").read_text(encoding="utf-8") == "value = 42\n"
+    assert (worktree_path / "notes.txt").read_text(encoding="utf-8") == "untracked work\n"
+    assert ws.last_salvage is None
+    listed = subprocess.run(
+        ["git", "worktree", "list", "--porcelain"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert worktree_path.name in listed
+
+
+def test_a_failed_salvage_on_a_clean_exit_also_keeps_the_worktree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _init_git_repo(tmp_path / "repo")
+    monkeypatch.setattr(
+        "maistro.builders.sandbox.salvage_worktree",
+        lambda *_a, **_k: (_ for _ in ()).throw(OSError("symlink rejected")),
+    )
+    ws = GitWorktreeWorkspace(repo, salvage_dir=tmp_path / "salvage", salvage_always=True)
+    with pytest.raises(WorkspaceTeardownError, match="kept at"), ws:
+        worktree_path = ws.path
+        (worktree_path / "draft.txt").write_text("wip\n", encoding="utf-8")
+    assert (worktree_path / "draft.txt").read_text(encoding="utf-8") == "wip\n"
+
+
+def test_a_successful_salvage_still_removes_the_worktree(tmp_path: Path) -> None:
+    repo = _init_git_repo(tmp_path / "repo")
+    ws = GitWorktreeWorkspace(repo, salvage_dir=tmp_path / "salvage", salvage_always=True)
+    with ws:
+        worktree_path = ws.path
+        (worktree_path / "draft.txt").write_text("wip\n", encoding="utf-8")
+    assert ws.last_salvage is not None
+    assert not worktree_path.exists()
 
 
 def test_local_worktree_sandbox_opt_in_salvage_and_default_unchanged(tmp_path: Path) -> None:
