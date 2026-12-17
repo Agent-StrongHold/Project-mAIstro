@@ -80,9 +80,12 @@ test("a refused workspace invite is announced as an alert", async () => {
     }),
   );
   await page.getByRole("button", { name: "Add", exact: true }).click();
-  const alert = page.getByRole("alert");
+  // Scope to the Share panel so Home's Eisenhower source-outage banner
+  // (e.g. attention unavailable without dags.write) does not collide with
+  // Playwright strict mode on page-wide getByRole("alert").
+  const alert = page.locator(".workspace-share-panel").getByRole("alert");
   await expect(alert).toBeVisible({ timeout: 15000 });
-  await expect(alert).not.toHaveText("");
+  await expect(alert).toContainText("only an owner can add workspace members");
   await page.unroute("**/v1/workspaces/*/members");
 });
 

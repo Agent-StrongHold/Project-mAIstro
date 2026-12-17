@@ -35,10 +35,12 @@ import {
 } from "../lib/composition";
 import { STARTER_TAB_TEMPLATES, type StarterTabTemplate } from "../lib/starterTemplates";
 import { readProjectActiveView, writeProjectActiveView } from "../lib/uiState";
+import { useWorksurfaceContext, type WorksurfaceActiveContext } from "../lib/worksurfaceState";
 import { useAuthorization } from "../context/AuthorizationContext";
 import { Card, Modal, useToast } from "./shared";
 import { useAuthorizedAction } from "./Elevation";
 import { CompositionRenderer } from "./CompositionRenderer";
+import { WorksurfaceComposer } from "./WorksurfaceComposer";
 
 function viewScope(workspaceId: string, projectId: string, viewId: string): CompositionScope {
   return { host: "project", workspaceId, projectId, viewId };
@@ -60,15 +62,18 @@ function extractConflict(err: unknown): { revision: number; regions: HomeRegion[
 export function ProjectComposition({
   workspaceId,
   projectId,
+  projectName = "Project",
 }: {
   workspaceId: string;
   projectId: string;
+  projectName?: string;
 }) {
   const toast = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const authorization = useAuthorization();
   const authorizedAction = useAuthorizedAction();
+  const { setActive: setWorksurfaceActive } = useWorksurfaceContext();
 
   const [listing, setListing] = useState<WorksurfaceViewsListing | null>(null);
   const [activeViewId, setActiveViewId] = useState<string | null>(null);
@@ -668,6 +673,69 @@ export function ProjectComposition({
     if (href.startsWith("/")) navigate(href);
     else window.location.assign(href);
   };
+
+  const handleCreateSuggestedView = useCallback(
+    async (suggestedTitle?: string) => {
+      if (!listing) return;
+      const title = (suggestedTitle?.trim() || "New view").slice(0, 80);
+      setBusyId("view-create");
+      try {
+        const res = await apiPost<WorksurfaceViewsListing>(
+          projectViewsPath(workspaceId, projectId),
+          {
+            title,
+            expectedRevision: listing.revision,
+            idempotencyKey: mintIdempotencyKey("view-create"),
+          },
+        );
+        setListing(res);
+        if (res.view_id) commitSwitchView(res.view_id);
+        toast(`Created view "${title}"`, "ok");
+      } catch (err) {
+        toast(err instanceof ApiError ? err.message : "Couldn't create view.", "error");
+        await loadViews(activeViewId);
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [listing, workspaceId, projectId, commitSwitchView, toast, loadViews, activeViewId],
+  );
+
+  // Publish live worksurface context to BOTH the sticky composer and AppShell's
+  // WorkspaceAgentDock (#2809) — pure data snapshot, cleared cleanly on unmount.
+  const composerContext: WorksurfaceActiveContext | null = useMemo(() => {
+    if (!activeView || !layout || missingViewId) return null;
+    return {
+      workspaceId,
+      projectId,
+      projectName,
+      viewId: activeView.view_id,
+      viewTitle: activeView.title,
+      layoutRevision: layout.revision,
+      regions,
+      selectedInstanceIds: selectedInstanceId ? [selectedInstanceId] : [],
+      dirtyRegionIds: configuringId && hasUnsavedDraft ? [configuringId] : [],
+      availableModules: listing?.modules ?? [],
+      onClearSelection: () => setSelectedInstanceId(null),
+    };
+  }, [
+    activeView,
+    layout,
+    missingViewId,
+    workspaceId,
+    projectId,
+    projectName,
+    regions,
+    selectedInstanceId,
+    configuringId,
+    hasUnsavedDraft,
+    listing?.modules,
+  ]);
+
+  useEffect(() => {
+    setWorksurfaceActive(composerContext);
+    return () => setWorksurfaceActive(null);
+  }, [composerContext, setWorksurfaceActive]);
 
   const activeVisibleIndex = visibleViews.findIndex((v) => v.view_id === activeViewId);
   const activeAllIndex = (listing?.views ?? []).findIndex((v) => v.view_id === activeViewId);
@@ -1274,6 +1342,25 @@ export function ProjectComposition({
           onOpen={onOpen}
         />
       ) : null}
+
+      {/* #2809: Sticky worksurface-context-aware composer bound to the active
+          Project & view, sharing AppShell's canonical Workspace Agent session. */}
+      {composerContext && (
+        <WorksurfaceComposer
+          key={workspaceId}
+          context={composerContext}
+          onLayoutUpdated={(next) => {
+            if (activeView) {
+              setLoadedLayout({ viewId: activeView.view_id, layout: next });
+            }
+          }}
+          onFocusRegion={(regionId) => setSelectedInstanceId(regionId)}
+          onRefreshLayout={async () => {
+            if (activeView) await loadViewLayout(activeView.view_id);
+          }}
+          onCreateNewView={handleCreateSuggestedView}
+        />
+      )}
 
       {/* Presentation-only Delete View confirmation modal */}
       <Modal
