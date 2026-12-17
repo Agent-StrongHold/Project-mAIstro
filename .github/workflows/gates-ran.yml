@@ -207,43 +207,39 @@ jobs:
           steps.target.outputs.head_sha != '' &&
           steps.target.outputs.event_name == 'pull_request' &&
           steps.target.outputs.base_sha != ''
+        uses: actions/github-script@v9
         env:
           HEAD_SHA: ${{ steps.target.outputs.head_sha }}
           BASE_SHA: ${{ steps.target.outputs.base_sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ ! -f changed-files.json ]]; then
-            exit 0
-          fi
-          truncated="$(
-            python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          data = json.loads(Path("changed-files.json").read_text(encoding="utf-8"))
-          print("yes" if data.get("truncated") else "no")
-          PY
-          )"
-          if [[ "$truncated" != yes ]]; then
-            exit 0
-          fi
-          # Same measurement contract as integration-scope.yml (#1351): a full
-          # tree diff is reliable past GitHub's 3,000 listFiles cap; renames
-          # are collapsed to destinations only so classification matches CI.
-          git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA"
-          git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA" > /tmp/changed-paths.txt
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          files = Path("/tmp/changed-paths.txt").read_text(encoding="utf-8").splitlines()
-          Path("changed-files.json").write_text(
-              json.dumps({"measured": True, "truncated": False, "files": files}),
-              encoding="utf-8",
-          )
-          print(f"measured {len(files)} changed path(s) via git diff after listFiles cap")
-          PY
+        with:
+          script: |
+            const fs = require('fs');
+            const { execFileSync } = require('child_process');
+            if (!fs.existsSync('changed-files.json')) {
+              return;
+            }
+            const recorded = JSON.parse(fs.readFileSync('changed-files.json', 'utf8'));
+            if (!recorded.truncated) {
+              return;
+            }
+            // Same measurement contract as integration-scope.yml (#1351): a full
+            // tree diff is reliable past GitHub's 3,000 listFiles cap; renames
+            // are collapsed to destinations only so classification matches CI.
+            const { BASE_SHA, HEAD_SHA } = process.env;
+            execFileSync('git', ['fetch', '--no-tags', 'origin', BASE_SHA, HEAD_SHA], {
+              stdio: 'inherit',
+            });
+            const diff = execFileSync(
+              'git',
+              ['diff', '--no-renames', '--name-only', `${BASE_SHA}...${HEAD_SHA}`],
+              { encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 },
+            );
+            const files = diff.split('\n').filter(line => line !== '');
+            fs.writeFileSync(
+              'changed-files.json',
+              JSON.stringify({ measured: true, truncated: false, files }),
+            );
+            core.info(`measured ${files.length} changed path(s) via git diff after listFiles cap`);
 
       - name: Evaluate required execution evidence
         id: evaluate
