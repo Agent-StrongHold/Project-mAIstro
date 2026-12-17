@@ -68,8 +68,12 @@ RUN npm run build
 # age-keygen's stdlib 1.27.3 in the #2375 Container scan gate (security.yml run
 # 44477475371 job 135401410021, 2026-11-19), so the builder moved to
 # 1.27.4-alpine, retiring the 2026-10-22 1.27.3 index (#1152 lineage).
-# Digest-pinned (#349); golang:1.27.4-alpine resolved to this index digest 2026-11-19.
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS agebuild
+# That 1.27.4 builder aged out in turn: five stdlib HIGHs (CVE-2026-97044/97047/
+# 97048/97049/97053, fixed in go1.26.12/1.27.5) flagged age/age-keygen's stdlib
+# 1.27.4 in the Container scan gate (security.yml run 49950069748 job
+# 153959445807, 2026-12-16), so the builder moved to 1.27.5-alpine.
+# Digest-pinned (#349); golang:1.27.5-alpine resolved to this index digest 2026-12-16.
+FROM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS agebuild
 ARG AGE_VERSION=1.3.1
 ARG AGE_COMMIT_SHORT=b8564ad
 RUN apk add --no-cache git && \

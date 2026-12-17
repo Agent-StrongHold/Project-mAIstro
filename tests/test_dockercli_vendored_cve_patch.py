@@ -56,11 +56,12 @@ DOCKERFILES = (
 #: The CLI release the stages pin, and the fixed versions the scanner DBs
 #: name for the three advisories (see the stage comments): CVE-2026-116587
 #: -> go-jose v4.1.6 (v29.9.3 vendors v4.1.7 upstream); CVE-2026-78661 ->
-#: x/net v0.62.0 (v29.9.3 vendors v0.60.0, hence the override); GO-2026-6865
-#: -> klauspost/compress v1.20.2 (v29.9.3 vendors it upstream).
+#: x/net v0.62.0 (v29.9.3 vendors v0.60.0, hence the override), raised to
+#: v0.64.0 for CVE-2026-97044 / CVE-2026-97047 (GO-2026-7051 / GO-2026-7052);
+#: GO-2026-6865 -> klauspost/compress v1.20.2 (v29.9.3 vendors it upstream).
 CLI_RELEASE = "29.9.3"
 CLI_COMMIT_SHORT = "5457199"
-FIXED_X_NET = "v0.62.0"
+FIXED_X_NET = "v0.64.0"
 
 
 def _x_net_upgrade_pin(body: str) -> str | None:
@@ -155,7 +156,7 @@ def test_override_versions_are_the_trivy_reported_fixed_versions() -> None:
         pin = _x_net_upgrade_pin(body)
         assert pin == FIXED_X_NET, (
             f"{dockerfile.name}: the x/net override must stay {FIXED_X_NET} "
-            f"(CVE-2026-78661's fix); got {pin!r}; bump only with a re-triage"
+            f"(CVE-2026-97044 / CVE-2026-97047's fix); got {pin!r}; bump only with a re-triage"
         )
         # develop's belt-and-braces: v29.9.3 vendors the klauspost fix
         # upstream, but the stage still pins it beside the x/net upgrade so a
@@ -201,20 +202,20 @@ def test_x_net_upgrade_pin_resolves_through_the_arg_indirection() -> None:
     bodies prove the failure modes are caught:
 
     - the merged form (ARG + reference) resolves the fixed version;
-    - a drifted ARG resolves to the CVE-2026-78661-vulnerable v0.60.0 that
-      v29.9.3 vendors, i.e. test_override_versions reds rather than
-      false-greens on the fixed-version comparison;
+    - a drifted ARG resolves to the previous v0.62.0 pin (vulnerable to
+      CVE-2026-97044 / CVE-2026-97047), i.e. test_override_versions reds
+      rather than false-greens on the fixed-version comparison;
     - a stage that deletes the ARG resolves None, i.e. both guards red.
     """
     applied = (
         "ARG DOCKER_CLI_VERSION=29.9.3\n"
-        "ARG X_NET_MODULE_UPGRADE=golang.org/x/net@v0.62.0\n"
+        "ARG X_NET_MODULE_UPGRADE=golang.org/x/net@v0.64.0\n"
         'RUN go get "${X_NET_MODULE_UPGRADE}" github.com/klauspost/compress@v1.20.2'
         " && go mod vendor\n"
     )
     assert _x_net_upgrade_pin(applied) == FIXED_X_NET
-    drifted = applied.replace("golang.org/x/net@v0.62.0", "golang.org/x/net@v0.60.0")
-    assert _x_net_upgrade_pin(drifted) == "v0.60.0"
+    drifted = applied.replace("golang.org/x/net@v0.64.0", "golang.org/x/net@v0.62.0")
+    assert _x_net_upgrade_pin(drifted) == "v0.62.0"
     assert _x_net_upgrade_pin(drifted) != FIXED_X_NET
     deleted = "\n".join(line for line in applied.splitlines() if not line.startswith("ARG X_NET"))
     assert _x_net_upgrade_pin(deleted) is None
