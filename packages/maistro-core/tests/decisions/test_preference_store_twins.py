@@ -198,3 +198,67 @@ async def test_reset_returns_one_user_to_the_prior_and_leaves_the_rest(
     assert len(await store.list_feedback_since("user-b")) == 1
     # Resetting someone with nothing stored is not an error.
     await store.reset_user("user-never-seen")
+
+
+@pytest.mark.asyncio
+async def test_consolidating_a_session_draft_is_idempotent(store: PreferenceStore) -> None:
+    draft = await store.load_head("user-a")
+    draft.theta = [1.0, 0.0, 0.0, 0.0]
+    draft.version = 1
+    assert await store.consolidate_session("user-a", "sess-1", draft)
+    assert (await store.load_head("user-a")).theta == [1.0, 0.0, 0.0, 0.0]
+
+    # The same session closing again at the same version rewrites nothing.
+    replay = await store.load_head("user-a")
+    replay.theta = [9.0, 9.0, 9.0, 9.0]
+    assert await store.consolidate_session("user-a", "sess-1", replay)
+    assert (await store.load_head("user-a")).theta == [1.0, 0.0, 0.0, 0.0]
+
+    # A later draft from that session is saved.
+    replay.version = 2
+    assert await store.consolidate_session("user-a", "sess-1", replay)
+    saved = await store.load_head("user-a")
+    assert (saved.version, saved.theta) == (2, [9.0, 9.0, 9.0, 9.0])
+
+
+@pytest.mark.asyncio
+async def test_timestamps_stored_without_a_zone_read_back_as_utc(tmp_path: Any) -> None:
+    import json
+
+    import aiosqlite
+
+    from maistro.decisions.linear_ts import LinearThompsonSamplingHead
+    from maistro.decisions.preference_store import _deserialize_state
+
+    naive = "2026-12-01T12:00:00"
+    head = _deserialize_state(
+        json.dumps(
+            {
+                "theta": [0.5],
+                "precision": [1.0],
+                "version": 3,
+                "global_prior": [0.0],
+                "updated_at": naive,
+            }
+        ),
+        head=LinearThompsonSamplingHead(feature_dim=1),
+    )
+    assert head.updated_at == datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+    # A head written before promoted_revision existed reads as never promoted.
+    assert head.promoted_revision == 0
+
+    async with aiosqlite.connect(tmp_path / "pref.db") as conn:
+        sqlite_store = SqlitePreferenceStore(conn, feature_dim=1)
+        await sqlite_store.ensure_schema()
+        await conn.execute(
+            """INSERT INTO decision_feedback_events
+               (event_id, user_id, session_id, family, option_id, kind, reward,
+                propensity, features_json, recorded_at, metadata_json)
+               VALUES ('e1', 'user-a', 's', 'coordinator_tier', 'm', 'pin', 1.0, 0.5,
+                       '[1.0]', ?, '{}')""",
+            (naive,),
+        )
+        await conn.commit()
+        (event,) = await sqlite_store.list_feedback_since("user-a")
+    assert event.recorded_at == datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+    assert event.kind is FeedbackKind.PIN

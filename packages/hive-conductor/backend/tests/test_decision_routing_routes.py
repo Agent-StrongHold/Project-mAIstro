@@ -113,3 +113,34 @@ def test_feedback_accepts_every_declared_family(admin_client, family: str) -> No
         f"/v1/workspaces/{workspace_id}/decision/feedback", json=_feedback(family=family)
     )
     assert resp.status_code == 200, resp.text
+
+
+def test_a_permitted_caller_outside_the_workspace_gets_not_found(admin_client) -> None:
+    # The permission check passes for an admin; membership is what refuses here,
+    # and it answers 404 so the Workspace's existence is not disclosed.
+    staging = admin_client.get("/v1/workspaces/ws-no-such-thing/decision/staging")
+    assert staging.status_code == 404, staging.text
+    feedback = admin_client.post(
+        "/v1/workspaces/ws-no-such-thing/decision/feedback", json=_feedback()
+    )
+    assert feedback.status_code == 404, feedback.text
+
+
+async def test_staging_scores_the_candidates_it_is_given() -> None:
+    from services.decision_routing import staging_snapshot
+
+    snapshot = await staging_snapshot(
+        user_id="staging-user",
+        workspace_id="ws-candidates",
+        session_id="staging:ws-candidates",
+        priority="P0",
+        candidates=[
+            {"model_id": "small-a", "tier": "small", "quality": 0.7},
+            {"model_id": "large-b", "litellm_id": "vendor/large-b", "tier": "large"},
+        ],
+    )
+    assert snapshot["model_id"] == "large-b"
+    assert 0.5 < snapshot["propensity"] < 1.0
+    # P0 takes no exploration draw, and an unlearned head is neutral.
+    assert snapshot["preference_multiplier"] == 1.0
+    assert snapshot["shadow_mode"] is True
