@@ -124,6 +124,7 @@ export function openChatStream(
     request_id?: string;
     /** Client logical-turn key (#1822 AC-4, #2809 AC2); optional on the wire. */
     turn_id?: string;
+    pinned_text?: string;
     worksurface_context?: WorksurfaceTurnContext;
   },
   signal: AbortSignal,

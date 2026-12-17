@@ -25,7 +25,7 @@ from services import (
     workspace_authority,
     worksurface_views,
 )
-from services.brief_chat import BriefTurn, brief_turn
+from services.brief_chat import BriefCannotConsumePin, BriefTurn, brief_turn
 from services.chat_completion import _execute_workflow_with_approval, build_llm_port
 from services.chat_completion import conversation_only as _conversation_only
 from services.chat_gate import (
@@ -38,6 +38,8 @@ from services.chat_gate import (
 from services.chat_runs import AdmittedTurn, admit_turn, cancel_unstarted, execute_turn
 from services.program_hyperagent import user_id_from_request
 from services.request_principal import require_actor_id
+from services.workspace_agent import persona_template_id, resolve_workspace_agent
+from services.workspace_authority import visible_view
 
 from maistro.capabilities.model_chat import model_execution_context
 
@@ -349,9 +351,15 @@ def _worksurface_context_hint(req: ChatCompletionRequest) -> dict[str, Any]:
     }
 
 
-def _messages_for_warden(req: ChatCompletionRequest) -> list[dict[str, Any]]:
-    """Scan what the model receives plus untrusted worksurface context labels (#315, #2809 AC2)."""
-    messages = _conversation_messages(req, delimit=False)
+async def _messages_for_warden(
+    req: ChatCompletionRequest, request: Request
+) -> list[dict[str, Any]]:
+    """Scan what the model receives plus untrusted worksurface context labels (#315, #2809 AC2).
+
+    What the model receives includes the Workspace context this request froze
+    (`_workspace_messages`), so the scan and the model read the same labels.
+    """
+    messages = await _workspace_messages(req, request, delimit=False)
     hint = _worksurface_context_hint(req)
     untrusted_bits = [
         bit
@@ -468,7 +476,7 @@ async def _gate_messages(req: ChatCompletionRequest, request: Request, surface: 
     # omits only the constant delimiter lines (`delimit=False`), which would
     # otherwise split an instruction across the context/user boundary.
     decision = await gate_untrusted(
-        _messages_for_warden(req),
+        await _messages_for_warden(req, request),
         surface=surface,
         user_id=require_actor_id(request),
     )
@@ -496,6 +504,13 @@ async def _interview_turn(req: ChatCompletionRequest, request: Request):
     last_user = _last_user_content(req)
     if not isinstance(last_user, str):
         return None
+    if req.pinned_text is not None:
+        try:
+            return await brief_turn(
+                user_id_from_request(request), workspace_id, last_user, pinned=True
+            )
+        except BriefCannotConsumePin as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
     return await brief_turn(user_id_from_request(request), workspace_id, last_user)
 
 
@@ -553,6 +568,34 @@ async def _persist_brief_exchange(
         )
 
 
+async def _workspace_messages(
+    req: ChatCompletionRequest, request: Request, *, delimit: bool = True
+) -> list[dict]:
+    messages = _conversation_messages(req, delimit=delimit)
+    # Workspace labels are data, not system instructions. Freeze them for this
+    # request so the model sees exactly the content scanned before admission.
+    if hasattr(request.state, "workspace_chat_context"):
+        context = request.state.workspace_chat_context
+        if context:
+            messages.insert(1, _app_context_message(context, delimit=delimit))
+        return messages
+    context = None
+
+    extra = req.model_extra or {}
+    workspace_id = extra.get("workspace_id")
+    if isinstance(workspace_id, str) and workspace_id.strip():
+        user_id = user_id_from_request(request)
+        workspace = await visible_view(user_id, workspace_id)
+        if workspace is not None:
+            agent = await resolve_workspace_agent(workspace_id)
+            persona = persona_template_id(agent)
+            name = getattr(workspace, "name", None) or workspace_id
+            context = f"Workspace: {name}. Workspace Agent persona template: {persona}."
+            messages.insert(1, _app_context_message(context, delimit=delimit))
+    request.state.workspace_chat_context = context
+    return messages
+
+
 def _verified_view_panel_lines(
     user_id: str,
     ws: str,
@@ -595,6 +638,7 @@ def _messages_with_worksurface_context(
     if isinstance(view_id, str) and view_id:
         parts.append(f"view_id={view_id}")
     lines = [", ".join(parts) + "."]
+    selection_hint: str | None = None
 
     if isinstance(project_id, str) and project_id and isinstance(view_id, str) and view_id:
         panel_lines = _verified_view_panel_lines(user_id, ws, project_id, view_id, selected_ids)
@@ -603,12 +647,19 @@ def _messages_with_worksurface_context(
             lines.extend(panel_lines)
     elif selected_ids:
         label = f" ({hint['selection_label']})" if hint["selection_label"] else ""
-        lines.append(f"Selected panel reference(s): {', '.join(sorted(selected_ids))}{label}.")
+        selection_hint = f"Selected panel reference(s): {', '.join(sorted(selected_ids))}{label}."
 
     ctx_text = "\n".join(lines)
     out = list(messages)
     # Keep the server prompt as the first and only `system` message (#2919).
+    # Only what the server verified joins it: the scope it checked and the
+    # panels of a view it loaded.
     out[0] = {**out[0], "content": f"{out[0].get('content', '')}\n\n{ctx_text}"}
+    if selection_hint is not None:
+        # A selection the browser named with no verified view behind it is the
+        # browser's own text, so it travels as app-supplied context like every
+        # other caller-supplied framing, after the server prompt.
+        out.insert(1, _app_context_message(selection_hint, delimit=True))
     return out
 
 
@@ -687,6 +738,15 @@ def _conversation_messages(req: ChatCompletionRequest, *, delimit: bool = True) 
     """
     context: list[dict] = []
     conversation: list[dict] = []
+    if req.pinned_text is not None:
+        pin = _app_context_message(req.pinned_text, delimit=delimit)
+        if pin is None or any(
+            tag in req.pinned_text for tag in (_APP_CONTEXT_OPEN, _APP_CONTEXT_CLOSE)
+        ):
+            raise HTTPException(
+                status_code=422, detail="Cannot include this passage verbatim as context"
+            )
+        context.append(pin)
     for message in req.messages:
         role = _role(message)
         if role not in _CONVERSATION_ROLES:
@@ -848,7 +908,7 @@ async def complete(req: ChatCompletionRequest, request: Request) -> dict:
             "choices": [{"message": {"role": "assistant", "content": turn.text}}],
             "brief": turn.payload(),
         }
-    messages = _conversation_messages(req)
+    messages = await _workspace_messages(req, request)
     verified_ctx = await _verify_worksurface_context(req, request)
     disambig = _ambiguous_selection_question(req)
     turn = await _admit(req, request, messages)
@@ -968,7 +1028,7 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
 
     # Admitted before the response exists, so a turn that cannot be admitted
     # is a 503 rather than a 200 stream that then fails (#1037, #1108).
-    messages = _conversation_messages(req)
+    messages = await _workspace_messages(req, request)
     verified_ctx = await _verify_worksurface_context(req, request)
     disambig = _ambiguous_selection_question(req)
     turn = await _admit(req, request, messages)

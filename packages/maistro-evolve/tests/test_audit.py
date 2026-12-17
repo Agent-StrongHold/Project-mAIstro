@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 
-from maistro_evolve.audit import AuditEntry, GenomeAuditTrail
+from maistro_evolve.audit import AuditEntry, GenomeAuditSink, GenomeAuditTrail
 
 
 class _RecordingSink:
@@ -73,3 +75,9 @@ class TestGenomeAuditTrail:
         entry = await trail.record("event_c", "g-3")
         assert entry.sequence == 2
         assert [e.sequence for e in trail.entries] == [1, 2]
+
+    def test_protocol_runtime_checkable_and_entry_frozen(self) -> None:
+        assert isinstance(_RecordingSink(), GenomeAuditSink)
+        entry = AuditEntry(sequence=1, event="e", genome_id="g", detail="d")
+        with pytest.raises(FrozenInstanceError):
+            entry.event = "mutated"  # type: ignore[misc]

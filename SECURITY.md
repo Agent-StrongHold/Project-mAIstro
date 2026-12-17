@@ -313,7 +313,7 @@ Stronghold's `SECURITY.md` carries several caps the engine does not (yet) have a
 
    It used to be a function each call site had to remember to call. That is still visible in the
    code and is worth stating, because it is the thing this change makes *stop* mattering:
-   measured (`measured-outbound-http`), of the **36** modules in `maistro-core` that can open an
+   measured (`measured-outbound-http`), of the **38** modules in `maistro-core` that can open an
    outbound connection, **5** call the guard directly. Read as a coverage figure that number is
    wrong now, and it was the honest figure before — which is the whole argument for moving the
    control. The fifth call site is not a call site at all but a second enforcement seam:
@@ -323,7 +323,7 @@ Stronghold's `SECURITY.md` carries several caps the engine does not (yet) have a
 
    What replaced it: `security/outbound.py` applies the policy at the transport `maistro.http`
    hands to every pooled client (ADR-082326-5386), so a module is covered by routing through the
-   shared pool. Measured (`measured-outbound-seam`) — **36** of the census route through the pool
+   shared pool. Measured (`measured-outbound-seam`) — **38** of the census route through the pool
    and **0** build their own client. Redirect hops are validated per hop, because httpx re-enters
    the transport for each one; the browser seam re-validates per hop the same way, because
    Chromium consults the route handler for every navigation, redirect and subresource before the
@@ -340,7 +340,13 @@ Stronghold's `SECURITY.md` carries several caps the engine does not (yet) have a
    it, so the seam reaches it without its own client. The read-only GitHub worksurface boundary
    (#2808) joins it the same way: `tools/git/github_worksurface.py` imports `httpx` for typed
    error classification and routes its GitHub REST reads through `shared_client` from
-   `maistro.http`, so the seam reaches it without its own client.
+   `maistro.http`, so the seam reaches it without its own client. The Builders gateway modules
+   relocated into `maistro-core` (ADR-121526-610a) join the census the same way:
+   `builders/responses_callable.py` imports `httpx` and builds through
+   `maistro.http::sync_client` (`SyncGuardedTransport`), and `builders/model_selector.py` imports
+   `httpx` only to type the caller-supplied client its model listing reads through — its probe
+   and the client that probe built were retired (#2879) — so the seam reaches both without
+   private client constructors.
 
    The last private client was `cli/_approvals.py`, a *synchronous* `httpx.Client` the async-only
    pool had nothing to lend. It now builds through `maistro.http::sync_client`, whose transports
@@ -454,9 +460,9 @@ Stronghold's `SECURITY.md` carries several caps the engine does not (yet) have a
    where no vm-tier backend is evidenced: CI's `sandbox-conformance` job executes exactly
    that proof on a runner with none, then provisions a rootless userns daemon and runs the
    real `maistro-builders` image contract on it — non-root uid, `--network=none`, enforced
-   `--memory`. `packages/maistro-bootstrap/tests/test_container_sandbox.py` instantiates the
-   production adapter everywhere: policy admission and the denylist seed boundary (proven
-   not to copy `.env`, `.git/config`, `.git/hooks` or key-shaped files, and never to
+   `--memory`. `packages/maistro-core/tests/builders/interactive/test_container_sandbox.py`
+   instantiates the production adapter everywhere: policy admission and the denylist seed boundary
+   (proven not to copy `.env`, `.git/config`, `.git/hooks` or key-shaped files, and never to
    materialize what a worktree symlink points at), isolation until the explicit sync-back
    (which never brings `.git` back), path escapes, exec bridging and teardown; where the
    Kata profile is evidenced, that file's live lane asserts network default-deny and host

@@ -7,8 +7,8 @@
         "scripts/check-model-egress.py",
         "scripts/check_direct_effects.py"
       ],
-      "inputs_sha256": "0e2772df6ab5019e8c6c067675d69f271a07673e8fa813477484eac5a92c0031",
-      "sha256": "d5d8d2f08bb3685905e99fd27e1cdc1e6880c0f9fc9ec3d87b794b13f3e26a80"
+      "inputs_sha256": "9a2d7d605f8fadd9351308bca9726f7c0a61d1902d143c2e6f7b21b52ee435ef",
+      "sha256": "80921e63f39ff82be6a5e4caaaa45c0b1517fe00dcd914fca6a4e277b6a2b811"
     },
     {
       "artifact": "quality/reachability-baseline.json",
@@ -16,7 +16,7 @@
         "scripts/check-reachability.py"
       ],
       "inputs_sha256": "f9d268e526f17df8e7b626f6e2b4a6edcbf7691a5a8cc99066ff9a5de1ca5086",
-      "sha256": "2b06ce2fab736082f832c8015bc1fe069df88641e7aa66da7cd845f6f1464d69"
+      "sha256": "722a7f32b14a4470c9f33bb1871121bce8faf2092da30dc1c04f546428a731db"
     },
     {
       "artifact": "tests/golden_baselines/manifest.json",

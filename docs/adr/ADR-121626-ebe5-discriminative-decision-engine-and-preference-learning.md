@@ -29,6 +29,7 @@ related:
   - maistro-engine#SPEC-121626-c4b4
   - maistro-engine#SPEC-121626-d7f3
   - maistro-engine#SPEC-121626-b26a
+  - maistro-engine#ADR-121626-c306
 supersedes: []
 blocks: []
 blocked-by: []

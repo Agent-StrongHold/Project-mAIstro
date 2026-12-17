@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import time
 from collections.abc import AsyncIterator
+from dataclasses import FrozenInstanceError
 from typing import Any
 
 import aiosqlite
 import pytest
 
+from maistro.events import outbox as outbox_mod
 from maistro.events.envelope import EventEnvelope, SqliteEventStore
-from maistro.events.outbox import SqliteEventOutbox
+from maistro.events.outbox import (
+    DEFAULT_RETRY_BACKOFF_SECONDS,
+    OutboxDeadLetter,
+    SqliteEventOutbox,
+)
 from maistro.observability.correlation import bind_execution_context
 
 
@@ -441,3 +448,113 @@ class TestPoisonRowIsolation:
         assert await outbox.publish_pending(event_store) == 2
         assert await event_store.get("evt-legacy") is not None
         assert await event_store.get("evt-new") is not None
+
+    async def test_outbox_mutation_contracts(
+        self, connection: aiosqlite.Connection, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # L61 (DEFAULT_RETRY_BACKOFF_SECONDS == 1.0) & L65 (OutboxDeadLetter frozen)
+        assert DEFAULT_RETRY_BACKOFF_SECONDS == 1.0
+        dl = OutboxDeadLetter(
+            outbox_id=1,
+            event_id="e1",
+            stream_id="s1",
+            attempts=1,
+            last_error="err",
+            failed_at=1.0,
+        )
+        with pytest.raises(FrozenInstanceError):
+            dl.attempts = 2  # type: ignore[misc]
+
+        # L109, L231, L344: keyword-only separators (*,) and default limit == 100
+        with pytest.raises(TypeError):
+            SqliteEventOutbox(connection, 3)  # type: ignore[misc]
+        assert (
+            inspect.signature(SqliteEventOutbox.publish_pending).parameters["limit"].default == 100
+        )
+        assert inspect.signature(SqliteEventOutbox.dead_letters).parameters["limit"].default == 100
+
+        # L121 (max_attempts < 1: 0 raises, 1 succeeds) & L123 (retry_backoff_seconds < 0: -0.5 raises)
+        with pytest.raises(ValueError, match="max_attempts"):
+            SqliteEventOutbox(connection, max_attempts=0)
+        with pytest.raises(ValueError, match="retry_backoff_seconds"):
+            SqliteEventOutbox(connection, retry_backoff_seconds=-0.5)
+        one_attempt = SqliteEventOutbox(connection, max_attempts=1)
+        assert one_attempt._max_attempts == 1
+
+        outbox, event_store = await _stores(connection, max_attempts=3, retry_backoff_seconds=0.0)
+        with pytest.raises(TypeError):
+            await outbox.publish_pending(event_store, 10)  # type: ignore[misc]
+        with pytest.raises(TypeError):
+            await outbox.dead_letters(10)  # type: ignore[misc]
+
+        # L212: sort_keys=True in staged event_json
+        unsorted_ev = EventEnvelope(
+            event_id="evt-sort",
+            type="run.updated",
+            workspace_id="ws-1",
+            payload={"z_key": 1, "a_key": 2},
+        )
+        staged_id = await outbox.stage(unsorted_ev)
+        await connection.commit()
+        cur_json = await connection.execute(
+            "SELECT event_json FROM canonical_event_outbox WHERE event_id = ?",
+            ("evt-sort",),
+        )
+        raw_json = str((await cur_json.fetchone())[0])
+        assert raw_json.index('"a_key"') < raw_json.index('"z_key"')
+        assert staged_id >= 1
+
+        # L248 & L249: limit=0 returns 0, limit=1 publishes 1
+        assert await outbox.publish_pending(event_store, limit=0) == 0
+        assert await outbox.publish_pending(event_store, limit=1) == 1
+
+        # L318 (attempts >= self._max_attempts: GtE_Eq and GtE_Is > 256)
+        assert await outbox._record_failure(9999, "e-gt", 5, RuntimeError("x")) is True
+        high_outbox = SqliteEventOutbox(connection, max_attempts=260)
+        assert await high_outbox._record_failure(9998, "e-260", 259, RuntimeError("x")) is True
+
+        # L346 (dead_letters limit=0 vs limit=1) & L358 (outbox_id == staged_id, not failed_at)
+        poisoned = _PoisonedEventStore(connection, frozenset({"evt-dl"}))
+        dl_id = await outbox.stage(_event("run.updated", "evt-dl"))
+        await connection.commit()
+        for _ in range(3):
+            await outbox.publish_pending(poisoned)
+        assert await outbox.dead_letters(limit=0) == []
+        dls = await outbox.dead_letters(limit=1)
+        assert len(dls) == 1
+        assert dls[0].outbox_id == dl_id
+
+        # L182 (ValueError, TypeError, KeyError) & L183 (continue past corrupt rows to backfill valid row)
+        await connection.execute(
+            "INSERT INTO canonical_event_outbox (event_id, stream_id, event_json, created_at) "
+            "VALUES (?, '', ?, ?)",
+            ("bad-val", "not-json", time.time()),
+        )
+        await connection.execute(
+            "INSERT INTO canonical_event_outbox (event_id, stream_id, event_json, created_at) "
+            "VALUES (?, '', ?, ?)",
+            ("bad-type", json.dumps([1, 2]), time.time()),
+        )
+        await connection.execute(
+            "INSERT INTO canonical_event_outbox (event_id, stream_id, event_json, created_at) "
+            "VALUES (?, '', ?, ?)",
+            ("bad-key", json.dumps({"trigger_key_error": True}), time.time()),
+        )
+        valid_legacy = _event("run.updated", "good-after-bad", workspace_id="ws-ok")
+        await connection.execute(
+            "INSERT INTO canonical_event_outbox (event_id, stream_id, event_json, created_at) "
+            "VALUES (?, '', ?, ?)",
+            ("good-after-bad", json.dumps(valid_legacy.to_dict()), time.time()),
+        )
+        await connection.commit()
+
+        orig_reconstruct = outbox_mod.reconstruct_persisted_event
+
+        def spy_reconstruct(**kwargs: Any) -> EventEnvelope:
+            if "trigger_key_error" in kwargs:
+                raise KeyError("missing")
+            return orig_reconstruct(**kwargs)
+
+        monkeypatch.setattr(outbox_mod, "reconstruct_persisted_event", spy_reconstruct)
+        await outbox._backfill_stream_ids()
+        assert (await _row(connection, "good-after-bad"))["stream_id"] == "workspace:ws-ok"

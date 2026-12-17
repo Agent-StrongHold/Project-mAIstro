@@ -611,6 +611,18 @@ def test_chat_stream_drops_unauthorized_context_disambiguates_and_scans_maliciou
     done_unauth = _parse_sse_frames(r_unauth.text)[0]
     assert "project_id" not in (done_unauth.get("context") or {})
     assert "view_id" not in (done_unauth.get("context") or {})
+    # The browser's own selection text frames the turn as app-supplied context;
+    # only what the server verified joins the server prompt.
+    unauth_messages = fake_llm.calls[-1].messages
+    unauth_system = [m for m in unauth_messages if m.get("role") == "system"]
+    assert len(unauth_system) == 1
+    assert f"workspace_id={ws}" in unauth_system[0]["content"]
+    assert "Hint panel" not in unauth_system[0]["content"]
+    assert "panel-hint" not in unauth_system[0]["content"]
+    hinted = [m for m in unauth_messages if "Hint panel" in str(m.get("content") or "")]
+    assert [m["role"] for m in hinted] == ["user"]
+    assert "Selected panel reference(s): panel-hint (Hint panel)." in hinted[0]["content"]
+    assert hinted[0]["content"].startswith(chat_routes._APP_CONTEXT_OPEN)
 
     # 2) Ambiguous multi-selection ("open that one" with 2 selections):
     # asks ONE disambiguating question inside one canonical admitted Run, zero LLM call!

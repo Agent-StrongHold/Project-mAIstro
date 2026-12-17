@@ -8,10 +8,17 @@ package that activates Turing.
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+
+from maistro.auth import Scope
+
+from .. import config as config_mod
+from ..middleware.auth import TURING_INTERNAL_SCOPES
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
@@ -165,3 +172,98 @@ def test_service_identity_status_reports_unavailable_without_a_governed_identity
     configured, reason = service_identity_status(drifted)
     assert configured is False
     assert "allowlist" in reason
+
+
+def test_config_mutation_hardening(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # L48: mode & 0o077 — 0o700 must NOT warn (kills not, +, ^, /, //, <<, %, *, **, >>, -, and & 64),
+    # while 0o601 MUST warn (kills & 62 since 0o601 & 62 == 0).
+    strict_key = tmp_path / "strict.key"
+    strict_key.write_text("k-strict\n", encoding="utf-8")
+    os.chmod(strict_key, 0o700)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="turing.config"):
+        assert config_mod._read_key_file(strict_key) == "k-strict"
+    assert not any("group/other readable" in r.message for r in caplog.records)
+
+    loose_key = tmp_path / "loose.key"
+    loose_key.write_text("k-loose\n", encoding="utf-8")
+    os.chmod(loose_key, 0o601)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="turing.config"):
+        assert config_mod._read_key_file(loose_key) == "k-loose"
+    assert any("group/other readable" in r.message for r in caplog.records)
+
+    # L120: @lru_cache(maxsize=1) — check exact maxsize=1 (kills 0 and 2).
+    assert config_mod.build_registry.cache_info().maxsize == 1
+
+    # L130/L131: scopes != TURING_INTERNAL_SCOPES (kills >) and symmetric difference ^ (kills &, |, -).
+    monkeypatch.setenv("TURING_SERVICE_KEY", "test-key")
+    subset = frozenset(list(TURING_INTERNAL_SCOPES)[:-1])
+    missing_scope = next(iter(TURING_INTERNAL_SCOPES - subset))
+    kept_scope = next(iter(subset))
+    config_mod.build_registry.cache_clear()
+    monkeypatch.setattr(config_mod, "canonical_turing_scopes", lambda: subset)
+    with pytest.raises(RuntimeError) as exc_sub:
+        config_mod.build_registry()
+    msg_sub = str(exc_sub.value)
+    assert missing_scope.value in msg_sub
+    assert kept_scope.value not in msg_sub
+
+    # Also test strict superset so symmetric difference has extra scope and kept scopes stay absent (kills | and &).
+    extra_scope = next(s for s in Scope if s not in TURING_INTERNAL_SCOPES)
+    superset = TURING_INTERNAL_SCOPES | {extra_scope}
+    config_mod.build_registry.cache_clear()
+    monkeypatch.setattr(config_mod, "canonical_turing_scopes", lambda: superset)
+    with pytest.raises(RuntimeError) as exc_sup:
+        config_mod.build_registry()
+    msg_sup = str(exc_sup.value)
+    assert extra_scope.value in msg_sup
+    assert kept_scope.value not in msg_sup
+
+    # L147: identity is None or identity.scopes != TURING_INTERNAL_SCOPES (kills or->and, !=->is, >, <).
+    monkeypatch.setattr(
+        config_mod, "canonical_turing_scopes", lambda: frozenset(TURING_INTERNAL_SCOPES)
+    )
+    orig_registry_cls = config_mod.ServiceKeyRegistry
+
+    # 1) Exact equal scopes on a distinct frozenset must succeed (kills != -> is).
+    config_mod.build_registry.cache_clear()
+    reg_ok = config_mod.build_registry()
+    assert reg_ok.services[config_mod.TURING_SERVICE_NAME].scopes == TURING_INTERNAL_SCOPES
+    assert reg_ok.services[config_mod.TURING_SERVICE_NAME].scopes is not TURING_INTERNAL_SCOPES
+
+    # 2) identity is None -> raises (kills or -> and).
+    class _EmptyReg(orig_registry_cls):
+        @property
+        def services(self) -> dict[str, object]:
+            return {}
+
+    config_mod.build_registry.cache_clear()
+    monkeypatch.setattr(config_mod, "ServiceKeyRegistry", _EmptyReg)
+    with pytest.raises(RuntimeError, match="failed registration"):
+        config_mod.build_registry()
+
+    # 3) identity.scopes strict subset (<) and strict superset (>) both raise (kills != -> > and <).
+    for bad_scopes in (subset, superset):
+
+        class _BadReg(orig_registry_cls):
+            @property
+            def services(self, _s: frozenset[Scope] = bad_scopes) -> dict[str, object]:
+                return {
+                    config_mod.TURING_SERVICE_NAME: SimpleNamespace(
+                        name=config_mod.TURING_SERVICE_NAME,
+                        key_hash="h",
+                        scopes=_s,
+                    )
+                }
+
+        config_mod.build_registry.cache_clear()
+        monkeypatch.setattr(config_mod, "ServiceKeyRegistry", _BadReg)
+        with pytest.raises(RuntimeError, match="failed registration"):
+            config_mod.build_registry()
+
+    config_mod.build_registry.cache_clear()

@@ -49,6 +49,20 @@ def test_nested_mirror_resolves(module):
     assert got == Path("packages/maistro-core/tests/security/warden/test_detector.py")
 
 
+def test_stem_subdirectory_mirror_resolves_without_widening_to_full_suite(module):
+    """Top-level core modules like `privilege.py` keep tests in `tests/privilege/test_privilege.py`.
+
+    Before this check, `resolve_package_tests` fell back to `packages/maistro-core/tests`
+    (all 6,000+ core tests), causing nightly mutation packet 4 to time out / hit
+    unrelated self-referential baseline failures.
+    """
+    src = "packages/maistro-core/src/maistro/privilege.py"
+    expected = Path("packages/maistro-core/tests/privilege/test_privilege.py")
+    assert module.resolve_tests(src) == expected
+    assert module.resolve_package_tests(src) == expected
+    assert module.sources_for_test(str(expected)) == [src]
+
+
 def test_falls_back_to_nearest_test_directory(module):
     """No mirror file exists for harness_executor.py; the package's test dir is
     the most specific thing that does."""
@@ -86,6 +100,19 @@ def test_full_codebase_resolver_maps_hive_nonbackend_to_unit_tests(module):
     got = module.resolve_package_tests("packages/hive-conductor/cage/permission_boundary.py")
 
     assert got == Path("tests/hive_conductor")
+
+
+def test_full_codebase_resolver_maps_hive_backend_flat_mirrors(module):
+    """`hive-conductor/backend` puts sources in subdirs and tests flat in `backend/tests/`."""
+    assert module.resolve_package_tests(
+        "packages/hive-conductor/backend/services/canvas_model_egress.py"
+    ) == Path("packages/hive-conductor/backend/tests/test_canvas_model_egress.py")
+    assert module.resolve_package_tests(
+        "packages/hive-conductor/backend/middleware/security_headers.py"
+    ) == Path("packages/hive-conductor/backend/tests/test_security_headers.py")
+    assert module.resolve_package_tests(
+        "packages/hive-conductor/backend/middleware/auth.py"
+    ) == Path("packages/hive-conductor/backend/tests/test_auth_middleware.py")
 
 
 def test_every_production_source_has_a_mutation_test_scope(module):
@@ -796,6 +823,38 @@ class TestGateScriptsAreTargetable:
         targets, unresolved = module._resolve_targets(["scripts/check-ac-state.py"])
         assert unresolved == []
         assert targets == [("scripts/check-ac-state.py", Path("tests/test_check_ac_state.py"))]
+
+    def test_singular_parent_flat_mirror_resolves_for_hive_services(self, module):
+        """`services/hitl_authorization.py` maps directly to `test_hitl_authorization_service.py`
+        rather than widening to the entire hive-conductor backend test suite."""
+        assert module.resolve_package_tests(
+            "packages/hive-conductor/backend/services/hitl_authorization.py"
+        ) == Path("packages/hive-conductor/backend/tests/test_hitl_authorization_service.py")
+
+    def test_parent_prefixed_flat_mirror_takes_precedence_over_bare_stem(self, module):
+        """`self_model/types.py` resolves to `test_self_model_types.py`, not top-level `test_types.py`."""
+        assert module.resolve_package_tests(
+            "packages/maistro-turing/src/maistro_turing/self_model/types.py"
+        ) == Path("packages/maistro-turing/tests/test_self_model_types.py")
+
+    def test_maistro_registry_package_tests_not_shadowed_by_external_root(self, module):
+        """`maistro-registry` modules tested under `packages/maistro-registry/tests/` resolve there
+        when no direct mirror exists under `tests/tools/registry/`."""
+        assert module.resolve_package_tests(
+            "packages/maistro-registry/src/maistro_registry/citations.py"
+        ) == Path("packages/maistro-registry/tests/test_citations.py")
+        assert module.resolve_package_tests(
+            "packages/maistro-registry/src/maistro_registry/retrieval/corpus.py"
+        ) == Path("packages/maistro-registry/tests/test_retrieval_corpus.py")
+
+    def test_src_module_named_test_prefix_is_treated_as_production_source(self, module):
+        """Production modules under `src/` whose filename begins with `test_` (e.g. `test_paths.py`,
+        `test_inventory.py`) must expand and resolve as production sources, never as test files."""
+        src = "packages/maistro-registry/src/maistro_registry/test_paths.py"
+        assert module.expand([src]) == [src]
+        targets, unresolved = module._resolve_targets([src])
+        assert unresolved == []
+        assert targets == [(src, Path("packages/maistro-registry/tests/test_test_paths.py"))]
 
 
 class TestPrGateBudgetCoversTheWidestMappedScope:

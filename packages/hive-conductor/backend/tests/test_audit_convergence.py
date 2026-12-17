@@ -31,6 +31,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+import services.audit_bridge as audit_bridge
 import services.chat_completion as chat_completion
 from routes.audit import log_audit
 from services.audit_bridge import _pending_audit_tasks, bind_audit_event_loop
@@ -599,3 +600,30 @@ async def test_write_core_audit_sync_from_worker_thread_blocks_until_persisted(
         bind_audit_event_loop(None)
 
     assert [e.boundary for e in audit_log.entries] == ["worker_thread_sync_call"]
+
+
+@pytest.mark.asyncio
+async def test_write_core_audit_sync_from_running_event_loop_does_not_deadlock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Calling sync audit bridge from an async route on PgAuditLog must not self-deadlock."""
+    recorded: list[AuditEntry] = []
+
+    class _AsyncOnlyPgAuditStub:
+        async def log(self, entry: AuditEntry) -> None:
+            recorded.append(entry)
+
+    def _forbid_cross_thread_deadlock(*_args: Any, **_kwargs: Any) -> Any:
+        pytest.fail("run_coroutine_threadsafe on the currently running loop deadlocks the loop")
+
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(audit_bridge, "_main_loop", loop)
+    monkeypatch.setattr(audit_bridge, "core_audit_log", lambda: _AsyncOnlyPgAuditStub())
+    monkeypatch.setattr(audit_bridge, "_engine_container", lambda: None)
+    monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", _forbid_cross_thread_deadlock)
+
+    entry = AuditEntry(boundary="workshop_auto_actions_update", user_id="u-1", detail="{}")
+    audit_bridge.write_core_audit_sync(entry)
+    await asyncio.sleep(0)
+
+    assert recorded == [entry]
