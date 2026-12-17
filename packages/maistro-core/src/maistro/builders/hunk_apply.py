@@ -38,6 +38,20 @@ def _lines_keeping_newlines(text: str) -> list[str]:
     return lines
 
 
+def _line_counts(line: str) -> tuple[int, int] | None:
+    """The old and new lines one patch line stands for; ``None`` if it is not one."""
+    prefix = line[:1]
+    if prefix == "-":
+        return 1, 0
+    if prefix == "+":
+        return 0, 1
+    if prefix == " " or line in ("\n", "\r\n"):
+        # An empty line is a blank context line whose leading space was
+        # dropped in transit; git accepts it as context.
+        return 1, 1
+    return None
+
+
 def _hunk_text(segment: str, old_count: str | None, new_count: str | None) -> str:
     """The hunk's own lines, byte for byte, counted off its ``@@`` header.
 
@@ -58,18 +72,11 @@ def _hunk_text(segment: str, old_count: str | None, new_count: str | None) -> st
             continue
         if old_left <= 0 and new_left <= 0:
             break
-        prefix = line[:1]
-        if prefix == "-":
-            old_left -= 1
-        elif prefix == "+":
-            new_left -= 1
-        elif prefix == " " or line in ("\n", "\r\n"):
-            # An empty line is a blank context line whose leading space was
-            # dropped in transit; git accepts it as context.
-            old_left -= 1
-            new_left -= 1
-        else:
+        counts = _line_counts(line)
+        if counts is None:
             break
+        old_left -= counts[0]
+        new_left -= counts[1]
         kept.append(line)
     text = "".join(kept)
     return text if text.endswith("\n") else text + "\n"

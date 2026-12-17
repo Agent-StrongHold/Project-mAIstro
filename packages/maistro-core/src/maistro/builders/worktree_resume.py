@@ -438,6 +438,36 @@ def _blocking_ancestor(root: Path, dest: Path) -> bool:
     )
 
 
+def _restore_archive_member(
+    tar: tarfile.TarFile, member: tarfile.TarInfo, dest: Path
+) -> bool | None:
+    """Write one validated salvage member to ``dest``.
+
+    Returns ``True`` when the file is in place, ``False`` when the checkout
+    already holds something else at that path (a collision), and ``None`` when
+    the member has no file to report (a directory, or nothing to read).
+    """
+    if member.isdir():
+        if dest.exists() and not dest.is_dir():
+            return False
+        dest.mkdir(parents=True, exist_ok=True)
+        return None
+    src = tar.extractfile(member)
+    if src is None:
+        return None
+    with src:
+        if os.path.lexists(dest):
+            return dest.is_file() and _same_bytes(dest, src, member.size)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        # "xb" refuses a destination that appeared since the check above.
+        with dest.open("xb") as out:
+            shutil.copyfileobj(src, out)
+    # Preserve ordinary user executable bit without setuid/setgid bits.
+    safe_mode = 0o755 if (member.mode & 0o100) else 0o644
+    os.chmod(dest, safe_mode)
+    return True
+
+
 def _extract_salvaged_untracked(
     worktree_path: Path, archive_path: Path
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -464,33 +494,14 @@ def _extract_salvaged_untracked(
         validated = _validate_archive_members(worktree_path, members)
         for member, rel in validated:
             dest = _ensure_contained_path(worktree_path, rel)
-            if _blocking_ancestor(root, dest):
-                collisions.append(rel.as_posix())
+            outcome = (
+                False
+                if _blocking_ancestor(root, dest)
+                else _restore_archive_member(tar, member, dest)
+            )
+            if outcome is None:
                 continue
-            if member.isdir():
-                if dest.exists() and not dest.is_dir():
-                    collisions.append(rel.as_posix())
-                    continue
-                dest.mkdir(parents=True, exist_ok=True)
-                continue
-            src = tar.extractfile(member)
-            if src is None:
-                continue
-            with src:
-                if os.path.lexists(dest):
-                    if dest.is_file() and _same_bytes(dest, src, member.size):
-                        restored.append(rel.as_posix())
-                    else:
-                        collisions.append(rel.as_posix())
-                    continue
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                # "xb" refuses a destination that appeared since the check above.
-                with dest.open("xb") as out:
-                    shutil.copyfileobj(src, out)
-            # Preserve ordinary user executable bit without setuid/setgid bits.
-            safe_mode = 0o755 if (member.mode & 0o100) else 0o644
-            os.chmod(dest, safe_mode)
-            restored.append(rel.as_posix())
+            (restored if outcome else collisions).append(rel.as_posix())
     return tuple(sorted(restored)), tuple(sorted(collisions))
 
 
