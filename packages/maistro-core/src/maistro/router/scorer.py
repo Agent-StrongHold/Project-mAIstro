@@ -80,11 +80,8 @@ def _bounded_preference_multiplier(multiplier: float) -> float:
     """
     if math.isnan(multiplier):
         return 1.0
-    if multiplier < MULTIPLIER_MIN:
-        return MULTIPLIER_MIN
-    if multiplier > MULTIPLIER_MAX:
-        return MULTIPLIER_MAX
-    return multiplier
+    floored = MULTIPLIER_MIN if multiplier < MULTIPLIER_MIN else multiplier
+    return MULTIPLIER_MAX if floored > MULTIPLIER_MAX else floored
 
 
 def score_candidate(
