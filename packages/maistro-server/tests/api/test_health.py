@@ -510,6 +510,107 @@ class TestAdminDiagnosticsAuthorized:
         assert asyncio.run(_admin_diagnostics_authorized(None, settings)) is False
 
 
+def _assert_health_readiness_and_circuit_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L208: /health/startup OpenAPI declares 503 response
+    startup_routes = [
+        r for r in health_router.routes if getattr(r, "path", None) == "/health/startup"
+    ]
+    assert startup_routes and 503 in getattr(startup_routes[0], "responses", {})
+
+    # L237, L247, L253, L258, L259, L288, L290, L293, L294: readiness uptime, circuits, all_ok, detailed gate
+    monkeypatch.setattr(health_api, "_start_time", 100.0)
+    monkeypatch.setattr(health_api, "time", SimpleNamespace(monotonic=lambda: 212.34))
+    monkeypatch.setattr(
+        health_api,
+        "_check_postgres",
+        AsyncMock(return_value=ProbeResult(status="".join(["o", "k"]))),
+    )
+    monkeypatch.setattr(
+        health_api,
+        "_check_docker",
+        AsyncMock(return_value=ProbeResult(status="ok")),
+    )
+
+    test_app = FastAPI(version="1.2.3")
+    test_app.include_router(health_router)
+    test_app.dependency_overrides[get_settings] = lambda: Settings(
+        require_auth=True,
+        api_keys=["user:u-secret"],
+        admin_api_keys=["ops:a-secret"],
+        sandbox=SandboxSettings(readiness_required=False),
+    )
+    tc = TestClient(test_app)
+    admin_hdr = {"Authorization": "Bearer a-secret"}
+
+    # 1) Empty circuits -> "no circuits registered", uptime == 112.3, status == "ok"
+    with patch("maistro.agents.circuit_breaker.llm_circuits") as mock_bank:
+        mock_bank.snapshot.return_value = []
+        r0 = tc.get("/health/ready", headers=admin_hdr)
+    assert r0.status_code == 200
+    b0 = r0.json()
+    assert b0["status"] == "ok"
+    assert b0["uptime_seconds"] == 112.3
+    assert b0["checks"]["llm_provider"]["detail"] == "circuits=no circuits registered"
+    assert b0["container_limits"] is not None
+
+    # 2) Non-interned "closed" circuit -> "all circuits closed", healthy
+    with patch("maistro.agents.circuit_breaker.llm_circuits") as mock_bank:
+        mock_bank.snapshot.return_value = [{"name": "p0", "state": "".join(["clo", "sed"])}]
+        r1 = tc.get("/health/ready", headers=admin_hdr)
+    assert r1.status_code == 200
+    assert r1.json()["checks"]["llm_provider"]["detail"] == "circuits=all circuits closed"
+
+    # 3) Unhealthy state lexicographically < "closed" + exact counts 7 (rem=-1), 8 (rem=0), 9 (rem=1), 17 (rem=9)
+    for count, expect_more in ((7, None), (8, None), (9, "+1 more"), (17, "+9 more")):
+        rows = [{"name": f"p{i}", "state": "aaa_broken"} for i in range(count)]
+        with patch("maistro.agents.circuit_breaker.llm_circuits") as mock_bank:
+            mock_bank.snapshot.return_value = rows
+            r_un = tc.get("/health/ready", headers=admin_hdr)
+        assert r_un.status_code == 503
+        body_un = r_un.json()
+        assert body_un["status"] == "degraded"
+        det = body_un["checks"]["llm_provider"]["detail"]
+        if expect_more is None:
+            assert "more" not in det
+        else:
+            assert expect_more in det
+
+    # 4) Probe status > "ok" (e.g. "zzz") fails all_ok (kills L288 Eq->GtE)
+    monkeypatch.setattr(
+        health_api,
+        "_check_postgres",
+        AsyncMock(return_value=ProbeResult(status="zzz")),
+    )
+    with patch("maistro.agents.circuit_breaker.llm_circuits") as mock_bank:
+        mock_bank.snapshot.return_value = []
+        r_zzz = tc.get("/health/ready", headers=admin_hdr)
+    assert r_zzz.status_code == 503
+    assert r_zzz.json()["status"] == "degraded"
+
+    # 5) Anonymous caller does NOT invoke _container_limits_for (kills L290 AddNot)
+    limits_calls: list[int] = []
+
+    async def _spy_limits(*_a: Any, **_k: Any) -> dict[str, Any]:
+        limits_calls.append(1)
+        return {}
+
+    monkeypatch.setattr(
+        health_api,
+        "_container_limits_for",
+        _spy_limits,
+    )
+    monkeypatch.setattr(
+        health_api,
+        "_check_postgres",
+        AsyncMock(return_value=ProbeResult(status="ok")),
+    )
+    with patch("maistro.agents.circuit_breaker.llm_circuits") as mock_bank:
+        mock_bank.snapshot.return_value = []
+        r_anon = tc.get("/health/ready")
+    assert r_anon.status_code == 200
+    assert limits_calls == []
+
+
 @pytest.mark.asyncio
 async def test_health_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin ProbeResult defaults, admin/container limits, strike tracker, persistence note, docker/pg probes, startup OpenAPI, and circuit/uptime math."""
@@ -617,102 +718,4 @@ async def test_health_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> Non
     err_res = await _check_docker()
     assert err_res.status == "error"
     assert err_res.detail == "e" * 200
-
-    # L208: /health/startup OpenAPI declares 503 response
-    startup_routes = [
-        r for r in health_router.routes if getattr(r, "path", None) == "/health/startup"
-    ]
-    assert startup_routes and 503 in getattr(startup_routes[0], "responses", {})
-
-    # L237, L247, L253, L258, L259, L288, L290, L293, L294: readiness uptime, circuits, all_ok, detailed gate
-    monkeypatch.setattr(health_api, "_start_time", 100.0)
-    monkeypatch.setattr(health_api, "time", SimpleNamespace(monotonic=lambda: 212.34))
-    monkeypatch.setattr(
-        health_api,
-        "_check_postgres",
-        AsyncMock(return_value=ProbeResult(status="".join(["o", "k"]))),
-    )
-    monkeypatch.setattr(
-        health_api,
-        "_check_docker",
-        AsyncMock(return_value=ProbeResult(status="ok")),
-    )
-
-    test_app = FastAPI(version="1.2.3")
-    test_app.include_router(health_router)
-    test_app.dependency_overrides[get_settings] = lambda: Settings(
-        require_auth=True,
-        api_keys=["user:u-secret"],
-        admin_api_keys=["ops:a-secret"],
-        sandbox=SandboxSettings(readiness_required=False),
-    )
-    tc = TestClient(test_app)
-    admin_hdr = {"Authorization": "Bearer a-secret"}
-
-    # 1) Empty circuits -> "no circuits registered", uptime == 112.3, status == "ok"
-    with patch("maistro.agents.circuit_breaker.llm_circuits") as mock_bank:
-        mock_bank.snapshot.return_value = []
-        r0 = tc.get("/health/ready", headers=admin_hdr)
-    assert r0.status_code == 200
-    b0 = r0.json()
-    assert b0["status"] == "ok"
-    assert b0["uptime_seconds"] == 112.3
-    assert b0["checks"]["llm_provider"]["detail"] == "circuits=no circuits registered"
-    assert b0["container_limits"] is not None
-
-    # 2) Non-interned "closed" circuit -> "all circuits closed", healthy
-    with patch("maistro.agents.circuit_breaker.llm_circuits") as mock_bank:
-        mock_bank.snapshot.return_value = [{"name": "p0", "state": "".join(["clo", "sed"])}]
-        r1 = tc.get("/health/ready", headers=admin_hdr)
-    assert r1.status_code == 200
-    assert r1.json()["checks"]["llm_provider"]["detail"] == "circuits=all circuits closed"
-
-    # 3) Unhealthy state lexicographically < "closed" + exact counts 7 (rem=-1), 8 (rem=0), 9 (rem=1), 17 (rem=9)
-    for count, expect_more in ((7, None), (8, None), (9, "+1 more"), (17, "+9 more")):
-        rows = [{"name": f"p{i}", "state": "aaa_broken"} for i in range(count)]
-        with patch("maistro.agents.circuit_breaker.llm_circuits") as mock_bank:
-            mock_bank.snapshot.return_value = rows
-            r_un = tc.get("/health/ready", headers=admin_hdr)
-        assert r_un.status_code == 503
-        body_un = r_un.json()
-        assert body_un["status"] == "degraded"
-        det = body_un["checks"]["llm_provider"]["detail"]
-        if expect_more is None:
-            assert "more" not in det
-        else:
-            assert expect_more in det
-
-    # 4) Probe status > "ok" (e.g. "zzz") fails all_ok (kills L288 Eq->GtE)
-    monkeypatch.setattr(
-        health_api,
-        "_check_postgres",
-        AsyncMock(return_value=ProbeResult(status="zzz")),
-    )
-    with patch("maistro.agents.circuit_breaker.llm_circuits") as mock_bank:
-        mock_bank.snapshot.return_value = []
-        r_zzz = tc.get("/health/ready", headers=admin_hdr)
-    assert r_zzz.status_code == 503
-    assert r_zzz.json()["status"] == "degraded"
-
-    # 5) Anonymous caller does NOT invoke _container_limits_for (kills L290 AddNot)
-    limits_calls: list[int] = []
-
-    async def _spy_limits(*_a: Any, **_k: Any) -> dict[str, Any]:
-        limits_calls.append(1)
-        return {}
-
-    monkeypatch.setattr(
-        health_api,
-        "_container_limits_for",
-        _spy_limits,
-    )
-    monkeypatch.setattr(
-        health_api,
-        "_check_postgres",
-        AsyncMock(return_value=ProbeResult(status="ok")),
-    )
-    with patch("maistro.agents.circuit_breaker.llm_circuits") as mock_bank:
-        mock_bank.snapshot.return_value = []
-        r_anon = tc.get("/health/ready")
-    assert r_anon.status_code == 200
-    assert limits_calls == []
+    _assert_health_readiness_and_circuit_contracts(monkeypatch)

@@ -403,97 +403,7 @@ class TestHyperMutatorMutationHardening:
         assert _weakest(parent, None) == "b1"
         assert _weakest(parent, ["b2"]) == "b2"
 
-    @pytest.mark.asyncio
-    async def test_propose_reconcile_and_hyper_mutate_exact_contracts(self) -> None:
-        fixer = FixerGenome(tdd_rigor=0.5)
-        # num_candidates == len(HYPER_TIPS) (5) and > len(HYPER_TIPS) (11: 11-5=6 differs from all 11 ops).
-        calls: list[str] = []
-
-        async def _count_llm(prompt: str) -> str:
-            calls.append(prompt)
-            return json.dumps({"tdd_rigor": round(0.01 * len(calls), 2)})
-
-        c5 = await propose_fixer_candidates(fixer, "code_rsi", 0.5, _count_llm, len(HYPER_TIPS))
-        assert len(calls) == len(HYPER_TIPS) and len(c5) == len(HYPER_TIPS)
-
-        calls.clear()
-        c11 = await propose_fixer_candidates(fixer, "code_rsi", 0.5, _count_llm, 11)
-        assert len(calls) == 11 and len(c11) == 11
-
-        # First call raises, second returns garbage (None), third returns valid -> continues through both!
-        seq = iter(["RAISE", "not-json", '{"risk": "bold"}'])
-
-        async def _seq_llm(_prompt: str) -> str:
-            nxt = next(seq)
-            if nxt == "RAISE":
-                raise RuntimeError("transient")
-            return nxt
-
-        c_mixed = await propose_fixer_candidates(fixer, "code_rsi", 0.5, _seq_llm, 3)
-        assert len(c_mixed) == 1 and c_mixed[0].risk == "bold"
-
-        # _reconcile_verification: empty, stub in [0] vs [1], prefilter observe_outcome & threshold edges.
-        challenger = _scored_fixer_genome(0.5)
-        assert _reconcile_verification(None, None, challenger, [], "code_rsi") is False
-        stub0 = [
-            EvalResult(benchmark="code_rsi", score=0.9, metadata={"stub": True}),
-            EvalResult(benchmark="code_rsi", score=0.9, metadata={}),
-        ]
-        assert _reconcile_verification(None, None, challenger, stub0, "code_rsi") is False
-
-        observed: list[tuple[Any, bool, str]] = []
-
-        class _FakePrefilter:
-            def __init__(self) -> None:
-                self.ledger = SimpleNamespace(record=lambda _c, _r: None)
-
-            def observe_outcome(self, decision: Any, *, passed: bool, genome_id: str) -> None:
-                observed.append((decision.verdict, passed, genome_id))
-
-        pf = _FakePrefilter()
-        thresh = hard_gate_threshold("code_rsi")
-        real_at = [
-            EvalResult(benchmark="code_rsi", score=thresh, metadata={}),
-            EvalResult(benchmark="code_rsi", score=0.0, metadata={}),
-        ]
-        real_above = [
-            EvalResult(benchmark="code_rsi", score=thresh + 0.1, metadata={}),
-            EvalResult(benchmark="code_rsi", score=0.0, metadata={}),
-        ]
-        real_below = [
-            EvalResult(benchmark="code_rsi", score=max(0.0, thresh - 0.1), metadata={}),
-            EvalResult(benchmark="code_rsi", score=1.0, metadata={}),
-        ]
-        # decision=None and verdict="allow" (non-interned) do NOT call observe_outcome.
-        assert _reconcile_verification(pf, None, challenger, real_at, "code_rsi") is True  # type: ignore[arg-type]
-        assert (
-            _reconcile_verification(
-                pf,
-                SimpleNamespace(verdict="".join(["al", "low"])),
-                challenger,
-                real_at,
-                "code_rsi",  # type: ignore[arg-type]
-            )
-            is True
-        )
-        assert observed == []
-
-        # verdicts < "allow" and > "allow" both call observe_outcome; threshold ==, >, < all checked.
-        _reconcile_verification(
-            pf, SimpleNamespace(verdict="a_block"), challenger, real_at, "code_rsi"
-        )  # type: ignore[arg-type]
-        _reconcile_verification(
-            pf, SimpleNamespace(verdict="z_block"), challenger, real_above, "code_rsi"
-        )  # type: ignore[arg-type]
-        _reconcile_verification(
-            pf, SimpleNamespace(verdict="z_block"), challenger, real_below, "code_rsi"
-        )  # type: ignore[arg-type]
-        assert [(v, p) for v, p, _ in observed] == [
-            ("a_block", True),
-            ("z_block", True),
-            ("z_block", False),
-        ]
-
+    async def _assert_hyper_mutate_selection_and_margin_contracts(self) -> None:
         # hyper_mutate: prefilter skips 1st, stub skips 2nd, 3rd/4th/5th test best_score > and tie, results[0], margin.
         g = _scored_fixer_genome(0.5)
         proposals = iter(
@@ -615,3 +525,95 @@ class TestHyperMutatorMutationHardening:
             accept_margin=0.2,
         )
         assert out_tie is not None and out_tie.accepted is False and out_tie.challenger_id is None
+
+    @pytest.mark.asyncio
+    async def test_propose_reconcile_and_hyper_mutate_exact_contracts(self) -> None:
+        fixer = FixerGenome(tdd_rigor=0.5)
+        # num_candidates == len(HYPER_TIPS) (5) and > len(HYPER_TIPS) (11: 11-5=6 differs from all 11 ops).
+        calls: list[str] = []
+
+        async def _count_llm(prompt: str) -> str:
+            calls.append(prompt)
+            return json.dumps({"tdd_rigor": round(0.01 * len(calls), 2)})
+
+        c5 = await propose_fixer_candidates(fixer, "code_rsi", 0.5, _count_llm, len(HYPER_TIPS))
+        assert len(calls) == len(HYPER_TIPS) and len(c5) == len(HYPER_TIPS)
+
+        calls.clear()
+        c11 = await propose_fixer_candidates(fixer, "code_rsi", 0.5, _count_llm, 11)
+        assert len(calls) == 11 and len(c11) == 11
+
+        # First call raises, second returns garbage (None), third returns valid -> continues through both!
+        seq = iter(["RAISE", "not-json", '{"risk": "bold"}'])
+
+        async def _seq_llm(_prompt: str) -> str:
+            nxt = next(seq)
+            if nxt == "RAISE":
+                raise RuntimeError("transient")
+            return nxt
+
+        c_mixed = await propose_fixer_candidates(fixer, "code_rsi", 0.5, _seq_llm, 3)
+        assert len(c_mixed) == 1 and c_mixed[0].risk == "bold"
+
+        # _reconcile_verification: empty, stub in [0] vs [1], prefilter observe_outcome & threshold edges.
+        challenger = _scored_fixer_genome(0.5)
+        assert _reconcile_verification(None, None, challenger, [], "code_rsi") is False
+        stub0 = [
+            EvalResult(benchmark="code_rsi", score=0.9, metadata={"stub": True}),
+            EvalResult(benchmark="code_rsi", score=0.9, metadata={}),
+        ]
+        assert _reconcile_verification(None, None, challenger, stub0, "code_rsi") is False
+
+        observed: list[tuple[Any, bool, str]] = []
+
+        class _FakePrefilter:
+            def __init__(self) -> None:
+                self.ledger = SimpleNamespace(record=lambda _c, _r: None)
+
+            def observe_outcome(self, decision: Any, *, passed: bool, genome_id: str) -> None:
+                observed.append((decision.verdict, passed, genome_id))
+
+        pf = _FakePrefilter()
+        thresh = hard_gate_threshold("code_rsi")
+        real_at = [
+            EvalResult(benchmark="code_rsi", score=thresh, metadata={}),
+            EvalResult(benchmark="code_rsi", score=0.0, metadata={}),
+        ]
+        real_above = [
+            EvalResult(benchmark="code_rsi", score=thresh + 0.1, metadata={}),
+            EvalResult(benchmark="code_rsi", score=0.0, metadata={}),
+        ]
+        real_below = [
+            EvalResult(benchmark="code_rsi", score=max(0.0, thresh - 0.1), metadata={}),
+            EvalResult(benchmark="code_rsi", score=1.0, metadata={}),
+        ]
+        # decision=None and verdict="allow" (non-interned) do NOT call observe_outcome.
+        assert _reconcile_verification(pf, None, challenger, real_at, "code_rsi") is True  # type: ignore[arg-type]
+        assert (
+            _reconcile_verification(
+                pf,
+                SimpleNamespace(verdict="".join(["al", "low"])),
+                challenger,
+                real_at,
+                "code_rsi",  # type: ignore[arg-type]
+            )
+            is True
+        )
+        assert observed == []
+
+        # verdicts < "allow" and > "allow" both call observe_outcome; threshold ==, >, < all checked.
+        _reconcile_verification(
+            pf, SimpleNamespace(verdict="a_block"), challenger, real_at, "code_rsi"
+        )  # type: ignore[arg-type]
+        _reconcile_verification(
+            pf, SimpleNamespace(verdict="z_block"), challenger, real_above, "code_rsi"
+        )  # type: ignore[arg-type]
+        _reconcile_verification(
+            pf, SimpleNamespace(verdict="z_block"), challenger, real_below, "code_rsi"
+        )  # type: ignore[arg-type]
+        assert [(v, p) for v, p, _ in observed] == [
+            ("a_block", True),
+            ("z_block", True),
+            ("z_block", False),
+        ]
+        await self._assert_hyper_mutate_selection_and_margin_contracts()

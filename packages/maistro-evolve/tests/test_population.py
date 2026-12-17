@@ -38,6 +38,7 @@ def _evidence(
     }
     genome.harness_params["objective_version"] = "objective-test"
     genome.harness_params["evidence_cycle"] = cycle
+    genome.harness_params["transfer_by_benchmark"] = {"proxy_ifeval": {"transfer": 0.1}}
     return genome
 
 

@@ -429,6 +429,78 @@ class TestStreamingChatCompletions:
         assert reconstructed == long_answer
 
 
+async def _assert_chat_stream_and_error_logging_contracts(
+    fake_run: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # _stream_conductor_response / _stream_turn with run=None vs run present (L423, L439, L440)
+    closed_runs: list[object] = []
+
+    async def _record_close(r: object) -> None:
+        closed_runs.append(r)
+
+    async def _ok_route(*_a: object, **_kw: object) -> tuple[str, str]:
+        return ("hi", "stop")
+
+    monkeypatch.setattr(chat_api, "_close_if_open", _record_close)
+    monkeypatch.setattr(chat_api, "_route", _ok_route)
+    req_simple = ChatCompletionRequest(messages=[ChatMessage(role="user", content="x" * 120)])
+    chunks_no_run = [c async for c in _stream_conductor_response(req_simple, None, None)]
+    assert closed_runs == []
+    first_chunk_no_run = json.loads(chunks_no_run[0].removeprefix("data: ").strip())
+    assert first_chunk_no_run["run_id"] is None
+    assert len(first_chunk_no_run["id"]) == len("chatcmpl-") + 8
+
+    chunks_with_run = [
+        c
+        async for c in _stream_conductor_response(req_simple, None, fake_run)  # type: ignore[arg-type]
+    ]
+    assert closed_runs == [fake_run]
+    first_chunk_run = json.loads(chunks_with_run[0].removeprefix("data: ").strip())
+    assert first_chunk_run["run_id"] == "r-close"
+
+    # All 8 error logging paths: user_msg[:100] & exc_info=True (L460,466,474,480,532,538,541,544)
+    log_calls: list[tuple[str, str, dict[str, object]]] = []
+    spy_logger = SimpleNamespace(
+        error=lambda ev, **kw: log_calls.append(("error", ev, kw)),
+        exception=lambda ev, **kw: log_calls.append(("exception", ev, kw)),
+        warning=lambda ev, **kw: log_calls.append(("warning", ev, kw)),
+    )
+    monkeypatch.setattr(chat_api, "logger", spy_logger)
+
+    errors: list[Exception] = [
+        TimeoutError("t"),
+        LLMProviderError("p"),
+        ChatTurnRefused("refused"),
+        RuntimeError("boom"),
+    ]
+    for err in errors:
+
+        async def _fail_route(*_a: object, _err: Exception = err, **_kw: object) -> tuple[str, str]:
+            raise _err
+
+        monkeypatch.setattr(chat_api, "_route", _fail_route)
+        log_calls.clear()
+        _ = [c async for c in _stream_turn(req_simple, None, fake_run)]  # type: ignore[arg-type]
+        assert len(log_calls) == 1
+        assert len(str(log_calls[0][2]["user_msg"])) == 100
+        if isinstance(err, ChatTurnRefused):
+            assert log_calls[0][2]["exc_info"] is True
+
+        async def _admit_ok(*_a: object, **_kw: object) -> object:
+            return fake_run
+
+        monkeypatch.setattr(chat_api, "_admit_turn", _admit_ok)
+        log_calls.clear()
+        fake_http = SimpleNamespace(state=SimpleNamespace(request_id="req-1"))
+        with pytest.raises(HTTPException):
+            await chat_completions(req_simple, None, fake_http)  # type: ignore[arg-type]
+        assert len(log_calls) == 1
+        assert len(str(log_calls[0][2]["user_msg"])) == 100
+        if isinstance(err, ChatTurnRefused):
+            assert log_calls[0][2]["exc_info"] is True
+
+
 @pytest.mark.asyncio
 async def test_chat_completions_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
     """Exact contracts for defaults, signatures, recovery guard, cleanup, and error logging."""
@@ -553,70 +625,4 @@ async def test_chat_completions_mutation_contracts(monkeypatch: pytest.MonkeyPat
     )
     await _close_if_open(fake_run)  # type: ignore[arg-type]
     assert logged_exc == ["chat_completions_abandoned_run_close_failed"]
-
-    # _stream_conductor_response / _stream_turn with run=None vs run present (L423, L439, L440)
-    closed_runs: list[object] = []
-
-    async def _record_close(r: object) -> None:
-        closed_runs.append(r)
-
-    async def _ok_route(*_a: object, **_kw: object) -> tuple[str, str]:
-        return ("hi", "stop")
-
-    monkeypatch.setattr(chat_api, "_close_if_open", _record_close)
-    monkeypatch.setattr(chat_api, "_route", _ok_route)
-    req_simple = ChatCompletionRequest(messages=[ChatMessage(role="user", content="x" * 120)])
-    chunks_no_run = [c async for c in _stream_conductor_response(req_simple, None, None)]
-    assert closed_runs == []
-    first_chunk_no_run = json.loads(chunks_no_run[0].removeprefix("data: ").strip())
-    assert first_chunk_no_run["run_id"] is None
-    assert len(first_chunk_no_run["id"]) == len("chatcmpl-") + 8
-
-    chunks_with_run = [
-        c
-        async for c in _stream_conductor_response(req_simple, None, fake_run)  # type: ignore[arg-type]
-    ]
-    assert closed_runs == [fake_run]
-    first_chunk_run = json.loads(chunks_with_run[0].removeprefix("data: ").strip())
-    assert first_chunk_run["run_id"] == "r-close"
-
-    # All 8 error logging paths: user_msg[:100] & exc_info=True (L460,466,474,480,532,538,541,544)
-    log_calls: list[tuple[str, str, dict[str, object]]] = []
-    spy_logger = SimpleNamespace(
-        error=lambda ev, **kw: log_calls.append(("error", ev, kw)),
-        exception=lambda ev, **kw: log_calls.append(("exception", ev, kw)),
-        warning=lambda ev, **kw: log_calls.append(("warning", ev, kw)),
-    )
-    monkeypatch.setattr(chat_api, "logger", spy_logger)
-
-    errors: list[Exception] = [
-        TimeoutError("t"),
-        LLMProviderError("p"),
-        ChatTurnRefused("refused"),
-        RuntimeError("boom"),
-    ]
-    for err in errors:
-
-        async def _fail_route(*_a: object, _err: Exception = err, **_kw: object) -> tuple[str, str]:
-            raise _err
-
-        monkeypatch.setattr(chat_api, "_route", _fail_route)
-        log_calls.clear()
-        _ = [c async for c in _stream_turn(req_simple, None, fake_run)]  # type: ignore[arg-type]
-        assert len(log_calls) == 1
-        assert len(str(log_calls[0][2]["user_msg"])) == 100
-        if isinstance(err, ChatTurnRefused):
-            assert log_calls[0][2]["exc_info"] is True
-
-        async def _admit_ok(*_a: object, **_kw: object) -> object:
-            return fake_run
-
-        monkeypatch.setattr(chat_api, "_admit_turn", _admit_ok)
-        log_calls.clear()
-        fake_http = SimpleNamespace(state=SimpleNamespace(request_id="req-1"))
-        with pytest.raises(HTTPException):
-            await chat_completions(req_simple, None, fake_http)  # type: ignore[arg-type]
-        assert len(log_calls) == 1
-        assert len(str(log_calls[0][2]["user_msg"])) == 100
-        if isinstance(err, ChatTurnRefused):
-            assert log_calls[0][2]["exc_info"] is True
+    await _assert_chat_stream_and_error_logging_contracts(fake_run, monkeypatch)

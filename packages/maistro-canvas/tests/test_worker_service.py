@@ -730,6 +730,31 @@ class TestWorkerServiceMutationContracts:
             assert await worker_service._shutdown_runner_task(t_post_fail) == 1
         assert any("canvas_worker_runner_failed" in r.getMessage() for r in caplog.records)
 
+    class _DyingRunner:
+        async def start(self) -> None:
+            raise RuntimeError("runner-died")
+
+        def stop(self) -> None:
+            pass
+
+    class _WaitingRunner:
+        def __init__(self) -> None:
+            self._stop = asyncio.Event()
+
+        async def start(self) -> None:
+            await self._stop.wait()
+
+        def stop(self) -> None:
+            self._stop.set()
+
+    class _NoopPool:
+        async def close(self) -> None:
+            pass
+
+    class _NoopEngine:
+        async def dispose(self) -> None:
+            pass
+
     async def test_run_worker_kwonly_stop_waiter_cancel_and_signals(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
@@ -765,28 +790,13 @@ class TestWorkerServiceMutationContracts:
             task.cancel = tracked_cancel  # type: ignore[method-assign]
             return task
 
-        class _DyingRunner:
-            async def start(self) -> None:
-                raise RuntimeError("runner-died")
-
-            def stop(self) -> None:
-                pass
-
-        class _Pool:
-            async def close(self) -> None:
-                pass
-
-        class _Engine:
-            async def dispose(self) -> None:
-                pass
-
         monkeypatch.setattr(worker_service.asyncio, "create_task", spy_create_task)
         exit_code = await run_worker(
             _settings(),
             runtime_factory=lambda _s: (
-                SimpleNamespace(runner=_DyingRunner()),
-                _Pool(),
-                _Engine(),
+                SimpleNamespace(runner=self._DyingRunner()),
+                self._NoopPool(),
+                self._NoopEngine(),
             ),
             stop_event=asyncio.Event(),
         )
@@ -795,25 +805,14 @@ class TestWorkerServiceMutationContracts:
 
         # L385: when stop_event fires FIRST, stop_waiter IS done -> NOT cancelled!
         cancelled_tasks.clear()
-
-        class _WaitingRunner:
-            def __init__(self) -> None:
-                self._stop = asyncio.Event()
-
-            async def start(self) -> None:
-                await self._stop.wait()
-
-            def stop(self) -> None:
-                self._stop.set()
-
         stop_now = asyncio.Event()
         stop_now.set()
         exit_ok = await run_worker(
             _settings(),
             runtime_factory=lambda _s: (
-                SimpleNamespace(runner=_WaitingRunner()),
-                _Pool(),
-                _Engine(),
+                SimpleNamespace(runner=self._WaitingRunner()),
+                self._NoopPool(),
+                self._NoopEngine(),
             ),
             stop_event=stop_now,
         )

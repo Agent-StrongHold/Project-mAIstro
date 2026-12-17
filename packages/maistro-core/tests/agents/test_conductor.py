@@ -1081,6 +1081,45 @@ class TestGovernedCompletionGuards:
             )
 
 
+async def _assert_conductor_run_task_logging(
+    rec_awarn: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # run_task non-dry-run logs base_url or "default" and json_mode=True (L559, L560)
+    info_logs: list[tuple[str, dict[str, Any]]] = []
+
+    async def _rec_ainfo(event: str, **kw: Any) -> None:
+        info_logs.append((event, kw))
+
+    monkeypatch.setattr(
+        conductor_mod,
+        "logger",
+        SimpleNamespace(awarning=rec_awarn, ainfo=_rec_ainfo),
+    )
+    monkeypatch.setattr(
+        conductor_mod,
+        "get_settings",
+        lambda: SimpleNamespace(maistro_dry_run=False, max_tokens_per_task=100),
+    )
+
+    async def _fake_retry(*_a: Any, **_kw: Any) -> ConductorOutput:
+        return ConductorOutput(final_answer="done", success=True)
+
+    monkeypatch.setattr(conductor_mod, "_run_with_retry", _fake_retry)
+    task = TaskCreate(description="do work", workspace="/tmp")
+
+    monkeypatch.setattr(conductor_mod, "resolve_model", lambda _m: ("m1", None, False))
+    await run_task(task)
+    call_logs = [kw for _ev, kw in info_logs if "base_url" in kw]
+    assert call_logs[-1]["base_url"] == "default"
+    assert call_logs[-1]["json_mode"] is True
+
+    monkeypatch.setattr(conductor_mod, "resolve_model", lambda _m: ("m1", "http://gw", False))
+    await run_task(task)
+    call_logs2 = [kw for _ev, kw in info_logs if "base_url" in kw]
+    assert call_logs2[-1]["base_url"] == "http://gw"
+
+
 async def _assert_conductor_retry_and_run_task(
     call: ConductorCall,
     hook_warns: list[tuple[str, dict[str, Any]]],
@@ -1153,40 +1192,7 @@ async def _assert_conductor_retry_and_run_task(
         await _run_with_retry(call, "p", tier_cfg3, 10, circuits=_SpyBank())  # type: ignore[arg-type]
     assert [kw["attempt"] for ev, kw in hook_warns if ev == "llm_transient_error"] == [1, 2, 3]
     assert recorded_failures == [False, False, False]
-
-    # run_task non-dry-run logs base_url or "default" and json_mode=True (L559, L560)
-    info_logs: list[tuple[str, dict[str, Any]]] = []
-
-    async def _rec_ainfo(event: str, **kw: Any) -> None:
-        info_logs.append((event, kw))
-
-    monkeypatch.setattr(
-        conductor_mod,
-        "logger",
-        SimpleNamespace(awarning=rec_awarn, ainfo=_rec_ainfo),
-    )
-    monkeypatch.setattr(
-        conductor_mod,
-        "get_settings",
-        lambda: SimpleNamespace(maistro_dry_run=False, max_tokens_per_task=100),
-    )
-
-    async def _fake_retry(*_a: Any, **_kw: Any) -> ConductorOutput:
-        return ConductorOutput(final_answer="done", success=True)
-
-    monkeypatch.setattr(conductor_mod, "_run_with_retry", _fake_retry)
-    task = TaskCreate(description="do work", workspace="/tmp")
-
-    monkeypatch.setattr(conductor_mod, "resolve_model", lambda _m: ("m1", None, False))
-    await run_task(task)
-    call_logs = [kw for _ev, kw in info_logs if "base_url" in kw]
-    assert call_logs[-1]["base_url"] == "default"
-    assert call_logs[-1]["json_mode"] is True
-
-    monkeypatch.setattr(conductor_mod, "resolve_model", lambda _m: ("m1", "http://gw", False))
-    await run_task(task)
-    call_logs2 = [kw for _ev, kw in info_logs if "base_url" in kw]
-    assert call_logs2[-1]["base_url"] == "http://gw"
+    await _assert_conductor_run_task_logging(rec_awarn, monkeypatch)
 
 
 @pytest.mark.asyncio

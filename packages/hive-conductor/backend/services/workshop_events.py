@@ -337,7 +337,14 @@ def _execute_salvage_hook(
 
 
 class WorkshopEventBus:
-    """Workspace-scoped declarative event bus for Workshop automatic actions."""
+    """Workspace-scoped declarative event bus for Workshop automatic actions.
+
+    M1 product-local projection: Event
+
+    Evaluates workspace-local declarative auto-action rules over projected
+    Workshop event payloads; canonical Event persistence lives in
+    ``maistro.events``.
+    """
 
     def list_auto_actions(self, workspace_id: str) -> list[WorkshopAutoAction]:
         raw = auto_actions_store.get(workspace_id)

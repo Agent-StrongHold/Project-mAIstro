@@ -351,36 +351,7 @@ class TestSyncLoopRunner:
         thread.join(timeout=5.0)
         assert not thread.is_alive()
 
-    def test_defaults_kwonly_close_guards_identity_and_drain_exceptions(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        assert DEFAULT_SYNC_TIMEOUT_SECONDS == 120.0
-        assert sync_runner_mod._START_GRACE_SECONDS == 0.05
-
-        assert (
-            inspect.signature(SyncLoopRunner.__init__).parameters["timeout"].kind
-            is inspect.Parameter.KEYWORD_ONLY
-        )
-        assert (
-            inspect.signature(SyncLoopRunner.run).parameters["timeout"].kind
-            is inspect.Parameter.KEYWORD_ONLY
-        )
-        close_sig = inspect.signature(SyncLoopRunner.close)
-        assert close_sig.parameters["timeout"].kind is inspect.Parameter.KEYWORD_ONLY
-        assert close_sig.parameters["timeout"].default == 5.0
-
-        # _is_own_loop_thread uses identity `is`, not `==`
-        class _EqAny:
-            def __eq__(self, other: object) -> bool:
-                return True
-
-        runner = SyncLoopRunner()
-        runner._thread = _EqAny()  # type: ignore[assignment]
-        assert runner._is_own_loop_thread() is False
-        # thread set, loop None -> close() returns early (kills `or -> and`)
-        runner._loop = None
-        runner.close()
-
+    def _assert_close_open_vs_closed_loop(self) -> None:
         # close() closes an open non-running loop and skips an already-closed loop
         for is_closed, expect_close in ((False, True), (True, False)):
             r2 = SyncLoopRunner()
@@ -411,6 +382,37 @@ class TestSyncLoopRunner:
             r2._loop = _FakeLoop(is_closed, closed_calls)  # type: ignore[assignment]
             r2.close()
             assert bool(closed_calls) is expect_close
+
+    def test_defaults_kwonly_close_guards_identity_and_drain_exceptions(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert DEFAULT_SYNC_TIMEOUT_SECONDS == 120.0
+        assert sync_runner_mod._START_GRACE_SECONDS == 0.05
+
+        assert (
+            inspect.signature(SyncLoopRunner.__init__).parameters["timeout"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+        assert (
+            inspect.signature(SyncLoopRunner.run).parameters["timeout"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+        close_sig = inspect.signature(SyncLoopRunner.close)
+        assert close_sig.parameters["timeout"].kind is inspect.Parameter.KEYWORD_ONLY
+        assert close_sig.parameters["timeout"].default == 5.0
+
+        # _is_own_loop_thread uses identity `is`, not `==`
+        class _EqAny:
+            def __eq__(self, other: object) -> bool:
+                return True
+
+        runner = SyncLoopRunner()
+        runner._thread = _EqAny()  # type: ignore[assignment]
+        assert runner._is_own_loop_thread() is False
+        # thread set, loop None -> close() returns early (kills `or -> and`)
+        runner._loop = None
+        runner.close()
+        self._assert_close_open_vs_closed_loop()
 
         # _ensure_started_locked passes timeout=10.0 to _started.wait
         r3 = SyncLoopRunner()

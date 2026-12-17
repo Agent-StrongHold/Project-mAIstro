@@ -10,8 +10,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Hashable
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, cast
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, model_validator
@@ -61,11 +62,11 @@ class LayoutDefinition(_Definition):
 
 
 Record = Annotated[WidgetDefinition | LayoutDefinition, Field(discriminator="kind")]
-_adapter = TypeAdapter(Record)
+_adapter: TypeAdapter[WidgetDefinition | LayoutDefinition] = TypeAdapter(cast(Any, Record))
 
 
-def _unique(pairs):
-    result = {}
+def _unique(pairs: list[tuple[Any, Any]]) -> dict[Hashable, Any]:
+    result: dict[Hashable, Any] = {}
     for key, value in pairs:
         if not isinstance(key, str) or key in result:
             raise ValueError(f"invalid or duplicate key: {key!r}")
@@ -73,22 +74,33 @@ def _unique(pairs):
     return result
 
 
-class _Loader(yaml.SafeLoader):
-    def construct_mapping(self, node, deep=False):
-        return _unique(self.construct_pairs(node, deep=deep))
+def _check_yaml_keys(node: yaml.Node | None) -> None:
+    if isinstance(node, yaml.MappingNode):
+        seen: set[str] = set()
+        for key_node, value_node in node.value:
+            if not isinstance(key_node, yaml.ScalarNode) or key_node.tag != "tag:yaml.org,2002:str":
+                raise ValueError(f"invalid or duplicate key: {key_node!r}")
+            if key_node.value in seen:
+                raise ValueError(f"invalid or duplicate key: {key_node.value!r}")
+            seen.add(key_node.value)
+            _check_yaml_keys(value_node)
+    elif isinstance(node, yaml.SequenceNode):
+        for item in node.value:
+            _check_yaml_keys(item)
 
 
 def parse_yaml(data: str) -> WidgetDefinition | LayoutDefinition:
     if len(data.encode()) > MAX_BYTES:
         raise ValueError("definition too large")
     # Aliases are unnecessary for portable definitions and can expand during serialization.
-    for event in yaml.parse(data, Loader=_Loader):
+    for event in yaml.parse(data, Loader=yaml.SafeLoader):
         if isinstance(event, yaml.AliasEvent) or getattr(event, "tag", None) is not None:
             raise ValueError("YAML aliases and explicit tags are not supported")
-    return _validate(yaml.load(data, Loader=_Loader))
+    _check_yaml_keys(yaml.compose(data, Loader=yaml.SafeLoader))
+    return _validate(yaml.safe_load(data))
 
 
-def _validate(raw):
+def _validate(raw: Any) -> WidgetDefinition | LayoutDefinition:
     if not isinstance(raw, dict) or type(raw.get("schema_version")) is not int:
         raise ValueError("expected integer schema_version")
     # Refuse non-JSON values rather than silently changing them in the backup.
@@ -99,7 +111,7 @@ def _validate(raw):
 def parse_jsonl(data: str) -> list[WidgetDefinition | LayoutDefinition]:
     if len(data.encode()) > MAX_BYTES:
         raise ValueError("backup too large")
-    records = []
+    records: list[WidgetDefinition | LayoutDefinition] = []
     for i, line in enumerate(data.split("\n"), 1):
         if line.strip():
             try:
@@ -109,24 +121,29 @@ def parse_jsonl(data: str) -> list[WidgetDefinition | LayoutDefinition]:
     return records
 
 
+def _validate_layout_widget_refs(
+    indexed: dict[tuple[str, str], WidgetDefinition | LayoutDefinition],
+) -> None:
+    for record in indexed.values():
+        if not isinstance(record, LayoutDefinition):
+            continue
+        for tab in record.tabs:
+            for region in tab.layout.regions:
+                if ("widget", region.widget_id) not in indexed:
+                    raise ValueError(f"{record.key}/{tab.key}: missing widget {region.widget_id}")
+
+
 def backup(records: list[WidgetDefinition | LayoutDefinition]) -> str:
     """Emit a self-contained bundle, refusing conflicts and dangling widget references."""
-    indexed = {}
+    indexed: dict[tuple[str, str], WidgetDefinition | LayoutDefinition] = {}
     for record in records:
-        identity = record.kind, record.key
+        identity = (record.kind, record.key)
         if identity in indexed and indexed[identity] != record:
             raise ValueError(f"conflicting definition: {record.kind}/{record.key}")
         indexed[identity] = record
     if not indexed:
         raise ValueError("empty backup")
-    for record in indexed.values():
-        if isinstance(record, LayoutDefinition):
-            for tab in record.tabs:
-                for region in tab.layout.regions:
-                    if ("widget", region.widget_id) not in indexed:
-                        raise ValueError(
-                            f"{record.key}/{tab.key}: missing widget {region.widget_id}"
-                        )
+    _validate_layout_widget_refs(indexed)
     result = "".join(
         json.dumps(
             indexed[k].model_dump(mode="json"),

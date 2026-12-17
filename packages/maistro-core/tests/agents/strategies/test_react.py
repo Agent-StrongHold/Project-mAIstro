@@ -790,99 +790,7 @@ async def test_reason_allowed_call_writes_no_denial_audit() -> None:
     assert await _denied_entries(audit_log) == []
 
 
-async def _assert_react_trace_and_admission(
-    default_s: ReactStrategy, spy_llm_cls: type[Any], caplog: pytest.LogCaptureFixture
-) -> None:
-    # L263/L268/L270/L271 _call_llm with trace: tools vs no tools, usage vs missing usage
-    class _Span:
-        def __init__(self) -> None:
-            self.usage: dict[str, Any] = {}
-            self.output: dict[str, Any] = {}
-
-        def __enter__(self) -> _Span:
-            return self
-
-        def __exit__(self, *a: Any) -> None:
-            return None
-
-        def set_input(self, d: Any) -> None:
-            pass
-
-        def set_usage(self, **kw: Any) -> None:
-            self.usage = kw
-
-        def set_output(self, d: dict[str, Any]) -> None:
-            self.output = d
-
-    class _Trace:
-        def __init__(self) -> None:
-            self.spans: list[_Span] = []
-
-        def span(self, _name: str) -> _Span:
-            s = _Span()
-            self.spans.append(s)
-            return s
-
-    tr = _Trace()
-    tr_llm = spy_llm_cls(
-        [
-            {
-                "choices": [{"message": {"content": "a"}}],
-                "usage": {"prompt_tokens": 11, "completion_tokens": 22},
-            },
-            {"choices": [{"message": {"content": "b"}}]},
-        ]
-    )
-    await default_s._call_llm(tr_llm, [], "m", None, "auto", tr, 0)  # type: ignore[arg-type]
-    await default_s._call_llm(tr_llm, [], "m", _tools_for("echo"), "required", tr, 1)  # type: ignore[arg-type]
-    assert tr_llm.calls[0]["tool_choice"] is None
-    assert tr_llm.calls[1]["tool_choice"] == "required"
-    assert tr.spans[0].usage == {"input_tokens": 11, "output_tokens": 22, "model": "m"}
-    assert tr.spans[1].usage == {"input_tokens": 0, "output_tokens": 0, "model": "m"}
-
-    # L279/L285 _parse_tool_args exact 32768 boundary + 200-char warning truncation
-    exact_32768 = '{"k":"' + ("x" * (32768 - 8)) + '"}'
-    assert len(exact_32768) == 32768
-    parsed_ok, err_ok = default_s._parse_tool_args("echo", exact_32768)
-    assert err_ok is None and "k" in parsed_ok
-    _, err_big = default_s._parse_tool_args("echo", exact_32768 + " ")
-    assert err_big is not None and "too large" in err_big
-
-    with caplog.at_level(logging.WARNING, logger="maistro.strategies.react"):
-        caplog.clear()
-        bad_raw = "Z" * 250
-        default_s._parse_tool_args("echo", bad_raw)
-    assert any(r.args and len(r.args) >= 2 and r.args[1] == "Z" * 200 for r in caplog.records)
-
-    # L302/L310/L311 _run_tool: truthy non-callable executor, 300-char preview, exact 50-char error boundary
-    class _TruthyNonCallable:
-        def __bool__(self) -> bool:
-            return True
-
-    assert (
-        await default_s._run_tool("echo", {}, _TruthyNonCallable(), None)
-        == "Tool 'echo' not available"
-    )
-
-    for payload, expected_ok, expected_len in (
-        ("x" * 350, True, 300),
-        (
-            "x" * 45 + "error",
-            False,
-            50,
-        ),  # "error" at [45:50] -> in [:50], not in [:49], kills and->or
-        ("x" * 46 + "error", True, 51),  # "error" at [46:51] -> not in [:50], in [:51]
-        ("Error: boom", False, 11),
-    ):
-        tr2 = _Trace()
-
-        async def _ret(_name: str, _args: dict[str, Any], *, _p: str = payload) -> str:
-            return _p
-
-        await default_s._run_tool("echo", {}, _ret, tr2)  # type: ignore[arg-type]
-        assert tr2.spans[0].output["success"] is expected_ok
-        assert len(tr2.spans[0].output["result_preview"]) == expected_len
-
+async def _assert_react_sentinel_and_admit(default_s: ReactStrategy) -> None:
     # L372/L375 _sentinel_admission: repaired_data validated against schema when present, skipped when empty
     bad_rep_sentinel = _FakeSentinel(repaired_data={"wrong": 1})
     req_schema = {
@@ -946,6 +854,103 @@ async def _assert_react_trace_and_admission(
     )
     assert "must be an object" in err_out
     assert await _denied_entries(audit_err) == []
+
+
+class _ReactTestSpan:
+    def __init__(self) -> None:
+        self.usage: dict[str, Any] = {}
+        self.output: dict[str, Any] = {}
+
+    def __enter__(self) -> _ReactTestSpan:
+        return self
+
+    def __exit__(self, *a: Any) -> None:
+        return None
+
+    def set_input(self, d: Any) -> None:
+        pass
+
+    def set_usage(self, **kw: Any) -> None:
+        self.usage = kw
+
+    def set_output(self, d: dict[str, Any]) -> None:
+        self.output = d
+
+
+class _ReactTestTrace:
+    def __init__(self) -> None:
+        self.spans: list[_ReactTestSpan] = []
+
+    def span(self, _name: str) -> _ReactTestSpan:
+        s = _ReactTestSpan()
+        self.spans.append(s)
+        return s
+
+
+async def _assert_react_trace_and_admission(
+    default_s: ReactStrategy, spy_llm_cls: type[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    # L263/L268/L270/L271 _call_llm with trace: tools vs no tools, usage vs missing usage
+    tr = _ReactTestTrace()
+    tr_llm = spy_llm_cls(
+        [
+            {
+                "choices": [{"message": {"content": "a"}}],
+                "usage": {"prompt_tokens": 11, "completion_tokens": 22},
+            },
+            {"choices": [{"message": {"content": "b"}}]},
+        ]
+    )
+    await default_s._call_llm(tr_llm, [], "m", None, "auto", tr, 0)  # type: ignore[arg-type]
+    await default_s._call_llm(tr_llm, [], "m", _tools_for("echo"), "required", tr, 1)  # type: ignore[arg-type]
+    assert tr_llm.calls[0]["tool_choice"] is None
+    assert tr_llm.calls[1]["tool_choice"] == "required"
+    assert tr.spans[0].usage == {"input_tokens": 11, "output_tokens": 22, "model": "m"}
+    assert tr.spans[1].usage == {"input_tokens": 0, "output_tokens": 0, "model": "m"}
+
+    # L279/L285 _parse_tool_args exact 32768 boundary + 200-char warning truncation
+    exact_32768 = '{"k":"' + ("x" * (32768 - 8)) + '"}'
+    assert len(exact_32768) == 32768
+    parsed_ok, err_ok = default_s._parse_tool_args("echo", exact_32768)
+    assert err_ok is None and "k" in parsed_ok
+    _, err_big = default_s._parse_tool_args("echo", exact_32768 + " ")
+    assert err_big is not None and "too large" in err_big
+
+    with caplog.at_level(logging.WARNING, logger="maistro.strategies.react"):
+        caplog.clear()
+        bad_raw = "Z" * 250
+        default_s._parse_tool_args("echo", bad_raw)
+    assert any(r.args and len(r.args) >= 2 and r.args[1] == "Z" * 200 for r in caplog.records)
+
+    # L302/L310/L311 _run_tool: truthy non-callable executor, 300-char preview, exact 50-char error boundary
+    class _TruthyNonCallable:
+        def __bool__(self) -> bool:
+            return True
+
+    assert (
+        await default_s._run_tool("echo", {}, _TruthyNonCallable(), None)
+        == "Tool 'echo' not available"
+    )
+
+    for payload, expected_ok, expected_len in (
+        ("x" * 350, True, 300),
+        (
+            "x" * 45 + "error",
+            False,
+            50,
+        ),  # "error" at [45:50] -> in [:50], not in [:49], kills and->or
+        ("x" * 46 + "error", True, 51),  # "error" at [46:51] -> not in [:50], in [:51]
+        ("Error: boom", False, 11),
+    ):
+        tr2 = _ReactTestTrace()
+
+        async def _ret(_name: str, _args: dict[str, Any], *, _p: str = payload) -> str:
+            return _p
+
+        await default_s._run_tool("echo", {}, _ret, tr2)  # type: ignore[arg-type]
+        assert tr2.spans[0].output["success"] is expected_ok
+        assert len(tr2.spans[0].output["result_preview"]) == expected_len
+    await _assert_react_sentinel_and_admit(default_s)
 
 
 async def test_react_mutation_contracts(caplog: pytest.LogCaptureFixture) -> None:

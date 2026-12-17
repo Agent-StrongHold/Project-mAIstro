@@ -714,6 +714,28 @@ class TestReactorMutationContracts:
         assert linger_task.cancelled() is True
         assert done_task.cancelled() is False
 
+    async def _assert_exact_tick_count(self, orig_wait_for: Any) -> None:
+        # Exact tick count increment (+1, not +0 or +2)
+        counter_reactor = Reactor()
+        c_done = asyncio.Event()
+        c_seen = 0
+
+        async def on_count(_ev: dict[str, Any]) -> None:
+            nonlocal c_seen
+            c_seen += 1
+            if c_seen == 2:
+                c_done.set()
+
+        counter_reactor.register_source("c", on_count)
+        await counter_reactor.start()
+        try:
+            await counter_reactor.emit("c", {})
+            await counter_reactor.emit("c", {})
+            await orig_wait_for(c_done.wait(), timeout=1.0)
+        finally:
+            await counter_reactor.stop()
+        assert counter_reactor._tick_count == 2
+
     @pytest.mark.asyncio()
     async def test_interval_payload_loop_continues_and_run_handler_exceptions(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
@@ -766,27 +788,7 @@ class TestReactorMutationContracts:
         assert any(ev == {"tick": True} for ev in delivered)
         assert any(ev.get("final") is True for ev in delivered)
         assert reactor._tick_count >= 4
-
-        # Exact tick count increment (+1, not +0 or +2)
-        counter_reactor = Reactor()
-        c_done = asyncio.Event()
-        c_seen = 0
-
-        async def on_count(_ev: dict[str, Any]) -> None:
-            nonlocal c_seen
-            c_seen += 1
-            if c_seen == 2:
-                c_done.set()
-
-        counter_reactor.register_source("c", on_count)
-        await counter_reactor.start()
-        try:
-            await counter_reactor.emit("c", {})
-            await counter_reactor.emit("c", {})
-            await orig_wait_for(c_done.wait(), timeout=1.0)
-        finally:
-            await counter_reactor.stop()
-        assert counter_reactor._tick_count == 2
+        await self._assert_exact_tick_count(orig_wait_for)
         await self._assert_run_handler_and_drain_exceptions(
             reactor, orig_wait_for, monkeypatch, caplog
         )

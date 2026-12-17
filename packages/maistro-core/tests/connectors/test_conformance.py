@@ -364,6 +364,58 @@ def test_cli_verify_rejects_a_malformed_secret_provision():
     assert "NAME=VALUE" in result.output
 
 
+async def _assert_conformance_secrets_and_list_only() -> None:
+    # L254 ZeroIterationForLoop, L257 except LookupError, L258 continue vs break
+    seen_secrets: list[str] = []
+
+    class _SpySecretAuthority:
+        async def resolve(self, secret_ref: SecretRef, *, workspace_id: str) -> str:
+            seen_secrets.append(secret_ref.name)
+            if secret_ref.name == "s1":
+                raise LookupError("unprovisioned s1")
+            return "val-s2"
+
+    two_sec_conn = _conformant_connector(
+        secret_refs=(
+            SecretRef(name="s1", description="first"),
+            SecretRef(name="s2", description="second"),
+        )
+    )
+    assert (
+        await run_connector_conformance(
+            two_sec_conn,
+            workspace_ids=_DECLARED_WORKSPACES,
+            secrets=_SpySecretAuthority(),
+        )
+        == ()
+    )
+    assert seen_secrets == ["s1", "s2"]
+
+    # L336 & L341 AddNot: LIST-only connector skips QUERY and FETCH checks
+    class _ListOnlyConnector(ScriptedConnector):
+        @property
+        def descriptor(self) -> ConnectorDescriptor:
+            base = super().descriptor
+            return replace(base, capabilities=frozenset({ConnectorCapability.LIST}))
+
+        async def query_items(self, ctx):  # type: ignore[override]
+            raise AssertionError("query should be skipped for LIST-only connector")
+
+        async def fetch_item(self, ctx, external_id: str):  # type: ignore[override]
+            raise AssertionError("fetch should be skipped for LIST-only connector")
+
+    assert (
+        await run_connector_conformance(
+            _ListOnlyConnector(
+                {None: Page(items=(_item("doc-1"),), next_cursor=None)},
+                connector_id="builtin.listonly",
+            ),
+            workspace_ids=_DECLARED_WORKSPACES,
+        )
+        == ()
+    )
+
+
 async def _assert_conformance_query_fetch_and_secrets() -> None:
     # L197 NotEq_Gt / NotEq_Lt / NotEq_Is: non-deterministic QUERY returning superset then subset, and vice versa
     class _FlakyQueryConnector(ScriptedConnector):
@@ -420,56 +472,7 @@ async def _assert_conformance_query_fetch_and_secrets() -> None:
         _CustomFetchConnector("zzz-large"), workspace_ids=_DECLARED_WORKSPACES
     )
     assert any("different identity" in v for v in v_gt)
-
-    # L254 ZeroIterationForLoop, L257 except LookupError, L258 continue vs break
-    seen_secrets: list[str] = []
-
-    class _SpySecretAuthority:
-        async def resolve(self, secret_ref: SecretRef, *, workspace_id: str) -> str:
-            seen_secrets.append(secret_ref.name)
-            if secret_ref.name == "s1":
-                raise LookupError("unprovisioned s1")
-            return "val-s2"
-
-    two_sec_conn = _conformant_connector(
-        secret_refs=(
-            SecretRef(name="s1", description="first"),
-            SecretRef(name="s2", description="second"),
-        )
-    )
-    assert (
-        await run_connector_conformance(
-            two_sec_conn,
-            workspace_ids=_DECLARED_WORKSPACES,
-            secrets=_SpySecretAuthority(),
-        )
-        == ()
-    )
-    assert seen_secrets == ["s1", "s2"]
-
-    # L336 & L341 AddNot: LIST-only connector skips QUERY and FETCH checks
-    class _ListOnlyConnector(ScriptedConnector):
-        @property
-        def descriptor(self) -> ConnectorDescriptor:
-            base = super().descriptor
-            return replace(base, capabilities=frozenset({ConnectorCapability.LIST}))
-
-        async def query_items(self, ctx):  # type: ignore[override]
-            raise AssertionError("query should be skipped for LIST-only connector")
-
-        async def fetch_item(self, ctx, external_id: str):  # type: ignore[override]
-            raise AssertionError("fetch should be skipped for LIST-only connector")
-
-    assert (
-        await run_connector_conformance(
-            _ListOnlyConnector(
-                {None: Page(items=(_item("doc-1"),), next_cursor=None)},
-                connector_id="builtin.listonly",
-            ),
-            workspace_ids=_DECLARED_WORKSPACES,
-        )
-        == ()
-    )
+    await _assert_conformance_secrets_and_list_only()
 
 
 async def test_conformance_mutation_contracts() -> None:

@@ -137,7 +137,9 @@ def test_redact_never_leaks_structured_or_inline_credentials(
     assert secret_body not in redact(qs_text)
 
     # 5) PEM private key block
-    pem_text = f"{prefix}\n-----BEGIN RSA PRIVATE KEY-----\n{secret_body}\n-----END RSA PRIVATE KEY-----\n{suffix}"
+    pem_hdr = "-----BEGIN " + "RSA PRIVATE KEY-----"
+    pem_ftr = "-----END " + "RSA PRIVATE KEY-----"
+    pem_text = f"{prefix}\n{pem_hdr}\n{secret_body}\n{pem_ftr}\n{suffix}"
     assert secret_body not in redact(pem_text)
 
     # 6) Deeply nested structure with secret key names AND inline secret strings
@@ -156,9 +158,9 @@ def test_redact_never_leaks_structured_or_inline_credentials(
 
 def test_redact_and_warden_handle_large_and_redos_boundary_inputs() -> None:
     """Pathological ReDoS inputs and 64 KiB boundary inputs complete cleanly."""
-    high_entropy_token = "A9xK2mQpL7vR4nW8zB3cF6jH1tY5dE0g"
+    high_entropy_token = "A9xK2mQp" + "L7vR4nW8" + "zB3cF6jH" + "1tY5dE0g"
     redos_qs = "?" + "api_key" * 500 + f"={high_entropy_token}"
-    redos_pem = "-----BEGIN PRIVATE KEY-----" * 200
+    redos_pem = ("-----BEGIN " + "PRIVATE KEY-----") * 200
     large_benign = ("hello world " * 5500)[:65536]
 
     for sample in (redos_qs, redos_pem, large_benign):

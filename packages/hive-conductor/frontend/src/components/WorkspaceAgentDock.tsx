@@ -428,8 +428,14 @@ function WorkspaceAgentConversation({
           </div>
           <details>
             <summary>{pinnedText ? 'Pinned by you · next request' : 'Pin text to the next request'}</summary>
-            <label>Required passage (up to 4,096 characters)
-              <textarea value={pinnedText} disabled={busy} onChange={e => setPinnedText(e.target.value)} />
+            <label htmlFor="agent-dock-pinned-passage">Required passage (up to 4,096 characters)
+              <textarea
+                id="agent-dock-pinned-passage"
+                aria-label="Required passage (up to 4,096 characters)"
+                value={pinnedText}
+                disabled={busy}
+                onChange={e => setPinnedText(e.target.value)}
+              />
             </label>
             {invalidPin && <p role="alert">Enter a nonblank passage of at most 4,096 characters. Nothing will be truncated.</p>}
             <button type="button" disabled={busy || !pinnedText} onClick={() => setPinnedText('')}>Remove pin</button>

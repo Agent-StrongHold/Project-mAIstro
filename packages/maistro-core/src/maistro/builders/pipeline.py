@@ -615,6 +615,10 @@ class BuilderPipeline:
                 "_builders_logger": self._builders_logger,
             }
         )
+        # Preserve M1 golden-baseline metadata & prompt parity on legacy
+        # BuilderPipeline runs unless the caller explicitly enables retros.
+        run.context.setdefault("_disable_retro_capture", True)
+        run.context.setdefault("inject_prior_attempts", False)
         self._builders_logger.log_builder_action(
             "pipeline",
             "execute_start",

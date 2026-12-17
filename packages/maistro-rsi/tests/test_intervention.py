@@ -988,8 +988,10 @@ class TestInterventionMutationHardening:
         with pytest.raises(FrozenInstanceError):
             step.hypothesis = "mutated"  # type: ignore[misc]
 
-        node_without_score = HypothesisNode(id="n1", hypothesis="h1")
-        node_without_score.score = None
+        node_without_score = HypothesisNode(
+            id="n1", hypothesis="h1", parent_id=None, depth=0, order=0, evidence=None
+        )
+        assert node_without_score.score is None
         cand = ArchiveCandidate.from_node(node_without_score)
         assert cand.score == 0.0
         with pytest.raises(FrozenInstanceError):
@@ -1098,7 +1100,11 @@ class TestInterventionMutationHardening:
         # Fresh tree has no explored best_node() -> best_score_at_trigger == 0.0.
         empty_tree = HypothesisTree("root only")
         ticks = iter([10.0, 23.5])
-        monkeypatch.setattr(intervention_mod.time, "monotonic", lambda: next(ticks))
+        monkeypatch.setattr(
+            intervention_mod,
+            "time",
+            SimpleNamespace(monotonic=lambda: next(ticks, 23.5)),
+        )
         with capture_logs() as logs:
             iv = await policy.intervene(empty_tree, empty_tree.root_id)
         assert iv.best_score_at_trigger == 0.0
@@ -1111,7 +1117,8 @@ class TestInterventionMutationHardening:
         # No dedup log when nothing is dropped; best_node with score=None -> 0.0.
         scoreless_tree = HypothesisTree("scoreless root")
         scoreless_tree.nodes[scoreless_tree.root_id].status = NodeStatus.EXPLORED
-        scoreless_tree.nodes[scoreless_tree.root_id].score = None
+        scoreless_tree.nodes[scoreless_tree.root_id].evidence = None
+        assert scoreless_tree.nodes[scoreless_tree.root_id].score is None
         monkeypatch.setattr(
             scoreless_tree, "best_node", lambda: scoreless_tree.nodes[scoreless_tree.root_id]
         )
@@ -1153,7 +1160,10 @@ class TestInterventionMutationHardening:
         scored_tree = HypothesisTree("scored")
         scored_node = scored_tree.expand(scored_tree.root_id, "winner")
         scored_node.status = NodeStatus.EXPLORED
-        scored_node.score = 0.8
+        scored_node.evidence = HypothesisEvidence(
+            tests_passed=True, benchmarks_won=4, battles=5, improved=True
+        )
+        assert scored_node.score == pytest.approx(0.8)
         monkeypatch.setattr(scored_tree, "best_node", lambda: scored_node)
         policy2.observe_post_intervention_cycle(scored_tree, improved=True)
         assert policy2.interventions[0].subsequent_gain is None
@@ -1164,6 +1174,7 @@ class TestInterventionMutationHardening:
         policy2.observe_post_intervention_cycle(HypothesisTree("no best"), improved=False)
         assert policy2.interventions[0].subsequent_gain == pytest.approx(-0.25)
 
-        scored_node.score = None
+        scored_node.evidence = None
+        assert scored_node.score is None
         policy2.observe_post_intervention_cycle(scored_tree, improved=False)
         assert policy2.interventions[0].subsequent_gain == pytest.approx(-0.25)

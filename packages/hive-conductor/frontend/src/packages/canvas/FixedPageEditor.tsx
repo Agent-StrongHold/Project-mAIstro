@@ -15,7 +15,7 @@ function downloadScene(layers: Layer[]) {
   link.href = url;
   link.download = 'canvas-scene.json';
   link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  requestAnimationFrame(() => URL.revokeObjectURL(url));
 }
 
 const PAGE_WIDTH = 960;
@@ -174,7 +174,7 @@ export default function FixedPageEditor({ artifactName, initialPrompt, onExit, o
           <button type="button" onClick={onExit}>Back to Design Studio</button>
           {onSave && <button type="button" onClick={() => void saveDraft()} disabled={saving}>{saving ? "Saving..." : "Save project"}</button>}
           <button type="button" onClick={() => downloadScene(layers)}>Download editable scene</button>
-          <label>Open editable scene<input type="file" accept=".json" onChange={async e => {
+          <label htmlFor="fixed-editor-open-scene">Open editable scene<input id="fixed-editor-open-scene" aria-label="Open editable scene" type="file" accept=".json" onChange={async e => {
             const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
             try {
               if (file.size > 2**22) throw new Error('Scene too large');
@@ -254,10 +254,10 @@ export default function FixedPageEditor({ artifactName, initialPrompt, onExit, o
                 <label>Height<input type="number" min={30} max={PAGE_HEIGHT} value={selected.height} onChange={(event) => updateSelected({ height: Number(event.target.value) })} /></label>
               </div>
               <fieldset><legend>Connection points</legend>
-                <label>Point name<input value={pointName} onChange={e => setPointName(e.target.value)} /></label>
+                <label htmlFor="fixed-editor-point-name">Point name<input id="fixed-editor-point-name" aria-label="Point name" value={pointName} onChange={e => setPointName(e.target.value)} /></label>
                 <button type="button" disabled={!pointName.trim()} onClick={() => {setPlacing(true); setStatus('Click the selected layer to place the point, or activate it with Enter to use its center.');}}>Place or move point</button>
                 <p>{selected.sockets?.map(s => s.name).join(', ') || 'No points on this layer.'}</p>
-                <label>Attach to<select value={selected.parent_id ? JSON.stringify([selected.parent_id, selected.parent_socket]) : ''} onChange={e => {
+                <label htmlFor="fixed-editor-attach-to">Attach to<select id="fixed-editor-attach-to" aria-label="Attach to" value={selected.parent_id ? JSON.stringify([selected.parent_id, selected.parent_socket]) : ''} onChange={e => {
                   if (!e.target.value) {setLayers(layers.map(l => l.id === selected.id ? detach(layers, l) : l)); return;}
                   const [parent, socket] = JSON.parse(e.target.value);
                   try {setLayers(attach(layers, selected, parent, socket)); setStatus(`Attached to ${socket}.`);} catch {setStatus('Cannot attach a layer to its descendant.');}
