@@ -15,6 +15,7 @@ from maistro.workspaces import (
     WorkspaceRole,
 )
 from maistro.workspaces.authorization import WorkspaceAuthorizationDenied
+from maistro.workspaces.model import WorkspaceDeleted
 from maistro.workspaces.store import WorkspaceStore
 
 
@@ -291,9 +292,11 @@ async def test_delete_membership_isolation_and_persona_compensation() -> None:
     assert await store.get("ws-c") is not None
     assert await store.get_membership("ws-a", user_id="ws-b") is not None
     assert await store.get_membership("ws-c", user_id="user-c") is not None
-    # Re-creating ws-b must NOT inherit stale memberships from the deleted workspace (kills L258/L260)
-    await store.create(creator_user_id="user-fresh", name="B2", workspace_id="ws-b")
-    assert [m.user_id for m in await store.list_memberships("ws-b")] == ["user-fresh"]
+    # A committed delete tombstones the id, so nothing can re-create ws-b to inherit its
+    # memberships; the rows themselves must still be gone, not merely unreachable.
+    with pytest.raises(WorkspaceDeleted):
+        await store.create(creator_user_id="user-fresh", name="B2", workspace_id="ws-b")
+    assert [key for key in store._memberships if key[0] == "ws-b"] == []
 
     # Failure when persona_store is None restores workspace cleanly
     proj2 = _FailingPurgeProjectStore()
