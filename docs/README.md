@@ -40,7 +40,6 @@ Historical snapshots ([DECISION-BACKLOG.md](adr/DECISION-BACKLOG.md), folded slu
 | [persistence/](persistence/) | Durable vs ephemeral container state |
 | [research/](research/) | M8 research program ([README](research/README.md)) — research notes, not governance |
 | [exploratory-sessions/](exploratory-sessions/) | Manual probing session logs |
-| [workshop/](workshop/) | Workshop library handoff and build guides |
 | [benchmarks/](benchmarks/) | Routing and workload baseline JSON |
 | [fleet/](fleet/) | Fleet surface-cap policy |
 | [operations/](operations/) | Operational runbooks (e.g. PI foremen) |
