@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import math
 
+import pytest
+
 from maistro.decisions.linear_ts import LinearThompsonSamplingHead
 from maistro.decisions.utility import MULTIPLIER_MAX, MULTIPLIER_MIN, preference_multiplier
 from maistro.router.scorer import score_candidate
 from maistro.types.config import RoutingConfig
 from maistro.types.intent import Intent
 from maistro.types.model import ModelConfig, ProviderConfig
+
+pytestmark = [pytest.mark.contract("behavioral")]
 
 
 def test_cold_start_zero_theta_matches_prior_utility() -> None:
