@@ -32,7 +32,6 @@ from typing import Any
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
-
 from maistro.graph import Edge, Graph, Node
 from maistro.graph.dag_validator import validate_dag
 from maistro.graph.nodes import list_kinds

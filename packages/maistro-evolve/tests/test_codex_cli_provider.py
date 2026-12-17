@@ -89,7 +89,7 @@ async def test_codex_provider_mutation_contracts(
     p_slow = CodexCliProvider(
         timeout_seconds=0.05, command_prefix=(sys.executable, str(slow_script))
     )
-    with pytest.raises(TimeoutError, match="exceeded 0.05 seconds"):
+    with pytest.raises(TimeoutError, match=r"exceeded 0\.05 seconds"):
         await p_slow("hi")
 
     # L76 & L77: non-zero exit (positive exit 2 AND negative returncode -9) + exact 2000-char stderr tail

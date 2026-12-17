@@ -15,6 +15,7 @@ import type { WorkshopBacklogItem, WorkshopDataState } from "../../hooks/useWork
 import { inferActorFromAttention, inferActorFromSource } from "../../hooks/useWorkshopData";
 import type { AttentionItem } from "../../lib/attention";
 import { useToast } from "../shared";
+import type { PendingStep } from "../../lib/workshopViewTypes";
 import {
   ActorBadge,
   AssistWalkthroughTip,
@@ -23,12 +24,6 @@ import {
   TierBadge,
   WaitAge,
 } from "./PresentationPrimitives";
-
-type PendingStep = {
-  prompt: string;
-  confirmLabel: string;
-  run: () => Promise<void>;
-};
 
 export function TodayListView({
   data,

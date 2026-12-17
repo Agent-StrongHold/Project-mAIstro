@@ -37,8 +37,6 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
-from pydantic import ValidationError
-
 from maistro.a2a.delegation_context import (
     DelegationContext,
     DelegationContextError,
@@ -49,6 +47,7 @@ from maistro.a2a.delegation_context import (
 from maistro.a2a.inbound import scan_inbound
 from maistro.a2a.lifecycle import TaskQueue, WorkerConfig, WorkerPool
 from maistro.security.warden.detector import Warden
+from pydantic import ValidationError
 
 _SCOPE_POOL = (
     "read:docs",

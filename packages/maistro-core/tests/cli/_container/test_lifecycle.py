@@ -516,24 +516,6 @@ class TestLifecycleMutationContracts:
         pruned = lc.prune_sessions()
         assert pruned == ["prune-over-168h"]
 
-        # Exact boundary: age_hours == max_age_hours (0 == 0 with frozen now) -> NOT pruned (kills > -> >=)
-        fixed_now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
-        rt2 = FakeRuntime()
-        lc2 = SessionLifecycle(rt2)
-        rt2.containers["exact"] = ContainerInfo(
-            container_id="exact",
-            name="exact",
-            image="img",
-            status=ContainerStatus.STOPPED,
-            created=fixed_now,
-            labels={
-                "maistro.session": "exact",
-                "maistro.created_ts": str(fixed_now.timestamp() - 168 * 3600),
-            },
-        )
-        # Monkeypatch datetime inside lifecycle module is avoided by passing exact-diff via custom class?
-        # Wait: even simpler, test with monkeypatch in separate test below!
-
     def test_prune_exact_equal_age_is_not_pruned(self, monkeypatch: pytest.MonkeyPatch) -> None:
         fixed_now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
 

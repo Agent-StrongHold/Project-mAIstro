@@ -19,12 +19,14 @@ from typing import cast
 
 import pytest
 
-from maistro.builders.agent_loop import (
-    _dispatch_tool,
-    _validate_pytest_args,
-)
 from maistro.builders.errors import BlockedCommandError
 from maistro.builders.session import BuilderSession
+from maistro.builders.tool_dispatch import (
+    dispatch_builders_tool as _dispatch_tool,
+)
+from maistro.builders.tool_dispatch import (
+    validate_pytest_args as _validate_pytest_args,
+)
 
 
 class _RecordingSandbox:

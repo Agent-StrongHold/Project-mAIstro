@@ -701,6 +701,118 @@ def test_beam_candidate_defaults() -> None:
     assert candidate.error is None
 
 
+async def _assert_node_executor_and_retry_contracts(
+    ok_llm: Any, clock: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # L442-473: _execute_via_executor (success, retry-then-succeed, preflight stop, max_retries=0, loop fallthrough)
+    class _StubExecutor:
+        def __init__(self, fail_times: int = 0) -> None:
+            self.fail_times = fail_times
+            self.calls = 0
+
+        async def run(self, **_kw: Any) -> PlanOutput:
+            self.calls += 1
+            if self.calls <= self.fail_times:
+                raise TimeoutError("transient exec")
+            return PlanOutput(summary="exec plan", subtasks=[], estimated_files=[])
+
+    ex_ok = _StubExecutor(fail_times=0)
+    nr_ex = NodeRun(run_id="rex1", role=AgentRole.PLANNER, executor=ex_ok, max_retries=3)
+    await nr_ex.execute(ok_llm)
+    assert nr_ex.phase == NodePhase.SUCCEEDED
+    assert ex_ok.calls == 1
+
+    ex_retry = _StubExecutor(fail_times=1)
+    nr_ex2 = NodeRun(run_id="rex2", role=AgentRole.PLANNER, executor=ex_retry, max_retries=3)
+    await nr_ex2.execute(ok_llm)
+    assert nr_ex2.phase == NodePhase.SUCCEEDED
+    assert ex_retry.calls == 2
+
+    ex_cancel = _StubExecutor(fail_times=0)
+    nr_ex3 = NodeRun(run_id="rex3", role=AgentRole.PLANNER, executor=ex_cancel, max_retries=2)
+    nr_ex3.cancel()
+    await nr_ex3.execute(ok_llm)
+    assert nr_ex3.phase == NodePhase.CANCELLED
+    assert ex_cancel.calls == 0
+
+    ex_zero = _StubExecutor(fail_times=0)
+    nr_ex0 = NodeRun(
+        run_id="rex0",
+        role=AgentRole.PLANNER,
+        strategy=PlannerStrategy(),
+        executor=ex_zero,
+        max_retries=0,
+    )
+    await nr_ex0._execute_via_executor(10.0, BackoffConfig(), None)
+    assert nr_ex0.phase == NodePhase.PENDING
+
+    ex_fall = _StubExecutor(fail_times=5)
+    nr_exf = NodeRun(
+        run_id="rexf",
+        role=AgentRole.PLANNER,
+        strategy=PlannerStrategy(),
+        executor=ex_fall,
+        max_retries=1,
+    )
+
+    async def always_retry(_exc: Exception, _att: int, _bc: BackoffConfig) -> bool:
+        return True
+
+    monkeypatch.setattr(nr_exf, "_handle_attempt_exception", always_retry)
+    await nr_exf._execute_via_executor(10.0, BackoffConfig(), None)
+    assert nr_exf.phase == NodePhase.FAILED
+
+    # L479: _handle_parse_failure boundary at max_retries=4 (attempt=2 retries, attempt=3 does not)
+    nr_pf = NodeRun(run_id="rpf", role=AgentRole.PLANNER, max_retries=4)
+    await nr_pf._handle_parse_failure(attempt=2)
+    assert nr_pf.retry_count == 1
+    await nr_pf._handle_parse_failure(attempt=3)
+    assert nr_pf.retry_count == 1
+
+    # L521, L533, L535, L537: _handle_attempt_exception retry boundary + delay clamping + negative delay
+    slept: list[float] = []
+
+    async def record_sleep(d: float) -> None:
+        slept.append(d)
+
+    real_compute = node_mod.compute_backoff
+    monkeypatch.setattr(node_mod.asyncio, "sleep", record_sleep)
+    monkeypatch.setattr(node_mod, "should_retry", lambda _s, _a, _e: True)
+    monkeypatch.setattr(node_mod, "compute_backoff", lambda *_a, **_kw: 1.0)
+    monkeypatch.setattr(node_mod, "get_delay", lambda _s, _a: 5.0)
+    nr_ae = NodeRun(run_id="rae", role=AgentRole.PLANNER, max_retries=4)
+    assert await nr_ae._handle_attempt_exception(TimeoutError("t"), 2, BackoffConfig()) is True
+    assert slept[-1] == 5.0
+    assert await nr_ae._handle_attempt_exception(TimeoutError("t"), 3, BackoffConfig()) is False
+
+    monkeypatch.setattr(node_mod, "compute_backoff", lambda *_a, **_kw: 5.0)
+    monkeypatch.setattr(node_mod, "get_delay", lambda _s, _a: 1.0)
+    nr_ae2 = NodeRun(run_id="rae2", role=AgentRole.PLANNER, max_retries=4)
+    assert await nr_ae2._handle_attempt_exception(TimeoutError("t"), 0, BackoffConfig()) is True
+    assert slept[-1] == 5.0
+
+    monkeypatch.setattr(node_mod, "compute_backoff", lambda *_a, **_kw: 0.0)
+    monkeypatch.setattr(node_mod, "get_delay", lambda _s, _a: 0.0)
+    nr_ae3 = NodeRun(run_id="rae3", role=AgentRole.PLANNER, max_retries=4)
+    assert await nr_ae3._handle_attempt_exception(TimeoutError("t"), 0, BackoffConfig()) is True
+    assert slept[-1] == 0.0
+
+    monkeypatch.setattr(node_mod, "compute_backoff", lambda *_a, **_kw: -1.0)
+    monkeypatch.setattr(node_mod, "get_delay", lambda _s, _a: -1.0)
+    nr_ae4 = NodeRun(run_id="rae4", role=AgentRole.PLANNER, max_retries=4)
+    assert await nr_ae4._handle_attempt_exception(TimeoutError("t"), 0, BackoffConfig()) is False
+    assert nr_ae4.phase == NodePhase.FAILED
+
+    monkeypatch.setattr(node_mod, "compute_backoff", real_compute)
+
+    # L651: _beam_attempt exact elapsed = end - start
+    clock[0] = 10.0
+    monkeypatch.setattr(node_mod.time, "monotonic", lambda: clock[0])
+    nr_ba = NodeRun(run_id="rba", role=AgentRole.PLANNER, strategy=PlannerStrategy())
+    cand = await nr_ba._beam_attempt(0, [], ok_llm, 10.0, BackoffConfig(), None)
+    assert cand.duration_s == pytest.approx(3.5)
+
+
 async def test_node_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin exact normalization, prompt, budget, repr, timing, executor, retry, beam, and result contracts."""
     # L109: 1-tuple and 3-tuple are NOT unpacked as 2-tuple
@@ -818,113 +930,7 @@ async def test_node_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
     nr_bc_custom = NodeRun(run_id="rb2", role=AgentRole.PLANNER, max_retries=2)
     await nr_bc_custom.execute(flaky_llm, backoff_config=custom_bc)
     assert seen_cfgs[-1] is custom_bc
-
-    # L442-473: _execute_via_executor (success, retry-then-succeed, preflight stop, max_retries=0, loop fallthrough)
-    class _StubExecutor:
-        def __init__(self, fail_times: int = 0) -> None:
-            self.fail_times = fail_times
-            self.calls = 0
-
-        async def run(self, **_kw: Any) -> PlanOutput:
-            self.calls += 1
-            if self.calls <= self.fail_times:
-                raise TimeoutError("transient exec")
-            return PlanOutput(summary="exec plan", subtasks=[], estimated_files=[])
-
-    ex_ok = _StubExecutor(fail_times=0)
-    nr_ex = NodeRun(run_id="rex1", role=AgentRole.PLANNER, executor=ex_ok, max_retries=3)
-    await nr_ex.execute(ok_llm)
-    assert nr_ex.phase == NodePhase.SUCCEEDED
-    assert ex_ok.calls == 1
-
-    ex_retry = _StubExecutor(fail_times=1)
-    nr_ex2 = NodeRun(run_id="rex2", role=AgentRole.PLANNER, executor=ex_retry, max_retries=3)
-    await nr_ex2.execute(ok_llm)
-    assert nr_ex2.phase == NodePhase.SUCCEEDED
-    assert ex_retry.calls == 2
-
-    ex_cancel = _StubExecutor(fail_times=0)
-    nr_ex3 = NodeRun(run_id="rex3", role=AgentRole.PLANNER, executor=ex_cancel, max_retries=2)
-    nr_ex3.cancel()
-    await nr_ex3.execute(ok_llm)
-    assert nr_ex3.phase == NodePhase.CANCELLED
-    assert ex_cancel.calls == 0
-
-    ex_zero = _StubExecutor(fail_times=0)
-    nr_ex0 = NodeRun(
-        run_id="rex0",
-        role=AgentRole.PLANNER,
-        strategy=PlannerStrategy(),
-        executor=ex_zero,
-        max_retries=0,
-    )
-    await nr_ex0._execute_via_executor(10.0, BackoffConfig(), None)
-    assert nr_ex0.phase == NodePhase.PENDING
-
-    ex_fall = _StubExecutor(fail_times=5)
-    nr_exf = NodeRun(
-        run_id="rexf",
-        role=AgentRole.PLANNER,
-        strategy=PlannerStrategy(),
-        executor=ex_fall,
-        max_retries=1,
-    )
-
-    async def always_retry(_exc: Exception, _att: int, _bc: BackoffConfig) -> bool:
-        return True
-
-    monkeypatch.setattr(nr_exf, "_handle_attempt_exception", always_retry)
-    await nr_exf._execute_via_executor(10.0, BackoffConfig(), None)
-    assert nr_exf.phase == NodePhase.FAILED
-
-    # L479: _handle_parse_failure boundary at max_retries=4 (attempt=2 retries, attempt=3 does not)
-    nr_pf = NodeRun(run_id="rpf", role=AgentRole.PLANNER, max_retries=4)
-    await nr_pf._handle_parse_failure(attempt=2)
-    assert nr_pf.retry_count == 1
-    await nr_pf._handle_parse_failure(attempt=3)
-    assert nr_pf.retry_count == 1
-
-    # L521, L533, L535, L537: _handle_attempt_exception retry boundary + delay clamping + negative delay
-    slept: list[float] = []
-
-    async def record_sleep(d: float) -> None:
-        slept.append(d)
-
-    monkeypatch.setattr(node_mod.asyncio, "sleep", record_sleep)
-    monkeypatch.setattr(node_mod, "should_retry", lambda _s, _a, _e: True)
-    monkeypatch.setattr(node_mod, "compute_backoff", lambda *_a, **_kw: 1.0)
-    monkeypatch.setattr(node_mod, "get_delay", lambda _s, _a: 5.0)
-    nr_ae = NodeRun(run_id="rae", role=AgentRole.PLANNER, max_retries=4)
-    assert await nr_ae._handle_attempt_exception(TimeoutError("t"), 2, BackoffConfig()) is True
-    assert slept[-1] == 5.0
-    assert await nr_ae._handle_attempt_exception(TimeoutError("t"), 3, BackoffConfig()) is False
-
-    monkeypatch.setattr(node_mod, "compute_backoff", lambda *_a, **_kw: 5.0)
-    monkeypatch.setattr(node_mod, "get_delay", lambda _s, _a: 1.0)
-    nr_ae2 = NodeRun(run_id="rae2", role=AgentRole.PLANNER, max_retries=4)
-    assert await nr_ae2._handle_attempt_exception(TimeoutError("t"), 0, BackoffConfig()) is True
-    assert slept[-1] == 5.0
-
-    monkeypatch.setattr(node_mod, "compute_backoff", lambda *_a, **_kw: 0.0)
-    monkeypatch.setattr(node_mod, "get_delay", lambda _s, _a: 0.0)
-    nr_ae3 = NodeRun(run_id="rae3", role=AgentRole.PLANNER, max_retries=4)
-    assert await nr_ae3._handle_attempt_exception(TimeoutError("t"), 0, BackoffConfig()) is True
-    assert slept[-1] == 0.0
-
-    monkeypatch.setattr(node_mod, "compute_backoff", lambda *_a, **_kw: -1.0)
-    monkeypatch.setattr(node_mod, "get_delay", lambda _s, _a: -1.0)
-    nr_ae4 = NodeRun(run_id="rae4", role=AgentRole.PLANNER, max_retries=4)
-    assert await nr_ae4._handle_attempt_exception(TimeoutError("t"), 0, BackoffConfig()) is False
-    assert nr_ae4.phase == NodePhase.FAILED
-
-    monkeypatch.setattr(node_mod, "compute_backoff", real_compute)
-
-    # L651: _beam_attempt exact elapsed = end - start
-    clock[0] = 10.0
-    monkeypatch.setattr(node_mod.time, "monotonic", lambda: clock[0])
-    nr_ba = NodeRun(run_id="rba", role=AgentRole.PLANNER, strategy=PlannerStrategy())
-    cand = await nr_ba._beam_attempt(0, [], ok_llm, 10.0, BackoffConfig(), None)
-    assert cand.duration_s == pytest.approx(3.5)
+    await _assert_node_executor_and_retry_contracts(ok_llm, clock, monkeypatch)
 
     # L703, L705, L725: _finish_failure preserves preset completed_at, computes duration_s, logs exc_info=True
     nr_ff_pre = NodeRun(run_id="rff1", role=AgentRole.PLANNER, completed_at=42.0, started_at=10.0)

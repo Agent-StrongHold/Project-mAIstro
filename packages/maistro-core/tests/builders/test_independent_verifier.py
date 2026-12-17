@@ -182,6 +182,8 @@ async def test_invariant_verifier_preserved() -> None:
 # ── ReadOnlyVerificationGate & PermissionIntersector ─────────────────────────
 
 
+@pytest.mark.ac("SPEC-121626-52fd/AC-1")
+@pytest.mark.contract("boundary")
 def test_read_only_gate_authorizes_read_only_and_refuses_mutations() -> None:
     assert isinstance(intersect_read_only_permissions, PermissionIntersector)
     gate = ReadOnlyVerificationGate()
@@ -331,6 +333,7 @@ def test_compute_tree_digest_fails_closed_on_missing_or_escaping_paths(tmp_path:
 # ── parse_verification_result ────────────────────────────────────────────────
 
 
+@pytest.mark.ac("SPEC-121626-52fd/AC-3")
 def test_parse_verification_result_happy_paths_and_fail_closed_errors() -> None:
     parsed = parse_verification_result(
         "Review complete.\n"
@@ -455,6 +458,7 @@ async def test_independent_verifier_clean_run_and_secondary_lanes(tmp_path: Path
         await verifier.verify_worktree(wt, enabled_lanes=("bogus",))
 
 
+@pytest.mark.ac("SPEC-121626-52fd/AC-2")
 @pytest.mark.asyncio
 async def test_independent_verifier_tamper_detection_and_escalations(tmp_path: Path) -> None:
     wt = tmp_path / "wt_tamper"
@@ -669,6 +673,8 @@ def test_verdict_gate_direct_extraction_branches() -> None:
     assert gate.predicate(StageResult("verify", "", ro_ctx)) is False
 
 
+@pytest.mark.ac("SPEC-121626-52fd/AC-4")
+@pytest.mark.contract("behavioral")
 @pytest.mark.asyncio
 async def test_verdict_gate_dag_repair_loop_and_exhaustion() -> None:
     # Loops back on NEEDS-REPAIR and succeeds on MERGE-READY.

@@ -257,7 +257,7 @@ def test_call_handles_optional_defaults_eq_all_defaults_and_uninspectable_callab
             raise _cls("no signature")
 
         monkeypatch.setattr(inspect, "signature", _boom)
-        assert _call(lambda: (calls.append("ok"), "zero")[1], object()) == "zero"  # type: ignore[arg-type]
+        assert _call(lambda _c=calls: (_c.append("ok"), "zero")[1], object()) == "zero"  # type: ignore[arg-type]
         assert calls == ["ok"]
 
 

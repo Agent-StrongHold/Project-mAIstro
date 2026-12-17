@@ -14,6 +14,7 @@ _END = datetime(2026, 12, 17, 0, 0, 0, tzinfo=UTC)  # 24h window
 
 
 class TestQuotaPacingHonesty:
+    @pytest.mark.ac("SPEC-121626-52fd/AC-14")
     def test_stale_or_missing_telemetry_is_unknown_never_zero(self) -> None:
         stale_snap = compute_quota_pace(
             provider="openrouter",

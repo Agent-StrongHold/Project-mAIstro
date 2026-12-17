@@ -43,7 +43,6 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from hypothesis import given, settings
 from hypothesis import strategies as st
-
 from maistro.config.settings import Settings
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -196,8 +195,10 @@ def test_real_maistro_server_asgi_middleware_and_auth_chain(
     app.add_middleware(mw_mod.PayloadSizeLimitMiddleware, max_bytes=64)
     app.add_middleware(mw_mod.SecurityHeadersMiddleware)
 
+    verify_api_key_dep = Depends(auth_mod.verify_api_key)
+
     @app.post("/v1/work")
-    async def _work(principal: Any = Depends(auth_mod.verify_api_key)) -> JSONResponse:
+    async def _work(principal: Any = verify_api_key_dep) -> JSONResponse:
         nonlocal route_hits
         route_hits += 1
         return JSONResponse(

@@ -34,6 +34,7 @@ from maistro.builders.worktree_resume import (
     restore_worktree_with_salvage,
     salvage_worktree,
 )
+from maistro.security.sentinel.bash_split import FragmentVerdict
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +79,7 @@ _BLOCKED_PATTERNS = (
 )
 
 
-def sandbox_fragment_policy_verdict(fragment: str) -> str:
+def sandbox_fragment_policy_verdict(fragment: str) -> FragmentVerdict:
     """Per-fragment policy for compound-bash analysis (SPEC-121526-2cb5)."""
     frag_lower = fragment.lower()
     for pattern in _BLOCKED_PATTERNS:

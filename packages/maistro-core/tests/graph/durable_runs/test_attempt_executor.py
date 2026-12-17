@@ -976,11 +976,15 @@ async def test_reconcile_before_resume_claims_reactivation_and_leases() -> None:
         seen_resume_ats: list[datetime | None] = []
 
         class _ClaimSpyStore(InMemoryDurableRunStore):
+            def __init__(self, sink: list[datetime | None]) -> None:
+                super().__init__()
+                self._sink = sink
+
             async def update(self, record: DurableRunRecord) -> DurableRunRecord:
-                seen_resume_ats.append(record.resume_at)
+                self._sink.append(record.resume_at)
                 return await super().update(record)
 
-        s_ok = _ClaimSpyStore()
+        s_ok = _ClaimSpyStore(seen_resume_ats)
         rec_ok = rec_wait.model_copy(
             update={
                 "graph_state": rec_wait.graph_state.model_copy(
@@ -1224,7 +1228,10 @@ async def test_continuation_redispatch_budgets_frontier_errors_and_committed_res
             Edge(from_node="n2", to_node="n3"),
         ],
     )
-    start_resolver = lambda _nid, _g: _Start()
+
+    def start_resolver(_nid: Any, _g: Any) -> Any:
+        return _Start()
+
     ok3 = await run_durable_graph(
         chain,
         store=InMemoryDurableRunStore(),

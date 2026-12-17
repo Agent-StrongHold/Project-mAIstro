@@ -35,6 +35,7 @@ from maistro.runs.store import InMemoryRunStore
 # ── parse_attempt_retro ──────────────────────────────────────────────────────
 
 
+@pytest.mark.ac("SPEC-121626-52fd/AC-5")
 def test_parse_attempt_retro_markdown_variants_and_empty_returns_none() -> None:
     markdown = """
     Some preamble before retro.
@@ -199,6 +200,7 @@ def test_mine_attempt_retro_swallows_git_errors_and_handles_minimal_inputs(
 # ── dedupe_retros, render_prior_attempts_context & telemetry ─────────────────
 
 
+@pytest.mark.ac("SPEC-121626-52fd/AC-6")
 def test_dedupe_retros_and_render_prior_attempts_context_tiers_and_consensus() -> None:
     r_old = AttemptRetro(
         run_id="run-1",

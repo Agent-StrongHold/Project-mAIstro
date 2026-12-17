@@ -395,7 +395,7 @@ async def test_agent_surface_mutation_contracts(store: InMemoryBacklogStore) -> 
 
     # close (L260)
     await _seed(store, "eng-c1", "Close item 1")
-    c1_claim = await surface.claim("eng-c1", actor="agent:m")
+    await surface.claim("eng-c1", actor="agent:m")
     # Wrong actor < and > claimed_by with claim_id=None raise (kills or->and, <, >)
     for bad_actor in ("agent:a", "agent:z"):
         with pytest.raises(AgentSurfaceError, match="is claimed by"):

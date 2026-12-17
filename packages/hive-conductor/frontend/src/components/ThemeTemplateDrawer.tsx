@@ -24,10 +24,8 @@ import {
   setHomeSpaceView,
   setOverviewMode,
 } from "../lib/homeSpaces";
-import {
-  getSelectableTemplatesForSpaceKind,
-  type ViewTemplateId,
-} from "../lib/viewTemplates";
+import type { ViewTemplateId } from "../lib/viewTemplates";
+import { getSelectableTemplatesForSpaceKind } from "../lib/viewTemplates";
 import {
   useAssist,
   useFrame,

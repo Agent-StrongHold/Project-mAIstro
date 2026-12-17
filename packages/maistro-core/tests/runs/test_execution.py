@@ -1345,19 +1345,27 @@ async def test_heartbeat_interval_transient_retry_permanent_exit_and_stop(
         calls: list[tuple[str, str, timedelta]] = []
 
         class _FakeStore:
+            def __init__(
+                self,
+                call_log: list[tuple[str, str, timedelta]],
+                exc_to_raise: Exception,
+            ) -> None:
+                self._call_log = call_log
+                self._exc_to_raise = exc_to_raise
+
             async def renew_lease(
                 self, attempt_id: str, *, fencing_token: str, ttl: timedelta
             ) -> None:
-                calls.append((attempt_id, fencing_token, ttl))
-                if len(calls) == 1:
+                self._call_log.append((attempt_id, fencing_token, ttl))
+                if len(self._call_log) == 1:
                     raise RuntimeError("transient outage")
-                if len(calls) == 2:
+                if len(self._call_log) == 2:
                     return
-                raise permanent_exc
+                raise self._exc_to_raise
 
         recorded_intervals.clear()
         svc = AttemptExecutionService(
-            store=_FakeStore(),  # type: ignore[arg-type]
+            store=_FakeStore(calls, permanent_exc),  # type: ignore[arg-type]
             runtime=PythonExecutionRuntime(),
             lease_ttl=timedelta(seconds=10),
         )
@@ -1729,15 +1737,17 @@ async def test_execution_final_seven_killables() -> None:
     assert att_unacc.status is AttemptStatus.COMPLETED
     with pytest.raises(RunIntegrityError, match="completed Attempt awaits domain acceptance"):
         await svc._reject_unaccepted_completion(node_unacc.node_run_id)
-    with contextlib.ExitStack() as stack:
-        with pytest.raises(RunIntegrityError, match="completed Attempt awaits domain acceptance"):
-            await svc._execute_attempt(
-                node_unacc.node_run_id,
-                "wi",
-                {},
-                executor=_ok,
-                correlation=stack,
-            )
+    with (
+        contextlib.ExitStack() as stack,
+        pytest.raises(RunIntegrityError, match="completed Attempt awaits domain acceptance"),
+    ):
+        await svc._execute_attempt(
+            node_unacc.node_run_id,
+            "wi",
+            {},
+            executor=_ok,
+            correlation=stack,
+        )
 
     # L467: cancelling outer execute_claimed cancels still-running runtime_task (kills `not` deletion).
     run2 = await store.create_run(graph, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)

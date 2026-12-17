@@ -402,8 +402,8 @@ class TestEmbeddingsMutationContracts:
 
         # Empty learning.learning="" skips embed (kills L167 and->or & L164 embed_score=1.0/-1.0)
         # Failing item embed logs line=158 and keeps embed_score=0.0 (kills L177)
-        l_blank = Learning(id=10, trigger_keys=["k"], learning="")
-        l_fail = Learning(id=11, trigger_keys=["k"], learning="boom_item")
+        Learning(id=10, trigger_keys=["k"], learning="")
+        Learning(id=11, trigger_keys=["k"], learning="boom_item")
 
         # 5 items so kw_scores = [1.0, 0.8, 0.6, 0.4, 0.2] -> l_blank at index 4 has kw=0.2 < 0.3 (filtered ONLY if embed_score==0.0!)
         # l_fail at index 3 has kw=0.4 >= 0.3 (included with embed_score==0.0!)

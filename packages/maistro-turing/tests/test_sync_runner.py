@@ -394,17 +394,21 @@ class TestSyncLoopRunner:
                     return False
 
             class _FakeLoop:
+                def __init__(self, closed_flag: bool, sink: list[bool]) -> None:
+                    self._closed_flag = closed_flag
+                    self._sink = sink
+
                 def is_running(self) -> bool:
                     return False
 
                 def is_closed(self) -> bool:
-                    return is_closed
+                    return self._closed_flag
 
                 def close(self) -> None:
-                    closed_calls.append(True)
+                    self._sink.append(True)
 
             r2._thread = _FakeThread()  # type: ignore[assignment]
-            r2._loop = _FakeLoop()  # type: ignore[assignment]
+            r2._loop = _FakeLoop(is_closed, closed_calls)  # type: ignore[assignment]
             r2.close()
             assert bool(closed_calls) is expect_close
 

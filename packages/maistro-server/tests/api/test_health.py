@@ -591,8 +591,12 @@ async def test_health_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> Non
         async def _fake_exec(*_a: Any, **_k: Any) -> _FakeProc:
             return _FakeProc()
 
-        async def _spy_docker_wait(awaitable: Any, timeout: float | None = None) -> Any:
-            docker_timeouts.append(timeout)
+        async def _spy_docker_wait(
+            awaitable: Any,
+            timeout: float | None = None,
+            _timeouts: list[float | None] = docker_timeouts,
+        ) -> Any:
+            _timeouts.append(timeout)
             return await real_wait_for(awaitable, timeout=timeout)
 
         monkeypatch.setattr(

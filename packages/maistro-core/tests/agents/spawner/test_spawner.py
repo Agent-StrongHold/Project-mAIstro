@@ -782,7 +782,7 @@ async def test_spawner_mutation_contracts(caplog: pytest.LogCaptureFixture) -> N
         prompt_name = "p"
         temperature = 0.2
         max_tokens = 100
-        prompt_variants: list[str] = []
+        prompt_variants: tuple[str, ...] = ()
 
     class _StubRR:
         def get(self, name: str) -> object:

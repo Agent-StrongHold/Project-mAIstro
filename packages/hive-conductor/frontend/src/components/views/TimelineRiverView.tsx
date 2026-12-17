@@ -13,10 +13,10 @@ import { useMemo, useState } from "react";
 import type { AssistPreferences } from "../../lib/assist";
 import { assistText } from "../../lib/assist";
 import { assignTimelineDate } from "../../lib/homeSpaces";
-import type { ApprovalTier, CanonicalActor } from "../../lib/viewTemplates";
 import { derivePolicyGateTier, partitionTimelineItems } from "../../lib/viewTemplates";
 import type { WorkshopDataState } from "../../hooks/useWorkshopData";
 import { inferActorFromSource } from "../../hooks/useWorkshopData";
+import type { TimelineEntry } from "../../lib/workshopViewTypes";
 import {
   ActorBadge,
   AssistWalkthroughTip,
@@ -24,18 +24,6 @@ import {
   TierBadge,
   WaitAge,
 } from "./PresentationPrimitives";
-
-type TimelineEntry = {
-  id: string;
-  title: string;
-  kindLabel: string;
-  actor: CanonicalActor;
-  tier: ApprovalTier;
-  pinned: boolean;
-  sinceIso: string | null;
-  dueAt: string | null;
-  completedAt: string | null;
-};
 
 function formatDateLabel(iso: string): string {
   const d = new Date(iso);

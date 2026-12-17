@@ -12,7 +12,7 @@ import pytest
 import structlog.testing
 
 from maistro_rsi.gateway import _gateway_base, _gateway_key, make_gateway_llm_call
-from maistro_rsi.harvest_boundary import HarvestCorrelation
+from maistro_rsi.harvest_boundary import HarvestCorrelation, HarvestInputRefused
 
 
 @pytest.fixture(autouse=True)
@@ -239,7 +239,7 @@ async def test_gateway_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> No
     assert len(split_ev) == 1 and split_ev[0].get("output_tokens") == 7
 
     # Trigger boundary audit event to assert explicit correlation was NOT clobbered (L71 or -> and)
-    with pytest.raises(Exception):
+    with pytest.raises(HarvestInputRefused):
         await llm_call(
             [
                 {

@@ -306,7 +306,9 @@ async def test_route_request_keyword_only_message_scan_gate_errors_fallback_and_
     container.gate = FakeGate(blocked=False)
     container.agents = {"echo": _ExplodingAgent()}
     caplog.clear()
-    with caplog.at_level(logging.ERROR, logger="maistro.conduit"):
-        with pytest.raises(RuntimeError, match="agent exploded"):
-            await conduit.route_request(_messages())
+    with (
+        caplog.at_level(logging.ERROR, logger="maistro.conduit"),
+        pytest.raises(RuntimeError, match="agent exploded"),
+    ):
+        await conduit.route_request(_messages())
     assert any("Agent echo failed" in r.getMessage() for r in caplog.records)

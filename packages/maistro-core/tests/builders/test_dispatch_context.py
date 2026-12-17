@@ -303,6 +303,7 @@ class TestCollectDispatchContext:
 
 
 class TestCheckAdmissionHolds:
+    @pytest.mark.ac("SPEC-121626-52fd/AC-12")
     def test_clean_dispatch_has_no_holds(self) -> None:
         holds = check_admission_holds(
             issue_number=50,

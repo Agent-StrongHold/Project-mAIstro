@@ -32,9 +32,6 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
-from starlette.responses import JSONResponse, Response
-
 from maistro.auth import Scope, ServiceKeyAuthProvider, ServiceKeyRegistry
 from maistro.events.envelope import (
     MAX_EVENT_FIELD_DEPTH,
@@ -50,6 +47,8 @@ from maistro.security.gate import Gate
 from maistro.security.transport import parse_trusted_proxies, request_is_https
 from maistro.security.warden.detector import Warden
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.responses import JSONResponse, Response
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -308,10 +307,12 @@ def test_cross_package_turing_auth_middleware_enforces_http_methods_and_scopes()
     app = FastAPI()
     app.add_middleware(turing_auth.TuringAuthMiddleware, registry=registry)
 
+    scope_dep = Depends(turing_auth.require_turing_scope(Scope.TURING_CHAT))
+
     @app.api_route("/v1/turing/echo", methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"])
     async def _echo(
         request: Request,
-        _svc: Any = Depends(turing_auth.require_turing_scope(Scope.TURING_CHAT)),
+        _svc: Any = scope_dep,
     ) -> JSONResponse:
         nonlocal mutations
         if request.method != "OPTIONS":

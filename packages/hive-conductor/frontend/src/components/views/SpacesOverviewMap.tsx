@@ -9,9 +9,8 @@ import { assistText } from "../../lib/assist";
 import type { HomeSpace } from "../../lib/homeSpaces";
 import { getViewTemplate } from "../../lib/viewTemplates";
 import type { WorkshopDataState } from "../../hooks/useWorkshopData";
+import type { ZoomLevel } from "../../lib/workshopViewTypes";
 import { ActorBadge } from "./PresentationPrimitives";
-
-type ZoomLevel = "compact" | "default" | "expanded";
 
 export function SpacesOverviewMap({
   spaces,

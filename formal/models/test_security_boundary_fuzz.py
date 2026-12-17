@@ -29,7 +29,6 @@ import json
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
-
 from maistro.security._types import AuthContext, IdentityKind
 from maistro.security.gate import Gate
 from maistro.security.redact import redact, redact_structure

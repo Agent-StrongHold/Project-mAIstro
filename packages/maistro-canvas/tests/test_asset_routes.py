@@ -10,7 +10,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from maistro_canvas.auth import CurrentUser, get_current_user
+from maistro.identity import Principal
+from maistro_canvas.auth import get_current_user
 from maistro_canvas.canvas.asset_routes import (
     AssetInstanceIn,
     AssetSheetIn,
@@ -691,8 +692,8 @@ class TestAssetRoutesMutationContracts:
         # matching non-interned succeeds; < ("org_aaa") and > ("org_zzz") both return exact 403!
         app = FastAPI()
         app.include_router(make_router(get_store=lambda: store))
-        app.dependency_overrides[get_current_user] = lambda: CurrentUser(
-            user_id="u1", org_id="org_mid"
+        app.dependency_overrides[get_current_user] = lambda: Principal(
+            user_id="u1", org_id="org_mid", roles=frozenset({"user"})
         )
         with TestClient(app) as org_client:
             ok_body = {

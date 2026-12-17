@@ -232,7 +232,7 @@ def test_validation_mutation_contracts(
             self.value = value
 
     class _FakeSequence:
-        value: list[object] = []
+        value: tuple[object, ...] = ()
 
     class _FakeConstructorError(Exception):
         pass

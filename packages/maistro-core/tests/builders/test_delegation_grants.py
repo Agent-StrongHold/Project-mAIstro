@@ -394,6 +394,7 @@ class TestHypothesisDelegationGrants:
 
 
 class TestMandatoryApprovalEffectsAndSentinel:
+    @pytest.mark.ac("SPEC-121626-52fd/AC-10")
     def test_all_seven_mandatory_effects_require_human_approval(self) -> None:
         expected = {
             "privilege_expansion",

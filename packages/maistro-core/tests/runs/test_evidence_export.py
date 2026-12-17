@@ -72,6 +72,7 @@ async def _make_store_and_graph(
     return store, graph
 
 
+@pytest.mark.ac("SPEC-121626-52fd/AC-7")
 @pytest.mark.asyncio
 async def test_export_run_evidence_bundle_complete_with_verdict_retro_cost_and_eval() -> None:
     store, graph = await _make_store_and_graph()

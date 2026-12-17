@@ -11,12 +11,10 @@
 import { useMemo, useState } from "react";
 import type { AssistPreferences } from "../../lib/assist";
 import { assistText, requiresStepConfirmation } from "../../lib/assist";
-import type { ApprovalTier, CanonicalActor } from "../../lib/viewTemplates";
 import { derivePolicyGateTier } from "../../lib/viewTemplates";
 import type { WorkshopDataState } from "../../hooks/useWorkshopData";
 import { inferActorFromAttention } from "../../hooks/useWorkshopData";
-import type { AttentionItem } from "../../lib/attention";
-import type { CapabilityApproval } from "../../lib/approvals";
+import type { DecisionCard } from "../../lib/workshopViewTypes";
 import { useToast } from "../shared";
 import {
   ActorBadge,
@@ -25,19 +23,6 @@ import {
   TierBadge,
   WaitAge,
 } from "./PresentationPrimitives";
-
-type DecisionCard = {
-  id: string;
-  title: string;
-  detail: string;
-  actor: CanonicalActor;
-  tier: ApprovalTier;
-  authorityNote: string;
-  sinceIso: string | null;
-  sourceKind: "attention" | "capability" | "backlog_blocked";
-  attentionItem?: AttentionItem;
-  capabilityItem?: CapabilityApproval;
-};
 
 export function DecisionStackView({
   data,

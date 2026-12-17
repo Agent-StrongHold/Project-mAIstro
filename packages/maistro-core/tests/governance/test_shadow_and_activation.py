@@ -288,6 +288,7 @@ class TestActivationGatedPromotion:
         assert record.activation_status is ActivationStatus.NOT_DECLARED
         assert contract.ledger.activation_status(record.record_id) is ActivationStatus.NOT_DECLARED
 
+    @pytest.mark.ac("SPEC-121626-52fd/AC-15")
     def test_activation_lifecycle_criteria_pending_to_unproven_to_verified(self) -> None:
         contract = self._make_contract()
         record = contract.promote(

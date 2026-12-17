@@ -182,6 +182,7 @@ class TestResolveResumeBranch:
 
 
 class TestSalvageAndRestore:
+    @pytest.mark.ac("SPEC-121626-52fd/AC-11")
     def test_salvage_and_three_way_restore_round_trip(self, tmp_path: Path) -> None:
         _, _, repo = _init_origin_and_clone(tmp_path)
         wt1 = tmp_path / "wt1"

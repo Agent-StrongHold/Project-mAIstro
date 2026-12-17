@@ -25,6 +25,7 @@ def _classify_demo(fragment: str) -> FragmentVerdict:
 
 
 @pytest.mark.ac("SPEC-121526-2cb5/AC-7")
+@pytest.mark.contract("boundary")
 def test_compound_command_most_restrictive_fragment_wins() -> None:
     fragments = split_compound_bash("echo ok && rm -rf .")
     assert len(fragments) == 2

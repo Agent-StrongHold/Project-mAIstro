@@ -1077,7 +1077,7 @@ def test_time_travel_mutation_contracts() -> None:
         recorded_at=datetime(2026, 1, 2, tzinfo=UTC),
     )
     prev_c = SimpleNamespace(state_timeline=(ep1,))
-    same_tl = tuple([ep1])
+    same_tl = tuple(ep for ep in (ep1,))
     assert same_tl == prev_c.state_timeline and same_tl is not prev_c.state_timeline
     c_same = SimpleNamespace(
         graph_state=st,

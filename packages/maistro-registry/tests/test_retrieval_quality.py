@@ -301,10 +301,7 @@ def test_quality_frozen_dataclasses_thresholds_empty_means_and_render_status() -
 
     def _fake_search(q: str, k: int) -> SearchResponse:
         seen_k.append(k)
-        if q == "q1":
-            ids = ["A", "B"]
-        else:
-            ids = ["B", "A"]
+        ids = ["A", "B"] if q == "q1" else ["B", "A"]
         results = tuple(
             SearchResult(
                 document=IndexedDocument(

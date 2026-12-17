@@ -8,9 +8,10 @@ from typing import cast
 
 import pytest
 
-from maistro.builders.agent_loop import _dispatch_tool, _make_sandbox_tools
+from maistro.builders.agent_loop import _make_sandbox_tools
 from maistro.builders.sandbox import SandboxedShell
 from maistro.builders.session import BuilderSession
+from maistro.builders.tool_dispatch import dispatch_builders_tool as _dispatch_tool
 
 
 class _Sandbox:

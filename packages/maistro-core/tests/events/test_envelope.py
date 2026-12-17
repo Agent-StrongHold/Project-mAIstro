@@ -902,6 +902,63 @@ async def test_a_failed_sqlite_purge_commits_nothing_and_leaves_the_store_usable
         await conn.close()
 
 
+async def _assert_sqlite_envelope_fake_conn_contracts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Fake conn: rowcount == -1 -> purge_expired returns 0 (kills max(rowcount, -1))
+    class _NegRowcountCursor:
+        rowcount = -1
+
+    class _NegRowcountConn:
+        async def execute(self, *_a: Any, **_kw: Any) -> _NegRowcountCursor:
+            return _NegRowcountCursor()
+
+        async def commit(self) -> None:
+            return None
+
+        async def rollback(self) -> None:
+            return None
+
+    monkeypatch.setattr(envelope_mod, "retention_health_probe_due", lambda _k: False)
+    assert await SqliteEventStore(_NegRowcountConn()).purge_expired(before=1.0, limit=1) == 0  # type: ignore[arg-type]
+
+    # Fake conn: append_with_disposition rolls back on Exception (L569) AND assigns sequence=1 when fetchone is None (L519)
+    class _NoneSeqCursor:
+        async def fetchone(self) -> None:
+            return None
+
+    class _NoneSeqConn:
+        def __init__(self, *, fail_insert: bool = False) -> None:
+            self.fail_insert = fail_insert
+            self.rolled_back = False
+
+        async def execute(self, sql: str, *_a: Any, **_kw: Any) -> _NoneSeqCursor:
+            if self.fail_insert and "INSERT INTO canonical_event_log" in sql:
+                raise RuntimeError("insert boom")
+            return _NoneSeqCursor()
+
+        async def commit(self) -> None:
+            return None
+
+        async def rollback(self) -> None:
+            self.rolled_back = True
+
+    ok_none_conn = _NoneSeqConn(fail_insert=False)
+    res_none = await SqliteEventStore(ok_none_conn).append_with_disposition(  # type: ignore[arg-type]
+        EventEnvelope(type="e.seq1", workspace_id="ws-seq1")
+    )
+    assert res_none.event.sequence == 1
+
+    fail_conn = _NoneSeqConn(fail_insert=True)
+    with pytest.raises(RuntimeError, match="insert boom"):
+        await SqliteEventStore(fail_conn).append_with_disposition(  # type: ignore[arg-type]
+            EventEnvelope(type="e.fail", workspace_id="ws-fail2")
+        )
+    assert fail_conn.rolled_back is True
+    assert isinstance(InMemoryEventStore(), EventStore)
+    assert isinstance(InMemoryEventStore(), EventAppendDispositionStore)
+
+
 @pytest.mark.asyncio
 async def test_event_envelope_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
     """Exact contracts for bounds constants, signatures, correlation, list_stream, purge, and row decoding."""
@@ -1050,56 +1107,4 @@ async def test_event_envelope_mutation_contracts(monkeypatch: pytest.MonkeyPatch
         assert intervals == [0.0]
     finally:
         await conn.close()
-
-    # Fake conn: rowcount == -1 -> purge_expired returns 0 (kills max(rowcount, -1))
-    class _NegRowcountCursor:
-        rowcount = -1
-
-    class _NegRowcountConn:
-        async def execute(self, *_a: Any, **_kw: Any) -> _NegRowcountCursor:
-            return _NegRowcountCursor()
-
-        async def commit(self) -> None:
-            return None
-
-        async def rollback(self) -> None:
-            return None
-
-    monkeypatch.setattr(envelope_mod, "retention_health_probe_due", lambda _k: False)
-    assert await SqliteEventStore(_NegRowcountConn()).purge_expired(before=1.0, limit=1) == 0  # type: ignore[arg-type]
-
-    # Fake conn: append_with_disposition rolls back on Exception (L569) AND assigns sequence=1 when fetchone is None (L519)
-    class _NoneSeqCursor:
-        async def fetchone(self) -> None:
-            return None
-
-    class _NoneSeqConn:
-        def __init__(self, *, fail_insert: bool = False) -> None:
-            self.fail_insert = fail_insert
-            self.rolled_back = False
-
-        async def execute(self, sql: str, *_a: Any, **_kw: Any) -> _NoneSeqCursor:
-            if self.fail_insert and "INSERT INTO canonical_event_log" in sql:
-                raise RuntimeError("insert boom")
-            return _NoneSeqCursor()
-
-        async def commit(self) -> None:
-            return None
-
-        async def rollback(self) -> None:
-            self.rolled_back = True
-
-    ok_none_conn = _NoneSeqConn(fail_insert=False)
-    res_none = await SqliteEventStore(ok_none_conn).append_with_disposition(  # type: ignore[arg-type]
-        EventEnvelope(type="e.seq1", workspace_id="ws-seq1")
-    )
-    assert res_none.event.sequence == 1
-
-    fail_conn = _NoneSeqConn(fail_insert=True)
-    with pytest.raises(RuntimeError, match="insert boom"):
-        await SqliteEventStore(fail_conn).append_with_disposition(  # type: ignore[arg-type]
-            EventEnvelope(type="e.fail", workspace_id="ws-fail2")
-        )
-    assert fail_conn.rolled_back is True
-    assert isinstance(InMemoryEventStore(), EventStore)
-    assert isinstance(InMemoryEventStore(), EventAppendDispositionStore)
+    await _assert_sqlite_envelope_fake_conn_contracts(monkeypatch)

@@ -131,6 +131,7 @@ def _parse_sse_frames(raw_body: str) -> list[tuple[str, dict[str, Any]]]:
     return frames
 
 
+@pytest.mark.ac("SPEC-121626-52fd/AC-16")
 @pytest.mark.asyncio
 async def test_auto_actions_auth_404_nonmember_403_viewer_and_hold_vs_spawn(
     monkeypatch: pytest.MonkeyPatch,

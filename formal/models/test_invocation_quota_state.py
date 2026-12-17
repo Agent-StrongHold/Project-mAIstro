@@ -34,7 +34,6 @@ import pytest
 from hypothesis import settings as hyp_settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
-
 from maistro.capabilities.binding import Binding, ResolvedBinding
 from maistro.capabilities.invocation import Invocation, InvocationStatus, InvocationUsage
 from maistro.quota.invocation_quota import (

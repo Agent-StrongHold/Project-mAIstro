@@ -30,8 +30,6 @@ import pytest
 from hypothesis import settings as hyp_settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
-from pydantic import BaseModel
-
 from maistro.graph import Graph, Node
 from maistro.graph.durable_runs import (
     DurableRunRecord,
@@ -45,6 +43,7 @@ from maistro.graph.durable_runs.hitl import HitlAuthorization
 from maistro.graph.nodes import BaseNode, NodeContext, NodeResult, ReplaySemantics
 from maistro.graph.nodes.base import PAUSE_AWAITING_HUMAN_ANSWER
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from pydantic import BaseModel
 
 _T0 = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
 _WS = "ws-formal-hitl"

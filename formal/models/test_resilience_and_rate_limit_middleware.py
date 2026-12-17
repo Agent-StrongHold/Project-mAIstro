@@ -45,7 +45,6 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from hypothesis import given, settings
 from hypothesis import strategies as st
-
 from maistro.config.settings import Settings
 from maistro.graph.events import GraphEvent
 from maistro.graph.executor import execute_with_resilience

@@ -16,7 +16,6 @@ from maistro.builders.tool_dispatch import (
     BuildersTurnContext,
     dispatch_builders_tool,
     turn_context_from_env,
-    validate_pytest_args,
 )
 
 logger = logging.getLogger(__name__)
@@ -77,10 +76,6 @@ class AgentLoopConfig:
 
     def resolved_model(self) -> str:
         return self.model or model_for_worker(self.worker)
-
-
-def _validate_pytest_args(args: str) -> list[str]:
-    return validate_pytest_args(args)
 
 
 def _make_sandbox_tools(session: BuilderSession) -> list[dict[str, Any]]:
@@ -200,10 +195,6 @@ def _make_sandbox_tools(session: BuilderSession) -> list[dict[str, Any]]:
             },
         },
     ]
-
-
-def _dispatch_tool(session: BuilderSession, name: str, inputs: dict[str, Any]) -> str:
-    return dispatch_builders_tool(session, name, inputs)
 
 
 class TurnRunner:

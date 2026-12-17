@@ -314,22 +314,22 @@ def test_interop_contract_mutation_contracts() -> None:
     assert not hasattr(INTEROP_ONTOLOGY_V1, "__dict__")
 
     def _base(**overrides: object) -> InteropOntology:
-        kwargs: dict[str, object] = dict(
-            version="2.1.0",
-            status="active",
-            issue=1,
-            principles=("one owner",),
-            concepts={
+        kwargs: dict[str, object] = {
+            "version": "2.1.0",
+            "status": "active",
+            "issue": 1,
+            "principles": ("one owner",),
+            "concepts": {
                 "A": ConceptSpec(owner="maistro.a", identity="a_id"),
                 "B": ConceptSpec(owner="maistro.b", identity="b_id"),
                 "C": ConceptSpec(owner="maistro.c", identity="c_id", parent="A", revision="rev"),
             },
-            relationships={
+            "relationships": {
                 "r": RelationshipSpec("A", "B", "ownership", "exactly-one", "zero-or-many")
             },
-            required_lineage=(("A", "C"),),
-            consumers={"builders": "M1"},
-        )
+            "required_lineage": (("A", "C"),),
+            "consumers": {"builders": "M1"},
+        }
         kwargs.update(overrides)
         return InteropOntology(**kwargs)  # type: ignore[arg-type]
 

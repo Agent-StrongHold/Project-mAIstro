@@ -453,6 +453,78 @@ async def test_cached_invocation_does_not_reemit_previously_gated_actions():
     assert harness.sent == [messages]
 
 
+async def _assert_harness_provider_and_stop_contracts(
+    mgr: HarnessSessionManager, reg: Any, sid: str, binding: Binding
+) -> None:
+    # L309: candidate.provider_name and candidate.provider_name != safe.name
+    # Empty provider_name allowed (kills AddNot); "aaa" < "fake" < "zzz" + non-interned "fake"
+    assert not isinstance(
+        await mgr._resolve_invocation_provider(
+            sid, binding.model_copy(update={"provider_name": ""})
+        ),
+        Unavailable,
+    )
+    assert isinstance(
+        await mgr._resolve_invocation_provider(
+            sid, binding.model_copy(update={"provider_name": "aaa"})
+        ),
+        Unavailable,
+    )
+    assert isinstance(
+        await mgr._resolve_invocation_provider(
+            sid, binding.model_copy(update={"provider_name": "zzz"})
+        ),
+        Unavailable,
+    )
+    assert not isinstance(
+        await mgr._resolve_invocation_provider(
+            sid, binding.model_copy(update={"provider_name": "".join(["fa", "ke"])})
+        ),
+        Unavailable,
+    )
+
+    # L319: health.detail or "provider unhealthy" returns custom detail when present
+    class _DetailUnhealthyHarness(_FakeHarness):
+        def __init__(self) -> None:
+            super().__init__()
+            self._checks = 0
+
+        async def healthcheck(self):
+            self._checks += 1
+            if self._checks == 1:
+                return ProviderHealth(healthy=True)
+            return ProviderHealth(healthy=False, detail="custom-health-detail")
+
+    bad_h = _DetailUnhealthyHarness()
+    bad_h_mgr = _governed_manager(bad_h, warden=_StubWarden(), policy=SequencePolicyEngine([]))
+    bad_h_mgr._sessions["s-u"] = _Session(provider_name="fake")
+    unhealthy_res = await bad_h_mgr._resolve_invocation_provider("s-u", binding)
+    assert isinstance(unhealthy_res, Unavailable)
+    assert unhealthy_res.reason == "custom-health-detail"
+
+    # L428: stop() catches BOTH CapabilityUnavailable and InvocationDenied -> Unavailable
+    for exc in (CapabilityUnavailable("cap-down"), InvocationDenied("denied")):
+
+        class _RaisingService:
+            def __init__(self, err: Exception) -> None:
+                self._err = err
+
+            async def invoke(self, **_kwargs: Any) -> Any:
+                raise self._err
+
+        stop_mgr = HarnessSessionManager(
+            reg,
+            warden=_StubWarden(),
+            policy=SequencePolicyEngine([]),
+            invocation_service=_RaisingService(exc),  # type: ignore[arg-type]
+            invocation_binding=binding,
+        )
+        stop_mgr._sessions["s-stop"] = _Session(provider_name="fake")
+        stop_res = await stop_mgr.stop("s-stop")
+        assert isinstance(stop_res, Unavailable)
+        assert str(exc) in stop_res.reason
+
+
 async def test_harness_manager_mutation_contracts():
     # L46: _Session is frozen
     sess = _Session(provider_name="fake")
@@ -628,71 +700,4 @@ async def test_harness_manager_mutation_contracts():
     )
     assert not isinstance(copy_res, Unavailable)
     assert copy_res["actions"] == [{"tool": "write"}]
-
-    # L309: candidate.provider_name and candidate.provider_name != safe.name
-    # Empty provider_name allowed (kills AddNot); "aaa" < "fake" < "zzz" + non-interned "fake"
-    assert not isinstance(
-        await mgr._resolve_invocation_provider(
-            sid, binding.model_copy(update={"provider_name": ""})
-        ),
-        Unavailable,
-    )
-    assert isinstance(
-        await mgr._resolve_invocation_provider(
-            sid, binding.model_copy(update={"provider_name": "aaa"})
-        ),
-        Unavailable,
-    )
-    assert isinstance(
-        await mgr._resolve_invocation_provider(
-            sid, binding.model_copy(update={"provider_name": "zzz"})
-        ),
-        Unavailable,
-    )
-    assert not isinstance(
-        await mgr._resolve_invocation_provider(
-            sid, binding.model_copy(update={"provider_name": "".join(["fa", "ke"])})
-        ),
-        Unavailable,
-    )
-
-    # L319: health.detail or "provider unhealthy" returns custom detail when present
-    class _DetailUnhealthyHarness(_FakeHarness):
-        def __init__(self) -> None:
-            super().__init__()
-            self._checks = 0
-
-        async def healthcheck(self):
-            self._checks += 1
-            if self._checks == 1:
-                return ProviderHealth(healthy=True)
-            return ProviderHealth(healthy=False, detail="custom-health-detail")
-
-    bad_h = _DetailUnhealthyHarness()
-    bad_h_mgr = _governed_manager(bad_h, warden=_StubWarden(), policy=SequencePolicyEngine([]))
-    bad_h_mgr._sessions["s-u"] = _Session(provider_name="fake")
-    unhealthy_res = await bad_h_mgr._resolve_invocation_provider("s-u", binding)
-    assert isinstance(unhealthy_res, Unavailable)
-    assert unhealthy_res.reason == "custom-health-detail"
-
-    # L428: stop() catches BOTH CapabilityUnavailable and InvocationDenied -> Unavailable
-    for exc in (CapabilityUnavailable("cap-down"), InvocationDenied("denied")):
-
-        class _RaisingService:
-            def __init__(self, err: Exception) -> None:
-                self._err = err
-
-            async def invoke(self, **_kwargs: Any) -> Any:
-                raise self._err
-
-        stop_mgr = HarnessSessionManager(
-            reg,
-            warden=_StubWarden(),
-            policy=SequencePolicyEngine([]),
-            invocation_service=_RaisingService(exc),  # type: ignore[arg-type]
-            invocation_binding=binding,
-        )
-        stop_mgr._sessions["s-stop"] = _Session(provider_name="fake")
-        stop_res = await stop_mgr.stop("s-stop")
-        assert isinstance(stop_res, Unavailable)
-        assert str(exc) in stop_res.reason
+    await _assert_harness_provider_and_stop_contracts(mgr, reg, sid, binding)

@@ -32,15 +32,16 @@ contracts:
   - boundary
   - behavioral
 tests:
-  - packages/maistro-core/tests/builders/
+  - packages/maistro-core/tests/builders/test_named_ops_turn.py
+  - packages/maistro-core/tests/builders/test_compound_bash.py
+  - packages/maistro-core/tests/builders/test_model_pack_schema.py
+  - packages/maistro-core/tests/builders/test_hunk_approval.py
 layer: Ability
 owners:
   - '@BlakeMatthews-dev'
 ---
 
 # ADR-121526-610a: Builders harness architecture — named-ops spine, model packs, and strict permissions
-
-**Status:** Accepted
 
 ## Context
 
@@ -56,7 +57,7 @@ session (SPEC-201).
 | **`maistro-core`** | Canonical library: orchestrator, DAG, `interactive.py`, named ops, model packs, tool dispatch, sandbox protocols and default adapters, CLI TUI entry that calls core. |
 | **`maistro-evolve`** | Tournament / genome optimization **consumer** — imports `maistro.builders` and fitness harnesses; does not own turn or sandbox policy. |
 | **`maistro-rsi`** | Recursive self-improvement **consumer** — isolated sandboxes and autorun; calls core Builders APIs for apply-patch / validation turns; does not own turn spine. |
-| **`maistro-bootstrap`** | **Installer only** ([SPEC-180](../../specs/SPEC-180-maistro-install-bootstrap.md)): `maistro-install`, plans, materialize. Must not grow new Builders runtime code. |
+| **`maistro-bootstrap`** | **Installer only** ([SPEC-180](../specs/SPEC-180-maistro-install-bootstrap.md)): `maistro-install`, plans, materialize. Must not grow new Builders runtime code. |
 | **`hive-conductor`** | Workspaces product: UI and HTTP wiring over core + server. |
 
 **Migration (complete):** `maistro_bootstrap.builders` was removed; interactive
@@ -79,7 +80,7 @@ evolution to **v1.0 and v1.1 only** — not deferred to v1.2 Evolution UI.
 
 Adopt three pillars for Builders, with delivery split by milestone. Normative
 interfaces, acceptance criteria, and delivery matrix live in
-[`SPEC-121526-2cb5`](../../specs/SPEC-121526-2cb5-builders-named-ops-packs-and-permissions.md).
+[`SPEC-121526-2cb5`](../specs/SPEC-121526-2cb5-builders-named-ops-packs-and-permissions.md).
 
 ### Pillar 1 — Named-ops turn spine (v1.0, M1/M3)
 

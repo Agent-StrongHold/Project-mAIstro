@@ -1051,7 +1051,7 @@ def test_validate_oidc_claims_issuer_aud_list_exp_sub_and_nonce_boundaries() -> 
             )
     # exp exact boundary (now == exp), past (now > exp), and non-numeric exp (kills >= -> >, ==, is, or -> and)
     for bad_exp, now_val in ((100, 100.0), (99, 100.0), ("bad", 100.0)):
-        with pytest.raises(OAuthTokenValidationError, match="expired|exp"):
+        with pytest.raises(OAuthTokenValidationError, match=r"expired|exp"):
             _validate_oidc_claims(
                 {"iss": cfg.issuer, "aud": "cid", "exp": bad_exp, "sub": "u1"},
                 cfg,

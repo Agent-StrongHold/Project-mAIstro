@@ -277,7 +277,10 @@ def verdict_gate(
                 _record_review_state(result.context, verdict=verdict, awaiting_human_review=False)
             return False
 
-        if verdict in (VerificationVerdict.BLOCKED, VerificationVerdict.NEEDS_DEEP_REVIEW):
+        if (
+            verdict is VerificationVerdict.BLOCKED
+            or verdict is VerificationVerdict.NEEDS_DEEP_REVIEW
+        ):
             _record_review_state(
                 result.context,
                 verdict=verdict,

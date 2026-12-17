@@ -21,11 +21,8 @@ import { clearUiState } from "../lib/uiState";
 import type { NavItem } from "../lib/shellNav";
 import { contributions } from "../packageRegistry";
 import { isProjectPath, projectPath, splitProjectPath } from "../lib/projects";
-import {
-  setActiveHomeSpaceId,
-  setOverviewMode,
-  type HomeSpace,
-} from "../lib/homeSpaces";
+import type { HomeSpace } from "../lib/homeSpaces";
+import { setActiveHomeSpaceId, setOverviewMode } from "../lib/homeSpaces";
 import { useProjects } from "../context/ProjectContext";
 import { useUser } from "../App";
 import { useAssist, useFrame, useHomeSpaces } from "../hooks/useWorkshopLayers";

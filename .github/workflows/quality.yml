@@ -1855,7 +1855,12 @@ jobs:
           # entries for a module that no longer exists fail the radon checker.
           # The xenon re-run reports 124 block identities matching the ledger
           # one-for-one, rank for rank; module and average axes clean.
-          XENON_BASELINE: 124
+          #
+          # 124 -> 123: Sentinel.authorize was refactored below the C ceiling
+          # as part of the Fleet & Factory / Builders integration, and the
+          # radon ledger dropped that row; XENON_BASELINE follows the ledger
+          # down in the same PR as required by test_complexity_gate_scope.py.
+          XENON_BASELINE: 123
 
           # Module rank was never gated at all. The old count matched only
           # '^ERROR:xenon:block', so a whole module drifting to C passed in

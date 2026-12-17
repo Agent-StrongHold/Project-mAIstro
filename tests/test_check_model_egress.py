@@ -546,6 +546,10 @@ def test_the_shipped_migration_map_is_the_one_reviewed_move(gate) -> None:
         # Reviewed move #2 (m1/56): llm_summarize retired onto the governed
         # gateway — operator-approved migration, predecessor pruned (#56).
         "maistro.capabilities.providers.llm_gateway": "maistro.graph.nodes.llm_summarize",
+        # Reviewed moves #3 & #4 (ADR-121526-610a): Builders runtime moved
+        # verbatim from maistro-bootstrap into maistro-core; predecessors pruned.
+        "maistro.builders.model_selector": "maistro_bootstrap.builders.model_selector",
+        "maistro.builders.responses_callable": "maistro_bootstrap.builders.responses_callable",
     }
 
 

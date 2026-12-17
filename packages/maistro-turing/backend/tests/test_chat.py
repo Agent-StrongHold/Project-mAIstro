@@ -1038,9 +1038,11 @@ def test_chat_route_mutation_hardening(
     monkeypatch.setattr(chat_module, "get_execution_plane", lambda: _UnavailablePlane())
     monkeypatch.setattr(chat_module, "get_state", lambda: _OkState())
     caplog.clear()
-    with caplog.at_level(logging.WARNING, logger=chat_module.__name__):
-        with pytest.raises(HTTPException) as exc_adm:
-            _await(chat_module.chat(ChatBody(message="hi"), Request(scope), principal))
+    with (
+        caplog.at_level(logging.WARNING, logger=chat_module.__name__),
+        pytest.raises(HTTPException) as exc_adm,
+    ):
+        _await(chat_module.chat(ChatBody(message="hi"), Request(scope), principal))
     assert exc_adm.value.status_code == 503
     assert any(
         isinstance(r.exc_info, tuple) and r.exc_info[0] is TuringAdmissionUnavailable
@@ -1078,9 +1080,11 @@ def test_chat_route_mutation_hardening(
     monkeypatch.setattr(chat_module, "get_execution_plane", lambda: _RecordPlane(ok_record))
     monkeypatch.setattr(chat_module, "get_state", lambda: _BoomAuditState())
     caplog.clear()
-    with caplog.at_level(logging.WARNING, logger=chat_module.__name__):
-        with pytest.raises(HTTPException) as exc_aud:
-            _await(chat_module.chat(ChatBody(message="hi"), req_with_verdict, principal))
+    with (
+        caplog.at_level(logging.WARNING, logger=chat_module.__name__),
+        pytest.raises(HTTPException) as exc_aud,
+    ):
+        _await(chat_module.chat(ChatBody(message="hi"), req_with_verdict, principal))
     assert exc_aud.value.status_code == 503
     assert any(
         isinstance(r.exc_info, tuple) and r.exc_info[0] is RuntimeError
@@ -1110,9 +1114,11 @@ def test_chat_route_mutation_hardening(
     )
     monkeypatch.setattr(chat_module, "get_execution_plane", lambda: _RecordPlane(empty_nr_rec))
     caplog.clear()
-    with caplog.at_level(logging.WARNING, logger=chat_module.__name__):
-        with pytest.raises(HTTPException) as exc_proj:
-            _await(chat_module.chat(ChatBody(message="hi"), Request(dict(scope)), principal))
+    with (
+        caplog.at_level(logging.WARNING, logger=chat_module.__name__),
+        pytest.raises(HTTPException) as exc_proj,
+    ):
+        _await(chat_module.chat(ChatBody(message="hi"), Request(dict(scope)), principal))
     assert exc_proj.value.status_code == 503
     assert any(
         isinstance(r.exc_info, tuple) and r.exc_info[0] is RuntimeError

@@ -170,6 +170,8 @@ async def test_evidence_endpoint_workspace_scoping_and_unavailable_spine(
     assert exc_503.value.status_code == 503
 
 
+@pytest.mark.ac("SPEC-121626-52fd/AC-8")
+@pytest.mark.contract("boundary")
 @pytest.mark.asyncio
 async def test_workspace_stream_auth_404_sse_payload_and_redaction(
     monkeypatch: pytest.MonkeyPatch,
@@ -419,6 +421,7 @@ async def test_attention_projects_repair_exhausted_and_stale_or_missing_heartbea
     assert r_healthy.run_id not in by_id
 
 
+@pytest.mark.ac("SPEC-121626-52fd/AC-9")
 @pytest.mark.asyncio
 async def test_stream_emits_gate_queued_gate_resolved_run_stale_and_heartbeat(
     monkeypatch: pytest.MonkeyPatch,

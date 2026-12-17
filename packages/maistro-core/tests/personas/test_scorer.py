@@ -117,10 +117,10 @@ async def test_scorer_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> Non
     class _StubRubricResult:
         department = "dept"
         eval_name = "ev"
-        details: dict[str, object] = {"criteria": []}
 
         def __init__(self, s: float) -> None:
             self.score = s
+            self.details: dict[str, object] = {"criteria": []}
 
     class _StubRubric:
         eval_name = "ev"

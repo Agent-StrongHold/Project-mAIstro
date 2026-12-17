@@ -330,14 +330,14 @@ def test_dag_registry_descriptor_frozen_defaults_kwonly_filters_and_validation_e
     class _FakeReport:
         is_valid = False
         error_count = 4
-        findings = [
+        findings = (
             _FakeFinding("aaa", "below-err"),
             _FakeFinding("warning", "above-err"),
             _FakeFinding("".join(["er", "ror"]), "err-1"),
             _FakeFinding("".join(["er", "ror"]), "err-2"),
             _FakeFinding("".join(["er", "ror"]), "err-3"),
             _FakeFinding("".join(["er", "ror"]), "err-4"),
-        ]
+        )
 
     with pytest.raises(ValueError) as exc_info:
         reg.register(_ok_dag("bad"), validator=lambda _dag: _FakeReport())

@@ -308,6 +308,79 @@ def test_renderer_names_health_and_limits_entries() -> None:
     assert "system of record" in down
 
 
+async def _assert_working_graph_provenance_renderer_and_hydrate(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # L197 & L201: _provenance_record with plain string status + non-empty persona_id
+    fake_run = SimpleNamespace(
+        run_id="run-1",
+        workspace_id="ws-1",
+        status="custom_status",
+        provenance={"goal_id": "goal-1"},
+        graph=SimpleNamespace(graph_id="graph-1"),
+        project_id="proj-1",
+        persona_id="persona-7",
+        parent_run_id="parent-1",
+    )
+    rec = _provenance_record(fake_run)  # type: ignore[arg-type]
+    assert rec.status == "custom_status"
+    assert rec.persona_id == "persona-7"
+
+    # L254, L258, L261: renderer omits em-dash on empty content, excludes workspace_id from refs,
+    # emits empty-notice ONLY when no nodes AND no degraded_reason
+    empty_content_node = WorkingGraphNode(
+        node_id="memory:m-empty",
+        kind=NodeKind.MEMORY,
+        label="empty",
+        content="",
+        workspace_id="ws",
+        ref=CanonicalRef(workspace_id="ws", memory_id="m-empty"),
+    )
+    rendered_one = render_working_memory_block(
+        GraphContext(workspace_id="ws", query="q", nodes=[empty_content_node])
+    )
+    assert " — " not in rendered_one
+    assert "workspace_id=" not in rendered_one
+    assert "memory_id=m-empty" in rendered_one
+    assert "No working-memory records matched this turn." not in rendered_one
+
+    rendered_empty = render_working_memory_block(
+        GraphContext(workspace_id="ws", query="q", nodes=[], degraded_reason="")
+    )
+    assert "No working-memory records matched this turn." in rendered_empty
+
+    # L283, L285, L297, L301: latest user message selected (non-interned, ignoring role > "user"),
+    # hydrate failure caught and logged with exc_info, context called with exact limit=8, hops=1
+    calls: list[tuple[str, str, int, int]] = []
+
+    class _FailingGraph:
+        async def hydrate(self) -> None:
+            raise RuntimeError("hydrate boom")
+
+    class _FakeManager:
+        async def graph(self, _ws: str) -> _FailingGraph:
+            return _FailingGraph()
+
+        async def context(self, ws: str, query: str, *, limit: int, hops: int) -> GraphContext:
+            calls.append((ws, query, limit, hops))
+            return GraphContext(workspace_id=ws, query=query, nodes=[])
+
+    user_role = "".join(["us", "er"])
+    with caplog.at_level(logging.WARNING, logger="maistro.memory.working_graph.wiring"):
+        msg = await working_memory_context_message(
+            _FakeManager(),  # type: ignore[arg-type]
+            "ws-1",
+            [
+                {"role": "user", "content": "older"},
+                {"role": user_role, "content": "latest"},
+                {"role": "zeta", "content": "not-user"},
+            ],
+        )
+    assert msg is not None
+    assert calls == [("ws-1", "latest", 8, 1)]
+    assert any(r.exc_info is not None and r.exc_info[0] is RuntimeError for r in caplog.records)
+
+
 async def test_working_graph_wiring_mutation_contracts(caplog: pytest.LogCaptureFixture) -> None:
     """Exact contracts for constants, signatures, BFS/limit breaks, provenance, renderer, and hydrate fallback."""
     assert MAX_PROJECTS_PER_HYDRATION == 32
@@ -408,72 +481,4 @@ async def test_working_graph_wiring_mutation_contracts(caplog: pytest.LogCapture
         snap = await src.collect("ws", limit=limit_val)
         assert len(snap.nodes) == limit_val
         assert ep.queried_projects == ["root"]
-
-    # L197 & L201: _provenance_record with plain string status + non-empty persona_id
-    fake_run = SimpleNamespace(
-        run_id="run-1",
-        workspace_id="ws-1",
-        status="custom_status",
-        provenance={"goal_id": "goal-1"},
-        graph=SimpleNamespace(graph_id="graph-1"),
-        project_id="proj-1",
-        persona_id="persona-7",
-        parent_run_id="parent-1",
-    )
-    rec = _provenance_record(fake_run)  # type: ignore[arg-type]
-    assert rec.status == "custom_status"
-    assert rec.persona_id == "persona-7"
-
-    # L254, L258, L261: renderer omits em-dash on empty content, excludes workspace_id from refs,
-    # emits empty-notice ONLY when no nodes AND no degraded_reason
-    empty_content_node = WorkingGraphNode(
-        node_id="memory:m-empty",
-        kind=NodeKind.MEMORY,
-        label="empty",
-        content="",
-        workspace_id="ws",
-        ref=CanonicalRef(workspace_id="ws", memory_id="m-empty"),
-    )
-    rendered_one = render_working_memory_block(
-        GraphContext(workspace_id="ws", query="q", nodes=[empty_content_node])
-    )
-    assert " — " not in rendered_one
-    assert "workspace_id=" not in rendered_one
-    assert "memory_id=m-empty" in rendered_one
-    assert "No working-memory records matched this turn." not in rendered_one
-
-    rendered_empty = render_working_memory_block(
-        GraphContext(workspace_id="ws", query="q", nodes=[], degraded_reason="")
-    )
-    assert "No working-memory records matched this turn." in rendered_empty
-
-    # L283, L285, L297, L301: latest user message selected (non-interned, ignoring role > "user"),
-    # hydrate failure caught and logged with exc_info, context called with exact limit=8, hops=1
-    calls: list[tuple[str, str, int, int]] = []
-
-    class _FailingGraph:
-        async def hydrate(self) -> None:
-            raise RuntimeError("hydrate boom")
-
-    class _FakeManager:
-        async def graph(self, _ws: str) -> _FailingGraph:
-            return _FailingGraph()
-
-        async def context(self, ws: str, query: str, *, limit: int, hops: int) -> GraphContext:
-            calls.append((ws, query, limit, hops))
-            return GraphContext(workspace_id=ws, query=query, nodes=[])
-
-    user_role = "".join(["us", "er"])
-    with caplog.at_level(logging.WARNING, logger="maistro.memory.working_graph.wiring"):
-        msg = await working_memory_context_message(
-            _FakeManager(),  # type: ignore[arg-type]
-            "ws-1",
-            [
-                {"role": "user", "content": "older"},
-                {"role": user_role, "content": "latest"},
-                {"role": "zeta", "content": "not-user"},
-            ],
-        )
-    assert msg is not None
-    assert calls == [("ws-1", "latest", 8, 1)]
-    assert any(r.exc_info is not None and r.exc_info[0] is RuntimeError for r in caplog.records)
+    await _assert_working_graph_provenance_renderer_and_hydrate(caplog)

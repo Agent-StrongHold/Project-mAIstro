@@ -458,9 +458,7 @@ class TestTheEvolveCommandWiresTheMutatorBoundary:
 
         responses_module = types.ModuleType("maistro.builders.responses_callable")
         responses_module.ResponsesAPICallable = StubCallable
-        monkeypatch.setitem(
-            sys.modules, "maistro.builders.responses_callable", responses_module
-        )
+        monkeypatch.setitem(sys.modules, "maistro.builders.responses_callable", responses_module)
 
         import maistro_rsi.evolve_bridge as bridge
 

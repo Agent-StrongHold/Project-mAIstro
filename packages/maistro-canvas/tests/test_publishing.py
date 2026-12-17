@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import ValidationError
 
+import maistro_canvas.canvas.publishing as publishing_mod
 from maistro.capabilities.binding import Binding
 from maistro.capabilities.governed_invocation import (
     GovernedInvocationExecutionService,
@@ -42,7 +43,6 @@ from maistro.capabilities.invocation import (
 )
 from maistro.events.envelope import InMemoryEventStore
 from maistro.policy.types import Decision, PolicyVerdict
-from maistro_canvas.canvas import publishing as publishing_mod
 from maistro_canvas.canvas.publishing import (
     SUPPORTED_EXPORT_FORMATS,
     DesignExportProvider,

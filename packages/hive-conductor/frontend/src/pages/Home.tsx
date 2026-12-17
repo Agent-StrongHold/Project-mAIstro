@@ -32,10 +32,10 @@ import {
   setHomeSpaceView,
   setOverviewMode,
 } from "../lib/homeSpaces";
+import type { ViewTemplateId } from "../lib/viewTemplates";
 import {
   getSelectableTemplatesForSpaceKind,
   getViewTemplate,
-  type ViewTemplateId,
 } from "../lib/viewTemplates";
 import { assistText, requiresStepConfirmation } from "../lib/assist";
 import { useWorkspaces } from "../context/WorkspaceContext";

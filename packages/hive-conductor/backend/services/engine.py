@@ -72,6 +72,7 @@ def _settings_for_embedded_bridge(settings: Settings) -> Settings:
         return settings
     return settings.model_copy(update={"maistro_router_api_key": _EMBEDDED_LOCAL_ROUTER_KEY})
 
+
 #: Health/JSON surfaces carry the exception *kind* only — never its message
 #: and never a traceback (#1181). Startup dependency errors (DSNs, tokens,
 #: connection strings) used to be redacted and truncated into /health; CodeQL

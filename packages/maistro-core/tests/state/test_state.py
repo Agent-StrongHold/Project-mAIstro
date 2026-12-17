@@ -470,7 +470,7 @@ class TestStateMutationContracts:
             gate.wait(timeout=2.0)
 
         state.submit(blocker)
-        with pytest.raises(TimeoutError, match="0.0s"):
+        with pytest.raises(TimeoutError, match=r"0\.0s"):
             state.submit_sync(lambda _c: None, timeout=0.01)
         gate.set()
         state.flush()
@@ -503,7 +503,7 @@ class TestStateMutationContracts:
             raise subprocess.CalledProcessError(1, cmd, stderr=b"\xffbad-utf8")
 
         monkeypatch.setattr(state_mod.subprocess, "run", fail_run)
-        with pytest.raises(RuntimeError, match="Failed to encrypt backup: .*bad-utf8"):
+        with pytest.raises(RuntimeError, match=r"Failed to encrypt backup: .*bad-utf8"):
             state.backup(nested_dir, "age1pubkey")
         assert list(nested_dir.glob("*.tmp")) == []
 

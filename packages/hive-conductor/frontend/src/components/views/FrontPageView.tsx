@@ -21,10 +21,10 @@ import {
   restoreDismissedSuggestions,
   unpinFrontPageItem,
 } from "../../lib/homeSpaces";
-import type { ApprovalTier, CanonicalActor } from "../../lib/viewTemplates";
 import { derivePolicyGateTier, resolveFrontPageSlots } from "../../lib/viewTemplates";
 import type { WorkshopDataState } from "../../hooks/useWorkshopData";
 import { inferActorFromAttention, inferActorFromSource } from "../../hooks/useWorkshopData";
+import type { FrontPageCandidate, PendingAction } from "../../lib/workshopViewTypes";
 import {
   ActorBadge,
   AssistWalkthroughTip,
@@ -34,23 +34,7 @@ import {
   WaitAge,
 } from "./PresentationPrimitives";
 
-export type FrontPageCandidate = {
-  id: string;
-  title: string;
-  summary: string;
-  actor: CanonicalActor;
-  tier: ApprovalTier;
-  sinceIso: string | null;
-  reason: string;
-  href: string;
-  kindLabel: string;
-};
-
-type PendingAction = {
-  prompt: string;
-  confirmLabel: string;
-  run: () => void;
-};
+export type { FrontPageCandidate } from "../../lib/workshopViewTypes";
 
 export function FrontPageView({
   data,

@@ -534,6 +534,7 @@ class LiteLLMCallable:
 
     def _post_with_pacing(self, body: dict[str, Any], _time: Any) -> dict[str, Any]:
         """Post ``body``, throttling ahead of the provider ceiling and retrying 429s."""
+        resp: Any = None
         for _attempt in range(4):  # 1 try + up to 3 429-retries
             self._throttle_if_near_limit()
 
@@ -565,7 +566,8 @@ class LiteLLMCallable:
                 raise RuntimeError(f"LiteLLM gateway {resp.status_code}: {resp.text[:500]}")
             break
         else:
-            raise RuntimeError(f"LiteLLM gateway 429: exhausted retries. Last: {resp.text[:500]}")
+            last_text = resp.text[:500] if resp is not None else ""
+            raise RuntimeError(f"LiteLLM gateway 429: exhausted retries. Last: {last_text}")
 
         data = resp.json()
         choice = data["choices"][0]

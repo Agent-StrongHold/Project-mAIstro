@@ -462,6 +462,73 @@ class TestDispatcherDoesNotHeadOfLineBlock:
 
 
 class TestTaskRunnerMutationHardening:
+    async def _assert_work_webhook_and_claim_lost(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # _execute_work routing for all 3 combinations of (attempts, run_id)
+        exec_calls: list[str] = []
+        attempt_calls: list[str] = []
+
+        async def _spy_exec(req: TaskCreate) -> ConductorOutput:
+            exec_calls.append(req.user_id or "")
+            return ConductorOutput(success=True, final_answer="ok")
+
+        class _SpyAttempts:
+            async def execute(self, run_id: str, req: TaskCreate, fn: object) -> ConductorOutput:
+                attempt_calls.append(run_id)
+                return ConductorOutput(success=True, final_answer="ok")
+
+        req_sample = TaskCreate(description="d", user_id="u-42")
+        r_no_att = TaskRunner(TaskQueue(), _spy_exec, attempts=None)
+        await r_no_att._execute_work("run-1", req_sample)
+        assert exec_calls == ["u-42"] and attempt_calls == []
+
+        r_att = TaskRunner(TaskQueue(), _spy_exec, attempts=_SpyAttempts())  # type: ignore[arg-type]
+        await r_att._execute_work(None, req_sample)
+        assert len(exec_calls) == 2 and attempt_calls == []
+        await r_att._execute_work("run-99", req_sample)
+        assert attempt_calls == ["run-99"]
+
+        # _emit_progress_webhook logs exc_info=True on failure
+        debug_calls: list[dict[str, object]] = []
+
+        async def _rec_adebug(*args: object, **kwargs: object) -> None:
+            debug_calls.append(kwargs)
+
+        monkeypatch.setattr(runner_mod.logger, "adebug", _rec_adebug)
+
+        class _BoomWebhook:
+            async def notify(self, payload: object) -> None:
+                raise RuntimeError("hook down")
+
+            async def aclose(self) -> None:
+                return None
+
+        q_wh = TaskQueue()
+        tid_wh = (await q_wh.submit(TaskCreate(description="wh", user_id="u-77"))).task_id
+        r_wh = TaskRunner(q_wh, _spy_exec, progress_webhook=_BoomWebhook())  # type: ignore[arg-type]
+        await r_wh._emit_progress_webhook(tid_wh)
+        assert debug_calls[-1]["exc_info"] is True
+
+        # _execute_task forwards non-empty user_id and does NOT abandon receipt on normal success
+        abandoned: list[str] = []
+        monkeypatch.setattr(q_wh, "abandon_local_receipt", lambda tid: abandoned.append(tid))
+        exec_calls.clear()
+        await r_wh._execute_task(tid_wh)
+        assert exec_calls == ["u-77"]
+        assert abandoned == []
+
+        # ConsumerClaimLost sets claim_lost=True, skips _settle_outcome, and abandons local receipt
+        q_cl = TaskQueue()
+        tid_cl = (await q_cl.submit(TaskCreate(description="lost"))).task_id
+        abandoned_cl: list[str] = []
+        monkeypatch.setattr(q_cl, "abandon_local_receipt", lambda tid: abandoned_cl.append(tid))
+
+        async def _lose_claim(_req: TaskCreate) -> ConductorOutput:
+            raise ConsumerClaimLost("taken by peer")
+
+        r_cl = TaskRunner(q_cl, _lose_claim)
+        await r_cl._execute_task(tid_cl)
+        assert abandoned_cl == [tid_cl]
+
     @pytest.mark.asyncio
     async def test_defaults_slot_math_lifecycle_settle_work_webhook_and_claim_lost(
         self, monkeypatch: pytest.MonkeyPatch

@@ -663,6 +663,57 @@ class TestReactorMutationContracts:
         await asyncio.wait_for(reactor._drain_in_flight(), timeout=0.5)
         assert t_slow.done()
 
+    async def _assert_run_handler_and_drain_exceptions(
+        self,
+        reactor: Reactor,
+        orig_wait_for: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        # _run_handler exception handling: TimeoutError, CancelledError, generic Exception
+        monkeypatch.setattr(reactor_mod.asyncio, "wait_for", orig_wait_for)
+        caplog.clear()
+        with caplog.at_level("WARNING"):
+
+            async def slow(_d: Any) -> None:
+                await asyncio.sleep(1.0)
+
+            await reactor._run_handler("slow", slow, {})
+        assert "timed out" in caplog.text
+
+        async def cancel_me(_d: Any) -> None:
+            raise asyncio.CancelledError
+
+        with pytest.raises(asyncio.CancelledError):
+            await reactor._run_handler("cancel", cancel_me, {})
+
+        caplog.clear()
+        with caplog.at_level("ERROR"):
+
+            async def fail_me(_d: Any) -> None:
+                raise ValueError("handler-boom")
+
+            await reactor._run_handler("fail", fail_me, {})
+        assert "failed" in caplog.text
+
+        # _drain_in_flight must cancel lingering not-done tasks after wait_for TimeoutError (kills L146-147)
+        drain_r = Reactor(grace_period_seconds=0.01)
+        drain_r._event_queue = asyncio.Queue()
+        done_task = asyncio.create_task(asyncio.sleep(0))
+        await done_task
+        linger_task = asyncio.create_task(asyncio.sleep(10))
+        drain_r._in_flight = {done_task, linger_task}
+
+        async def timeout_without_cancel(coro: Any, timeout: float | None = None) -> Any:
+            coro.close() if hasattr(coro, "close") else None
+            raise TimeoutError
+
+        monkeypatch.setattr(reactor_mod.asyncio, "wait_for", timeout_without_cancel)
+        await drain_r._drain_in_flight()
+        monkeypatch.setattr(reactor_mod.asyncio, "wait_for", orig_wait_for)
+        assert linger_task.cancelled() is True
+        assert done_task.cancelled() is False
+
     @pytest.mark.asyncio()
     async def test_interval_payload_loop_continues_and_run_handler_exceptions(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
@@ -736,47 +787,6 @@ class TestReactorMutationContracts:
         finally:
             await counter_reactor.stop()
         assert counter_reactor._tick_count == 2
-
-        # _run_handler exception handling: TimeoutError, CancelledError, generic Exception
-        monkeypatch.setattr(reactor_mod.asyncio, "wait_for", orig_wait_for)
-        caplog.clear()
-        with caplog.at_level("WARNING"):
-
-            async def slow(_d: Any) -> None:
-                await asyncio.sleep(1.0)
-
-            await reactor._run_handler("slow", slow, {})
-        assert "timed out" in caplog.text
-
-        async def cancel_me(_d: Any) -> None:
-            raise asyncio.CancelledError
-
-        with pytest.raises(asyncio.CancelledError):
-            await reactor._run_handler("cancel", cancel_me, {})
-
-        caplog.clear()
-        with caplog.at_level("ERROR"):
-
-            async def fail_me(_d: Any) -> None:
-                raise ValueError("handler-boom")
-
-            await reactor._run_handler("fail", fail_me, {})
-        assert "failed" in caplog.text
-
-        # _drain_in_flight must cancel lingering not-done tasks after wait_for TimeoutError (kills L146-147)
-        drain_r = Reactor(grace_period_seconds=0.01)
-        drain_r._event_queue = asyncio.Queue()
-        done_task = asyncio.create_task(asyncio.sleep(0))
-        await done_task
-        linger_task = asyncio.create_task(asyncio.sleep(10))
-        drain_r._in_flight = {done_task, linger_task}
-
-        async def timeout_without_cancel(coro: Any, timeout: float | None = None) -> Any:
-            coro.close() if hasattr(coro, "close") else None
-            raise TimeoutError
-
-        monkeypatch.setattr(reactor_mod.asyncio, "wait_for", timeout_without_cancel)
-        await drain_r._drain_in_flight()
-        monkeypatch.setattr(reactor_mod.asyncio, "wait_for", orig_wait_for)
-        assert linger_task.cancelled() is True
-        assert done_task.cancelled() is False
+        await self._assert_run_handler_and_drain_exceptions(
+            reactor, orig_wait_for, monkeypatch, caplog
+        )

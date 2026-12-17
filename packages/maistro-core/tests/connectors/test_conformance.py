@@ -364,94 +364,7 @@ def test_cli_verify_rejects_a_malformed_secret_provision():
     assert "NAME=VALUE" in result.output
 
 
-async def test_conformance_mutation_contracts() -> None:
-    # L268 Mul_Div: workspace_ids is keyword-only
-    with pytest.raises(TypeError):
-        await run_connector_conformance(_conformant_connector(), _DECLARED_WORKSPACES)  # type: ignore[misc]
-
-    # L71 NotEq_Lt (duplicate secret ref names)
-    dup_secrets = _conformant_connector(
-        secret_refs=(
-            SecretRef(name="tok", description="d1"),
-            SecretRef(name="tok", description="d2"),
-        )
-    )
-    assert any(
-        "must not repeat" in v
-        for v in await run_connector_conformance(dup_secrets, workspace_ids=_DECLARED_WORKSPACES)
-    )
-
-    # L71 & L94 NotEq_IsNot: 257 unique secret_refs and 257 unique items exceed CPython small-int cache (-5..256)
-    many_secrets = tuple(SecretRef(name=f"sec_{i}", description="d") for i in range(257))
-    many_items = tuple(_item(f"item-{i:04d}") for i in range(257))
-    big_conn = ScriptedConnector(
-        {None: Page(items=many_items, next_cursor=None)},
-        connector_id="builtin.big",
-        secret_refs=many_secrets,
-    )
-    assert (
-        await run_connector_conformance(
-            big_conn,
-            workspace_ids=_DECLARED_WORKSPACES,
-            secrets=StaticSecretAuthority({}),
-        )
-        == ()
-    )
-
-    # L114 ReplaceOrWithAnd: replay that ONLY updates an item (ingested=0, updated=1, tombstoned=0)
-    class _MutatingReplayConnector(ScriptedConnector):
-        def __init__(self) -> None:
-            super().__init__(
-                {None: Page(items=(_item("doc-1"),), next_cursor=None)},
-                connector_id="builtin.mutating",
-            )
-            self._calls = 0
-
-        async def list_items(self, ctx):  # type: ignore[override]
-            self._calls += 1
-            ver = f"v{self._calls}"
-            return SyncPage(
-                items=(
-                    SourceItem(
-                        source_id="repo", external_id="doc-1", content=f"body-{ver}", version=ver
-                    ),
-                ),
-                next_cursor=None,
-            )
-
-    mut_violations = await run_connector_conformance(
-        _MutatingReplayConnector(), workspace_ids=_DECLARED_WORKSPACES
-    )
-    assert any("replaying the finished cursor" in v for v in mut_violations)
-
-    # L139 NotEq_IsNot: saved.cursor != report.cursor with non-interned equal cursor strings
-    class _FakeEngine:
-        async def run(self, *_args, **_kwargs):
-            return SimpleNamespace(cursor="cur-alpha")
-
-    class _FakeCheckpoints:
-        async def load(self, workspace_id: str, connector_id: str, config_id: str):
-            if workspace_id == "other":
-                return None
-            return SimpleNamespace(cursor="".join(["cur-", "alpha"]))
-
-    inst = ConnectorInstance(
-        descriptor=_conformant_connector().descriptor,
-        workspace_ids=frozenset(_DECLARED_WORKSPACES),
-    )
-    assert (
-        await _check_checkpoint_scope(
-            _FakeEngine(),  # type: ignore[arg-type]
-            _conformant_connector(),
-            inst,
-            _FakeCheckpoints(),  # type: ignore[arg-type]
-            "ws-primary",
-            "default",
-            None,
-        )
-        == ()
-    )
-
+async def _assert_conformance_query_fetch_and_secrets() -> None:
     # L197 NotEq_Gt / NotEq_Lt / NotEq_Is: non-deterministic QUERY returning superset then subset, and vice versa
     class _FlakyQueryConnector(ScriptedConnector):
         def __init__(self, first_ids: tuple[str, ...], second_ids: tuple[str, ...]) -> None:
@@ -557,3 +470,93 @@ async def test_conformance_mutation_contracts() -> None:
         )
         == ()
     )
+
+
+async def test_conformance_mutation_contracts() -> None:
+    # L268 Mul_Div: workspace_ids is keyword-only
+    with pytest.raises(TypeError):
+        await run_connector_conformance(_conformant_connector(), _DECLARED_WORKSPACES)  # type: ignore[misc]
+
+    # L71 NotEq_Lt (duplicate secret ref names)
+    dup_secrets = _conformant_connector(
+        secret_refs=(
+            SecretRef(name="tok", description="d1"),
+            SecretRef(name="tok", description="d2"),
+        )
+    )
+    assert any(
+        "must not repeat" in v
+        for v in await run_connector_conformance(dup_secrets, workspace_ids=_DECLARED_WORKSPACES)
+    )
+
+    # L71 & L94 NotEq_IsNot: 257 unique secret_refs and 257 unique items exceed CPython small-int cache (-5..256)
+    many_secrets = tuple(SecretRef(name=f"sec_{i}", description="d") for i in range(257))
+    many_items = tuple(_item(f"item-{i:04d}") for i in range(257))
+    big_conn = ScriptedConnector(
+        {None: Page(items=many_items, next_cursor=None)},
+        connector_id="builtin.big",
+        secret_refs=many_secrets,
+    )
+    assert (
+        await run_connector_conformance(
+            big_conn,
+            workspace_ids=_DECLARED_WORKSPACES,
+            secrets=StaticSecretAuthority({}),
+        )
+        == ()
+    )
+
+    # L114 ReplaceOrWithAnd: replay that ONLY updates an item (ingested=0, updated=1, tombstoned=0)
+    class _MutatingReplayConnector(ScriptedConnector):
+        def __init__(self) -> None:
+            super().__init__(
+                {None: Page(items=(_item("doc-1"),), next_cursor=None)},
+                connector_id="builtin.mutating",
+            )
+            self._calls = 0
+
+        async def list_items(self, ctx):  # type: ignore[override]
+            self._calls += 1
+            ver = f"v{self._calls}"
+            return SyncPage(
+                items=(
+                    SourceItem(
+                        source_id="repo", external_id="doc-1", content=f"body-{ver}", version=ver
+                    ),
+                ),
+                next_cursor=None,
+            )
+
+    mut_violations = await run_connector_conformance(
+        _MutatingReplayConnector(), workspace_ids=_DECLARED_WORKSPACES
+    )
+    assert any("replaying the finished cursor" in v for v in mut_violations)
+
+    # L139 NotEq_IsNot: saved.cursor != report.cursor with non-interned equal cursor strings
+    class _FakeEngine:
+        async def run(self, *_args, **_kwargs):
+            return SimpleNamespace(cursor="cur-alpha")
+
+    class _FakeCheckpoints:
+        async def load(self, workspace_id: str, connector_id: str, config_id: str):
+            if workspace_id == "other":
+                return None
+            return SimpleNamespace(cursor="".join(["cur-", "alpha"]))
+
+    inst = ConnectorInstance(
+        descriptor=_conformant_connector().descriptor,
+        workspace_ids=frozenset(_DECLARED_WORKSPACES),
+    )
+    assert (
+        await _check_checkpoint_scope(
+            _FakeEngine(),  # type: ignore[arg-type]
+            _conformant_connector(),
+            inst,
+            _FakeCheckpoints(),  # type: ignore[arg-type]
+            "ws-primary",
+            "default",
+            None,
+        )
+        == ()
+    )
+    await _assert_conformance_query_fetch_and_secrets()

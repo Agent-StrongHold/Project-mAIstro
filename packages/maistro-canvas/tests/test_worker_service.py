@@ -664,6 +664,72 @@ class TestWorkerServiceMutationContracts:
             await compose_runtime(_settings())
         assert fake_pool.closed is True
 
+    async def _assert_consume_and_shutdown_outcomes(
+        self,
+        orig_create_task: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        # L397 & L400: _consume_runner_outcome on cancelled / clean / failed tasks
+        async def _never() -> None:
+            await asyncio.sleep(10)
+
+        t_cancel = orig_create_task(_never())
+        t_cancel.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t_cancel
+        caplog.clear()
+        with caplog.at_level("ERROR", logger="maistro.canvas.worker_service"):
+            worker_service._consume_runner_outcome(t_cancel)
+        assert caplog.records == []
+
+        async def _ok() -> None:
+            return None
+
+        t_ok = orig_create_task(_ok())
+        await t_ok
+        caplog.clear()
+        with caplog.at_level("ERROR", logger="maistro.canvas.worker_service"):
+            worker_service._consume_runner_outcome(t_ok)
+        assert caplog.records == []
+
+        async def _boom() -> None:
+            raise RuntimeError("abandoned-boom")
+
+        t_fail = orig_create_task(_boom())
+        with pytest.raises(RuntimeError, match="abandoned-boom"):
+            await t_fail
+        caplog.clear()
+        with caplog.at_level("ERROR", logger="maistro.canvas.worker_service"):
+            worker_service._consume_runner_outcome(t_fail)
+        assert any("canvas_worker_runner_failed" in r.getMessage() for r in caplog.records)
+
+        # L429, L431, L432: _shutdown_runner_task post-cancel clean return (0) vs post-cancel exception (1)
+        monkeypatch.setattr(worker_service, "_SHUTDOWN_GRACE_SECONDS", 0.02)
+
+        async def _cancel_then_clean() -> None:
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                return None
+
+        t_post_ok = orig_create_task(_cancel_then_clean())
+        await asyncio.sleep(0)
+        assert await worker_service._shutdown_runner_task(t_post_ok) == 0
+
+        async def _cancel_then_fail() -> None:
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                raise RuntimeError("post-cancel-boom") from None
+
+        t_post_fail = orig_create_task(_cancel_then_fail())
+        await asyncio.sleep(0)
+        caplog.clear()
+        with caplog.at_level("ERROR", logger="maistro.canvas.worker_service"):
+            assert await worker_service._shutdown_runner_task(t_post_fail) == 1
+        assert any("canvas_worker_runner_failed" in r.getMessage() for r in caplog.records)
+
     async def test_run_worker_kwonly_stop_waiter_cancel_and_signals(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
@@ -753,66 +819,7 @@ class TestWorkerServiceMutationContracts:
         )
         assert exit_ok == 0
         assert "canvas-worker-stop" not in cancelled_tasks
-
-        # L397 & L400: _consume_runner_outcome on cancelled / clean / failed tasks
-        async def _never() -> None:
-            await asyncio.sleep(10)
-
-        t_cancel = orig_create_task(_never())
-        t_cancel.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await t_cancel
-        caplog.clear()
-        with caplog.at_level("ERROR", logger="maistro.canvas.worker_service"):
-            worker_service._consume_runner_outcome(t_cancel)
-        assert caplog.records == []
-
-        async def _ok() -> None:
-            return None
-
-        t_ok = orig_create_task(_ok())
-        await t_ok
-        caplog.clear()
-        with caplog.at_level("ERROR", logger="maistro.canvas.worker_service"):
-            worker_service._consume_runner_outcome(t_ok)
-        assert caplog.records == []
-
-        async def _boom() -> None:
-            raise RuntimeError("abandoned-boom")
-
-        t_fail = orig_create_task(_boom())
-        with pytest.raises(RuntimeError, match="abandoned-boom"):
-            await t_fail
-        caplog.clear()
-        with caplog.at_level("ERROR", logger="maistro.canvas.worker_service"):
-            worker_service._consume_runner_outcome(t_fail)
-        assert any("canvas_worker_runner_failed" in r.getMessage() for r in caplog.records)
-
-        # L429, L431, L432: _shutdown_runner_task post-cancel clean return (0) vs post-cancel exception (1)
-        monkeypatch.setattr(worker_service, "_SHUTDOWN_GRACE_SECONDS", 0.02)
-
-        async def _cancel_then_clean() -> None:
-            try:
-                await asyncio.sleep(10)
-            except asyncio.CancelledError:
-                return None
-
-        t_post_ok = orig_create_task(_cancel_then_clean())
-        await asyncio.sleep(0)
-        assert await worker_service._shutdown_runner_task(t_post_ok) == 0
-
-        async def _cancel_then_fail() -> None:
-            try:
-                await asyncio.sleep(10)
-            except asyncio.CancelledError:
-                raise RuntimeError("post-cancel-boom") from None
-
-        t_post_fail = orig_create_task(_cancel_then_fail())
-        await asyncio.sleep(0)
-        caplog.clear()
-        with caplog.at_level("ERROR", logger="maistro.canvas.worker_service"):
-            assert await worker_service._shutdown_runner_task(t_post_fail) == 1
-        assert any("canvas_worker_runner_failed" in r.getMessage() for r in caplog.records)
+        await self._assert_consume_and_shutdown_outcomes(orig_create_task, monkeypatch, caplog)
 
     def test_main_worker_config_error_and_keyboard_interrupt(
         self, monkeypatch: pytest.MonkeyPatch

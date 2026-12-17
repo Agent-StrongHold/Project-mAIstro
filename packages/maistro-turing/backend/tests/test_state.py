@@ -340,7 +340,6 @@ def test_turing_state_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> Non
         async def get_run(self, _run_id: str) -> object:
             return self._run
 
-
     monkeypatch.setattr(
         exec_mod,
         "get_execution_plane",

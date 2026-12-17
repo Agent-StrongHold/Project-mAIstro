@@ -12,13 +12,13 @@ from __future__ import annotations
 import httpx
 import pytest
 
+from maistro.builders import responses_callable as rc
 from maistro.http import sync_client as real_sync_client
 from maistro.security.outbound import (
     OutboundBlockedError,
     current_outbound_policy,
     reset_outbound_policy,
 )
-from maistro.builders import responses_callable as rc
 
 
 @pytest.fixture(autouse=True)

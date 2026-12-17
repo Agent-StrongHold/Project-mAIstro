@@ -80,6 +80,7 @@ class TestCiFailureSignature:
 
 
 class TestClassifyCrossLaneFailure:
+    @pytest.mark.ac("SPEC-121626-52fd/AC-13")
     def test_shared_suffering_across_two_lanes_vs_one_lane(self) -> None:
         sig = "test:tests/router/test_selector.py::test_budget"
 

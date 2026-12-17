@@ -360,7 +360,7 @@ async def test_durable_log_mutation_contracts(
     # L183 (after_id default 0 excludes id=0) & L184 (limit default 100)
     mem_q = InMemoryEventLog()
     mem_q._events.append(LoggedEvent(id=0, event_type="zero"))
-    for i in range(105):
+    for _ in range(105):
         await mem_q.append("bulk")
     default_q = await mem_q.query()
     assert len(default_q) == 100

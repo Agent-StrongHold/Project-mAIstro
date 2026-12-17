@@ -48,7 +48,6 @@ import pytest
 from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, rule
-
 from maistro.memory.episodic.consolidation import (
     apply_contradiction,
     apply_merge,

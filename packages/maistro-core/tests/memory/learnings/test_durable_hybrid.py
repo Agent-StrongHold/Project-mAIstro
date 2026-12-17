@@ -372,6 +372,51 @@ async def test_the_merge_stops_at_max_results() -> None:
     assert [item.id for item in found] == [90, 91, 1]
 
 
+class _HybridSpyEmbed(_Embeddings):
+    def __init__(self, embedded_texts: list[str], *, boom: bool = False) -> None:
+        self._embedded_texts = embedded_texts
+        self._boom = boom
+
+    async def embed(self, text: str) -> list[float]:
+        if self._boom:
+            raise RuntimeError("embed down")
+        self._embedded_texts.append(text)
+        return await super().embed(text)
+
+
+class _HybridMutationStore(_Store):
+    def __init__(
+        self,
+        set_emb_calls: list[tuple[int, list[float]]],
+        *,
+        persisted_text: str | None = "persisted-body",
+        similar: list[Learning] | None = None,
+        keyword_items: list[Learning] | None = None,
+    ) -> None:
+        super().__init__(similar=similar)
+        self._set_emb_calls = set_emb_calls
+        self._persisted_text = persisted_text
+        self._keyword_items = keyword_items if keyword_items is not None else []
+        self.keyword_yielded = 0
+
+    async def store(self, learning: Learning) -> int:
+        return 42
+
+    async def text_of(self, learning_id: int) -> str | None:
+        return self._persisted_text
+
+    async def set_embedding(self, learning_id: int, vector: list[float]) -> None:
+        self._set_emb_calls.append((learning_id, vector))
+
+    async def find_relevant(self, *args: Any, **kwargs: Any) -> Any:
+        def _gen():
+            for item in self._keyword_items:
+                self.keyword_yielded += 1
+                yield item
+
+        return _gen()
+
+
 @pytest.mark.asyncio
 async def test_durable_hybrid_mutation_contracts() -> None:
     # L82/L87/L150/L156/L157/L168/L195/L214/L219/L225/L246 keyword-only params & defaults
@@ -411,62 +456,22 @@ async def test_durable_hybrid_mutation_contracts() -> None:
     embedded_texts: list[str] = []
     set_emb_calls: list[tuple[int, list[float]]] = []
 
-    class _SpyEmbed(_Embeddings):
-        def __init__(self, *, boom: bool = False) -> None:
-            self._boom = boom
-
-        async def embed(self, text: str) -> list[float]:
-            if self._boom:
-                raise RuntimeError("embed down")
-            embedded_texts.append(text)
-            return await super().embed(text)
-
-    class _StoreForMutations(_Store):
-        def __init__(
-            self,
-            *,
-            persisted_text: str | None = "persisted-body",
-            similar: list[Learning] | None = None,
-            keyword_items: list[Learning] | None = None,
-        ) -> None:
-            super().__init__(similar=similar)
-            self._persisted_text = persisted_text
-            self._keyword_items = keyword_items if keyword_items is not None else []
-            self.keyword_yielded = 0
-
-        async def store(self, learning: Learning) -> int:
-            return 42
-
-        async def text_of(self, learning_id: int) -> str | None:
-            return self._persisted_text
-
-        async def set_embedding(self, learning_id: int, vector: list[float]) -> None:
-            set_emb_calls.append((learning_id, vector))
-
-        async def find_relevant(self, *args: Any, **kwargs: Any) -> Any:
-            def _gen():
-                for item in self._keyword_items:
-                    self.keyword_yielded += 1
-                    yield item
-
-            return _gen()
-
-    st_empty = _StoreForMutations(persisted_text="")
-    dh_empty = DurableHybridLearningStore(st_empty, _SpyEmbed())  # type: ignore[arg-type]
+    st_empty = _HybridMutationStore(set_emb_calls, persisted_text="")
+    dh_empty = DurableHybridLearningStore(st_empty, _HybridSpyEmbed(embedded_texts))  # type: ignore[arg-type]
     assert await dh_empty.store(_learning(1)) == 42
     assert embedded_texts == [] and set_emb_calls == []
 
-    st_ok = _StoreForMutations(persisted_text="hello")
-    dh_ok = DurableHybridLearningStore(st_ok, _SpyEmbed())  # type: ignore[arg-type]
+    st_ok = _HybridMutationStore(set_emb_calls, persisted_text="hello")
+    dh_ok = DurableHybridLearningStore(st_ok, _HybridSpyEmbed(embedded_texts))  # type: ignore[arg-type]
     assert await dh_ok.store(_learning(1)) == 42
     assert embedded_texts == ["hello"] and len(set_emb_calls) == 1
 
-    dh_boom = DurableHybridLearningStore(st_ok, _SpyEmbed(boom=True))  # type: ignore[arg-type]
+    dh_boom = DurableHybridLearningStore(st_ok, _HybridSpyEmbed(embedded_texts, boom=True))  # type: ignore[arg-type]
     assert await dh_boom.store(_learning(1)) == 42
 
     # L114 (except Exception on find_relevant embedding) falls back to keyword results
-    st_fb = _StoreForMutations(keyword_items=[_learning(7)])
-    dh_fb = DurableHybridLearningStore(st_fb, _SpyEmbed(boom=True))  # type: ignore[arg-type]
+    st_fb = _HybridMutationStore(set_emb_calls, keyword_items=[_learning(7)])
+    dh_fb = DurableHybridLearningStore(st_fb, _HybridSpyEmbed(embedded_texts, boom=True))  # type: ignore[arg-type]
     assert [x.id for x in await dh_fb.find_relevant("q")] == [7]
 
     # L126/L130/L131/L133 dedup with id=None, duplicate from similar, duplicate inside keyword, and trailing distinct item
@@ -474,29 +479,32 @@ async def test_durable_hybrid_mutation_contracts() -> None:
     none_sim.id = None
     none_kw = _learning(2)
     none_kw.id = None
-    st_dedup = _StoreForMutations(
+    st_dedup = _HybridMutationStore(
+        set_emb_calls,
         similar=[none_sim, _learning(10)],
         keyword_items=[none_kw, _learning(10), _learning(20), _learning(20), _learning(30)],
     )
-    dh_dedup = DurableHybridLearningStore(st_dedup, _SpyEmbed())  # type: ignore[arg-type]
+    dh_dedup = DurableHybridLearningStore(st_dedup, _HybridSpyEmbed(embedded_texts))  # type: ignore[arg-type]
     merged = await dh_dedup.find_relevant("q", max_results=10)
     assert [x.id for x in merged] == [None, 10, None, 20, 30]
 
     # L128 (>= vs ==, >, is) & L129 (break vs continue stops consuming generator):
     # Case A: len(found) == max_results (2 == 2) -> stops after first yielded item (kills > and continue)
-    st_eq = _StoreForMutations(
+    st_eq = _HybridMutationStore(
+        set_emb_calls,
         similar=[_learning(1), _learning(2)],
         keyword_items=[_learning(3), _learning(4), _learning(5)],
     )
-    dh_eq = DurableHybridLearningStore(st_eq, _SpyEmbed())  # type: ignore[arg-type]
+    dh_eq = DurableHybridLearningStore(st_eq, _HybridSpyEmbed(embedded_texts))  # type: ignore[arg-type]
     assert [x.id for x in await dh_eq.find_relevant("q", max_results=2)] == [1, 2]
     assert st_eq.keyword_yielded == 1
 
     # Case B: len(found) > max_results (3 > 2) -> stops after first yielded item (kills == and is)
-    st_gt = _StoreForMutations(
+    st_gt = _HybridMutationStore(
+        set_emb_calls,
         similar=[_learning(1), _learning(2), _learning(3)],
         keyword_items=[_learning(4), _learning(5)],
     )
-    dh_gt = DurableHybridLearningStore(st_gt, _SpyEmbed())  # type: ignore[arg-type]
+    dh_gt = DurableHybridLearningStore(st_gt, _HybridSpyEmbed(embedded_texts))  # type: ignore[arg-type]
     assert [x.id for x in await dh_gt.find_relevant("q", max_results=2)] == [1, 2]
     assert st_gt.keyword_yielded == 1

@@ -16,6 +16,7 @@ import { CANONICAL_STAGE_COLUMNS, derivePolicyGateTier } from "../../lib/viewTem
 import type { WorkshopBacklogItem, WorkshopDataState } from "../../hooks/useWorkshopData";
 import { inferActorFromSource } from "../../hooks/useWorkshopData";
 import { useToast } from "../shared";
+import type { PendingMove } from "../../lib/workshopViewTypes";
 import {
   ActorBadge,
   AssistWalkthroughTip,
@@ -24,12 +25,6 @@ import {
   TierBadge,
   WaitAge,
 } from "./PresentationPrimitives";
-
-type PendingMove = {
-  item: WorkshopBacklogItem;
-  targetStatus: CanonicalBacklogStatus;
-  targetLabel: string;
-};
 
 export function StageBoardView({
   data,

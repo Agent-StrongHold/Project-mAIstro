@@ -549,13 +549,61 @@ class TestContextAssemblyMutationContracts:
         assert "entity: fallback_name (1 memories)" in lines
         assert sum(1 for ln in lines if "associated with:" in ln) == 1
 
+    class _FakeProjection:
+        def __init__(self, *, fail_recall: bool = False, fail_entity: bool = False) -> None:
+            self.fail_recall = fail_recall
+            self.fail_entity = fail_entity
+            self.seen_project_ids: list[str | None] = []
+            self.entities: list[object] = []
+
+        async def recall(self, *_a: object, **_kw: object) -> list[object]:
+            if self.fail_recall:
+                raise RuntimeError("recall-boom")
+            return []
+
+        async def entity_context(self, *, project_id: str | None = None) -> list[object]:
+            self.seen_project_ids.append(project_id)
+            if self.fail_entity:
+                raise RuntimeError("entity-boom")
+            return self.entities
+
+    class _FakeWM:
+        workspace_id = "ws-test"
+
+        def __init__(
+            self,
+            *,
+            hydrated: bool = True,
+            reason: str | None = None,
+            fail_rebuild: bool = False,
+            proj: Any = None,
+        ) -> None:
+            self.hydrated = hydrated
+            self._reason = reason
+            self.fail_rebuild = fail_rebuild
+            self._proj = proj
+            self.rebuild_count = 0
+
+        async def ensure_hydrated(self) -> bool:
+            return self.hydrated
+
+        def degraded_reason(self) -> str | None:
+            return self._reason
+
+        def projection(self) -> Any:
+            return self._proj
+
+        async def rebuild(self) -> None:
+            self.rebuild_count += 1
+            if self.fail_rebuild:
+                raise RuntimeError("rebuild-boom")
+
     async def test_kwonly_signatures_working_memory_degradation_and_rebuild_throttle(
         self,
         policy: DefaultContextAssemblyPolicy,
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-
         # Kill L129 (*, -> /,) on __init__
         with pytest.raises(TypeError):
             DefaultContextAssemblyPolicy(  # type: ignore[misc]
@@ -571,57 +619,8 @@ class TestContextAssemblyMutationContracts:
         clock = [100.0]
         monkeypatch.setattr("maistro.memory.context_assembly.time.monotonic", lambda: clock[0])
 
-        class _FakeProjection:
-            def __init__(self, *, fail_recall: bool = False, fail_entity: bool = False) -> None:
-                self.fail_recall = fail_recall
-                self.fail_entity = fail_entity
-                self.seen_project_ids: list[str | None] = []
-                self.entities: list[object] = []
-
-            async def recall(self, *_a: object, **_kw: object) -> list[object]:
-                if self.fail_recall:
-                    raise RuntimeError("recall-boom")
-                return []
-
-            async def entity_context(self, *, project_id: str | None = None) -> list[object]:
-                self.seen_project_ids.append(project_id)
-                if self.fail_entity:
-                    raise RuntimeError("entity-boom")
-                return self.entities
-
-        class _FakeWM:
-            workspace_id = "ws-test"
-
-            def __init__(
-                self,
-                *,
-                hydrated: bool = True,
-                reason: str | None = None,
-                fail_rebuild: bool = False,
-                proj: _FakeProjection | None = None,
-            ) -> None:
-                self.hydrated = hydrated
-                self._reason = reason
-                self.fail_rebuild = fail_rebuild
-                self._proj = proj or _FakeProjection()
-                self.rebuild_count = 0
-
-            async def ensure_hydrated(self) -> bool:
-                return self.hydrated
-
-            def degraded_reason(self) -> str | None:
-                return self._reason
-
-            def projection(self) -> _FakeProjection:
-                return self._proj
-
-            async def rebuild(self) -> None:
-                self.rebuild_count += 1
-                if self.fail_rebuild:
-                    raise RuntimeError("rebuild-boom")
-
         # 1. ensure_hydrated() == False with reason=None AND reason="disk full" (kills L246, L250, L366, L370)
-        wm_unhydrated_none = _FakeWM(hydrated=False, reason=None)
+        wm_unhydrated_none = self._FakeWM(hydrated=False, reason=None, proj=self._FakeProjection())
         p_uh = DefaultContextAssemblyPolicy(
             episodic_store=policy.episodic_store,
             outcome_store=policy.outcome_store,
@@ -637,7 +636,9 @@ class TestContextAssemblyMutationContracts:
             assert await p_uh.layer4("p") == ""
         assert caplog.text.count("no recorded reason") == 2
 
-        wm_unhydrated_msg = _FakeWM(hydrated=False, reason="pg-down")
+        wm_unhydrated_msg = self._FakeWM(
+            hydrated=False, reason="pg-down", proj=self._FakeProjection()
+        )
         p_uh.working_memory = wm_unhydrated_msg  # type: ignore[assignment]
         caplog.clear()
         with caplog.at_level("WARNING"):
@@ -654,8 +655,8 @@ class TestContextAssemblyMutationContracts:
 
         # 3. recall failure -> degrades to None + triggers rebuild; throttled for <60s; runs at ==60s
         #    (kills L262, L287-289, L295, L300, _WORKING_REBUILD_MIN_INTERVAL_S=59/61)
-        proj_fail = _FakeProjection(fail_recall=True, fail_entity=True)
-        wm_fail = _FakeWM(hydrated=True, reason=None, fail_rebuild=True, proj=proj_fail)
+        proj_fail = self._FakeProjection(fail_recall=True, fail_entity=True)
+        wm_fail = self._FakeWM(hydrated=True, reason=None, fail_rebuild=True, proj=proj_fail)
         p_fail = DefaultContextAssemblyPolicy(
             episodic_store=policy.episodic_store,
             outcome_store=policy.outcome_store,
@@ -686,7 +687,7 @@ class TestContextAssemblyMutationContracts:
         assert "corrupt-index" in caplog.text
 
         # Non-empty vs empty project_id forwarding in layer4 (kills L375 project_id or None -> and None)
-        proj_ok = _FakeProjection()
+        proj_ok = self._FakeProjection()
         proj_ok.entities = [
             SimpleNamespace(
                 entity=SimpleNamespace(label="G", name="g", mention_count=1),
@@ -694,7 +695,7 @@ class TestContextAssemblyMutationContracts:
                 memories=[],
             )
         ]
-        wm_ok = _FakeWM(hydrated=True, proj=proj_ok)
+        wm_ok = self._FakeWM(hydrated=True, proj=proj_ok)
         p_ok = DefaultContextAssemblyPolicy(
             episodic_store=policy.episodic_store,
             outcome_store=policy.outcome_store,

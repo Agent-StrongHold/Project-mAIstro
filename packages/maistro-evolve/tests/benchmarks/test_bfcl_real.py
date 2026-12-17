@@ -470,7 +470,9 @@ async def test_bfcl_real_mutation_contracts(
     # L386 official_comparable is False for split="train" (> "all") and split="aaa" (< "all") when unsampled & 0 errors
     for non_all in ("train", "aaa"):
         ticks2 = iter([10.0, 11.0])
-        monkeypatch.setattr(bfcl_real, "time", SimpleNamespace(monotonic=lambda: next(ticks2)))
+        monkeypatch.setattr(
+            bfcl_real, "time", SimpleNamespace(monotonic=lambda _t=ticks2: next(_t))
+        )
         res_na = await run_bfcl_real(
             make_genome(),
             lambda m, **k: _async_str("[]"),

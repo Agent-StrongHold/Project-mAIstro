@@ -200,11 +200,7 @@ class TestExportMutationContracts:
         assert "font-weight:b&quot;old;" in out
         assert "text-align:l&quot;eft" in out
 
-    def test_export_pptx_full_serialization_contract_with_stub_pptx(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        recorded_prs: list[Any] = []
-
+    def _install_stub_pptx(self, monkeypatch: pytest.MonkeyPatch, recorded_prs: list[Any]) -> None:
         class _FakeEmu(int):
             pass
 
@@ -311,6 +307,12 @@ class TestExportMutationContracts:
             ("pptx.util", mod_util),
         ]:
             monkeypatch.setitem(sys.modules, name, mod)
+
+    def test_export_pptx_full_serialization_contract_with_stub_pptx(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        recorded_prs: list[Any] = []
+        self._install_stub_pptx(monkeypatch, recorded_prs)
 
         # Empty pages raises ExporterDependencyError (kills `if not pages:` mutants)
         with pytest.raises(ExporterDependencyError, match="at least one page"):
