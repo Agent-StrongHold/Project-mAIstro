@@ -20,8 +20,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
+from services.event_fanout import publish_user_event
+from services.http_cache import apply_conditional_etag
 from services.profile_store import ProfilePersistenceError, ProfileSchemaError
 from services.request_principal import require_actor_id
 from services.workspace_preferences import PreferenceValueError
@@ -63,7 +65,7 @@ def _answer(record: Any) -> dict:
 
 
 @router.get("")
-def get_profile(request: Request) -> dict:
+def get_profile(request: Request, response: Response) -> Any:
     from services import profile_store
 
     user_id = _user_id(request)
@@ -71,7 +73,7 @@ def get_profile(request: Request) -> dict:
         record = profile_store.load(user_id)
     except (ProfilePersistenceError, ProfileSchemaError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    return _answer(record)
+    return apply_conditional_etag(request, response, _answer(record))
 
 
 @router.put("")
@@ -100,6 +102,12 @@ def put_profile(body: ProfileBody, request: Request) -> dict:
                 value=body.preferences[key],
                 source="api",
             )
+    publish_user_event(
+        "profile.updated",
+        user_id,
+        version=str(record.revision),
+        detail={"op": "put"},
+    )
     return _answer(record)
 
 
@@ -131,6 +139,12 @@ def patch_profile(body: ProfileFieldBody, request: Request) -> dict:
         value=body.value,
         source="api",
     )
+    publish_user_event(
+        "profile.updated",
+        user_id,
+        version=str(record.revision),
+        detail={"op": "patch", "field": body.field[:64]},
+    )
     return _answer(record)
 
 
@@ -150,4 +164,10 @@ def delete_profile(request: Request) -> dict:
         existed = profile_store.delete(user_id)
     except ProfilePersistenceError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    publish_user_event(
+        "profile.updated",
+        user_id,
+        version="0",
+        detail={"op": "delete"},
+    )
     return {"deleted": existed}

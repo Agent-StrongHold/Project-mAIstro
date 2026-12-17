@@ -228,8 +228,11 @@ def test_effect_claim_revision_follows_the_chain_tip() -> None:
     # task-scoped elevation grant revision (#1239) appends past that as `077`,
     # and the discriminated invocation scope migration (#56) appends past that
     # as `078`, and Workspace-scoped Workshop Agent delegation grants (#2882,
-    # M1-C3) append past that as `079`.
-    assert directory.get_heads() == ["079"]
+    # M1-C3) append past that as `079`, and hive-conductor durable state for
+    # multi-pod deployments appends past that as `080`.
+    assert directory.get_heads() == ["080"]
+    assert directory.get_revision("080").down_revision == "079"
+    assert Path(directory.get_revision("080").path).name == "080_conductor_durable_state.py"
     assert directory.get_revision("079").down_revision == "078"
     assert (
         Path(directory.get_revision("079").path).name == "079_workshop_agent_delegation_grants.py"

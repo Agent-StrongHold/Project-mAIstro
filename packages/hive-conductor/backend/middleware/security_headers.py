@@ -36,18 +36,18 @@ from typing import TYPE_CHECKING
 
 from config import get_settings
 from services.csp_policy import conductor_policy
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from maistro.security.content_security_policy import ContentSecurityPolicy
 from maistro.security.transport import parse_trusted_proxies, request_is_https
 
 if TYPE_CHECKING:
     from starlette.requests import Request
-    from starlette.responses import Response
 
 
-def _is_https(request: Request) -> bool:
-    """True if the request really arrived over HTTPS.
+def _is_https_scope(scope: Scope) -> bool:
+    """True if the ASGI HTTP scope really arrived over HTTPS.
 
     The ASGI-reported scheme is fact. ``X-Forwarded-Proto`` is a *claim*, and
     this used to believe it from anyone — so any caller could send
@@ -60,6 +60,17 @@ def _is_https(request: Request) -> bool:
     an HSTS header that would force browsers to upgrade every future request is
     still what the gate is for.
     """
+    client = scope.get("client")
+    return request_is_https(
+        scheme=scope.get("scheme", "http"),
+        headers=Headers(scope=scope),
+        client_host=client[0] if client else None,
+        trusted_proxies=parse_trusted_proxies(get_settings().trusted_proxy_ips),
+    )
+
+
+def _is_https(request: Request) -> bool:
+    """Compatibility helper for callers passing a Starlette Request."""
     return request_is_https(
         scheme=request.url.scheme,
         headers=request.headers,
@@ -90,36 +101,40 @@ def _content_security_policy() -> tuple[ContentSecurityPolicy, bool]:
     )
 
 
-class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-    """Add security headers to every response."""
+class SecurityHeadersMiddleware:
+    """Pure-ASGI middleware adding security headers to every HTTP response."""
 
-    async def dispatch(
-        self,
-        request: Request,
-        call_next: RequestResponseEndpoint,
-    ) -> Response:
-        """Add security headers to every response."""
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
         # M0 containment for #482/#313 once short-circuited /v1/auth/register
         # here with an unconditional 403, until the M2 registration policy
         # existed. It exists now: `routes/auth.py` consults the durable policy
         # and fails closed (missing, corrupt, or mid-bootstrap records all read
-        # as "closed"), so this middleware returned to pure headers. Keeping a
-        # consult here would duplicate the decision — and could not read the
-        # invitation token in the body anyway, so it would refuse invitations
-        # the policy exists to allow. The one thing that must never reappear is
-        # an exemption for this path in AuthMiddleware's public route table
-        # that is not paired with the route-side policy check.
-        response: Response = await call_next(request)
+        # as "closed"), so this middleware returned to pure headers.
+        is_https = _is_https_scope(scope)
 
-        if _is_https(request):
-            response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        if "Referrer-Policy" not in response.headers:
-            response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        async def send_with_security_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                patched: Message = {**message, "headers": list(message.get("headers", []))}
+                headers = MutableHeaders(scope=patched)
+                if is_https:
+                    headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
+                headers["X-Frame-Options"] = "DENY"
+                headers["X-Content-Type-Options"] = "nosniff"
+                if "referrer-policy" not in headers:
+                    headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+                headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
 
-        policy, report_only = _content_security_policy()
-        response.headers[policy.header_name(report_only=report_only)] = policy.header_value()
+                policy, report_only = _content_security_policy()
+                headers[policy.header_name(report_only=report_only)] = policy.header_value()
+                await send(patched)
+                return
+            await send(message)
 
-        return response
+        await self.app(scope, receive, send_with_security_headers)

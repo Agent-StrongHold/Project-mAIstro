@@ -9,19 +9,21 @@ Protected ops require elevation bound to a task — permissions die with the tas
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
+import stores
 from config import get_settings, is_valid_oauth_provider_name
 from fastapi import Request
 from routes import auth as auth_routes
 from routes import setup as setup_routes
 from routes.audit import log_audit
 from services import authorization, voice_identity
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import JSONResponse, Response
+from starlette.types import Receive, Scope, Send
 
 from maistro.identity import Principal
 
@@ -141,6 +143,23 @@ def resolve_principal(
         return None
 
 
+async def resolve_principal_async(
+    cookies: Mapping[str, str],
+    authorization: str | None,
+    *,
+    refresh_activity: bool = False,
+) -> dict[str, Any] | None:
+    session_id = _session_id(cookies, authorization)
+    if not session_id:
+        return None
+    try:
+        return await auth_routes.get_current_user_async(
+            session_id, refresh_activity=refresh_activity
+        )
+    except Exception:
+        return None
+
+
 principal_has_permission = authorization.principal_has_permission
 
 
@@ -179,8 +198,42 @@ def origin_allowed(origin: str | None, host: str | None = None) -> bool:
     return False
 
 
-class AuthMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+class AuthMiddleware:
+    """Pure-ASGI auth & authorization middleware (zero BaseHTTPMiddleware overhead)."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        # SECURITY-REVIEW: Every HTTP request passes through the canonical
+        # session/role/elevation check before reaching any /v1/ handler.
+        request = Request(scope)
+        if getattr(stores._persisted, "bypass_local_cache", False):
+            rejection = await self._authorize_request_async(request)
+        else:
+            rejection = self._authorize_request(request)
+        if rejection is not None:
+            await rejection(scope, receive, send)
+            return
+
+        await self.app(scope, receive, send)
+
+    async def dispatch(
+        self,
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        """Direct Request/call_next entry point retained for unit tests."""
+        rejection = self._authorize_request(request)
+        if rejection is not None:
+            return rejection
+        return await call_next(request)
+
+    async def _authorize_request_async(self, request: Request) -> Response | None:
         path = request.url.path
 
         if (
@@ -189,7 +242,76 @@ class AuthMiddleware(BaseHTTPMiddleware):
             or any(_matches_public_prefix(path, p) for p in _PUBLIC_PREFIXES)
             or any(path.startswith(p) for p in _PUBLIC_PREFIXES_LOOSE)
         ):
-            return await call_next(request)
+            return None
+
+        if self._is_pre_setup_public(request.method, path):
+            return None
+
+        if request.method == "OPTIONS":
+            return None
+
+        if path.startswith("/v1/"):
+            user = await self._get_user_async(request)
+            if user is None:
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Authentication required"},
+                )
+
+            principal = Principal.from_legacy_dict(user)
+            request.state.principal = principal
+
+            if principal.is_admin and self._is_chat(path):
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "detail": "Admin account cannot use chat. Use your daily user account."
+                    },
+                )
+
+            if (
+                request.method == "GET"
+                and path.startswith("/v1/workspaces/persona-templates/")
+                and path.endswith("/feedback")
+                and not principal.is_admin
+            ):
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Admin permission required for persona-wide feedback"},
+                )
+
+            denial_detail = await asyncio.to_thread(
+                self._permission_denial, request, user, principal
+            )
+            if denial_detail is not None:
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": denial_detail},
+                )
+
+            session_id = getattr(request.state, "session_id", None)
+            if (
+                self._is_eligible_activity(request)
+                and session_id is not None
+                and not await auth_routes.refresh_session_activity_async(session_id)
+            ):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Authentication required"},
+                )
+
+        return None
+
+    def _authorize_request(self, request: Request) -> Response | None:
+        path = request.url.path
+
+        if (
+            path in _PUBLIC_EXACT
+            or _is_public_oauth_route(request.method, path)
+            or any(_matches_public_prefix(path, p) for p in _PUBLIC_PREFIXES)
+            or any(path.startswith(p) for p in _PUBLIC_PREFIXES_LOOSE)
+        ):
+            return None
 
         # The install wizard, setup wizard, and pre-setup model catalog APIs
         # are only public inside the pre-setup window (#287, #313): the wizard
@@ -199,14 +321,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # needs on both sides of that line stay public via _PUBLIC_EXACT, and
         # _setup_complete fails closed, so an unreadable setup state requires
         # auth.
-        if (
-            any(_matches_public_prefix(path, p) for p in _PRE_SETUP_PUBLIC_PREFIXES)
-            or _public_pre_setup_route(request.method, path)
-        ) and not self._setup_complete():
-            return await call_next(request)
+        if self._is_pre_setup_public(request.method, path):
+            return None
 
         if request.method == "OPTIONS":
-            return await call_next(request)
+            return None
 
         if path.startswith("/v1/"):
             # Resolve first without touching the session. A permission-denied
@@ -266,7 +385,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     content={"detail": "Authentication required"},
                 )
 
-        return await call_next(request)
+        return None
+
+    def _is_pre_setup_public(self, method: str, path: str) -> bool:
+        return (
+            any(_matches_public_prefix(path, p) for p in _PRE_SETUP_PUBLIC_PREFIXES)
+            or _public_pre_setup_route(method, path)
+        ) and not self._setup_complete()
 
     def _setup_complete(self) -> bool:
         try:
@@ -274,6 +399,24 @@ class AuthMiddleware(BaseHTTPMiddleware):
         except Exception:
             # Fail closed: if setup state can't be read, require auth.
             return True
+
+    async def _get_user_async(
+        self, request: Request, *, refresh_activity: bool = False
+    ) -> dict[str, Any] | None:
+        authorization = request.headers.get("Authorization")
+        session_id = _session_id(request.cookies, authorization)
+        user = await resolve_principal_async(
+            request.cookies,
+            authorization,
+            refresh_activity=refresh_activity,
+        )
+        if user is not None:
+            request.state.session_id = session_id
+            return user
+        request.state.session_id = None
+        if _matches_public_prefix(request.url.path, _VOICE_PREFIX):
+            return voice_identity.principal_for(authorization)
+        return None
 
     def _get_user(
         self, request: Request, *, refresh_activity: bool = False

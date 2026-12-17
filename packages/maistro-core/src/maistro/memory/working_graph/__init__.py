@@ -38,6 +38,13 @@ from maistro.memory.working_graph.hydration import (
     WorkingMemorySource,
 )
 from maistro.memory.working_graph.manager import WorkspaceWorkingMemoryManager
+from maistro.memory.working_graph.session_manager import (
+    RehydrateScope,
+    SessionMemoryLimitError,
+    SessionWorkingSet,
+    SessionWorkingSetManager,
+    SessionWorkingSetStats,
+)
 from maistro.memory.working_graph.store import WorkspaceWorkingMemory
 from maistro.memory.working_graph.types import (
     BackendUnavailableError,
@@ -67,10 +74,15 @@ __all__ = [
     "ForeignWorkspaceError",
     "GraphContext",
     "NodeKind",
+    "RehydrateScope",
     "RunProvenanceHydrationSource",
     "RunProvenanceRecord",
     "RunProvenanceSource",
     "ScopeSelection",
+    "SessionMemoryLimitError",
+    "SessionWorkingSet",
+    "SessionWorkingSetManager",
+    "SessionWorkingSetStats",
     "TerminologyHydrationSource",
     "TerminologyRecord",
     "TerminologySource",

@@ -6,6 +6,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ElevationProvider } from "./components/Elevation";
 import { PermissionBoundary } from "./components/Authorization";
 import { AuthorizationProvider } from "./context/AuthorizationContext";
+import { EventStreamProvider } from "./context/EventStreamContext";
 import { ProjectProvider } from "./context/ProjectContext";
 import { Onboarding } from "./components/Onboarding";
 import { ToastProvider } from "./components/shared";
@@ -157,17 +158,19 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
 
   return (
     <UserCtx.Provider value={user}>
-      <AuthorizationProvider>
-        <WorkspaceProvider>
-          {/* #2553: canonical Project tabs. The tree belongs to the active
-              Workspace, so it mounts inside the Workspace context and is
-              never a second Workspace selector. */}
-          <ProjectProvider>
-            <OnboardingGate />
-            {children}
-          </ProjectProvider>
-        </WorkspaceProvider>
-      </AuthorizationProvider>
+      <EventStreamProvider enabled={Boolean(user)}>
+        <AuthorizationProvider>
+          <WorkspaceProvider>
+            {/* #2553: canonical Project tabs. The tree belongs to the active
+                Workspace, so it mounts inside the Workspace context and is
+                never a second Workspace selector. */}
+            <ProjectProvider>
+              <OnboardingGate />
+              {children}
+            </ProjectProvider>
+          </WorkspaceProvider>
+        </AuthorizationProvider>
+      </EventStreamProvider>
     </UserCtx.Provider>
   );
 }

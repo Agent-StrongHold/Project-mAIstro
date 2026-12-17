@@ -1,26 +1,98 @@
-"""In-memory rate limiter: sliding window counter per key.
+"""Protocol-driven rate limiters: InMemory, PostgreSQL, and optional Redis.
 
-Uses a deque of timestamps per key. Each check prunes expired entries,
-then counts remaining. O(1) amortized per check.
-
-Enforces both RPM (requests per minute) and burst limits.
+Provides both:
+- The ``RateLimiterBackend`` protocol (``check_and_increment`` + ``reset``)
+  for cluster-wide multi-pod rate limiting and auth throttling across
+  PostgreSQL (``PostgresRateLimiter``), optional Redis (``RedisRateLimiter``),
+  and single-node in-memory deployments (``InMemoryRateLimiter``).
+- The legacy ``InMemoryRateLimiter.check`` / ``record`` sliding-window API
+  used by ``RateLimitMiddleware`` for backwards compatibility.
 """
 
 from __future__ import annotations
 
+import math
 import time
 from collections import defaultdict, deque
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Protocol, runtime_checkable
 
 from maistro.security._types import RateLimitConfig
 
+try:
+    import redis.asyncio as _redis_async  # type: ignore[import-not-found]
+except ImportError:
+    _redis_async = None
+
 _KEY_EVICTION_AGE_S = 300
 _EVICTION_INTERVAL = 1000
+_MAX_BUCKET_KEYS = 10_000
+
+_PG_INCREMENT_SQL = """
+INSERT INTO conductor_rate_limit_windows
+    (bucket_key, window_start, count, expires_at)
+VALUES ($1, $2, 1, $3)
+ON CONFLICT (bucket_key, window_start) DO UPDATE
+    SET count = conductor_rate_limit_windows.count + 1,
+        expires_at = GREATEST(conductor_rate_limit_windows.expires_at, EXCLUDED.expires_at)
+RETURNING count
+"""
+
+_PG_PRUNE_SQL = "DELETE FROM conductor_rate_limit_windows WHERE expires_at <= $1"
+_PG_RESET_KEY_SQL = "DELETE FROM conductor_rate_limit_windows WHERE bucket_key = $1"
+_PG_RESET_ALL_SQL = "DELETE FROM conductor_rate_limit_windows"
+
+# Atomic fixed-window increment + expiry in one Redis round-trip so a pod crash
+# between INCR and PEXPIRE can never leak a permanent key.
+_REDIS_INCR_EXPIRE_LUA = """
+local current = redis.call('INCR', KEYS[1])
+if current == 1 then
+    redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+local pttl = redis.call('PTTL', KEYS[1])
+return {current, pttl}
+"""
+
+
+@dataclass(frozen=True)
+class RateLimitDecision:
+    """Outcome of a single ``RateLimiterBackend.check_and_increment`` call."""
+
+    allowed: bool
+    remaining: int
+    reset_after_seconds: float
+    retry_after_seconds: float
+
+
+@runtime_checkable
+class RateLimiterBackend(Protocol):
+    """Async rate-limiting backend shared across services and deployment tiers."""
+
+    async def check_and_increment(
+        self,
+        key: str,
+        limit: int,
+        window_seconds: float,
+    ) -> RateLimitDecision:
+        """Atomically evaluate and increment the bucket for ``key``."""
+        ...
+
+    async def reset(self, key: str | None = None) -> None:
+        """Clear one bucket key or all tracked buckets when ``key`` is ``None``."""
+        ...
 
 
 class InMemoryRateLimiter:
-    """Sliding window rate limiter."""
+    """Bounded in-memory sliding-window rate limiter (laptop / mini-PC default)."""
 
-    def __init__(self, config: RateLimitConfig | None = None) -> None:
+    def __init__(
+        self,
+        config: RateLimitConfig | None = None,
+        *,
+        clock: Callable[[], float] | None = None,
+        max_keys: int = _MAX_BUCKET_KEYS,
+    ) -> None:
         if config is None:
             config = RateLimitConfig()
         cfg = config
@@ -30,8 +102,15 @@ class InMemoryRateLimiter:
         self._window = 60.0
         self._burst_window = 1.0
         self._windows: dict[str, deque[float]] = defaultdict(deque)
+        self._buckets: dict[str, deque[float]] = {}
+        self._bucket_touched: dict[str, float] = {}
+        self._max_keys = max(1, max_keys)
+        self._clock = clock
         self._check_count = 0
         self._last_eviction = time.monotonic()
+
+    def _now(self) -> float:
+        return self._clock() if self._clock is not None else time.monotonic()
 
     async def check(self, key: str) -> tuple[bool, dict[str, str]]:
         if not self._enabled:
@@ -74,6 +153,86 @@ class InMemoryRateLimiter:
             return
         self._windows[key].append(time.monotonic())
 
+    async def check_and_increment(
+        self,
+        key: str,
+        limit: int,
+        window_seconds: float,
+    ) -> RateLimitDecision:
+        """Sliding-window check-and-increment with bounded key storage."""
+        if window_seconds <= 0:
+            raise ValueError("window_seconds must be positive")
+        if not self._enabled:
+            return RateLimitDecision(
+                allowed=True,
+                remaining=max(limit, 0),
+                reset_after_seconds=window_seconds,
+                retry_after_seconds=0.0,
+            )
+        if limit <= 0:
+            return RateLimitDecision(
+                allowed=False,
+                remaining=0,
+                reset_after_seconds=window_seconds,
+                retry_after_seconds=window_seconds,
+            )
+
+        now = self._now()
+        bucket = self._buckets.get(key)
+        if bucket is not None:
+            cutoff = now - window_seconds
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            if not bucket:
+                self._buckets.pop(key, None)
+                self._bucket_touched.pop(key, None)
+                bucket = None
+
+        if bucket is not None and len(bucket) >= limit:
+            reset_after = max(0.0, window_seconds - (now - bucket[0]))
+            self._bucket_touched[key] = now
+            return RateLimitDecision(
+                allowed=False,
+                remaining=0,
+                reset_after_seconds=reset_after,
+                retry_after_seconds=reset_after,
+            )
+
+        if bucket is None:
+            self._evict_buckets_if_full()
+            bucket = deque()
+            self._buckets[key] = bucket
+
+        bucket.append(now)
+        self._bucket_touched[key] = now
+        remaining = max(limit - len(bucket), 0)
+        reset_after = max(0.0, window_seconds - (now - bucket[0]))
+        return RateLimitDecision(
+            allowed=True,
+            remaining=remaining,
+            reset_after_seconds=reset_after,
+            retry_after_seconds=0.0,
+        )
+
+    async def reset(self, key: str | None = None) -> None:
+        if key is None:
+            self._windows.clear()
+            self._buckets.clear()
+            self._bucket_touched.clear()
+            return
+        self._windows.pop(key, None)
+        self._buckets.pop(key, None)
+        self._bucket_touched.pop(key, None)
+
+    def _evict_buckets_if_full(self) -> None:
+        if len(self._buckets) < self._max_keys:
+            return
+        drop_count = max(1, self._max_keys // 10)
+        oldest = sorted(self._bucket_touched.items(), key=lambda item: item[1])
+        for old_key, _ in oldest[:drop_count]:
+            self._buckets.pop(old_key, None)
+            self._bucket_touched.pop(old_key, None)
+
     def _evict_stale_keys(self, now: float) -> None:
         self._check_count = 0
         self._last_eviction = now
@@ -81,3 +240,187 @@ class InMemoryRateLimiter:
         stale_keys = [k for k, v in self._windows.items() if not v or v[-1] < eviction_cutoff]
         for k in stale_keys:
             del self._windows[k]
+
+
+class PostgresRateLimiter:
+    """Multi-pod rate limiter backed by PostgreSQL ``conductor_rate_limit_windows``."""
+
+    def __init__(
+        self,
+        pool: Any,
+        *,
+        clock: Callable[[], float] | None = None,
+        prune_interval: int = 256,
+    ) -> None:
+        self._pool = pool
+        self._clock = clock or time.time
+        self._prune_interval = max(1, prune_interval)
+        self._calls = 0
+
+    async def check_and_increment(
+        self,
+        key: str,
+        limit: int,
+        window_seconds: float,
+    ) -> RateLimitDecision:
+        if window_seconds <= 0:
+            raise ValueError("window_seconds must be positive")
+        if limit <= 0:
+            return RateLimitDecision(
+                allowed=False,
+                remaining=0,
+                reset_after_seconds=window_seconds,
+                retry_after_seconds=window_seconds,
+            )
+
+        now = float(self._clock())
+        window_start = math.floor(now / window_seconds) * window_seconds
+        expires_at = window_start + window_seconds
+        reset_after = max(0.0, expires_at - now)
+
+        self._calls += 1
+        should_prune = self._calls >= self._prune_interval
+        if should_prune:
+            self._calls = 0
+
+        async with self._pool.acquire() as conn:
+            count_raw = await conn.fetchval(_PG_INCREMENT_SQL, key, window_start, expires_at)
+            count = int(count_raw)
+            if should_prune:
+                await conn.execute(_PG_PRUNE_SQL, now)
+
+        if count <= limit:
+            return RateLimitDecision(
+                allowed=True,
+                remaining=max(limit - count, 0),
+                reset_after_seconds=reset_after,
+                retry_after_seconds=0.0,
+            )
+        return RateLimitDecision(
+            allowed=False,
+            remaining=0,
+            reset_after_seconds=reset_after,
+            retry_after_seconds=reset_after,
+        )
+
+    async def reset(self, key: str | None = None) -> None:
+        async with self._pool.acquire() as conn:
+            if key is None:
+                await conn.execute(_PG_RESET_ALL_SQL)
+            else:
+                await conn.execute(_PG_RESET_KEY_SQL, key)
+
+
+class RedisRateLimiter:
+    """Optional high-scale rate limiter backed by Redis (``REDIS_URL``)."""
+
+    def __init__(
+        self,
+        redis_url: str | None = None,
+        *,
+        client: Any | None = None,
+        key_prefix: str = "maistro:rl",
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        if client is not None:
+            self._client = client
+            self._owns_client = False
+        else:
+            if not redis_url:
+                raise ValueError("redis_url or client is required for RedisRateLimiter")
+            if _redis_async is None:
+                raise RuntimeError(
+                    "RedisRateLimiter requires the optional 'redis' package "
+                    "(install with `pip install redis`)."
+                )
+            self._client = _redis_async.from_url(redis_url, decode_responses=False)
+            self._owns_client = True
+        self._key_prefix = key_prefix.rstrip(":")
+        self._clock = clock or time.time
+
+    async def check_and_increment(
+        self,
+        key: str,
+        limit: int,
+        window_seconds: float,
+    ) -> RateLimitDecision:
+        if window_seconds <= 0:
+            raise ValueError("window_seconds must be positive")
+        if limit <= 0:
+            return RateLimitDecision(
+                allowed=False,
+                remaining=0,
+                reset_after_seconds=window_seconds,
+                retry_after_seconds=window_seconds,
+            )
+
+        now = float(self._clock())
+        window_start = int(math.floor(now / window_seconds) * window_seconds)
+        redis_key = f"{self._key_prefix}:{key}:{window_start}"
+        ttl_ms = max(1, math.ceil(window_seconds * 1000))
+
+        raw_result = await self._client.eval(_REDIS_INCR_EXPIRE_LUA, 1, redis_key, ttl_ms)
+        count = int(raw_result[0])
+        pttl_ms = int(raw_result[1])
+        reset_after = (
+            max(0.0, pttl_ms / 1000.0)
+            if pttl_ms > 0
+            else max(0.0, (window_start + window_seconds) - now)
+        )
+
+        if count <= limit:
+            return RateLimitDecision(
+                allowed=True,
+                remaining=max(limit - count, 0),
+                reset_after_seconds=reset_after,
+                retry_after_seconds=0.0,
+            )
+        return RateLimitDecision(
+            allowed=False,
+            remaining=0,
+            reset_after_seconds=reset_after,
+            retry_after_seconds=reset_after,
+        )
+
+    async def reset(self, key: str | None = None) -> None:
+        pattern = f"{self._key_prefix}:*" if key is None else f"{self._key_prefix}:{key}:*"
+        keys: list[Any] = []
+        async for found in self._client.scan_iter(match=pattern):
+            keys.append(found)
+        if keys:
+            await self._client.delete(*keys)
+
+    async def aclose(self) -> None:
+        if self._owns_client and hasattr(self._client, "aclose"):
+            await self._client.aclose()
+
+
+def create_rate_limiter_backend(
+    *,
+    pool: Any | None = None,
+    redis_url: str | None = None,
+    config: RateLimitConfig | None = None,
+    key_prefix: str = "maistro:rl",
+) -> RateLimiterBackend:
+    """Select the rate-limiter backend for the active deployment tier.
+
+    Priority:
+    1. ``redis_url`` (optional high-scale multi-pod tier)
+    2. ``pool`` (PostgreSQL multi-pod default)
+    3. ``InMemoryRateLimiter`` (laptop / mini-PC default)
+    """
+    if redis_url and redis_url.strip():
+        return RedisRateLimiter(redis_url=redis_url.strip(), key_prefix=key_prefix)
+    if pool is not None:
+        return PostgresRateLimiter(pool=pool)
+    return InMemoryRateLimiter(config=config)
+
+
+__all__ = [
+    "InMemoryRateLimiter",
+    "PostgresRateLimiter",
+    "RateLimitDecision",
+    "RateLimiterBackend",
+    "RedisRateLimiter",
+    "create_rate_limiter_backend",
+]

@@ -69,6 +69,7 @@ from maistro.memory.working.manager import (
 from maistro.memory.working.projection import WorkingMemoryManager
 from maistro.memory.working.wiring import wire_working_memory
 from maistro.memory.working_graph.manager import WorkspaceWorkingMemoryManager
+from maistro.memory.working_graph.session_manager import SessionWorkingSetManager
 from maistro.memory.working_graph.wiring import (
     build_workspace_working_memory,
     working_memory_context_message,
@@ -437,6 +438,12 @@ class Container:
     #: ``None`` for a Container built by hand: those dispatch exactly as
     #: before, the seam adds context, it never gates a turn.
     working_memory: WorkspaceWorkingMemoryManager | None = None
+    #: Per-Session read/write working-set manager (ADR-121626-1bd9, amending
+    #: ADR-082226-5104 §5): isolated pure-Python working sets keyed by
+    #: ``(workspace_id, session_id)`` with bounded LRU/idle-TTL/RAM caps and
+    #: batched idempotent consolidation into ``episodic_store`` on close,
+    #: eviction, periodic checkpoints, and graceful shutdown in ``aclose()``.
+    session_working_sets: SessionWorkingSetManager | None = None
     agents: dict[str, Agent] = field(default_factory=dict)
     audit_log: AuditLog | None = None
     conduit: Any = None
@@ -720,6 +727,16 @@ class Container:
             from maistro.capabilities.provider_adapters import release_default_adapter_catalog
 
             release_default_adapter_catalog(self.provider_adapter_catalog)
+        if self.session_working_sets is not None:
+            # Flush and close all dirty per-session working sets BEFORE
+            # releasing DB pools/connections so batched consolidation writes
+            # land durably in PostgreSQL/SQLite (ADR-121626-1bd9).
+            try:
+                await self.session_working_sets.close_all()
+            except Exception:
+                logger.exception(
+                    "container: session working sets did not flush cleanly on shutdown"
+                )
         if self.working_log is not None:
             # Release the working-memory graphs the container took (#301):
             # they are process-local caches over the durable observation log,
@@ -3160,6 +3177,12 @@ async def create_container(
             projects=project_scope_store,
             runs=run_store,
         )
+        # Per-Session read/write ephemeral working-set manager (ADR-121626-1bd9):
+        # pure-Python per-(workspace_id, session_id) working sets backed by the
+        # canonical episodic store, flushed on close/eviction/checkpoint/aclose().
+        session_working_sets = SessionWorkingSetManager(
+            durable_store=episodic_store,
+        )
 
         router = RouterEngine()
         classifier = ClassifierEngine()
@@ -3567,6 +3590,7 @@ async def create_container(
             task_acceptance_policy=task_acceptance_policy,
             context_assembly_policy=context_assembly_policy,
             working_memory=working_memory,
+            session_working_sets=session_working_sets,
             agents=agents,
             audit_log=audit_log,
             extension_health_store=extension_health_store,

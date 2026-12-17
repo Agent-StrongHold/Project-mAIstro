@@ -449,6 +449,9 @@ class Settings(BaseSettings):
 
     rate_limit_per_minute: int = BASELINE_RATE_LIMIT_PER_MINUTE
     rate_limit_burst: int = BASELINE_RATE_LIMIT_BURST
+    # Optional Redis for the replica-shared rate limiter (REDIS_URL). Empty keeps
+    # the PostgreSQL window table when a run-store pool exists.
+    redis_url: str = ""
     circuit_breaker_failure_threshold: int = BASELINE_CIRCUIT_FAILURE_THRESHOLD
     circuit_breaker_recovery_timeout_s: float = BASELINE_CIRCUIT_RECOVERY_TIMEOUT_S
     # Upper bound on distinct LLM failure domains tracked by the per-provider

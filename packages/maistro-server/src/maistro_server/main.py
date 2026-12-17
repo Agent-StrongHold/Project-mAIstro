@@ -35,6 +35,7 @@ from maistro.observability.logging import configure_logging
 from maistro.observability.middleware import RequestIDMiddleware
 from maistro.runs.store_boundary import RunStoreBoundary
 from maistro.security.outbound import configure_outbound_policy, configured_endpoints
+from maistro.security.rate_limiter import create_rate_limiter_backend
 from maistro.tasks.execution import DEFAULT_TASK_LEASE_TTL, TaskAttemptExecutor
 from maistro.tasks.http_contract import (
     IDEMPOTENCY_KEY_HEADER,
@@ -77,8 +78,15 @@ from maistro_server.api.auth import (
     invalid_api_key_entries,
 )
 from maistro_server.api.chat_completions import RUN_ID_HEADER
-from maistro_server.api.middleware import PayloadSizeLimitMiddleware, SecurityHeadersMiddleware
-from maistro_server.api.rate_limit import RateLimitMiddleware
+from maistro_server.api.middleware import (
+    NonSSEGZipMiddleware,
+    PayloadSizeLimitMiddleware,
+    SecurityHeadersMiddleware,
+)
+from maistro_server.api.rate_limit import (
+    RateLimitMiddleware,
+    configure_shared_rate_limit_backend,
+)
 from maistro_server.api.schemas import ErrorDetail, ErrorResponse
 from maistro_server.conductor_agent import CONDUCTOR_AGENT_NAME, ConductorAgent
 from maistro_server.startup import StartupPhase, get_startup_phase, set_startup_phase
@@ -674,6 +682,15 @@ async def _drain_queue_singleton() -> None:
         await logger.awarning("task_receipt_drain_on_shutdown_failed", exc_info=True)
 
 
+def _configure_shared_rate_limiting(spine_pool: Any | None, redis_url: str | None) -> None:
+    """Share rate-limit windows across replicas when the run-store pool exists."""
+    if spine_pool is None:
+        return
+    configure_shared_rate_limit_backend(
+        create_rate_limiter_backend(pool=spine_pool, redis_url=redis_url or None)
+    )
+
+
 @asynccontextmanager
 async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Start/stop the background task runner with the app lifecycle."""
@@ -734,6 +751,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # rather than leaving a run_id that silently stops resolving to be
     # discovered.
     spine_pool = await _run_store_pool()
+    _configure_shared_rate_limiting(spine_pool, settings.redis_url)
     # One Container, and the spine comes *from* it (ADR-082426-2192, #142).
     # `create_container` wires `wire_execution_spine` and `wire_chat_admission`
     # itself, so calling either here as well would give this process two
@@ -1054,6 +1072,10 @@ app.add_middleware(
         "/a2a",
     ),
 )
+
+# Non-SSE gzip compression — compresses JSON/text responses >= 1 KB while
+# strictly passing `text/event-stream` and already-encoded payloads untouched.
+app.add_middleware(NonSSEGZipMiddleware)
 
 # Security headers — the true outermost middleware (added last), so headers
 # land on every response, including early rejections from the middlewares

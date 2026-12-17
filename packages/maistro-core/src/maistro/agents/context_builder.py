@@ -13,6 +13,7 @@ reachable at all.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import TYPE_CHECKING, Any
@@ -144,13 +145,27 @@ class ContextBuilder:
                     system_token_budget,
                 )
 
-        if learning_store and identity.memory_config.get("learnings") and budget_chars > 0:
-            promoted = await learning_store.get_promoted(
-                org_id=org_id,
-                team_id=team_id,
-                user_id=user_id,
-                agent_id=agent_id,
+        if budget_chars > 0:
+            user_text = _latest_user_text(messages)
+            learnings_store = (
+                learning_store
+                if (learning_store and identity.memory_config.get("learnings"))
+                else None
             )
+            promoted, relevant, assembled_memory = await _fetch_context_sources(
+                learning_store=learnings_store,
+                context_assembly_policy=context_assembly_policy,
+                user_text=user_text,
+                agent_id=agent_id,
+                user_id=user_id,
+                team_id=team_id,
+                org_id=org_id,
+                project_id=project_id,
+                run_id=run_id,
+                session_id=session_id,
+                budget_tokens=budget_chars // _CHARS_PER_TOKEN,
+            )
+
             budget_chars = _apply_learnings(
                 promoted,
                 kind="promoted",
@@ -160,50 +175,113 @@ class ContextBuilder:
                 kept_ids=kept_ids,
             )
 
-        user_text = ""
-        for msg in reversed(messages):
-            if msg.get("role") == "user":
-                user_text = str(msg.get("content", ""))
-                break
+            if budget_chars > 0:
+                budget_chars = _apply_learnings(
+                    relevant,
+                    kind="matched",
+                    use_rca_prefix=False,
+                    budget_chars=budget_chars,
+                    system_parts=system_parts,
+                    kept_ids=kept_ids,
+                )
 
-        if (
-            learning_store
-            and user_text
-            and identity.memory_config.get("learnings")
-            and budget_chars > 0
-        ):
-            relevant = await learning_store.find_relevant(
-                user_text,
-                agent_id=agent_id,
-                user_id=user_id,
-                team_id=team_id,
-                org_id=org_id,
-            )
-            budget_chars = _apply_learnings(
-                relevant,
-                kind="matched",
-                use_rca_prefix=False,
-                budget_chars=budget_chars,
-                system_parts=system_parts,
-                kept_ids=kept_ids,
-            )
-
-        budget_chars = await _apply_memory(
-            context_assembly_policy,
-            project_id=project_id,
-            org_id=org_id,
-            run_id=run_id,
-            agent_id=agent_id,
-            session_id=session_id,
-            query=user_text,
-            budget_chars=budget_chars,
-            system_parts=system_parts,
-        )
+            if budget_chars > 0:
+                budget_chars = _append_memory_block(
+                    assembled_memory,
+                    budget_chars=budget_chars,
+                    system_parts=system_parts,
+                )
 
         result_messages = _assemble_messages(
             messages, system_parts, enable_cache_breakpoints=enable_cache_breakpoints
         )
         return result_messages, kept_ids
+
+
+def _latest_user_text(messages: list[dict[str, Any]]) -> str:
+    """Return the content of the most recent user message, or empty string."""
+    for msg in reversed(messages):
+        if msg.get("role") == "user":
+            return str(msg.get("content", ""))
+    return ""
+
+
+async def _empty_learnings() -> list[Any]:
+    return []
+
+
+async def _empty_memory() -> str:
+    return ""
+
+
+async def _fetch_context_sources(
+    *,
+    learning_store: LearningStore | None,
+    context_assembly_policy: ContextAssemblyPolicy | None,
+    user_text: str,
+    agent_id: str,
+    user_id: str,
+    team_id: str,
+    org_id: str,
+    project_id: str,
+    run_id: str,
+    session_id: str,
+    budget_tokens: int,
+) -> tuple[list[Any], list[Any], str]:
+    """Fetch promoted learnings, matched learnings, and episodic memory concurrently."""
+    promoted_coro = (
+        learning_store.get_promoted(
+            org_id=org_id,
+            team_id=team_id,
+            user_id=user_id,
+            agent_id=agent_id,
+        )
+        if learning_store is not None
+        else _empty_learnings()
+    )
+    relevant_coro = (
+        learning_store.find_relevant(
+            user_text,
+            agent_id=agent_id,
+            user_id=user_id,
+            team_id=team_id,
+            org_id=org_id,
+        )
+        if (learning_store is not None and user_text)
+        else _empty_learnings()
+    )
+    memory_coro = (
+        context_assembly_policy.assemble(
+            project_id=project_id,
+            run_id=run_id,
+            agent_id=agent_id,
+            org_id=org_id,
+            session_id=session_id,
+            budget_tokens=budget_tokens,
+            query=user_text,
+        )
+        if context_assembly_policy is not None
+        else _empty_memory()
+    )
+    promoted, relevant, assembled = await asyncio.gather(promoted_coro, relevant_coro, memory_coro)
+    return list(promoted), list(relevant), assembled
+
+
+def _append_memory_block(
+    assembled: str,
+    *,
+    budget_chars: int,
+    system_parts: list[str],
+) -> int:
+    """Neutralize delimiters and append an assembled memory block if it fits."""
+    if not assembled:
+        return budget_chars
+    block = f"<maistro:memory>\n{_neutralize_delimiters(assembled)}\n</maistro:memory>"
+    if len(block) > budget_chars:
+        logger.debug("Context budget: dropped the memory block (%d chars)", len(block))
+        return budget_chars
+    system_parts.append(block)
+    return budget_chars - len(block)
 
 
 async def _apply_memory(
@@ -247,14 +325,11 @@ async def _apply_memory(
         budget_tokens=budget_chars // _CHARS_PER_TOKEN,
         query=query,
     )
-    if not assembled:
-        return budget_chars
-    block = f"<maistro:memory>\n{_neutralize_delimiters(assembled)}\n</maistro:memory>"
-    if len(block) > budget_chars:
-        logger.debug("Context budget: dropped the memory block (%d chars)", len(block))
-        return budget_chars
-    system_parts.append(block)
-    return budget_chars - len(block)
+    return _append_memory_block(
+        assembled,
+        budget_chars=budget_chars,
+        system_parts=system_parts,
+    )
 
 
 def _apply_learnings(
@@ -296,24 +371,92 @@ def _assemble_messages(
     *,
     enable_cache_breakpoints: bool,
 ) -> list[dict[str, Any]]:
-    """Prepend the assembled system context to ``messages`` (merging into an
-    existing system message if present) and optionally inject cache breakpoints."""
-    assembled = "\n\n".join(system_parts)
-    result_messages = list(messages)
+    """Assemble stable soul prefix, conversation history, then dynamic learnings.
 
-    if assembled:
-        if result_messages and result_messages[0].get("role") == "system":
-            result_messages[0] = {
-                "role": "system",
-                "content": assembled + "\n\n" + result_messages[0]["content"],
-            }
-        else:
-            result_messages.insert(0, {"role": "system", "content": assembled})
+      Prefix-ordered assembly keeps provider prompt-cache breakpoints on stable
+    soul + history while per-turn learnings stay suffix-dynamic.
+    """
+    soul, conversation, dynamic_system = _split_system_context(messages, system_parts)
+    history, last_user, tail = _split_at_last_user(conversation)
+
+    if not history and dynamic_system:
+        soul = "\n\n".join(part for part in (soul, dynamic_system) if part)
+        dynamic_system = ""
+
+    result_messages: list[dict[str, Any]] = []
+    if soul:
+        result_messages.append({"role": "system", "content": soul})
+    result_messages.extend(history)
+    if dynamic_system:
+        result_messages.append({"role": "system", "content": dynamic_system})
+    if last_user is not None:
+        result_messages.append(last_user)
+    result_messages.extend(tail)
 
     if enable_cache_breakpoints:
         result_messages = inject_cache_breakpoints(result_messages)
+        _mark_history_cache_breakpoint(result_messages)
 
     return result_messages
+
+
+def _split_system_context(
+    messages: list[dict[str, Any]], system_parts: list[str]
+) -> tuple[str, list[dict[str, Any]], str]:
+    """Return (stable soul, conversation without its system message, dynamic system)."""
+    conversation = list(messages)
+    soul = system_parts[0] if system_parts else ""
+    if conversation and conversation[0].get("role") == "system":
+        existing_system = str(conversation[0].get("content", ""))
+        if existing_system:
+            soul = "\n\n".join(part for part in (soul, existing_system) if part)
+        conversation = conversation[1:]
+    dynamic_system = "\n\n".join(system_parts[1:]) if len(system_parts) > 1 else ""
+    return soul, conversation, dynamic_system
+
+
+def _split_at_last_user(
+    conversation: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None, list[dict[str, Any]]]:
+    """Return (history before the last user turn, that turn, messages after it)."""
+    last_user_idx = -1
+    for index, message in enumerate(conversation):
+        if message.get("role") == "user":
+            last_user_idx = index
+    if last_user_idx < 0:
+        return conversation, None, []
+    return (
+        conversation[:last_user_idx],
+        conversation[last_user_idx],
+        conversation[last_user_idx + 1 :],
+    )
+
+
+def _mark_history_cache_breakpoint(result_messages: list[dict[str, Any]]) -> None:
+    """Mark the last non-system message before the dynamic suffix as cacheable."""
+    if len(result_messages) <= 1:
+        return
+    history_end = len(result_messages) - 1
+    while history_end > 0 and result_messages[history_end].get("role") == "system":
+        history_end -= 1
+    if history_end <= 0:
+        return
+    cached = dict(result_messages[history_end])
+    content = cached.get("content")
+    if isinstance(content, str):
+        cached["content"] = [
+            {
+                "type": "text",
+                "text": content,
+                "cache_control": {"type": "ephemeral"},
+            }
+        ]
+    elif isinstance(content, list) and content:
+        blocks = [dict(block) for block in content]
+        if "cache_control" not in blocks[-1]:
+            blocks[-1]["cache_control"] = {"type": "ephemeral"}
+        cached["content"] = blocks
+    result_messages[history_end] = cached
 
 
 def inject_cache_breakpoints(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -14,10 +14,14 @@ from typing import Any
 
 import pytest
 
+import maistro.persistence.pg_learnings as pg_learnings_mod
 from maistro.memory.exposure import MemoryExposureMode, MemoryWriteDenied
 from maistro.memory.vectors import EMBEDDING_DIMENSIONS
 from maistro.observability.correlation import bind_execution_context
 from maistro.persistence.pg_learnings import (
+    _FIND_RELEVANT_CANDIDATE_CAP,
+    _LEARNING_COLUMNS,
+    _LEARNING_SELECT,
     _PG_INSERT_FIELDS,
     _SCHEMA_LOCK_KEY,
     PgLearningStore,
@@ -460,7 +464,11 @@ async def test_find_relevant_omits_agent_filter_when_agent_id_absent(
     await store.find_relevant("hello")
 
     call = conn.calls[0]
-    assert "agent_id" not in call.query
+    where_clause = call.query.split("WHERE", 1)[1]
+    assert "agent_id" not in where_clause
+    assert "SELECT *" not in call.query
+    assert "embedding" not in call.query
+    assert f"LIMIT {_FIND_RELEVANT_CANDIDATE_CAP}" in call.query
     # The scope predicate is NOT optional — omitting org_id means global scope,
     # not "no filter". H8: this query previously had no scope predicate at all.
     assert "AND org_id = $1" in call.query
@@ -780,7 +788,10 @@ async def test_get_promoted_omits_filter_when_task_type_absent(
     await store.get_promoted()
 
     call = conn.calls[0]
-    assert "category" not in call.query
+    where_clause = call.query.split("WHERE", 1)[1]
+    assert "category" not in where_clause
+    assert "SELECT *" not in call.query
+    assert "embedding" not in call.query
     assert "AND org_id = $1" in call.query
     assert call.args == ("",)
 
@@ -798,7 +809,8 @@ async def test_list_all_orders_by_id_desc_with_limit(
     await store.list_all(limit=50)
 
     call = conn.calls[0]
-    assert call.query == ("SELECT * FROM learnings WHERE org_id = $1 ORDER BY id DESC LIMIT $2")
+    assert call.query == f"{_LEARNING_SELECT} WHERE org_id = $1 ORDER BY id DESC LIMIT $2"
+    assert "embedding" not in call.query
     assert call.args == ("", 50)
 
 
@@ -1297,3 +1309,57 @@ async def test_promote_learning_is_denied_before_any_sql_under_system_managed(
         await store.promote_learning(41, org_id="org-g")
 
     assert conn.calls == []
+
+
+async def test_find_relevant_decodes_each_matching_row_once(
+    store: PgLearningStore, conn: FakeConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    decode_calls = 0
+    real_decode = pg_learnings_mod._row_to_learning
+
+    def _counting_decode(row: Any) -> Learning:
+        nonlocal decode_calls
+        decode_calls += 1
+        return real_decode(row)
+
+    monkeypatch.setattr(pg_learnings_mod, "_row_to_learning", _counting_decode)
+    conn.queue_fetch(
+        [
+            {"id": 1, "trigger_keys": ["alpha"], "learning": "match one"},
+            {"id": 2, "trigger_keys": ["alpha", "beta"], "learning": "match two"},
+            {"id": 3, "trigger_keys": ["unrelated"], "learning": "skip"},
+        ]
+    )
+
+    results = await store.find_relevant("alpha beta")
+    assert [r.id for r in results] == [2, 1]
+    assert decode_calls == 2
+
+
+async def test_all_learning_read_queries_use_explicit_columns_without_embedding(
+    store: PgLearningStore, conn: FakeConnection
+) -> None:
+    assert "embedding" not in _LEARNING_COLUMNS
+    assert "SELECT *" not in similarity_query(scoped_to_agent=True)
+    assert "embedding" not in similarity_query(scoped_to_agent=True).split("WHERE", 1)[0]
+
+    conn.queue_fetch([])
+    await store.find_relevant("foo")
+    conn.queue_fetch([])
+    await store.produced_by("run-1")
+    conn.queue_fetch([])
+    await store.list_ineffective(min_uses=2)
+    conn.queue_fetch([])
+    await store.check_auto_promotions()
+    conn.queue_fetchrow(None)
+    await store.promote_learning(1)
+    conn.queue_fetch([])
+    await store.get_promoted()
+    conn.queue_fetch([])
+    await store.list_all()
+
+    for call in conn.calls:
+        assert "SELECT *" not in call.query
+        assert "RETURNING *" not in call.query
+        select_or_returning = call.query.split("WHERE", 1)[0]
+        assert "embedding" not in select_or_returning

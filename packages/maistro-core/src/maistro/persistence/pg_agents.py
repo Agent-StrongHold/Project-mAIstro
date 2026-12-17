@@ -48,6 +48,28 @@ _COLUMNS = (
     "updated_at",
 )
 
+# Projection for AgentIdentity reads: excludes `soul` (fetched separately by
+# `souls()`), `created_at`, and `updated_at` to keep roster queries compact.
+_IDENTITY_COLUMNS = (
+    "name",
+    "version",
+    "description",
+    "model",
+    "model_fallbacks",
+    "model_constraints",
+    "tools",
+    "skills",
+    "rules",
+    "trust_tier",
+    "priority_tier",
+    "max_tool_rounds",
+    "reasoning_strategy",
+    "memory_config",
+    "provenance",
+    "active",
+)
+_IDENTITY_SELECT = f"SELECT {', '.join(_IDENTITY_COLUMNS)} FROM agents"
+
 _INSERT_SQL = text(
     """
     INSERT INTO agents (
@@ -93,7 +115,7 @@ class PgAgentRegistry:
         """List all active agents as :class:`AgentIdentity` objects."""
         async with AsyncSession(self._engine) as session:
             result = await session.execute(
-                text("SELECT * FROM agents WHERE active = TRUE ORDER BY name"),
+                text(f"{_IDENTITY_SELECT} WHERE active = TRUE ORDER BY name"),
             )
             rows = result.mappings().all()
             return [_coerce_row(r) for r in rows]
@@ -102,7 +124,7 @@ class PgAgentRegistry:
         """Get a single agent by name, or ``None`` if absent."""
         async with AsyncSession(self._engine) as session:
             result = await session.execute(
-                text("SELECT * FROM agents WHERE name = :name"),
+                text(f"{_IDENTITY_SELECT} WHERE name = :name"),
                 {"name": name},
             )
             row = result.mappings().first()

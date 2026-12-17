@@ -21,6 +21,7 @@ would run the real lifespan, which starts a Foundation against the host.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import multiprocessing
@@ -132,14 +133,16 @@ def _durable_registration_worker(db_path: str, barrier: Any, outcomes: Any, work
     )
     response = Response()
     try:
-        auth_routes.register(
-            auth_routes.RegisterBody(
-                username="cross-process-name",
-                password="securepass1",
-                confirm_password="securepass1",
-            ),
-            request,
-            response,
+        asyncio.run(
+            auth_routes.register(
+                auth_routes.RegisterBody(
+                    username="cross-process-name",
+                    password="securepass1",
+                    confirm_password="securepass1",
+                ),
+                request,
+                response,
+            )
         )
     except HTTPException as exc:
         outcomes.put(exc.status_code)

@@ -13,7 +13,12 @@ from typing import Any
 import pytest
 
 from maistro.memory.exposure import MemoryExposureMode
-from maistro.persistence.pg_outcomes import PgOutcomeStore, _load_tool_calls, _row_to_outcome
+from maistro.persistence.pg_outcomes import (
+    _OUTCOME_SELECT,
+    PgOutcomeStore,
+    _load_tool_calls,
+    _row_to_outcome,
+)
 from maistro.types.memory import Outcome
 
 
@@ -482,7 +487,8 @@ async def test_get_experience_context_formats_failure_lines(
     result = await store.get_experience_context("coding", tool_name="bash", limit=2)
 
     call = conn.calls[0]
-    assert call.query.strip().startswith("SELECT * FROM outcomes")
+    assert call.query.strip().startswith(_OUTCOME_SELECT)
+    assert "SELECT *" not in call.query
     assert "success = false" in call.query
     assert call.args[0] == "coding"
     # `tool_name` is a JSONB containment predicate, not a string match, so a
@@ -555,7 +561,9 @@ async def test_list_outcomes_without_task_type_uses_limit_placeholder_2(
     await store.list_outcomes(days=3, limit=10)
 
     call = conn.calls[0]
-    assert "task_type" not in call.query
+    where_clause = call.query.split("WHERE", 1)[1]
+    assert "task_type" not in where_clause
+    assert "SELECT *" not in call.query
     assert "LIMIT $2" in call.query
     assert call.args[1] == 10
 

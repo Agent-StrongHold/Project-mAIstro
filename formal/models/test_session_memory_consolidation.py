@@ -62,6 +62,11 @@ from maistro.memory.types import (
     MemoryScope,
     MemoryTier,
 )
+from maistro.memory.working_graph import (
+    RehydrateScope,
+    SessionMemoryLimitError,
+    SessionWorkingSetManager,
+)
 from maistro.persistence.sqlite_episodic import SqliteEpisodicStore
 
 _SESSIONS = ("sess-alpha", "sess-beta", "sess-gamma")
@@ -407,5 +412,308 @@ async def test_concurrent_16_session_live_writes_and_close_consolidation_storm(
         row = await cursor.fetchone()
         assert row is not None
         assert row[0] == total_deleted
+    finally:
+        await conn.close()
+
+
+# ---------------------------------------------------------------------------
+# I38 Extension (ADR-121626-1bd9): Bounded SessionWorkingSetManager stateful model
+# ---------------------------------------------------------------------------
+
+_MANAGED_SESSIONS = ("ms-alpha", "ms-beta", "ms-gamma", "ms-delta")
+_MANAGED_ORG = {
+    "ms-alpha": "org-a",
+    "ms-beta": "org-b",
+    "ms-gamma": "org-a",
+    "ms-delta": "org-b",
+}
+_MANAGED_WORKSPACE = {
+    "ms-alpha": "ws-a",
+    "ms-beta": "ws-b",
+    "ms-gamma": "ws-a",
+    "ms-delta": "ws-b",
+}
+
+
+class _ManagedSessionWorkingSetMachine(RuleBasedStateMachine):
+    """I38 stateful model for bounded SessionWorkingSetManager (LRU, idle TTL, RAM cap, shutdown)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._loop = asyncio.new_event_loop()
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self._db_path = Path(self._tmpdir.name) / "managed_working_sets.sqlite3"
+        self._conn: aiosqlite.Connection | None = None
+        self._durable: SqliteEpisodicStore | None = None
+        self._manager: SessionWorkingSetManager | None = None
+        self._mono_clock = 1000.0
+        self._wall_clock = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+        self._seq = 0
+        self._max_active_sessions = 2
+        self._max_total_bytes = 6_000
+        self._max_session_bytes = 4_000
+        self._idle_ttl_seconds = 60.0
+        # Track every episode ever accepted by the manager so we can prove conservation
+        # across evictions, rehydrations, checkpoints, closes, and graceful shutdowns.
+        self._accepted_by_session: dict[str, set[str]] = {sid: set() for sid in _MANAGED_SESSIONS}
+
+    def _run(self, coro: Any) -> Any:
+        return self._loop.run_until_complete(coro)
+
+    def teardown(self) -> None:
+        if self._manager is not None:
+            self._run(self._manager.close_all())
+        if self._conn is not None:
+            self._run(self._conn.close())
+            self._conn = None
+        self._loop.close()
+        self._tmpdir.cleanup()
+
+    @initialize()
+    def setup_manager(self) -> None:
+        async def _init() -> tuple[aiosqlite.Connection, SqliteEpisodicStore]:
+            conn = await aiosqlite.connect(str(self._db_path))
+            store = SqliteEpisodicStore(conn, exposure_mode=MemoryExposureMode.SYSTEM_MANAGED)
+            await store.ensure_schema()
+            return conn, store
+
+        self._conn, self._durable = self._run(_init())
+        self._manager = SessionWorkingSetManager(
+            durable_store=self._durable,
+            max_active_sessions=self._max_active_sessions,
+            idle_ttl_seconds=self._idle_ttl_seconds,
+            max_total_bytes=self._max_total_bytes,
+            max_session_bytes=self._max_session_bytes,
+            checkpoint_every_n_turns=3,
+            similarity_fn=_topic_similarity,
+            contradiction_fn=_topic_contradiction,
+            clock=lambda: self._mono_clock,
+        )
+
+    @rule(
+        sid=st.sampled_from(_MANAGED_SESSIONS),
+        topic=st.sampled_from(_TOPICS),
+        polarity=st.sampled_from(("pos", "neg")),
+        tier=st.sampled_from(_TIERS),
+        weight=st.floats(min_value=0.05, max_value=1.0, allow_nan=False, allow_infinity=False),
+        pad_len=st.integers(min_value=0, max_value=700),
+    )
+    def write_managed_episode(
+        self,
+        sid: str,
+        topic: str,
+        polarity: str,
+        tier: MemoryTier,
+        weight: float,
+        pad_len: int,
+    ) -> None:
+        """Write an episode through SessionWorkingSetManager (may trigger LRU/RAM eviction or cap)."""
+        assert self._manager is not None
+        self._mono_clock += 1.0
+        self._seq += 1
+        mem = EpisodicMemory(
+            memory_id=f"{sid}-m{self._seq}",
+            tier=tier,
+            content=f"{topic}:{polarity}:{self._seq}:" + ("x" * pad_len),
+            weight=clamp_weight(tier, weight),
+            org_id=_MANAGED_ORG[sid],
+            user_id=f"user-{sid}",
+            agent_id=f"agent-{sid}",
+            scope=MemoryScope.USER,
+            context={"topic": topic, "polarity": polarity, "session_id": sid},
+            created_at=self._wall_clock,
+            last_accessed_at=self._wall_clock,
+        )
+        scope = RehydrateScope(org_id=_MANAGED_ORG[sid], user_id=f"user-{sid}")
+        try:
+            self._run(
+                self._manager.record_episode(
+                    _MANAGED_WORKSPACE[sid],
+                    sid,
+                    mem,
+                    rehydrate_scope=scope,
+                )
+            )
+            self._accepted_by_session[sid].add(mem.memory_id)
+        except SessionMemoryLimitError:
+            # Cap refusal must leave bounds intact and never record the rejected episode.
+            pass
+
+    @rule(delta_seconds=st.floats(min_value=10.0, max_value=120.0, allow_nan=False))
+    def advance_clock_and_reap_idle(self, delta_seconds: float) -> None:
+        """Advance monotonic clock and run idle-TTL eviction."""
+        assert self._manager is not None
+        self._mono_clock += delta_seconds
+        self._run(self._manager.reap_idle())
+
+    @rule(sid=st.sampled_from(_MANAGED_SESSIONS))
+    def close_managed_session(self, sid: str) -> None:
+        """Close (or redundantly re-close) one session to verify idempotent consolidation."""
+        assert self._manager is not None
+        self._run(self._manager.close_session(_MANAGED_WORKSPACE[sid], sid))
+
+    @rule()
+    def graceful_shutdown_flush(self) -> None:
+        """Flush and evict all active working sets (models pod SIGTERM -> Container.aclose())."""
+        assert self._manager is not None
+        self._run(self._manager.close_all())
+        assert self._manager.stats().active_sessions == 0
+
+    @rule(hours=st.integers(min_value=1, max_value=24))
+    def run_durable_decay_managed(self, hours: int) -> None:
+        """Run decay on durable SQLite store and verify tier floors hold."""
+        assert self._durable is not None
+        self._wall_clock = self._wall_clock + timedelta(hours=hours)
+        driver = EpisodicDecayDriver(self._durable, interval_s=3600.0)
+        tick = self._run(driver.run_once(now=self._wall_clock))
+        assert tick is not None
+        for sid in _MANAGED_SESSIONS:
+            rows = self._run(
+                self._durable.list_by_scope(
+                    org_id=_MANAGED_ORG[sid],
+                    user_id=f"user-{sid}",
+                    min_weight=0.0,
+                    limit=500,
+                )
+            )
+            for row in rows:
+                assert row.weight >= clamp_weight(row.tier, float("-inf")) - 1e-9
+
+    @invariant()
+    def bounds_isolation_and_conservation_hold(self) -> None:
+        """Verify pod bounds, cross-session isolation, and exact conservation across RAM + DB."""
+        assert self._manager is not None
+        assert self._durable is not None
+        assert self._conn is not None
+
+        stats = self._manager.stats()
+        assert stats.active_sessions <= self._max_active_sessions
+        assert stats.total_estimated_bytes <= self._max_total_bytes
+        assert stats.consolidations_failed == 0
+
+        # Active sessions strictly obey per-session cap and remain mutually isolated.
+        for key, ws in self._manager._sessions.items():
+            assert ws.estimated_bytes <= self._max_session_bytes
+            sid = key[1]
+            for rec in ws.episodes():
+                assert rec.org_id == _MANAGED_ORG[sid]
+                assert rec.user_id == f"user-{sid}"
+
+        # Query ALL durable rows (live + soft-deleted) to prove zero silent loss on eviction/close.
+        async def _all_durable_ids() -> tuple[set[str], set[str]]:
+            assert self._conn is not None
+            cur = await self._conn.execute("SELECT memory_id, deleted FROM episodic_memories")
+            rows = await cur.fetchall()
+            live = {str(r[0]) for r in rows if not r[1]}
+            deleted = {str(r[0]) for r in rows if r[1]}
+            return live, deleted
+
+        durable_live, durable_deleted = self._run(_all_durable_ids())
+        durable_all = durable_live | durable_deleted
+
+        # Every accepted episode MUST exist either in durable storage (live or soft-deleted)
+        # OR in its currently-active session working set — NEVER silently dropped.
+        for sid in _MANAGED_SESSIONS:
+            ws_key = (_MANAGED_WORKSPACE[sid], sid)
+            active_ws = self._manager._sessions.get(ws_key)
+            ram_ids = {m.memory_id for m in active_ws.episodes()} if active_ws is not None else set()
+            for mid in self._accepted_by_session[sid]:
+                assert mid in durable_all or mid in ram_ids, f"lost accepted episode {mid}"
+
+            # Durable scoped reads never return duplicates, deleted rows, or foreign-org rows.
+            scoped = self._run(
+                self._durable.list_by_scope(
+                    org_id=_MANAGED_ORG[sid],
+                    user_id=f"user-{sid}",
+                    min_weight=0.0,
+                    limit=500,
+                )
+            )
+            scoped_ids = [r.memory_id for r in scoped]
+            assert len(scoped_ids) == len(set(scoped_ids))
+            for r in scoped:
+                assert r.org_id == _MANAGED_ORG[sid]
+                assert r.user_id == f"user-{sid}"
+                assert not r.deleted
+                assert r.memory_id not in durable_deleted
+
+        # Stranger isolation in both orgs.
+        for org in ("org-a", "org-b"):
+            assert (
+                self._run(self._durable.list_by_scope(org_id=org, user_id="user-stranger", min_weight=0.0, limit=500))
+                == []
+            )
+
+
+TestManagedSessionWorkingSetStateMachine = _ManagedSessionWorkingSetMachine.TestCase
+TestManagedSessionWorkingSetStateMachine.settings = settings(
+    max_examples=25,
+    stateful_step_count=25,
+    deadline=None,
+)
+
+
+async def test_concurrent_close_and_rehydration_race_preserves_all_records(
+    tmp_path: Path,
+) -> None:
+    """Interleaved concurrent close_session + new-turn writes preserve 100% of records in SQLite."""
+    db_path = tmp_path / "race_managed.sqlite3"
+    conn = await aiosqlite.connect(str(db_path))
+    durable = SqliteEpisodicStore(conn, exposure_mode=MemoryExposureMode.SYSTEM_MANAGED)
+    await durable.ensure_schema()
+
+    mgr = SessionWorkingSetManager(
+        durable_store=durable,
+        max_active_sessions=4,
+        idle_ttl_seconds=60.0,
+        max_total_bytes=64 * 1024,
+        max_session_bytes=16 * 1024,
+        checkpoint_every_n_turns=0,
+        similarity_fn=_topic_similarity,
+        contradiction_fn=_topic_contradiction,
+    )
+    now = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+
+    async def _hammer_session(idx: int) -> tuple[str, str, set[str]]:
+        sid = f"race-s{idx}"
+        org = f"org-{idx % 2}"
+        ws_id = f"ws-{idx % 2}"
+        scope = RehydrateScope(org_id=org, user_id=f"user-{sid}")
+        written: set[str] = set()
+
+        for step in range(8):
+            mid = f"{sid}-step-{step}"
+            mem = EpisodicMemory(
+                memory_id=mid,
+                tier=_TIERS[step % len(_TIERS)],
+                content=f"{sid}:unique-topic-{step}",
+                weight=clamp_weight(_TIERS[step % len(_TIERS)], 0.6),
+                org_id=org,
+                user_id=f"user-{sid}",
+                agent_id="agent-race",
+                scope=MemoryScope.USER,
+                context={"topic": f"unique-{step}", "polarity": "pos", "session_id": sid},
+                created_at=now,
+                last_accessed_at=now,
+            )
+            # Race a write against a concurrent close on every odd step.
+            if step % 2 == 1:
+                await asyncio.gather(
+                    mgr.close_session(ws_id, sid),
+                    mgr.record_episode(ws_id, sid, mem, rehydrate_scope=scope),
+                )
+            else:
+                await mgr.record_episode(ws_id, sid, mem, rehydrate_scope=scope)
+            written.add(mid)
+        return sid, org, written
+
+    try:
+        results = await asyncio.gather(*(_hammer_session(i) for i in range(6)))
+        await mgr.close_all()
+        assert mgr.stats().active_sessions == 0
+
+        for sid, org, expected_ids in results:
+            rows = await durable.list_by_scope(org_id=org, user_id=f"user-{sid}", min_weight=0.0, limit=500)
+            assert {r.memory_id for r in rows} == expected_ids
     finally:
         await conn.close()

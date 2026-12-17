@@ -5,9 +5,12 @@
 
 ## The acknowledgement contract
 
-Every mutation that claims durable success acknowledges at the **State writer's commit** (`SPEC-010` singleton writer). The write APIs do not return when a command enters the writer queue; they return when the commit has landed and raise the writer's failure when it has not (`State.submit_sync`, #1238). An HTTP handler therefore cannot turn a queued command into a 2xx durable-success claim, and a process crash after a 2xx cannot lose the acknowledged mutation (WAL commit on disk before the response).
+Every mutation that claims durable success acknowledges at the configured durable backend's commit:
 
-- **`durable-ack`** — the write returns only after the State commit; a failed write raises to the caller (routes answer 5xx, never a 2xx carrying the mutation as stored).
+- **Single-node / Laptop / Mini-PC (`SqliteConductorBackend`):** `SPEC-010` singleton writer (`State.submit_sync`, #1238). The write APIs return only after the SQLite WAL commit lands and raise writer failures (`ack: "state-commit"`).
+- **Multi-Pod (`PostgresConductorBackend`, Alembic `080_conductor_durable_state`):** activated automatically when `DATABASE_URL` / `CONDUCTOR_DATABASE_URL` is `postgresql://...` (`ack: "postgres-commit"`). Writes route through `services/conductor_persistence.py` to normalized PostgreSQL tables (`conductor_users`, `conductor_sessions`, `conductor_profiles`, `conductor_settings`, `conductor_registration_policy`, `conductor_kv_records`, and `conductor_rate_limit_windows`) with `bypass_local_cache = True` (zero stale process-local dict caches across pods), atomic `ON CONFLICT DO NOTHING` conflict-safe claims (#1248), 60-second throttled `last_activity_at` session writes, and shared `RateLimiterBackend` (`PostgresRateLimiter` or optional `RedisRateLimiter` when `REDIS_URL` is set).
+
+- **`durable-ack`** — the write returns only after the durable commit (SQLite WAL or PostgreSQL transaction); a failed write raises to the caller (routes answer 5xx, never a 2xx carrying the mutation as stored).
 - **`ephemeral` / `memory`** — process-lifetime only, labelled as such by the API and by `/health`; an in-memory write never wears the shape of a durable one (#333).
 - **`fire-and-forget`** — queued without acknowledgement. Exists only on internal subsystem paths that return no durable-success claim to a user (see Reactor below); no HTTP mutation surface uses it.
 

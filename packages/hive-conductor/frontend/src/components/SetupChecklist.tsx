@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
+import { useVisibilityInterval } from "../hooks/useVisibilityInterval";
 import { apiGet, apiPost } from "../lib/api";
 
 type ChecklistItem = {
@@ -129,14 +130,11 @@ export function SetupChecklist() {
   }, []);
 
   useEffect(() => {
-    load();
-    const reload = setInterval(load, POLL_INTERVAL_MS);
-    const tick = setInterval(() => setNow(Date.now()), TICK_INTERVAL_MS);
-    return () => {
-      clearInterval(reload);
-      clearInterval(tick);
-    };
+    void load();
   }, [load]);
+
+  useVisibilityInterval(() => void load(), POLL_INTERVAL_MS);
+  useVisibilityInterval(() => setNow(Date.now()), TICK_INTERVAL_MS);
 
   async function handleToggle(item: ChecklistItem) {
     const path =

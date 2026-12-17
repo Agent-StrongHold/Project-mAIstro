@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import os
 from collections.abc import AsyncGenerator
 from datetime import datetime
 from typing import Any
@@ -18,6 +19,8 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from maistro.config.database import resolve_database_url, to_async_url
+
 # pgvector is optional at runtime. 0.5.0 ships inline types (py.typed) and names
 # the SQLAlchemy type VECTOR (Vector is only an alias export), so pre-annotate
 # the name as Any instead of rebinding it to None, which mypy rejects as a
@@ -29,6 +32,35 @@ except ImportError:
     Vector = None
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_SA_POOL_SIZE = 5
+DEFAULT_SA_MAX_OVERFLOW = 10
+DEFAULT_SA_POOL_RECYCLE = 1800
+DEFAULT_SA_POOL_PRE_PING = False
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        logger.warning("Ignoring invalid integer for %s=%r; using default %d", name, raw, default)
+        return default
+    return value if value >= 0 else default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    normalized = raw.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    return default
 
 
 @functools.lru_cache(maxsize=1)
@@ -48,13 +80,18 @@ def get_engine() -> AsyncEngine | None:
     `except` below turned it into a silent `None` -- a configured database
     reported as no database.
     """
-    from maistro.config.database import resolve_database_url, to_async_url
-
     url = to_async_url(resolve_database_url())
     if not url:
         return None
+    engine_kwargs: dict[str, Any] = {
+        "pool_pre_ping": _env_bool("MAISTRO_SA_POOL_PRE_PING", DEFAULT_SA_POOL_PRE_PING),
+    }
+    if not url.startswith("sqlite"):
+        engine_kwargs["pool_size"] = _env_int("MAISTRO_SA_POOL_SIZE", DEFAULT_SA_POOL_SIZE)
+        engine_kwargs["max_overflow"] = _env_int("MAISTRO_SA_MAX_OVERFLOW", DEFAULT_SA_MAX_OVERFLOW)
+        engine_kwargs["pool_recycle"] = _env_int("MAISTRO_SA_POOL_RECYCLE", DEFAULT_SA_POOL_RECYCLE)
     try:
-        return create_async_engine(url, pool_pre_ping=True)
+        return create_async_engine(url, **engine_kwargs)
     except Exception as exc:
         logger.warning("Failed to create database engine: %s", exc)
         return None

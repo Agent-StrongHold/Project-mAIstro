@@ -246,6 +246,7 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-121426-1c9d | v1 | Proposed | 2026-12-14 | — | — | Run-scoped (unattended) effects are not approvable yet — durable approvals stay node-shaped until a real approver principal exists. |
 | ADR-121526-610a | v1 | Accepted | 2026-12-15 | 2026-12-15 | — | Builders harness architecture — named-ops spine, model packs, and strict permissions. |
 | ADR-121626-c306 | v1 | Accepted | 2026-12-16 | 2026-12-16 | — | Fleet and Factory integration into Maistro Builders and Composable Workshop modules — single RunStore spine, narrow Builders harness protocol seams, soft-dependency composable modules, and explicit non-ports. |
+| ADR-121626-1bd9 | v1 | Accepted | 2026-12-16 | 2026-12-16 | — | Per-session pure-Python working sets (`SessionWorkingSetManager`) and deferred LadybugDB adoption (amends ADR-082226-5104 §5). |
 *Turing-specific ADRs (autonoetic self-model) are tracked as a separate set — see `OUT-OF-SCOPE.md`
 §Turing and `DECISION-BACKLOG.md` §Turing. ADR-061 (maistro-design-package) and ADR-100 (its
 bundled/cataloged design systems) land via a separate in-flight branch.*

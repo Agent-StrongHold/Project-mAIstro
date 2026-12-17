@@ -102,7 +102,13 @@ class PgStrikeTracker:
             try:
                 import asyncpg
 
-                self._pool = await asyncpg.create_pool(self._db_url, min_size=1, max_size=5)
+                statement_cache_size = int(os.getenv("MAISTRO_DB_STATEMENT_CACHE_SIZE", "100"))
+                self._pool = await asyncpg.create_pool(
+                    self._db_url,
+                    min_size=1,
+                    max_size=5,
+                    statement_cache_size=statement_cache_size,
+                )
                 await self._pool.execute(_SCHEMA)
             except Exception as e:
                 logger.error("pg_strikes_init_failed: %s", e)

@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 
 
 _SESSION_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
+_PURGE_BATCH_LIMIT = 500
+_APPEND_PURGE_MIN_INTERVAL_S = 30.0
 
 
 async def _purge_through(
@@ -47,6 +49,31 @@ async def _purge_through(
     return status
 
 
+async def _purge_batched(
+    conn: asyncpg.Connection | asyncpg.pool.PoolConnectionProxy,
+    cutoff: float,
+    *,
+    limit: int = _PURGE_BATCH_LIMIT,
+) -> int:
+    """Delete at most ``limit`` expired rows per table (retention without full scans)."""
+    if limit <= 0:
+        raise ValueError("limit must be positive")
+    removed = 0
+    for table in ("sessions", "session_turns"):
+        status = await conn.execute(
+            f"DELETE FROM {table} WHERE ctid IN ("
+            f"SELECT ctid FROM {table} WHERE timestamp <= to_timestamp($1) "
+            f"ORDER BY timestamp LIMIT $2)",
+            cutoff,
+            limit,
+        )
+        try:
+            removed += int(str(status).rsplit(" ", 1)[-1])
+        except ValueError:
+            continue
+    return removed
+
+
 class PgSessionStore:
     """PostgreSQL-backed session store."""
 
@@ -59,6 +86,7 @@ class PgSessionStore:
         self._pool = pool
         self._max_messages = max_messages
         self._ttl_seconds = ttl_seconds
+        self._last_append_purge_mono = 0.0
 
     async def get_history(
         self,
@@ -155,19 +183,38 @@ class PgSessionStore:
             )
             next_seq: int = row["next_seq"] if row else 0
 
+            seqs: list[int] = []
+            roles: list[str] = []
+            contents: list[str] = []
             for msg in messages:
                 role = msg.get("role", "")
                 content = msg.get("content", "")
                 if role in ("user", "assistant"):
-                    await conn.execute(
-                        """INSERT INTO sessions (session_id, seq, role, content)
-                           VALUES ($1, $2, $3, $4)""",
-                        session_id,
-                        next_seq,
-                        role,
-                        content,
-                    )
+                    seqs.append(next_seq)
+                    roles.append(role)
+                    contents.append(content)
                     next_seq += 1
+
+            if len(seqs) == 1:
+                await conn.execute(
+                    """INSERT INTO sessions (session_id, seq, role, content)
+                       VALUES ($1, $2, $3, $4)""",
+                    session_id,
+                    seqs[0],
+                    roles[0],
+                    contents[0],
+                )
+            elif len(seqs) > 1:
+                await conn.execute(
+                    """INSERT INTO sessions (session_id, seq, role, content)
+                       SELECT $1, seq, role, content
+                       FROM UNNEST($2::int[], $3::text[], $4::text[])
+                       AS t(seq, role, content)""",
+                    session_id,
+                    seqs,
+                    roles,
+                    contents,
+                )
 
             if turn_id is not None:
                 # Inside the same transaction as the messages it admits, so a
@@ -184,11 +231,15 @@ class PgSessionStore:
                     *observed_provenance().as_columns(),
                 )
 
-            # Purge inline while the append transaction is still open. A normal
-            # positive TTL cannot delete the just-inserted rows because their
-            # server timestamp is newer than this cutoff; an explicit zero or
-            # negative TTL intentionally means "purge through now".
-            await _purge_through(conn, time.time() - self._ttl_seconds)
+            # Full-table purge on every turn was removed for positive TTLs (#scaling).
+            # Explicit zero/negative TTL still purges through now (test contract).
+            if self._ttl_seconds <= 0:
+                await _purge_through(conn, time.time())
+            else:
+                now_wall = time.time()
+                if now_wall - self._last_append_purge_mono >= _APPEND_PURGE_MIN_INTERVAL_S:
+                    self._last_append_purge_mono = now_wall
+                    await _purge_batched(conn, time.time() - self._ttl_seconds)
         # Published after the `async with` exits, so the probe reads a snapshot
         # that includes this append and can never race a purge that is still
         # uncommitted. Appends are where normal traffic drives retention, so
@@ -205,20 +256,24 @@ class PgSessionStore:
         # the `task.user_id and ...` scope bug: a falsy but meaningful value
         # swallowed by `or`.
         ttl = self._ttl_seconds if ttl_seconds is None else ttl_seconds
-        # One transaction, because `_purge_through` issues two DELETEs and the
-        # state between them is exactly the one the marker must never be left
-        # in: messages gone, marker committed, and the next retry of that turn
-        # silently suppressed. Without this the two run as separate implicit
-        # transactions, so a cancellation or a failure between them commits it
-        # (Codex, #327). `append_messages` was already inside one.
-        async with self._pool.acquire() as conn, conn.transaction():
-            status = await _purge_through(conn, time.time() - ttl)
+        cutoff = time.time() - ttl
+        total = 0
+        if ttl <= 0:
+            async with self._pool.acquire() as conn, conn.transaction():
+                status = await _purge_through(conn, cutoff)
+            try:
+                total = int(str(status).rsplit(" ", 1)[-1])
+            except ValueError:
+                total = 0
+        else:
+            while True:
+                async with self._pool.acquire() as conn, conn.transaction():
+                    batch = await _purge_batched(conn, cutoff)
+                if batch <= 0:
+                    break
+                total += batch
         await self._publish_table_health()
-        # asyncpg returns a command tag such as "DELETE 12".
-        try:
-            return int(str(status).rsplit(" ", 1)[-1])
-        except ValueError:  # pragma: no cover - defensive
-            return 0
+        return total
 
     async def _publish_table_health(self) -> None:
         """Publish the conversation tables' stored volume after a purge (#325).

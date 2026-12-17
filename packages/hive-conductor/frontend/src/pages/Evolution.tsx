@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useUser } from "../App";
 import { PageHeader } from "../components/shared";
+import { useVisibilityInterval } from "../hooks/useVisibilityInterval";
 import { fetchEvolutionSnapshot, seedEvolutionPopulation, triggerEvolutionCycle, type EvoStatus, type Genome, type LeaderEntry } from "../lib/evolution";
 
 export default function Evolution() {
@@ -34,10 +35,10 @@ export default function Evolution() {
   }, []);
 
   useEffect(() => {
-    refresh();
-    const id = setInterval(refresh, 15000);
-    return () => clearInterval(id);
+    void refresh();
   }, [refresh]);
+
+  useVisibilityInterval(() => void refresh(), 15_000);
 
   const triggerCycle = async () => {
     setLoading(true);

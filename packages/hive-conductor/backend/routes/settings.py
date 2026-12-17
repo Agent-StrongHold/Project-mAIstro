@@ -28,10 +28,11 @@ import ssl
 from typing import Any, Literal
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from models.schemas import CapabilitySetting, SettingsModel
 from pydantic import BaseModel, ConfigDict, ValidationError
 from services import settings_store
+from services.http_cache import apply_conditional_etag
 from services.provider_usage import provider_panel
 
 from routes.audit import audit_entries_view, log_audit
@@ -254,7 +255,10 @@ def settings_quotas() -> dict[str, Any]:
 
 
 @router.get("/models")
-def settings_models() -> dict:
+def settings_models(
+    request: Request = None,  # type: ignore[assignment]
+    response: Response = None,  # type: ignore[assignment]
+) -> Any:
     """Gateway model catalog plus discovery provenance (#287).
 
     `models` remains the field every existing consumer reads. `discovered`,
@@ -264,7 +268,7 @@ def settings_models() -> dict:
     gateway look usable in Setup.
     """
     models, discovery = _discover_gateway_models()
-    return {"models": models, **discovery}
+    return apply_conditional_etag(request, response, {"models": models, **discovery})
 
 
 class _MalformedCatalogError(Exception):

@@ -693,7 +693,7 @@ def _seed_memory_entries_b() -> None:
         memory_entries["mem-1"] = MemoryEntry(
             id="mem-1",
             key="default/welcome",
-            value="Hive Conductor stub memory",
+            value="Workshop stub memory",
             namespace="default",
             tags=["seed"],
             embedding=None,
@@ -739,7 +739,7 @@ def seed_chat_for(user_id: str) -> None:
             ChatMessage(
                 id=str(uuid4()),
                 role="assistant",
-                content="Hi — this is stub data from the Hive Conductor API.",
+                content="Hi — this is stub data from the Workshop API.",
                 timestamp=t,
             ),
         ],

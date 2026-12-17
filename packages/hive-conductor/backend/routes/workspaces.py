@@ -9,10 +9,11 @@ ownership are delegated to ``maistro.workspaces`` through
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 from uuid import uuid4
 
 import stores
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from models.persona_feedback import PersonaFeedback, Thumb
 from models.workspace import AgentToolBinding, Workspace, WorkspaceRole
 from pydantic import BaseModel, ConfigDict, Field
@@ -24,6 +25,7 @@ from services.agent_materialization import (
     materialize_workspace_agents,
 )
 from services.default_workspace import DefaultWorkspaceUnavailable, resolve_default_workspace
+from services.http_cache import apply_conditional_etag
 from services.optional_modules import picker_hidden_template_ids
 from services.persona_authoring import (
     PersonaTemplateIdConflict,
@@ -243,8 +245,8 @@ def get_persona_feedback(persona_id: str) -> PersonaFeedbackSummary:
 
 
 @router.get("", response_model=list[Workspace])
-async def list_workspaces(request: Request) -> list[Workspace]:
-    return await list_views_for_user(_user_id(request))
+async def list_workspaces(request: Request, response: Response) -> Any:
+    return apply_conditional_etag(request, response, await list_views_for_user(_user_id(request)))
 
 
 @router.get("/{workspace_id}", response_model=Workspace)

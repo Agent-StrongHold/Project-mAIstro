@@ -9,6 +9,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import { useEventStreamSubscription } from "../context/EventStreamContext";
 import { apiPatch } from "../lib/api";
 import {
   LANDING_PREF_KEY,
@@ -98,6 +99,10 @@ export function LandingSuggestionBanner() {
       window.removeEventListener(LANDING_UI_STATE_EVENT, onLocalChange);
     };
   }, []);
+
+  useEventStreamSubscription("profile.updated", () => {
+    void refresh();
+  });
 
   if (!path) return null;
 

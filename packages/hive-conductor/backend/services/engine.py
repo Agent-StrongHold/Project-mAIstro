@@ -454,7 +454,7 @@ class EngineService:
             # process's observations into this one's window (#698).
             from services.node_metrics_store import reset_store
 
-            reset_store()
+            await asyncio.to_thread(reset_store)
 
             # Required: recovery. Recovery is a system reconciliation cadence,
             # not a user schedule. Start it only after the core bridge has
@@ -654,9 +654,10 @@ class EngineService:
             except Exception:
                 vault = None
 
+            settings_model = await asyncio.to_thread(settings_store.current)
             await wire_capabilities(
                 self._capabilities,
-                settings_model=settings_store.current(),
+                settings_model=settings_model,
                 config=settings,
                 vault=vault,
                 effect_context=getattr(container, "capability_effects", None),
