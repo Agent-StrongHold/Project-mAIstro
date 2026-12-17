@@ -30,6 +30,11 @@ contracts:
 tests:
   - packages/maistro-core/tests/memory/working_graph/test_session_manager.py
   - formal/models/test_session_memory_consolidation.py
+ac-modules:
+  AC-1: maistro.memory.working_graph.session_manager
+  AC-2: maistro.memory.working_graph.session_manager
+  AC-3: maistro.memory.working_graph.session_manager
+  AC-4: maistro.memory.working_graph.session_manager
 layer: Memory
 owners:
   - '@BlakeMatthews-dev'
@@ -132,15 +137,15 @@ LadybugDB as a supported backend requires both:
 
 ## Acceptance Criteria
 
-- **AC-1 (Isolation):** Distinct `(workspace_id, session_id)` working sets never leak
+- **AC-1** (Isolation): Distinct `(workspace_id, session_id)` working sets never leak
   episodes or graph nodes across sessions or Workspaces, and concurrent hot-turn writes do
   not serialize on a global lock.
-- **AC-2 (Pod bounds):** `max_active_sessions`, `idle_ttl_seconds`, `max_total_bytes`, and
+- **AC-2** (Pod bounds): `max_active_sessions`, `idle_ttl_seconds`, `max_total_bytes`, and
   `max_session_bytes` enforce consolidation-before-eviction without losing dirty episodes.
-- **AC-3 (Idempotent consolidation & shutdown):** Close, eviction, periodic checkpoint,
+- **AC-3** (Idempotent consolidation & shutdown): Close, eviction, periodic checkpoint,
   crash-retry duplicate closes, and `Container.aclose()` shutdown flushes uphold I38
   conservation, soft-delete audit preservation, and ADR-057 `Actor.SYSTEM` write authority.
-- **AC-4 (Concurrent close + rehydration safety):** Racing `close_session` against a new turn
+- **AC-4** (Concurrent close + rehydration safety): Racing `close_session` against a new turn
   on the same `(workspace_id, session_id)` preserves every written record without duplication
   or loss.
 

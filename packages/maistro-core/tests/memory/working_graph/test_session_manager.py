@@ -162,6 +162,7 @@ async def test_parameter_and_key_validation() -> None:
 
 
 @pytest.mark.contract("boundary")
+@pytest.mark.ac("ADR-121626-1bd9/AC-1")
 async def test_cross_session_and_cross_workspace_isolation() -> None:
     mgr = SessionWorkingSetManager()
 
@@ -205,6 +206,7 @@ async def test_cross_session_and_cross_workspace_isolation() -> None:
     assert [n.node_id for n in graph_b1] == ["memory:m-b1"]
 
 
+@pytest.mark.ac("ADR-121626-1bd9/AC-1")
 async def test_concurrent_hot_turns_across_sessions_do_not_contend_on_global_lock() -> None:
     """Session B completes its graph write while Session A is paused inside its own lock."""
     sess_a_entered = asyncio.Event()
@@ -244,6 +246,7 @@ async def test_concurrent_hot_turns_across_sessions_do_not_contend_on_global_loc
 
 
 @pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-121626-1bd9/AC-2")
 async def test_lru_eviction_consolidates_and_flushes_oldest_session() -> None:
     durable = _BatchRecordingStore()
     mgr = SessionWorkingSetManager(
@@ -327,6 +330,7 @@ async def test_lru_eviction_consolidates_and_flushes_oldest_session() -> None:
     assert "s1-m2" in deleted_ids
 
 
+@pytest.mark.ac("ADR-121626-1bd9/AC-2")
 async def test_idle_reaper_evicts_and_lazily_rehydrates_on_next_turn() -> None:
     now = [100.0]
     durable = _BatchRecordingStore()
@@ -439,6 +443,7 @@ async def test_background_reaper_task_runs_and_stops_cleanly() -> None:
         await mgr.stop_reaper()
 
 
+@pytest.mark.ac("ADR-121626-1bd9/AC-2")
 async def test_ram_high_water_mark_and_per_session_cap_enforcement() -> None:
     durable = _BatchRecordingStore()
     payload = "x" * 600
@@ -489,6 +494,7 @@ async def test_ram_high_water_mark_and_per_session_cap_enforcement() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.ac("ADR-121626-1bd9/AC-3")
 async def test_periodic_checkpoint_and_crash_retry_idempotency() -> None:
     durable = _BatchRecordingStore(fail_batches=1)
     mgr = SessionWorkingSetManager(
@@ -540,6 +546,7 @@ async def test_periodic_checkpoint_and_crash_retry_idempotency() -> None:
     assert [m.memory_id for m in live] == ["c1"]
 
 
+@pytest.mark.ac("ADR-121626-1bd9/AC-3")
 async def test_close_all_flushes_all_dirty_sessions_resiliently() -> None:
     calls = 0
 
@@ -570,6 +577,7 @@ async def test_close_all_flushes_all_dirty_sessions_resiliently() -> None:
     ]
 
 
+@pytest.mark.ac("ADR-121626-1bd9/AC-4")
 async def test_concurrent_close_vs_new_turn_rehydration_preserves_all_records() -> None:
     close_flushing = asyncio.Event()
     allow_close_finish = asyncio.Event()
@@ -655,6 +663,7 @@ async def test_graph_edges_and_node_updates_track_bytes_accurately() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.ac("ADR-121626-1bd9/AC-3")
 async def test_pg_episodic_store_batch_uses_single_transaction_and_enforces_authority() -> None:
     executed: list[tuple[str, list[tuple[Any, ...]]]] = []
     tx_count = 0
@@ -705,6 +714,7 @@ async def test_pg_episodic_store_batch_uses_single_transaction_and_enforces_auth
     assert {r[0] for r in rows} == {"pg-1", "pg-2"}
 
 
+@pytest.mark.ac("ADR-121626-1bd9/AC-3")
 async def test_container_wires_session_working_sets_and_flushes_on_aclose(tmp_path: Path) -> None:
     db_path = tmp_path / "container_working_sets.sqlite3"
     container = await create_container(
