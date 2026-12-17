@@ -594,6 +594,256 @@
       "owner": "@BlakeMatthews-dev",
       "issue": "#2311",
       "reason": "WorldStyle.perspective is a declarative pydantic model field (flat|one_point|two_point|isometric, ADR-039 world-style vocabulary). Deleting canvas/tool.py (#2311 RETIRE) removed the only tree-wide reader of the name, so vulture's name-based scan stopped crediting the field. Same declarative-field class as the pydantic-declarative-field rule. Follow-up filed to serialize perspective into asset-path world-style prompts so the field becomes honestly consumed rather than banked."
+    },
+    "packages/maistro-core/src/maistro/builders/ci_triage.py::unused variable 'affected_lanes'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "TrunkIncidentVerdict.affected_lanes is a frozen dataclass payload field returned by cross-lane CI failure fingerprinting (ADR-121626-c306 / SPEC-121626-52fd). Consumers inspect the verdict outside maistro-core's packages/*/src scan scope (hive-conductor surfaces and tests). This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/ci_triage.py::unused variable 'stream_event'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "TrunkIncidentVerdict.stream_event is a frozen dataclass field carrying the canonical ci.trunk_incident Workshop SSE event payload (ADR-121626-c306 / SPEC-121626-52fd). Emitted to Workshop stream subscribers outside maistro-core's packages/*/src scan scope. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/context.py::unused variable 'blocking_refs'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "AdmissionHold.blocking_refs is a frozen dataclass field recording overlapping external PR or issue references that caused fail-closed dispatch admission hold (ADR-121626-c306 / SPEC-121626-52fd). Read by callers and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/grants.py::unused variable 'ticks'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "LeaseHeartbeatState.ticks is a dataclass field recording successful lease renewal heartbeat ticks on delegated Builders worker runs (ADR-121626-c306 / SPEC-121626-52fd). Read by operators and tests inspecting heartbeat telemetry outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/grants.py::unused attribute 'ticks'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "LeaseHeartbeatState.ticks is incremented inside lease_heartbeat (`state.ticks += 1`) as an observable counter for callers and tests outside packages/*/src (ADR-121626-c306 / SPEC-121626-52fd); Vulture flags the in-package write as an unused attribute because readers live outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/hunk_apply.py::unused variable 'REJECT'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "HunkDecision.REJECT is a StrEnum member of the per-hunk patch approval vocabulary (ACCEPT/REJECT/EDIT; ADR-121526-610a / SPEC-121526-2cb5). Constructed via enum value parsing and caller decisions outside packages/*/src; Vulture's static scan does not credit StrEnum members consumed by string value. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'TURN_START'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "NamedOp.TURN_START is a StrEnum member of the canonical 14-step Builders turn named-ops inventory (ADR-121526-610a / SPEC-121526-2cb5), iterated dynamically and matched by string value in turn journals and tests. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'USER_INTAKE'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "NamedOp.USER_INTAKE is a StrEnum member of the canonical 14-step Builders turn named-ops inventory (ADR-121526-610a / SPEC-121526-2cb5), iterated dynamically and matched by string value in turn journals and tests. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'PACK_RESOLVE'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "NamedOp.PACK_RESOLVE is a StrEnum member of the canonical 14-step Builders turn named-ops inventory (ADR-121526-610a / SPEC-121526-2cb5), iterated dynamically and matched by string value in turn journals and tests. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'CONTEXT_COMPACT'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "NamedOp.CONTEXT_COMPACT is a StrEnum member of the canonical 14-step Builders turn named-ops inventory (ADR-121526-610a / SPEC-121526-2cb5), iterated dynamically and matched by string value in turn journals and tests. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'PROMPT_ASSEMBLE'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "NamedOp.PROMPT_ASSEMBLE is a StrEnum member of the canonical 14-step Builders turn named-ops inventory (ADR-121526-610a / SPEC-121526-2cb5), iterated dynamically and matched by string value in turn journals and tests. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'REQUEST_ASSEMBLE'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "NamedOp.REQUEST_ASSEMBLE is a StrEnum member of the canonical 14-step Builders turn named-ops inventory (ADR-121526-610a / SPEC-121526-2cb5), iterated dynamically and matched by string value in turn journals and tests. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'AUTH_ENSURE'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "NamedOp.AUTH_ENSURE is a StrEnum member of the canonical 14-step Builders turn named-ops inventory (ADR-121526-610a / SPEC-121526-2cb5), iterated dynamically and matched by string value in turn journals and tests. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'REQUEST_SEND'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "NamedOp.REQUEST_SEND is a StrEnum member of the canonical 14-step Builders turn named-ops inventory (ADR-121526-610a / SPEC-121526-2cb5), iterated dynamically and matched by string value in turn journals and tests. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'STREAM_CONSUME'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "NamedOp.STREAM_CONSUME is a StrEnum member of the canonical 14-step Builders turn named-ops inventory (ADR-121526-610a / SPEC-121526-2cb5), iterated dynamically and matched by string value in turn journals and tests. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'PERMISSION_CHECK'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "NamedOp.PERMISSION_CHECK is a StrEnum member of the canonical 14-step Builders turn named-ops inventory (ADR-121526-610a / SPEC-121526-2cb5), iterated dynamically and matched by string value in turn journals and tests. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'PERMISSION_ASK'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "NamedOp.PERMISSION_ASK is a StrEnum member of the canonical 14-step Builders turn named-ops inventory (ADR-121526-610a / SPEC-121526-2cb5), iterated dynamically and matched by string value in turn journals and tests. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'RESULT_SERIALIZE'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "NamedOp.RESULT_SERIALIZE is a StrEnum member of the canonical 14-step Builders turn named-ops inventory (ADR-121526-610a / SPEC-121526-2cb5), iterated dynamically and matched by string value in turn journals and tests. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'SPEND_RECORD'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "NamedOp.SPEND_RECORD is a StrEnum member of the canonical 14-step Builders turn named-ops inventory (ADR-121526-610a / SPEC-121526-2cb5), iterated dynamically and matched by string value in turn journals and tests. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/named_ops.py::unused variable 'TURN_END'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "NamedOp.TURN_END is a StrEnum member of the canonical 14-step Builders turn named-ops inventory (ADR-121526-610a / SPEC-121526-2cb5), iterated dynamically and matched by string value in turn journals and tests. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/packs/schema.py::unused variable 'tools_allow'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2825",
+      "reason": "ModelPackManifest.tools_allow is a declarative pydantic BaseModel field defining a pack's optional tool allowlist (ADR-121526-610a / SPEC-121526-2cb5), consumed through pydantic validation and model_dump serialization rather than direct attribute access inside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/worktree_resume.py::unused variable 'files_salvaged'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "SalvageBundle.files_salvaged is a frozen dataclass payload field enumerating files preserved during quarantined worktree salvage (ADR-121626-c306 / SPEC-121626-52fd). Read by callers and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/worktree_resume.py::unused variable 'salvage_tree_digest'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "ResumeResult.salvage_tree_digest is a frozen dataclass payload field recording the salvaged tree digest verified on worktree resume (ADR-121626-c306 / SPEC-121626-52fd). Read by callers and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/local_ci.py::unused variable 'duration_s'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "CheckResult.duration_s is a frozen dataclass field recording elapsed wall time for each local CI check run (ADR-121626-c306 / SPEC-121626-52fd). Consumed by reporters and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/packs/compile.py::unused variable 'wire'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2825",
+      "reason": "AdapterProfile.wire is a frozen dataclass field carrying compiled harness-version wire metadata for a content-addressed Model Pack (ADR-121526-610a / SPEC-121526-2cb5). Read by downstream pack runtime callers and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/packs/refinery.py::unused variable 'derived_from'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2825",
+      "reason": "PackDiffProposal.derived_from is a frozen dataclass provenance field naming the telemetry sources from which a Pack Refinery proposal was synthesized (ADR-121526-610a / SPEC-121526-2cb5). Read by promotion reviewers and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/governance/shadow.py::unused variable 'ready_for_cutover'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "ShadowAgreementStats.ready_for_cutover is a frozen dataclass verdict field indicating whether trailing shadow-mode agreement and zero candidate errors satisfy cutover criteria (ADR-121626-c306 / SPEC-121626-52fd). Read by governance callers and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/security/sentinel/approval_effects.py::unused variable 'approved_at'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "EffectApprovalRecord.approved_at is a frozen dataclass audit field recording when a human approved a mandatory-approval effect (ADR-121626-c306 / SPEC-121626-52fd). Read by audit exporters and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/grants.py::unused method '_validate_amount'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "GrantCostBudget._validate_amount is a pydantic @field_validator('amount', mode='before') hook enforcing finite non-negative grant cost caps (ADR-121626-c306 / SPEC-121626-52fd). Invoked dynamically by pydantic validation and never called by name. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/grants.py::unused method '_validate_unit'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "GrantCostBudget._validate_unit is a pydantic @field_validator('currency_or_unit', mode='before') hook enforcing non-empty cost unit strings (ADR-121626-c306 / SPEC-121626-52fd). Invoked dynamically by pydantic validation and never called by name. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/grants.py::unused method '_validate_expires_at'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "GrantLease._validate_expires_at is a pydantic @field_validator('expires_at', mode='before') hook requiring timezone-aware ISO lease expirations (ADR-121626-c306 / SPEC-121626-52fd). Invoked dynamically by pydantic validation and never called by name. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/grants.py::unused method '_validate_runtime'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "DelegationGrant._validate_runtime is a pydantic @field_validator('max_runtime_s', mode='before') hook enforcing positive integer runtime bounds (ADR-121626-c306 / SPEC-121626-52fd). Invoked dynamically by pydantic validation and never called by name. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/model_selector.py::unused function 'best_model'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2824",
+      "reason": "Pre-existing cache-only fallback API explicitly retained by #2879 (commit 16b6919f) and already banked under packages/maistro-bootstrap/src/maistro_bootstrap/builders/model_selector.py. Consolidating Builders out of installer-only maistro-bootstrap into maistro-core (ADR-121526-610a / #2824) moves its path, pruning the bootstrap row and introducing this identical core identity. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/named_ops.py::unused method 'intent_before_execute_indices'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "TurnOpJournal.intent_before_execute_indices is the public audit helper returning (intent_index, execute_index) for verifying intent-before-execute ordering on named-op turn journals (ADR-121526-610a / SPEC-121526-2cb5). Called by verification harnesses and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/named_ops.py::unused function 'named_ops_from_metadata'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2826",
+      "reason": "named_ops_from_metadata is the public maistro-core library reader that extracts persisted named-op event journals from canonical NodeRun/Attempt metadata (ADR-121526-610a / SPEC-121526-2cb5). Consumed by inspection surfaces and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/packs/schema.py::unused method '_id_non_empty'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2825",
+      "reason": "ModelPackManifest._id_non_empty is a pydantic @field_validator('id') hook rejecting blank pack identifiers (ADR-121526-610a / SPEC-121526-2cb5). Invoked dynamically by pydantic validation and never called by name. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/session.py::unused method 'clear_history'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2824",
+      "reason": "BuilderSession.clear_history is an existing public session-reset method moved from maistro_bootstrap.builders.session into maistro.builders.session during Builders consolidation into maistro-core (ADR-121526-610a / #2824). Called by interactive CLI/session consumers and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/verifier.py::unused method 'from_permission_table'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "ReadOnlyVerificationGate.from_permission_table is the public factory classmethod intersecting a parent lane PermissionTable down to read-only verification tools (ADR-121626-c306 / SPEC-121626-52fd). Called by Factory/Builders verification orchestrators and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/verifier.py::unused method 'authorize_tool'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "ReadOnlyVerificationGate.authorize_tool is the public enforcement method that authorizes read-only verification tools or raises VerificationPermissionError (ADR-121626-c306 / SPEC-121626-52fd). Called by verification tool dispatchers and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/verifier.py::unused method 'record_effect'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "ReadOnlyVerificationGate.record_effect is an intentional fail-closed refusal guard that raises VerificationPermissionError whenever a read-only verification lane attempts to record a side effect (ADR-121626-c306 / SPEC-121626-52fd). Exercised by security tests and lane wrappers outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/verifier.py::unused method 'record_checkpoint'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "ReadOnlyVerificationGate.record_checkpoint is an intentional fail-closed refusal guard that raises VerificationPermissionError whenever a read-only verification lane attempts to mutate checkpoints (ADR-121626-c306 / SPEC-121626-52fd). Exercised by security tests and lane wrappers outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/verifier.py::unused method 'verify_worktree'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "IndependentVerifier.verify_worktree is the public async entry point executing read-only verification lanes with tree-immutability digest tamper checks against a candidate worktree (ADR-121626-c306 / SPEC-121626-52fd). Invoked by Factory/Builders orchestrators and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/governance/promotion.py::unused method 'record_activation_receipt'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "PromotionLedger.record_activation_receipt is the public governance ledger API appending post-promotion activation proof receipts against declared activation criteria without auto-promoting (ADR-121626-c306 / SPEC-121626-52fd). Called by promotion controllers and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/governance/promotion.py::unused method 'activation_status'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "PromotionLedger.activation_status is the public governance ledger query returning derived ActivationStatus for a promoted record_id (ADR-121626-c306 / SPEC-121626-52fd). Called by promotion gates, Workshop views, and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/governance/shadow.py::unused method 'agreement_stats'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "ShadowRecorder.agreement_stats is the public trailing-window evaluation method computing ShadowAgreementStats and cutover readiness for a shadowed decision point (ADR-121626-c306 / SPEC-121626-52fd). Called by promotion pipelines and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/quota/pacing.py::unused method 'to_stream_event'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "QuotaPaceSnapshot.to_stream_event is the public Workshop SSE serializer producing canonical quota.pace event payloads (ADR-121626-c306 / SPEC-121626-52fd). Consumed by hive-conductor stream endpoints and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/router/scarcity.py::unused function 'rank_discovered_models_by_shadow_price'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "rank_discovered_models_by_shadow_price is the public maistro-core routing helper ranking dynamically discovered gateway models by window-aware shadow price (ADR-121626-c306 / SPEC-121626-52fd). Consumed by fleet routing callers and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/workshop/library_file.py::unused method 'unique_tabs'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2861",
+      "reason": "LayoutDefinition.unique_tabs is a pydantic @model_validator(mode='after') hook rejecting duplicate tab keys in Workshop YAML layout library files (#2861). Invoked dynamically by pydantic validation and never called by name. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/builders/packs/registry.py::unused property 'promotion_ledger'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2825",
+      "reason": "ModelPackRegistry.promotion_ledger is a public read-only @property exposing the underlying governance PromotionLedger for inspection and audit verification (ADR-121526-610a / SPEC-121526-2cb5). Read by callers and tests outside packages/*/src. This grant authorizes this one Vulture identity only."
+    },
+    "packages/maistro-core/src/maistro/governance/promotion.py::unused property 'activation_status'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#2823",
+      "reason": "Derived @property on both PromotionRecord and PromotionTrace computing ActivationStatus from declared activation_criteria and recorded activation_receipts (ADR-121626-c306 / SPEC-121626-52fd). Two distinct classes expose this property and Vulture's identity key omits line numbers, so this single grant covers both occurrences. This grant authorizes this one Vulture identity only."
     }
   },
   "model-egress": {

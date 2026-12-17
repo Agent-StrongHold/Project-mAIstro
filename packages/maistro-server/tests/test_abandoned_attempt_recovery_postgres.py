@@ -78,6 +78,10 @@ _NO_CADENCE_WINDOW_S = 3.0
 _READY_TIMEOUT_S = 120.0
 _LAPSE_TIMEOUT_S = 30.0
 
+#: The survivor's per-sweep log line, as ``tick_abandoned_attempt_recovery``
+#: writes it after ``recover_abandoned_attempts`` returns.
+_SETTLED_LOG_MARKER = "abandoned_attempt_recovery settled="
+
 _MESSAGES = [{"role": "user", "content": "hi"}]
 
 #: The crashed engine, as its own process. Admits three chat turns, drives
@@ -317,6 +321,31 @@ async def _wait_until_converged(
         await asyncio.sleep(0.02)
 
 
+async def _wait_for_settled_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Poll the captured log until the survivor's ``settled=N`` line appears.
+
+    Convergence is visible to the witness before the sweep that produced it
+    has logged: ``recover_abandoned_attempts`` still reads the recovery gauges
+    from the store after the rows settle, and the cadence writes
+    ``abandoned_attempt_recovery settled=N`` only once that call returns. The
+    witness polls every 20 ms, so it can observe the settled rows in that
+    window and look at the log a moment too soon.
+
+    Bounded by the same window the convergence wait allows — two cadence
+    intervals plus the loop-scheduling grace — measured from now, so a sweep
+    that never logs still fails the caller's assertion. Must run inside the
+    ``caplog.at_level`` block: once it exits the logger's level is restored and
+    the line would be dropped rather than merely late.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 2 * _CADENCE_INTERVAL_S + _SETTLE_GRACE_S
+    while True:
+        lines = [r.getMessage() for r in caplog.records if _SETTLED_LOG_MARKER in r.getMessage()]
+        if lines or loop.time() >= deadline:
+            return lines
+        await asyncio.sleep(0.02)
+
+
 async def test_without_a_cadence_the_killed_attempts_stay_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -392,6 +421,8 @@ async def test_a_killed_engine_is_reclaimed_from_real_postgres_within_two_interv
                 assert start_abandoned_attempt_recovery(container) is True
                 deadline = expired_at + timedelta(seconds=2 * _CADENCE_INTERVAL_S + _SETTLE_GRACE_S)
                 attempts = await _wait_until_converged(witness, triples, deadline)
+                # The rows can settle a moment before the sweep logs it.
+                settled_lines = await _wait_for_settled_lines(caplog)
 
             # --- durable AFTER state, asserted from PostgreSQL ---------------
             for a, t in zip(attempts, triples, strict=True):
@@ -413,11 +444,6 @@ async def test_a_killed_engine_is_reclaimed_from_real_postgres_within_two_interv
                 )
 
             # --- a successful sweep, recorded from the survivor --------------
-            settled_lines = [
-                r.getMessage()
-                for r in caplog.records
-                if "abandoned_attempt_recovery settled=" in r.getMessage()
-            ]
             assert settled_lines, "the survivor must record its successful sweep"
             total = sum(int(msg.rsplit("=", 1)[1]) for msg in settled_lines)
             assert total >= 3, (
