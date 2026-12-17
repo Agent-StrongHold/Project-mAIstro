@@ -115,3 +115,5 @@ precisely the reasoned-about-not-measured figure that reopened #161.
 ### Neutral
 - The deliberate exclusions were already named and machine-checked in
   `docs/ci/REQUIRED-CHECKS.md`; this records the cost, not the exclusions.
+
+<!-- ac-state: decision-unproven ADR-082526-0d30 - inventory-notes link retargeted to README/baseline after note compaction (#3092) -->

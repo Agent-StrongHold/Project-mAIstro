@@ -68,5 +68,3 @@ ADR-style at `docs/adr/ADR-XXX-name.md`. Template at `docs/adr/ADR-000-template.
 ## Out of scope
 
 Automated ADR status tracking, ADR linting CI gate. Manual process only.
-
-<!-- ac-state: decision-unproven ADR-002 - inventory-notes compaction removed auxiliary excerpts; decision text in this file unchanged (#3092) -->
