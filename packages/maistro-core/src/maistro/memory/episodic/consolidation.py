@@ -6,12 +6,18 @@ import dataclasses
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from maistro.memory.episodic.tiers import clamp_weight
 from maistro.memory.types import CONTRADICT_DELTA, EpisodicMemory
 
 SimilarityFn = Callable[[EpisodicMemory, EpisodicMemory], float]
 ContradictionFn = Callable[[EpisodicMemory, EpisodicMemory], bool]
 
 SIMILARITY_MERGE_THRESHOLD = 0.85
+
+#: How far under its tier floor a penalised weight may land and still count as
+#: resting on the floor. It absorbs binary rounding only (0.15 - 0.05 is
+#: 0.09999999999999999, not 0.1); it is far below any real penalty.
+FLOOR_TOLERANCE = 1e-9
 
 
 @dataclass(frozen=True)
@@ -25,7 +31,7 @@ class MergeProposal:
 
 @dataclass(frozen=True)
 class ContradictionFlag:
-    """A proposed contradiction: both sides lose confidence and require human review."""
+    """A proposed contradiction: both sides lose confidence; survivors require human review."""
 
     a: EpisodicMemory
     b: EpisodicMemory
@@ -91,15 +97,30 @@ def apply_merge(proposal: MergeProposal) -> tuple[EpisodicMemory, list[EpisodicM
     return primary, absorbed
 
 
+def _contradicted(memory: EpisodicMemory, delta: float) -> EpisodicMemory:
+    """One side of a contradiction: penalised and flagged, or deleted.
+
+    The tier floor is the line between kept and gone. A penalty that leaves
+    the weight on or above the floor lowers it and flags the memory for
+    review. A penalty that would take it below the floor deletes the memory:
+    the row is kept as a tombstone (`deleted=True`, never purged) carrying the
+    weight the penalty produced, so the reason it went is still on record.
+    """
+    floor = clamp_weight(memory.tier, float("-inf"))
+    penalised = memory.weight - delta
+    if penalised < floor - FLOOR_TOLERANCE:
+        return dataclasses.replace(
+            memory, weight=max(0.0, penalised), flagged_for_review=True, deleted=True
+        )
+    return dataclasses.replace(memory, weight=max(floor, penalised), flagged_for_review=True)
+
+
 def apply_contradiction(flag: ContradictionFlag) -> tuple[EpisodicMemory, EpisodicMemory]:
-    """Lower both sides' weight by confidence_delta and flag both for review."""
-    a = dataclasses.replace(
-        flag.a, weight=max(0.0, flag.a.weight - flag.confidence_delta), flagged_for_review=True
+    """Lower both sides by confidence_delta; delete a side that falls below its tier floor."""
+    return (
+        _contradicted(flag.a, flag.confidence_delta),
+        _contradicted(flag.b, flag.confidence_delta),
     )
-    b = dataclasses.replace(
-        flag.b, weight=max(0.0, flag.b.weight - flag.confidence_delta), flagged_for_review=True
-    )
-    return a, b
 
 
 def consolidate_pair(

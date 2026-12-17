@@ -16,8 +16,10 @@ PostgreSQL/SQLite at session close without cross-session hot-path lock contentio
      `merged_weight` lies strictly within `[min(w), max(w)]` (no runaway weight
      amplification), and `apply_merge` soft-deletes absorbed rows (`deleted=True`)
      rather than purging them.
-   - Contradicting memories lower both weights by `CONTRADICT_DELTA` clamped at
-     `>= 0.0` and set `flagged_for_review=True`.
+   - Contradicting memories lower both weights by `CONTRADICT_DELTA` and set
+     `flagged_for_review=True`. A side the penalty would take below its tier
+     floor is soft-deleted (`deleted=True`); a surviving side never rests
+     below its floor.
 3. **Crash-retry idempotent close-time flush:** Flushing a closed session's
    consolidated working set into the durable store (`SqliteEpisodicStore`,
    sharing the exact `episodic_rows` schema & upsert contract with
@@ -126,10 +128,15 @@ def _consolidate_working_set(
         updated_a, updated_b = apply_contradiction(dataclasses.replace(flag, a=a_cur, b=b_cur))
         assert updated_a.flagged_for_review is True
         assert updated_b.flagged_for_review is True
-        assert updated_a.weight >= 0.0
-        assert updated_b.weight >= 0.0
-        assert updated_a.weight <= a_cur.weight + 1e-12
-        assert updated_b.weight <= b_cur.weight + 1e-12
+        for before, after in ((a_cur, updated_a), (b_cur, updated_b)):
+            floor = clamp_weight(after.tier, float("-inf"))
+            assert after.weight >= 0.0
+            if after.deleted and not before.deleted:
+                # Deleted by this contradiction: the penalty went below the floor.
+                assert before.weight - flag.confidence_delta < floor
+            elif not after.deleted:
+                # Survivors lose weight but never rest below their tier floor.
+                assert floor - 1e-9 <= after.weight <= before.weight + 1e-12
         by_id[updated_a.memory_id] = updated_a
         by_id[updated_b.memory_id] = updated_b
 
@@ -270,10 +277,10 @@ class _SessionConsolidationMachine(RuleBasedStateMachine):
                 prev = self._durable_expected_live[row.memory_id]
                 floor = clamp_weight(row.tier, float("-inf"))
                 assert row.weight >= floor - 1e-9
-                # tick_decay clamps to the tier floor, so a row that a
-                # contradiction penalty left below its floor is lifted back to
-                # the floor by the sweep; every other row only ever loses weight.
-                assert row.weight <= max(prev.weight, floor) + 1e-9
+                # No live row rests below its floor (a contradiction that would
+                # take one there deletes it), so the sweep never lifts a weight:
+                # every row only ever loses weight.
+                assert row.weight <= prev.weight + 1e-9
                 self._durable_expected_live[row.memory_id] = row
 
     @invariant()
@@ -306,12 +313,9 @@ class _SessionConsolidationMachine(RuleBasedStateMachine):
                 assert r.user_id == uid
                 assert not r.deleted
                 assert r.memory_id not in self._durable_expected_deleted
-                # A contradiction penalty floors at zero, not at the tier floor
-                # (apply_contradiction, pinned by the core suite's
-                # test_apply_contradiction_exact_subtraction_and_zero_floor), so
-                # only rows never flagged for review are held to the tier floor.
-                floor = 0.0 if r.flagged_for_review else clamp_weight(r.tier, float("-inf"))
-                assert r.weight >= floor - 1e-9
+                # Every live row is held to its tier floor, flagged or not: a
+                # contradiction that would take a row below it deletes the row.
+                assert r.weight >= clamp_weight(r.tier, float("-inf")) - 1e-9
             observed_ids.update(ids)
 
         # 3) Unrelated user inside org-a sees ZERO private USER-scoped consolidated rows.

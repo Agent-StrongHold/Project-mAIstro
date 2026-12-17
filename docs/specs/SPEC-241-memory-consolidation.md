@@ -101,6 +101,14 @@ Applying a `MergeProposal` or `ContradictionFlag` to the store is always an **am
 on the primary/both records — `absorbed` records are marked `deleted=True` rather than purged, so
 history survives.
 
+**Below the floor means deleted (owner ruling, 2026-12-17).** The tier floor in `WEIGHT_BOUNDS` is
+the line between kept and gone. A contradiction penalty that leaves a memory on or above its tier
+floor lowers the weight and flags it for review. A penalty that would take it below the floor
+deletes it: `apply_contradiction` returns that side with `deleted=True`, kept as a tombstone that
+carries the penalised weight. No live memory rests below its floor, so the decay sweep never lifts
+a contradicted memory back up. A memory resting exactly on its floor is therefore deleted by its
+first contradiction.
+
 ## Acceptance criteria
 
 - [x] `consolidate` merges memories whose `similarity_fn` exceeds a threshold, weighting the merged
@@ -129,7 +137,8 @@ history survives.
 - Whether merge proposals require human approval before applying, or apply automatically when
   confidence is high — ADR-080 doesn't specify; default to auto-apply for merges (reversible via
   `deleted` flag) and always-flag (never auto-resolve) for contradictions, revisit if this proves
-  too aggressive in practice.
+  too aggressive in practice. The one exception is the below-the-floor rule above: that deletion
+  is automatic, and reversible in the same way.
 
 ## References
 
