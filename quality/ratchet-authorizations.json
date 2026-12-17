@@ -7,6 +7,11 @@
     }
   },
   "ac-state": {
+    "design_coverage@46.3207": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "Measured re-anchor on develop after Decision Engine (ADR-121626-ebe5, e7bba27ad) landed directly from #3088. quality/ac-state-notes/feat-decision-engine-preference-learning.json carried design_coverage 46.9377 measured on stacked branch #2923 (integration/absorb-develop-tonight), which never reflected develop; actual develop at e7bba27ad honestly measures 46.3207 across 172 taken ADRs (down from 46.4747 across 171 ADRs before ADR-121626-ebe5). Following the #2145 precedent, this grant re-anchors the floor to the honestly measured 46.3207 -- permitting this single correction, not open season -- so develop-based candidates and subsequent Decision Engine proof PRs can land cleanly."
+    },
     "design_coverage@47.241": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#3091",
