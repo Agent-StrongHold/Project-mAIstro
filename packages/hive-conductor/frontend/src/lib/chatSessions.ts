@@ -67,6 +67,7 @@ export function openChatStream(
     session_id: string;
     /** Client logical-turn key (#1822 AC-4); optional on the wire. */
     turn_id?: string;
+    pinned_text?: string;
   },
   signal: AbortSignal,
 ): Promise<Response> {

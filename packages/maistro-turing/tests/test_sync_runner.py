@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import inspect
 import threading
 import time
 from collections.abc import Sequence
@@ -24,6 +25,7 @@ from typing import Any
 
 import pytest
 
+import maistro_turing.sync_runner as sync_runner_mod
 from maistro_turing.bridge import PoolConfig, TuringProviderBridge
 from maistro_turing.producers import BlogProducer
 from maistro_turing.runtime import TuringChatSession
@@ -348,6 +350,105 @@ class TestSyncLoopRunner:
         # The bounded caller timeout still releases the human caller.
         thread.join(timeout=5.0)
         assert not thread.is_alive()
+
+    def test_defaults_kwonly_close_guards_identity_and_drain_exceptions(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert DEFAULT_SYNC_TIMEOUT_SECONDS == 120.0
+        assert sync_runner_mod._START_GRACE_SECONDS == 0.05
+
+        assert (
+            inspect.signature(SyncLoopRunner.__init__).parameters["timeout"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+        assert (
+            inspect.signature(SyncLoopRunner.run).parameters["timeout"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+        close_sig = inspect.signature(SyncLoopRunner.close)
+        assert close_sig.parameters["timeout"].kind is inspect.Parameter.KEYWORD_ONLY
+        assert close_sig.parameters["timeout"].default == 5.0
+
+        # _is_own_loop_thread uses identity `is`, not `==`
+        class _EqAny:
+            def __eq__(self, other: object) -> bool:
+                return True
+
+        runner = SyncLoopRunner()
+        runner._thread = _EqAny()  # type: ignore[assignment]
+        assert runner._is_own_loop_thread() is False
+        # thread set, loop None -> close() returns early (kills `or -> and`)
+        runner._loop = None
+        runner.close()
+
+        # close() closes an open non-running loop and skips an already-closed loop
+        for is_closed, expect_close in ((False, True), (True, False)):
+            r2 = SyncLoopRunner()
+            closed_calls: list[bool] = []
+
+            class _FakeThread:
+                def join(self, timeout: float | None = None) -> None:
+                    return None
+
+                def is_alive(self) -> bool:
+                    return False
+
+            class _FakeLoop:
+                def __init__(self, closed_flag: bool, sink: list[bool]) -> None:
+                    self._closed_flag = closed_flag
+                    self._sink = sink
+
+                def is_running(self) -> bool:
+                    return False
+
+                def is_closed(self) -> bool:
+                    return self._closed_flag
+
+                def close(self) -> None:
+                    self._sink.append(True)
+
+            r2._thread = _FakeThread()  # type: ignore[assignment]
+            r2._loop = _FakeLoop(is_closed, closed_calls)  # type: ignore[assignment]
+            r2.close()
+            assert bool(closed_calls) is expect_close
+
+        # _ensure_started_locked passes timeout=10.0 to _started.wait
+        r3 = SyncLoopRunner()
+        seen_wait: list[float | None] = []
+        orig_wait = r3._started.wait
+
+        def _spy_wait(timeout: float | None = None) -> bool:
+            seen_wait.append(timeout)
+            return orig_wait(timeout=timeout)
+
+        monkeypatch.setattr(r3._started, "wait", _spy_wait)
+        try:
+            assert r3.run(asyncio.sleep(0, result=7)) == 7
+            assert seen_wait == [10.0]
+        finally:
+            r3.close()
+
+        # _drain uses return_exceptions=True so a task raising on cancel still stops the loop
+        r4 = SyncLoopRunner()
+        entered = threading.Event()
+
+        async def _boom_on_cancel() -> None:
+            entered.set()
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                raise RuntimeError("cleanup boom") from None
+
+        def _bg() -> None:
+            with contextlib.suppress(BaseException):
+                r4.run(_boom_on_cancel(), timeout=10.0)
+
+        t = threading.Thread(target=_bg)
+        t.start()
+        assert entered.wait(timeout=5.0)
+        r4.close(timeout=5.0)
+        t.join(timeout=5.0)
+        assert r4._thread is not None and not r4._thread.is_alive()
 
 
 # ------------------------------------------------------------- bridge tests --

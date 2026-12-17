@@ -65,6 +65,8 @@ class ChatCompletionRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     messages: list[dict[str, Any]]
+    # One literal user-provided passage; never interpreted as a path or asset ID.
+    pinned_text: str | None = Field(default=None, min_length=1, max_length=4096)
     model: str | None = None
     stream: bool = False
     temperature: float = 0.7

@@ -342,3 +342,58 @@ class TestBuiltinHandlers:
         bus = EventBus()
         handlers.install_builtin_handlers(bus)
         assert set(bus._handlers) == set(handlers.BUILTIN_HANDLERS)
+
+
+class TestHandlersMutationContracts:
+    @pytest.mark.asyncio
+    async def test_default_timeouts_stream_false_and_priority_bounds(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen_shared_timeouts: list[Any] = []
+
+        class _SpySharedClient(_FakeAsyncClient):
+            def __init__(self, *args: Any, timeout: Any = None, **kwargs: Any) -> None:
+                super().__init__(*args, **kwargs)
+                seen_shared_timeouts.append(timeout)
+
+        monkeypatch.setattr(
+            handlers,
+            "shared_client",
+            lambda **kw: _SpySharedClient(**kw),
+        )
+
+        # Fallback (shared_client) timeouts: webhook=10, conductor_chat=30, coinswarm=15, ha=10, ntfy=10
+        await handlers.webhook_action(_trigger(action_config={"url": "http://w.local"}), _event())
+        await handlers.conductor_chat_action(_trigger(action_config={}), _event())
+        assert _seen[-1]["json"]["stream"] is False  # L112
+        await handlers.coinswarm_action(_trigger(action_config={"endpoint": "/x"}), _event())
+        await handlers.ha_action(_trigger(action_config={}), _event())
+        await handlers.ntfy_action(
+            _trigger(action_config={"ntfy_url": "http://n.local", "topic": "t"}), _event()
+        )
+        assert seen_shared_timeouts == [10, 30, 15, 10, 10]
+
+        # ServiceKeyClient timeouts: webhook=10, conductor_chat=30, coinswarm=15, ha=10
+        svc = _FakeServiceClient()
+        handlers.set_service_client(svc)  # type: ignore[arg-type]
+        await handlers.webhook_action(_trigger(action_config={"url": "http://w.local"}), _event())
+        await handlers.conductor_chat_action(_trigger(action_config={}), _event())
+        await handlers.coinswarm_action(_trigger(action_config={"endpoint": "/x"}), _event())
+        await handlers.ha_action(_trigger(action_config={}), _event())
+        assert [c["timeout"] for c in svc.calls] == [10, 30, 15, 10]
+
+        # L205: exact priority range 1 <= priority <= 5 and priority != 3
+        handlers.set_service_client(None)
+        for prio, expected in [(0, None), (1, "1"), (2, "2"), (3, None), (5, "5"), (6, None)]:
+            _seen.clear()
+            await handlers.ntfy_action(
+                _trigger(
+                    action_config={
+                        "ntfy_url": "http://n.local",
+                        "topic": "t",
+                        "priority": prio,
+                    }
+                ),
+                _event(),
+            )
+            assert _seen[0]["headers"].get("Priority") == expected

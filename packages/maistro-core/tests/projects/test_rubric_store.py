@@ -8,22 +8,32 @@ instantiation without pack ownership.
 
 from __future__ import annotations
 
+import inspect
+from dataclasses import FrozenInstanceError
+
 import pytest
+from pydantic import ValidationError
 
 from maistro.ontology import (
+    RUBRIC_KIND,
     InMemoryOntology,
     NumericScale,
+    OntologyEntity,
     PackRubricCatalog,
+    RubricAggregation,
     RubricDimension,
     RubricGate,
     RubricProvenance,
     RubricScale,
+    rubric_run_binding_entity_id,
 )
 from maistro.projects.rubric_store import (
+    GoalRevisionCatalog,
     GoalRevisionSnapshot,
     RubricGoalNotLiveError,
     RubricNotFoundError,
     RubricRevisionConflictError,
+    RubricRunBinding,
     RubricRunBindingConflictError,
     RubricScopeMismatchError,
     RubricStore,
@@ -461,3 +471,151 @@ async def test_pack_catalog_instantiates_rubric_without_owning_it() -> None:
     persisted = await store.get(semantic.rubric_id)
     assert persisted is not None
     assert persisted.dimensions[0].weight == 1.0
+
+
+async def test_rubric_store_mutation_contracts() -> None:
+    store, ontology, catalog_goals = harness()
+
+    # L65 GoalRevisionSnapshot.goal_revision Field(ge=1): 0 must be rejected!
+    with pytest.raises(ValidationError):
+        GoalRevisionSnapshot(goal_id="g", goal_revision=0, workspace_id=WS, project_id=PROJECT)
+
+    # L70 @runtime_checkable on GoalRevisionCatalog
+    assert isinstance(catalog_goals, GoalRevisionCatalog)
+
+    # L108 @dataclass(frozen=True, slots=True) on RubricRunBinding
+    b_sample = RubricRunBinding(
+        run_id="r", rubric_id="rb", rubric_revision=1, goal_id="g", goal_revision=1
+    )
+    with pytest.raises(FrozenInstanceError):
+        b_sample.run_id = "other"  # type: ignore[misc]
+    assert not hasattr(b_sample, "__dict__")
+
+    # L137, L166, L201, L333 Mul_Div: keyword-only arguments on create, update_dimensions, instantiate_from_catalog, _persist
+    with pytest.raises(TypeError):
+        await store.create(WS, PROJECT)  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        await store.update_dimensions("rubric-a", [dim("accuracy")])  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        await store.instantiate_from_catalog(
+            PackRubricCatalog(pack_id="p", name="n", dimensions=[dim("accuracy")]), WS
+        )  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        await store._persist("rubric-a")  # type: ignore[misc]
+
+    # L149 minted rubric_id has exact 12-char hex suffix after "rubric-"
+    default_gate = RubricGate(pass_threshold=80.0)
+    default_prov = RubricProvenance(authored_by="u1")
+    minted = await store.create(
+        workspace_id=WS,
+        project_id=PROJECT,
+        goal_id="goal-1",
+        goal_revision=1,
+        dimensions=[dim("accuracy")],
+        gate=default_gate,
+        provenance=default_prov,
+    )
+    assert len(minted.rubric_id) == len("rubric-") + 12
+
+    # L222 deep=True, L223 default gate pass_threshold=80.0, L224 default aggregation
+    pack_dim = dim("nested")
+    default_cat = PackRubricCatalog(
+        pack_id="pack-default",
+        name="Defaults",
+        dimensions=[pack_dim],
+        gate=None,
+        aggregation=None,
+    )
+    inst = await store.instantiate_from_catalog(
+        default_cat,
+        workspace_id=WS,
+        project_id=PROJECT,
+        goal_id="goal-1",
+        goal_revision=1,
+        adopted_by="u1",
+    )
+    assert pack_dim.scale.numeric is not None
+    pack_dim.scale.numeric.max_value = 999.0
+    # L222 deep=True vs deep=False: inst itself (before any JSON reload) must be isolated from pack_dim mutation
+    assert inst.dimensions[0].scale.numeric is not None
+    assert inst.dimensions[0].scale.numeric.max_value == 100.0
+    fetched_inst = await store.get(inst.rubric_id)
+    assert fetched_inst is not None
+    assert fetched_inst.dimensions[0].scale.numeric is not None
+    assert fetched_inst.dimensions[0].scale.numeric.max_value == 100.0
+    assert fetched_inst.gate.pass_threshold == 80.0
+    assert fetched_inst.aggregation == RubricAggregation()
+
+    # L137/L201/L333 keyword-only signatures (*, vs /,)
+    assert (
+        inspect.signature(RubricStore.create).parameters["workspace_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(RubricStore.instantiate_from_catalog).parameters["workspace_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(RubricStore._persist).parameters["rubric_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # L224 (or vs and): custom non-None catalog.aggregation must be preserved, not replaced by default
+    custom_agg = RubricAggregation(veto_dimension_ids=["accuracy"])
+    custom_cat = PackRubricCatalog(
+        pack_id="pack-agg",
+        name="Pack Agg",
+        dimensions=[dim("accuracy")],
+        gate=default_gate,
+        aggregation=custom_agg,
+    )
+    inst_agg = await store.instantiate_from_catalog(
+        custom_cat,
+        workspace_id=WS,
+        project_id=PROJECT,
+        goal_id="goal-1",
+        goal_revision=1,
+        adopted_by="u1",
+    )
+    assert inst_agg.aggregation == custom_agg
+
+    # L244 get_revision Eq_GtE (revision 0 returns None even though rev 1 >= 0!) & Eq_Is (non-cached int > 256!)
+    assert await store.get_revision(minted.rubric_id, 0) is None
+    hi_sem = minted.model_copy(update={"revision": 300})
+    ontology.upsert(
+        OntologyEntity(kind=RUBRIC_KIND, revision=300).with_semantic(hi_sem.model_dump(mode="json"))
+    )
+    got_300 = await store.get_revision(minted.rubric_id, int("300"))
+    assert got_300 is not None and got_300.revision == 300
+
+    # L287 binding entity revision == 1 AND L297 NotEq_Lt (prior tuple > record tuple still conflicts!)
+    updated = await store.update_dimensions(
+        minted.rubric_id, dimensions=[dim("accuracy"), dim("clarity")]
+    )
+    await store.record_run_binding("run-hi", minted.rubric_id, rubric_revision=updated.revision)
+    ent = ontology.get(rubric_run_binding_entity_id("run-hi"))
+    assert ent is not None and ent.revision == 1
+    with pytest.raises(RubricRunBindingConflictError):
+        await store.record_run_binding("run-hi", minted.rubric_id, rubric_revision=1)
+
+    # L351 NotEq_IsNot (non-interned equal workspace_id & project_id succeed) & NotEq_Lt (snapshot.ws > ws raises!)
+    ok_non_interned = await store.create(
+        workspace_id="".join([WS[:2], WS[2:]]),
+        project_id="".join([PROJECT[:2], PROJECT[2:]]),
+        goal_id="goal-1",
+        goal_revision=1,
+        dimensions=[dim("accuracy")],
+        gate=default_gate,
+        provenance=default_prov,
+    )
+    assert ok_non_interned.workspace_id == WS
+    with pytest.raises(RubricScopeMismatchError):
+        await store.create(
+            workspace_id="000-smaller-ws",
+            project_id=PROJECT,
+            goal_id="goal-1",
+            goal_revision=1,
+            dimensions=[dim("accuracy")],
+            gate=default_gate,
+            provenance=default_prov,
+        )

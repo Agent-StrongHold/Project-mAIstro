@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from maistro.classifier.complexity import (
     automation_min_tier,
     coerce_priority,
@@ -85,3 +87,30 @@ class TestPlannerModelTier:
 
     def test_unknown_complexity_defaults_to_large(self) -> None:
         assert planner_model_tier("unknown") == "large"
+
+    def test_override_is_keyword_only(self) -> None:
+        with pytest.raises(TypeError):
+            planner_model_tier("simple", "frontier")  # type: ignore[misc]
+
+
+class TestComplexityExactBoundaries:
+    def test_estimate_complexity_word_count_and_signal_boundaries(self) -> None:
+        # 14 words < 15 -> simple even for code; 15 words -> falls through to code=moderate
+        assert estimate_complexity(" ".join(["word"] * 14), "code") == "simple"
+        assert estimate_complexity(" ".join(["word"] * 15), "code") == "moderate"
+
+        # 80 words (no signals, chat) -> simple; 81 words -> moderate
+        assert estimate_complexity(" ".join(["word"] * 80), "chat") == "simple"
+        assert estimate_complexity(" ".join(["word"] * 81), "chat") == "moderate"
+
+        # 200 words (no signals, chat) -> moderate; 201 words -> complex
+        assert estimate_complexity(" ".join(["word"] * 200), "chat") == "moderate"
+        assert estimate_complexity(" ".join(["word"] * 201), "chat") == "complex"
+
+        # Exactly 1 complex signal with word_count <= 80 -> moderate (not simple, not complex)
+        one_signal = " ".join(["word"] * 19 + ["detailed"])
+        assert estimate_complexity(one_signal, "chat") == "moderate"
+
+    def test_automation_min_tier_four_meaningful_words_boundary(self) -> None:
+        assert automation_min_tier("turn on living", "small") == "small"
+        assert automation_min_tier("turn on living room", "small") == "medium"

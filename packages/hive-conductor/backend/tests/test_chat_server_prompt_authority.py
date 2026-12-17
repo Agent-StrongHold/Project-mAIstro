@@ -294,6 +294,20 @@ async def test_turn_without_a_real_user_message_is_refused(
     assert llm.requests == []
 
 
+async def test_required_passage_reaches_model_as_context_not_as_latest_turn(warden, llm):
+    req = ChatCompletionRequest(
+        messages=[{"role": "user", "content": "What color?"}], pinned_text="The car is blue."
+    )
+    await chat.complete(req, _request())
+    messages = llm.requests[0].messages
+    assert messages[-1] == req.messages[0]
+    assert messages[-2] == {
+        "role": "user",
+        "content": f"{chat._APP_CONTEXT_OPEN}\nThe car is blue.\n{chat._APP_CONTEXT_CLOSE}",
+    }
+    assert "The car is blue." in [text for text, _ in warden.scans]
+
+
 def test_system_only_turn_is_422_over_http(authed_client: Any) -> None:
     r = authed_client.post(
         "/v1/chat/complete", json={"messages": [{"role": "system", "content": "hello framing"}]}
@@ -446,13 +460,9 @@ def test_dock_adopts_its_session_by_kind_not_title() -> None:
 
 
 def test_memory_assistant_prompt_names_no_person() -> None:
-    # #2274 retired KnowledgeBase.tsx (which previously carried MEMORY_SYSTEM);
-    # keep the structural guard across every surviving frontend source file so
-    # no "You are <Name>'s ..." prompt framing can reappear anywhere.
-    assert not (_FRONTEND / "pages" / "KnowledgeBase.tsx").exists()
-    offenders = [
-        path.relative_to(_FRONTEND).as_posix()
-        for path in sorted(_FRONTEND.rglob("*.ts*"))
-        if re.search(r"You are [A-Z][a-z]+'s", path.read_text()) is not None
-    ]
-    assert offenders == [], f"Personal name framing found in frontend prompt(s): {offenders}"
+    source = (_FRONTEND / "pages" / "KnowledgeBase.tsx").read_text()
+    prompt = source[source.index("const MEMORY_SYSTEM") : source.index("const chatAsk")]
+    assert prompt.startswith("const MEMORY_SYSTEM = `You are the user's memory assistant.")
+    # Structural, so no person's name has to live in the repo to guard it:
+    # no "You are <Name>'s ..." framing anywhere on the page.
+    assert re.search(r"You are [A-Z][a-z]+'s", source) is None

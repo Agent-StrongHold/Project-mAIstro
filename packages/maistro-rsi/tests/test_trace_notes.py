@@ -4,10 +4,17 @@ git history alone. Real git repos (no mocks)."""
 
 from __future__ import annotations
 
+import inspect
+import json
 import subprocess
+from dataclasses import asdict
 from pathlib import Path
 
+import pytest
+
+import maistro_rsi.trace_notes as trace_notes_mod
 from maistro_rsi.trace_notes import (
+    NOTE_VERSION,
     RSI_NOTES_REF,
     RewardVector,
     TraceNote,
@@ -146,3 +153,82 @@ def test_notes_live_on_dedicated_ref(tmp_path: Path) -> None:
         ["git", "notes", "show", sha], cwd=str(repo), capture_output=True, text=True
     )
     assert default.returncode != 0  # nothing on the default ref
+
+
+def test_trace_notes_mutation_contracts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real_git = trace_notes_mod._git
+    # L42 NOTE_VERSION == 1, L66 RewardVector.composite == 0.0, L113 sort_keys=True
+    assert NOTE_VERSION == 1
+    assert RewardVector().composite == 0.0
+    sample = _note(1, 0.5)
+    assert sample.to_json() == json.dumps(asdict(sample), sort_keys=True)
+    assert sample.to_json().index('"accepted"') < sample.to_json().index('"cycle"')
+
+    # L175 read_campaign (*, limit=1000)
+    assert (
+        inspect.signature(read_campaign).parameters["limit"].kind is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert inspect.signature(read_campaign).parameters["limit"].default == 1000
+
+    # L124 (_git default check=True), L130 (timeout=60), L132 (returncode != 0 vs > 0 and < 0)
+    seen_timeouts: list[object] = []
+
+    def _make_proc(rc: int, out: str = "", err: str = "boom") -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args=["git"], returncode=rc, stdout=out, stderr=err)
+
+    for bad_rc in (1, -1):
+        seen_timeouts.clear()
+
+        def _fake_run(
+            *args: object, _rc: int = bad_rc, **kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            seen_timeouts.append(kwargs.get("timeout"))
+            return _make_proc(_rc)
+
+        monkeypatch.setattr(trace_notes_mod.subprocess, "run", _fake_run)
+        with pytest.raises(RuntimeError):
+            trace_notes_mod._git(tmp_path, "status")
+        assert seen_timeouts == [60]
+
+    # L157/L159 write_trace_note catches RuntimeError, OSError, SubprocessError and returns False
+    for exc in (RuntimeError("r"), OSError("o"), subprocess.SubprocessError("s")):
+
+        def _boom(*args: object, _e: Exception = exc, **kwargs: object) -> object:
+            raise _e
+
+        monkeypatch.setattr(trace_notes_mod, "_git", _boom)
+        assert write_trace_note(tmp_path, "deadbeef", sample) is False
+
+    # L165 read_trace_note returns None on rc=1/rc=-1 even with valid JSON stdout, AND on rc=0 with blank stdout
+    valid_json = sample.to_json()
+    for rc, out in ((1, valid_json), (-1, valid_json), (0, "   \n")):
+        monkeypatch.setattr(
+            trace_notes_mod, "_git", lambda *a, _rc=rc, _o=out, **kw: _make_proc(_rc, _o)
+        )
+        assert read_trace_note(tmp_path, "deadbeef") is None
+
+    # L169 read_trace_note catches JSONDecodeError, TypeError, ValueError and returns None
+    monkeypatch.setattr(trace_notes_mod, "_git", lambda *a, **kw: _make_proc(0, "{not-json"))
+    assert read_trace_note(tmp_path, "deadbeef") is None
+    monkeypatch.setattr(trace_notes_mod, "_git", lambda *a, **kw: _make_proc(0, "[1, 2, 3]"))
+    assert read_trace_note(tmp_path, "deadbeef") is None
+
+    monkeypatch.setattr(trace_notes_mod, "_git", lambda *a, **kw: _make_proc(0, valid_json))
+    monkeypatch.setattr(
+        TraceNote,
+        "from_json",
+        classmethod(lambda cls, blob: (_ for _ in ()).throw(ValueError("bad"))),
+    )
+    assert read_trace_note(tmp_path, "deadbeef") is None
+
+    # L187/L189 read_campaign passes check=False and returns [] for both rc=1 and rc=-1
+    # Stub read_trace_note to return a real note so bypassing L189 would return [("abc", sample)] != []
+    monkeypatch.setattr(trace_notes_mod, "_git", real_git)
+    monkeypatch.setattr(trace_notes_mod, "read_trace_note", lambda _cwd, _sha: sample)
+    for bad_rc in (1, -1):
+        monkeypatch.setattr(
+            trace_notes_mod.subprocess,
+            "run",
+            lambda *a, _rc=bad_rc, **kw: _make_proc(_rc, "abc\n"),
+        )
+        assert read_campaign(tmp_path) == []

@@ -11,7 +11,9 @@ stays closed to it.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
+from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -21,14 +23,21 @@ import pytest
 from maistro.agents.context_builder import _render_learnings_block
 from maistro.graph import Graph, Node
 from maistro.memory.exposure import MemoryExposureMode
+from maistro.memory.learnings import gauntlet as gauntlet_mod
 from maistro.memory.learnings.gauntlet import (
     GAUNTLET_TRIAL_PURPOSE,
     ChainedGauntlet,
     EvaluationRecord,
     GauntletCandidate,
+    GauntletEvidence,
+    GauntletVerdict,
     IndependentTrialsGauntlet,
+    LearningEvaluator,
+    LearningGauntlet,
     OutcomeEvidenceGauntlet,
     TrialResult,
+    _ChainEvidence,
+    _trial_provenance_matches,
     evidence_of,
     freeze_candidate,
     learning_content_hash,
@@ -1357,3 +1366,453 @@ class TestAntiPatternKnowledgeReuse:
         verdict = await OutcomeEvidenceGauntlet().evaluate(lr)
         assert verdict.ok
         assert verdict.failed_checks == ()
+
+
+class TestGauntletMutationContracts:
+    """Mutation-contract tests closing every boundary and identity edge in gauntlet.py."""
+
+    def test_signatures_frozen_dataclasses_protocols_defaults_and_hashing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Keyword-only markers
+        assert inspect.signature(learning_content_hash).parameters["tool_name"].kind is (
+            inspect.Parameter.KEYWORD_ONLY
+        )
+        assert inspect.signature(IndependentTrialsGauntlet.__init__).parameters["name"].kind is (
+            inspect.Parameter.KEYWORD_ONLY
+        )
+        assert inspect.signature(_ChainEvidence.absorb).parameters["member_name"].kind is (
+            inspect.Parameter.KEYWORD_ONLY
+        )
+        assert inspect.signature(OutcomeEvidenceGauntlet.__init__).parameters["name"].kind is (
+            inspect.Parameter.KEYWORD_ONLY
+        )
+
+        # sort_keys=True in learning_content_hash
+        seen_sort_keys: list[bool] = []
+        orig_dumps = gauntlet_mod.json.dumps
+
+        def spy_dumps(obj: object, **kwargs: object) -> str:
+            seen_sort_keys.append(bool(kwargs.get("sort_keys")))
+            return orig_dumps(obj, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(gauntlet_mod.json, "dumps", spy_dumps)
+        learning_content_hash("x", ["k"])
+        assert seen_sort_keys == [True]
+
+        # All 5 dataclasses are frozen=True
+        cand = freeze_candidate(make_learning())
+        trial = TrialResult(context_id="c1", regime="bash", run_id="r1", success=True)
+        assert trial.held_out is False
+        rec = EvaluationRecord(evaluator="e", evaluator_version="1", content_hash="h")
+        verd = GauntletVerdict(ok=True)
+        ev = GauntletEvidence()
+        assert (ev.uses, ev.successes, ev.failures, ev.contradictions, ev.reinforcements) == (
+            0,
+            0,
+            0,
+            0,
+            0,
+        )
+        for obj, attr, val in [
+            (cand, "learning", "z"),
+            (trial, "context_id", "z"),
+            (rec, "evaluator", "z"),
+            (verd, "ok", False),
+            (ev, "uses", 9),
+        ]:
+            with pytest.raises(FrozenInstanceError):
+                setattr(obj, attr, val)
+
+        # freeze_candidate skips empty category/tool_name (kills L111 and->or)
+        blank_cand = freeze_candidate(make_learning(category="", tool_name=""))
+        assert blank_cand.applicability == ()
+
+        # @runtime_checkable on LearningEvaluator and LearningGauntlet
+        assert isinstance(passing_evaluator(), LearningEvaluator)
+        assert isinstance(OutcomeEvidenceGauntlet(), LearningGauntlet)
+
+        # evidence_of sums (not bitwise-ORs) equal counts: 2 + 2 == 4 != 2 | 2
+        ev_eq = evidence_of(make_learning(success_after_use=2, failure_after_use=2))
+        assert ev_eq.uses == 4
+
+        # IndependentTrialsGauntlet defaults & constructor bounds
+        g_def = IndependentTrialsGauntlet(passing_evaluator())
+        assert (
+            g_def._min_trials,
+            g_def._min_contexts,
+            g_def._min_regimes,
+            g_def._min_held_out,
+        ) == (
+            2,
+            2,
+            1,
+            1,
+        )
+        assert (
+            IndependentTrialsGauntlet(passing_evaluator(), min_trials=1, min_held_out=1)._min_trials
+            == 1
+        )
+        assert (
+            IndependentTrialsGauntlet(
+                passing_evaluator(), min_trials=2, min_held_out=2
+            )._min_held_out
+            == 2
+        )
+        with pytest.raises(ValueError, match="min_trials"):
+            IndependentTrialsGauntlet(passing_evaluator(), min_trials=0)
+        with pytest.raises(ValueError, match="min_held_out"):
+            IndependentTrialsGauntlet(passing_evaluator(), min_held_out=0)
+
+        # OutcomeEvidenceGauntlet defaults
+        o_def = OutcomeEvidenceGauntlet()
+        assert (o_def._min_uses, o_def._max_contradiction_excess) == (3, 0)
+
+        # _ChainEvidence.absorb preserves content_hash when next is empty and ignores empty versions
+        chain_ev = _ChainEvidence()
+        chain_ev.absorb(
+            GauntletVerdict(ok=True, content_hash="h1", evaluator_version=""),
+            member_name="m1",
+            reason="ok",
+        )
+        chain_ev.absorb(
+            GauntletVerdict(ok=True, content_hash="", evaluator_version="v1"),
+            member_name="m2",
+            reason="ok",
+        )
+        assert chain_ev.content_hash == "h1"
+        assert chain_ev.versions == ["v1"]
+
+    def test_trial_provenance_matches_boundaries_and_non_interned_strings(self) -> None:
+        cand = GauntletCandidate(
+            learning_id=1,
+            content_hash="mmmm-hash",
+            learning="l",
+            trigger_keys=("k",),
+            tool_name="bash",
+            category="tooling",
+            producer_run_id="prod",
+            applicability=("tooling", "bash"),
+        )
+        trial = TrialResult(
+            context_id="ctx-m",
+            regime="bash",
+            run_id="r1",
+            success=True,
+            held_out=False,
+        )
+
+        def _run_with(prov: dict[str, Any]) -> Any:
+            return SimpleNamespace(provenance=prov)
+
+        # Exact match with non-interned strings must pass (kills Eq_Is)
+        assert _trial_provenance_matches(
+            _run_with(
+                {
+                    "purpose": GAUNTLET_TRIAL_PURPOSE.encode().decode(),
+                    "gauntlet_candidate_content_hash": b"mmmm-hash".decode(),
+                    "trial_context_id": b"ctx-m".decode(),
+                    "held_out": False,
+                }
+            ),
+            cand,
+            trial,
+        )
+        # Lexicographically smaller purpose / hash / context_id must fail (kills Eq_LtE)
+        assert not _trial_provenance_matches(
+            _run_with(
+                {
+                    "purpose": "a",
+                    "gauntlet_candidate_content_hash": "mmmm-hash",
+                    "trial_context_id": "ctx-m",
+                    "held_out": False,
+                }
+            ),
+            cand,
+            trial,
+        )
+        assert not _trial_provenance_matches(
+            _run_with(
+                {
+                    "purpose": GAUNTLET_TRIAL_PURPOSE,
+                    "gauntlet_candidate_content_hash": "aaaa-hash",
+                    "trial_context_id": "ctx-m",
+                    "held_out": False,
+                }
+            ),
+            cand,
+            trial,
+        )
+        assert not _trial_provenance_matches(
+            _run_with(
+                {
+                    "purpose": GAUNTLET_TRIAL_PURPOSE,
+                    "gauntlet_candidate_content_hash": "mmmm-hash",
+                    "trial_context_id": "ctx-a",
+                    "held_out": False,
+                }
+            ),
+            cand,
+            trial,
+        )
+        # held_out mismatch True vs False must fail (kills Eq_GtE)
+        assert not _trial_provenance_matches(
+            _run_with(
+                {
+                    "purpose": GAUNTLET_TRIAL_PURPOSE,
+                    "gauntlet_candidate_content_hash": "mmmm-hash",
+                    "trial_context_id": "ctx-m",
+                    "held_out": True,
+                }
+            ),
+            cand,
+            trial,
+        )
+
+    async def test_independent_trials_identity_boundaries_continuations_and_257_runs(self) -> None:
+        lr = make_learning()
+        cand = freeze_candidate(lr)
+
+        def _make_store_and_trials(
+            n: int,
+            *,
+            success_count: int | None = None,
+            held_out_count: int = 1,
+        ) -> tuple[TrialRunStore, tuple[TrialResult, ...]]:
+            sc = n if success_count is None else success_count
+            store = TrialRunStore()
+            trials: list[TrialResult] = []
+            for i in range(n):
+                rid = f"run-eval-{i}"
+                ctx = f"ctx-{i}"
+                ho = i < held_out_count
+                store.register(
+                    rid,
+                    content_hash=cand.content_hash,
+                    context_id=ctx,
+                    held_out=ho,
+                    status=RunStatus.COMPLETED,
+                )
+                trials.append(
+                    TrialResult(
+                        context_id=ctx,
+                        regime="bash",
+                        run_id=rid,
+                        success=i < sc,
+                        held_out=ho,
+                    )
+                )
+            return store, tuple(trials)
+
+        # 1) Exact boundaries: 2/2 trials, 2 contexts, 1 held-out, non-interned evaluator/version/hash
+        store2, trials2 = _make_store_and_trials(2, success_count=2, held_out_count=1)
+        ev_exact = ScriptedEvaluator(
+            lambda c: EvaluationRecord(
+                evaluator=b"mid-eval".decode(),
+                evaluator_version=b"2.0".decode(),
+                content_hash=c.content_hash.encode().decode(),
+                trials=trials2,
+            ),
+            name="mid-eval",
+            version="2.0",
+        )
+        v_exact = await IndependentTrialsGauntlet(ev_exact, run_store=store2).evaluate(lr)
+        assert v_exact.ok
+        assert v_exact.reason == "2/2 trials succeeded across 2 contexts (1 held-out)"
+
+        # 2) Content hash <, evaluator name < and >, evaluator version < and > (kills NotEq_Gt, NotEq_Lt, or->and)
+        for rec_fn, expected_check in [
+            (
+                lambda _c: EvaluationRecord(
+                    evaluator="mid-eval",
+                    evaluator_version="2.0",
+                    content_hash="0" * 64,
+                    trials=trials2,
+                ),
+                "frozen_content",
+            ),
+            (
+                lambda c: EvaluationRecord(
+                    evaluator="aaa-eval",
+                    evaluator_version="2.0",
+                    content_hash=c.content_hash,
+                    trials=trials2,
+                ),
+                "evaluator_identity",
+            ),
+            (
+                lambda c: EvaluationRecord(
+                    evaluator="zzz-eval",
+                    evaluator_version="2.0",
+                    content_hash=c.content_hash,
+                    trials=trials2,
+                ),
+                "evaluator_identity",
+            ),
+            (
+                lambda c: EvaluationRecord(
+                    evaluator="mid-eval",
+                    evaluator_version="1.0",
+                    content_hash=c.content_hash,
+                    trials=trials2,
+                ),
+                "evaluator_identity",
+            ),
+            (
+                lambda c: EvaluationRecord(
+                    evaluator="mid-eval",
+                    evaluator_version="3.0",
+                    content_hash=c.content_hash,
+                    trials=trials2,
+                ),
+                "evaluator_identity",
+            ),
+        ]:
+            ev_bad = ScriptedEvaluator(rec_fn, name="mid-eval", version="2.0")
+            v_bad = await IndependentTrialsGauntlet(ev_bad, run_store=store2).evaluate(lr)
+            assert not v_bad.ok
+            assert expected_check in v_bad.failed_checks
+
+        # 3) Fractional success rate 2/3 == 0.6667 >= 0.6 (kills Div_FloorDiv) and exact 3/5 == 0.6 (kills Lt_LtE)
+        store3, trials3 = _make_store_and_trials(3, success_count=2, held_out_count=1)
+        v_frac = await IndependentTrialsGauntlet(
+            ScriptedEvaluator(
+                lambda c: EvaluationRecord(
+                    evaluator="e",
+                    evaluator_version="1",
+                    content_hash=c.content_hash,
+                    trials=trials3,
+                ),
+                name="e",
+                version="1",
+            ),
+            run_store=store3,
+        ).evaluate(lr)
+        assert v_frac.ok
+
+        store5, trials5 = _make_store_and_trials(5, success_count=3, held_out_count=1)
+        v_eq_rate = await IndependentTrialsGauntlet(
+            ScriptedEvaluator(
+                lambda c: EvaluationRecord(
+                    evaluator="e",
+                    evaluator_version="1",
+                    content_hash=c.content_hash,
+                    trials=trials5,
+                ),
+                name="e",
+                version="1",
+            ),
+            run_store=store5,
+        ).evaluate(lr)
+        assert v_eq_rate.ok
+
+        # 4) _run_store_checks uses continue (not break) on empty run_id (L401) and missing run (L405)
+        store_cont = TrialRunStore()
+        store_cont.register(
+            "run-failed",
+            content_hash=cand.content_hash,
+            context_id="ctx-2",
+            held_out=True,
+            status=RunStatus.FAILED,
+        )
+        for first_rid in ("", "run-missing"):
+            t_cont = (
+                TrialResult(
+                    context_id="ctx-1",
+                    regime="bash",
+                    run_id=first_rid,
+                    success=True,
+                    held_out=False,
+                ),
+                TrialResult(
+                    context_id="ctx-2",
+                    regime="bash",
+                    run_id="run-failed",
+                    success=True,
+                    held_out=True,
+                ),
+            )
+            v_cont = await IndependentTrialsGauntlet(
+                ScriptedEvaluator(
+                    lambda c, _t=t_cont: EvaluationRecord(
+                        evaluator="e", evaluator_version="1", content_hash=c.content_hash, trials=_t
+                    ),
+                    name="e",
+                    version="1",
+                ),
+                run_store=store_cont,
+            ).evaluate(lr)
+            assert "run_outcome" in v_cont.failed_checks
+
+        # 5) 257 distinct run_ids (> CPython small-int cache 256) kills L374 NotEq_IsNot
+        store257, trials257 = _make_store_and_trials(257, success_count=257, held_out_count=1)
+        v_257 = await IndependentTrialsGauntlet(
+            ScriptedEvaluator(
+                lambda c: EvaluationRecord(
+                    evaluator="e",
+                    evaluator_version="1",
+                    content_hash=c.content_hash,
+                    trials=trials257,
+                ),
+                name="e",
+                version="1",
+            ),
+            run_store=store257,
+        ).evaluate(lr)
+        assert v_257.ok
+
+    async def test_outcome_evidence_gauntlet_arithmetic_and_boundary_contracts(self) -> None:
+        g = OutcomeEvidenceGauntlet(
+            min_uses=3, min_success_rate=0.6, max_contradiction_excess=0, min_confidence=0.4
+        )
+
+        # uses == 0 must NOT crash with ZeroDivisionError (kills uses >= 0 and uses > -1)
+        v0 = await g.evaluate(
+            make_learning(success_after_use=0, failure_after_use=0, confidence=0.5)
+        )
+        assert v0.failed_checks == ("min_uses",)
+
+        # uses == 1 with 0 successes must fail success_rate too (kills uses > 1)
+        v1 = await g.evaluate(
+            make_learning(success_after_use=0, failure_after_use=1, confidence=0.5)
+        )
+        assert "success_rate" in v1.failed_checks
+
+        # confidence == min_confidence (0.4) passes (kills L590 < -> <=)
+        # contradictions=2, reinforcements=2 -> 2-2=0 <= 0 passes (kills +, |, <<)
+        v_eq = await g.evaluate(
+            make_learning(
+                success_after_use=3,
+                failure_after_use=0,
+                contradiction_count=2,
+                reinforcement_count=2,
+                confidence=0.4,
+            )
+        )
+        assert v_eq.ok
+
+        # contradictions=1, reinforcements=2 -> 1-2=-1 <= 0 passes (kills ^ (1^2=3>0), != (-1!=0), is not (-1 is not 0))
+        v_neg = await g.evaluate(
+            make_learning(
+                success_after_use=3,
+                failure_after_use=0,
+                contradiction_count=1,
+                reinforcement_count=2,
+                confidence=0.5,
+            )
+        )
+        assert v_neg.ok
+
+        # contradictions=3, reinforcements=1, max_contradiction_excess=1 -> 3-1=2 > 1 fails (kills >> (3>>1=1<=1))
+        g1 = OutcomeEvidenceGauntlet(max_contradiction_excess=1)
+        v_rshift = await g1.evaluate(
+            make_learning(
+                success_after_use=3,
+                failure_after_use=0,
+                contradiction_count=3,
+                reinforcement_count=1,
+                confidence=0.5,
+            )
+        )
+        assert not v_rshift.ok
+        assert "contradictions" in v_rshift.failed_checks

@@ -124,3 +124,48 @@ class TestExtractToolCall:
 
     def test_no_match_returns_none(self):
         assert extract_tool_call("just plain text, nothing useful") is None
+
+    def test_prompt_builder_mutation_contracts(self):
+        # 2-node genome with distinct roles ("alpha" < "mid" < "zebra") and distinct prompts/models:
+        # kills L10, L11, L13, L19, L20, L26 and all Eq_* / Is_IsNot / OrWithAnd / AddNot mutants!
+        g = make_genome(system_prompt="alpha-prompt", model="alpha-model")
+        g.topology.nodes[0].role = "alpha"
+        g.topology.nodes.append(
+            g.topology.nodes[0].model_copy(
+                update={
+                    "id": "n2",
+                    "role": "zebra",
+                    "system_prompt": "zebra-prompt",
+                    "model": "zebra-model",
+                }
+            )
+        )
+        # role=None picks nodes[0] ("alpha")
+        assert build_system_prompt(g, role=None) == "alpha-prompt"
+        assert build_model_config(g, role=None)["model"] == "alpha-model"
+        # role="zebra" (non-interned!) picks nodes[1] ("zebra"), NOT nodes[0] ("alpha" < "zebra")!
+        non_interned_zebra = "".join(["zeb", "ra"])
+        assert build_system_prompt(g, role=non_interned_zebra) == "zebra-prompt"
+        assert build_model_config(g, role=non_interned_zebra)["model"] == "zebra-model"
+        # role="mid" (between "alpha" and "zebra") misses both and falls back to nodes[0] ("alpha", NOT nodes[-1]!)
+        assert build_system_prompt(g, role="mid") == "alpha-prompt"
+        assert build_model_config(g, role="mid")["model"] == "alpha-model"
+
+        # L50: tools block appended to messages[0] (system), NOT messages[-1] (user)
+        msgs = build_messages("sys", "usr", tools=[{"name": "t1"}])
+        assert "Available tools:" in msgs[0]["content"]
+        assert "Available tools:" not in msgs[-1]["content"]
+
+        # L67 (group(1) vs group(0)): fenced JSON must beat an earlier bare JSON!
+        fenced_beats_bare = '{"name": "bare"}\n```json\n{"name": "fenced"}\n```'
+        assert extract_tool_call(fenced_beats_bare) == {"name": "fenced"}
+
+        # L73 (continue vs break): invalid fenced JSON must `continue` to bare-JSON pattern 2!
+        invalid_fenced_then_bare = '{"name": "second_tool"}\n```json\n{bad}\n```'
+        assert extract_tool_call(invalid_fenced_then_bare) == {"name": "second_tool"}
+
+        # L83: pair.split("=", 1) preserves "=" inside value (split("=", 2) raises ValueError!)
+        assert extract_tool_call("call run(expr=a=b)") == {
+            "name": "run",
+            "parameters": {"expr": "a=b"},
+        }

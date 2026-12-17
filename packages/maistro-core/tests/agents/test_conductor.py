@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 from collections.abc import Iterator
+from dataclasses import FrozenInstanceError
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -12,6 +15,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+from maistro.agents import conductor as conductor_mod
 from maistro.agents.circuit_breaker import (
     CircuitOpenError,
     CircuitState,
@@ -20,10 +24,14 @@ from maistro.agents.circuit_breaker import (
     resolve_failure_domain,
 )
 from maistro.agents.conductor import (
+    _RETRYABLE_STATUS_CODES,
     ConductorCall,
     _admit_call,
+    _admitted_fallback_call,
     _call_gateway,
+    _derived_identity,
     _get_tier_config,
+    _governed_completion,
     _is_retryable,
     _parse_json_output,
     _run_with_retry,
@@ -1071,3 +1079,213 @@ class TestGovernedCompletionGuards:
                 "ws-1",
                 "project-1",
             )
+
+
+async def _assert_conductor_retry_and_run_task(
+    call: ConductorCall,
+    hook_warns: list[tuple[str, dict[str, Any]]],
+    rec_awarn: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # _admitted_fallback_call skips non-interned self model and admits alphabetically earlier candidate (L357)
+    class _FakeRouter:
+        async def fallback_chain(self, _model: str) -> list[SimpleNamespace]:
+            return [
+                SimpleNamespace(name="".join(["m", "1"]), provider="p"),
+                SimpleNamespace(name="aaa-alt", provider="p"),
+            ]
+
+    fb = await _admitted_fallback_call(call, DomainCircuitBank(), _FakeRouter())  # type: ignore[arg-type]
+    assert fb is not None and fb.model == "aaa-alt"
+
+    # _run_with_retry exact attempt numbers (L454, L472), shared_failure (L424, L451, L468), and backoff math (L487, L488)
+    sleeps: list[float] = []
+    uniform_args: list[tuple[float, float]] = []
+    recorded_failures: list[bool] = []
+
+    async def _fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    def _fake_uniform(a: float, b: float) -> float:
+        uniform_args.append((a, b))
+        return 0.5
+
+    class _SpyBank:
+        def admit(self, _d: Any) -> bool:
+            return True
+
+        def record_success(self, _d: Any) -> None:
+            return None
+
+        def record_failure(self, _d: Any, *, shared: bool = False) -> None:
+            recorded_failures.append(shared)
+
+    monkeypatch.setattr(asyncio, "sleep", _fake_sleep)
+    monkeypatch.setattr(conductor_mod.random, "uniform", _fake_uniform)
+
+    tier_cfg = SimpleNamespace(max_llm_retries=4, initial_backoff=3.0, timeout=5.0)
+    hook_warns.clear()
+
+    async def _raise_timeout(*_a: Any, **_kw: Any) -> str:
+        raise TimeoutError("slow")
+
+    monkeypatch.setattr(conductor_mod, "_call_gateway", _raise_timeout)
+    with pytest.raises(LLMProviderError):
+        await _run_with_retry(call, "p", tier_cfg, 10, circuits=_SpyBank())  # type: ignore[arg-type]
+    assert [kw["attempt"] for ev, kw in hook_warns if ev == "llm_timeout"] == [1, 2, 3, 4]
+    assert recorded_failures == [False, False, False, False]
+    assert sleeps == [3.5, 6.5, 12.5]
+    assert uniform_args == [(0, 1), (0, 1), (0, 1)]
+
+    # Retryable non-EffectNotApplied error with ConnectError __cause__ must NOT mark shared_failure=True (L468)
+    sleeps.clear()
+    recorded_failures.clear()
+    hook_warns.clear()
+    tier_cfg3 = SimpleNamespace(max_llm_retries=3, initial_backoff=2.0, timeout=5.0)
+
+    async def _raise_503_with_connect_cause(*_a: Any, **_kw: Any) -> str:
+        req = httpx.Request("POST", "http://gw")
+        err = httpx.HTTPStatusError("503", request=req, response=httpx.Response(503, request=req))
+        raise err from httpx.ConnectError("wrapped")
+
+    monkeypatch.setattr(conductor_mod, "_call_gateway", _raise_503_with_connect_cause)
+    with pytest.raises(LLMProviderError):
+        await _run_with_retry(call, "p", tier_cfg3, 10, circuits=_SpyBank())  # type: ignore[arg-type]
+    assert [kw["attempt"] for ev, kw in hook_warns if ev == "llm_transient_error"] == [1, 2, 3]
+    assert recorded_failures == [False, False, False]
+
+    # run_task non-dry-run logs base_url or "default" and json_mode=True (L559, L560)
+    info_logs: list[tuple[str, dict[str, Any]]] = []
+
+    async def _rec_ainfo(event: str, **kw: Any) -> None:
+        info_logs.append((event, kw))
+
+    monkeypatch.setattr(
+        conductor_mod,
+        "logger",
+        SimpleNamespace(awarning=rec_awarn, ainfo=_rec_ainfo),
+    )
+    monkeypatch.setattr(
+        conductor_mod,
+        "get_settings",
+        lambda: SimpleNamespace(maistro_dry_run=False, max_tokens_per_task=100),
+    )
+
+    async def _fake_retry(*_a: Any, **_kw: Any) -> ConductorOutput:
+        return ConductorOutput(final_answer="done", success=True)
+
+    monkeypatch.setattr(conductor_mod, "_run_with_retry", _fake_retry)
+    task = TaskCreate(description="do work", workspace="/tmp")
+
+    monkeypatch.setattr(conductor_mod, "resolve_model", lambda _m: ("m1", None, False))
+    await run_task(task)
+    call_logs = [kw for _ev, kw in info_logs if "base_url" in kw]
+    assert call_logs[-1]["base_url"] == "default"
+    assert call_logs[-1]["json_mode"] is True
+
+    monkeypatch.setattr(conductor_mod, "resolve_model", lambda _m: ("m1", "http://gw", False))
+    await run_task(task)
+    call_logs2 = [kw for _ev, kw in info_logs if "base_url" in kw]
+    assert call_logs2[-1]["base_url"] == "http://gw"
+
+
+@pytest.mark.asyncio
+async def test_conductor_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exact contracts for retry status set, frozen call, backoff math, fallback skip, and logging."""
+    assert {429, 502, 503, 504} == _RETRYABLE_STATUS_CODES
+    assert inspect.signature(build_conductor).parameters["use_json_mode"].default is False
+    assert inspect.signature(_call_gateway).parameters["invocation_number"].default == 0
+    assert hasattr(run_task, "__wrapped__")
+
+    call = ConductorCall(model="m1", base_url="http://gw", api_key="k", system_prompt="s")
+    with pytest.raises(FrozenInstanceError):
+        call.model = "other"  # type: ignore[misc]
+
+    # _governed_completion reads choices[0] even when choices[-1] is non-dict (L169)
+    class _MultiChoiceEgress:
+        async def complete(self, **_kw: object) -> SimpleNamespace:
+            return SimpleNamespace(body={"choices": [{"message": {"content": "first"}}, "bad"]})
+
+    assert (
+        await _governed_completion(
+            call,
+            "prompt",
+            128,
+            _MultiChoiceEgress(),  # type: ignore[arg-type]
+            ("r", "n", "a"),
+            0,
+            "ws",
+            "proj",
+        )
+        == "first"
+    )
+
+    # _derived_identity preserves correlation_id when set and generates non-empty fallback (L186)
+    monkeypatch.setattr(
+        conductor_mod,
+        "current_execution_context",
+        lambda: SimpleNamespace(as_log_fields=lambda: {"correlation_id": "corr-1"}),
+    )
+    assert _derived_identity() == ("corr-1", "llm:corr-1", "attempt:corr-1")
+    monkeypatch.setattr(
+        conductor_mod,
+        "current_execution_context",
+        lambda: SimpleNamespace(as_log_fields=lambda: {}),
+    )
+    r_id, n_id, a_id = _derived_identity()
+    assert r_id and n_id == f"llm:{r_id}" and a_id == f"attempt:{r_id}"
+
+    # _call_gateway status parsing (L287-289), response 200 (L296), hook warning exc_info=True (L305), choices[0] (L306)
+    class _FakeClient:
+        def __init__(self, outcome: Any) -> None:
+            self._outcome = outcome
+
+        async def complete(self, *_a: Any, **_kw: Any) -> Any:
+            if isinstance(self._outcome, Exception):
+                raise self._outcome
+            return self._outcome
+
+    for msg, expected_code in (
+        ("err status=503 extra status=999", 503),
+        ("err status=", 500),
+        ("err status=notint", 500),
+    ):
+        monkeypatch.setattr(
+            conductor_mod,
+            "build_model_chat_client",
+            lambda *_a, _m=msg, **_kw: _FakeClient(RuntimeError(_m)),
+        )
+        with pytest.raises(httpx.HTTPStatusError) as exc_info:
+            await _call_gateway(call, "p", 10, 1.0)
+        assert exc_info.value.response.status_code == expected_code
+
+    seen_responses: list[httpx.Response] = []
+    monkeypatch.setattr(
+        conductor_mod,
+        "build_model_chat_client",
+        lambda *_a, **_kw: _FakeClient(
+            {"choices": [{"message": {"content": "first"}}, {"message": {"content": "second"}}]}
+        ),
+    )
+    out_ok = await _call_gateway(
+        call, "p", 10, 1.0, on_response=lambda _d, resp: seen_responses.append(resp)
+    )
+    assert out_ok == "first"
+    assert seen_responses[0].status_code == 200
+
+    hook_warns: list[tuple[str, dict[str, Any]]] = []
+
+    async def _rec_awarn(event: str, **kw: Any) -> None:
+        hook_warns.append((event, kw))
+
+    monkeypatch.setattr(
+        conductor_mod,
+        "logger",
+        SimpleNamespace(awarning=_rec_awarn, ainfo=lambda *_a, **_kw: asyncio.sleep(0)),
+    )
+    await _call_gateway(
+        call, "p", 10, 1.0, on_response=lambda _d, _r: (_ for _ in ()).throw(RuntimeError("hook"))
+    )
+    assert hook_warns[-1][0] == "conductor_on_response_hook_failed"
+    assert hook_warns[-1][1]["exc_info"] is True
+    await _assert_conductor_retry_and_run_task(call, hook_warns, _rec_awarn, monkeypatch)

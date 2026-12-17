@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from maistro.graph.verification import (
+    EscalationDecision,
     ModelLadder,
     QualityGate,
     decide_escalation,
@@ -116,3 +117,37 @@ def test_policy_non_mapping_raises() -> None:
 def test_policy_out_of_range_floor_raises() -> None:
     with pytest.raises(ValidationError):
         escalation_from_policy({"escalation_ladder": {"models": ["flash"], "quality_floor": 1.5}})
+
+
+def test_escalation_mutation_contracts() -> None:
+    # L48/L87/L98 frozen=True on ModelLadder, QualityGate, EscalationDecision
+    ladder = ModelLadder(models=("m0", "m1", "m2"))
+    with pytest.raises(ValidationError):
+        ladder.models = ("m0",)  # type: ignore[misc]
+    gate = QualityGate(floor=0.5)
+    with pytest.raises(ValidationError):
+        gate.floor = 0.9  # type: ignore[misc]
+    dec = EscalationDecision(escalate=False, quality=0.4, reason="".join(["ladder ", "exhausted"]))
+    with pytest.raises(ValidationError):
+        dec.escalate = True  # type: ignore[misc]
+
+    # L50 min_length=1 rejects empty models; L89 floor ge=0.0 rejects negative floor
+    with pytest.raises(ValidationError):
+        ModelLadder(models=())
+    with pytest.raises(ValidationError):
+        QualityGate(floor=-0.1)
+
+    # L79 (index << 1 >= len vs index + 1 >= len) with 1-rung ladder ("m0",):
+    # 0 + 1 >= 1 -> None, whereas 0 << 1 == 0 < 1 -> IndexError!
+    assert ModelLadder(models=("solo",)).next_after("solo") is None
+    # L81 (index + 1 vs index | 1 and index ^ 1) at index=1: 1+1==2 ("m2"), 1|1==1 ("m1"), 1^1==0 ("m0")
+    assert ladder.next_after("m1") == "m2"
+
+    # L57 (is not) & L79 (is): 260 unique rungs (> 256 non-interned int!)
+    big_ladder = ModelLadder(models=tuple(f"m{i}" for i in range(260)))
+    assert big_ladder.next_after("m259") is None
+    assert big_ladder.next_after("m258") == "m259"
+
+    # L109 reason == "ladder exhausted" vs is (non-interned string) and <= ("aaa" <= "ladder exhausted")
+    assert dec.exhausted is True
+    assert EscalationDecision(escalate=False, quality=0.4, reason="aaa").exhausted is False

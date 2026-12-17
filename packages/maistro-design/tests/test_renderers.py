@@ -7,14 +7,18 @@ floor is always present.
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from maistro_design.renderers import (
     NATIVE_SLOTS,
     RendererDiscovery,
     RendererRegistry,
+    RenderProvider,
     RenderProviderError,
     RenderSlotUnavailableError,
+    _ProviderState,
     available_skills,
 )
 from maistro_design.skills.registry import InMemoryDesignSkillRegistry
@@ -212,3 +216,20 @@ async def test_render_on_unfilled_slot_raises() -> None:
     await reg.discover_all()
     with pytest.raises(RenderSlotUnavailableError):
         await reg.render(RenderSlot.REFLOWABLE_WEB, "P", _skill("x", RenderSlot.REFLOWABLE_WEB))
+
+
+def test_renderers_mutation_contracts() -> None:
+    # L53 (frozen RendererDiscovery) & L66 (RendererDiscovery.down().available is False)
+    down = RendererDiscovery.down()
+    assert down.available is False
+    with pytest.raises(FrozenInstanceError):
+        down.available = True  # type: ignore[misc]
+
+    # L69 (@runtime_checkable RenderProvider) & L99 (_ProviderState.tripped defaults False)
+    provider = _FakeProvider((RenderSlot.REFLOWABLE_WEB,))
+    assert isinstance(provider, RenderProvider)
+    assert _ProviderState(provider).tripped is False
+
+    # L106 (keyword-only *, on RendererRegistry.__init__)
+    with pytest.raises(TypeError):
+        RendererRegistry(NATIVE_SLOTS)  # type: ignore[misc]

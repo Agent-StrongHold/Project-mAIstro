@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import FrozenInstanceError
 from typing import Any
 
 import pytest
 
+from maistro.observability import proxy as proxy_mod
 from maistro.observability.proxy import (
     BoundedRecordWriter,
     LLMRequest,
@@ -276,3 +278,50 @@ class TestBoundedRecordWriter:
         await writer.submit(event)
         await writer.aclose()
         assert len(await store.events_for_trace("t")) == 1
+
+    async def test_proxy_mutation_contracts(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # L47, L54, L61, L67: frozen dataclasses
+        with pytest.raises(FrozenInstanceError):
+            LLMRequest(model="m", messages=[]).model = "x"  # type: ignore[misc]
+        with pytest.raises(FrozenInstanceError):
+            LLMResponse(content="c").content = "x"  # type: ignore[misc]
+        with pytest.raises(FrozenInstanceError):
+            ToolCall(name="t").name = "x"  # type: ignore[misc]
+        with pytest.raises(FrozenInstanceError):
+            ToolResult(output=1).output = 2  # type: ignore[misc]
+
+        # L135 (buffer_size=10_000), L136 (blocking_budget_s=0.1), L179 (aclose when _drain_task is None)
+        store = InMemoryRecordStore()
+        writer = BoundedRecordWriter(store)
+        assert writer._queue.maxsize == 10_000
+        assert writer._blocking_budget_s == 0.1
+        await writer.aclose()  # _drain_task is None -> must not crash
+
+        # L179: aclose cancels active drain task and sets _drain_task back to None
+        ev_norm = ReplayEvent("t", "s", 0, "llm", "0" * 64, {}, SensitivityTier.NORMAL)
+        await writer.submit(ev_norm)
+        assert writer._drain_task is not None
+        await writer.aclose()
+        assert writer._drain_task is None
+
+        # L170: exact ms budget message with blocking_budget_s=0.6 -> "missed the 600ms write budget"
+        # (0.6*1001=600.6->601ms, 0.6*999=599.4->599ms; instant via monkeypatched asyncio.timeout)
+        class _ImmediateTimeout:
+            async def __aenter__(self) -> None:
+                raise TimeoutError
+
+            async def __aexit__(self, *args: Any) -> None:
+                return None
+
+        monkeypatch.setattr(proxy_mod.asyncio, "timeout", lambda _s: _ImmediateTimeout())
+        writer_600 = BoundedRecordWriter(store, blocking_budget_s=0.6)
+        ev_sens = ReplayEvent("t", "s", 1, "llm", "0" * 64, None, SensitivityTier.SENSITIVE)
+        with pytest.raises(RecordWriteError, match="missed the 600ms write budget"):
+            await writer_600.submit(ev_sens)
+
+        # L195 (keyword-only *,) & L207 (@property in_replay_mode)
+        ctx = TraceContext("t", "s")
+        with pytest.raises(TypeError):
+            RecordingLLMClient(None, ctx, writer, SensitivityTier.NORMAL)  # type: ignore[misc]
+        proxy = RecordingLLMClient(None, ctx, writer)
+        assert proxy.in_replay_mode is False

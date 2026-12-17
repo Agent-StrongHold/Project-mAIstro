@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import inspect
 import math
 
+import pytest
+
+import maistro.agents.tournament as tournament_mod
 from maistro.agents.tournament import (
     _DEFAULT_ELO,
     _K_FACTOR,
@@ -390,3 +394,126 @@ def test_battle_record_defaults() -> None:
     assert record.score_b == 0.0
     assert record.judge_model == ""
     assert isinstance(record.timestamp, float)
+
+
+def test_tournament_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L15/L16/L47/L63/L185 exact constants, total_battles arithmetic (kills BitOr/BitXor), _max_battles, limit=50
+    assert _PROMOTION_THRESHOLD == 50
+    assert _MIN_BATTLES == 10
+    assert AgentRating(agent="a", intent="i", wins=1, losses=2, draws=2).total_battles == 5
+    t = Tournament()
+    assert t._max_battles == 10000
+    assert inspect.signature(Tournament.get_battle_history).parameters["limit"].default == 50
+
+    # L82/L106/L109/L113/L116 score_b > score_a with non-interned floats (draw vs b-win vs a-win), Elo floor-div kill, rb.wins += 1
+    a_name = "".join(["zzz_", "agent_a"])
+    b_name = "".join(["aaa_", "agent_b"])
+    # Set Elo diff = 200 so (rb.elo - ra.elo) / 400 == 0.5 != 200 // 400 == 0
+    ra = t._get_rating(a_name, "math_intent")
+    rb = t._get_rating(b_name, "math_intent")
+    ra.elo = 1000.0
+    rb.elo = 1200.0
+    # Draw with distinct float objects (kills score_b is not score_a / != score_a)
+    s_a = float("0.5")
+    s_b = float("0.50")
+    rec_draw = t.record_battle("math_intent", a_name, b_name, score_a=s_a, score_b=s_b)
+    assert rec_draw.winner == "draw"
+    expected_a = 1 / (1 + math.pow(10, 200.0 / 400))
+    assert ra.elo == pytest.approx(1000.0 + _K_FACTOR * (0.5 - expected_a))
+
+    # agent_b wins where b_name < a_name (kills winner <= agent_a and winner is agent_b)
+    t2 = Tournament()
+    a2 = "".join(["zzz_", "alpha"])
+    b2 = "".join(["aaa_", "beta"])
+    t2.record_battle("code", a2, b2, score_a=0.1, score_b=0.9)
+    assert t2._get_rating(b2, "code").wins == 1
+    assert t2._get_rating(a2, "code").losses == 1
+
+    # agent_a wins where a2 > b2 (kills winner is agent_a)
+    t2.record_battle(
+        "code", "".join(["zzz_", "alpha"]), "".join(["aaa_", "beta"]), score_a=0.9, score_b=0.1
+    )
+    assert t2._get_rating(a2, "code").wins == 1
+
+    # L137 get_leaderboard with non-interned intent between "aaa" and "zzz" (kills is and <=)
+    t3 = Tournament()
+    t3.record_battle("aaa_intent", "x", "y", score_a=1.0, score_b=0.0)
+    t3.record_battle("mmm_intent", "p", "q", score_a=1.0, score_b=0.0)
+    t3.record_battle("zzz_intent", "u", "v", score_a=1.0, score_b=0.0)
+    lb = t3.get_leaderboard("".join(["mmm_", "intent"]))
+    assert {row["agent"] for row in lb} == {"p", "q"}
+
+    # L159-L171 check_promotions: other intents before/after (kills != -> >, continue -> break, is not),
+    # incumbent skipped (kills == -> >/>=/is), low-battle challenger skipped (kills continue -> break, < -> !=/is not),
+    # high-Elo challenger with elo=3080 vs inc=1500 (margin 1580 vs 3080%1500=80, beats second challenger 1650 with margin 150 -> kills Sub_Mod!),
+    # tie-break preserves first challenger (kills > -> >=/!=/is not), and logger.info spy asserts L171 if best_challenger:
+    t4 = Tournament()
+    target_intent = "".join(["mmm_", "target"])
+    inc_name = "".join(["mmm_", "incumbent"])
+    # 1. Other intent lexicographically smaller than target_intent
+    r_other_lo = t4._get_rating("other_lo", "aaa_other")
+    r_other_lo.elo = 9000.0
+    r_other_lo.wins = 20
+    # 2. Low-battle challenger on target_intent (9 battles < 10)
+    r_low = t4._get_rating("low_chal", target_intent)
+    r_low.elo = 9000.0
+    r_low.wins = 9
+    # 3. Incumbent on target_intent
+    r_inc = t4._get_rating(inc_name, target_intent)
+    r_inc.elo = 1500.0
+    r_inc.wins = 20
+    # 4. Best challenger (name < incumbent, total_battles=11 > 10, elo=3080 -> 3080-1500=1580, 3080%1500=80)
+    r_best = t4._get_rating("aaa_best", target_intent)
+    r_best.elo = 3080.0
+    r_best.wins = 11
+    # 5. Equal-margin challenger AFTER r_best (tie must keep r_best, kills margin > best_margin -> >=)
+    r_tie = t4._get_rating("nnn_tie", target_intent)
+    r_tie.elo = 3080.0
+    r_tie.wins = 15
+    # 6. Lower-margin challenger with larger mod (1650-1500=150, 1650%1500=150 > 80 -> kills Sub_Mod!)
+    r_mod = t4._get_rating("zzz_mod", target_intent)
+    r_mod.elo = 1650.0
+    r_mod.wins = 15
+
+    logged: list[tuple[object, ...]] = []
+    monkeypatch.setattr(tournament_mod.logger, "info", lambda *a, **kw: logged.append(a))
+    winner = t4.check_promotions("".join(["mmm_", "target"]), "".join(["mmm_", "incumbent"]))
+    assert winner == "aaa_best"
+    assert len(logged) == 1 and "Promotion candidate" in str(logged[0][0])
+
+    # No challenger -> returns None and does NOT log Promotion candidate (kills L171 AddNot)
+    logged.clear()
+    t_empty = Tournament()
+    assert t_empty.check_promotions("chat", "solo") is None
+    assert logged == []
+
+    # L113 draw where "draw" <= agent_b ("zzz_b") must record a draw, NOT a win for agent_b (kills winner <= agent_b)
+    t_draw = Tournament()
+    t_draw.record_battle("code", "aaa_a", "zzz_b", score_a=0.5, score_b=0.5)
+    assert t_draw._get_rating("zzz_b", "code").draws == 1
+    assert t_draw._get_rating("zzz_b", "code").wins == 0
+
+    # L161 challenger with name > incumbent ("zzz_win" > "mmm_inc") must NOT be skipped (kills == -> > and >=)
+    t_gt = Tournament()
+    r_inc_gt = t_gt._get_rating("mmm_inc", "code")
+    r_inc_gt.elo = 1500.0
+    r_inc_gt.wins = 20
+    r_chal_gt = t_gt._get_rating("zzz_win", "code")
+    r_chal_gt.elo = 1700.0
+    r_chal_gt.wins = 15
+    assert t_gt.check_promotions("code", "mmm_inc") == "zzz_win"
+
+    # L189/L191 get_battle_history with non-interned agent & intent flanked by smaller/larger names (kills is, <=, >=)
+    t5 = Tournament()
+    t5.record_battle("aaa_i", "aaa_a", "bbb_b", score_a=1.0, score_b=0.0)
+    t5.record_battle("mmm_i", "aaa_x", "bbb_y", score_a=1.0, score_b=0.0)
+    t5.record_battle("mmm_i", "mmm_a", "zzz_b", score_a=1.0, score_b=0.0)
+    t5.record_battle("mmm_i", "aaa_a", "mmm_a", score_a=0.0, score_b=1.0)
+    t5.record_battle("zzz_i", "mmm_a", "zzz_b", score_a=1.0, score_b=0.0)
+    hist = t5.get_battle_history(
+        agent="".join(["mmm_", "a"]),
+        intent="".join(["mmm_", "i"]),
+    )
+    assert len(hist) == 2
+    assert all(h["intent"] == "mmm_i" for h in hist)
+    assert all("mmm_a" in (h["agent_a"], h["agent_b"]) for h in hist)

@@ -403,7 +403,7 @@ class _FakeBar(_FakeChat):
 
 
 def _install_bootstrap_stubs(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
-    """Install the `maistro_bootstrap.builders` modules the TUI imports.
+    """Install the `maistro.builders` modules the TUI imports.
 
     `maistro-bootstrap` is an optional extra (absent from the base test env),
     so the shipped TUI's execution wiring is driven against recorded stubs —
@@ -447,36 +447,33 @@ def _install_bootstrap_stubs(monkeypatch: pytest.MonkeyPatch) -> dict[str, objec
             setattr(mod, key, value)
         return mod
 
-    monkeypatch.setitem(sys.modules, "maistro_bootstrap", _module("maistro_bootstrap"))
-    monkeypatch.setitem(
-        sys.modules, "maistro_bootstrap.builders", _module("maistro_bootstrap.builders")
-    )
+    monkeypatch.setitem(sys.modules, "maistro.builders", _module("maistro.builders"))
     monkeypatch.setitem(
         sys.modules,
-        "maistro_bootstrap.builders.agent_loop",
+        "maistro.builders.agent_loop",
         _module(
-            "maistro_bootstrap.builders.agent_loop",
+            "maistro.builders.agent_loop",
             AgentLoopConfig=_AgentLoopConfig,
             TurnRunner=_TurnRunner,
         ),
     )
     monkeypatch.setitem(
         sys.modules,
-        "maistro_bootstrap.builders.responses_callable",
+        "maistro.builders.responses_callable",
         _module(
-            "maistro_bootstrap.builders.responses_callable",
+            "maistro.builders.responses_callable",
             ResponsesAPICallable=_ResponsesAPICallable,
         ),
     )
     monkeypatch.setitem(
         sys.modules,
-        "maistro_bootstrap.builders.sandbox",
-        _module("maistro_bootstrap.builders.sandbox", LocalWorktreeSandbox=_LocalWorktreeSandbox),
+        "maistro.builders.sandbox",
+        _module("maistro.builders.sandbox", LocalWorktreeSandbox=_LocalWorktreeSandbox),
     )
     monkeypatch.setitem(
         sys.modules,
-        "maistro_bootstrap.builders.session",
-        _module("maistro_bootstrap.builders.session", BuilderSession=_BuilderSession),
+        "maistro.builders.session",
+        _module("maistro.builders.session", BuilderSession=_BuilderSession),
     )
     return recorded
 

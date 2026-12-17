@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
-import pytest
+import inspect
 
+import httpx
+import pytest
+import structlog
+
+import maistro_rsi.quota_burn as quota_burn_mod
+from maistro.http import override_transport
 from maistro.quota.tracker import InMemoryQuotaTracker
 from maistro_rsi.quota_burn import QuotaBurnScheduler, discover_models, rank_models_by_headroom
 
@@ -221,3 +227,60 @@ class TestDiscoverModels:
 
         # Should extract all "id" fields from the "data" array
         assert models == ["openai/gpt-4", "anthropic/claude-3-opus", "openai/gpt-3.5-turbo"]
+
+
+@pytest.mark.asyncio
+async def test_quota_burn_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L73 & L122 keyword-only params (*, vs /,)
+    assert (
+        inspect.signature(rank_models_by_headroom).parameters["billing_cycle"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(QuotaBurnScheduler.__init__).parameters["billing_cycle"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # L52/L53 (or vs and on explicit base_url & api_key) and L55 (timeout == 15.0)
+    seen_timeouts: list[object] = []
+    seen_reqs: list[httpx.Request] = []
+    real_shared_client = quota_burn_mod.shared_client
+
+    def _spy_shared_client(*args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+        seen_timeouts.append(kwargs.get("timeout"))
+        return real_shared_client(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(quota_burn_mod, "shared_client", _spy_shared_client)
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        seen_reqs.append(request)
+        return httpx.Response(200, json={"data": [{"id": "p/m1"}]})
+
+    with override_transport(httpx.MockTransport(_handler)):
+        models = await discover_models(base_url="http://custom-host.test/", api_key="custom-secret")
+    assert models == ["p/m1"]
+    assert seen_timeouts == [15.0]
+    assert str(seen_reqs[0].url) == "http://custom-host.test/v1/models"
+    assert seen_reqs[0].headers["Authorization"] == "Bearer custom-secret"
+
+    # L76 (default_free_tokens == 1_000_000), L85 & L128 (or vs and on non-empty dict),
+    # and L92 (used_pct is None logs warning ONLY when incomplete)
+    tracker = InMemoryQuotaTracker()
+    with structlog.testing.capture_logs() as cap_clean:
+        ranked_default = await rank_models_by_headroom(["prov/m"], tracker)
+    assert ranked_default[0].free_tokens == 1_000_000
+    assert not any(e.get("event") == "rsi_model_quota_evidence_incomplete" for e in cap_clean)
+
+    ranked_custom = await rank_models_by_headroom(
+        ["prov/m"], tracker, free_tokens_per_provider={"prov": 500}
+    )
+    assert ranked_custom[0].free_tokens == 500
+
+    sched = QuotaBurnScheduler(tracker, free_tokens_per_provider={"prov": 750})
+    assert sched._free_tokens_per_provider == {"prov": 750}
+
+    await tracker.record_unreported("prov", "monthly")
+    with structlog.testing.capture_logs() as cap_inc:
+        ranked_inc = await rank_models_by_headroom(["prov/m"], tracker)
+    assert ranked_inc[0].used_pct is None
+    assert any(e.get("event") == "rsi_model_quota_evidence_incomplete" for e in cap_inc)

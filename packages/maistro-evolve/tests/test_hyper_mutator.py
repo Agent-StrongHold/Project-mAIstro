@@ -3,17 +3,28 @@
 
 from __future__ import annotations
 
+import inspect
 import json
+import random
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from maistro_evolve.cycle import EvolutionConfig, EvolutionCycle
 from maistro_evolve.diversity import _random_genome
-from maistro_evolve.fixer_genome import FixerGenome, render_system_prompt
+from maistro_evolve.fitness import hard_gate_threshold
+from maistro_evolve.fixer_genome import FixerGenome, render_system_prompt, to_prompt_payload
 from maistro_evolve.hyper_mutator import (
+    HYPER_TIPS,
+    HyperMutationOutcome,
+    _reconcile_verification,
+    _weakest,
     build_hyper_prompt,
+    entry_node,
     hyper_mutate,
     parse_fixer_proposal,
+    propose_fixer_candidates,
     slot_lineage,
     spawn_fixer_challenger,
 )
@@ -243,3 +254,364 @@ async def test_self_improve_routes_fixer_genomes_through_hyper_mutator() -> None
     parent = next(x for x in genomes if x.id == g.id)
     assert parent.harness_params["last_hyper_mutation"]["accepted"] is True
     assert "hyper_history" in parent.harness_params
+
+
+class TestHyperMutatorMutationHardening:
+    def test_outcome_defaults_entry_node_and_slot_lineage(self) -> None:
+        outcome = HyperMutationOutcome(benchmark="code_rsi", baseline_score=0.5)
+        assert outcome.candidate_count == 0
+        assert outcome.accepted is False
+
+        # entry_node: non-interned match in middle of 3 nodes, fallback to nodes[0], empty -> None.
+        base = _scored_fixer_genome(0.5)
+        n_a = base.topology.nodes[0].model_copy(deep=True)
+        n_a.id = "aaa"
+        n_m = base.topology.nodes[0].model_copy(deep=True)
+        n_m.id = "mid"
+        n_z = base.topology.nodes[0].model_copy(deep=True)
+        n_z.id = "zzz"
+        base.topology.nodes = [n_a, n_m, n_z]
+        base.topology.entry_node = "".join(["m", "id"])
+        assert entry_node(base) is n_m
+
+        base.topology.entry_node = "absent"
+        assert entry_node(base) is n_a
+
+        base.topology.nodes = []
+        assert entry_node(base) is None
+
+        # slot_lineage: 12-hop chain caps at 10; skips missing fixer/score/nodes; breaks on unknown parent.
+        chain: list[Any] = []
+        prev_id: str | None = None
+        for i in range(12):
+            anc = _scored_fixer_genome(0.1 + i * 0.05)
+            anc.id = f"anc-{i}"
+            anc.parent_a_id = prev_id
+            anc.fitness_score = 0.1 + i * 0.05
+            chain.append(anc)
+            prev_id = anc.id
+        leaf = _scored_fixer_genome(0.9)
+        leaf.parent_a_id = prev_id
+        lin = slot_lineage(leaf, chain)
+        assert len(lin) == 10
+
+        # Ancestors with empty nodes, fixer=None, or fitness_score=None are skipped cleanly.
+        a_no_nodes = _scored_fixer_genome(0.2)
+        a_no_nodes.id = "no-nodes"
+        a_no_nodes.topology.nodes = []
+        a_no_nodes.fitness_score = 0.2
+        a_no_nodes.parent_a_id = "missing-parent"
+
+        a_no_fixer = _scored_fixer_genome(0.3)
+        a_no_fixer.id = "no-fixer"
+        a_no_fixer.topology.nodes[0].fixer = None
+        a_no_fixer.fitness_score = 0.3
+        a_no_fixer.parent_a_id = "no-nodes"
+
+        a_no_score = _scored_fixer_genome(0.4)
+        a_no_score.id = "no-score"
+        a_no_score.fitness_score = None
+        a_no_score.parent_a_id = "no-fixer"
+
+        a_ok = _scored_fixer_genome(0.5)
+        a_ok.id = "ok-anc"
+        a_ok.fitness_score = 0.5
+        a_ok.parent_a_id = "no-score"
+
+        child = _scored_fixer_genome(0.6)
+        child.parent_a_id = "ok-anc"
+        lin2 = slot_lineage(child, [a_no_nodes, a_no_fixer, a_no_score, a_ok])
+        assert len(lin2) == 1 and lin2[0][1] == 0.5
+
+    def test_prompt_parser_and_spawn_challenger_exact_contracts(self) -> None:
+        assert (
+            inspect.signature(build_hyper_prompt).parameters["lineage"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+        assert (
+            inspect.signature(propose_fixer_candidates).parameters["lineage"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+        assert (
+            inspect.signature(hyper_mutate).parameters["benchmarks"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+        assert inspect.signature(hyper_mutate).parameters["num_candidates"].default == 2
+
+        fixer = FixerGenome(tdd_rigor=0.5, temperature=0.7)
+        prompt_no_hist = build_hyper_prompt(fixer, "code_rsi", 0.4, "tip")
+        assert json.dumps(to_prompt_payload(fixer), indent=2) in prompt_no_hist
+        assert "Prior proposals" not in prompt_no_hist
+
+        prompt_hist = build_hyper_prompt(
+            fixer,
+            "code_rsi",
+            0.4,
+            "tip",
+            history=[("zeta", 0.2), ("alpha", 0.9)],
+        )
+        assert "Prior proposals" in prompt_hist
+        assert prompt_hist.index("score=0.200  zeta") < prompt_hist.index("score=0.900  alpha")
+
+        # _extract_json_object & parse_fixer_proposal: fences, invalid braces, clamping bounds.
+        assert parse_fixer_proposal('```json\n{"tdd_rigor": 0.8}\n```', fixer) is not None
+        assert parse_fixer_proposal('{"tdd_rigor": 0.8}', fixer) is not None
+        assert parse_fixer_proposal("prose {not valid json} tail", fixer) is None
+
+        clamped_low = parse_fixer_proposal('{"tdd_rigor": -5.0, "temperature": -1.0}', fixer)
+        assert (
+            clamped_low is not None
+            and clamped_low.tdd_rigor == 0.0
+            and clamped_low.temperature == 0.0
+        )
+        mid_temp = parse_fixer_proposal('{"temperature": 0.5}', fixer)
+        assert mid_temp is not None and mid_temp.temperature == 0.5
+        high_mid = parse_fixer_proposal('{"temperature": 1.5}', fixer)
+        assert high_mid is not None and high_mid.temperature == 1.5
+        clamped_high = parse_fixer_proposal('{"temperature": 5.0}', fixer)
+        assert clamped_high is not None and clamped_high.temperature == 2.0
+
+        # spawn_fixer_challenger: deep copy, exact id[:12], name[:6], gen+1 (3->4 kills |/^), entry match & break.
+        parent = _scored_fixer_genome(0.5)
+        parent.id = "abcdefghijkl"
+        parent.generation = 3
+        n_a = parent.topology.nodes[0].model_copy(deep=True)
+        n_a.id = "aaa"
+        n_m1 = parent.topology.nodes[0].model_copy(deep=True)
+        n_m1.id = "mid"
+        n_m2 = parent.topology.nodes[0].model_copy(deep=True)
+        n_m2.id = "mid"
+        n_z = parent.topology.nodes[0].model_copy(deep=True)
+        n_z.id = "zzz"
+        parent.topology.nodes = [n_a, n_m1, n_m2, n_z]
+        parent.topology.entry_node = "".join(["m", "id"])
+        orig_parent_fixer = n_m1.fixer
+
+        new_fixer = FixerGenome(tdd_rigor=0.99, risk="bold")
+        child = spawn_fixer_challenger(parent, new_fixer)
+        assert len(child.id) == 12
+        assert child.name == "hyper-abcdef"
+        assert child.generation == 4
+        assert parent.topology.nodes[1].fixer == orig_parent_fixer
+        assert child.topology.nodes[0].fixer != new_fixer
+        assert child.topology.nodes[1].fixer == new_fixer
+        assert child.topology.nodes[2].fixer != new_fixer  # kills break -> continue
+        assert child.topology.nodes[3].fixer != new_fixer
+
+        # _weakest with benchmarks=None vs subset.
+        parent.eval_scores = {"b1": 0.1, "b2": 0.5}
+        assert _weakest(parent, None) == "b1"
+        assert _weakest(parent, ["b2"]) == "b2"
+
+    @pytest.mark.asyncio
+    async def test_propose_reconcile_and_hyper_mutate_exact_contracts(self) -> None:
+        fixer = FixerGenome(tdd_rigor=0.5)
+        # num_candidates == len(HYPER_TIPS) (5) and > len(HYPER_TIPS) (11: 11-5=6 differs from all 11 ops).
+        calls: list[str] = []
+
+        async def _count_llm(prompt: str) -> str:
+            calls.append(prompt)
+            return json.dumps({"tdd_rigor": round(0.01 * len(calls), 2)})
+
+        c5 = await propose_fixer_candidates(fixer, "code_rsi", 0.5, _count_llm, len(HYPER_TIPS))
+        assert len(calls) == len(HYPER_TIPS) and len(c5) == len(HYPER_TIPS)
+
+        calls.clear()
+        c11 = await propose_fixer_candidates(fixer, "code_rsi", 0.5, _count_llm, 11)
+        assert len(calls) == 11 and len(c11) == 11
+
+        # First call raises, second returns garbage (None), third returns valid -> continues through both!
+        seq = iter(["RAISE", "not-json", '{"risk": "bold"}'])
+
+        async def _seq_llm(_prompt: str) -> str:
+            nxt = next(seq)
+            if nxt == "RAISE":
+                raise RuntimeError("transient")
+            return nxt
+
+        c_mixed = await propose_fixer_candidates(fixer, "code_rsi", 0.5, _seq_llm, 3)
+        assert len(c_mixed) == 1 and c_mixed[0].risk == "bold"
+
+        # _reconcile_verification: empty, stub in [0] vs [1], prefilter observe_outcome & threshold edges.
+        challenger = _scored_fixer_genome(0.5)
+        assert _reconcile_verification(None, None, challenger, [], "code_rsi") is False
+        stub0 = [
+            EvalResult(benchmark="code_rsi", score=0.9, metadata={"stub": True}),
+            EvalResult(benchmark="code_rsi", score=0.9, metadata={}),
+        ]
+        assert _reconcile_verification(None, None, challenger, stub0, "code_rsi") is False
+
+        observed: list[tuple[Any, bool, str]] = []
+
+        class _FakePrefilter:
+            def __init__(self) -> None:
+                self.ledger = SimpleNamespace(record=lambda _c, _r: None)
+
+            def observe_outcome(self, decision: Any, *, passed: bool, genome_id: str) -> None:
+                observed.append((decision.verdict, passed, genome_id))
+
+        pf = _FakePrefilter()
+        thresh = hard_gate_threshold("code_rsi")
+        real_at = [
+            EvalResult(benchmark="code_rsi", score=thresh, metadata={}),
+            EvalResult(benchmark="code_rsi", score=0.0, metadata={}),
+        ]
+        real_above = [
+            EvalResult(benchmark="code_rsi", score=thresh + 0.1, metadata={}),
+            EvalResult(benchmark="code_rsi", score=0.0, metadata={}),
+        ]
+        real_below = [
+            EvalResult(benchmark="code_rsi", score=max(0.0, thresh - 0.1), metadata={}),
+            EvalResult(benchmark="code_rsi", score=1.0, metadata={}),
+        ]
+        # decision=None and verdict="allow" (non-interned) do NOT call observe_outcome.
+        assert _reconcile_verification(pf, None, challenger, real_at, "code_rsi") is True  # type: ignore[arg-type]
+        assert (
+            _reconcile_verification(
+                pf,
+                SimpleNamespace(verdict="".join(["al", "low"])),
+                challenger,
+                real_at,
+                "code_rsi",  # type: ignore[arg-type]
+            )
+            is True
+        )
+        assert observed == []
+
+        # verdicts < "allow" and > "allow" both call observe_outcome; threshold ==, >, < all checked.
+        _reconcile_verification(
+            pf, SimpleNamespace(verdict="a_block"), challenger, real_at, "code_rsi"
+        )  # type: ignore[arg-type]
+        _reconcile_verification(
+            pf, SimpleNamespace(verdict="z_block"), challenger, real_above, "code_rsi"
+        )  # type: ignore[arg-type]
+        _reconcile_verification(
+            pf, SimpleNamespace(verdict="z_block"), challenger, real_below, "code_rsi"
+        )  # type: ignore[arg-type]
+        assert [(v, p) for v, p, _ in observed] == [
+            ("a_block", True),
+            ("z_block", True),
+            ("z_block", False),
+        ]
+
+        # hyper_mutate: prefilter skips 1st, stub skips 2nd, 3rd/4th/5th test best_score > and tie, results[0], margin.
+        g = _scored_fixer_genome(0.5)
+        proposals = iter(
+            [
+                '{"tdd_rigor": 0.11}',
+                '{"tdd_rigor": 0.22}',
+                '{"tdd_rigor": 0.33}',
+                '{"tdd_rigor": 0.44}',
+                '{"tdd_rigor": 0.55}',
+            ]
+        )
+
+        async def _prop_llm(_p: str) -> str:
+            return next(proposals)
+
+        pf_calls = 0
+
+        class _SkipFirstPF:
+            def __init__(self) -> None:
+                self.ledger = SimpleNamespace(record=lambda _c, _r: None)
+
+            def decide(self, _c: Any, _b: list[str]) -> Any:
+                nonlocal pf_calls
+                pf_calls += 1
+                return SimpleNamespace(
+                    verdict="block" if pf_calls == 1 else "allow", summary=lambda: {}
+                )
+
+            def would_filter(self, dec: Any) -> bool:
+                return dec.verdict == "block"
+
+            def observe_outcome(self, *_a: Any, **_k: Any) -> None:
+                pass
+
+        eval_results = iter(
+            [
+                [EvalResult(benchmark="code_rsi", score=0.99, metadata={"stub": True})],
+                [
+                    EvalResult(benchmark="code_rsi", score=0.70, metadata={"evidence": "first"}),
+                    EvalResult(benchmark="code_rsi", score=0.10, metadata={"evidence": "wrong"}),
+                ],
+                [
+                    EvalResult(benchmark="code_rsi", score=0.80, metadata={"evidence": "winner"}),
+                    EvalResult(benchmark="code_rsi", score=0.10, metadata={"evidence": "wrong"}),
+                ],
+                [
+                    EvalResult(benchmark="code_rsi", score=0.75, metadata={"evidence": "worse"}),
+                    EvalResult(benchmark="code_rsi", score=0.95, metadata={"evidence": "wrong"}),
+                ],
+            ]
+        )
+
+        class _SeqHarness:
+            async def evaluate_genome(
+                self, _genome: Any, _benchmarks: list[str], _llm: Any = None
+            ) -> list[EvalResult]:
+                return next(eval_results)
+
+        out = await hyper_mutate(
+            g,
+            _SeqHarness(),  # type: ignore[arg-type]
+            _prop_llm,
+            benchmarks=["code_rsi"],
+            num_candidates=5,
+            accept_margin=0.25,
+            prefilter=_SkipFirstPF(),  # type: ignore[arg-type]
+        )
+        assert out is not None and out.accepted is True
+        assert out.best_candidate_score == pytest.approx(0.80)
+        assert (
+            out.best_candidate_slots is not None and out.best_candidate_slots["tdd_rigor"] == 0.44
+        )
+        assert out.challenger is not None and out.challenger_id == out.challenger.id
+        assert out.challenger.eval_scores["code_rsi"] == pytest.approx(0.80)
+        assert out.challenger.eval_evidence["code_rsi"] == "winner"
+
+        # Kills L226 (node.id == entry_node -> >=): a non-entry node sorting > entry_node before entry_node.
+        multi = _scored_fixer_genome(0.5)
+        extra = multi.topology.nodes[0].model_copy(update={"id": "zzz_other", "fixer": None})
+        multi.topology.nodes.insert(0, extra)
+        spawned = spawn_fixer_challenger(multi, FixerGenome(tdd_rigor=0.93))
+        assert spawned.topology.nodes[0].fixer is None
+        assert spawned.topology.nodes[1].fixer is not None
+        assert spawned.topology.nodes[1].fixer.tdd_rigor == pytest.approx(0.93)
+
+        # Kills L268 (num_candidates <= len(HYPER_TIPS) -> == / is / <):
+        # (a) num_candidates=1 calls llm_call exactly once (not len(HYPER_TIPS) times).
+        seen_one: list[str] = []
+
+        async def _rec_one(prompt: str) -> str:
+            seen_one.append(prompt)
+            return '{"tdd_rigor": 0.91}'
+
+        await propose_fixer_candidates(FixerGenome(), "code_rsi", 0.5, _rec_one, num_candidates=1)
+        assert len(seen_one) == 1
+
+        # (b) num_candidates == len(HYPER_TIPS) uses random.sample (shuffled), not unshuffled HYPER_TIPS.
+        random.seed(42)
+        seen_all: list[str] = []
+
+        async def _rec_all(prompt: str) -> str:
+            seen_all.append(prompt)
+            return '{"tdd_rigor": 0.91}'
+
+        await propose_fixer_candidates(
+            FixerGenome(), "code_rsi", 0.5, _rec_all, num_candidates=len(HYPER_TIPS)
+        )
+        assert len(seen_all) == len(HYPER_TIPS)
+        ordered_tips = [next(t for t in HYPER_TIPS if t in prompt) for prompt in seen_all]
+        assert ordered_tips != list(HYPER_TIPS)
+
+        # Exact margin tie (0.5 + 0.2 == 0.7) is NOT accepted and challenger_id is None (kills > -> >=, + -> -, L413).
+        out_tie = await hyper_mutate(
+            _scored_fixer_genome(0.5),
+            _FakeHarness(score=0.7),  # type: ignore[arg-type]
+            _llm('{"tdd_rigor": 0.91}'),
+            benchmarks=["code_rsi"],
+            num_candidates=1,
+            accept_margin=0.2,
+        )
+        assert out_tie is not None and out_tie.accepted is False and out_tie.challenger_id is None

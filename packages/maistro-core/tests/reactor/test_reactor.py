@@ -9,10 +9,15 @@ from __future__ import annotations
 
 import asyncio
 import time
+import warnings
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+
+from maistro import reactor as reactor_mod
+from maistro.reactor import Reactor
 
 
 class TestReactorWakeLatency:
@@ -572,3 +577,216 @@ class TestBackpressure:
             await asyncio.sleep(0.5)
         finally:
             await reactor.stop()
+
+
+class TestReactorMutationContracts:
+    """Direct behavioral contracts for reactor defaults, lifecycle, CPU math, and loop resilience."""
+
+    def test_defaults_and_deprecated_stacklevel(self, tmp_path: Path) -> None:
+        default = Reactor()
+        assert default._handler_timeout == 5.0
+        assert default._grace_period == 5.0
+        assert default._max_queue_depth == 10000
+        assert default._last_cpu_sample == (0.0, 0.0)
+        assert default._tick_count == 0
+        assert Reactor(handler_timeout_ms=250)._handler_timeout == pytest.approx(0.25)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            Reactor(state_db_path=str(tmp_path / "legacy.db"))
+        assert len(caught) == 1
+        assert issubclass(caught[0].category, DeprecationWarning)
+        assert caught[0].filename == __file__
+
+    def test_cpu_usage_fraction_boundaries_and_clamping(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        reactor = Reactor()
+
+        # Below 0.01s wall_elapsed returns exact 0.0 without advancing sample
+        reactor._last_cpu_sample = (10.0, 2.0)
+        monkeypatch.setattr(reactor_mod.time, "monotonic", lambda: 10.005)
+        monkeypatch.setattr(reactor_mod.os, "times", lambda: SimpleNamespace(user=2.005))
+        assert reactor.cpu_usage_fraction() == 0.0
+
+        # Exact 0.01s boundary (exact in IEEE-754) computes ratio rather than returning 0.0
+        reactor._last_cpu_sample = (0.0, 2.0)
+        monkeypatch.setattr(reactor_mod.time, "monotonic", lambda: 0.01)
+        monkeypatch.setattr(reactor_mod.os, "times", lambda: SimpleNamespace(user=2.005))
+        assert reactor.cpu_usage_fraction() == pytest.approx(0.5)
+
+        # General ratio distinguishing -, +, //, %, *, / and clamping to 1.0
+        reactor._last_cpu_sample = (4.0, 3.0)
+        monkeypatch.setattr(reactor_mod.time, "monotonic", lambda: 15.0)
+        monkeypatch.setattr(reactor_mod.os, "times", lambda: SimpleNamespace(user=8.5))
+        assert reactor.cpu_usage_fraction() == pytest.approx(0.5)
+
+        reactor._last_cpu_sample = (4.0, 1.0)
+        monkeypatch.setattr(reactor_mod.time, "monotonic", lambda: 5.0)
+        monkeypatch.setattr(reactor_mod.os, "times", lambda: SimpleNamespace(user=3.0))
+        assert reactor.cpu_usage_fraction() == 1.0
+
+    @pytest.mark.asyncio()
+    async def test_cancel_intervals_drain_in_flight_and_cancel_loop(self) -> None:
+        reactor = Reactor(grace_period_seconds=0.01)
+
+        # _cancel_loop handles None safely and cancels an active task
+        await reactor._cancel_loop()
+        loop_task = asyncio.create_task(asyncio.sleep(60))
+        reactor._loop_task = loop_task
+        await reactor._cancel_loop()
+        assert loop_task.cancelled()
+
+        # _cancel_intervals cancels and awaits all interval tasks before returning
+        interval_task = asyncio.create_task(asyncio.sleep(60))
+        reactor._intervals["hb"] = interval_task
+        await asyncio.wait_for(reactor._cancel_intervals(), timeout=0.5)
+        assert interval_task.done() and interval_task.cancelled()
+        assert reactor._intervals == {}
+
+        # _drain_in_flight swallows exceptions during grace gather AND post-cancel gather
+        reactor._event_queue = asyncio.Queue()
+
+        async def immediate_fail() -> None:
+            raise RuntimeError("grace-boom")
+
+        async def slow_then_fail_on_cancel() -> None:
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                raise RuntimeError("post-cancel-boom") from None
+
+        t_fail = asyncio.create_task(immediate_fail())
+        t_slow = asyncio.create_task(slow_then_fail_on_cancel())
+        await asyncio.sleep(0)
+        reactor._in_flight.update({t_fail, t_slow})
+        await asyncio.wait_for(reactor._drain_in_flight(), timeout=0.5)
+        assert t_slow.done()
+
+    async def _assert_run_handler_and_drain_exceptions(
+        self,
+        reactor: Reactor,
+        orig_wait_for: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        # _run_handler exception handling: TimeoutError, CancelledError, generic Exception
+        monkeypatch.setattr(reactor_mod.asyncio, "wait_for", orig_wait_for)
+        caplog.clear()
+        with caplog.at_level("WARNING"):
+
+            async def slow(_d: Any) -> None:
+                await asyncio.sleep(1.0)
+
+            await reactor._run_handler("slow", slow, {})
+        assert "timed out" in caplog.text
+
+        async def cancel_me(_d: Any) -> None:
+            raise asyncio.CancelledError
+
+        with pytest.raises(asyncio.CancelledError):
+            await reactor._run_handler("cancel", cancel_me, {})
+
+        caplog.clear()
+        with caplog.at_level("ERROR"):
+
+            async def fail_me(_d: Any) -> None:
+                raise ValueError("handler-boom")
+
+            await reactor._run_handler("fail", fail_me, {})
+        assert "failed" in caplog.text
+
+        # _drain_in_flight must cancel lingering not-done tasks after wait_for TimeoutError (kills L146-147)
+        drain_r = Reactor(grace_period_seconds=0.01)
+        drain_r._event_queue = asyncio.Queue()
+        done_task = asyncio.create_task(asyncio.sleep(0))
+        await done_task
+        linger_task = asyncio.create_task(asyncio.sleep(10))
+        drain_r._in_flight = {done_task, linger_task}
+
+        async def timeout_without_cancel(coro: Any, timeout: float | None = None) -> Any:
+            coro.close() if hasattr(coro, "close") else None
+            raise TimeoutError
+
+        monkeypatch.setattr(reactor_mod.asyncio, "wait_for", timeout_without_cancel)
+        await drain_r._drain_in_flight()
+        monkeypatch.setattr(reactor_mod.asyncio, "wait_for", orig_wait_for)
+        assert linger_task.cancelled() is True
+        assert done_task.cancelled() is False
+
+    @pytest.mark.asyncio()
+    async def test_interval_payload_loop_continues_and_run_handler_exceptions(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        reactor = Reactor(handler_timeout_ms=20)
+        seen_timeouts: list[float | None] = []
+        orig_wait_for = asyncio.wait_for
+
+        async def spy_wait_for(aw: Any, timeout: float | None = None) -> Any:
+            seen_timeouts.append(timeout)
+            return await orig_wait_for(aw, timeout=timeout)
+
+        monkeypatch.setattr(reactor_mod.asyncio, "wait_for", spy_wait_for)
+
+        delivered: list[dict[str, Any]] = []
+        done = asyncio.Event()
+
+        async def on_known(event: dict[str, Any]) -> None:
+            delivered.append(event)
+            if event.get("final"):
+                done.set()
+
+        async def bouncer(data: dict[str, Any]) -> bool:
+            if data.get("mode") == "reject":
+                return False
+            if data.get("mode") == "raise":
+                raise ValueError("bouncer-boom")
+            return True
+
+        reactor.set_bouncer(bouncer)
+        reactor.register_source("known", on_known)
+
+        await reactor.start()
+        try:
+            reactor.inject_interval("known", interval=0.01)
+            await reactor.emit("known", {"mode": "reject"})
+            await reactor.emit("known", {"mode": "raise"})
+            await reactor.emit("unregistered", {"mode": "ok"})
+            await reactor.emit("known", {"mode": "ok", "final": True})
+            await orig_wait_for(done.wait(), timeout=1.0)
+            # Wait briefly for at least one tick event
+            for _ in range(30):
+                if any("tick" in ev for ev in delivered):
+                    break
+                await asyncio.sleep(0.01)
+        finally:
+            await reactor.stop()
+
+        assert any(t == pytest.approx(0.1) for t in seen_timeouts if t is not None)
+        assert any(ev == {"tick": True} for ev in delivered)
+        assert any(ev.get("final") is True for ev in delivered)
+        assert reactor._tick_count >= 4
+
+        # Exact tick count increment (+1, not +0 or +2)
+        counter_reactor = Reactor()
+        c_done = asyncio.Event()
+        c_seen = 0
+
+        async def on_count(_ev: dict[str, Any]) -> None:
+            nonlocal c_seen
+            c_seen += 1
+            if c_seen == 2:
+                c_done.set()
+
+        counter_reactor.register_source("c", on_count)
+        await counter_reactor.start()
+        try:
+            await counter_reactor.emit("c", {})
+            await counter_reactor.emit("c", {})
+            await orig_wait_for(c_done.wait(), timeout=1.0)
+        finally:
+            await counter_reactor.stop()
+        assert counter_reactor._tick_count == 2
+        await self._assert_run_handler_and_drain_exceptions(
+            reactor, orig_wait_for, monkeypatch, caplog
+        )

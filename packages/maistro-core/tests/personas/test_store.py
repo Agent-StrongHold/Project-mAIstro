@@ -9,6 +9,7 @@ from maistro.personas.store import (
     InMemoryPersonaStore,
     PersonaAlreadyExists,
     PersonaNotFound,
+    PersonaStore,
     WorkspacePersonaAlreadyExists,
 )
 
@@ -201,3 +202,43 @@ async def test_the_transactional_delete_path_matches_the_plain_one() -> None:
 
     assert await store.get("p-1") is None
     assert await store.get_for_workspace("ws-1") is None
+
+
+@pytest.mark.asyncio
+async def test_persona_store_mutation_contracts() -> None:
+    # L23 @runtime_checkable
+    store = InMemoryPersonaStore()
+    assert isinstance(store, PersonaStore)
+
+    # L62/L65/L69 deep=True on create input, create return, and get return
+    inp = _persona("p-mid", "ws-mid")
+    inp.node_template_ids.append("tpl-0")
+    created = await store.create(inp)
+    inp.node_template_ids.append("caller-mutated-input")
+    created.node_template_ids.append("caller-mutated-return")
+    fetched = await store.get("p-mid")
+    assert fetched is not None and fetched.node_template_ids == ["tpl-0"]
+    fetched.node_template_ids.append("caller-mutated-get")
+    fetched2 = await store.get("p-mid")
+    assert fetched2 is not None and fetched2.node_template_ids == ["tpl-0"]
+
+    # L81 NotEq_IsNot & L86 NotEq_IsNot: update with non-interned equal id & workspace_id
+    same_ws = _persona("".join(["p-", "mid"]), "".join(["ws-", "mid"]), name="Renamed")
+    same_ws.node_template_ids.append("tpl-1")
+    updated = await store.update(same_ws)
+    # L89/L92 deep=True on update input and update return
+    same_ws.node_template_ids.append("caller-mutated-upd-in")
+    updated.node_template_ids.append("caller-mutated-upd-ret")
+    fetched3 = await store.get("p-mid")
+    assert fetched3 is not None and fetched3.node_template_ids == ["tpl-1"]
+    assert await store.get_for_workspace("ws-mid") is not None
+
+    # L81 NotEq_Gt: occupant ("p-aaa") < persona.id ("p-mid") must still raise!
+    await store.create(_persona("p-aaa", "ws-aaa"))
+    with pytest.raises(WorkspacePersonaAlreadyExists):
+        await store.update(_persona("p-mid", "ws-aaa"))
+
+    # L86 NotEq_Lt & NotEq_LtE: reparenting from "ws-mid" to "ws-000" ("ws-mid" > "ws-000") must release "ws-mid"!
+    await store.update(_persona("p-mid", "ws-000"))
+    assert await store.get_for_workspace("ws-mid") is None
+    assert await store.get_for_workspace("ws-000") is not None

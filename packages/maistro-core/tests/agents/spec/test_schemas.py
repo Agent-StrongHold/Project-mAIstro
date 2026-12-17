@@ -263,3 +263,11 @@ def test_plan_output_and_code_output_were_explicitly_rebuilt() -> None:
     # still usable Pydantic models after rebuild.
     assert issubclass(schemas.PlanOutput, BaseModel)
     assert issubclass(schemas.CodeOutput, BaseModel)
+
+
+def test_review_scores_exact_zero_and_ten_bounds() -> None:
+    # L50..54 (ge=0, le=10 exact boundaries on all 5 fields)
+    zeros = ReviewScores(correctness=0, quality=0, safety=0, completeness=0, overall=0)
+    tens = ReviewScores(correctness=10, quality=10, safety=10, completeness=10, overall=10)
+    assert zeros.correctness == 0 and zeros.safety == 0 and zeros.completeness == 0
+    assert tens.quality == 10 and tens.safety == 10 and tens.overall == 10

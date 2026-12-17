@@ -2,12 +2,24 @@
 
 from __future__ import annotations
 
+import inspect
 import json
+import logging
 import sys
 from dataclasses import dataclass
 from typing import Any
 
-from maistro.agents.strategies.react import ReactStrategy, _find_tool_schema
+import pytest
+
+from maistro.agents.strategies.react import (
+    _TOOL_CONTEXT_MAX_TURNS,
+    ReactStrategy,
+    _find_tool_schema,
+    _model_message,
+    _raw_arguments_error,
+    _truncate_tool_result,
+    _validate_model_tool_call,
+)
 from maistro.security._types import AuthContext
 from maistro.security.sentinel.audit import InMemoryAuditLog
 from maistro.security.sentinel.policy import Sentinel
@@ -776,3 +788,304 @@ async def test_reason_allowed_call_writes_no_denial_audit() -> None:
     )
 
     assert await _denied_entries(audit_log) == []
+
+
+async def _assert_react_trace_and_admission(
+    default_s: ReactStrategy, spy_llm_cls: type[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    # L263/L268/L270/L271 _call_llm with trace: tools vs no tools, usage vs missing usage
+    class _Span:
+        def __init__(self) -> None:
+            self.usage: dict[str, Any] = {}
+            self.output: dict[str, Any] = {}
+
+        def __enter__(self) -> _Span:
+            return self
+
+        def __exit__(self, *a: Any) -> None:
+            return None
+
+        def set_input(self, d: Any) -> None:
+            pass
+
+        def set_usage(self, **kw: Any) -> None:
+            self.usage = kw
+
+        def set_output(self, d: dict[str, Any]) -> None:
+            self.output = d
+
+    class _Trace:
+        def __init__(self) -> None:
+            self.spans: list[_Span] = []
+
+        def span(self, _name: str) -> _Span:
+            s = _Span()
+            self.spans.append(s)
+            return s
+
+    tr = _Trace()
+    tr_llm = spy_llm_cls(
+        [
+            {
+                "choices": [{"message": {"content": "a"}}],
+                "usage": {"prompt_tokens": 11, "completion_tokens": 22},
+            },
+            {"choices": [{"message": {"content": "b"}}]},
+        ]
+    )
+    await default_s._call_llm(tr_llm, [], "m", None, "auto", tr, 0)  # type: ignore[arg-type]
+    await default_s._call_llm(tr_llm, [], "m", _tools_for("echo"), "required", tr, 1)  # type: ignore[arg-type]
+    assert tr_llm.calls[0]["tool_choice"] is None
+    assert tr_llm.calls[1]["tool_choice"] == "required"
+    assert tr.spans[0].usage == {"input_tokens": 11, "output_tokens": 22, "model": "m"}
+    assert tr.spans[1].usage == {"input_tokens": 0, "output_tokens": 0, "model": "m"}
+
+    # L279/L285 _parse_tool_args exact 32768 boundary + 200-char warning truncation
+    exact_32768 = '{"k":"' + ("x" * (32768 - 8)) + '"}'
+    assert len(exact_32768) == 32768
+    parsed_ok, err_ok = default_s._parse_tool_args("echo", exact_32768)
+    assert err_ok is None and "k" in parsed_ok
+    _, err_big = default_s._parse_tool_args("echo", exact_32768 + " ")
+    assert err_big is not None and "too large" in err_big
+
+    with caplog.at_level(logging.WARNING, logger="maistro.strategies.react"):
+        caplog.clear()
+        bad_raw = "Z" * 250
+        default_s._parse_tool_args("echo", bad_raw)
+    assert any(r.args and len(r.args) >= 2 and r.args[1] == "Z" * 200 for r in caplog.records)
+
+    # L302/L310/L311 _run_tool: truthy non-callable executor, 300-char preview, exact 50-char error boundary
+    class _TruthyNonCallable:
+        def __bool__(self) -> bool:
+            return True
+
+    assert (
+        await default_s._run_tool("echo", {}, _TruthyNonCallable(), None)
+        == "Tool 'echo' not available"
+    )
+
+    for payload, expected_ok, expected_len in (
+        ("x" * 350, True, 300),
+        (
+            "x" * 45 + "error",
+            False,
+            50,
+        ),  # "error" at [45:50] -> in [:50], not in [:49], kills and->or
+        ("x" * 46 + "error", True, 51),  # "error" at [46:51] -> not in [:50], in [:51]
+        ("Error: boom", False, 11),
+    ):
+        tr2 = _Trace()
+
+        async def _ret(_name: str, _args: dict[str, Any], *, _p: str = payload) -> str:
+            return _p
+
+        await default_s._run_tool("echo", {}, _ret, tr2)  # type: ignore[arg-type]
+        assert tr2.spans[0].output["success"] is expected_ok
+        assert len(tr2.spans[0].output["result_preview"]) == expected_len
+
+    # L372/L375 _sentinel_admission: repaired_data validated against schema when present, skipped when empty
+    bad_rep_sentinel = _FakeSentinel(repaired_data={"wrong": 1})
+    req_schema = {
+        "type": "object",
+        "properties": {"path": {"type": "string"}},
+        "required": ["path"],
+    }
+    args_out, ref_out = await default_s._sentinel_admission(
+        "read_file", {"path": "a"}, req_schema, sentinel=bad_rep_sentinel, auth=_Auth()
+    )
+    assert (
+        args_out == {"path": "a"}
+        and ref_out is not None
+        and "repaired arguments are invalid" in ref_out
+    )
+    args_out2, ref_out2 = await default_s._sentinel_admission(
+        "read_file", {"path": "a"}, {}, sentinel=bad_rep_sentinel, auth=_Auth()
+    )
+    assert args_out2 == {"wrong": 1} and ref_out2 is None
+
+    # L408 _admit_tool_call sets denial_reason="malformed tool arguments" iff error_result is not None and not denial_reason
+    blk, ref, _sch, d_rsn, _ta = await default_s._admit_tool_call(
+        "echo",
+        {},
+        "[]",
+        "Error: arguments for tool 'echo' must be an object",
+        tools=_tools_for("echo"),
+        sentinel=_FakeSentinel(),
+        auth=_Auth(),
+        allowed_tools=None,
+        security_pipeline=False,
+    )
+    assert blk is True and ref is None and d_rsn == "malformed tool arguments"
+
+    blk_ok, ref_ok, _sch2, d_rsn_ok, _ta2 = await default_s._admit_tool_call(
+        "echo",
+        {},
+        "{}",
+        None,
+        tools=_tools_for("echo"),
+        sentinel=_FakeSentinel(),
+        auth=_Auth(),
+        allowed_tools=None,
+        security_pipeline=True,
+    )
+    assert blk_ok is False and ref_ok is None and d_rsn_ok == ""
+
+    # L464/L466/L484 _execute_one_tool_call when refusal is None & error_result is set:
+    # returns error_result directly AND writes NO denial audit entry (because refusal is None)
+    audit_err = InMemoryAuditLog()
+    _, err_out = await default_s._execute_one_tool_call(
+        {"id": "c1", "function": {"name": "echo", "arguments": "[]"}},
+        tools=_tools_for("echo"),
+        tool_executor=_echo_executor,
+        trace=None,
+        warden=None,
+        sentinel=_FakeSentinel(),
+        auth=_Auth(),
+        allowed_tools=None,
+        audit_log=audit_err,
+    )
+    assert "must be an object" in err_out
+    assert await _denied_entries(audit_err) == []
+
+
+async def test_react_mutation_contracts(caplog: pytest.LogCaptureFixture) -> None:
+    # L21/L123/L124 defaults + keyword-only parameter enforcement (L134/297/319/361/385/432)
+    assert _TOOL_CONTEXT_MAX_TURNS == 8
+    default_s = ReactStrategy()
+    assert default_s.max_rounds == 3
+    assert default_s.force_tool_first is False
+    for fn, kw_name in (
+        (ReactStrategy.reason, "tools"),
+        (ReactStrategy._run_tool, "tool_call_id"),
+        (ReactStrategy._sanitize_tool_result, "sentinel"),
+        (ReactStrategy._sentinel_admission, "sentinel"),
+        (ReactStrategy._admit_tool_call, "tools"),
+        (ReactStrategy._execute_one_tool_call, "tools"),
+    ):
+        assert inspect.signature(fn).parameters[kw_name].kind is inspect.Parameter.KEYWORD_ONLY
+    assert inspect.signature(ReactStrategy._run_tool).parameters["tool_round"].default == 0
+    assert (
+        inspect.signature(ReactStrategy._sanitize_tool_result)
+        .parameters["security_pipeline"]
+        .default
+        is False
+    )
+    assert (
+        inspect.signature(ReactStrategy._execute_one_tool_call)
+        .parameters["security_pipeline"]
+        .default
+        is False
+    )
+    assert (
+        inspect.signature(ReactStrategy._execute_one_tool_call).parameters["tool_round"].default
+        == 0
+    )
+
+    # L33/L56/L91/L100/L110/L114 helpers
+    assert _raw_arguments_error("{bad", "t") == "Error: malformed arguments for tool 't'"
+    v_blk, v_ref, _v_sch, v_rsn = _validate_model_tool_call(
+        _tools_for("t"), "t", {}, frozenset({"t"}), "raw bad"
+    )
+    assert (v_blk, v_ref, v_rsn) == (True, "raw bad", "malformed tool arguments")
+
+    multi_tools = [
+        {"function": {"name": "bbb", "parameters": {"b": 1}}},
+        {"function": {"name": "ccc", "parameters": {"c": 2}}},
+    ]
+    assert _find_tool_schema(multi_tools, "".join(["c", "cc"])) == {"c": 2}
+    msg0, _ = _model_message(
+        {"choices": [{"message": {"content": "first"}}, {"message": {"content": "last"}}]}
+    )
+    assert msg0 == {"content": "first"}
+
+    assert _truncate_tool_result("a" * 16384) == "a" * 16384
+    assert _truncate_tool_result("a" * 16385).endswith("1 bytes omitted]")
+    assert _truncate_tool_result("a" * (16384 * 2 + 7)).endswith("16391 bytes omitted]")
+
+    # L232 unreachable fallback hit cleanly when max_rounds=-1
+    neg_res = await ReactStrategy(max_rounds=-1).reason(
+        [{"role": "user", "content": "x"}], "m", FauxProvider()
+    )
+    assert neg_res.done is True and neg_res.response == "Max tool rounds reached"
+
+    # L148/L162/L163/L174: max_rounds=3 runs exactly 4 rounds (kills +2/+0/|1///1/<<1/*1/**1),
+    # switches tool_choice from "required" at round 0 to "auto" at round 1, and tracks usage_reported_calls
+    class _SpyLLM:
+        def __init__(self, responses: list[dict[str, Any]]) -> None:
+            self._responses = list(responses)
+            self.calls: list[dict[str, Any]] = []
+
+        async def complete(self, messages: Any, model: str, **kw: Any) -> dict[str, Any]:
+            self.calls.append({"model": model, **kw})
+            return self._responses[len(self.calls) - 1]
+
+    tc_msg = {
+        "role": "assistant",
+        "content": "final",
+        "tool_calls": [{"id": "c1", "function": {"name": "echo", "arguments": "{}"}}],
+    }
+    spy_llm = _SpyLLM(
+        [
+            {
+                "choices": [{"message": tc_msg}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            },
+            {"choices": [{"message": tc_msg}]},
+            {"choices": [{"message": tc_msg}]},
+            {"choices": [{"message": tc_msg}]},
+        ]
+    )
+    ctx_lens: list[int] = []
+
+    class _CtxSentinel(_FakeSentinel):
+        async def post_call(self, tool_name: str, result: str, auth: Any, **kw: Any) -> str:
+            ctx_lens.append(len(kw.get("context", [])))
+            return result
+
+    res4 = await ReactStrategy(max_rounds=3, force_tool_first=True).reason(
+        [{"role": "user", "content": "x"}],
+        "m",
+        spy_llm,  # type: ignore[arg-type]
+        tools=_tools_for("echo"),
+        tool_executor=_echo_executor,
+        sentinel=_CtxSentinel(),
+        auth=_Auth(),
+    )
+    assert len(spy_llm.calls) == 4
+    assert [c["tool_choice"] for c in spy_llm.calls] == ["required", "auto", "auto", "auto"]
+    assert res4.usage_reported_calls == 1
+    assert (res4.input_tokens, res4.output_tokens) == (10, 5)
+
+    # L162 max_rounds=0 still runs 1 LLM call (kills range(0+1) -> range(0<<1))
+    spy0 = _SpyLLM([{"choices": [{"message": {"role": "assistant", "content": "zero-round"}}]}])
+    res0 = await ReactStrategy(max_rounds=0).reason(
+        [{"role": "user", "content": "x"}],
+        "m",
+        spy0,  # type: ignore[arg-type]
+    )
+    assert len(spy0.calls) == 1
+    assert res0.response == "zero-round"
+
+    # Zero reported calls stays 0 (kills reported_calls=1/-1)
+    spy_zero = _SpyLLM([{"choices": [{"message": {"role": "assistant", "content": "done"}}]}])
+    res0 = await ReactStrategy(max_rounds=1).reason(
+        [{"role": "user", "content": "x"}],
+        "m",
+        spy_zero,  # type: ignore[arg-type]
+    )
+    assert res0.usage_reported_calls == 0
+
+    # L21 deque cap at 8 turns observed via sentinel.post_call context length
+    ctx_lens.clear()
+    spy10 = _SpyLLM([{"choices": [{"message": tc_msg}]} for _ in range(11)])
+    await ReactStrategy(max_rounds=10).reason(
+        [{"role": "user", "content": "x"}],
+        "m",
+        spy10,  # type: ignore[arg-type]
+        tools=_tools_for("echo"),
+        tool_executor=_echo_executor,
+        sentinel=_CtxSentinel(),
+        auth=_Auth(),
+    )
+    assert max(ctx_lens) == 8
+    await _assert_react_trace_and_admission(default_s, _SpyLLM, caplog)

@@ -6,6 +6,8 @@ gateway-routable $0 alias, one fresh pick per genome.
 
 from __future__ import annotations
 
+import inspect
+
 import httpx
 import pytest
 
@@ -369,3 +371,163 @@ def test_get_and_post_flow_once_the_caller_registers_the_origin(
         ]
     finally:
         reset_outbound_policy()
+
+
+def test_free_router_mutation_contracts(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # L56/L71/L80/L136/L140/L197/L207 keyword-only seams & default timeouts
+    assert inspect.signature(fr._post).parameters["json"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert inspect.signature(fr._get).parameters["headers"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert (
+        inspect.signature(fr.register_gateway_alias).parameters["base"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert inspect.signature(fr.resolve_concrete_free_model).parameters["timeout"].default == 60.0
+    assert inspect.signature(fr.register_gateway_alias).parameters["timeout"].default == 30.0
+    assert inspect.signature(fr.select_and_pin_free_model).parameters["timeout"].default == 60.0
+    assert inspect.signature(fr.make_free_selector).parameters["timeout"].default == 60.0
+    assert inspect.signature(fr.expand_free_router).parameters["free_count"].default == 1
+
+    # L96/L103/L106 resolve_concrete_free_model: max_tokens=1, ValueError caught, non-str & > preset
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
+    captured_payloads: list[dict[str, object]] = []
+
+    def _post_ok(url: str, *, json: dict[str, object], headers: dict[str, str], timeout: float):
+        captured_payloads.append(dict(json))
+        return _FakeResp(200, {"model": "z-provider/model:free"})
+
+    monkeypatch.setattr(fr, "_post", _post_ok)
+    assert (
+        fr.resolve_concrete_free_model() == "z-provider/model:free"
+    )  # > "openrouter/free" kills L106 >=
+    assert captured_payloads[-1]["max_tokens"] == 1
+
+    class _BadJsonResp:
+        def raise_for_status(self) -> None:
+            pass
+
+        def json(self) -> object:
+            raise ValueError("bad json")
+
+    monkeypatch.setattr(fr, "_post", lambda *a, **kw: _BadJsonResp())
+    assert fr.resolve_concrete_free_model() is None  # kills L103 ValueError
+    monkeypatch.setattr(fr, "_post", lambda *a, **kw: _FakeResp(200, {"model": 123}))
+    assert fr.resolve_concrete_free_model() is None  # kills L106 or->and (123 is truthy non-str!)
+
+    # L124/L126 _discover_openrouter_credential ValueError + empty payload fallback to []
+    monkeypatch.delenv("LITELLM_OPENROUTER_CREDENTIAL", raising=False)
+    monkeypatch.setattr(fr, "_get", lambda *a, **kw: _BadJsonResp())
+    assert fr._discover_openrouter_credential("http://gw", "k", 1.0) is None
+    monkeypatch.setattr(fr, "_get", lambda *a, **kw: _FakeResp(200, {}))
+    assert fr._discover_openrouter_credential("http://gw", "k", 1.0) is None
+
+    # L158/L184/L187 register_gateway_alias: base missing / key missing, status 399 vs 400 vs 408 vs 409 vs 410
+    monkeypatch.setattr(fr, "_gateway_base", lambda: None)
+    monkeypatch.setattr(fr, "_gateway_key", lambda: None)
+    monkeypatch.setattr(fr, "_post", lambda *a, **kw: _FakeResp(200, {}))
+    assert (
+        fr.register_gateway_alias("m:free", base="http://gw", key=None, credential="openrouter/c")
+        is None
+    )
+    assert (
+        fr.register_gateway_alias("m:free", base=None, key="k", credential="openrouter/c") is None
+    )
+
+    for status, expected in (
+        (399, "openrouter/m:free"),
+        (400, None),
+        (408, None),
+        (409, "openrouter/m:free"),
+        (410, None),
+    ):
+        monkeypatch.setattr(fr, "_post", lambda *a, _s=status, **kw: _FakeResp(_s, {}, text="nope"))
+        assert (
+            fr.register_gateway_alias(
+                "m:free", base="http://gw", key="k", credential="openrouter/c"
+            )
+            == expected
+        )
+
+    # L202 select_and_pin_free_model: returns None when resolve fails, calls register when resolved
+    monkeypatch.setattr(fr, "resolve_concrete_free_model", lambda *, timeout=60.0: None)
+    assert fr.select_and_pin_free_model() is None
+    monkeypatch.setattr(fr, "resolve_concrete_free_model", lambda *, timeout=60.0: "prov/m:free")
+    monkeypatch.setattr(
+        fr, "register_gateway_alias", lambda c, *, known=None, timeout=60.0: f"openrouter/{c}"
+    )
+    assert fr.select_and_pin_free_model() == "openrouter/prov/m:free"
+
+    # L233/L234/L235/L238 _pick_distinct:
+    # 1) count=3 -> max 12 attempts (3*4=12 vs 3*3=9, 3*5=15, 3+4=7, 3|4=7, 3^4=7, 3<<4=48, 3**4=81)
+    call_n = 0
+
+    def _dup_until_12() -> str | None:
+        nonlocal call_n
+        call_n += 1
+        if call_n == 12:
+            return "m2"
+        if call_n >= 20:
+            return None
+        return "dup"
+
+    assert fr._pick_distinct(_dup_until_12, 3) == ["dup", "m2"]
+    assert call_n == 12
+
+    # 2) L238 break -> continue on None followed by valid pick
+    seq = iter([None, "should-not-reach"])
+    assert fr._pick_distinct(lambda: next(seq), 2) == [fr.DEFAULT_FREE_MODEL]
+
+    # 3) L234 is not > 256 for both attempts (count=65 -> 65*4=260) and len(picks) (count=260)
+    a_calls = 0
+
+    def _all_dup() -> str:
+        nonlocal a_calls
+        a_calls += 1
+        if a_calls > 270:
+            raise AssertionError("infinite loop")
+        return "same"
+
+    assert fr._pick_distinct(_all_dup, 65) == ["same"]
+    assert a_calls == 260
+
+    u_calls = 0
+
+    def _all_unique() -> str:
+        nonlocal u_calls
+        u_calls += 1
+        if u_calls > 270:
+            raise AssertionError("infinite loop")
+        return f"m-{u_calls}"
+
+    big_picks = fr._pick_distinct(_all_unique, 260)
+    assert len(big_picks) == 260 and u_calls == 260
+
+    # L259/L265 expand_free_router: empty list vs None, free_count=0 -> max(1, 0) == 1
+    assert fr.expand_free_router([], lambda: "m") == []
+    assert fr.expand_free_router(None, lambda: "m") is None
+    assert fr.expand_free_router(
+        ["openrouter/free"], lambda: "openrouter/x:free", free_count=0
+    ) == ["openrouter/x:free"]
+
+    # L296/L298/L302/L303/L305 main(): --roster required, default --free-count=2, selector only on alias, returns 0
+    with pytest.raises(SystemExit):
+        fr.main([])
+
+    made_selector = 0
+
+    def _fake_make_selector(*, timeout: float = 60.0):
+        nonlocal made_selector
+        made_selector += 1
+        it = iter(["openrouter/a:free", "openrouter/b:free", "openrouter/c:free"])
+        return lambda: next(it, None)
+
+    monkeypatch.setattr(fr, "make_free_selector", _fake_make_selector)
+    capsys.readouterr()
+    rc_plain = fr.main(["--roster", "literal-model"])
+    assert rc_plain == 0 and made_selector == 0
+    assert capsys.readouterr().out.strip() == "literal-model"
+
+    rc_alias = fr.main(["--roster", "or-free-router"])
+    assert rc_alias == 0 and made_selector == 1
+    assert capsys.readouterr().out.strip() == "openrouter/a:free,openrouter/b:free"

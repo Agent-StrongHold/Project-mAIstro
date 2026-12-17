@@ -643,16 +643,6 @@
       "rationale": "Phase 18 code-health sweep backlog; tracked under SPEC-264 pending a per-function remediation spec."
     },
     {
-      "key": "packages/maistro-core/src/maistro/security/sentinel/policy.py::Sentinel.authorize",
-      "path": "packages/maistro-core/src/maistro/security/sentinel/policy.py",
-      "line": 170,
-      "name": "authorize",
-      "classname": "Sentinel",
-      "rank": "C",
-      "complexity": 11,
-      "rationale": "Phase 18 code-health sweep backlog; tracked under SPEC-264 pending a per-function remediation spec."
-    },
-    {
       "key": "packages/maistro-core/src/maistro/security/trust_boundary.py::check_permission",
       "path": "packages/maistro-core/src/maistro/security/trust_boundary.py",
       "line": 73,

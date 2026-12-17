@@ -16,7 +16,7 @@ from models.schemas import (
 )
 from pydantic import BaseModel, ConfigDict
 from services import conversation_sessions
-from services.brief_chat import BriefTurn, brief_turn
+from services.brief_chat import BriefCannotConsumePin, BriefTurn, brief_turn
 from services.chat_completion import _execute_workflow_with_approval, build_llm_port
 from services.chat_completion import conversation_only as _conversation_only
 from services.chat_gate import (
@@ -29,6 +29,8 @@ from services.chat_gate import (
 from services.chat_runs import AdmittedTurn, admit_turn, cancel_unstarted, execute_turn
 from services.program_hyperagent import user_id_from_request
 from services.request_principal import require_actor_id
+from services.workspace_agent import persona_template_id, resolve_workspace_agent
+from services.workspace_authority import visible_view
 
 from maistro.capabilities.model_chat import model_execution_context
 
@@ -222,7 +224,7 @@ async def _gate_messages(req: ChatCompletionRequest, request: Request, surface: 
     # omits only the constant delimiter lines (`delimit=False`), which would
     # otherwise split an instruction across the context/user boundary.
     decision = await gate_untrusted(
-        _conversation_messages(req, delimit=False),
+        await _workspace_messages(req, request, delimit=False),
         surface=surface,
         user_id=require_actor_id(request),
     )
@@ -250,6 +252,13 @@ async def _interview_turn(req: ChatCompletionRequest, request: Request):
     last_user = _last_user_content(req)
     if not isinstance(last_user, str):
         return None
+    if req.pinned_text is not None:
+        try:
+            return await brief_turn(
+                user_id_from_request(request), workspace_id, last_user, pinned=True
+            )
+        except BriefCannotConsumePin as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
     return await brief_turn(user_id_from_request(request), workspace_id, last_user)
 
 
@@ -305,6 +314,34 @@ async def _persist_brief_exchange(
             turn_id,
             exc_info=True,
         )
+
+
+async def _workspace_messages(
+    req: ChatCompletionRequest, request: Request, *, delimit: bool = True
+) -> list[dict]:
+    messages = _conversation_messages(req, delimit=delimit)
+    # Workspace labels are data, not system instructions. Freeze them for this
+    # request so the model sees exactly the content scanned before admission.
+    if hasattr(request.state, "workspace_chat_context"):
+        context = request.state.workspace_chat_context
+        if context:
+            messages.insert(1, _app_context_message(context, delimit=delimit))
+        return messages
+    context = None
+
+    extra = req.model_extra or {}
+    workspace_id = extra.get("workspace_id")
+    if isinstance(workspace_id, str) and workspace_id.strip():
+        user_id = user_id_from_request(request)
+        workspace = await visible_view(user_id, workspace_id)
+        if workspace is not None:
+            agent = await resolve_workspace_agent(workspace_id)
+            persona = persona_template_id(agent)
+            name = getattr(workspace, "name", None) or workspace_id
+            context = f"Workspace: {name}. Workspace Agent persona template: {persona}."
+            messages.insert(1, _app_context_message(context, delimit=delimit))
+    request.state.workspace_chat_context = context
+    return messages
 
 
 #: Roles that pass through to the model as conversation. Every other role a
@@ -382,6 +419,15 @@ def _conversation_messages(req: ChatCompletionRequest, *, delimit: bool = True) 
     """
     context: list[dict] = []
     conversation: list[dict] = []
+    if req.pinned_text is not None:
+        pin = _app_context_message(req.pinned_text, delimit=delimit)
+        if pin is None or any(
+            tag in req.pinned_text for tag in (_APP_CONTEXT_OPEN, _APP_CONTEXT_CLOSE)
+        ):
+            raise HTTPException(
+                status_code=422, detail="Cannot include this passage verbatim as context"
+            )
+        context.append(pin)
     for message in req.messages:
         role = _role(message)
         if role not in _CONVERSATION_ROLES:
@@ -498,7 +544,7 @@ async def complete(req: ChatCompletionRequest, request: Request) -> dict:
             "choices": [{"message": {"role": "assistant", "content": turn.text}}],
             "brief": turn.payload(),
         }
-    messages = _conversation_messages(req)
+    messages = await _workspace_messages(req, request)
     turn = await _admit(req, request, messages)
     return await execute_turn(turn, messages, _model_call(turn, req, messages))
 
@@ -542,7 +588,7 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
 
     # Admitted before the response exists, so a turn that cannot be admitted
     # is a 503 rather than a 200 stream that then fails (#1037, #1108).
-    messages = _conversation_messages(req)
+    messages = await _workspace_messages(req, request)
     turn = await _admit(req, request, messages)
     run_id = turn.run.run_id
     project_binding = _turn_project_id(req)

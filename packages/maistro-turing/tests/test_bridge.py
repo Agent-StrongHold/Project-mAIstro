@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import inspect
+from dataclasses import FrozenInstanceError
 from typing import Any
 
 import pytest
 
 from maistro_turing.bridge import (
     PoolConfig,
+    TuringClassifier,
     TuringClassifierBridge,
+    TuringMemory,
     TuringMemoryBridge,
+    TuringProvider,
     TuringProviderBridge,
+    TuringSecurity,
     TuringSecurityBridge,
 )
 
@@ -551,3 +557,122 @@ class TestTuringClassifierBridge:
         bridge = TuringClassifierBridge(classifier=RaisingClassifier())
         result = await bridge.classify_message("hello")
         assert result == {"task_type": "general", "complexity": 0.5, "priority": "normal"}
+
+
+class TestBridgeProtocolsDefaultsAndChoices:
+    async def test_protocols_kwonly_defaults_blocked_verdict_choices_and_classifier_forwarding(
+        self,
+    ) -> None:
+        # @runtime_checkable on all 4 Protocols
+        mem_bridge = TuringMemoryBridge()
+        sec_bridge = TuringSecurityBridge(warden=FakeWarden())
+        prov_bridge = TuringProviderBridge()
+        clf_bridge = TuringClassifierBridge()
+        assert isinstance(mem_bridge, TuringMemory)
+        assert isinstance(sec_bridge, TuringSecurity)
+        assert isinstance(prov_bridge, TuringProvider)
+        assert isinstance(clf_bridge, TuringClassifier)
+
+        # PoolConfig frozen + default quality_weight == 1.0
+        pool_a = PoolConfig(
+            pool_name="a",
+            model="model-a",
+            window_kind="rolling",
+            window_duration_seconds=60,
+            tokens_allowed=100,
+        )
+        pool_b = PoolConfig(
+            pool_name="b",
+            model="model-b",
+            window_kind="rolling",
+            window_duration_seconds=60,
+            tokens_allowed=100,
+        )
+        assert pool_a.quality_weight == 1.0
+        with pytest.raises(FrozenInstanceError):
+            pool_a.model = "other"  # type: ignore[misc]
+
+        # Keyword-only signatures & numeric defaults across protocols and concrete bridges
+        for fn, param, expected_default in (
+            (TuringMemory.store_episode, "weight", 0.3),
+            (TuringMemory.retrieve_episodes, "limit", 5),
+            (TuringMemory.store_learning, "category", inspect.Parameter.empty),
+            (TuringSecurity.scan_user_input, "context", None),
+            (TuringSecurity.scan_self_write, "kind", ""),
+            (TuringSecurity.scan_tool_result, "tool_name", ""),
+            (TuringProvider.complete, "max_tokens", None),
+            (TuringProvider.acomplete, "max_tokens", None),
+            (TuringClassifier.classify_message, "task_types", None),
+            (TuringMemoryBridge.store_episode, "weight", 0.3),
+            (TuringMemoryBridge.retrieve_episodes, "limit", 5),
+            (TuringMemoryBridge.store_learning, "category", inspect.Parameter.empty),
+            (TuringSecurityBridge._scan, "failure", inspect.Parameter.empty),
+            (TuringSecurityBridge.scan_user_input, "context", None),
+            (TuringSecurityBridge.scan_self_write, "kind", ""),
+            (TuringSecurityBridge.scan_tool_result, "tool_name", ""),
+            (TuringProviderBridge.complete, "max_tokens", None),
+            (TuringProviderBridge.acomplete, "max_tokens", None),
+            (TuringClassifierBridge.classify_message, "task_types", None),
+        ):
+            p = inspect.signature(fn).parameters[param]
+            assert p.kind is inspect.Parameter.KEYWORD_ONLY, f"{fn}.{param} not kwonly"
+            if expected_default is not inspect.Parameter.empty:
+                assert p.default == expected_default, f"{fn}.{param} default mismatch"
+
+        # Raising warden produces WardenVerdict(blocked=True) seen by audit_hook
+        audited: list[Any] = []
+
+        async def _audit(verdict: Any, content: str, boundary: str) -> None:
+            audited.append(verdict)
+
+        sec_raising = TuringSecurityBridge(warden=RaisingWarden(), audit_hook=_audit)
+        res_sec = await sec_raising.scan_user_input("hi")
+        assert res_sec["verdict"] == "blocked"
+        assert audited[0].blocked is True
+
+        # Multi-pool default picks pools[0] (not pools[-1]) and multi-choice picks choices[0]
+        class _TwoChoicesLLM:
+            def __init__(self) -> None:
+                self.models: list[str] = []
+
+            async def complete(
+                self,
+                messages: list[dict[str, Any]],
+                model: str = "",
+                max_tokens: int | None = None,
+            ) -> dict[str, Any]:
+                self.models.append(model)
+                return {
+                    "choices": [
+                        {"message": {"content": "first"}},
+                        {"message": {"content": "second"}},
+                    ]
+                }
+
+        llm = _TwoChoicesLLM()
+        pb = TuringProviderBridge(llm_client=llm, pools=[pool_a, pool_b])
+        try:
+            assert pb.complete("p") == "first"
+            assert await pb.acomplete("p") == "first"
+            assert llm.models == ["model-a", "model-a"]
+        finally:
+            pb.close()
+
+        # Classifier forwards non-empty task_types (kills or -> and) and defaults missing complexity to 0.5
+        seen_task_types: list[dict[str, Any]] = []
+
+        class _MinimalIntent:
+            task_type = "ops"
+            priority = "low"
+
+        class _SpyClassifier:
+            async def classify(
+                self, messages: list[dict[str, Any]], task_types: dict[str, Any]
+            ) -> _MinimalIntent:
+                seen_task_types.append(task_types)
+                return _MinimalIntent()
+
+        cb = TuringClassifierBridge(classifier=_SpyClassifier())
+        out = await cb.classify_message("hi", task_types={"ops": {"desc": "x"}})
+        assert seen_task_types == [{"ops": {"desc": "x"}}]
+        assert out == {"task_type": "ops", "complexity": 0.5, "priority": "low"}

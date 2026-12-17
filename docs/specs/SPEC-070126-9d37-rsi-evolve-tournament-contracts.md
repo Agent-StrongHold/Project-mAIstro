@@ -22,7 +22,7 @@ tests:
   - packages/maistro-rsi/tests/test_scout.py
   - packages/maistro-rsi/tests/test_tournament_cycle.py
   - packages/maistro-evolve/tests/test_code_rsi_benchmark.py
-  - packages/maistro-bootstrap/tests/test_temperature_threading.py
+  - packages/maistro-core/tests/builders/interactive/test_temperature_threading.py
   - packages/maistro-rsi/tests/test_live_evolution.py
   - packages/maistro-rsi/tests/test_spec_tracker.py
   - packages/maistro-rsi/tests/test_checkpoint_report.py

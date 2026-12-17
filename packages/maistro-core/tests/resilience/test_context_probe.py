@@ -117,6 +117,20 @@ class TestRecordSuccess:
         probe.record_success("model", 100)
         assert probe._probe_index.get("model", 0) == 0
 
+    def test_advances_when_used_tokens_strictly_exceeds_tier_and_handles_out_of_range_index(self):
+        probe = ContextProbe()
+        probe.record_success("m1", PROBE_SIZES[0] + 500)
+        assert probe._probe_index["m1"] == 1
+
+        probe._probe_index["past-end"] = len(PROBE_SIZES) + 1
+        assert probe.probe_next_size("past-end") is None
+        probe.record_success("past-end", PROBE_SIZES[-1] + 1)
+        assert probe.get_context_length("past-end") is None
+
+        probe._probe_index["at-end"] = len(PROBE_SIZES)
+        probe.record_success("at-end", PROBE_SIZES[-1] + 1)
+        assert probe.get_context_length("at-end") is None
+
 
 class TestProbeSizes:
     def test_probe_sizes_match_spec(self):
