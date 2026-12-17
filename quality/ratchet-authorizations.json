@@ -6,7 +6,13 @@
       "reason": "The seam #231 exists to have the live Hive scheduler build against, not yet a consumed dependency: the migration is blocked on maistro.runs.consumption's deliberate single-node-Run scope (#44/#34), since Hive's bundled daily-status DAG is multi-node and a straight swap today would leave firings QUEUED forever. Exposed ahead of its reader so the constructor exists in one reviewed place before the migration lands, following template_store's own precedent (#251) of exposing a store ahead of the routes that consume it."
     }
   },
-  "ac-state": {},
+  "ac-state": {
+    "design_coverage@46.3207": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3088",
+      "reason": "Measured re-anchor on develop after Decision Engine (ADR-121626-ebe5, e7bba27ad) landed directly from #3088. quality/ac-state-notes/feat-decision-engine-preference-learning.json carried design_coverage 46.9377 measured on stacked branch #2923 (integration/absorb-develop-tonight), which never reflected develop; actual develop at e7bba27ad honestly measures 46.3207 across 172 taken ADRs (down from 46.4747 across 171 ADRs before ADR-121626-ebe5). Following the #2145 precedent, this grant re-anchors the floor to the honestly measured 46.3207 -- permitting this single correction, not open season -- so develop-based candidates and subsequent Decision Engine proof PRs can land cleanly."
+    }
+  },
   "reachability": {
     "maistro.events.convergence": {
       "owner": "@BlakeMatthews-dev",
@@ -90,6 +96,91 @@
     }
   },
   "vulture": {
+    "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused variable 'active_sessions'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "SessionWorkingSetStats.active_sessions is a field of the frozen metrics snapshot SessionWorkingSetManager.stats() returns (multi-pod session working sets, #3091). Vulture's 60%-confidence 'unused variable' report misreads the dataclass field declaration: the field is assigned by every stats() call and read by packages/maistro-core/tests/memory/working_graph/test_session_manager.py and the concurrent-users bench, not by production code inside the scan surface. #3091's description lists it as known unused-code debt. This grant authorizes exactly this identity; it leaves the baseline when an operator surface reads the snapshot."
+    },
+    "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused variable 'evictions_lru'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "SessionWorkingSetStats.evictions_lru is a field of the frozen metrics snapshot SessionWorkingSetManager.stats() returns (multi-pod session working sets, #3091). Vulture's 60%-confidence 'unused variable' report misreads the dataclass field declaration: the field is assigned by every stats() call and read by packages/maistro-core/tests/memory/working_graph/test_session_manager.py and the concurrent-users bench, not by production code inside the scan surface. #3091's description lists it as known unused-code debt. This grant authorizes exactly this identity; it leaves the baseline when an operator surface reads the snapshot."
+    },
+    "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused variable 'evictions_idle'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "SessionWorkingSetStats.evictions_idle is a field of the frozen metrics snapshot SessionWorkingSetManager.stats() returns (multi-pod session working sets, #3091). Vulture's 60%-confidence 'unused variable' report misreads the dataclass field declaration: the field is assigned by every stats() call and read by packages/maistro-core/tests/memory/working_graph/test_session_manager.py and the concurrent-users bench, not by production code inside the scan surface. #3091's description lists it as known unused-code debt. This grant authorizes exactly this identity; it leaves the baseline when an operator surface reads the snapshot."
+    },
+    "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused variable 'evictions_ram'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "SessionWorkingSetStats.evictions_ram is a field of the frozen metrics snapshot SessionWorkingSetManager.stats() returns (multi-pod session working sets, #3091). Vulture's 60%-confidence 'unused variable' report misreads the dataclass field declaration: the field is assigned by every stats() call and read by packages/maistro-core/tests/memory/working_graph/test_session_manager.py and the concurrent-users bench, not by production code inside the scan surface. #3091's description lists it as known unused-code debt. This grant authorizes exactly this identity; it leaves the baseline when an operator surface reads the snapshot."
+    },
+    "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused variable 'consolidations_completed'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "SessionWorkingSetStats.consolidations_completed is a field of the frozen metrics snapshot SessionWorkingSetManager.stats() returns (multi-pod session working sets, #3091). Vulture's 60%-confidence 'unused variable' report misreads the dataclass field declaration: the field is assigned by every stats() call and read by packages/maistro-core/tests/memory/working_graph/test_session_manager.py and the concurrent-users bench, not by production code inside the scan surface. #3091's description lists it as known unused-code debt. This grant authorizes exactly this identity; it leaves the baseline when an operator surface reads the snapshot."
+    },
+    "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused variable 'consolidations_failed'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "SessionWorkingSetStats.consolidations_failed is a field of the frozen metrics snapshot SessionWorkingSetManager.stats() returns (multi-pod session working sets, #3091). Vulture's 60%-confidence 'unused variable' report misreads the dataclass field declaration: the field is assigned by every stats() call and read by packages/maistro-core/tests/memory/working_graph/test_session_manager.py and the concurrent-users bench, not by production code inside the scan surface. #3091's description lists it as known unused-code debt. This grant authorizes exactly this identity; it leaves the baseline when an operator surface reads the snapshot."
+    },
+    "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused variable 'rehydrations_completed'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "SessionWorkingSetStats.rehydrations_completed is a field of the frozen metrics snapshot SessionWorkingSetManager.stats() returns (multi-pod session working sets, #3091). Vulture's 60%-confidence 'unused variable' report misreads the dataclass field declaration: the field is assigned by every stats() call and read by packages/maistro-core/tests/memory/working_graph/test_session_manager.py and the concurrent-users bench, not by production code inside the scan surface. #3091's description lists it as known unused-code debt. This grant authorizes exactly this identity; it leaves the baseline when an operator surface reads the snapshot."
+    },
+    "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused attribute 'rehydrated'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "The per-session working set records rehydrated=True when a session's working set is rebuilt from durable records (#3091). Production code writes the flag but nothing inside the scan surface reads it yet; packages/maistro-core/tests/memory/working_graph/test_session_manager.py asserts it. Listed as known unused-code debt in #3091's description. Authorizes exactly this identity; it leaves the baseline when a reader adopts the flag or the flag is removed."
+    },
+    "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused method 'active_keys'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "SessionWorkingSetManager.active_keys is public surface of the per-session working-set manager exported from maistro.memory.working_graph (#3091). The Container constructs the manager and closes it on shutdown, but no in-repo production path calls this per-session operation yet; it is exercised by packages/maistro-core/tests/memory/working_graph/test_session_manager.py. maistro-core is a published library, and #3091's description lists this as known unused-code debt. Authorizes exactly this identity; it leaves the baseline when a turn path adopts the working set or the method is removed."
+    },
+    "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused method 'has_session'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "SessionWorkingSetManager.has_session is public surface of the per-session working-set manager exported from maistro.memory.working_graph (#3091). The Container constructs the manager and closes it on shutdown, but no in-repo production path calls this per-session operation yet; it is exercised by packages/maistro-core/tests/memory/working_graph/test_session_manager.py. maistro-core is a published library, and #3091's description lists this as known unused-code debt. Authorizes exactly this identity; it leaves the baseline when a turn path adopts the working set or the method is removed."
+    },
+    "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused method 'record_episode'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "SessionWorkingSetManager.record_episode is public surface of the per-session working-set manager exported from maistro.memory.working_graph (#3091). The Container constructs the manager and closes it on shutdown, but no in-repo production path calls this per-session operation yet; it is exercised by packages/maistro-core/tests/memory/working_graph/test_session_manager.py. maistro-core is a published library, and #3091's description lists this as known unused-code debt. Authorizes exactly this identity; it leaves the baseline when a turn path adopts the working set or the method is removed."
+    },
+    "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused method 'retrieve_episodes'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "SessionWorkingSetManager.retrieve_episodes is public surface of the per-session working-set manager exported from maistro.memory.working_graph (#3091). The Container constructs the manager and closes it on shutdown, but no in-repo production path calls this per-session operation yet; it is exercised by packages/maistro-core/tests/memory/working_graph/test_session_manager.py. maistro-core is a published library, and #3091's description lists this as known unused-code debt. Authorizes exactly this identity; it leaves the baseline when a turn path adopts the working set or the method is removed."
+    },
+    "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused method 'list_episodes'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "SessionWorkingSetManager.list_episodes is public surface of the per-session working-set manager exported from maistro.memory.working_graph (#3091). The Container constructs the manager and closes it on shutdown, but no in-repo production path calls this per-session operation yet; it is exercised by packages/maistro-core/tests/memory/working_graph/test_session_manager.py. maistro-core is a published library, and #3091's description lists this as known unused-code debt. Authorizes exactly this identity; it leaves the baseline when a turn path adopts the working set or the method is removed."
+    },
+    "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused method 'search_graph'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "SessionWorkingSetManager.search_graph is public surface of the per-session working-set manager exported from maistro.memory.working_graph (#3091). The Container constructs the manager and closes it on shutdown, but no in-repo production path calls this per-session operation yet; it is exercised by packages/maistro-core/tests/memory/working_graph/test_session_manager.py. maistro-core is a published library, and #3091's description lists this as known unused-code debt. Authorizes exactly this identity; it leaves the baseline when a turn path adopts the working set or the method is removed."
+    },
+    "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused method 'checkpoint_session'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "SessionWorkingSetManager.checkpoint_session is public surface of the per-session working-set manager exported from maistro.memory.working_graph (#3091). The Container constructs the manager and closes it on shutdown, but no in-repo production path calls this per-session operation yet; it is exercised by packages/maistro-core/tests/memory/working_graph/test_session_manager.py. maistro-core is a published library, and #3091's description lists this as known unused-code debt. Authorizes exactly this identity; it leaves the baseline when a turn path adopts the working set or the method is removed."
+    },
+    "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused method 'close_session'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "SessionWorkingSetManager.close_session is public surface of the per-session working-set manager exported from maistro.memory.working_graph (#3091). The Container constructs the manager and closes it on shutdown, but no in-repo production path calls this per-session operation yet; it is exercised by packages/maistro-core/tests/memory/working_graph/test_session_manager.py. maistro-core is a published library, and #3091's description lists this as known unused-code debt. Authorizes exactly this identity; it leaves the baseline when a turn path adopts the working set or the method is removed."
+    },
+    "packages/maistro-core/src/maistro/memory/working_graph/session_manager.py::unused method 'start_reaper'": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "SessionWorkingSetManager.start_reaper is public surface of the per-session working-set manager exported from maistro.memory.working_graph (#3091). The Container constructs the manager and closes it on shutdown, but no in-repo production path calls this per-session operation yet; it is exercised by packages/maistro-core/tests/memory/working_graph/test_session_manager.py. maistro-core is a published library, and #3091's description lists this as known unused-code debt. Authorizes exactly this identity; it leaves the baseline when a turn path adopts the working set or the method is removed."
+    },
     "packages/maistro-core/src/maistro/container.py::unused method 'recover_stranded_chat_admissions'": {
       "owner": "@BlakeMatthews-dev",
       "issue": "#338",
@@ -2183,6 +2274,11 @@
       "owner": "@BlakeMatthews-dev",
       "issue": "#53",
       "reason": "Reviewed authenticated-only prefix (personal work-item drafts); exempt_reason declaration lands under cutover Wave 2 Lane B P0.2."
+    },
+    "exempt::/v1/events": {
+      "owner": "@BlakeMatthews-dev",
+      "issue": "#3091",
+      "reason": "Reviewed authenticated-only prefix: GET /v1/events/stream is a per-user server-sent-events channel of cache-invalidation notices (profile.updated, permissions.changed, session.invalidated). The subscription is keyed on the authenticated principal's own user id, carries only an event type and version, and exposes no other user's data. Granted first so the multi-pod fanout change (PR 3091) can declare the exempt_reason row in quality/route-permissions.json."
     }
   }
 }

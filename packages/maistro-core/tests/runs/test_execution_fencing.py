@@ -925,7 +925,12 @@ async def test_stale_holder_after_competing_recovery_stops_effects(backend: str)
             store = InMemoryRunStore(project_store=projects)
 
         node_run = await _running_node_run(store, graph)
-        ttl = timedelta(seconds=0.18)
+        # The heartbeat's first renewal fires at ttl/3 while the watchdog lapses
+        # the lease at ttl. A loop stall of 2*ttl/3 lapses it before any renewal
+        # is attempted, so the barrier below can never be entered. 0.18s left a
+        # 120ms margin, which a loaded CI runner exceeds now and then; 0.6s
+        # leaves 400ms and costs well under a second of wall time.
+        ttl = timedelta(seconds=0.6)
         worker1_service = AttemptExecutionService(
             store=store, runtime=PythonExecutionRuntime(), lease_ttl=ttl
         )
@@ -943,6 +948,15 @@ async def test_stale_holder_after_competing_recovery_stops_effects(backend: str)
         worker1_started = asyncio.Event()
 
         async def _fault_barrier_renew(attempt_id: str, **kwargs: Any) -> Any:
+            nonlocal first_attempt_id
+            # Arm on the first renewal ever seen, not on an id the test reads
+            # back later: a renewal that lands before the test has fetched the
+            # attempt (a slow runner, or a slow sqlite read) would otherwise
+            # reach the real store, and a slow one lapses the lease before the
+            # barrier is ever entered. Only worker 1 renews before
+            # the barrier is released, so the first caller is the stale holder.
+            if not first_attempt_id:
+                first_attempt_id = attempt_id
             if attempt_id == first_attempt_id:
                 barrier_entered.set()
                 await release_barrier.wait()
@@ -966,11 +980,11 @@ async def test_stale_holder_after_competing_recovery_stops_effects(backend: str)
         )
         await asyncio.wait_for(worker1_started.wait(), timeout=2.0)
         attempt1 = (await store.list_attempts(node_run.node_run_id))[0]
-        first_attempt_id = attempt1.attempt_id
         assert attempt1.execution_lease is not None and attempt1.execution_lease.expires_at
         holder1 = attempt1.execution_lease.holder
 
         await asyncio.wait_for(barrier_entered.wait(), timeout=2.0)
+        assert first_attempt_id == attempt1.attempt_id, "the barrier must hold worker 1's renewal"
         with pytest.raises(ExecutionLeaseLapsed):
             await asyncio.wait_for(worker1_task, timeout=2.0)
 
