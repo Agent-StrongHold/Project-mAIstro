@@ -25,6 +25,7 @@ from services.decision_routing import (
 from services.request_principal import require_actor_id, require_principal
 from services.workspace_authority import is_member
 
+from maistro.decisions.types import DecisionFamily
 from routes.hitl import _request_user_id
 
 router = APIRouter(tags=["decision-routing"])
@@ -41,7 +42,9 @@ class DecisionFeedbackBody(BaseModel):
     reward: float = 1.0
     propensity: float = Field(default=1.0, ge=0.0, le=1.0)
     features: list[float] | None = None
-    family: str = "coordinator_tier"
+    # The enum, not a free string: an unknown family is refused as a 422 here
+    # rather than raising inside the service.
+    family: DecisionFamily = DecisionFamily.COORDINATOR_TIER
 
 
 @router.get("/{workspace_id}/decision/staging")
@@ -78,7 +81,7 @@ async def post_decision_feedback(
         reward=body.reward,
         propensity=body.propensity,
         features=body.features,
-        family=body.family,
+        family=body.family.value,
     )
 
 

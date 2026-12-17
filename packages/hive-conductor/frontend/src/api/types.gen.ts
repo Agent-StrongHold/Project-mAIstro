@@ -8604,13 +8604,15 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * DecisionFamily
+         * @enum {string}
+         */
+        DecisionFamily: "coordinator_tier" | "delegation_model" | "noul";
         /** DecisionFeedbackBody */
         DecisionFeedbackBody: {
-            /**
-             * Family
-             * @default coordinator_tier
-             */
-            family: string;
+            /** @default coordinator_tier */
+            family: components["schemas"]["DecisionFamily"];
             /** Features */
             features?: number[] | null;
             /**
