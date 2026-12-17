@@ -569,3 +569,150 @@ async def test_stop_skips_unavailable_subsystems() -> None:
     fnd.state = None
     fnd.state_available = False
     await fnd.stop()  # no exception
+
+
+# --- PostgreSQL durable state --------------------------------------------
+
+
+@pytest.fixture
+def _pg_pool(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Serve the PostgreSQL backend's pool requests from an in-memory double.
+
+    The backend asks ``get_pool`` for its pool and hands it back through
+    ``release_pool``; both are recorded so a test can tell whether a pool that
+    was acquired during a failed start was given back.
+    """
+    import services.conductor_persistence as cp_mod
+    from routes import auth as auth_routes
+
+    tests_dir = str(pathlib.Path(__file__).resolve().parent)
+    if tests_dir not in sys.path:
+        sys.path.insert(0, tests_dir)
+    from _scaling_pg_double import ScalingPgPool
+
+    pool = ScalingPgPool()
+    record = SimpleNamespace(pool=pool, requested=[], released=[], release_error=None)
+
+    async def _get_pool(url: str) -> Any:
+        record.requested.append(url)
+        return pool
+
+    async def _release_pool(released: Any) -> bool:
+        record.released.append(released)
+        if record.release_error is not None:
+            raise record.release_error
+        return True
+
+    monkeypatch.setattr(cp_mod, "get_pool", _get_pool)
+    monkeypatch.setattr(cp_mod, "release_pool", _release_pool)
+    previous_limiter = auth_routes.get_auth_rate_limiter()
+    yield record
+    auth_routes.configure_auth_rate_limiter(previous_limiter)
+
+
+async def test_postgres_state_that_cannot_bootstrap_refuses_to_start_and_returns_its_pool(
+    _pg_pool: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    import stores
+    from routes import auth as auth_routes
+    from services.foundation import Foundation
+
+    _pg_pool.pool.failing_statement = "CREATE TABLE"
+    bound_before = stores._persisted
+    limiter_before = auth_routes.get_auth_rate_limiter()
+    fnd = Foundation()
+
+    with (
+        caplog.at_level(logging.ERROR, logger="hive.foundation"),
+        pytest.raises(
+            RuntimeError,
+            match=r"STATE_UNAVAILABLE: persistence initialization failed "
+            r"\(connection to PostgreSQL was lost\)",
+        ) as raised,
+    ):
+        await fnd._init_postgres_state("postgresql://hive:pw@db:5432/maistro")
+
+    assert isinstance(raised.value.__cause__, ConnectionError)
+    assert _pg_pool.requested == ["postgresql://hive:pw@db:5432/maistro"]
+    assert _pg_pool.released == [_pg_pool.pool], "the acquired pool must be handed back"
+    # Nothing was left half-wired for a caller to serve from.
+    assert fnd.state_available is False
+    assert fnd.state_backend is None
+    assert fnd.rate_limiter is None
+    assert stores._persisted is bound_before
+    assert auth_routes.get_auth_rate_limiter() is limiter_before
+    assert "STATE_UNAVAILABLE: PostgreSQL persistence failed" in caplog.text
+
+
+async def test_postgres_start_failure_is_still_reported_when_the_pool_cannot_be_returned(
+    _pg_pool: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    from services.foundation import Foundation
+
+    _pg_pool.pool.failing_statement = "CREATE TABLE"
+    _pg_pool.release_error = OSError("pool already torn down")
+    fnd = Foundation()
+
+    with (
+        caplog.at_level(logging.ERROR, logger="hive.foundation"),
+        pytest.raises(RuntimeError, match="STATE_UNAVAILABLE") as raised,
+    ):
+        await fnd._init_postgres_state("postgresql://hive:pw@db:5432/maistro")
+
+    # The operator sees the original cause, not the secondary close failure.
+    assert "connection to PostgreSQL was lost" in str(raised.value)
+    assert isinstance(raised.value.__cause__, ConnectionError)
+    assert "failed to close PostgreSQL backend (pool already torn down)" in caplog.text
+    assert fnd.state_available is False
+
+
+async def test_stop_releases_the_shared_rate_limiter_and_survives_a_failing_fanout(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    from routes import auth as auth_routes
+    from services import event_fanout
+    from services.event_fanout import InProcessFanout
+    from services.foundation import Foundation
+
+    class _StuckFanout(InProcessFanout):
+        async def stop(self) -> None:
+            raise ConnectionError("listener connection already closed")
+
+    class _Limiter:
+        closed = 0
+
+        async def aclose(self) -> None:
+            self.closed += 1
+
+    previous_limiter = auth_routes.get_auth_rate_limiter()
+    previous_fanout = event_fanout._fanout
+    previous_loop = event_fanout._bound_loop
+    fanout = _StuckFanout()
+    limiter = _Limiter()
+    fnd = Foundation()
+    fnd.event_fanout = fanout
+    fnd.rate_limiter = limiter
+    event_fanout.set_event_fanout(fanout)
+    auth_routes.configure_auth_rate_limiter(limiter)  # type: ignore[arg-type]
+    try:
+        with caplog.at_level(logging.WARNING, logger="hive.foundation"):
+            await fnd.stop()
+
+        assert "Event fanout stop failed (listener connection already closed)" in caplog.text
+        # Shutdown carried on past the failure: nothing still points at the
+        # stopped deployment's fanout or limiter.
+        assert fnd.event_fanout is None
+        assert event_fanout.get_event_fanout() is not fanout
+        assert auth_routes.get_auth_rate_limiter() is None
+        assert limiter.closed == 1
+        assert fnd.rate_limiter is None
+    finally:
+        event_fanout._fanout = previous_fanout
+        event_fanout._bound_loop = previous_loop
+        auth_routes.configure_auth_rate_limiter(previous_limiter)

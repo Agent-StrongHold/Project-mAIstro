@@ -9,6 +9,7 @@ could overwrite an earlier decision with the opposite result.
 from __future__ import annotations
 
 import json
+import subprocess
 
 import pytest
 
@@ -262,3 +263,109 @@ def test_garbage_feature_values_are_refused_409_through_the_route(
     # Nothing settled by the refused request.
     assert not (tmp_path / "kept" / f"{sha[:12]}.decision.json").exists()
     assert not (tmp_path / "rlphd_state.json").exists()
+
+
+# ── approving a review applies the patch to the run's own repository ────────
+
+
+def test_approval_opens_the_pull_request_against_the_runs_recorded_repository(
+    admin_client, tmp_path, rsi_activated, monkeypatch: pytest.MonkeyPatch
+):
+    from routes import rsi as rsi_routes
+    from services.rsi import get_rsi_service
+
+    sha = "feed00aa11bb22cc33dd"
+    report_dir = tmp_path / "report"
+    report_dir.mkdir()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    run_id = _seed_run_with_review(report_dir, sha)
+    get_rsi_service()._runs[run_id].config["repo_path"] = str(repo)
+
+    commands: list[tuple[list[str], str]] = []
+
+    def _git_and_gh(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        commands.append((list(argv), str(kwargs.get("cwd"))))
+        stdout = (
+            "https://github.com/org/repo/pull/77\n" if argv[:3] == ["gh", "pr", "create"] else ""
+        )
+        return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(rsi_routes.subprocess, "run", _git_and_gh)
+
+    response = admin_client.post(
+        f"/v1/rsi/runs/{run_id}/reviews/{sha}", json={"decision": "approve"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["pr_url"] == "https://github.com/org/repo/pull/77"
+    # Every command ran inside the repository the run recorded, and the patch
+    # applied is the one stored beside this review.
+    assert {cwd for _argv, cwd in commands} == {str(repo)}
+    patch_file = report_dir / "kept" / f"{sha[:12]}.patch"
+    assert [argv for argv, _cwd in commands][:2] == [
+        ["git", "checkout", "-b", f"rsi/{sha[:12]}"],
+        ["git", "am", "--3way", str(patch_file)],
+    ]
+
+
+def _git(repo, *args: str) -> str:
+    done = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=True)
+    return done.stdout
+
+
+async def test_a_patch_that_no_longer_applies_leaves_the_checkout_as_it_was(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+):
+    """A conflicting patch must not strand the operator's checkout mid-apply."""
+    from routes import rsi as rsi_routes
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "rsi@example.test")
+    _git(repo, "config", "user.name", "RSI Tester")
+    _git(repo, "config", "commit.gpgsign", "false")
+    (repo / "module.py").write_text("value = 'base'\n", encoding="utf-8")
+    _git(repo, "add", "module.py")
+    _git(repo, "commit", "-qm", "base")
+
+    # The candidate was produced against the base revision...
+    _git(repo, "checkout", "-q", "-b", "candidate")
+    (repo / "module.py").write_text("value = 'candidate'\n", encoding="utf-8")
+    _git(repo, "commit", "-qam", "candidate change")
+    patch_file = tmp_path / "abc123456789.patch"
+    patch_file.write_text(_git(repo, "format-patch", "-1", "--stdout"), encoding="utf-8")
+
+    # ...and the same line has since changed on the operator's branch.
+    _git(repo, "checkout", "-q", "main")
+    (repo / "module.py").write_text("value = 'operator'\n", encoding="utf-8")
+    _git(repo, "commit", "-qam", "operator change")
+    head_before = _git(repo, "rev-parse", "HEAD").strip()
+
+    real_run = subprocess.run
+    attempted: list[list[str]] = []
+
+    def _local_git_only(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        attempted.append(list(argv))
+        if argv[0] != "git" or argv[1] == "push":
+            # Nothing may leave this machine from a test; and none of these
+            # should be attempted for a patch that did not apply.
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="refused in test")
+        return real_run(argv, **kwargs)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(rsi_routes.subprocess, "run", _local_git_only)
+
+    pr_url = await rsi_routes._create_pr_from_patch(
+        patch_file, "abc123456789", {"target": "module.py"}, str(repo)
+    )
+    by_the_route = list(attempted)
+
+    assert pr_url is None
+    assert not any(argv[0] == "gh" or argv[:2] == ["git", "push"] for argv in by_the_route)
+    assert _git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip() == "main"
+    assert _git(repo, "rev-parse", "HEAD").strip() == head_before
+    assert _git(repo, "status", "--porcelain") == ""
+    assert (repo / "module.py").read_text(encoding="utf-8") == "value = 'operator'\n"
+    assert "rsi/abc123456789" not in _git(repo, "branch", "--list")
+    assert not (repo / ".git" / "rebase-apply").exists()

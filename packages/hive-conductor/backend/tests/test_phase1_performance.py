@@ -16,6 +16,7 @@ import asyncio
 import gzip
 import importlib
 import json
+import logging
 import subprocess
 import time
 from pathlib import Path
@@ -350,6 +351,32 @@ class TestPooledDockerClient:
             assert first.is_closed
             assert containers_routes._shared_docker_client is None
         finally:
+            await containers_routes.aclose_docker_client()
+
+    @pytest.mark.asyncio
+    async def test_shutdown_completes_when_the_pooled_client_cannot_be_closed(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import main
+
+        await containers_routes.aclose_docker_client()
+        async with containers_routes._docker_client() as pooled:
+            pass
+        really_close = pooled.aclose
+
+        async def _socket_already_gone() -> None:
+            raise OSError("docker socket already gone")
+
+        monkeypatch.setattr(pooled, "aclose", _socket_already_gone)
+        try:
+            with caplog.at_level(logging.WARNING, logger="hive.lifespan"):
+                await main._shutdown_background_services()
+
+            assert "docker_client_stop_failed: docker socket already gone" in caplog.text
+            # The broken client is not kept for the next borrower.
+            assert containers_routes._shared_docker_client is None
+        finally:
+            await really_close()
             await containers_routes.aclose_docker_client()
 
 
