@@ -17,8 +17,11 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 
 const WS = "ws-comp";
 const PROJECT = "proj-alpha";
-const COMPOSITION_PATH = `**/v1/workspaces/${WS}/projects/${PROJECT}/composition`;
-const WIDGET_PATH = (id: string) => `**/v1/workspaces/${WS}/projects/${PROJECT}/composition/widget-data/${id}`;
+const VIEW_ID = "view-default";
+const VIEWS_PATH = `**/v1/workspaces/${WS}/projects/${PROJECT}/composition/views`;
+const COMPOSITION_PATH = `**/v1/workspaces/${WS}/projects/${PROJECT}/composition/views/${VIEW_ID}`;
+const WIDGET_PATH = (id: string) =>
+  `**/v1/workspaces/${WS}/projects/${PROJECT}/composition/views/${VIEW_ID}/widget-data/${id}`;
 const HOST_URL = `/w/${WS}/p/${PROJECT}`;
 
 const workspace = {
@@ -111,10 +114,44 @@ const BASE_REGIONS: Region[] = [
   }),
 ];
 
-function composition(regions: Region[] = BASE_REGIONS) {
+function viewsListing() {
   return {
+    ok: true,
     workspace_id: WS,
     project_id: PROJECT,
+    owner_scope: "personal",
+    revision: 7,
+    updatedAt: "2026-12-03T12:00:00Z",
+    baseline: {
+      revision: 0,
+      updatedAt: null,
+      adoptedRevision: 0,
+      hasNewerBaseline: false,
+    },
+    views: [
+      {
+        view_id: VIEW_ID,
+        workspace_id: WS,
+        project_id: PROJECT,
+        owner_scope: "personal",
+        title: "Overview",
+        order: 0,
+        hidden: false,
+        layout_revision: 7,
+        updated_at: "2026-12-03T12:00:00Z",
+        created_at: "2026-12-03T12:00:00Z",
+      },
+    ],
+  };
+}
+
+function composition(regions: Region[] = BASE_REGIONS) {
+  return {
+    view: viewsListing().views[0],
+    workspace_id: WS,
+    project_id: PROJECT,
+    view_id: VIEW_ID,
+    title: "Overview",
     revision: 7,
     updatedAt: "2026-12-03T12:00:00Z",
     regions,
@@ -168,6 +205,7 @@ async function mockShell(page: Page) {
 }
 
 async function mockComposition(page: Page, body: unknown) {
+  await page.route(VIEWS_PATH, (route) => route.fulfill({ json: viewsListing() }));
   await page.route(COMPOSITION_PATH, (route) => route.fulfill({ json: body }));
 }
 
@@ -239,7 +277,9 @@ test("the Project host renders its composition through the shared runtime", asyn
 
   // Bound reads went to the PROJECT's widget-data door, not Home's.
   for (const url of widgetDataCalls) {
-    expect(url).toContain(`/workspaces/${WS}/projects/${PROJECT}/composition/widget-data/`);
+    expect(url).toContain(
+      `/workspaces/${WS}/projects/${PROJECT}/composition/views/${VIEW_ID}/widget-data/`,
+    );
   }
 });
 
@@ -264,6 +304,7 @@ test("the durable controls speak the Project composition endpoints, revision-che
     return route;
   }
 
+  await page.route(VIEWS_PATH, (route) => route.fulfill({ json: viewsListing() }));
   await page.route(COMPOSITION_PATH, (route) => track(route).then((r) => r.fulfill({ json: current })));
 
   // Add: the page posts the chosen module revision-checked to the PROJECT's
@@ -279,16 +320,19 @@ test("the durable controls speak the Project composition endpoints, revision-che
       config: { limit: 6, only_active: false },
     }),
   ];
-  await page.route(`**/v1/workspaces/${WS}/projects/${PROJECT}/composition/regions`, async (route) => {
-    await track(route);
-    current = { ...current, revision: 8, regions: withGoalsList };
-    revision = 8;
-    return route.fulfill({ json: { ok: true, ...current } });
-  });
+  await page.route(
+    `**/v1/workspaces/${WS}/projects/${PROJECT}/composition/views/${VIEW_ID}/regions`,
+    async (route) => {
+      await track(route);
+      current = { ...current, revision: 8, regions: withGoalsList };
+      revision = 8;
+      return route.fulfill({ json: { ok: true, ...current } });
+    },
+  );
 
   // Pin: presentation only — the same wire contract Home speaks.
   await page.route(
-    `**/v1/workspaces/${WS}/projects/${PROJECT}/composition/regions/pj-goal-ok/pin`,
+    `**/v1/workspaces/${WS}/projects/${PROJECT}/composition/views/${VIEW_ID}/regions/pj-goal-ok/pin`,
     async (route) => {
       await track(route);
       current = {
@@ -297,7 +341,7 @@ test("the durable controls speak the Project composition endpoints, revision-che
         regions: current.regions.map((r) => (r.id === "pj-goal-ok" ? { ...r, pinned: true } : r)),
       };
       revision = 9;
-      return route.fulfill({ json: { ok: true, revision, region: { id: "pj-goal-ok", pinned: true } } });
+      return route.fulfill({ json: { ok: true, revision, regions: current.regions, region: { id: "pj-goal-ok", pinned: true } } });
     },
   );
 
@@ -306,7 +350,7 @@ test("the durable controls speak the Project composition endpoints, revision-che
     r.id === "pj-note" ? { ...r, config: { text: "composed inside the project" } } : r,
   );
   await page.route(
-    `**/v1/workspaces/${WS}/projects/${PROJECT}/composition/regions/pj-note/configure`,
+    `**/v1/workspaces/${WS}/projects/${PROJECT}/composition/views/${VIEW_ID}/regions/pj-note/configure`,
     async (route) => {
       await track(route);
       current = { ...current, revision: 10, regions: configured };
@@ -319,7 +363,7 @@ test("the durable controls speak the Project composition endpoints, revision-che
   // the query string like Home's DELETE.
   const removed: Region[] = configured.filter((r) => r.id !== "pj-from-the-future");
   await page.route(
-    `**/v1/workspaces/${WS}/projects/${PROJECT}/composition/regions/pj-from-the-future?*`,
+    `**/v1/workspaces/${WS}/projects/${PROJECT}/composition/views/${VIEW_ID}/regions/pj-from-the-future?*`,
     async (route) => {
       await track(route);
       current = { ...current, revision: 11, regions: removed };
@@ -336,13 +380,13 @@ test("the durable controls speak the Project composition endpoints, revision-che
   await page.getByRole("menuitem", { name: "Goals", exact: true }).click();
   await expect(page.locator("[data-instance-id='pj-goal-list']")).toBeVisible();
 
-  // Pin the answering goal card.
+  // Pin (Lock in worksurface mode) the answering goal card.
   await page
     .locator("[data-instance-id='pj-goal-ok']")
-    .getByRole("button", { name: "Pin Goal" })
+    .getByRole("button", { name: "Lock Goal" })
     .click();
   await expect(
-    page.locator("[data-instance-id='pj-goal-ok']").getByRole("button", { name: "Unpin Goal" }),
+    page.locator("[data-instance-id='pj-goal-ok']").getByRole("button", { name: "Unlock Goal" }),
   ).toBeVisible();
 
   // Configure the note through its closed schema.
@@ -378,34 +422,34 @@ test("the durable controls speak the Project composition endpoints, revision-che
 test("a refused Project write says so and re-syncs, never a silent overwrite", async ({ page }) => {
   await mockShell(page);
   await mockWidgetData(page);
-  let layoutReads = 0;
-  await page.route(COMPOSITION_PATH, (route) => {
-    layoutReads += 1;
-    return route.fulfill({ json: composition() });
-  });
-  await page.route(`**/v1/workspaces/${WS}/projects/${PROJECT}/composition/regions`, (route) =>
-    route.fulfill({
-      status: 409,
-      json: {
-        detail: {
-          message: "the layout changed since you loaded it",
-          revision: 9,
-          regions: [],
+  await page.route(VIEWS_PATH, (route) => route.fulfill({ json: viewsListing() }));
+  await page.route(COMPOSITION_PATH, (route) => route.fulfill({ json: composition() }));
+  await page.route(
+    `**/v1/workspaces/${WS}/projects/${PROJECT}/composition/views/${VIEW_ID}/regions`,
+    (route) =>
+      route.fulfill({
+        status: 409,
+        json: {
+          detail: {
+            message: "the layout changed since you loaded it",
+            revision: 9,
+            regions: [],
+          },
         },
-      },
-    }),
+      }),
   );
 
   await page.goto(HOST_URL);
   await assertHostRendered(page);
-  const readsAfterLoad = layoutReads;
 
   await page.getByTestId("project-add-widget").click();
   await page.getByRole("menuitem", { name: "Note", exact: true }).click();
 
-  // The refusal is named (the host's message reaches the toast live region) ...
-  await expect(page.getByRole("status").filter({ hasText: "the layout changed since you loaded it" })).toBeVisible();
-  // ... and the durable state was re-synced, not silently overwritten: the
-  // layout was fetched again after the 409.
-  await expect.poll(async () => layoutReads).toBeGreaterThan(readsAfterLoad);
+  // The stale revision conflict opens the explicit recovery modal comparing
+  // the server revision against the proposed edit, never silently overwriting.
+  const modal = page.getByTestId("worksurface-conflict-modal");
+  await expect(modal).toBeVisible();
+  await expect(modal).toContainText("Current server layout (rev 9)");
+  await modal.getByRole("button", { name: "Adopt current layout" }).click();
+  await expect(modal).toHaveCount(0);
 });

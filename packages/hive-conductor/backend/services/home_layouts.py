@@ -56,6 +56,7 @@ ones its dashboard sibling holds, plus one that is Home-specific:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -134,6 +135,24 @@ RESOURCE_TYPES: frozenset[str] = frozenset(
 #: carrying a size no renderer knows how to honor.
 REGION_SIZES: tuple[str, ...] = ("1", "2")
 
+#: Fixed main editing area vs purple-tinted Agent adaptive rail (#2806).
+SlotRole = Literal["fixed", "adaptive"]
+SLOT_ROLES: tuple[str, ...] = ("fixed", "adaptive")
+
+#: Ownership scope for nested worksurface views (#2806 AC2).
+OwnerScope = Literal["personal", "baseline"]
+OWNER_SCOPES: tuple[str, ...] = ("personal", "baseline")
+
+#: The Agent adaptive rail exposes exactly two bounded adaptive slots (#2806).
+MAX_ADAPTIVE_SLOTS = 2
+
+#: 12-column desktop worksurface geometry (#2806): 9 columns for fixed editing
+#: panels (e.g. 3/6 upper split + 9-column lower editor) and 3 columns for the
+#: Agent adaptive rail.
+FIXED_MAX_COLS = 9
+ADAPTIVE_MAX_COLS = 3
+WORKSURFACE_TOTAL_COLS = 12
+
 #: Typed widget-instance ids minted by the runtime (`add_region`). An instance
 #: id is a presentation identity and never a resource identity: the minted
 #: shape keeps the two visually distinct in every durable row and log line.
@@ -145,8 +164,11 @@ INSTANCE_ID_PREFIX = "wi-"
 MAX_REGIONS = 48
 
 _REGION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+_VIEW_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+_IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _MODULE_ID = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 _RESOURCE_ID = re.compile(r"^.{1,256}$", re.DOTALL)
+_MAX_IDEMPOTENCY_ENTRIES = 32
 
 
 class LayoutError(Exception):
@@ -202,6 +224,49 @@ class HomeRegion(BaseModel):
     #: typed, closed schema on every write. Two instances of one module keep
     #: two configs; a config never names a destination — display only.
     config: dict[str, Any] = Field(default_factory=dict)
+    #: Worksurface region constraints (#2806): optional so pre-worksurface
+    #: Home and Project rows keep loading unchanged. `slot_role="fixed"` lives
+    #: in the 9-column main area; `slot_role="adaptive"` lives in the 3-column
+    #: Agent rail (bounded to `MAX_ADAPTIVE_SLOTS = 2`).
+    slot_role: SlotRole | None = None
+    adaptive_slot: int | None = Field(default=None, ge=0, le=MAX_ADAPTIVE_SLOTS - 1)
+    col_span: int | None = Field(default=None, ge=1, le=WORKSURFACE_TOTAL_COLS)
+    min_cols: int | None = Field(default=None, ge=1, le=WORKSURFACE_TOTAL_COLS)
+    #: Temporary adaptive suggestions expire on dismiss/session end unless
+    #: explicitly locked (`pinned=True`), which clears `temporary` (#2806 AC3).
+    temporary: bool = False
+
+    @model_validator(mode="after")
+    def _validate_worksurface_constraints(self) -> HomeRegion:
+        if self.adaptive_slot is not None and self.slot_role != "adaptive":
+            raise ValueError("adaptive_slot requires slot_role='adaptive'")
+        if (
+            self.col_span is not None
+            and self.min_cols is not None
+            and self.col_span < self.min_cols
+        ):
+            raise ValueError(
+                f"col_span ({self.col_span}) cannot be smaller than min_cols ({self.min_cols})"
+            )
+        if self.slot_role == "fixed":
+            if self.col_span is not None and self.col_span > FIXED_MAX_COLS:
+                raise ValueError(
+                    f"fixed panel col_span ({self.col_span}) exceeds {FIXED_MAX_COLS} columns"
+                )
+            if self.min_cols is not None and self.min_cols > FIXED_MAX_COLS:
+                raise ValueError(
+                    f"fixed panel min_cols ({self.min_cols}) exceeds {FIXED_MAX_COLS} columns"
+                )
+        if self.slot_role == "adaptive":
+            if self.col_span is not None and self.col_span > ADAPTIVE_MAX_COLS:
+                raise ValueError(
+                    f"adaptive panel col_span ({self.col_span}) exceeds {ADAPTIVE_MAX_COLS} columns"
+                )
+            if self.min_cols is not None and self.min_cols > ADAPTIVE_MAX_COLS:
+                raise ValueError(
+                    f"adaptive panel min_cols ({self.min_cols}) exceeds {ADAPTIVE_MAX_COLS} columns"
+                )
+        return self
 
     @field_validator("config")
     @classmethod
@@ -273,6 +338,8 @@ class HomeLayout(BaseModel):
         if len(regions) > MAX_REGIONS:
             raise ValueError(f"a Home layout holds at most {MAX_REGIONS} regions")
         seen: set[str] = set()
+        seen_adaptive_slots: set[int] = set()
+        adaptive_count = 0
         for region in regions:
             # One UI component instance has one identity/location: a second
             # region with the same id is not "the same widget twice", it is a
@@ -281,6 +348,16 @@ class HomeLayout(BaseModel):
             if region.id in seen:
                 raise ValueError(f"duplicate region id {region.id!r}")
             seen.add(region.id)
+            if region.slot_role == "adaptive":
+                adaptive_count += 1
+                if adaptive_count > MAX_ADAPTIVE_SLOTS:
+                    raise ValueError(
+                        f"a worksurface holds at most {MAX_ADAPTIVE_SLOTS} adaptive slots"
+                    )
+                if region.adaptive_slot is not None:
+                    if region.adaptive_slot in seen_adaptive_slots:
+                        raise ValueError(f"duplicate adaptive_slot {region.adaptive_slot}")
+                    seen_adaptive_slots.add(region.adaptive_slot)
         return sorted(regions, key=lambda r: (r.position, r.id))
 
 
@@ -293,20 +370,19 @@ class HomeLayoutRecord(BaseModel):
     revision: int = 0
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     layout: HomeLayout = Field(default_factory=HomeLayout)
+    #: Bounded idempotency receipt ring for retry-safe saves (#2806 AC4).
+    idempotency_receipts: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
 class CompositionScope(BaseModel):
-    """Which canonical host a composition belongs to (#2554).
+    """Which canonical host a composition belongs to (#2554, #2806).
 
     `home` is the Workspace-wide surface (#1048) and keys the durable row
     exactly as it always has — the bare Workspace id — so rows written before
     this generalization keep loading with no migration. `project` is one
-    canonical Project (#38's scope tree) inside that Workspace, keyed in its
-    own namespace. Either way the composition is *host-shared*: every member
-    of the host sees and (role permitting) edits the one composition. A
-    per-principal layout ownership is #2551's call, not this runtime's —
-    until that contract lands there is deliberately no principal dimension
-    here to keep two competing authorities from appearing.
+    canonical Project (#38's scope tree) inside that Workspace, optionally
+    scoped to a stable worksurface `view_id` and `owner_scope`/`owner_id`
+    (personal by default, or published shared baseline per #2806 AC1/AC2).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -314,23 +390,49 @@ class CompositionScope(BaseModel):
     host: Literal["home", "project"]
     workspace_id: str
     project_id: str | None = None
+    view_id: str | None = None
+    owner_scope: OwnerScope | None = None
+    owner_id: str | None = None
+
+    def _validate_project_scope(self) -> None:
+        if not (self.project_id or "").strip():
+            raise ValueError("a project composition names its canonical project")
+        if self.view_id is not None and not _VIEW_ID.fullmatch(self.view_id):
+            raise ValueError(f"view_id {self.view_id!r} is not a valid worksurface view id")
+        if self.owner_scope == "personal":
+            if not (self.owner_id or "").strip() or ":" in (self.owner_id or ""):
+                raise ValueError("personal owner_scope requires a valid owner_id without ':'")
+        elif self.owner_scope == "baseline":
+            if self.owner_id is not None:
+                raise ValueError("baseline owner_scope must not carry an owner_id")
+        elif self.owner_id is not None and (not self.owner_id.strip() or ":" in self.owner_id):
+            raise ValueError("owner_id must be a non-empty id without ':'")
 
     @model_validator(mode="after")
     def _shape(self) -> CompositionScope:
         if not self.workspace_id.strip():
             raise ValueError("workspace_id must be a non-empty canonical id")
         if self.host == "project":
-            if not (self.project_id or "").strip():
-                raise ValueError("a project composition names its canonical project")
+            self._validate_project_scope()
         elif self.project_id is not None:
             raise ValueError("the home host is workspace-scoped: project_id must be omitted")
+        elif any(v is not None for v in (self.view_id, self.owner_scope, self.owner_id)):
+            raise ValueError("the home host does not take view_id or owner scope")
         return self
 
     def durable_key(self) -> str:
         """The one durable row this scope reads and writes."""
         if self.host == "home":
             return self.workspace_id
-        return f"project:{self.workspace_id}:{self.project_id}"
+        if self.view_id is None:
+            return f"project:{self.workspace_id}:{self.project_id}"
+        if self.owner_scope == "baseline":
+            return f"project:{self.workspace_id}:{self.project_id}:baseline:v:{self.view_id}"
+        if self.owner_id is not None:
+            return (
+                f"project:{self.workspace_id}:{self.project_id}:u:{self.owner_id}:v:{self.view_id}"
+            )
+        return f"project:{self.workspace_id}:{self.project_id}:v:{self.view_id}"
 
 
 #: Serializes read-modify-write, exactly like the dashboard's lock: the
@@ -589,11 +691,71 @@ def _from_document(document: str | None, workspace_id: str) -> HomeLayoutRecord:
         return _empty()
 
 
+def validate_idempotency_key(idempotency_key: str | None) -> str | None:
+    """Validate an optional retry idempotency key (#2806 AC4)."""
+    if idempotency_key is None:
+        return None
+    if not isinstance(idempotency_key, str) or not _IDEMPOTENCY_KEY.fullmatch(idempotency_key):
+        raise LayoutError(
+            "idempotency_key must be 1-128 characters of letters, digits, '_', '.', ':', or '-'"
+        )
+    return idempotency_key
+
+
+def payload_fingerprint(operation: str, payload: Any) -> str:
+    """Stable SHA-256 fingerprint for idempotency-key replay validation."""
+    encoded = json.dumps(
+        {"op": operation, "payload": payload}, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def check_idempotency_replay(
+    receipts: dict[str, dict[str, Any]],
+    idempotency_key: str | None,
+    fingerprint: str,
+) -> bool:
+    """Return True if this exact `(key, fingerprint)` already committed.
+
+    Reusing a key with a *different* payload is refused so a client bug
+    cannot silently drop an intended edit.
+    """
+    if idempotency_key is None:
+        return False
+    prior = receipts.get(idempotency_key)
+    if prior is None:
+        return False
+    if prior.get("fingerprint") != fingerprint:
+        raise LayoutError(
+            f"idempotency_key {idempotency_key!r} was already used for a different payload"
+        )
+    return True
+
+
+def record_idempotency_receipt(
+    existing: dict[str, dict[str, Any]],
+    idempotency_key: str | None,
+    fingerprint: str,
+    revision: int,
+) -> dict[str, dict[str, Any]]:
+    """Return an updated bounded receipt map (max `_MAX_IDEMPOTENCY_ENTRIES`)."""
+    if idempotency_key is None:
+        return dict(existing)
+    updated = dict(existing)
+    updated[idempotency_key] = {"fingerprint": fingerprint, "revision": revision}
+    while len(updated) > _MAX_IDEMPOTENCY_ENTRIES:
+        oldest = next(iter(updated))
+        updated.pop(oldest, None)
+    return updated
+
+
 def save_layout(
     workspace_id: str,
     layout: HomeLayout,
     *,
     expected_revision: int | None = None,
+    idempotency_key: str | None = None,
+    _idempotency_fingerprint: str | None = None,
 ) -> HomeLayoutRecord:
     """Store the user's full layout, or raise. Returns what was read back.
 
@@ -604,17 +766,29 @@ def save_layout(
     `expected_revision` absent means last-write-wins, exactly the dashboard's
     contract, so both surfaces behave the same way under two editors.
     """
+    key = validate_idempotency_key(idempotency_key)
     resolved = _resolved_layout(layout)
     _validate_module_kinds(layout.regions)
+    fingerprint = (
+        _idempotency_fingerprint
+        if _idempotency_fingerprint is not None
+        else payload_fingerprint("save_layout", resolved.model_dump(mode="json"))
+    )
     with _save_lock:
         stored = load(workspace_id)
+        if check_idempotency_replay(stored.idempotency_receipts, key, fingerprint):
+            return stored
         if expected_revision is not None and expected_revision != stored.revision:
             raise LayoutConflictError(expected_revision, stored)
+        next_revision = stored.revision + 1
         written = HomeLayoutRecord(
             schema_version=SCHEMA_VERSION,
-            revision=stored.revision + 1,
+            revision=next_revision,
             updated_at=datetime.now(UTC),
             layout=resolved,
+            idempotency_receipts=record_idempotency_receipt(
+                stored.idempotency_receipts, key, fingerprint, next_revision
+            ),
         )
         _write(workspace_id, written)
         return _read_back(workspace_id, written)
@@ -656,10 +830,10 @@ def _visible_for_write(scope: CompositionScope) -> HomeLayoutRecord:
     A host that never saved shows its default composition, so a first pin or
     a first add persists the layout the user can see — not an empty one that
     would silently drop the rest. Home starts from its product default;
-    a Project starts empty.
+    a Project starts empty (or carries a revision-0 migrated/baseline seed).
     """
     stored = load(scope.durable_key())
-    if stored.revision:
+    if stored.revision or stored.layout.regions:
         return stored
     return stored.model_copy(update={"layout": default_layout_for(scope)})
 
@@ -692,10 +866,16 @@ def save_composition(
     layout: HomeLayout,
     *,
     expected_revision: int | None = None,
+    idempotency_key: str | None = None,
 ) -> HomeLayoutRecord:
     """Store a host's full layout — the same user authority `save_layout` is,
     addressed by scope."""
-    return save_layout(scope.durable_key(), layout, expected_revision=expected_revision)
+    return save_layout(
+        scope.durable_key(),
+        layout,
+        expected_revision=expected_revision,
+        idempotency_key=idempotency_key,
+    )
 
 
 def set_region_pinned_scope(
@@ -704,28 +884,78 @@ def set_region_pinned_scope(
     *,
     pinned: bool,
     expected_revision: int | None = None,
+    idempotency_key: str | None = None,
 ) -> HomeLayoutRecord:
     """Pin or unpin one region — the smallest user-authority operation.
 
     One operation, one door: the route, the Agent tool and any future client
     all land here, so "pinning is a presentation change, not a fork" is
-    enforced (and tested) once. The region must already exist in the stored
-    or default layout: pinning is not creation.
+    enforced (and tested) once. Locking an adaptive suggestion (`pinned=True`)
+    clears `temporary` so the locked panel persists across dismissals (#2806 AC3).
     """
+    key = validate_idempotency_key(idempotency_key)
+    fingerprint = payload_fingerprint("pin", {"region_id": region_id, "pinned": pinned})
     scope_key = scope.durable_key()
     with _save_lock:
         stored = _visible_for_write(scope)
+        if check_idempotency_replay(stored.idempotency_receipts, key, fingerprint):
+            return stored
         _conflict_check(stored, expected_revision)
         regions = [r.model_copy() for r in stored.layout.regions]
         target = next((r for r in regions if r.id == region_id), None)
         if target is None:
             raise LayoutError(f"no region {region_id!r} in the layout")
         target.pinned = pinned
+        if pinned:
+            target.temporary = False
         return save_layout(
             scope_key,
             HomeLayout(regions=regions),
             expected_revision=stored.revision,
+            idempotency_key=key,
+            _idempotency_fingerprint=fingerprint,
         )
+
+
+def _pick_adaptive_slot(
+    existing_regions: list[HomeRegion],
+    requested_slot: int | None,
+) -> int:
+    """Allocate a slot in the 2-slot Agent adaptive rail, refusing eviction (#2806 AC3)."""
+    adaptive = [r for r in existing_regions if r.slot_role == "adaptive"]
+    occupied = {r.adaptive_slot for r in adaptive if r.adaptive_slot is not None}
+    if requested_slot is not None:
+        if requested_slot < 0 or requested_slot >= MAX_ADAPTIVE_SLOTS:
+            raise LayoutError(
+                f"adaptive_slot {requested_slot} is outside 0..{MAX_ADAPTIVE_SLOTS - 1}"
+            )
+        if requested_slot in occupied:
+            holder = next(
+                (r for r in adaptive if r.adaptive_slot == requested_slot),
+                None,
+            )
+            if holder is not None and holder.pinned:
+                raise PinnedRegionWriteError(
+                    f"adaptive slot {requested_slot + 1} is locked; unlock it first or use another view"
+                )
+            raise LayoutError(
+                f"adaptive slot {requested_slot + 1} is already occupied; remove or replace it first"
+            )
+        return requested_slot
+    if len(adaptive) >= MAX_ADAPTIVE_SLOTS:
+        if all(r.pinned for r in adaptive):
+            raise PinnedRegionWriteError(
+                "all 2 adaptive slots are locked; unlock a slot or open another view"
+            )
+        raise LayoutError(
+            "all 2 adaptive slots are occupied; replace an unlocked slot or open another view"
+        )
+    for slot in range(MAX_ADAPTIVE_SLOTS):
+        if slot not in occupied:
+            return slot
+    raise LayoutError(
+        "all 2 adaptive slots are occupied; replace an unlocked slot or open another view"
+    )
 
 
 def add_region(
@@ -740,18 +970,16 @@ def add_region(
     position: int | None = None,
     reason: str | None = None,
     instance_id: str | None = None,
+    slot_role: SlotRole | None = None,
+    adaptive_slot: int | None = None,
+    col_span: int | None = None,
+    min_cols: int | None = None,
+    temporary: bool = False,
     expected_revision: int | None = None,
+    idempotency_key: str | None = None,
 ) -> HomeLayoutRecord:
-    """Add one widget instance to a host's composition — the runtime's add control.
-
-    The instance id is minted (`wi-<module>-<random>`) unless the caller
-    supplies one, so instance ids are typed and never derived from the bound
-    resource. Everything about the module is resolved here — version,
-    representation, config — so what lands in the store is what every later
-    reader (renderer, Agent tool, API) sees, with no re-resolution drift.
-    Position `None` appends; a position past the end is refused rather than
-    silently clamped.
-    """
+    """Add one widget instance to a host's composition — the runtime's add control."""
+    key = validate_idempotency_key(idempotency_key)
     spec: composition_modules.ModuleSpec
     chosen_representation: str
     normalized_config: dict[str, Any]
@@ -765,33 +993,63 @@ def add_region(
         composition_modules.ConfigInvalid,
     ) as exc:
         raise LayoutError(str(exc)) from exc
-    scope_key = scope.durable_key()
-    region = HomeRegion(
-        id=instance_id or _mint_instance_id(spec.module_id),
-        kind=spec.kind,
-        pinned=pinned,
-        resource_type=resource_type,
-        resource_id=resource_id,
-        position=0,
-        size="1",
-        reason=reason,
-        module=spec.module_id,
-        module_version=spec.version,
-        representation=chosen_representation,
-        config=normalized_config,
+    fingerprint = payload_fingerprint(
+        "add_region",
+        {
+            "module": spec.module_id,
+            "representation": chosen_representation,
+            "config": normalized_config,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "pinned": pinned,
+            "position": position,
+            "reason": reason,
+            "instance_id": instance_id,
+            "slot_role": slot_role,
+            "adaptive_slot": adaptive_slot,
+            "col_span": col_span,
+            "min_cols": min_cols,
+            "temporary": False if pinned else temporary,
+        },
     )
+    scope_key = scope.durable_key()
     with _save_lock:
         stored = _visible_for_write(scope)
+        if check_idempotency_replay(stored.idempotency_receipts, key, fingerprint):
+            return stored
         _conflict_check(stored, expected_revision)
         regions = [r.model_copy() for r in stored.layout.regions]
-        # Capacity is an ordinary refusal, not a crash: check here, before the
-        # one added instance would push the layout past `MAX_REGIONS`, so the
-        # add routes answer the existing 422 contract (`LayoutError`) instead
-        # of leaking the model validator's ValidationError as a 500.
         if len(regions) >= MAX_REGIONS:
             raise LayoutError(
                 f"the composition holds at most {MAX_REGIONS} regions; remove one first"
             )
+        chosen_slot = (
+            _pick_adaptive_slot(regions, adaptive_slot) if slot_role == "adaptive" else None
+        )
+        if slot_role != "adaptive" and adaptive_slot is not None:
+            raise LayoutError("adaptive_slot requires slot_role='adaptive'")
+        try:
+            region = HomeRegion(
+                id=instance_id or _mint_instance_id(spec.module_id),
+                kind=spec.kind,
+                pinned=pinned,
+                resource_type=resource_type,
+                resource_id=resource_id,
+                position=0,
+                size="2" if (col_span is not None and col_span >= 7) else "1",
+                reason=reason,
+                module=spec.module_id,
+                module_version=spec.version,
+                representation=chosen_representation,
+                config=normalized_config,
+                slot_role=slot_role,
+                adaptive_slot=chosen_slot,
+                col_span=col_span,
+                min_cols=min_cols,
+                temporary=False if pinned else temporary,
+            )
+        except Exception as exc:
+            raise LayoutError(str(exc)) from exc
         if region.id in {r.id for r in regions}:
             raise LayoutError(f"duplicate region id {region.id!r}")
         if position is None:
@@ -800,17 +1058,14 @@ def add_region(
         else:
             if position < 0 or position > len(regions):
                 raise LayoutError(f"position {position} is outside the layout (0..{len(regions)})")
-            # An in-range position is an insert index: the instance takes that
-            # ordinal and the later instances shift down one.
             regions.insert(position, region)
-        # Re-rank by list order so the stored dense ordinal matches the
-        # insert semantics: save_layout re-sorts by (position, id), so stale
-        # positions on the untouched regions would reorder the insert away.
         regions = [r.model_copy(update={"position": i}) for i, r in enumerate(regions)]
         return save_layout(
             scope_key,
             HomeLayout(regions=regions),
             expected_revision=stored.revision,
+            idempotency_key=key,
+            _idempotency_fingerprint=fingerprint,
         )
 
 
@@ -821,6 +1076,7 @@ def configure_region(
     config: dict[str, Any],
     representation: str | None = None,
     expected_revision: int | None = None,
+    idempotency_key: str | None = None,
 ) -> HomeLayoutRecord:
     """Replace one instance's configuration (and optionally representation).
 
@@ -831,9 +1087,16 @@ def configure_region(
     the Agent's only write path is `compose_adaptive_scope`, which can never
     touch a pinned instance at all.
     """
+    key = validate_idempotency_key(idempotency_key)
+    fingerprint = payload_fingerprint(
+        "configure",
+        {"region_id": region_id, "config": config, "representation": representation},
+    )
     scope_key = scope.durable_key()
     with _save_lock:
         stored = _visible_for_write(scope)
+        if check_idempotency_replay(stored.idempotency_receipts, key, fingerprint):
+            return stored
         _conflict_check(stored, expected_revision)
         regions = [r.model_copy() for r in stored.layout.regions]
         target = next((r for r in regions if r.id == region_id), None)
@@ -864,6 +1127,8 @@ def configure_region(
             scope_key,
             HomeLayout(regions=regions),
             expected_revision=stored.revision,
+            idempotency_key=key,
+            _idempotency_fingerprint=fingerprint,
         )
 
 
@@ -873,19 +1138,16 @@ def move_region(
     *,
     position: int,
     expected_revision: int | None = None,
+    idempotency_key: str | None = None,
 ) -> HomeLayoutRecord:
-    """Move (reorder) one instance to a new ordinal position.
-
-    Positions are a dense ordinal, so "move" is insert-at-index and
-    "reorder" is a sequence of moves — one operation, not two. Pinned and
-    unpinned alike may be moved by the *user*; the Agent has no door here
-    (its compose path cannot rewrite pinned instances, and its unpinned
-    payload fills only the slots the pinned ones leave free, never instead
-    of them).
-    """
+    """Move (reorder) one instance to a new ordinal position."""
+    key = validate_idempotency_key(idempotency_key)
+    fingerprint = payload_fingerprint("move", {"region_id": region_id, "position": position})
     scope_key = scope.durable_key()
     with _save_lock:
         stored = _visible_for_write(scope)
+        if check_idempotency_replay(stored.idempotency_receipts, key, fingerprint):
+            return stored
         _conflict_check(stored, expected_revision)
         regions = [r.model_copy() for r in stored.layout.regions]
         index = next((i for i, r in enumerate(regions) if r.id == region_id), None)
@@ -895,13 +1157,13 @@ def move_region(
             raise LayoutError(f"position {position} is outside the layout (0..{len(regions) - 1})")
         target = regions.pop(index)
         regions.insert(position, target)
-        # Re-rank by list order (see `add_region`): the save re-sorts by
-        # (position, id), so the moved list must carry fresh dense positions.
         regions = [r.model_copy(update={"position": i}) for i, r in enumerate(regions)]
         return save_layout(
             scope_key,
             HomeLayout(regions=regions),
             expected_revision=stored.revision,
+            idempotency_key=key,
+            _idempotency_fingerprint=fingerprint,
         )
 
 
@@ -909,27 +1171,56 @@ def resize_region(
     scope: CompositionScope,
     region_id: str,
     *,
-    size: str,
+    size: str | None = None,
+    col_span: int | None = None,
     expected_revision: int | None = None,
+    idempotency_key: str | None = None,
 ) -> HomeLayoutRecord:
-    """Resize one instance within the responsive grid's closed size set."""
+    """Resize one instance within the responsive grid's closed size set and column bounds."""
+    key = validate_idempotency_key(idempotency_key)
+    if size is None and col_span is None:
+        raise LayoutError("resize requires size or col_span")
+    fingerprint = payload_fingerprint(
+        "resize", {"region_id": region_id, "size": size, "col_span": col_span}
+    )
     scope_key = scope.durable_key()
     with _save_lock:
         stored = _visible_for_write(scope)
+        if check_idempotency_replay(stored.idempotency_receipts, key, fingerprint):
+            return stored
         _conflict_check(stored, expected_revision)
         regions = [r.model_copy() for r in stored.layout.regions]
         target = next((r for r in regions if r.id == region_id), None)
         if target is None:
             raise LayoutError(f"no region {region_id!r} in the layout")
-        if size not in REGION_SIZES:
-            raise LayoutError(
-                f"size {size!r} is not a known size; known sizes: {', '.join(REGION_SIZES)}"
+        if size is not None:
+            if size not in REGION_SIZES:
+                raise LayoutError(
+                    f"size {size!r} is not a known size; known sizes: {', '.join(REGION_SIZES)}"
+                )
+            target.size = size
+        if col_span is not None:
+            max_cols = (
+                ADAPTIVE_MAX_COLS
+                if target.slot_role == "adaptive"
+                else FIXED_MAX_COLS
+                if target.slot_role == "fixed"
+                else WORKSURFACE_TOTAL_COLS
             )
-        target.size = size
+            min_cols = target.min_cols or 1
+            if col_span < min_cols or col_span > max_cols:
+                raise LayoutError(
+                    f"col_span {col_span} violates region bounds ({min_cols}..{max_cols})"
+                )
+            target.col_span = col_span
+            if size is None:
+                target.size = "2" if col_span >= 7 else "1"
         return save_layout(
             scope_key,
             HomeLayout(regions=regions),
             expected_revision=stored.revision,
+            idempotency_key=key,
+            _idempotency_fingerprint=fingerprint,
         )
 
 
@@ -938,12 +1229,17 @@ def remove_region(
     region_id: str,
     *,
     expected_revision: int | None = None,
+    idempotency_key: str | None = None,
 ) -> HomeLayoutRecord:
     """Remove one instance from the composition. The bound canonical resource
     is untouched: removal drops a presentation instance, never a domain row."""
+    key = validate_idempotency_key(idempotency_key)
+    fingerprint = payload_fingerprint("remove", {"region_id": region_id})
     scope_key = scope.durable_key()
     with _save_lock:
         stored = _visible_for_write(scope)
+        if check_idempotency_replay(stored.idempotency_receipts, key, fingerprint):
+            return stored
         _conflict_check(stored, expected_revision)
         regions = [r.model_copy() for r in stored.layout.regions]
         remaining = [r for r in regions if r.id != region_id]
@@ -953,7 +1249,75 @@ def remove_region(
             scope_key,
             HomeLayout(regions=remaining),
             expected_revision=stored.revision,
+            idempotency_key=key,
+            _idempotency_fingerprint=fingerprint,
         )
+
+
+def clear_unlocked_adaptive_scope(
+    scope: CompositionScope,
+    *,
+    expected_revision: int | None = None,
+    idempotency_key: str | None = None,
+) -> HomeLayoutRecord:
+    """Expire/clear unlocked adaptive and temporary regions only (#2806 AC3).
+
+    Every locked (`pinned=True`) region and every fixed panel survives untouched.
+    """
+    key = validate_idempotency_key(idempotency_key)
+    fingerprint = payload_fingerprint("clear_unlocked_adaptive", {"scope": scope.durable_key()})
+    scope_key = scope.durable_key()
+    with _save_lock:
+        stored = _visible_for_write(scope)
+        if check_idempotency_replay(stored.idempotency_receipts, key, fingerprint):
+            return stored
+        _conflict_check(stored, expected_revision)
+        kept = [
+            r.model_copy()
+            for r in stored.layout.regions
+            if r.pinned or (r.slot_role != "adaptive" and not r.temporary)
+        ]
+        return save_layout(
+            scope_key,
+            HomeLayout(regions=kept),
+            expected_revision=stored.revision,
+            idempotency_key=key,
+            _idempotency_fingerprint=fingerprint,
+        )
+
+
+def _assign_worksurface_adaptive_slots(
+    pinned: list[HomeRegion],
+    resolved: list[HomeRegion],
+) -> list[HomeRegion]:
+    """Place incoming adaptive-rail regions into unlocked slots; refuse locked slot overwrite (#2806 AC3)."""
+    locked_adaptive = [r for r in pinned if r.slot_role == "adaptive"]
+    locked_slots = {r.adaptive_slot for r in locked_adaptive if r.adaptive_slot is not None}
+    locked_unslotted = sum(1 for r in locked_adaptive if r.adaptive_slot is None)
+    free_slots = [s for s in range(MAX_ADAPTIVE_SLOTS) if s not in locked_slots]
+    free_capacity = max(0, len(free_slots) - locked_unslotted)
+
+    incoming_adaptive = [r for r in resolved if r.slot_role == "adaptive"]
+    for region in incoming_adaptive:
+        if region.adaptive_slot is not None and region.adaptive_slot in locked_slots:
+            raise PinnedRegionWriteError(
+                f"adaptive slot {region.adaptive_slot + 1} is locked: unlock it before replacing"
+            )
+    if len(incoming_adaptive) > free_capacity:
+        raise PinnedRegionWriteError(
+            "adaptive rail has no free unlocked slot for this compose; unlock a slot or open another view"
+        )
+
+    explicit = {r.adaptive_slot for r in incoming_adaptive if r.adaptive_slot is not None}
+    allocatable = iter([s for s in free_slots if s not in explicit])
+    assigned: list[HomeRegion] = []
+    for region in resolved:
+        if region.slot_role == "adaptive":
+            slot = region.adaptive_slot if region.adaptive_slot is not None else next(allocatable)
+            assigned.append(region.model_copy(update={"adaptive_slot": slot}))
+        else:
+            assigned.append(region)
+    return assigned
 
 
 def compose_adaptive_scope(
@@ -961,28 +1325,10 @@ def compose_adaptive_scope(
     adaptive_regions: list[HomeRegion],
     *,
     expected_revision: int | None = None,
+    idempotency_key: str | None = None,
 ) -> HomeLayoutRecord:
-    """Write the Agent's composition of the unpinned space. Pinned space is refused.
-
-    This is the *Agent* authority, and its whole boundary in one function: the
-    payload may only contain unpinned regions, and the stored pinned regions
-    must survive the compose exactly as they are — same id, kind, pin state,
-    resource reference, position, size, config and reason. Anything else
-    raises `PinnedRegionWriteError` and changes nothing. A user who pinned
-    100% of the host therefore cannot have their layout rewritten by the
-    Agent no matter what the Agent's model decided, and the Agent never needs
-    browser/UI automation to fill its share: this function is the whole
-    mechanism. The payload is module-resolved before the pinned-space check,
-    so an unknown module is refused the same way a pinned overwrite is: an
-    invalid compose must not half-apply.
-
-    Unpinned regions absent from the payload are dropped: the Agent owns the
-    unpinned space's *composition*, including what it removes. The unpinned
-    space itself is whatever the user left unpinned — a layout with no
-    unpinned region (pin 100%, or an explicitly emptied host) leaves the
-    Agent nothing to compose, and a non-empty payload for one is refused
-    rather than grown into the user's fixed layout.
-    """
+    """Write the Agent's composition of the unpinned space. Pinned space is refused."""
+    key = validate_idempotency_key(idempotency_key)
     for region in adaptive_regions:
         if region.pinned:
             raise PinnedRegionWriteError(
@@ -991,43 +1337,70 @@ def compose_adaptive_scope(
     _validate_resource_pairs(adaptive_regions)
     _validate_module_kinds(adaptive_regions)
     resolved = _resolve_regions(adaptive_regions)
+    fingerprint = payload_fingerprint(
+        "compose_adaptive",
+        [r.model_dump(mode="json") for r in resolved],
+    )
     scope_key = scope.durable_key()
     with _save_lock:
         stored = load(scope_key)
+        if check_idempotency_replay(stored.idempotency_receipts, key, fingerprint):
+            return stored
         if expected_revision is not None and expected_revision != stored.revision:
             raise LayoutConflictError(expected_revision, stored)
-        # What the user is actually looking at: a never-saved host shows
-        # the default composition, so that is the space being composed.
-        visible = stored.layout if stored.revision else default_layout_for(scope)
-        if stored.revision and not any(not r.pinned for r in visible.regions) and adaptive_regions:
+        visible = (
+            stored.layout
+            if (stored.revision or stored.layout.regions)
+            else default_layout_for(scope)
+        )
+        is_worksurface_adaptive = scope.view_id is not None and all(
+            r.slot_role == "adaptive" for r in resolved
+        )
+        pinned = [r for r in visible.regions if r.pinned]
+        if (
+            stored.revision
+            and not is_worksurface_adaptive
+            and not any(not r.pinned for r in visible.regions)
+            and adaptive_regions
+        ):
             raise PinnedRegionWriteError(
                 "the user left no unpinned space: every region of the composition is "
                 "pinned or explicitly empty, so there is nothing for the Agent to compose"
             )
-        pinned = [r for r in visible.regions if r.pinned]
-        pinned_ids = {r.id for r in pinned}
-        overlap = pinned_ids & {r.id for r in resolved}
+        # On worksurface views, fixed panels (pinned OR explicitly fixed) survive
+        # untouched when the Agent composes the adaptive rail (#2806).
+        preserved = (
+            [r for r in visible.regions if r.pinned or r.slot_role == "fixed"]
+            if is_worksurface_adaptive
+            else pinned
+        )
+        preserved_ids = {r.id for r in preserved}
+        overlap = preserved_ids & {r.id for r in resolved}
         if overlap:
             raise PinnedRegionWriteError(
                 f"the compose payload rewrites pinned region(s) {sorted(overlap)}"
             )
-        # Pinned positions survive byte-for-byte: re-ranking the combined list
-        # would let a compose move pinned space the payload never named (an
-        # empty compose over a pinned region at position 2 would drag it to 0).
-        # Only the adaptive regions are re-ranked, into the ascending slots the
-        # pinned positions leave free, in the payload's own visual order.
-        taken = {r.position for r in pinned}
-        free_slots = (slot for slot in count() if slot not in taken)
+        assigned = (
+            _assign_worksurface_adaptive_slots(pinned, resolved)
+            if any(r.slot_role == "adaptive" for r in resolved)
+            else resolved
+        )
+        taken = {r.position for r in preserved}
+        free_positions = (slot for slot in count() if slot not in taken)
         adaptive = [
-            region.model_copy(update={"position": next(free_slots)})
-            for region in sorted(resolved, key=lambda r: (r.position, r.id))
+            region.model_copy(update={"position": next(free_positions)})
+            for region in sorted(assigned, key=lambda r: (r.position, r.id))
         ]
-        layout = HomeLayout(regions=[*pinned, *adaptive])
+        layout = HomeLayout(regions=[*preserved, *adaptive])
+        next_revision = stored.revision + 1
         written = HomeLayoutRecord(
             schema_version=SCHEMA_VERSION,
-            revision=stored.revision + 1,
+            revision=next_revision,
             updated_at=datetime.now(UTC),
             layout=layout,
+            idempotency_receipts=record_idempotency_receipt(
+                stored.idempotency_receipts, key, fingerprint, next_revision
+            ),
         )
         _write(scope_key, written)
         return _read_back(scope_key, written)
