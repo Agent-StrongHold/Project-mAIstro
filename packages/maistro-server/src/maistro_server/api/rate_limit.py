@@ -79,9 +79,17 @@ _shared_rate_limit_backend: RateLimiterBackend | None = None
 
 
 def configure_shared_rate_limit_backend(backend: RateLimiterBackend | None) -> None:
-    """Install a multi-pod ``RateLimiterBackend`` for ``RateLimitMiddleware``."""
+    """Install a multi-pod ``RateLimiterBackend`` for ``RateLimitMiddleware``.
+
+    ``None`` uninstalls it; the middleware then uses its own in-memory limiter.
+    """
     global _shared_rate_limit_backend
     _shared_rate_limit_backend = backend
+
+
+def shared_rate_limit_backend() -> RateLimiterBackend | None:
+    """The currently installed shared backend, or ``None``."""
+    return _shared_rate_limit_backend
 
 
 if TYPE_CHECKING:

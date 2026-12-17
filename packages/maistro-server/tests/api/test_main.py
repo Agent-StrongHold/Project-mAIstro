@@ -19,7 +19,13 @@ from starlette.requests import Request
 
 import maistro_server.main as main_module
 from maistro.config.settings import Settings
+from maistro.security.rate_limiter import InMemoryRateLimiter, PostgresRateLimiter
 from maistro_server.api.health import router as health_router
+from maistro_server.api.rate_limit import (
+    RateLimitMiddleware,
+    configure_shared_rate_limit_backend,
+    shared_rate_limit_backend,
+)
 from maistro_server.main import (
     _validate_startup,
     app,
@@ -901,3 +907,151 @@ class TestLifespanCanvasRunnerStart:
         composition still owns a reachable consumer (#2311), and the flag only
         ever removes one."""
         assert Settings(api_keys=[], require_auth=True).canvas_server_consumer_enabled is True
+
+
+class TestSharedRateLimitBackendLifecycle:
+    """The shared rate-limit backend lives exactly as long as its lifespan.
+
+    The backend holds the run-store pool, which shutdown closes. A backend
+    left installed after shutdown would have every later app in the same
+    interpreter evaluate its limits against that closed pool.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _no_database_configured(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        for name in ("DATABASE_URL", "DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("ROUTER_API_KEY", "test-router-key")
+        monkeypatch.delenv("REDIS_URL", raising=False)
+
+    @pytest.fixture(autouse=True)
+    def _restore_shared_backend(self):
+        yield
+        configure_shared_rate_limit_backend(None)
+
+    @pytest.mark.contract("behavioral")
+    async def test_installed_while_serving_and_released_at_shutdown(self) -> None:
+        pool = object()
+        test_app = MagicMock()
+        test_app.state = MagicMock()
+        # MagicMock attribute access would fabricate a Canvas store; delete it
+        # so the Canvas runner is skipped and only the limiter is under test.
+        del test_app.state.canvas_store
+        mock_container = MagicMock()
+        mock_container.run_store = MagicMock(list_by_status=AsyncMock(return_value=[]))
+        mock_container.flush_usage_log = AsyncMock()
+        mock_container.aclose = AsyncMock()
+
+        with (
+            patch("maistro.agents.conductor.run_task"),
+            patch("maistro.memory.store.get_engine", return_value=None),
+            patch("maistro.memory.store.reset_engine_cache"),
+            patch("maistro.tools.sandbox.server.cleanup_all_containers", AsyncMock()),
+            patch(
+                "maistro_server.main.logger",
+                MagicMock(ainfo=AsyncMock(), awarning=AsyncMock(), aerror=AsyncMock()),
+            ),
+            patch("maistro_server.main._run_store_pool", AsyncMock(return_value=pool)),
+            patch(
+                "maistro_server.main._build_container",
+                AsyncMock(return_value=(mock_container, MagicMock())),
+            ),
+            patch("maistro_server.main.TaskRunner", return_value=_stopped_runner()),
+        ):
+            async with lifespan(test_app):
+                serving = shared_rate_limit_backend()
+                assert isinstance(serving, PostgresRateLimiter)
+                assert serving._pool is pool
+
+        assert shared_rate_limit_backend() is None
+
+    @pytest.mark.contract("behavioral")
+    async def test_a_failed_startup_leaves_no_backend_installed(self) -> None:
+        """Installation is the last startup step, so a startup that raises
+        before serving cannot leave a backend the shutdown block never runs
+        to release."""
+        test_app = MagicMock()
+        test_app.state = MagicMock()
+
+        with (
+            patch("maistro.agents.conductor.run_task"),
+            patch("maistro.memory.store.get_engine", return_value=None),
+            patch("maistro.memory.store.reset_engine_cache"),
+            patch(
+                "maistro_server.main.logger",
+                MagicMock(ainfo=AsyncMock(), awarning=AsyncMock(), aerror=AsyncMock()),
+            ),
+            patch("maistro_server.main._run_store_pool", AsyncMock(return_value=object())),
+            patch(
+                "maistro_server.main._build_container",
+                AsyncMock(side_effect=RuntimeError("container failed")),
+            ),
+            pytest.raises(RuntimeError, match="container failed"),
+        ):
+            async with lifespan(test_app):
+                pytest.fail("startup should not have completed")
+
+        assert shared_rate_limit_backend() is None
+
+    @pytest.mark.contract("behavioral")
+    def test_a_lifespan_without_a_pool_clears_an_inherited_backend(self) -> None:
+        configure_shared_rate_limit_backend(InMemoryRateLimiter())
+
+        main_module._configure_shared_rate_limiting(None, None)
+
+        assert shared_rate_limit_backend() is None
+
+    @pytest.mark.contract("behavioral")
+    async def test_release_closes_a_backend_that_owns_a_client(self) -> None:
+        class _OwningBackend(InMemoryRateLimiter):
+            def __init__(self) -> None:
+                super().__init__()
+                self.closed = 0
+
+            async def aclose(self) -> None:
+                self.closed += 1
+
+        backend = _OwningBackend()
+        configure_shared_rate_limit_backend(backend)
+
+        await main_module._release_shared_rate_limiting()
+
+        assert shared_rate_limit_backend() is None
+        assert backend.closed == 1
+
+    @pytest.mark.contract("behavioral")
+    async def test_release_with_nothing_installed_is_a_no_op(self) -> None:
+        configure_shared_rate_limit_backend(None)
+
+        await main_module._release_shared_rate_limiting()
+
+        assert shared_rate_limit_backend() is None
+
+    @pytest.mark.contract("behavioral")
+    def test_middleware_uses_its_own_limiter_once_the_shared_one_is_released(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A backend over a pool that cannot answer must not outlive its
+        lifespan: after release, a request is limited in-process."""
+        from maistro.config.settings import get_settings
+
+        monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "2")
+        monkeypatch.setenv("RATE_LIMIT_BURST", "0")
+        get_settings.cache_clear()
+        try:
+            main_module._configure_shared_rate_limiting(object(), None)
+            main_module._configure_shared_rate_limiting(None, None)
+
+            limited = FastAPI()
+
+            @limited.get("/thing")
+            def thing() -> dict[str, str]:
+                return {"status": "ok"}
+
+            limited.add_middleware(RateLimitMiddleware)
+            limited_client = TestClient(limited)
+            statuses = [limited_client.get("/thing").status_code for _ in range(3)]
+        finally:
+            get_settings.cache_clear()
+
+        assert statuses == [200, 200, 429]

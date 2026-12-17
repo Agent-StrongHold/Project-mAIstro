@@ -86,6 +86,7 @@ from maistro_server.api.middleware import (
 from maistro_server.api.rate_limit import (
     RateLimitMiddleware,
     configure_shared_rate_limit_backend,
+    shared_rate_limit_backend,
 )
 from maistro_server.api.schemas import ErrorDetail, ErrorResponse
 from maistro_server.conductor_agent import CONDUCTOR_AGENT_NAME, ConductorAgent
@@ -683,12 +684,34 @@ async def _drain_queue_singleton() -> None:
 
 
 def _configure_shared_rate_limiting(spine_pool: Any | None, redis_url: str | None) -> None:
-    """Share rate-limit windows across replicas when the run-store pool exists."""
+    """Share rate-limit windows across replicas when the run-store pool exists.
+
+    Without a pool the shared backend is cleared rather than left alone, so a
+    lifespan that has no durable store never inherits the backend an earlier
+    lifespan in the same interpreter installed.
+    """
     if spine_pool is None:
+        configure_shared_rate_limit_backend(None)
         return
     configure_shared_rate_limit_backend(
         create_rate_limiter_backend(pool=spine_pool, redis_url=redis_url or None)
     )
+
+
+async def _release_shared_rate_limiting() -> None:
+    """Uninstall the shared rate-limit backend and close what it owns.
+
+    The backend holds the run-store pool (or its own Redis client), and that
+    pool is closed with the container at shutdown. Leaving the backend
+    installed would have the middleware of any later lifespan in this
+    interpreter evaluate limits against a pool that no longer exists; it falls
+    back to its own in-memory limiter once the shared one is gone.
+    """
+    backend = shared_rate_limit_backend()
+    configure_shared_rate_limit_backend(None)
+    aclose = getattr(backend, "aclose", None)
+    if aclose is not None:
+        await aclose()
 
 
 @asynccontextmanager
@@ -751,7 +774,6 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # rather than leaving a run_id that silently stops resolving to be
     # discovered.
     spine_pool = await _run_store_pool()
-    _configure_shared_rate_limiting(spine_pool, settings.redis_url)
     # One Container, and the spine comes *from* it (ADR-082426-2192, #142).
     # `create_container` wires `wire_execution_spine` and `wire_chat_admission`
     # itself, so calling either here as well would give this process two
@@ -892,9 +914,16 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # engine all still live (#819). Draining composes through lifespan
     # shutdown instead; see the `finally` block and `SHUTDOWN_DRAIN_TIMEOUT`.
 
+    # Installed last, immediately before serving: nothing between here and the
+    # `try` can fail, so every installed backend is released by the `finally`
+    # below and a startup that raised earlier never leaves one behind.
+    _configure_shared_rate_limiting(spine_pool, settings.redis_url)
+
     try:
         yield
     finally:
+        # Requests have stopped; drop the shared limiter before its pool closes.
+        await _teardown_phase("rate_limit_backend_release", _release_shared_rate_limiting)
         # Stop before draining the runner and dropping the spine, so a tick
         # cannot reclaim against a store this process is tearing down.
         await stop_abandoned_attempt_recovery()
