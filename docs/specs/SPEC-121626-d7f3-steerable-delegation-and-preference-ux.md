@@ -20,7 +20,6 @@ implements:
 related:
   - maistro-engine#SPEC-121626-6522
   - maistro-engine#SPEC-121626-c4b4
-  - maistro-engine#ADR-121626-c306
 supersedes: []
 blocks: []
 blocked-by: []
