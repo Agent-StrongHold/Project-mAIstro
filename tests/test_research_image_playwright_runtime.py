@@ -27,16 +27,15 @@ detail of one libatomic resolution.
 
 Round 9's driver-node swap -- network tarball fetch with a sha256 assert +
 ``PLAYWRIGHT_NODEJS_PATH`` + bundled-binary deletion -- has been superseded
-by develop's narrower overlay (#2431 lineage): playwright 1.65.2 already
-ships the fixed Node v26.13.1, and only patchright 1.64.4 still bundles the
-grype-flagged v24.22.1 (seven HIGHs: CVE-2026-126051/123865/123866/123874/
-123863/123872/123864, fixed in 24.22.3/26.13.1; no newer patchright wheel
-on PyPI as of 2026-11-20). The image now copies a single ``node`` binary
-out of the digest-pinned ``node:26.14.0-bookworm-slim`` donor image and
-overwrites patchright's ``driver/node`` with it, asserting the resulting
-version in-build so a moved wheel layout or a donor/wheel version mismatch
-fails the build instead of shipping the vulnerable binary again. The tests
-below hold that overlay closed.
+by develop's donor overlay (#2431 lineage, extended #3092): patchright 1.64.4
+still bundles grype-flagged v24.22.1 (seven older HIGHs) and playwright
+1.65.2 bundles v26.13.1, which grype now also flags for CVE-2026-143941
+et al. (fixed in 26.15.0). The image copies a single ``node`` binary out of
+the digest-pinned ``node:26.15.0-bookworm-slim`` donor and overwrites both
+wheels' ``driver/node`` paths, asserting the resulting version in-build so
+a moved wheel layout or donor/wheel version mismatch fails the build
+instead of shipping vulnerable binaries again. The tests below hold that
+overlay closed.
 """
 
 from __future__ import annotations
@@ -54,7 +53,7 @@ _STAGE_FROM = re.compile(r"^FROM \S+ AS (?P<stage>\S+)$", re.MULTILINE)
 
 #: The donor image whose ``/usr/local/bin/node`` replaces patchright's
 #: bundled driver binary, and the version its overlay must assert.
-_DONOR_NODE_VERSION = "26.14.0"
+_DONOR_NODE_VERSION = "26.15.0"
 
 #: The Chromium runtime stack the production-apt stage must name explicitly.
 #: These are the browser-surface packages this image has carried since the
@@ -183,17 +182,15 @@ def _overlay_run_body() -> str:
 
 
 def test_patchright_driver_node_is_overlaid_from_the_pinned_donor() -> None:
-    """The regression: patchright 1.64.4 bundles grype-flagged Node v24.22.1.
+    """The regression: wheel-bundled Node drivers must be replaced in-build.
 
-    The seven HIGHs fixed in 24.22.3/26.13.1 ship inside the published
-    image unless the driver binary is replaced. playwright 1.65.2 already
-    bundles the fixed v26.13.1, so the image only overwrites patchright's
-    driver/node -- with the single ``node`` binary copied out of the
-    bookworm-slim donor (Debian slim runtime, so the musl alpine build is
-    the wrong ABI) -- and asserts the resulting version in-build, so a
-    moved wheel layout (driver path changed) or a donor/wheel version
-    mismatch fails the build instead of shipping the vulnerable binary
-    again.
+    patchright 1.64.4 and playwright 1.65.2 ship driver/node binaries grype
+    flags at HIGH until upstream wheels move to 26.15.0+. The image overwrites
+    both driver/node paths with the single ``node`` binary copied out of the
+    bookworm-slim donor (Debian slim runtime, so the musl alpine build is the
+    wrong ABI) and asserts the resulting version in-build, so a moved wheel
+    layout or donor/wheel version mismatch fails the build instead of
+    shipping vulnerable binaries again.
     """
     from_line = _donor_from_line()
     assert f"FROM node:{_DONOR_NODE_VERSION}-bookworm-slim@" in from_line, (
@@ -201,9 +198,10 @@ def test_patchright_driver_node_is_overlaid_from_the_pinned_donor() -> None:
     )
     body = _overlay_run_body()
     assert "import patchright" in body, "the overlay must target patchright's driver"
+    assert "import playwright" in body, "the overlay must target playwright's driver"
     assert '"driver" / "node"' in body, "the overlay must overwrite driver/node, not add a copy"
     assert "shutil.copy2" in body and "os.chmod" in body, "the overlay must install the binary"
-    assert f'ver != "v{_DONOR_NODE_VERSION}"' in body, (
+    assert f'EXPECTED = "v{_DONOR_NODE_VERSION}"' in body, (
         "the overlay must refuse to finish unless node -v reports the donor version"
     )
 
@@ -224,7 +222,7 @@ def test_donor_node_runtime_is_digest_pinned_and_version_asserted() -> None:
     )
     body = _overlay_run_body()
     assert "subprocess.check_output" in body and f'"v{_DONOR_NODE_VERSION}"' in body, (
-        "the overlay must verify the installed driver node's version in-build"
+        "the overlay must verify each installed driver node's version in-build"
     )
 
 
@@ -244,7 +242,7 @@ def test_patchright_in_lock_requires_the_driver_overlay() -> None:
     if _lock_patchright_version() is not None:
         _donor_from_line()
         assert "COPY --from=node-driver-patch /usr/local/bin/node" in text
-        assert f'ver != "v{_DONOR_NODE_VERSION}"' in text
+        assert f'EXPECTED = "v{_DONOR_NODE_VERSION}"' in text
     if _lock_playwright_version() is not None:
         assert "RUN python -m playwright install chromium" in text
         assert "PLAYWRIGHT_BROWSERS_PATH=/opt/playwright" in text

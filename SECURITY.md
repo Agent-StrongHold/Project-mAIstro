@@ -476,7 +476,7 @@ Stronghold's `SECURITY.md` carries several caps the engine does not (yet) have a
    (including the builder adapter section) is
    [`docs/security/SANDBOX-SUPPORT-MATRIX.md`](docs/security/SANDBOX-SUPPORT-MATRIX.md); the
    M2-B1 reconciliation of this lane is recorded in
-   [`docs/testing/inventory-notes/cr1450-develop-sync-m2b1-reconciliation.md`](docs/testing/inventory-notes/cr1450-develop-sync-m2b1-reconciliation.md).
+   [`docs/testing/inventory-notes/README.md`](docs/testing/inventory-notes/README.md) (folded slug `cr1450-develop-sync-m2b1-reconciliation`; counts in [`docs/testing/inventory/baseline.json`](docs/testing/inventory/baseline.json)).
 9. **The configurable floors cover eight limits, not every cap in the inventory.** Request/webhook
    body size, rate limit and burst, the LLM circuit breaker's threshold and recovery timeout,
    and the per-principal/per-Workspace active-root-Run ceilings
