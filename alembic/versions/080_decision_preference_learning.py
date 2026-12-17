@@ -4,8 +4,13 @@ Revision ID: 080
 Revises: 079
 
 Adds ``decision_preference_heads`` and ``decision_feedback_events`` to
-PostgreSQL deployments. SQLite deployments create the same pair via
+PostgreSQL deployments, for ``maistro.persistence.pg_decision_preferences``.
+The SQLite store creates the same pair itself, in
 ``maistro.decisions.preference_store.SqlitePreferenceStore.ensure_schema``.
+
+No service constructs either durable store yet: the Workspace service keeps
+preference heads in process memory, so until that is wired these tables are
+created and stay empty.
 
 ``decision_preference_heads`` holds one row per user: the learned residual
 weights as JSON and the version the store's optimistic concurrency check
