@@ -23,11 +23,10 @@ import {
 } from "../lib/landing";
 import { loadProfile } from "../lib/profile";
 import {
-  LANDING_NAV_PATTERN_KEY,
-  LANDING_SUGGESTION_SUPPRESSED_KEY,
-  LANDING_UI_STATE_EVENT,
+  clearLandingNavPattern,
   readLandingNavPattern,
   readSuppressedLandingSuggestions,
+  subscribeLandingSuggestionTriggers,
   suppressLandingSuggestion,
 } from "../lib/uiState";
 
@@ -75,29 +74,12 @@ export function LandingSuggestionBanner() {
   };
 
   useEffect(() => {
-    // Defer the first read so setState is not synchronous in the effect body
-    // (react-hooks/set-state-in-effect — #2326 CI warning budget).
-    const boot = window.setTimeout(() => void refresh(), 0);
-    const onStorage = (e: StorageEvent) => {
-      if (
-        e.key === LANDING_NAV_PATTERN_KEY ||
-        e.key === LANDING_SUGGESTION_SUPPRESSED_KEY
-      ) {
-        void refresh();
-      }
-    };
-    // Same-tab updates: uiState writers dispatch LANDING_UI_STATE_EVENT so we
-    // react immediately without polling GET /v1/profile on an interval.
-    const onLocalChange = () => {
-      void refresh();
-    };
-    window.addEventListener("storage", onStorage);
-    window.addEventListener(LANDING_UI_STATE_EVENT, onLocalChange);
-    return () => {
-      window.clearTimeout(boot);
-      window.removeEventListener("storage", onStorage);
-      window.removeEventListener(LANDING_UI_STATE_EVENT, onLocalChange);
-    };
+    // One subscription owns every trigger and none of them is a timer: a
+    // deferred first read (so setState is not synchronous in the effect body —
+    // react-hooks/set-state-in-effect, #2326 CI warning budget), the same-tab
+    // event uiState writers dispatch, cross-tab `storage` events for the
+    // landing keys, and the tab returning from hidden.
+    return subscribeLandingSuggestionTriggers(() => void refresh());
   }, []);
 
   useEventStreamSubscription("profile.updated", () => {
@@ -112,11 +94,7 @@ export function LandingSuggestionBanner() {
     setError(null);
     try {
       await apiPatch("/v1/profile", { field: LANDING_PREF_KEY, value: path });
-      try {
-        localStorage.removeItem(LANDING_NAV_PATTERN_KEY);
-      } catch {
-        // ignore
-      }
+      clearLandingNavPattern();
       setPath(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't save landing preference.");
