@@ -150,23 +150,25 @@ class DecisionRoutingCoordinator:
         """The scorer's options that are candidates, its pick among them, and that pick's propensity.
 
         Candidates arrive already filtered by policy and quota, so a scorer option
-        outside them is dropped, and a scorer choice outside them does not stand:
-        the best remaining option is taken instead, deterministically. Each
-        candidate keeps the scorer's first entry for it, since a repeated id would
-        take one draw but count as two options in a propensity. A scorer that
-        names none of the candidates is replaced by the deterministic scorer, as a
-        failing sidecar is.
+        outside them is dropped, and each candidate keeps the scorer's first entry
+        for it. The scorer's own choice and propensity stand only when its options
+        were exactly distinct candidates. Otherwise its probability describes a
+        draw over options this coordinator cannot route to (or counts one twice),
+        not the policy that results: every draw of a dropped option would land
+        somewhere else. So the best remaining option is taken deterministically,
+        with propensity 1.0. A scorer that names none of the candidates is replaced
+        by the deterministic scorer, as a failing sidecar is.
         """
         eligible = {c.model_id for c in candidates}
-        scored = [o for o in decision.options if o.option_id in eligible]
         first: dict[str, ScoredOption] = {}
-        for option in scored:
-            first.setdefault(option.option_id, option)
+        for option in decision.options:
+            if option.option_id in eligible:
+                first.setdefault(option.option_id, option)
         scored = list(first.values())
-        if decision.chosen_id in first:
-            return scored, decision.chosen_id, decision.propensity
         if not scored:
             scored = list(build_scored_decision(ctx, candidates, family=decision.family).options)
+        elif len(scored) == len(decision.options) and decision.chosen_id in first:
+            return scored, decision.chosen_id, decision.propensity
         return scored, max(scored, key=lambda o: o.log_odds).option_id, 1.0
 
     def _rank(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -13,6 +14,8 @@ from maistro.decisions.types import DecisionFamily, FeedbackEvent, FeedbackKind,
 
 if TYPE_CHECKING:
     import aiosqlite
+
+_log = logging.getLogger(__name__)
 
 
 def _serialize_state(state: PreferenceHeadState) -> str:
@@ -33,7 +36,7 @@ def _deserialize_state(raw: str, *, head: LinearThompsonSamplingHead) -> Prefere
     updated = datetime.fromisoformat(data["updated_at"])
     if updated.tzinfo is None:
         updated = updated.replace(tzinfo=UTC)
-    return PreferenceHeadState(
+    state = PreferenceHeadState(
         theta=list(data["theta"]),
         precision=list(data["precision"]),
         version=int(data["version"]),
@@ -41,6 +44,21 @@ def _deserialize_state(raw: str, *, head: LinearThompsonSamplingHead) -> Prefere
         updated_at=updated,
         promoted_revision=int(data.get("promoted_revision", 0)),
     )
+    width = head.feature_dim
+    if {len(state.theta), len(state.precision), len(state.global_prior)} != {width}:
+        # Saved at another feature width (the default widened from 8 to 64), so
+        # its coordinates mean nothing for today's features and would break an
+        # update. Start again from the prior, keeping the stored version so the
+        # next save, which expects that version, replaces the old row.
+        _log.info(
+            "discarding a decision preference head of width %d; expected %d",
+            len(state.theta),
+            width,
+        )
+        return replace(
+            head.cold_start(), version=state.version, promoted_revision=state.promoted_revision
+        )
+    return state
 
 
 def _copy_state(state: PreferenceHeadState) -> PreferenceHeadState:

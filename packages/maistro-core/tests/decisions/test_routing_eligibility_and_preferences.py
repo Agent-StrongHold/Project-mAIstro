@@ -109,9 +109,12 @@ class _FixedScorer:
 class _ScriptedScorer:
     """A scorer that answers with exactly the options and choice it was given."""
 
-    def __init__(self, options: tuple[ScoredOption, ...], chosen_id: str) -> None:
+    def __init__(
+        self, options: tuple[ScoredOption, ...], chosen_id: str, *, propensity: float = 1.0
+    ) -> None:
         self._options = options
         self._chosen_id = chosen_id
+        self._propensity = propensity
 
     async def score(
         self, ctx: DecisionContext, candidates: list[RoutingCandidate]
@@ -120,7 +123,7 @@ class _ScriptedScorer:
             family=DecisionFamily.COORDINATOR_TIER,
             options=self._options,
             chosen_id=self._chosen_id,
-            propensity=1.0,
+            propensity=self._propensity,
         )
 
 
@@ -452,6 +455,35 @@ async def test_a_scorer_that_names_no_candidate_is_answered_by_the_deterministic
 
 
 # --- The logged propensity is that of the policy that chose -----------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("options", "chosen"),
+    [
+        ((_option("a", 0.1), _option("ghost", 0.3)), "a"),
+        ((_option("a", 0.1), _option("ghost", 0.3)), "ghost"),
+        ((_option("b", 0.1), _option("a", 0.3), _option("b", 0.1)), "b"),
+    ],
+    ids=["drew-eligible", "drew-ineligible", "repeated-option"],
+)
+async def test_a_scorer_draw_over_options_it_cannot_route_to_is_logged_as_certain(
+    options: tuple[ScoredOption, ...], chosen: str
+) -> None:
+    # The scorer reports its pick with probability 0.6, but over an option set the
+    # coordinator narrows: every draw of a dropped or repeated option lands on the
+    # same remaining best, so whatever the scorer drew, routing is certain.
+    scorer = _ScriptedScorer(options, chosen, propensity=0.6)
+    coord = DecisionRoutingCoordinator(
+        mode=RoutingMode.LIVE, scorer=scorer, preference_store=InMemoryPreferenceStore()
+    )
+
+    staged = await coord.on_context_change(_ctx(), _twins())
+    sent, _buffer = await coord.on_send(_ctx(), _twins(), cheap_model_ids=set())
+
+    best = max((o for o in options if o.option_id != "ghost"), key=lambda o: o.log_odds)
+    for snapshot in (staged, sent):
+        assert (snapshot.chosen_model_id, snapshot.propensity) == (best.option_id, 1.0)
 
 
 @pytest.mark.asyncio

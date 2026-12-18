@@ -354,3 +354,51 @@ async def test_timestamps_stored_without_a_zone_read_back_as_utc(tmp_path: Any) 
         (event,) = await sqlite_store.list_feedback_since("user-a")
     assert event.recorded_at == datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
     assert event.kind is FeedbackKind.PIN
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backend", ["sqlite", "postgres"])
+async def test_a_head_saved_at_another_width_restarts_from_the_prior(
+    backend: str, tmp_path: Any, pg_pool: Any
+) -> None:
+    """A durable head saved before the feature width changed is not applied to
+    today's features: it loads as the prior at the stored version, takes an
+    update at the new width, and the next save replaces the old row."""
+    from maistro.decisions.linear_ts import LinearThompsonSamplingHead
+
+    async def check(old: PreferenceStore, new: PreferenceStore) -> None:
+        saved = await old.load_head("user-a")
+        saved.theta = [0.5, -0.5]
+        saved.version = 3
+        saved.promoted_revision = 2
+        assert await old.save_head("user-a", saved, expected_version=0)
+
+        loaded = await new.load_head("user-a")
+        assert loaded.theta == [0.0] * 4
+        assert loaded.precision == [1.0] * 4
+        assert loaded.global_prior == [0.0] * 4
+        assert (loaded.version, loaded.promoted_revision) == (3, 2)
+
+        updated = LinearThompsonSamplingHead(feature_dim=4).rank1_update(
+            loaded, [0.5, 0.5, 0.5, 0.5], reward=1.0
+        )
+        updated.version = loaded.version + 1
+        assert await new.save_head("user-a", updated, expected_version=loaded.version)
+        assert len((await new.load_head("user-a")).theta) == 4
+
+    if backend == "sqlite":
+        import aiosqlite
+
+        async with aiosqlite.connect(tmp_path / "pref.db") as conn:
+            await check(
+                SqlitePreferenceStore(conn, feature_dim=2),
+                SqlitePreferenceStore(conn, feature_dim=4),
+            )
+        return
+    if pg_pool is None:
+        pytest.skip("MAISTRO_TEST_PG_DSN is not set")
+    from maistro.persistence.pg_decision_preferences import PgPreferenceStore
+
+    await check(
+        PgPreferenceStore(pg_pool, feature_dim=2), PgPreferenceStore(pg_pool, feature_dim=4)
+    )
