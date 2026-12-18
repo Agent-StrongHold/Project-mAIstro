@@ -29,6 +29,9 @@ contracts:
   - boundary
 tests:
   - packages/hive-conductor/backend/tests/test_decision_routing_routes.py
+ac-modules:
+  AC-4: '@flat/hive-conductor/routes.decision_routing'
+  AC-5: '@flat/hive-conductor/routes.decision_routing'
 layer: UserClient
 owners:
   - '@BlakeMatthews-dev'
@@ -79,8 +82,9 @@ Actor labels follow Workshop grammar: `You` / `Agent` / `Gate` / `System`.
 
 ## Acceptance criteria
 
-None of these is proven yet. The HTTP routes exist and are tested; the
-Workshop surfaces the criteria describe do not, and each says what is missing.
+AC-1 to AC-3 are not proven yet. The HTTP routes exist and are tested; the
+Workshop surfaces those criteria describe do not, and each says what is missing.
+AC-4 and AC-5 are the route contracts themselves, proven by the route tests.
 
 <!-- ac-state: unproven AC-1 - the staging route returns model, reason and propensity (tested), but the dock shows a badge only: no delegation card and no model switcher -->
 - [ ] **AC-1** (Visible staging): Badge and card show model, reason, live switcher from
@@ -90,6 +94,14 @@ Workshop surfaces the criteria describe do not, and each says what is missing.
   respects confirm steps.
 <!-- ac-state: unproven AC-3 - the inspect and reset routes work and reset clears only the caller's head (tested), but there is no Inspect view in the Workshop -->
 - [ ] **AC-3** (Transparency & reset): Inspect shows summary; reset clears personal head only.
+- [x] **AC-4** (Gateway-discovered staging): The staging route offers only models the configured
+  gateway serves, discovered as `GET /v1/settings/models` does. When discovery fails, raises or
+  returns nothing, or no gateway is configured, it answers `available: false` with a reason and no
+  model id. A choice explained only by the default tier gives the reason `no_tier_metadata`.
+- [x] **AC-5** (Feedback counts by kind): A not-this counts against the option: its reward
+  defaults to -1.0 (1.0 for the other kinds), and a not-this reward of zero or more is refused
+  before anything is recorded. Feedback on a family other than `coordinator_tier` does not move
+  the head staging reads.
 
 ## Testing
 

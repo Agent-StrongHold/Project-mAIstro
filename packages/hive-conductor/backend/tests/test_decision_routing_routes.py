@@ -75,6 +75,7 @@ def test_decision_staging_requires_workspace_member(
     assert len(asked) == asked_for_a_member
 
 
+@pytest.mark.ac("SPEC-121626-d7f3/AC-4")
 def test_staging_only_names_a_model_the_gateway_serves(
     admin_client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -89,6 +90,7 @@ def test_staging_only_names_a_model_the_gateway_serves(
     assert asked == ["http://gateway.invalid/v1/models"]
 
 
+@pytest.mark.ac("SPEC-121626-d7f3/AC-4")
 def test_staging_picks_among_the_gateways_models(
     admin_client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -126,6 +128,7 @@ def test_staging_picks_among_the_gateways_models(
         (lambda: _catalog_response(200, {"models": ["not-a-catalog"]}), "malformed"),
     ],
 )
+@pytest.mark.ac("SPEC-121626-d7f3/AC-4")
 def test_staging_is_unavailable_when_the_gateway_gives_no_catalog(
     admin_client, monkeypatch: pytest.MonkeyPatch, respond, kind: str
 ) -> None:
@@ -145,6 +148,7 @@ def test_staging_is_unavailable_when_the_gateway_gives_no_catalog(
     assert "gateway.invalid" not in resp.text
 
 
+@pytest.mark.ac("SPEC-121626-d7f3/AC-4")
 def test_staging_is_unavailable_when_the_gateway_is_unreachable(
     admin_client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -162,6 +166,7 @@ def test_staging_is_unavailable_when_the_gateway_is_unreachable(
     assert "model_id" not in body
 
 
+@pytest.mark.ac("SPEC-121626-d7f3/AC-4")
 def test_staging_does_not_stage_the_stored_default_when_no_gateway_is_configured(
     admin_client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -208,6 +213,7 @@ def test_staging_discovers_the_gateway_catalog_off_the_event_loop(
     assert on_loop == [False]
 
 
+@pytest.mark.ac("SPEC-121626-d7f3/AC-4")
 def test_staging_is_unavailable_when_discovery_itself_raises(
     admin_client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -296,6 +302,7 @@ def test_feedback_moves_the_callers_head_and_reset_clears_only_theirs(
         _feedback(kind="not_this", reward=1.0),
     ],
 )
+@pytest.mark.ac("SPEC-121626-d7f3/AC-5")
 def test_feedback_body_is_validated_before_anything_is_recorded(admin_client, body) -> None:
     workspace_id = _create_workspace(admin_client, name="Validation WS")
     admin_client.post("/v1/profile/decision-preferences/reset")
@@ -315,6 +322,7 @@ def test_feedback_accepts_every_declared_family(admin_client, family: str) -> No
     assert resp.status_code == 200, resp.text
 
 
+@pytest.mark.ac("SPEC-121626-d7f3/AC-5")
 def test_a_not_this_sent_without_a_reward_counts_against_the_rejected_model(
     admin_client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -373,6 +381,7 @@ async def test_staging_scores_the_candidates_it_is_given() -> None:
 
 
 @pytest.mark.parametrize("candidates", [None, []])
+@pytest.mark.ac("SPEC-121626-d7f3/AC-4")
 async def test_staging_with_no_candidates_is_unavailable_not_a_made_up_model(
     candidates: list[dict] | None,
 ) -> None:
@@ -477,6 +486,7 @@ async def test_the_pinned_model_wins_whichever_it_is_and_wherever_it_is_listed(
     assert await _staged() == pinned
 
 
+@pytest.mark.ac("SPEC-121626-d7f3/AC-4")
 async def test_staging_does_not_explain_a_choice_by_a_tier_nobody_reported() -> None:
     from services.decision_routing import staging_snapshot
 
@@ -496,6 +506,7 @@ async def test_staging_does_not_explain_a_choice_by_a_tier_nobody_reported() -> 
     assert snapshot["reason"] == "no_tier_metadata"
 
 
+@pytest.mark.ac("SPEC-121626-d7f3/AC-5")
 async def test_feedback_on_another_family_does_not_move_the_staged_coordinator() -> None:
     from services.decision_routing import inspect_preferences, record_feedback, reset_preferences
 
