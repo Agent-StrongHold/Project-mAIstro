@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from maistro.decisions.linear_ts import LinearThompsonSamplingHead
+from maistro.decisions.linear_ts import PREFERENCE_FEATURE_DIM, LinearThompsonSamplingHead
 from maistro.decisions.types import DecisionFamily, FeedbackEvent, FeedbackKind, PreferenceHeadState
 
 if TYPE_CHECKING:
@@ -61,7 +61,7 @@ class InMemoryPreferenceStore:
     it saves, and the version check compares against what was last saved.
     """
 
-    def __init__(self, *, feature_dim: int = 8) -> None:
+    def __init__(self, *, feature_dim: int = PREFERENCE_FEATURE_DIM) -> None:
         self._head = LinearThompsonSamplingHead(feature_dim=feature_dim)
         self._states: dict[str, PreferenceHeadState] = {}
         self._feedback: list[FeedbackEvent] = []
@@ -104,6 +104,11 @@ class InMemoryPreferenceStore:
     async def reset_user(self, user_id: str) -> None:
         self._states.pop(user_id, None)
         self._feedback = [e for e in self._feedback if e.user_id != user_id]
+        # Markers record what was saved for this user's head. Once it is reset they
+        # are stale: a session marked at version 2 would swallow relearned version 1.
+        self._session_drafts = {
+            key: draft for key, draft in self._session_drafts.items() if key[0] != user_id
+        }
 
     async def list_feedback_since(self, user_id: str, *, limit: int = 500) -> list[FeedbackEvent]:
         items = [e for e in self._feedback if e.user_id == user_id]
@@ -138,7 +143,9 @@ CREATE TABLE IF NOT EXISTS decision_feedback_events (
 class SqlitePreferenceStore(InMemoryPreferenceStore):
     """SQLite twin implementing the same async protocol."""
 
-    def __init__(self, conn: aiosqlite.Connection, *, feature_dim: int = 8) -> None:
+    def __init__(
+        self, conn: aiosqlite.Connection, *, feature_dim: int = PREFERENCE_FEATURE_DIM
+    ) -> None:
         super().__init__(feature_dim=feature_dim)
         self._conn = conn
         self._schema_ready = False
@@ -170,22 +177,20 @@ class SqlitePreferenceStore(InMemoryPreferenceStore):
         expected_version: int,
     ) -> bool:
         await self.ensure_schema()
+        # One statement: insert when absent, else overwrite only the row still at
+        # ``expected_version``. A separate read of the version would let two
+        # writers holding the same version both pass it before either writes.
         cursor = await self._conn.execute(
-            "SELECT version FROM decision_preference_heads WHERE user_id = ?",
-            (user_id,),
-        )
-        row = await cursor.fetchone()
-        if row is not None and int(row[0]) != expected_version:
-            return False
-        await self._conn.execute(
             """INSERT INTO decision_preference_heads (user_id, state_json, version)
                VALUES (?, ?, ?)
                ON CONFLICT(user_id) DO UPDATE SET state_json = excluded.state_json,
-               version = excluded.version""",
-            (user_id, _serialize_state(state), state.version),
+               version = excluded.version
+               WHERE decision_preference_heads.version = ?""",
+            (user_id, _serialize_state(state), state.version, expected_version),
         )
+        written = cursor.rowcount == 1
         await self._conn.commit()
-        return True
+        return written
 
     async def append_feedback(self, event: FeedbackEvent) -> None:
         await self.ensure_schema()
