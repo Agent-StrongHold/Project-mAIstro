@@ -10,6 +10,7 @@ import asyncio
 import logging as _logging
 from collections import deque
 from collections.abc import Coroutine
+from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -33,39 +34,134 @@ _TOOL_CONTEXT_MAX_TURNS = 8
 
 _POST_TURN_SEMAPHORE = asyncio.Semaphore(8)
 _BACKGROUND_TASKS: set[asyncio.Task[None]] = set()
+
+# Admission bound for deferred post-turn work (outcome persistence, learning
+# feedback, RCA/extraction). The semaphore above bounds how much of it RUNS at
+# once; this bounds how much may be QUEUED, so a slow extraction provider under
+# sustained traffic cannot grow memory without limit -- every queued coroutine
+# retains its turn's result, tool history, input and trace.
+#
+# The bound is backpressure, never a drop: these are durable outcome writes. At
+# the limit the finishing turn waits up to _POST_TURN_ADMISSION_WAIT_S for a
+# slot to free; if none does, it waits for its own post-turn work before
+# returning, as `defer_post_turn = False` already does. The response has been
+# produced either way, so only its return is delayed, and the delay is bounded
+# by the work itself. A turn cancelled while it waits for a slot still hands its
+# work to the scheduler, and the work it pays for itself runs in a task of its
+# own that the turn awaits through a shield, so cancelling a turn at either
+# point cannot lose a write. That task is tracked like deferred work (shutdown
+# drains it), so live tasks exceed the limit by at most the number of turns
+# currently paying for their own work.
+#
+# Post-turn work that itself runs an agent turn (a nested handle()) already
+# holds a slot, so its own post-turn work runs inline in that task: waiting for
+# a slot the waiter is occupying is how a full scheduler would deadlock.
 _POST_TURN_TASK_LIMIT = 256
+_POST_TURN_ADMISSION_WAIT_S = 5.0
+_IN_POST_TURN: ContextVar[bool] = ContextVar("maistro_in_post_turn", default=False)
+
+
+def _live_post_turn_tasks(loop: asyncio.AbstractEventLoop) -> list[asyncio.Task[None]]:
+    """Unfinished deferred tasks on `loop`; tasks left on a closed loop are forgotten."""
+    live: list[asyncio.Task[None]] = []
+    for task in list(_BACKGROUND_TASKS):
+        if task.done():
+            continue
+        task_loop = task.get_loop()
+        if task_loop.is_closed():
+            _BACKGROUND_TASKS.discard(task)
+        elif task_loop is loop:
+            live.append(task)
+    return live
 
 
 async def drain_background_tasks(*, timeout: float | None = 30.0) -> None:
-    """Await in-flight deferred post-turn work (shutdown and deterministic tests)."""
-    pending = [task for task in list(_BACKGROUND_TASKS) if not task.done()]
-    if not pending:
-        return
-    if timeout is None:
-        await asyncio.gather(*pending, return_exceptions=True)
-        return
-    async with asyncio.timeout(timeout):
-        await asyncio.gather(*pending, return_exceptions=True)
+    """Await in-flight deferred post-turn work (shutdown and deterministic tests).
 
-
-def _schedule_post_turn(coro: Coroutine[Any, Any, Any]) -> None:
-    if len(_BACKGROUND_TASKS) >= _POST_TURN_TASK_LIMIT:
+    Bounded and non-raising: work still running when `timeout` elapses is
+    cancelled and logged, never left to run against storage the caller is
+    about to release. Work scheduled while the drain waits is drained too, and
+    a second call simply finds nothing left to wait for.
+    """
+    if not _BACKGROUND_TASKS:
+        return
+    loop = asyncio.get_running_loop()
+    current = asyncio.current_task()
+    deadline = None if timeout is None else loop.time() + timeout
+    pending: list[asyncio.Task[None]] = []
+    try:
+        async with asyncio.timeout_at(deadline):
+            while pending := [t for t in _live_post_turn_tasks(loop) if t is not current]:
+                await asyncio.gather(*pending, return_exceptions=True)
+    except TimeoutError:
         _logging.getLogger("maistro.agent").warning(
-            "post_turn_task_limit_reached count=%d", len(_BACKGROUND_TASKS)
+            "post_turn_drain_timeout timeout=%s cancelled=%d",
+            timeout,
+            sum(1 for task in pending if task.cancelled()),
         )
 
+
+def _start_post_turn_task(loop: asyncio.AbstractEventLoop, coro: Coroutine[Any, Any, Any]) -> None:
     async def _runner() -> None:
+        _IN_POST_TURN.set(True)
         async with _POST_TURN_SEMAPHORE:
             await coro
 
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        _logging.getLogger("maistro.agent").warning("post_turn_schedule_without_loop")
-        return
     task = loop.create_task(_runner())
     _BACKGROUND_TASKS.add(task)
     task.add_done_callback(_BACKGROUND_TASKS.discard)
+
+
+async def _run_post_turn_inline(coro: Coroutine[Any, Any, Any]) -> None:
+    """Run post-turn work in the caller's task, failing as quietly as the deferred form."""
+    token = _IN_POST_TURN.set(True)
+    try:
+        await coro
+    except Exception:
+        _logging.getLogger("maistro.agent").exception("post_turn_inline_failed")
+    finally:
+        _IN_POST_TURN.reset(token)
+
+
+async def _run_post_turn_overflow(
+    loop: asyncio.AbstractEventLoop, coro: Coroutine[Any, Any, Any]
+) -> None:
+    """The full-scheduler fallback: the turn waits for its own work, which outlives its cancellation.
+
+    The work runs outside the semaphore, as the inline form does, but in a task
+    of its own that the turn awaits through a shield. A turn cancelled while it
+    waits lets the work finish, and the task is tracked with the deferred work,
+    so shutdown's drain waits for it (or cancels it at its bound) like any other.
+    """
+    task = loop.create_task(_run_post_turn_inline(coro))
+    _BACKGROUND_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_TASKS.discard)
+    await asyncio.shield(task)
+
+
+async def _schedule_post_turn(coro: Coroutine[Any, Any, Any]) -> None:
+    if _IN_POST_TURN.get():
+        await _run_post_turn_inline(coro)
+        return
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _POST_TURN_ADMISSION_WAIT_S
+    try:
+        live = _live_post_turn_tasks(loop)
+        while len(live) >= _POST_TURN_TASK_LIMIT and (remaining := deadline - loop.time()) > 0:
+            await asyncio.wait(live, timeout=remaining, return_when=asyncio.FIRST_COMPLETED)
+            live = _live_post_turn_tasks(loop)
+    except asyncio.CancelledError:
+        _start_post_turn_task(loop, coro)
+        raise
+    if len(live) < _POST_TURN_TASK_LIMIT:
+        _start_post_turn_task(loop, coro)
+        return
+    _logging.getLogger("maistro.agent").warning(
+        "post_turn_task_limit_reached count=%d limit=%d running_inline",
+        len(live),
+        _POST_TURN_TASK_LIMIT,
+    )
+    await _run_post_turn_overflow(loop, coro)
 
 
 _TOOL_SCHEMAS: dict[str, dict[str, object]] = {
@@ -546,7 +642,7 @@ class Agent:
             injected_learning_ids=injected_learning_ids,
         )
         if bool(getattr(self, "defer_post_turn", True)):
-            _schedule_post_turn(post_turn)
+            await _schedule_post_turn(post_turn)
         else:
             await post_turn
 

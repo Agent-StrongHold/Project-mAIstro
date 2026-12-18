@@ -19,6 +19,7 @@ import maistro.agents.conductor as conductor
 import maistro.config.settings as settings_module
 import maistro.memory.store as memory_store
 import maistro.persistence as persistence
+from maistro.agents.base import drain_background_tasks
 from maistro.agents.types import ConductorOutput
 from maistro.api_versioning import (
     API_VERSIONS,
@@ -942,6 +943,11 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
             # Best-effort and bounded (#2249): a wedged usage-log flush or a
             # container release stuck on a draining store connection must not
             # hold the shutdown open past the process's grace period.
+            # Deferred post-turn work (outcome and learning writes) lands
+            # first, as its own phase: it records usage and writes through the
+            # stores the next two phases release, and sharing `aclose`'s
+            # budget would let a slow extraction starve the release itself.
+            await _teardown_phase("post_turn_drain", drain_background_tasks)
             await _teardown_phase("usage_log_flush", container.flush_usage_log)
             await _teardown_phase("container_aclose", container.aclose)
 

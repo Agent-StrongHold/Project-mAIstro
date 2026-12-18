@@ -674,7 +674,6 @@
         "packages/maistro-core/src/maistro/a2a/lifecycle.py::unused method 'dequeue'",
         "packages/maistro-core/src/maistro/a2a/lifecycle.py::unused method 'get_active_tasks'",
         "packages/maistro-core/src/maistro/a2a/lifecycle.py::unused method 'get_queue_status'",
-        "packages/maistro-core/src/maistro/agents/base.py::unused function 'drain_background_tasks'",
         "packages/maistro-core/src/maistro/agents/catalog.py::unused class 'AgentCatalog'",
         "packages/maistro-core/src/maistro/agents/catalog.py::unused method 'from_identity'",
         "packages/maistro-core/src/maistro/agents/catalog.py::unused method 'list_by_priority_tier'",

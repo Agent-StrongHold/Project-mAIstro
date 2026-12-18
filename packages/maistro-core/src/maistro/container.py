@@ -227,6 +227,14 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("maistro.container")
 
+#: Upper bound on how long `aclose()` waits for deferred post-turn work (outcome
+#: persistence, learning feedback, RCA) before it releases storage. Work still
+#: running at the bound is cancelled and logged rather than left to write to a
+#: pool that is going away. Kept under the server lifespan's 10 s teardown-phase
+#: deadline, so the release that follows still has time when the drain spends
+#: its whole budget.
+_POST_TURN_DRAIN_TIMEOUT_S: Final = 8.0
+
 #: How many parked Runs `resume_parked_runs` will look at while trying to fill
 #: its work limit. The two are different numbers: every Run parked by a failed
 #: Attempt is permanently ineligible for resumption and sits in the oldest-first
@@ -687,6 +695,26 @@ class Container:
         except Exception:
             logger.exception("container: the usage log did not flush cleanly")
 
+    async def _drain_post_turn_work_on_shutdown(self) -> None:
+        """Let deferred post-turn writes land before any storage is released.
+
+        An agent turn returns its response and defers the outcome write, the
+        learning feedback and the RCA/extraction to a background task. Those
+        tasks write through the stores and pools `aclose` releases below, so a
+        shutdown right after a response would otherwise lose them or run them
+        against closed storage. The set of deferred tasks is process-wide
+        (`maistro.agents.base`), so this also waits for another container's
+        turns; that is the conservative direction, and the wait is bounded.
+        Like the usage-log flush, a failure here is logged and must not block
+        the rest of the shutdown.
+        """
+        from maistro.agents.base import drain_background_tasks
+
+        try:
+            await drain_background_tasks(timeout=_POST_TURN_DRAIN_TIMEOUT_S)
+        except Exception:
+            logger.exception("container: deferred post-turn work did not drain cleanly")
+
     async def aclose(self) -> None:
         """Release what this container took. Idempotent.
 
@@ -722,6 +750,9 @@ class Container:
         # leave the container looking open and invite a second attempt at a pool
         # that is already going down.
         self.closed = True
+        # First, before any store or pool below is touched: the drain is what
+        # makes "the response was returned" mean "its outcome was written".
+        await self._drain_post_turn_work_on_shutdown()
         release_default_effect_context(self.capability_effects)
         if self.provider_adapter_catalog is not None:
             from maistro.capabilities.provider_adapters import release_default_adapter_catalog

@@ -26,6 +26,11 @@ logger = logging.getLogger("hive.engine")
 #: deployment that changed it needs the warning below.
 DEFAULT_WORKSPACE_ID = "default"
 
+#: How long shutdown waits for deferred post-turn work (outcome and learning
+#: writes an agent turn leaves behind after returning its response) before it
+#: cancels the remainder. Bounded so a wedged provider cannot hold exit open.
+_POST_TURN_DRAIN_TIMEOUT_S = 10.0
+
 if TYPE_CHECKING:
     from config import Settings
 
@@ -667,6 +672,7 @@ class EngineService:
             self._record_degradation("capabilities", exc)
 
     async def stop(self) -> None:
+        from maistro.agents.base import drain_background_tasks
         from services.canonical_recovery import stop_canonical_recovery
         from services.dag_recovery import stop_dag_recovery
 
@@ -675,6 +681,9 @@ class EngineService:
         # Evolve recovery cadence stop moved to `services.evolution.stop_evolution`
         # (#1064) -- see the matching note in `start()`.
         await self._stop_backend()
+        # Chat turns defer their outcome and learning writes past the response;
+        # let them land before the stores they write through are dropped.
+        await drain_background_tasks(timeout=_POST_TURN_DRAIN_TIMEOUT_S)
         if self._state in ("ready", "degraded", "startup_failed", "starting"):
             # Truthful terminal state (#1181): a stopped engine reads as
             # stopped, never as whatever it was while (or before) serving.
