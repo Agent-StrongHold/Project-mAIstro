@@ -61,6 +61,9 @@ class ScoredDecision:
     family: DecisionFamily
     options: tuple[ScoredOption, ...]
     chosen_id: str
+    #: Probability that the scorer's own selection picked `chosen_id`. The
+    #: in-process scorers select by deterministic argmax, so theirs is 1.0. A
+    #: caller that changes the choice (the routing coordinator) logs its own.
     propensity: float
     fallback_reason: str | None = None
 

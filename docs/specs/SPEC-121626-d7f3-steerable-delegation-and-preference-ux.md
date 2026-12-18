@@ -29,6 +29,9 @@ contracts:
   - boundary
 tests:
   - packages/hive-conductor/backend/tests/test_decision_routing_routes.py
+ac-modules:
+  AC-4: '@flat/hive-conductor/routes.decision_routing'
+  AC-5: '@flat/hive-conductor/routes.decision_routing'
 layer: UserClient
 owners:
   - '@BlakeMatthews-dev'
@@ -55,8 +58,16 @@ preferences without breaking Policy Gate or pinned hard rules.
 
 ### API (hive-conductor)
 
-- `GET /v1/workspaces/{id}/decision/staging` — model, reason, propensity snapshot.
-- `POST /v1/workspaces/{id}/decision/feedback` — override, pin, not-this, silent approval.
+- `GET /v1/workspaces/{id}/decision/staging` — model, reason, propensity snapshot. Candidates are the
+  models the configured gateway serves, discovered as `GET /v1/settings/models` does; when discovery
+  fails or is empty the answer is `available: false` with a reason and no model id, never an invented one.
+  With no gateway configured (`not_configured`) the message says so and that the agent uses the default
+  model saved in Settings. The gateway reports no tiers, so a choice the scorer explains only by the
+  default tier gives the reason `no_tier_metadata`.
+- `POST /v1/workspaces/{id}/decision/feedback` — override, pin, not-this, silent approval. A not-this
+  counts against the option: its reward defaults to -1.0 (1.0 for the other kinds), and a not-this
+  reward of zero or more is refused. Feedback on a family other than `coordinator_tier` is recorded
+  but does not move the head staging reads, because heads are not yet kept per family.
 - `GET /v1/profile/decision-preferences` / `POST .../reset` — inspect + reset user head.
 
 ### UI grammar
@@ -71,8 +82,9 @@ Actor labels follow Workshop grammar: `You` / `Agent` / `Gate` / `System`.
 
 ## Acceptance criteria
 
-None of these is proven yet. The HTTP routes exist and are tested; the
-Workshop surfaces the criteria describe do not, and each says what is missing.
+AC-1 to AC-3 are not proven yet. The HTTP routes exist and are tested; the
+Workshop surfaces those criteria describe do not, and each says what is missing.
+AC-4 and AC-5 are the route contracts themselves, proven by the route tests.
 
 <!-- ac-state: unproven AC-1 - the staging route returns model, reason and propensity (tested), but the dock shows a badge only: no delegation card and no model switcher -->
 - [ ] **AC-1** (Visible staging): Badge and card show model, reason, live switcher from
@@ -82,11 +94,20 @@ Workshop surfaces the criteria describe do not, and each says what is missing.
   respects confirm steps.
 <!-- ac-state: unproven AC-3 - the inspect and reset routes work and reset clears only the caller's head (tested), but there is no Inspect view in the Workshop -->
 - [ ] **AC-3** (Transparency & reset): Inspect shows summary; reset clears personal head only.
+- [x] **AC-4** (Gateway-discovered staging): The staging route offers only models the configured
+  gateway serves, discovered as `GET /v1/settings/models` does. When discovery fails, raises or
+  returns nothing, or no gateway is configured, it answers `available: false` with a reason and no
+  model id. A choice explained only by the default tier gives the reason `no_tier_metadata`.
+- [x] **AC-5** (Feedback counts by kind): A not-this counts against the option: its reward
+  defaults to -1.0 (1.0 for the other kinds), and a not-this reward of zero or more is refused
+  before anything is recorded. Feedback on a family other than `coordinator_tier` does not move
+  the head staging reads.
 
 ## Testing
 
 - Backend route tests with auth lanes and request-body validation.
-- Not yet written: frontend unit tests for dock components, and a cross-package OpenAPI
+- Frontend unit tests for the dock's staged-model badge (`frontend/tests/decisionStagingBadge.test.ts`).
+- Not yet written: frontend unit tests for the rest of the dock, and a cross-package OpenAPI
   contract test against the `maistro-core` decision types.
 
 ## Open questions

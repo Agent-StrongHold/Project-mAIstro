@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import math
+import random
+import statistics
+from dataclasses import replace
 
 import pytest
 
@@ -58,3 +61,28 @@ def test_router_score_respects_preference_multiplier_cap() -> None:
     )
     assert base is not None and boosted is not None
     assert boosted.score <= base.score * MULTIPLIER_MAX + 1e-6
+
+
+def test_exploration_moments_describe_the_draws_sample_multiplier_takes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The routing coordinator computes an explored choice's propensity from these moments."""
+    # β is small enough that no draw reaches the ±ln 2 clip, so ln(multiplier) is β·u itself.
+    head = LinearThompsonSamplingHead(feature_dim=4, beta=0.05)
+    state = replace(
+        head.cold_start(), theta=[0.8, -0.4, 1.5, 0.2], precision=[1.0, 4.0, 25.0, 100.0]
+    )
+    features = [0.5, -0.5, 0.5, 0.5]
+    mean, sd = head.exploration_moments(state, features, priority="P2")
+    monkeypatch.setattr(random, "gauss", random.Random(5).gauss)
+
+    draws = [math.log(head.sample_multiplier(state, features, priority="P2")) for _ in range(20000)]
+
+    assert mean == pytest.approx(statistics.fmean(draws), abs=4 * sd / math.sqrt(len(draws)))
+    # Each coordinate's own precision narrows it: ignoring precision would give 0.05 here.
+    assert sd == pytest.approx(statistics.stdev(draws), rel=0.03)
+    assert sd == pytest.approx(0.05 * math.sqrt(0.25 * (1 + 1 / 4 + 1 / 25 + 1 / 100)))
+    # Nothing is drawn at P0 or with exploration off: the mean multiplier, spread 0.
+    fixed = (0.05 * head.utility(state, features), 0.0)
+    assert head.exploration_moments(state, features, priority="P0") == fixed
+    assert head.exploration_moments(state, features, priority="P2", explore=False) == fixed

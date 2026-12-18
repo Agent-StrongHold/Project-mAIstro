@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+from maistro.decisions.linear_ts import PREFERENCE_FEATURE_DIM
 from maistro.decisions.preference_store import (
     InMemoryPreferenceStore,
     _deserialize_state,
@@ -17,7 +18,7 @@ if TYPE_CHECKING:
 
 
 class PgPreferenceStore(InMemoryPreferenceStore):
-    def __init__(self, pool: asyncpg.Pool, *, feature_dim: int = 8) -> None:
+    def __init__(self, pool: asyncpg.Pool, *, feature_dim: int = PREFERENCE_FEATURE_DIM) -> None:
         super().__init__(feature_dim=feature_dim)
         self._pool = pool
 
@@ -38,23 +39,24 @@ class PgPreferenceStore(InMemoryPreferenceStore):
         *,
         expected_version: int,
     ) -> bool:
-        async with self._pool.acquire() as conn, conn.transaction():
+        # One statement: insert when absent, else overwrite only the row still at
+        # ``expected_version``; RETURNING is empty when the conflict row was
+        # skipped. ``SELECT ... FOR UPDATE`` first locks nothing when no row
+        # exists, so two first writers both passed it and the later overwrote.
+        async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
-                "SELECT version FROM decision_preference_heads WHERE user_id = $1 FOR UPDATE",
-                user_id,
-            )
-            if row is not None and int(row["version"]) != expected_version:
-                return False
-            await conn.execute(
                 """INSERT INTO decision_preference_heads (user_id, state_json, version)
                    VALUES ($1, $2, $3)
                    ON CONFLICT (user_id) DO UPDATE
-                   SET state_json = EXCLUDED.state_json, version = EXCLUDED.version""",
+                   SET state_json = EXCLUDED.state_json, version = EXCLUDED.version
+                   WHERE decision_preference_heads.version = $4
+                   RETURNING user_id""",
                 user_id,
                 _serialize_state(state),
                 state.version,
+                expected_version,
             )
-        return True
+        return row is not None
 
     async def append_feedback(self, event: FeedbackEvent) -> None:
         async with self._pool.acquire() as conn:

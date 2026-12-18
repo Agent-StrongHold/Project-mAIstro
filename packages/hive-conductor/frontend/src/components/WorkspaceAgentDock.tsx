@@ -17,6 +17,7 @@ import {
 } from "../lib/chatSessions";
 import { regionTitle } from "../lib/composition";
 import { fetchDecisionStaging, type DecisionStagingSnapshot } from "../lib/decisionRouting";
+import { DecisionStagingBadge } from "./DecisionStagingBadge";
 import { isFrameForActiveContext, shouldSubmitComposerKey } from "../lib/dictation";
 import { useWorkspaces } from "../context/WorkspaceContext";
 import { useWorksurfaceContext } from "../lib/worksurfaceState";
@@ -460,17 +461,7 @@ function WorkspaceAgentConversation({
       )}
       {session && (
         <>
-          {staging && (
-            <div
-              className="agent-dock-staging"
-              role="status"
-              data-testid="decision-staging-badge"
-              style={{ padding: "8px 12px", fontSize: "0.85rem", borderBottom: "1px dashed var(--border-subtle, #8884)" }}
-            >
-              <strong>Agent</strong> staged model: {staging.model_id}
-              {staging.shadow_mode ? " (shadow)" : ""} · {staging.reason}
-            </div>
-          )}
+          {staging && <DecisionStagingBadge staging={staging} />}
           {worksurface && worksurface.workspaceId === workspaceId && (
             <div className="agent-dock-context-bar" data-testid="agent-dock-worksurface-context">
               <span>

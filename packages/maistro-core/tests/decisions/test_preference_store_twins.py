@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -9,7 +10,12 @@ from typing import Any
 import pytest
 
 from maistro.decisions.preference_store import InMemoryPreferenceStore, SqlitePreferenceStore
-from maistro.decisions.types import DecisionFamily, FeedbackEvent, FeedbackKind
+from maistro.decisions.types import (
+    DecisionFamily,
+    FeedbackEvent,
+    FeedbackKind,
+    PreferenceHeadState,
+)
 from maistro.protocols.decision import PreferenceStore
 
 pytestmark = [pytest.mark.contract("behavioral")]
@@ -222,6 +228,92 @@ async def test_consolidating_a_session_draft_is_idempotent(store: PreferenceStor
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("seeded", [False, True], ids=["no-row-yet", "existing-row"])
+async def test_two_interleaved_writers_holding_one_version_cannot_both_win(
+    store: PreferenceStore, seeded: bool
+) -> None:
+    """The version check and the write are one step, not a read then a write.
+
+    Two writers that loaded the same head and save it at once: exactly one
+    wins, and what is stored is the winner's head, not whichever write landed
+    last. A check that reads the version, awaits, and then upserts lets both
+    pass the check. Several users race together so a server that only
+    sometimes interleaves still gets caught.
+    """
+    users = [f"user-{n}" for n in range(6)]
+    expected = 0
+    if seeded:
+        for user in users:
+            base = await store.load_head(user)
+            base.theta = [0.5, 0.0, 0.0, 0.0]
+            base.version = 1
+            assert await store.save_head(user, base, expected_version=0)
+        expected = 1
+
+    writers: dict[str, list[PreferenceHeadState]] = {}
+    for user in users:
+        writers[user] = []
+        for theta in ([1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]):
+            head = await store.load_head(user)
+            head.theta = theta
+            head.version = expected + 1
+            writers[user].append(head)
+
+    results = await asyncio.gather(
+        *(
+            store.save_head(user, head, expected_version=expected)
+            for user in users
+            for head in writers[user]
+        )
+    )
+
+    for n, user in enumerate(users):
+        pair = results[2 * n : 2 * n + 2]
+        assert sorted(pair) == [False, True], user
+        winner = writers[user][pair.index(True)]
+        stored = await store.load_head(user)
+        assert (stored.version, stored.theta) == (expected + 1, winner.theta), user
+
+
+@pytest.mark.asyncio
+async def test_reset_forgets_that_users_consolidated_sessions_and_only_theirs(
+    store: PreferenceStore,
+) -> None:
+    """A session that closed before a reset can consolidate again afterwards.
+
+    Without this the old marker (version 2) hides the new learning (version 1)
+    and the consolidation reports success while saving nothing. The marker is
+    per user and session, so another user's same-named session keeps its own.
+    """
+    before = await store.load_head("user-a")
+    before.theta = [2.0, 0.0, 0.0, 0.0]
+    before.version = 2
+    assert await store.consolidate_session("user-a", "s", before)
+    bystander = await store.load_head("user-b")
+    bystander.theta = [3.0, 0.0, 0.0, 0.0]
+    bystander.version = 2
+    assert await store.consolidate_session("user-b", "s", bystander)
+
+    await store.reset_user("user-a")
+
+    relearned = await store.load_head("user-a")
+    assert relearned.version == 0
+    relearned.theta = [0.0, 0.0, 4.0, 0.0]
+    relearned.version = 1
+    assert await store.consolidate_session("user-a", "s", relearned)
+    saved = await store.load_head("user-a")
+    assert (saved.version, saved.theta) == (1, [0.0, 0.0, 4.0, 0.0])
+
+    # The other user's session is still recorded as consolidated at version 2:
+    # closing it again at that version rewrites nothing.
+    replay = await store.load_head("user-b")
+    replay.theta = [9.0, 9.0, 9.0, 9.0]
+    assert await store.consolidate_session("user-b", "s", replay)
+    kept = await store.load_head("user-b")
+    assert (kept.version, kept.theta) == (2, [3.0, 0.0, 0.0, 0.0])
+
+
+@pytest.mark.asyncio
 async def test_timestamps_stored_without_a_zone_read_back_as_utc(tmp_path: Any) -> None:
     import json
 
@@ -262,3 +354,51 @@ async def test_timestamps_stored_without_a_zone_read_back_as_utc(tmp_path: Any) 
         (event,) = await sqlite_store.list_feedback_since("user-a")
     assert event.recorded_at == datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
     assert event.kind is FeedbackKind.PIN
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backend", ["sqlite", "postgres"])
+async def test_a_head_saved_at_another_width_restarts_from_the_prior(
+    backend: str, tmp_path: Any, pg_pool: Any
+) -> None:
+    """A durable head saved before the feature width changed is not applied to
+    today's features: it loads as the prior at the stored version, takes an
+    update at the new width, and the next save replaces the old row."""
+    from maistro.decisions.linear_ts import LinearThompsonSamplingHead
+
+    async def check(old: PreferenceStore, new: PreferenceStore) -> None:
+        saved = await old.load_head("user-a")
+        saved.theta = [0.5, -0.5]
+        saved.version = 3
+        saved.promoted_revision = 2
+        assert await old.save_head("user-a", saved, expected_version=0)
+
+        loaded = await new.load_head("user-a")
+        assert loaded.theta == [0.0] * 4
+        assert loaded.precision == [1.0] * 4
+        assert loaded.global_prior == [0.0] * 4
+        assert (loaded.version, loaded.promoted_revision) == (3, 2)
+
+        updated = LinearThompsonSamplingHead(feature_dim=4).rank1_update(
+            loaded, [0.5, 0.5, 0.5, 0.5], reward=1.0
+        )
+        updated.version = loaded.version + 1
+        assert await new.save_head("user-a", updated, expected_version=loaded.version)
+        assert len((await new.load_head("user-a")).theta) == 4
+
+    if backend == "sqlite":
+        import aiosqlite
+
+        async with aiosqlite.connect(tmp_path / "pref.db") as conn:
+            await check(
+                SqlitePreferenceStore(conn, feature_dim=2),
+                SqlitePreferenceStore(conn, feature_dim=4),
+            )
+        return
+    if pg_pool is None:
+        pytest.skip("MAISTRO_TEST_PG_DSN is not set")
+    from maistro.persistence.pg_decision_preferences import PgPreferenceStore
+
+    await check(
+        PgPreferenceStore(pg_pool, feature_dim=2), PgPreferenceStore(pg_pool, feature_dim=4)
+    )

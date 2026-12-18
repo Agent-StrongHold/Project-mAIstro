@@ -5660,7 +5660,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Decision Staging */
+        /**
+         * Get Decision Staging
+         * @description What the agent has staged, or `available: false` when it has no model to stage.
+         *
+         *     Candidates are the models the configured gateway really serves, discovered
+         *     the same way `GET /v1/settings/models` does (AGENTS.md: dynamic discovery,
+         *     no static list). Only a live catalog counts: discovery's stored-default
+         *     substitute is not a gateway answer, so a failed, unconfigured or empty
+         *     discovery is reported as unavailable instead of staging a guess.
+         */
         get: operations["get_decision_staging_v1_workspaces__workspace_id__decision_staging_get"];
         put?: never;
         post?: never;
@@ -8698,9 +8707,9 @@ export interface components {
             propensity: number;
             /**
              * Reward
-             * @default 1
+             * @description Defaults to -1.0 for not_this and 1.0 for every other kind. A not_this reward must be negative.
              */
-            reward: number;
+            reward?: number | null;
             /** Session Id */
             session_id: string;
         };
