@@ -3,20 +3,29 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
+import os
+import subprocess
+import sys
 import threading
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+import maistro.decisions.scorer as scorer_module
 from maistro.decisions.scorer import (
     DEFAULT_TIMEOUT_MS,
     ONNX_TIMEOUT_REASON,
     SIDECAR_ERROR_REASON,
+    SIDECAR_INVALID_PAYLOAD_REASON,
     SIDECAR_TIMEOUT_REASON,
     DeterministicFallbackScorer,
     OnnxCpuDecisionScorer,
     SidecarDecisionScorer,
     build_scored_decision,
+    onnx_context_features,
 )
 from maistro.decisions.types import DecisionContext, RoutingCandidate
 
@@ -212,3 +221,218 @@ async def test_short_prompt_can_escalate_via_scorer_features() -> None:
     assert "high_precision_tool_pack" in reasons
     assert "short_prompt_semantic_escalation" in reasons
     assert decision.chosen_id == "heavy"
+
+
+# --- recorded propensity (SPEC-121626-6522 AC-4 replay seam) -------------------------
+
+
+@pytest.mark.asyncio
+async def test_deterministic_scorer_records_the_propensity_of_its_argmax_policy() -> None:
+    """Selection is argmax and never sampled, so the chosen option's propensity is 1.0.
+
+    A softmax over this input's log-odds is about 0.668, but nothing draws from
+    it: the same input picks the same option every time. Logging 0.668 would
+    bias every inverse-propensity estimate built on the records.
+    """
+    scorer = DeterministicFallbackScorer()
+    decisions = [await scorer.score(_ctx(), _candidates()) for _ in range(8)]
+    assert {d.chosen_id for d in decisions} == {"heavy"}
+    assert {d.propensity for d in decisions} == {1.0}
+
+    medium = RoutingCandidate(model_id="mid", litellm_id="mid", tier="medium", provider="p")
+    three_way = await scorer.score(_ctx(), [*_candidates(), medium])
+    assert three_way.propensity == 1.0
+
+
+@pytest.mark.asyncio
+async def test_onnx_scorer_records_the_propensity_of_its_argmax_policy() -> None:
+    scorer = OnnxCpuDecisionScorer(session_runner=lambda _f: [0.0, 1.0])
+    decisions = [await scorer.score(_ctx(), _candidates()) for _ in range(4)]
+    assert {d.chosen_id for d in decisions} == {"heavy"}
+    assert {d.propensity for d in decisions} == {1.0}
+
+    # A tie goes to the earliest candidate, every time, with certainty.
+    tied = OnnxCpuDecisionScorer(session_runner=lambda _f: [1.0, 1.0])
+    ties = [await tied.score(_ctx(), _candidates()) for _ in range(4)]
+    assert {d.chosen_id for d in ties} == {"cheap"}
+    assert {d.propensity for d in ties} == {1.0}
+
+
+# --- a sidecar answer that is JSON but not a scoring payload -------------------------
+
+
+def _answering(body: Any) -> Any:
+    def post(_url: str, _payload: dict[str, Any]) -> Any:
+        return body
+
+    return post
+
+
+def _option(**fields: Any) -> dict[str, Any]:
+    return {"model_id": "heavy", "log_odds": 1.0, **fields}
+
+
+#: (body the sidecar returns, the failure kind the fallback reason must name)
+_MALFORMED_SIDECAR_BODIES: dict[str, tuple[Any, str]] = {
+    "score_missing": ({"options": [{"model_id": "heavy"}]}, "score"),
+    "score_not_numeric": ({"options": [_option(log_odds="n/a")]}, "score"),
+    "score_null": ({"options": [_option(log_odds=None)]}, "score"),
+    "score_nan": ({"options": [_option(log_odds=float("nan"))]}, "score"),
+    "score_infinite": ({"options": [_option(log_odds=float("inf"))]}, "score"),
+    "score_overflows_float": ({"options": [_option(log_odds=10**400)]}, "score"),
+    "confidence_not_numeric": ({"options": [_option(confidence="high")]}, "score"),
+    "family_unknown": ({"family": "nope", "options": [_option()]}, "family"),
+    "family_unhashable": ({"family": ["x"], "options": [_option()]}, "family"),
+    "options_empty": ({"options": []}, "options_empty"),
+    "options_absent": ({"chosen_id": "heavy"}, "options_shape"),
+    "options_a_number": ({"options": 5}, "options_shape"),
+    "options_an_object": ({"options": {"model_id": "heavy"}}, "options_shape"),
+    "option_a_number": ({"options": [3]}, "option_shape"),
+    "option_a_string": ({"options": ["heavy"]}, "option_shape"),
+    "option_reasons_a_number": ({"options": [_option(reasons=5)]}, "option_shape"),
+    "option_id_missing": ({"options": [{"log_odds": 1.0}]}, "option_id"),
+    "option_id_empty": ({"options": [_option(model_id="")]}, "option_id"),
+    "option_id_not_a_string": ({"options": [_option(model_id=7)]}, "option_id"),
+    "chosen_not_among_options": ({"chosen_id": "ghost", "options": [_option()]}, "chosen_id"),
+    "chosen_unhashable": ({"chosen_id": ["heavy"], "options": [_option()]}, "chosen_id"),
+    "chosen_null": ({"chosen_id": None, "options": [_option()]}, "chosen_id"),
+    "propensity_zero": ({"propensity": 0.0, "options": [_option()]}, "propensity"),
+    "propensity_above_one": ({"propensity": 1.5, "options": [_option()]}, "propensity"),
+    "propensity_nan": ({"propensity": float("nan"), "options": [_option()]}, "propensity"),
+    "propensity_not_numeric": ({"propensity": "most", "options": [_option()]}, "propensity"),
+    "body_a_list": ([{"options": []}], "body_shape"),
+    "body_null": (None, "body_shape"),
+    "body_a_string": ("ok", "body_shape"),
+}
+
+
+@pytest.mark.ac("SPEC-121626-6522/AC-3")
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("body", "kind"),
+    list(_MALFORMED_SIDECAR_BODIES.values()),
+    ids=list(_MALFORMED_SIDECAR_BODIES),
+)
+async def test_sidecar_payload_that_is_not_a_scoring_answer_falls_back(
+    body: Any, kind: str
+) -> None:
+    scorer = SidecarDecisionScorer(post_json=_answering(body), endpoint="http://127.0.0.1:9/decide")
+    decision = await scorer.score(_ctx(), _candidates())
+    expected = build_scored_decision(_ctx(), _candidates())
+    # The deterministic scorer answered, and the decision names the class of failure.
+    assert decision.chosen_id == expected.chosen_id
+    assert decision.options == expected.options
+    assert decision.fallback_reason == f"{SIDECAR_INVALID_PAYLOAD_REASON}:{kind}"
+    assert decision.fallback_reason.startswith(f"{SIDECAR_ERROR_REASON}:")
+
+
+@pytest.mark.ac("SPEC-121626-6522/AC-3")
+@pytest.mark.asyncio
+async def test_sidecar_fallback_reason_and_log_do_not_echo_the_payload(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    secret = "LEAKED-PAYLOAD-CONTENT"
+    bodies = [
+        {"options": [_option(log_odds=secret)]},
+        {"family": secret, "options": [_option()]},
+        {"chosen_id": secret, "options": [_option()]},
+        {"options": [_option(model_id=secret, reasons=secret)]},
+    ]
+    with caplog.at_level(logging.WARNING, logger=scorer_module.logger.name):
+        for body in bodies:
+            scorer = SidecarDecisionScorer(
+                post_json=_answering(body), endpoint="http://127.0.0.1:9/decide"
+            )
+            decision = await scorer.score(_ctx(), _candidates())
+            assert decision.fallback_reason is not None
+            assert decision.fallback_reason.startswith(SIDECAR_INVALID_PAYLOAD_REASON)
+            assert secret not in decision.fallback_reason
+    assert caplog.records
+    assert secret not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_sidecar_answer_without_optional_fields_is_still_used() -> None:
+    """Only the scoring fields are required: no chosen_id means the first option."""
+    scorer = SidecarDecisionScorer(
+        post_json=_answering({"options": [_option(), {"model_id": "cheap", "log_odds": 0.5}]}),
+        endpoint="http://127.0.0.1:9/decide",
+    )
+    decision = await scorer.score(_ctx(), _candidates())
+    assert decision.fallback_reason is None
+    assert decision.chosen_id == "heavy"
+    assert decision.propensity == 1.0
+    assert decision.family.value == "coordinator_tier"
+
+
+# --- ONNX categorical features must not depend on the process ------------------------
+
+_FEATURE_PROBE = """
+import asyncio, json
+from maistro.decisions.scorer import OnnxCpuDecisionScorer
+from maistro.decisions.types import DecisionContext, RoutingCandidate
+
+seen = []
+
+def runner(features):
+    seen.append(features)
+    return [0.0, 1.0]
+
+ctx = DecisionContext(
+    user_id="u", workspace_id="w", session_id="s", mounted_tool_hash="pack",
+    widget_fingerprint="tabs", word_count=20, complexity_label="complex", priority="P2",
+)
+candidates = [RoutingCandidate("a", "a", "small", "p"), RoutingCandidate("b", "b", "large", "p")]
+asyncio.run(OnnxCpuDecisionScorer(session_runner=runner).score(ctx, candidates))
+print(json.dumps(seen[0]))
+"""
+
+
+def _model_input_under_hash_seed(seed: str) -> list[float]:
+    # Point the child at the same source tree as this test, whatever is installed.
+    src = str(Path(scorer_module.__file__).resolve().parents[2])
+    path = os.pathsep.join(p for p in (src, os.environ.get("PYTHONPATH", "")) if p)
+    env = {**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": path}
+    done = subprocess.run(
+        [sys.executable, "-c", _FEATURE_PROBE],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+    )
+    model_input: list[float] = json.loads(done.stdout)
+    return model_input
+
+
+def test_onnx_model_input_is_identical_under_different_hash_seeds() -> None:
+    """`hash()` is salted per process; the model input for one context must not be."""
+    by_seed = {seed: _model_input_under_hash_seed(seed) for seed in ("1", "2", "3", "random")}
+    assert len({tuple(v) for v in by_seed.values()}) == 1, by_seed
+    # word_count, len(mounted_tool_hash), complexity bucket, widget bucket, then padding.
+    assert by_seed["1"] == [20.0, 4.0, 3.0, 3.0, 0.0, 0.0, 0.0, 0.0]
+
+
+def test_onnx_context_features_are_a_fixed_function_of_the_context() -> None:
+    def features(complexity: str, widget: str) -> list[float]:
+        ctx = DecisionContext(
+            user_id="u",
+            workspace_id="w",
+            session_id="s",
+            mounted_tool_hash="",
+            widget_fingerprint=widget,
+            word_count=9,
+            complexity_label=complexity,
+            priority="P2",
+        )
+        return onnx_context_features(ctx)
+
+    # Pinned: a trained model is only valid against this exact encoding.
+    assert features("simple", "") == [9.0, 0.0, 3.0, 5.0]
+    assert features("moderate", "board") == [9.0, 0.0, 4.0, 1.0]
+    assert features("complex", "tabs") == [9.0, 0.0, 3.0, 3.0]
+    # Buckets stay in range for any text, and a lone surrogate does not raise.
+    for text in ("", "a", "tabs|board", "é中\U0001f600", "\ud800", "x" * 10_000):
+        _w, _t, complexity_bucket, widget_bucket = features(text, text)
+        assert 0.0 <= complexity_bucket < 7.0
+        assert 0.0 <= widget_bucket < 13.0

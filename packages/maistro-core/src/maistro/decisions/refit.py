@@ -11,6 +11,12 @@ from maistro.decisions.types import FeedbackEvent, FeedbackKind, PreferenceHeadS
 SILENT_APPROVAL_WEIGHT = 0.2
 DEFAULT_W_MIN = 0.05
 DEFAULT_LAMBDA = 0.01
+DEFAULT_HOLDOUT_FRACTION = 0.15
+#: A holdout with fewer events than this is no evidence for or against a head.
+#: The split keeps at least one event for training, so fewer than two pruned
+#: events leave the holdout empty, and an empty holdout scores every head 0.0:
+#: the gate would compare 0.0 with 0.0 and promote whatever the refit produced.
+MIN_HOLDOUT_EVENTS = 1
 
 
 def exponential_weight(
@@ -47,21 +53,43 @@ class RefitMetrics:
     ece: float
 
 
+def _split_events(
+    pruned: list[FeedbackEvent], holdout_fraction: float
+) -> tuple[list[FeedbackEvent], list[FeedbackEvent]]:
+    """Chronological train/holdout split; the refit and a head's score share it."""
+    split = max(1, int(len(pruned) * (1.0 - holdout_fraction)))
+    return pruned[:split], pruned[split:]
+
+
+def holdout_size(
+    events: list[FeedbackEvent], *, holdout_fraction: float = DEFAULT_HOLDOUT_FRACTION
+) -> int:
+    """How many events the holdout ``ridge_refit`` and ``evaluate_head`` score holds."""
+    _train, holdout = _split_events(prune_conflicts(events), holdout_fraction)
+    return len(holdout)
+
+
+def _squared_error(theta: list[float], event: FeedbackEvent, feature_dim: int) -> float:
+    features = list(event.features[:feature_dim])
+    while len(features) < feature_dim:
+        features.append(0.0)
+    pred = sum(t * f for t, f in zip(theta, features, strict=False))
+    return (event.reward - pred) ** 2
+
+
 def ridge_refit(
     events: list[FeedbackEvent],
     state: PreferenceHeadState,
     *,
     feature_dim: int,
-    holdout_fraction: float = 0.15,
+    holdout_fraction: float = DEFAULT_HOLDOUT_FRACTION,
 ) -> tuple[PreferenceHeadState, RefitMetrics]:
     """Fresh CPU ridge refit with stratified tail holdout."""
     pruned = prune_conflicts(events)
     if not pruned:
         return state, RefitMetrics(train_loss=0.0, holdout_loss=0.0, ece=0.0)
 
-    split = max(1, int(len(pruned) * (1.0 - holdout_fraction)))
-    train = pruned[:split]
-    holdout = pruned[split:]
+    train, holdout = _split_events(pruned, holdout_fraction)
     theta = [0.0] * feature_dim
     train_loss = 0.0
     for event in train:
@@ -77,11 +105,7 @@ def ridge_refit(
 
     holdout_loss = 0.0
     for event in holdout:
-        features = list(event.features[:feature_dim])
-        while len(features) < feature_dim:
-            features.append(0.0)
-        pred = sum(t * f for t, f in zip(theta, features, strict=False))
-        holdout_loss += (event.reward - pred) ** 2
+        holdout_loss += _squared_error(theta, event, feature_dim)
     if holdout:
         holdout_loss /= len(holdout)
 
@@ -97,19 +121,68 @@ def ridge_refit(
     return new_state, RefitMetrics(train_loss=train_loss, holdout_loss=holdout_loss, ece=ece)
 
 
+def evaluate_head(
+    events: list[FeedbackEvent],
+    state: PreferenceHeadState,
+    *,
+    feature_dim: int,
+    holdout_fraction: float = DEFAULT_HOLDOUT_FRACTION,
+) -> RefitMetrics:
+    """Score ``state`` as it stands, on the split and loss ``ridge_refit`` uses."""
+    train, holdout = _split_events(prune_conflicts(events), holdout_fraction)
+    train_loss = 0.0
+    for event in train:
+        train_loss += feedback_weight(event) * _squared_error(state.theta, event, feature_dim)
+    holdout_loss = 0.0
+    for event in holdout:
+        holdout_loss += _squared_error(state.theta, event, feature_dim)
+    if holdout:
+        holdout_loss /= len(holdout)
+    ece = min(0.5, abs(holdout_loss - train_loss / max(len(train), 1)))
+    return RefitMetrics(train_loss=train_loss, holdout_loss=holdout_loss, ece=ece)
+
+
 @dataclass(frozen=True, slots=True)
 class PromotionSentinel:
     max_ece: float = 0.08
     max_holdout_regression: float = 0.05
 
 
-def should_promote(
+@dataclass(frozen=True, slots=True)
+class PromotionVerdict:
+    promoted: bool
+    reason: str
+
+
+def judge_promotion(
     candidate: RefitMetrics,
     baseline: RefitMetrics,
     *,
+    against: str = "baseline",
     sentinel: PromotionSentinel | None = None,
-) -> bool:
+    holdout_events: int | None = None,
+) -> PromotionVerdict:
+    """Gate ``candidate`` on calibration and on holdout loss relative to ``baseline``.
+
+    ``against`` names what ``baseline`` is, so the reason says which comparison was made.
+    ``holdout_events``, when given, is the size of the holdout both losses were
+    scored on; below ``MIN_HOLDOUT_EVENTS`` the losses say nothing, so the
+    candidate is refused and the incumbent kept.
+    """
     gate = sentinel or PromotionSentinel()
+    if holdout_events is not None and holdout_events < MIN_HOLDOUT_EVENTS:
+        return PromotionVerdict(
+            False,
+            f"refused: the holdout holds {holdout_events} events, too few to compare "
+            f"the candidate with the {against}",
+        )
     if candidate.ece > gate.max_ece:
-        return False
-    return not candidate.holdout_loss > baseline.holdout_loss + gate.max_holdout_regression
+        return PromotionVerdict(
+            False, f"refused: candidate ECE {candidate.ece:.4f} exceeds the {gate.max_ece:.4f} cap"
+        )
+    cand = f"candidate holdout loss {candidate.holdout_loss:.4f}"
+    base = f"{against} holdout loss {baseline.holdout_loss:.4f}"
+    margin = f"{gate.max_holdout_regression:.4f} allowed regression"
+    if candidate.holdout_loss > baseline.holdout_loss + gate.max_holdout_regression:
+        return PromotionVerdict(False, f"refused: {cand} exceeds {base} by more than the {margin}")
+    return PromotionVerdict(True, f"promoted: {cand} is within the {margin} of {base}")

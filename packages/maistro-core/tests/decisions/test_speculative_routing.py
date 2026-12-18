@@ -79,7 +79,8 @@ async def test_each_trigger_writes_a_propensity_record() -> None:
     for record, snapshot in zip(records, (staged, sent), strict=True):
         assert record.chosen_id == snapshot.chosen_model_id == "heavy"
         assert record.propensity == snapshot.propensity
-        assert 0.5 < record.propensity < 1.0
+        # The scorer selects by argmax, so the chosen option's propensity is 1.0.
+        assert record.propensity == 1.0
         assert record.reasons == (snapshot.reason,)
         assert record.family is DecisionFamily.COORDINATOR_TIER
         assert (record.user_id, record.workspace_id) == ("u", "w")
