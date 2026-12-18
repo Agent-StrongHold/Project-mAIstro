@@ -25,7 +25,6 @@ from maistro_rsi.promotion_review import (
     RlphdStateStore,
     _authorized_export_roots,
     _export_patch,
-    _require_inside_export,
     _resolve_resume,
     _resolve_revise,
     _resolve_verdict,
@@ -526,15 +525,7 @@ def test_export_root_boundaries_and_patch_numbering(
     assert _under_authorized_export_root(os.path.realpath(str(root_z))) is False
     assert _under_authorized_export_root(root_m_real + "_escape") is False
 
-    # _require_inside_export boundaries (L469 != vs ==, >, >=, <, <=, is, is not, AddNot)
-    exp_copy = "".join(list(root_m_real))
-    assert _require_inside_export(exp_copy, root_m_real) == root_m_real
-    child = root_m_real + os.sep + "0001.patch"
-    assert _require_inside_export(child, root_m_real) == child
-    with pytest.raises(ValueError, match="inside the export directory"):
-        _require_inside_export(root_m_real + "_escape", root_m_real)
-    with pytest.raises(ValueError, match="inside the export directory"):
-        _require_inside_export(os.path.realpath(str(root_a)), root_m_real)
+    # Leaf containment is pinned in test_promotion_export_paths.py.
 
     # Multi-root loop: target under second root (both > and < first root) kills L481, L482 continue->break
     root_a_real = os.path.realpath(str(root_a))
