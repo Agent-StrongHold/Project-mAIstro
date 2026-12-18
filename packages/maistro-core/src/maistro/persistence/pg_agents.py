@@ -48,6 +48,33 @@ _COLUMNS = (
     "updated_at",
 )
 
+# Projection for AgentIdentity reads: excludes `soul` (fetched separately by
+# `souls()`), `created_at`, and `updated_at` to keep roster queries compact.
+# Each statement is one complete literal, like `_INSERT_SQL` below; only bound
+# parameters vary at run time.
+_LIST_ACTIVE_SQL = text(
+    """
+    SELECT name, version, description, model, model_fallbacks,
+           model_constraints, tools, skills, rules, trust_tier,
+           priority_tier, max_tool_rounds, reasoning_strategy,
+           memory_config, provenance, active
+    FROM agents
+    WHERE active = TRUE
+    ORDER BY name
+    """
+)
+
+_GET_BY_NAME_SQL = text(
+    """
+    SELECT name, version, description, model, model_fallbacks,
+           model_constraints, tools, skills, rules, trust_tier,
+           priority_tier, max_tool_rounds, reasoning_strategy,
+           memory_config, provenance, active
+    FROM agents
+    WHERE name = :name
+    """
+)
+
 _INSERT_SQL = text(
     """
     INSERT INTO agents (
@@ -92,19 +119,14 @@ class PgAgentRegistry:
     async def list_active(self) -> list[AgentIdentity]:
         """List all active agents as :class:`AgentIdentity` objects."""
         async with AsyncSession(self._engine) as session:
-            result = await session.execute(
-                text("SELECT * FROM agents WHERE active = TRUE ORDER BY name"),
-            )
+            result = await session.execute(_LIST_ACTIVE_SQL)
             rows = result.mappings().all()
             return [_coerce_row(r) for r in rows]
 
     async def get(self, name: str) -> AgentIdentity | None:
         """Get a single agent by name, or ``None`` if absent."""
         async with AsyncSession(self._engine) as session:
-            result = await session.execute(
-                text("SELECT * FROM agents WHERE name = :name"),
-                {"name": name},
-            )
+            result = await session.execute(_GET_BY_NAME_SQL, {"name": name})
             row = result.mappings().first()
             return _coerce_row(row) if row else None
 

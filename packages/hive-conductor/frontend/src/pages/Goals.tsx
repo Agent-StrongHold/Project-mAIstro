@@ -24,6 +24,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { apiGet } from "../lib/api";
 import { useWorkspaces } from "../context/WorkspaceContext";
+import { useVisibilityInterval } from "../hooks/useVisibilityInterval";
 import type { GoalView } from "../lib/goalInspection";
 import { Card, EmptyState, LoadingSpinner, PageHeader } from "../components/shared";
 import { GoalRunInspector } from "../components/goals/GoalInspector";
@@ -270,12 +271,12 @@ export default function Goals() {
     // effect body: a synchronous load here cascades a render on mount, and
     // the repo's lint budget counts exactly that.
     const first = setTimeout(() => void load(), 0);
-    const i = setInterval(() => void load(), 10_000);
     return () => {
       clearTimeout(first);
-      clearInterval(i);
     };
   }, [load]);
+
+  useVisibilityInterval(() => void load(), 10_000, { enabled: Boolean(wsId) });
 
   const selected = useMemo(
     () => goals.find((g) => g.goal_id === selectedId) ?? null,

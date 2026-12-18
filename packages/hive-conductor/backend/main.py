@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from logging_setup import configure_logging
 from middleware.auth import AuthMiddleware
+from middleware.compression import NonSSEGZipMiddleware
 from middleware.privilege import PrivilegeMiddleware
 from middleware.request_log import RequestLogMiddleware
 from middleware.security_headers import SecurityHeadersMiddleware
@@ -38,6 +39,7 @@ from routes import (
     decision_routing,
     discovery,
     eval_judge,
+    events_stream,
     feedback,
     github_worksurface,
     goals,
@@ -186,6 +188,10 @@ async def _shutdown_background_services() -> None:
         await close_oauth_login_service()
     except Exception as exc:
         _log.warning("oauth_login_stop_failed: %s", exc)
+    try:
+        await containers.aclose_docker_client()
+    except Exception as exc:
+        _log.warning("docker_client_stop_failed: %s", exc)
 
 
 @asynccontextmanager
@@ -227,7 +233,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # registration policy. A startup failure must stop the API rather than
     # rebinding those security-critical surfaces to a fresh in-memory registry.
     await foundation_service.start_foundation(get_settings())
-    apply_default_settings_if_needed()
+    await asyncio.to_thread(apply_default_settings_if_needed)
     try:
         await engine_service.start_engine(get_settings())
     except Exception as exc:
@@ -381,6 +387,12 @@ def create_app() -> FastAPI:
         skip_prefixes=("/health", "/docs", "/redoc", "/openapi.json"),
     )
 
+    # Non-SSE gzip compression — pure ASGI, skips text/event-stream so SSE
+    # frames stream unbuffered while large JSON/static responses shrink over
+    # the wire. Sits inside SecurityHeadersMiddleware so security headers still
+    # wrap every response.
+    app.add_middleware(NonSSEGZipMiddleware)
+
     # Security headers — the true outermost middleware (added last), so
     # headers land on every response, including early rejections from the
     # middlewares added above (e.g. 401s from AuthMiddleware).
@@ -472,6 +484,7 @@ def create_app() -> FastAPI:
     app.include_router(containers.router, prefix="/v1/containers")
     app.include_router(memory.router, prefix="/v1/memory")
     app.include_router(profile.router, prefix="/v1/profile")
+    app.include_router(events_stream.router, prefix="/v1/events")
     app.include_router(decision_routing.profile_router, prefix="/v1/profile")
     app.include_router(settings_r.router, prefix="/v1/settings")
     app.include_router(capabilities.router, prefix="/v1/capabilities")
@@ -570,8 +583,16 @@ def create_app() -> FastAPI:
             if candidate.startswith(root_text + os.sep):
                 fp = Path(candidate).resolve()
                 if fp.is_relative_to(static_root) and fp.is_file():
-                    return FileResponse(fp)
-            return FileResponse(static_root / "index.html")
+                    assets_root = static_root / "assets"
+                    headers = (
+                        {"Cache-Control": "public, max-age=31536000, immutable"}
+                        if fp.is_relative_to(assets_root)
+                        else {"Cache-Control": "no-cache"}
+                        if fp == static_root / "index.html"
+                        else None
+                    )
+                    return FileResponse(fp, headers=headers)
+            return FileResponse(static_root / "index.html", headers={"Cache-Control": "no-cache"})
 
     return app
 

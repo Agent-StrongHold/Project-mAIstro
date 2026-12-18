@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 from dataclasses import dataclass, field
@@ -12,8 +13,8 @@ import pytest
 from maistro.agents.context_builder import (
     _DEFAULT_SYSTEM_TOKEN_BUDGET,
     ContextBuilder,
+    _append_memory_block,
     _apply_learnings,
-    _apply_memory,
     _assemble_messages,
     _estimate_tokens,
     _render_learnings_block,
@@ -442,7 +443,7 @@ class TestContextBuilderMutationHardening:
             is inspect.Parameter.KEYWORD_ONLY
         )
         assert (
-            inspect.signature(_apply_memory).parameters["project_id"].kind
+            inspect.signature(_append_memory_block).parameters["budget_chars"].kind
             is inspect.Parameter.KEYWORD_ONLY
         )
         assert (
@@ -509,7 +510,7 @@ class TestContextBuilderMutationHardening:
         assert ids2_tight == [1] and added2_tight == 1 and block2_tight is not None
 
     @pytest.mark.asyncio
-    async def test_apply_memory_exact_budget_and_floor_div(
+    async def test_memory_block_exact_budget_and_floor_div(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         seen_tokens: list[int] = []
@@ -522,105 +523,56 @@ class TestContextBuilderMutationHardening:
                 seen_tokens.append(kwargs["budget_tokens"])
                 return self._payload
 
-        parts: list[str] = []
-        # budget_chars <= 0 (0 and -5) -> skipped without calling policy; budget_chars == 1 -> calls policy!
-        assert (
-            await _apply_memory(
-                _SpyPolicy("m"),
-                project_id="",
-                org_id="",
-                run_id="",
-                agent_id="",
-                session_id="",
-                query="",
-                budget_chars=0,
-                system_parts=parts,
+        async def _build_with(
+            policy: _SpyPolicy, *, soul: str, budget_tokens: int
+        ) -> list[dict[str, Any]]:
+            built, _ids = await ContextBuilder().build(
+                [{"role": "user", "content": "hi"}],
+                _identity(),
+                prompt_manager=_FakePromptManager({"agent.tester.soul": soul}),
+                context_assembly_policy=policy,  # type: ignore[arg-type]
+                system_token_budget=budget_tokens,
             )
-            == 0
-        )
-        assert (
-            await _apply_memory(
-                _SpyPolicy("m"),
-                project_id="",
-                org_id="",
-                run_id="",
-                agent_id="",
-                session_id="",
-                query="",
-                budget_chars=-5,
-                system_parts=parts,
-            )
-            == -5
-        )
+            return built
+
+        # Budget left after the soul <= 0 (4 - 4 == 0 and 4 - 5 == -1) -> the policy is never asked.
+        await _build_with(_SpyPolicy("m"), soul="abcd", budget_tokens=1)
+        await _build_with(_SpyPolicy("m"), soul="abcde", budget_tokens=1)
         assert seen_tokens == []
 
-        # budget_chars == 1 (tests <= 0 vs <= 1) with empty assembled -> returns 1 without appending (L239, L250).
-        assert (
-            await _apply_memory(
-                _SpyPolicy(""),
-                project_id="",
-                org_id="",
-                run_id="",
-                agent_id="",
-                session_id="",
-                query="",
-                budget_chars=1,
-                system_parts=parts,
-            )
-            == 1
-        )
-        assert seen_tokens == [0] and parts == []
+        # Budget left == 1 (tests <= 0 vs <= 1) -> the policy IS asked, with 1 // 4 == 0 tokens,
+        # and an empty answer adds no block and spends nothing.
+        one_left = await _build_with(_SpyPolicy(""), soul="abc", budget_tokens=1)
+        assert seen_tokens == [0]
+        assert "<maistro:memory>" not in str(one_left)
+        parts: list[str] = []
+        assert _append_memory_block("", budget_chars=1, system_parts=parts) == 1
+        assert parts == []
 
-        # Exact block length fit vs 1-char overflow + floor-div budget_tokens (77 // 4 == 19) + remaining budget math.
+        # Exact block length fit vs 1-char overflow + remaining budget math.
         payload = "hello"
         expected_block = f"<maistro:memory>\n{payload}\n</maistro:memory>"
         exact_len = len(expected_block)  # 39
 
-        # 1 char short -> dropped (L253 `>` vs `==`, `<`, `<=`, `is`, etc.)
-        seen_tokens.clear()
-        rem_short = await _apply_memory(
-            _SpyPolicy(payload),
-            project_id="",
-            org_id="",
-            run_id="",
-            agent_id="",
-            session_id="",
-            query="",
-            budget_chars=exact_len - 1,
-            system_parts=parts,
-        )
+        # 1 char short -> dropped (`>` vs `==`, `<`, `<=`, `is`, etc.)
+        rem_short = _append_memory_block(payload, budget_chars=exact_len - 1, system_parts=parts)
         assert rem_short == exact_len - 1 and parts == []
 
-        # Exact fit -> appended and remaining == 0 (L253 `>` vs `>=`, `!=`, `is not`)
-        rem_exact = await _apply_memory(
-            _SpyPolicy(payload),
-            project_id="",
-            org_id="",
-            run_id="",
-            agent_id="",
-            session_id="",
-            query="",
-            budget_chars=exact_len,
-            system_parts=parts,
-        )
+        # Exact fit -> appended and remaining == 0 (`>` vs `>=`, `!=`, `is not`)
+        rem_exact = _append_memory_block(payload, budget_chars=exact_len, system_parts=parts)
         assert rem_exact == 0 and parts == [expected_block]
 
-        # Larger non-multiple budget (77 -> 77 // 4 == 19, remaining == 77 - 39 == 38) kills ALL L247 // and L257 - mutations.
+        # Larger budget: remaining == 77 - 39 == 38 kills the `-` mutations.
         parts.clear()
-        seen_tokens.clear()
-        rem_big = await _apply_memory(
-            _SpyPolicy(payload),
-            project_id="",
-            org_id="",
-            run_id="",
-            agent_id="",
-            session_id="",
-            query="",
-            budget_chars=77,
-            system_parts=parts,
-        )
-        assert seen_tokens == [19] and isinstance(seen_tokens[0], int)
+        rem_big = _append_memory_block(payload, budget_chars=77, system_parts=parts)
         assert rem_big == 77 - exact_len
+
+        # Floor division where build asks the policy: 80 - 3 == 77 chars left -> 77 // 4 == 19
+        # tokens (a non-multiple of 4 tells // from /), and the block lands in the prompt.
+        seen_tokens.clear()
+        built = await _build_with(_SpyPolicy(payload), soul="abc", budget_tokens=20)
+        assert seen_tokens == [19] and isinstance(seen_tokens[0], int)
+        assert expected_block in str(built[0]["content"])
 
     def test_apply_learnings_dropped_debug_log_and_exact_count(
         self, caplog: pytest.LogCaptureFixture
@@ -789,23 +741,9 @@ class TestContextBuilderMutationHardening:
             )
         assert not any("exceeds token budget" in r.message for r in caplog.records)
 
-        # L257: budget_chars - len(block) vs budget_chars % len(block).
-        class _StaticPolicy:
-            async def assemble(self, **_kw: Any) -> str:
-                return "mem"
-
+        # budget_chars - len(block) vs budget_chars % len(block).
         parts: list[str] = []
-        rem = await _apply_memory(
-            _StaticPolicy(),
-            budget_chars=80,
-            system_parts=parts,
-            project_id="p",
-            run_id="r",
-            agent_id="a",
-            session_id="s",
-            query="q",
-            org_id="o",
-        )
+        rem = _append_memory_block("mem", budget_chars=80, system_parts=parts)
         # block = "<maistro:memory>\nmem\n</maistro:memory>" (len 38): 80 - 38 == 42, while 80 % 38 == 4.
         assert rem == 80 - len(parts[0]) == 42
 
@@ -822,3 +760,172 @@ class TestContextBuilderMutationHardening:
                 kept_ids=[],
             )
         assert not any("Context budget: dropped" in r.message for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_build_fetches_learnings_and_memory_concurrently_with_deterministic_order() -> None:
+    """Promoted learnings, matched learnings, and episodic memory run concurrently
+    via asyncio.gather while assembling strictly in soul -> promoted -> matched -> memory order.
+
+    All three sources synchronize on a 3-party barrier: sequential execution
+    would deadlock/timeout rather than pass.
+    """
+    arrived = 0
+    all_arrived = asyncio.Event()
+
+    async def _rendezvous() -> None:
+        nonlocal arrived
+        arrived += 1
+        if arrived == 3:
+            all_arrived.set()
+        await asyncio.wait_for(all_arrived.wait(), timeout=2.0)
+
+    class _ConcurrentLearningStore:
+        async def get_promoted(self, **kwargs: Any) -> list[_Learning]:
+            await _rendezvous()
+            return [_Learning(learning="promoted rule", id=11, rca_category="ops")]
+
+        async def find_relevant(self, text: str, **kwargs: Any) -> list[_Learning]:
+            await _rendezvous()
+            return [_Learning(learning="matched rule", id=22)]
+
+    class _ConcurrentPolicy:
+        async def assemble(self, **kwargs: Any) -> str:
+            await _rendezvous()
+            return "episodic fact"
+
+    builder = ContextBuilder()
+    pm = _FakePromptManager({"agent.tester.soul": "SOUL_HEADER"})
+    messages, kept_ids = await builder.build(
+        [{"role": "user", "content": "help me"}],
+        _identity(memory_config={"learnings": True}),
+        prompt_manager=pm,
+        learning_store=_ConcurrentLearningStore(),  # type: ignore[arg-type]
+        context_assembly_policy=_ConcurrentPolicy(),  # type: ignore[arg-type]
+    )
+
+    assert kept_ids == [11, 22]
+    content = str(messages[0]["content"])
+    assert content.index("SOUL_HEADER") < content.index("promoted rule")
+    assert content.index("promoted rule") < content.index("matched rule")
+    assert content.index("matched rule") < content.index("episodic fact")
+
+
+_EPHEMERAL = {"type": "ephemeral"}
+
+
+def test_assemble_places_dynamic_context_after_history_and_before_the_latest_user_turn() -> None:
+    messages = [
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": "answer"},
+        {"role": "user", "content": "second"},
+    ]
+
+    result = _assemble_messages(messages, ["soul", "learnings"], enable_cache_breakpoints=False)
+
+    # The soul and the earlier turns stay a stable prefix; what changes per
+    # turn sits right before the turn it was assembled for.
+    assert result == [
+        {"role": "system", "content": "soul"},
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": "answer"},
+        {"role": "system", "content": "learnings"},
+        {"role": "user", "content": "second"},
+    ]
+
+
+def test_assemble_drops_an_empty_incoming_system_message() -> None:
+    result = _assemble_messages(
+        [{"role": "system", "content": ""}, {"role": "user", "content": "hi"}],
+        ["soul"],
+        enable_cache_breakpoints=False,
+    )
+
+    assert result == [
+        {"role": "system", "content": "soul"},
+        {"role": "user", "content": "hi"},
+    ]
+
+
+def test_cache_breakpoints_leave_a_lone_message_untouched() -> None:
+    lone = [{"role": "user", "content": "hi"}]
+
+    assert _assemble_messages(lone, [], enable_cache_breakpoints=True) == lone
+
+
+def test_cache_breakpoint_lands_on_the_last_turn_before_a_trailing_dynamic_block() -> None:
+    # No user turn, so the dynamic block is the suffix and must stay uncached.
+    result = _assemble_messages(
+        [{"role": "assistant", "content": "earlier answer"}],
+        ["soul", "learnings"],
+        enable_cache_breakpoints=True,
+    )
+
+    assert result == [
+        {
+            "role": "system",
+            "content": [{"type": "text", "text": "soul", "cache_control": _EPHEMERAL}],
+        },
+        {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "earlier answer", "cache_control": _EPHEMERAL}],
+        },
+        {"role": "system", "content": "learnings"},
+    ]
+
+
+def test_cache_breakpoint_on_block_content_marks_only_the_last_block() -> None:
+    blocks = [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]
+
+    result = _assemble_messages(
+        [{"role": "user", "content": "q"}, {"role": "assistant", "content": blocks}],
+        ["soul"],
+        enable_cache_breakpoints=True,
+    )
+
+    assert result[-1]["content"] == [
+        {"type": "text", "text": "a"},
+        {"type": "text", "text": "b", "cache_control": _EPHEMERAL},
+    ]
+    # The caller's own message objects are copied, never edited in place.
+    assert blocks == [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        # A breakpoint the caller already chose is kept exactly as written.
+        [{"type": "text", "text": "a", "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
+        # Nothing to mark: a tool-call turn carries no text, and an empty list no block.
+        None,
+        [],
+    ],
+)
+def test_cache_breakpoint_leaves_marked_or_textless_content_as_it_was(content: Any) -> None:
+    last = {"role": "assistant", "content": content}
+
+    result = _assemble_messages(
+        [{"role": "user", "content": "q"}, last],
+        ["soul"],
+        enable_cache_breakpoints=True,
+    )
+
+    assert result[-1] == {"role": "assistant", "content": content}
+
+
+def test_cache_breakpoints_mark_only_the_stable_prefix_when_no_turn_follows_it() -> None:
+    # Every message after the merged system prefix is itself a system note, so
+    # there is no conversational turn to carry a second breakpoint.
+    result = _assemble_messages(
+        [{"role": "system", "content": "a"}, {"role": "system", "content": "b"}],
+        ["soul"],
+        enable_cache_breakpoints=True,
+    )
+
+    assert result == [
+        {
+            "role": "system",
+            "content": [{"type": "text", "text": "soul\n\na", "cache_control": _EPHEMERAL}],
+        },
+        {"role": "system", "content": "b"},
+    ]

@@ -141,6 +141,16 @@ EXPECTED_TABLES = frozenset(
         # database upgraded through the chain alone must not be expected to
         # hold them.
         "child_profiles",
+        # hive-conductor durable state for multi-pod deployments (080): users,
+        # sessions, profiles, settings, registration policy, the remaining KV
+        # namespaces, and the shared rate-limit windows every replica reads.
+        "conductor_kv_records",
+        "conductor_profiles",
+        "conductor_rate_limit_windows",
+        "conductor_registration_policy",
+        "conductor_sessions",
+        "conductor_settings",
+        "conductor_users",
         # The versioned creative artifact state (#780, 049): the append-only
         # version ledger, its explicit user locks, durable project guidance,
         # and per-branch control rows projected onto canonical execution.

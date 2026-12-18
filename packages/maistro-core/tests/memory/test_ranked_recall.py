@@ -416,7 +416,7 @@ class TestLayer3SpendsItsBudgetOnWholeUnits:
 
 
 class TestTheMemoryBlockIsWholeOrAbsent:
-    """`_apply_memory`'s own edges (AC-3, AC-5)."""
+    """The memory block's own edges in `ContextBuilder.build` (AC-3, AC-5)."""
 
     @pytest.mark.ac("SPEC-244/AC-5")
     async def test_no_policy_wired_adds_no_block(self) -> None:

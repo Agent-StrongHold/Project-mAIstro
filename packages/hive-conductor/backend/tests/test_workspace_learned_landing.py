@@ -101,8 +101,10 @@ def test_landing_suggestion_banner_is_event_driven_and_gates_profile_fetch() -> 
     """LandingSuggestionBanner must not poll GET /v1/profile on a timer.
 
     Regression for continuous ~2s ``GET /v1/profile`` polling on authenticated
-    pages: same-tab localStorage updates propagate via ``LANDING_UI_STATE_EVENT``,
-    and ``loadProfile()`` is only called when local streak state qualifies.
+    pages: the banner's only triggers are the ones
+    ``subscribeLandingSuggestionTriggers`` owns (same-tab localStorage updates
+    propagate via ``LANDING_PATTERN_CHANGED_EVENT``), and ``loadProfile()`` is
+    only called when local streak state qualifies.
     """
     frontend_src = Path(__file__).resolve().parents[2] / "frontend" / "src"
     banner = (frontend_src / "components" / "LandingSuggestionBanner.tsx").read_text(
@@ -111,6 +113,7 @@ def test_landing_suggestion_banner_is_event_driven_and_gates_profile_fetch() -> 
     ui_state = (frontend_src / "lib" / "uiState.ts").read_text(encoding="utf-8")
 
     assert "setInterval" not in banner
-    assert "LANDING_UI_STATE_EVENT" in banner
-    assert "LANDING_UI_STATE_EVENT" in ui_state
+    assert "subscribeLandingSuggestionTriggers(" in banner
+    assert "setInterval" not in ui_state
+    assert "LANDING_PATTERN_CHANGED_EVENT" in ui_state
     assert banner.index("LEARNED_STREAK_MIN") < banner.index("await loadProfile()")

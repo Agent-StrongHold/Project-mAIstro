@@ -6,9 +6,38 @@ starts/stops. All routes access subsystems through ``get_foundation()``.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+import stores
+from routes import auth as auth_routes
+
+from maistro.security.rate_limiter import create_rate_limiter_backend
+from services import interaction_invitations, profile_store, registration_policy, settings_store
+from services import user_credentials as cred_svc
+from services.conductor_persistence import (
+    ConductorStateBackend,
+    PostgresConductorBackend,
+    SqliteConductorBackend,
+    resolve_conductor_database_url,
+    resolve_redis_url,
+)
+from services.dag_run_store import configure_dag_run_store
+from services.data_dir_guard import DataDirRefused, verify_durable_data_dir
+from services.event_fanout import (
+    EventFanout,
+    InProcessFanout,
+    bind_event_fanout_loop,
+    create_event_fanout,
+    set_event_fanout,
+)
+from services.node_metrics_store import configure_store as configure_metrics_store
+from services.node_metrics_store import get_store as get_metrics_store
+from services.node_metrics_store import node_metrics
+from services.node_metrics_store import set_store as set_metrics_store
 
 if TYPE_CHECKING:
     from config import Settings
@@ -31,7 +60,6 @@ def _warn_if_postgrest_profiles_are_being_left_behind() -> None:
     reading it back would be guessing, and guessing wrong would write the guess
     into the durable record. Saying so is the honest half (Codex, #699).
     """
-    import os
 
     if os.environ.get("DEPLOY_TARGET_POSTGREST_URL") or os.environ.get("POSTGREST_URL"):
         logger.warning(
@@ -48,6 +76,9 @@ class Foundation:
     def __init__(self) -> None:
         self.vault: object | None = None
         self.state: object | None = None
+        self.state_backend: ConductorStateBackend | None = None
+        self.rate_limiter: Any | None = None
+        self.event_fanout: EventFanout | None = None
         self.privilege: object | None = None
         self.reactor: object | None = None
         self.vault_available = False
@@ -65,7 +96,6 @@ class Foundation:
         # startup): the alternative to refusing is a Conductor that
         # provisions accounts and accepts vault entries into storage it is
         # about to throw away.
-        from services.data_dir_guard import DataDirRefused, verify_durable_data_dir
 
         try:
             data_dir = verify_durable_data_dir(Path(settings.conductor_data_dir))
@@ -75,9 +105,135 @@ class Foundation:
 
         self._init_vault(settings, data_dir)
         self._init_credentials(data_dir)
-        self._init_state(settings, data_dir)
+        pg_url = resolve_conductor_database_url()
+        if pg_url is not None:
+            await self._init_postgres_state(pg_url)
+        else:
+            self._init_state(settings, data_dir)
+        await self._init_event_fanout(pg_url)
         self._init_privilege(settings, data_dir)
         await self._init_reactor()
+
+    async def _init_event_fanout(self, pg_url: str | None) -> None:
+        """Start the deployment-tier SSE event fanout backend."""
+        bind_event_fanout_loop(asyncio.get_running_loop())
+        pool = (
+            self.state_backend.pool
+            if isinstance(self.state_backend, PostgresConductorBackend)
+            else None
+        )
+        fanout = create_event_fanout(
+            database_url=pg_url,
+            pool=pool,
+            redis_url=resolve_redis_url(),
+        )
+        from services.session_principal_cache import (
+            get_session_principal_cache,
+            wire_session_principal_cache,
+        )
+
+        try:
+            await fanout.start()
+        except Exception as exc:
+            # In-process fanout keeps this pod working, but it cannot hear
+            # another pod's sign-out or permission change, so the short-lived
+            # principal cache would serve those revocations until each entry
+            # ages out. Reading the database on every request instead makes a
+            # revocation take effect at once, at the cost of two joined session
+            # reads per request (one to authorize, one to record activity), for
+            # the life of the process. That is why it says so at ERROR rather
+            # than quietly degrading. It covers revocations that arrive here;
+            # one made on this pod still reaches the others only when their
+            # own cache entries age out.
+            logger.error(
+                "Event fanout (%s) failed to start (%s); falling back to in-process "
+                "fanout and turning the session principal cache off so revocations "
+                "made on other pods still take effect",
+                type(fanout).__name__,
+                exc,
+            )
+            fanout = InProcessFanout()
+            await fanout.start()
+            get_session_principal_cache().configure_ttl(0.0)
+        self.event_fanout = fanout
+        set_event_fanout(fanout)
+
+        wire_session_principal_cache()
+        logger.info("Event fanout started (%s)", type(fanout).__name__)
+
+    def _wire_record_stores(self, persisted: Any) -> None:
+        """Bind stores and single-document record services to ``persisted``."""
+        stores.configure_persistence(persisted)
+        settings_store.configure(settings_store.PersistedSettingsRecordStore(persisted))
+        profile_store.configure(profile_store.PersistedProfileRecordStore(persisted))
+        registration_policy.configure(
+            registration_policy.PersistedRegistrationRecordStore(persisted)
+        )
+        interaction_invitations.configure(
+            interaction_invitations.PersistedInvitationRecordStore(persisted)
+        )
+
+    async def _init_postgres_state(self, database_url: str) -> None:
+        """Initialize multi-pod PostgreSQL durable state and shared rate limiting."""
+        from services.persistence_health import record_init_failure, record_init_success
+
+        backend: PostgresConductorBackend | None = None
+        # What this method rebinds, as it found it. A failure after the stores
+        # are wired must leave exactly that behind (the SQLite path does the
+        # same): stores still pointing at an adapter whose pool has been handed
+        # back are a mixed authority, and /health would not say init failed.
+        previous_persisted = stores._persisted
+        previous_descriptor = stores.persistence_backend_descriptor()
+        previous_settings_store = settings_store._store
+        previous_profiles_store = profile_store._store
+        previous_registration_store = registration_policy._store
+        previous_invitation_store = interaction_invitations._store
+        previous_metrics_store = get_metrics_store()
+        try:
+            backend = PostgresConductorBackend(database_url=database_url)
+            await backend.initialize()
+            sync_adapter = backend.as_sync_store(loop=asyncio.get_running_loop())
+            self._wire_record_stores(sync_adapter)
+            await asyncio.to_thread(stores.initialize_stores)
+            await asyncio.to_thread(configure_dag_run_store, stores.dag_runs)
+            await asyncio.to_thread(configure_metrics_store, node_metrics)
+            _warn_if_postgrest_profiles_are_being_left_behind()
+
+            redis_url = resolve_redis_url()
+            self.rate_limiter = create_rate_limiter_backend(
+                pool=backend.pool,
+                redis_url=redis_url,
+            )
+            auth_routes.configure_auth_rate_limiter(self.rate_limiter)
+
+            self.state_backend = backend
+            self.state_available = True
+            record_init_success()
+            logger.info(
+                "Stores wired to PostgreSQL persistence (rate_limiter=%s)",
+                type(self.rate_limiter).__name__,
+            )
+        except Exception as exc:
+            logger.error("STATE_UNAVAILABLE: PostgreSQL persistence failed (%s)", exc)
+            if backend is not None:
+                try:
+                    await backend.aclose()
+                except Exception as close_exc:
+                    logger.error(
+                        "STATE_UNAVAILABLE: failed to close PostgreSQL backend (%s)",
+                        close_exc,
+                    )
+            stores.configure_persistence(previous_persisted, previous_descriptor)
+            settings_store.reset(store=previous_settings_store)
+            profile_store.reset(store=previous_profiles_store)
+            registration_policy.reset(store=previous_registration_store)
+            interaction_invitations.reset(store=previous_invitation_store)
+            configure_dag_run_store(None)
+            set_metrics_store(previous_metrics_store)
+            record_init_failure(exc)
+            raise RuntimeError(
+                f"STATE_UNAVAILABLE: persistence initialization failed ({exc})"
+            ) from exc
 
     def _init_vault(self, settings: Settings, data_dir: Path) -> None:
         vault_path = settings.conductor_vault_path or str(data_dir / "secrets.age")
@@ -108,7 +264,6 @@ class Foundation:
             )
 
     def _init_credentials(self, data_dir: Path) -> None:
-        from services import user_credentials as cred_svc
 
         cred_svc.init_credential_store(data_dir)
 
@@ -124,14 +279,6 @@ class Foundation:
         # method fails closed (the raise below stops startup), but what it
         # leaves behind must be exactly what it found — each state family back
         # on its one explicit pre-init backend, never a durable/ephemeral mix.
-        import stores
-
-        from services import (
-            interaction_invitations,
-            profile_store,
-            registration_policy,
-            settings_store,
-        )
         from services.persistence_health import record_init_failure, record_init_success
 
         previous_persisted = stores._persisted
@@ -142,6 +289,7 @@ class Foundation:
         previous_invitation_store = interaction_invitations._store
 
         try:
+            # Dynamic import required so unit tests can stub sys.modules["maistro.state"].
             from maistro.state import PersistedStore, State
 
             state = State(db_path=db_path)
@@ -149,9 +297,6 @@ class Foundation:
 
             persisted = PersistedStore(state)
             persisted.initialize()
-
-            from services.settings_store import PersistedSettingsRecordStore
-            from services.settings_store import configure as configure_settings
 
             stores.configure_persistence(
                 persisted,
@@ -167,14 +312,12 @@ class Foundation:
             # put_raw/delete do not return until the State writer commits and
             # raise its failure, so no caller is told a write is durable
             # because it entered the writer queue.
-            configure_settings(PersistedSettingsRecordStore(persisted))
+            settings_store.configure(settings_store.PersistedSettingsRecordStore(persisted))
 
             # After `initialize_stores()`, which is what fills `stores.dag_runs`
             # from SQLite. Building the run store before that would rehydrate
             # from an empty registry and then never look again, so a restart
             # would still show no history -- durable rows, invisible (#697).
-            from services.dag_run_store import configure_dag_run_store
-
             configure_dag_run_store(stores.dag_runs)
 
             # Metrics are a query projection of the canonical Run spine. They
@@ -183,25 +326,18 @@ class Foundation:
             # owned by the service module, not `stores.py`: new durable state is
             # not a row in the cutover retirement ledger, which only grows by
             # declaring stores.py surfaces (#1046).
-            from services.node_metrics_store import configure_store as configure_metrics_store
-            from services.node_metrics_store import node_metrics
-
             configure_metrics_store(node_metrics)
 
-            from services.profile_store import PersistedProfileRecordStore
-            from services.profile_store import configure as configure_profiles
-
-            configure_profiles(PersistedProfileRecordStore(persisted))
+            profile_store.configure(profile_store.PersistedProfileRecordStore(persisted))
             _warn_if_postgrest_profiles_are_being_left_behind()
 
             # The registration policy record rides the same acknowledgement
             # rule as settings and profiles (#313, #1179): the write returns
             # only after the State commit, or an admin's "open" could be
             # acknowledged and then lost.
-            from services.registration_policy import PersistedRegistrationRecordStore
-            from services.registration_policy import configure as configure_registration_policy
-
-            configure_registration_policy(PersistedRegistrationRecordStore(persisted))
+            registration_policy.configure(
+                registration_policy.PersistedRegistrationRecordStore(persisted)
+            )
 
             # Interaction invitations (#2713) ride the same acknowledged-write
             # rule: a token whose redemption marker was acknowledged but not
@@ -216,6 +352,7 @@ class Foundation:
 
             state.flush()
             self.state = state
+            self.state_backend = SqliteConductorBackend(state=state, persisted=persisted)
             self.state_available = True
             # From here the process's durable state is healthy: a prior init
             # failure inside this method (or a retry after one) must not keep
@@ -240,8 +377,6 @@ class Foundation:
             profile_store.reset(store=previous_profiles_store)
             registration_policy.reset(store=previous_registration_store)
             interaction_invitations.reset(store=previous_invitation_store)
-            from services.dag_run_store import configure_dag_run_store
-
             configure_dag_run_store(None)
             record_init_failure(exc)
             raise RuntimeError(
@@ -279,8 +414,23 @@ class Foundation:
     async def stop(self) -> None:
         if self.reactor_available and self.reactor is not None:
             await self.reactor.stop()
+        if self.event_fanout is not None:
+            try:
+                await self.event_fanout.stop()
+            except Exception as exc:
+                logger.warning("Event fanout stop failed (%s)", exc)
+            self.event_fanout = None
+        set_event_fanout(None)
+        bind_event_fanout_loop(None)
+        auth_routes.configure_auth_rate_limiter(None)
+        if self.rate_limiter is not None and hasattr(self.rate_limiter, "aclose"):
+            await self.rate_limiter.aclose()
+            self.rate_limiter = None
         if self.state_available and self.state is not None:
             self.state.close()
+        if isinstance(self.state_backend, PostgresConductorBackend):
+            await self.state_backend.aclose()
+            self.state_backend = None
 
 
 _singleton: Foundation | None = None

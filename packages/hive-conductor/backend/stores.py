@@ -14,9 +14,11 @@ agents seed is demo-mode-only (#840).
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 from uuid import uuid4
 
 from models.backlog import BacklogItem
@@ -229,6 +231,22 @@ def configure_persistence(
         store._persisted = persisted_store
 
 
+_T = TypeVar("_T")
+
+
+async def run_blocking_store_call(fn: Callable[[], _T]) -> _T:
+    """Run synchronous store work from async code without blocking the loop.
+
+    On the PostgreSQL tier the stores are backed by a synchronous adapter that
+    refuses to run on the event loop (it would deadlock it), so the call goes
+    to a worker thread. On every other tier the stores are in-memory or local
+    and the call is made in place, exactly as before.
+    """
+    if getattr(_persisted, "bypass_local_cache", False):
+        return await asyncio.to_thread(fn)
+    return fn()
+
+
 def persistence_backend() -> Any | None:
     """The configured persistence backend, or None when everything is in-memory.
 
@@ -259,13 +277,40 @@ def purge_all_sessions() -> int:
     any session id an attacker read out of the session store stops resolving.
     Every user must log in again. Elevation grants live inside the session
     records, so they are revoked with them.
+
+    The purge also empties this process's session principal cache and sends
+    each affected user a ``session.invalidated`` notice, so other pods drop
+    their cached copies too. A pod the notice does not reach reads the session
+    from the database again within the cache TTL and then refuses it. Both
+    happen even when clearing the store fails part-way, because the rows that
+    were already deleted must stop resolving; the failure is then raised.
     """
     # Share the auth boundary's lock so a purge cannot race a sliding idle
     # update and leave one session valid after the operator revoked it.
     from routes.auth import _SESSION_LOCK
+    from services.event_fanout import publish_user_event
+    from services.session_principal_cache import get_session_principal_cache
 
-    with _SESSION_LOCK:
-        revoked = sessions.clear()
+    owners: set[str] = set()
+    try:
+        with _SESSION_LOCK:
+            owners = {
+                record["user_id"]
+                for record in list(sessions.values())
+                if isinstance(record, dict)
+                and isinstance(record.get("user_id"), str)
+                and record["user_id"]
+            }
+            try:
+                revoked = sessions.clear()
+            finally:
+                # Rows may already be gone when the clear fails part-way, so
+                # the cache is emptied whether or not it finished.
+                get_session_principal_cache().flush()
+    finally:
+        # The same goes for the other pods: tell them whatever happened here.
+        for user_id in sorted(owners):
+            publish_user_event("session.invalidated", user_id, detail={"action": "sessions_purged"})
     logger.warning("sessions_purged count=%d", revoked)
     return revoked
 
@@ -693,7 +738,7 @@ def _seed_memory_entries_b() -> None:
         memory_entries["mem-1"] = MemoryEntry(
             id="mem-1",
             key="default/welcome",
-            value="Hive Conductor stub memory",
+            value="Workshop stub memory",
             namespace="default",
             tags=["seed"],
             embedding=None,
@@ -739,7 +784,7 @@ def seed_chat_for(user_id: str) -> None:
             ChatMessage(
                 id=str(uuid4()),
                 role="assistant",
-                content="Hi — this is stub data from the Hive Conductor API.",
+                content="Hi — this is stub data from the Workshop API.",
                 timestamp=t,
             ),
         ],

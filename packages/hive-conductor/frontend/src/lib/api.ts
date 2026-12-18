@@ -154,6 +154,10 @@ async function request<T>(
   return { data: parsed as T, status: r.status };
 }
 
+// Every call is its own request. Sharing one in-flight GET between callers
+// would answer a read issued after a change with a response from before it,
+// and would turn a retry of a stalled read into a wait on the stalled one;
+// callers that can have two reads in flight sequence the answers themselves.
 export async function apiGet<T>(path: string): Promise<T> {
   const { data } = await request<T>(path, { method: "GET" });
   return data;

@@ -698,14 +698,28 @@ async def test_pool_sizing_kwargs_and_keyword_only_contracts(
     fake_asyncpg.create_pool = create_pool  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "asyncpg", fake_asyncpg)
 
+    monkeypatch.delenv("MAISTRO_DB_STATEMENT_CACHE_SIZE", raising=False)
     tracker = PgStrikeTracker(db_url="postgres://strike")
     limiter = PgRateLimiter(db_url="postgres://limit")
     await tracker._get_pool()
     await limiter._get_pool()
+    # The strike tracker names its prepared-statement cache size explicitly
+    # (MAISTRO_DB_STATEMENT_CACHE_SIZE, default 100 — the driver's own
+    # default), the same knob the shared persistence pool reads.
     assert pool_calls == [
-        {"url": "postgres://strike", "min_size": 1, "max_size": 5},
+        {"url": "postgres://strike", "min_size": 1, "max_size": 5, "statement_cache_size": 100},
         {"url": "postgres://limit", "min_size": 1, "max_size": 5},
     ]
+
+    # An operator's override reaches the tracker's pool.
+    monkeypatch.setenv("MAISTRO_DB_STATEMENT_CACHE_SIZE", "0")
+    await PgStrikeTracker(db_url="postgres://strike-override")._get_pool()
+    assert pool_calls[-1] == {
+        "url": "postgres://strike-override",
+        "min_size": 1,
+        "max_size": 5,
+        "statement_cache_size": 0,
+    }
 
     # Keyword-only contracts on record_violation and both purge_expired methods
     with pytest.raises(TypeError):

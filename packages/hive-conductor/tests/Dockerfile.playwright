@@ -34,6 +34,10 @@ COPY frontend/src/packages/canvas/lib/deckTemplates.ts /tests/frontend/src/packa
 COPY frontend/src/lib/ids.ts /tests/frontend/src/lib/ids.ts
 COPY frontend/src/pages/Backlog.tsx /tests/frontend/src/pages/Backlog.tsx
 COPY frontend/src/components/SetupChecklist.tsx /tests/frontend/src/components/SetupChecklist.tsx
+# SetupChecklist polls through the visibility-aware interval hook; without the
+# COPY its spec's esbuild bundle dies with "Could not resolve
+# ../hooks/useVisibilityInterval". The hook imports only react.
+COPY frontend/src/hooks/useVisibilityInterval.ts /tests/frontend/src/hooks/useVisibilityInterval.ts
 # #1414's toggle spec mounts the real shared.tsx Toggle (the component has no
 # routed consumer to drive); it imports only react, so this is the only
 # frontend file the harness needs. The #1421 workspace skeleton specs bundle

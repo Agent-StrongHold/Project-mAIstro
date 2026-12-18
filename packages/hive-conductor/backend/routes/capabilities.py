@@ -16,11 +16,12 @@ import logging
 from dataclasses import replace
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from middleware.auth import principal_has_permission
 from models.schemas import CapabilitySetting
 from pydantic import BaseModel, ConfigDict
 from services.engine import get_engine
+from services.http_cache import apply_conditional_etag
 from services.request_principal import request_principal
 from starlette.concurrency import run_in_threadpool
 
@@ -70,10 +71,10 @@ async def _slot_view(reg: Any, slot: str) -> dict[str, Any]:
 
 
 @router.get("")
-async def list_capabilities() -> dict[str, Any]:
+async def list_capabilities(request: Request, response: Response) -> Any:
     reg = _registry()
     slots = [await _slot_view(reg, s) for s in sorted(reg.slots())]
-    return {"slots": slots}
+    return apply_conditional_etag(request, response, {"slots": slots})
 
 
 class DiscoverBody(BaseModel):

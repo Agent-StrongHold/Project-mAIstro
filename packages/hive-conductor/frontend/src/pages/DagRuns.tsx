@@ -27,6 +27,8 @@ import type {
   StatusFilter,
 } from "../lib/dagRuns";
 
+import { subscribeVisibilityInterval, useVisibilityInterval } from "../hooks/useVisibilityInterval";
+
 // Hard-laid topology — matches graph/pm_domain.PM_GRAPH_CONFIG for legacy
 // projection event replay when legacy pm_node_* events are present.
 const NODES: { role: string; label: string; col: number; row: number }[] = [
@@ -179,9 +181,9 @@ export default function DagRuns() {
 
   useEffect(() => {
     void loadRuns();
-    const i = setInterval(() => void loadRuns(), 10_000);
-    return () => clearInterval(i);
   }, [loadRuns]);
+
+  useVisibilityInterval(() => void loadRuns(), 10_000);
 
   // The legacy stream does not carry canonical lifecycle/Attempt changes.
   // Re-read the shared inspection seam on a bounded cadence and reconnect;
@@ -243,10 +245,10 @@ export default function DagRuns() {
       }
     };
     void refresh();
-    const interval = setInterval(() => void refresh(), 10_000);
+    const stopPolling = subscribeVisibilityInterval(() => void refresh(), 10_000);
     return () => {
       active = false;
-      clearInterval(interval);
+      stopPolling();
       es?.close();
     };
   }, [selectedRunId]);

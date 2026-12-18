@@ -19,6 +19,7 @@ import maistro.agents.conductor as conductor
 import maistro.config.settings as settings_module
 import maistro.memory.store as memory_store
 import maistro.persistence as persistence
+from maistro.agents.base import drain_background_tasks
 from maistro.agents.types import ConductorOutput
 from maistro.api_versioning import (
     API_VERSIONS,
@@ -35,6 +36,7 @@ from maistro.observability.logging import configure_logging
 from maistro.observability.middleware import RequestIDMiddleware
 from maistro.runs.store_boundary import RunStoreBoundary
 from maistro.security.outbound import configure_outbound_policy, configured_endpoints
+from maistro.security.rate_limiter import create_rate_limiter_backend
 from maistro.tasks.execution import DEFAULT_TASK_LEASE_TTL, TaskAttemptExecutor
 from maistro.tasks.http_contract import (
     IDEMPOTENCY_KEY_HEADER,
@@ -77,8 +79,16 @@ from maistro_server.api.auth import (
     invalid_api_key_entries,
 )
 from maistro_server.api.chat_completions import RUN_ID_HEADER
-from maistro_server.api.middleware import PayloadSizeLimitMiddleware, SecurityHeadersMiddleware
-from maistro_server.api.rate_limit import RateLimitMiddleware
+from maistro_server.api.middleware import (
+    NonSSEGZipMiddleware,
+    PayloadSizeLimitMiddleware,
+    SecurityHeadersMiddleware,
+)
+from maistro_server.api.rate_limit import (
+    RateLimitMiddleware,
+    configure_shared_rate_limit_backend,
+    shared_rate_limit_backend,
+)
 from maistro_server.api.schemas import ErrorDetail, ErrorResponse
 from maistro_server.conductor_agent import CONDUCTOR_AGENT_NAME, ConductorAgent
 from maistro_server.startup import StartupPhase, get_startup_phase, set_startup_phase
@@ -674,6 +684,37 @@ async def _drain_queue_singleton() -> None:
         await logger.awarning("task_receipt_drain_on_shutdown_failed", exc_info=True)
 
 
+def _configure_shared_rate_limiting(spine_pool: Any | None, redis_url: str | None) -> None:
+    """Share rate-limit windows across replicas when the run-store pool exists.
+
+    Without a pool the shared backend is cleared rather than left alone, so a
+    lifespan that has no durable store never inherits the backend an earlier
+    lifespan in the same interpreter installed.
+    """
+    if spine_pool is None:
+        configure_shared_rate_limit_backend(None)
+        return
+    configure_shared_rate_limit_backend(
+        create_rate_limiter_backend(pool=spine_pool, redis_url=redis_url or None)
+    )
+
+
+async def _release_shared_rate_limiting() -> None:
+    """Uninstall the shared rate-limit backend and close what it owns.
+
+    The backend holds the run-store pool (or its own Redis client), and that
+    pool is closed with the container at shutdown. Leaving the backend
+    installed would have the middleware of any later lifespan in this
+    interpreter evaluate limits against a pool that no longer exists; it falls
+    back to its own in-memory limiter once the shared one is gone.
+    """
+    backend = shared_rate_limit_backend()
+    configure_shared_rate_limit_backend(None)
+    aclose = getattr(backend, "aclose", None)
+    if aclose is not None:
+        await aclose()
+
+
 @asynccontextmanager
 async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Start/stop the background task runner with the app lifecycle."""
@@ -874,9 +915,16 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # engine all still live (#819). Draining composes through lifespan
     # shutdown instead; see the `finally` block and `SHUTDOWN_DRAIN_TIMEOUT`.
 
+    # Installed last, immediately before serving: nothing between here and the
+    # `try` can fail, so every installed backend is released by the `finally`
+    # below and a startup that raised earlier never leaves one behind.
+    _configure_shared_rate_limiting(spine_pool, settings.redis_url)
+
     try:
         yield
     finally:
+        # Requests have stopped; drop the shared limiter before its pool closes.
+        await _teardown_phase("rate_limit_backend_release", _release_shared_rate_limiting)
         # Stop before draining the runner and dropping the spine, so a tick
         # cannot reclaim against a store this process is tearing down.
         await stop_abandoned_attempt_recovery()
@@ -895,6 +943,11 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
             # Best-effort and bounded (#2249): a wedged usage-log flush or a
             # container release stuck on a draining store connection must not
             # hold the shutdown open past the process's grace period.
+            # Deferred post-turn work (outcome and learning writes) lands
+            # first, as its own phase: it records usage and writes through the
+            # stores the next two phases release, and sharing `aclose`'s
+            # budget would let a slow extraction starve the release itself.
+            await _teardown_phase("post_turn_drain", drain_background_tasks)
             await _teardown_phase("usage_log_flush", container.flush_usage_log)
             await _teardown_phase("container_aclose", container.aclose)
 
@@ -1054,6 +1107,10 @@ app.add_middleware(
         "/a2a",
     ),
 )
+
+# Non-SSE gzip compression — compresses JSON/text responses >= 1 KB while
+# strictly passing `text/event-stream` and already-encoded payloads untouched.
+app.add_middleware(NonSSEGZipMiddleware)
 
 # Security headers — the true outermost middleware (added last), so headers
 # land on every response, including early rejections from the middlewares

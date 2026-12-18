@@ -13,6 +13,7 @@ import json
 import logging
 import os
 from collections.abc import AsyncIterator, Collection
+from pathlib import Path
 from typing import Any
 
 from adapters.llm_http import HttpOpenAIProtocolLLM
@@ -44,6 +45,7 @@ from services.chat_gate import (
     refusal_content,
 )
 from services.chat_runs import RETRY_AFTER_SECONDS
+from services.event_fanout import publish_user_event_async
 from services.owned_records import Owner, owned_memory_entries
 from services.secrets import litellm_api_key as _resolve_litellm_api_key
 from services.tool_primitives import (
@@ -1678,21 +1680,34 @@ async def _tool_create_dashboard_widget(
     }
 
 
+_JSON_FILE_CACHE: dict[Path, tuple[int, int, Any]] = {}
+
+
+async def _load_cached_json_file(path: Path) -> Any:
+    """Load and parse a static JSON data file, cached by (mtime_ns, size)."""
+    stat = await asyncio.to_thread(path.stat)
+    key = (stat.st_mtime_ns, stat.st_size)
+    cached = _JSON_FILE_CACHE.get(path)
+    if cached is not None and cached[0] == key[0] and cached[1] == key[1]:
+        return cached[2]
+    raw = await asyncio.to_thread(path.read_text, encoding="utf-8")
+    parsed = json.loads(raw)
+    _JSON_FILE_CACHE[path] = (key[0], key[1], parsed)
+    return parsed
+
+
 # Tool name (and aliases) → handler. Unknown tools fall back to poll_jira.
 async def _tool_suggest_widgets(
     args: dict[str, Any], user_id: str, jira_pat: str | None
 ) -> dict[str, Any]:
     """Search 1500+ verified widget configs that match the user's needs."""
-    import json as _json
-    from pathlib import Path
-
     source = args.get("source", "")
     display = args.get("display", "")
     table = args.get("table", "")
 
     configs_path = Path(__file__).parent.parent / "data" / "verified_widget_configs.json"
     try:
-        all_configs = _json.loads(configs_path.read_text())
+        all_configs = await _load_cached_json_file(configs_path)
     except Exception:
         return {"error": "Config database not found"}
 
@@ -2126,15 +2141,12 @@ async def _tool_suggest_workflows(
     args: dict[str, Any], user_id: str, jira_pat: str | None
 ) -> dict[str, Any]:
     """Search 100+ verified DAG workflow configs."""
-    import json as _json
-    from pathlib import Path
-
     category = args.get("category", "")
     keyword = args.get("keyword", "").lower()
 
     path = Path(__file__).parent.parent / "data" / "verified_dag_configs.json"
     try:
-        all_dags = _json.loads(path.read_text())
+        all_dags = await _load_cached_json_file(path)
     except Exception:
         return {"error": "DAG config database not found"}
 
@@ -3488,7 +3500,7 @@ async def _tool_profile_set(
         # Off the loop: a profile write waits inside the acknowledged `put_raw`
         # (a `State.submit_sync`) for the writer thread to commit, and this
         # runs inside the chat request's own task.
-        await asyncio.to_thread(profile_store.set_field, user_id, field, value)
+        record = await asyncio.to_thread(profile_store.set_field, user_id, field, value)
     except PreferenceValueError as exc:
         return {"error": str(exc)}
     except profile_store.ProfilePersistenceError as exc:
@@ -3506,6 +3518,12 @@ async def _tool_profile_set(
         value=value,
         source="agent",
     )
+    await publish_user_event_async(
+        "profile.updated",
+        user_id,
+        version=str(record.revision),
+        detail={"op": "tool_set", "field": str(field)[:64]},
+    )
     return {"updated": True, "field": field, "value": value}
 
 
@@ -3519,11 +3537,17 @@ async def _tool_profile_delete(
     if not field:
         return {"error": "field required"}
     try:
-        await asyncio.to_thread(profile_store.delete_field, user_id, field)
+        record = await asyncio.to_thread(profile_store.delete_field, user_id, field)
     except KeyError:
         return {"error": f"field '{field}' not found"}
     except profile_store.ProfilePersistenceError as exc:
         return {"error": f"profile not saved: {exc}"}
+    await publish_user_event_async(
+        "profile.updated",
+        user_id,
+        version=str(record.revision),
+        detail={"op": "tool_delete", "field": str(field)[:64]},
+    )
     return {"deleted": True, "field": field}
 
 
@@ -3732,9 +3756,15 @@ async def _tool_favorite_model(
     profile["hidden_models"] = hidden
     profile["task_models"] = task_models
     try:
-        await asyncio.to_thread(profile_store.save, user_id, profile)
+        record = await asyncio.to_thread(profile_store.save, user_id, profile)
     except profile_store.ProfilePersistenceError as exc:
         return {"error": f"profile not saved: {exc}"}
+    await publish_user_event_async(
+        "profile.updated",
+        user_id,
+        version=str(record.revision),
+        detail={"op": "favorite_model"},
+    )
     return {"updated": True, "favorites": favorites, "hidden": hidden, "task_models": task_models}
 
 

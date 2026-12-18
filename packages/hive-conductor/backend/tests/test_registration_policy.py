@@ -21,6 +21,7 @@ would run the real lifespan, which starts a Foundation against the host.
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import multiprocessing
@@ -38,6 +39,11 @@ from fastapi.testclient import TestClient
 _BACKEND = pathlib.Path(__file__).resolve().parents[1]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
+_TESTS = pathlib.Path(__file__).resolve().parent
+if str(_TESTS) not in sys.path:
+    sys.path.insert(0, str(_TESTS))
+
+from _scaling_pg_double import pg_conductor  # noqa: E402
 
 pytestmark = [pytest.mark.contract("behavioral")]
 
@@ -132,14 +138,16 @@ def _durable_registration_worker(db_path: str, barrier: Any, outcomes: Any, work
     )
     response = Response()
     try:
-        auth_routes.register(
-            auth_routes.RegisterBody(
-                username="cross-process-name",
-                password="securepass1",
-                confirm_password="securepass1",
-            ),
-            request,
-            response,
+        asyncio.run(
+            auth_routes.register(
+                auth_routes.RegisterBody(
+                    username="cross-process-name",
+                    password="securepass1",
+                    confirm_password="securepass1",
+                ),
+                request,
+                response,
+            )
         )
     except HTTPException as exc:
         outcomes.put(exc.status_code)
@@ -1489,6 +1497,94 @@ class TestPersistedSetupMarkerBoundary:
 
         class _Persisted:
             _state = _State()  # no callable flush, no get_raw
+
+        original_persisted = stores.sessions._persisted
+        stores.sessions._persisted = _Persisted()
+        try:
+            with pytest.raises(RuntimeError, match="no acknowledgement boundary"):
+                setup_routes._flush_setup_marker({"admin_username": "admin"})
+        finally:
+            stores.sessions._persisted = original_persisted
+
+    async def test_marker_written_to_postgres_is_acknowledged_by_reading_it_back(self) -> None:
+        """PostgreSQL commits before the write returns, so there is no queue
+        to drain: the acknowledgement is the marker read back from the store."""
+        import stores
+        from routes import setup as setup_routes
+
+        config = {"completed_at": "now", "admin_username": "admin", "deployment": "cluster"}
+
+        def _write_then_acknowledge() -> None:
+            stores.sessions[setup_routes._SETUP_KEY] = config
+            setup_routes._flush_setup_marker(config)
+
+        async with pg_conductor() as pg:
+            # As the setup route does: from a worker thread, not the event loop.
+            await asyncio.to_thread(_write_then_acknowledge)
+
+            stored = await pg.backend.get_raw("sessions", setup_routes._SETUP_KEY)
+            assert stored is not None
+            assert json.loads(stored) == config
+
+    async def test_postgres_marker_is_acknowledged_whatever_order_its_keys_come_back_in(
+        self,
+    ) -> None:
+        """JSONB does not preserve key order, so the comparison cannot be textual."""
+        from routes import setup as setup_routes
+
+        config = {"completed_at": "now", "admin_username": "admin", "deployment": "cluster"}
+        reordered = json.dumps(dict(reversed(list(config.items()))))
+        assert reordered != json.dumps(config)
+
+        async with pg_conductor() as pg:
+            await pg.backend.put_raw("sessions", setup_routes._SETUP_KEY, reordered)
+
+            await asyncio.to_thread(setup_routes._flush_setup_marker, config)
+
+    @pytest.mark.parametrize(
+        "stored",
+        [None, {"completed_at": "now", "admin_username": "someone-else"}],
+        ids=["missing", "different-owner"],
+    )
+    async def test_postgres_marker_that_does_not_match_is_not_acknowledged(
+        self, stored: dict[str, Any] | None
+    ) -> None:
+        from routes import setup as setup_routes
+
+        config = {"completed_at": "now", "admin_username": "admin"}
+
+        async with pg_conductor() as pg:
+            if stored is not None:
+                await pg.backend.put_raw("sessions", setup_routes._SETUP_KEY, json.dumps(stored))
+
+            with pytest.raises(RuntimeError, match="not acknowledged"):
+                await asyncio.to_thread(setup_routes._flush_setup_marker, config)
+
+    def test_postgres_marker_that_reads_back_unparseable_is_not_acknowledged(self) -> None:
+        import stores
+        from routes import setup as setup_routes
+
+        class _Persisted:
+            backend_kind = "postgres"
+
+            @staticmethod
+            def get_raw(store_name: str, key: str) -> str:
+                return '{"completed_at": "now", "admin_usern'
+
+        original_persisted = stores.sessions._persisted
+        stores.sessions._persisted = _Persisted()
+        try:
+            with pytest.raises(RuntimeError, match="not acknowledged"):
+                setup_routes._flush_setup_marker({"admin_username": "admin"})
+        finally:
+            stores.sessions._persisted = original_persisted
+
+    def test_postgres_backend_that_cannot_read_back_has_no_boundary(self) -> None:
+        import stores
+        from routes import setup as setup_routes
+
+        class _Persisted:
+            backend_kind = "postgres"  # and no get_raw
 
         original_persisted = stores.sessions._persisted
         stores.sessions._persisted = _Persisted()

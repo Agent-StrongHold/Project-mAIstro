@@ -12,11 +12,9 @@ from __future__ import annotations
 
 import re
 import uuid
+from typing import Any
 
 import structlog
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
-from starlette.requests import Request
-from starlette.responses import Response
 
 from maistro.observability.correlation import bind_execution_context
 
@@ -24,6 +22,8 @@ logger = structlog.get_logger()
 
 REQUEST_ID_HEADER = "X-Request-ID"
 """The one request-correlation header name, for this middleware and its callers."""
+
+_REQUEST_ID_HEADER_BYTES = REQUEST_ID_HEADER.lower().encode("latin-1")
 
 REQUEST_ID_MAX_LENGTH = 128
 """Maximum accepted length of a client-supplied request ID."""
@@ -49,36 +49,57 @@ def _effective_request_id(candidates: list[str]) -> str:
     return uuid.uuid4().hex[:12]
 
 
-class RequestIDMiddleware(BaseHTTPMiddleware):
-    """Attach a safe request ID and propagate it through response metadata.
+class RequestIDMiddleware:
+    """Pure-ASGI middleware attaching a safe request ID and response metadata.
 
     Client IDs are preserved only when exactly one header contains 1-128 ASCII
     letters, digits, dots, underscores, or hyphens, including at least one
     letter or digit. Missing, duplicate, or invalid values are replaced with a
     server-generated ID before request state or execution context is bound.
+
+    Implemented as plain ASGI (no ``BaseHTTPMiddleware`` event-loop hop or
+    response-body buffering) so streaming/SSE responses flow straight through
+    and non-HTTP scopes (WebSocket, lifespan) pass through untouched.
     """
 
-    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
         # SECURITY-REVIEW: This client-controlled header must be validated before
         # it can reach request state, logs, spans, events, or the response.
-        request_id = _effective_request_id(request.headers.getlist(REQUEST_ID_HEADER))
+        candidates = [
+            value.decode("latin-1")
+            for key, value in scope.get("headers", ())
+            if key.lower() == _REQUEST_ID_HEADER_BYTES
+        ]
+        request_id = _effective_request_id(candidates)
 
-        # Store on request state for exception handlers
-        request.state.request_id = request_id
+        # Store on Starlette request state dict for downstream handlers and
+        # exception handlers (`request.state.request_id`).
+        state = scope.setdefault("state", {})
+        state["request_id"] = request_id
 
-        # One vocabulary. This used to bind `request_id` straight into
-        # structlog's contextvars, which correlated logs and nothing else: no
-        # span, no event, and no path for the Run ids the request goes on to
-        # create to join it. Binding through the execution context reaches
-        # local logs and events, and `execution_context_processor` still puts
+        request_id_bytes = request_id.encode("latin-1")
+
+        async def send_with_request_id(message: dict[str, Any]) -> None:
+            if message["type"] == "http.response.start":
+                raw_headers = [
+                    (key, value)
+                    for key, value in message.get("headers", ())
+                    if key.lower() != _REQUEST_ID_HEADER_BYTES
+                ]
+                raw_headers.append((_REQUEST_ID_HEADER_BYTES, request_id_bytes))
+                message = {**message, "headers": raw_headers}
+            await send(message)
+
+        # One vocabulary. Binding through the execution context reaches local
+        # logs and events, and `execution_context_processor` still puts
         # `request_id` on every log line (#707). External spans intentionally
         # require stronger provenance than this ambient string context has.
-        #
-        # `clear_contextvars()` went with it. Starlette runs each request in
-        # its own task, whose context is a copy, so there was nothing left
-        # behind by a previous request to clear -- and clearing wiped bindings
-        # an outer middleware had deliberately made.
         with bind_execution_context(request_id=request_id):
-            response = await call_next(request)
-        response.headers[REQUEST_ID_HEADER] = request_id
-        return response
+            await self.app(scope, receive, send_with_request_id)

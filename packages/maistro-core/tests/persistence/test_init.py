@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -96,6 +97,56 @@ class TestGetPool:
             second = await get_pool("postgres://user:pass@host/db")
         assert first is second
         mock_create.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_reads_pool_sizing_env_vars_and_honors_explicit_overrides(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("MAISTRO_DB_POOL_MIN_SIZE", "4")
+        monkeypatch.setenv("MAISTRO_DB_POOL_MAX_SIZE", "16")
+        fake_pool = FakePool(FakeConnection())
+        with patch(
+            "maistro.persistence.asyncpg.create_pool",
+            new=AsyncMock(return_value=fake_pool),
+        ) as mock_create:
+            await get_pool("postgres://user:pass@host/env_db")
+            _, kwargs = mock_create.call_args
+            assert kwargs["min_size"] == 4
+            assert kwargs["max_size"] == 16
+
+            await get_pool("postgres://user:pass@host/override_db", min_size=1, max_size=7)
+            _, override_kwargs = mock_create.call_args
+            assert override_kwargs["min_size"] == 1
+            assert override_kwargs["max_size"] == 7
+
+    @pytest.mark.asyncio
+    async def test_unusable_pool_env_values_are_reported_and_replaced_by_defaults(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        monkeypatch.setenv("MAISTRO_DB_POOL_MIN_SIZE", "lots")
+        monkeypatch.setenv("MAISTRO_DB_POOL_MAX_SIZE", "-4")
+        monkeypatch.setenv("MAISTRO_DB_STATEMENT_CACHE_SIZE", "   ")
+        fake_pool = FakePool(FakeConnection())
+        with (
+            caplog.at_level(logging.WARNING, logger="maistro.persistence"),
+            patch(
+                "maistro.persistence.asyncpg.create_pool",
+                new=AsyncMock(return_value=fake_pool),
+            ) as mock_create,
+        ):
+            await get_pool("postgres://user:pass@host/bad_env_db")
+
+        # A typo in the environment must not take the service down or size the
+        # pool to nonsense: each bad value falls back, and says which one.
+        _, kwargs = mock_create.call_args
+        assert kwargs["min_size"] == persistence_module.DEFAULT_DB_POOL_MIN_SIZE
+        assert kwargs["max_size"] == persistence_module.DEFAULT_DB_POOL_MAX_SIZE
+        assert kwargs["statement_cache_size"] == 100
+        messages = [record.getMessage() for record in caplog.records]
+        assert any(
+            "invalid integer" in m and "MAISTRO_DB_POOL_MIN_SIZE='lots'" in m for m in messages
+        )
+        assert any("negative value" in m and "MAISTRO_DB_POOL_MAX_SIZE=-4" in m for m in messages)
 
 
 class TestClosePool:

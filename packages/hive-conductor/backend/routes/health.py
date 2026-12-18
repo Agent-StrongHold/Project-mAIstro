@@ -341,8 +341,15 @@ def _persistence_status() -> dict:
         backend = persistence_backend()
         configured = backend is not None
         descriptor = persistence_backend_descriptor()
+        ack_mode = (
+            "postgres-commit"
+            if configured and getattr(backend, "backend_kind", None) == "postgres"
+            else "state-commit"
+            if configured
+            else "process-memory"
+        )
         return {
-            "ack": "state-commit" if configured else "process-memory",
+            "ack": ack_mode,
             "backend": dict(descriptor) if descriptor is not None else None,
             "families": {
                 "model_json_stores": "durable-ack" if configured else "memory",

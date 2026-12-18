@@ -97,17 +97,23 @@
       "disposition": "permanent",
       "reason": "Design content authoring scoped to the caller's workspace; no deployment-wide config or cross-principal mutation."
     },
-    "/v1/evolution": {
-      "permission": "rsi.execute",
-      "owner": "@BlakeMatthews-dev",
-      "disposition": "permanent",
-      "reason": "The evolution tournament is the self-improvement loop's other door; GET and POST require rsi.execute."
-    },
     "/v1/eval-judge": {
       "permission": "eval.score",
       "owner": "@BlakeMatthews-dev",
       "disposition": "permanent",
       "reason": "Method split (#2470): the scoring POST is an evaluated-effect mutation - it launches a billed model call and writes the shared verdict evidence the optimizer ranks on - so it requires the eval.score capability in _PROTECTED_OPS plus the in-route canonical initiator/administrator gate and terminality check in routes/eval_judge. Verdict reads stay the #1174 in-route Workspace-scoped read (the GET carve-out in authorization.required_permission), like /v1/dag-runs."
+    },
+    "/v1/events": {
+      "exempt_reason": "authenticated-only",
+      "owner": "@BlakeMatthews-dev",
+      "disposition": "permanent",
+      "reason": "GET /v1/events/stream is a per-user server-sent-events channel of cache-invalidation notices (profile.updated, permissions.changed, session.invalidated); the route keys the subscription on the authenticated principal's own user_id, carries no payload beyond event type and version, and has no mutating surface."
+    },
+    "/v1/evolution": {
+      "permission": "rsi.execute",
+      "owner": "@BlakeMatthews-dev",
+      "disposition": "permanent",
+      "reason": "The evolution tournament is the self-improvement loop's other door; GET and POST require rsi.execute."
     },
     "/v1/harness": {
       "permission": "harness.execute",

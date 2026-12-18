@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useVisibilityInterval } from "../hooks/useVisibilityInterval";
 import { apiGet, apiPost } from "../lib/api";
+import { useEventStreamConnected, useEventStreamSubscription } from "./EventStreamContext";
 
 export type Capability = {
   assigned: boolean;
@@ -70,12 +72,21 @@ export function AuthorizationProvider({ children }: { children: ReactNode }) {
     void refresh();
     const onFocus = () => void refresh();
     window.addEventListener("focus", onFocus);
-    const interval = window.setInterval(() => void refresh(), 30_000);
     return () => {
       window.removeEventListener("focus", onFocus);
-      window.clearInterval(interval);
     };
   }, [refresh]);
+
+  const eventStreamConnected = useEventStreamConnected();
+  useVisibilityInterval(() => void refresh(), 30_000, { enabled: !eventStreamConnected });
+
+  useEventStreamSubscription("permissions.changed", () => {
+    void refresh();
+  });
+
+  useEventStreamSubscription("session.invalidated", () => {
+    void refresh();
+  });
 
   const value = useMemo<AuthorizationContextValue>(() => ({
     snapshot,

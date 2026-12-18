@@ -75,6 +75,23 @@ def _isolate_credential_store(tmp_path: Path):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_session_principal_cache_ttl():
+    """Put the process-wide session cache's TTL back after each test.
+
+    Starting the foundation against a fanout that cannot start turns the cache
+    off for the life of the process, which is right in production and a leak
+    in a test run: one startup test would otherwise leave every later test that
+    relies on the cache with a TTL of zero.
+    """
+    from services.session_principal_cache import get_session_principal_cache
+
+    cache = get_session_principal_cache()
+    saved = cache._ttl
+    yield
+    cache._ttl = saved
+
+
+@pytest.fixture(autouse=True)
 def _isolate_persona_authoring_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     """Redirect wizard-authored persona templates to tmp_path."""
     import services.persona_authoring as persona_authoring

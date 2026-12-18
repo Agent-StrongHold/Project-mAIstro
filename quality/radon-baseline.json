@@ -125,32 +125,12 @@
     {
       "key": "packages/maistro-core/src/maistro/agents/base.py::Agent._handle_traced",
       "path": "packages/maistro-core/src/maistro/agents/base.py",
-      "line": 345,
+      "line": 422,
       "name": "_handle_traced",
       "classname": "Agent",
       "rank": "C",
-      "complexity": 17,
+      "complexity": 15,
       "rationale": "Renamed from Agent.handle when H9 split the try/except/finally wrapper out into handle(); the 19 split into 17 here plus 10 in the new handle() wrapper, so this entry is the larger half rather than a net reduction. Still a Phase 18 code-health hotspot tracked under SPEC-264 - the ratchet is now set at 17."
-    },
-    {
-      "key": "packages/maistro-core/src/maistro/agents/context_builder.py::ContextBuilder",
-      "path": "packages/maistro-core/src/maistro/agents/context_builder.py",
-      "line": 109,
-      "name": "ContextBuilder",
-      "classname": null,
-      "rank": "C",
-      "complexity": 14,
-      "rationale": "Phase 18 code-health sweep backlog; tracked under SPEC-264 pending a per-function remediation spec."
-    },
-    {
-      "key": "packages/maistro-core/src/maistro/agents/context_builder.py::ContextBuilder.build",
-      "path": "packages/maistro-core/src/maistro/agents/context_builder.py",
-      "line": 112,
-      "name": "build",
-      "classname": "ContextBuilder",
-      "rank": "C",
-      "complexity": 13,
-      "rationale": "Phase 18 code-health sweep backlog; tracked under SPEC-264 pending a per-function remediation spec."
     },
     {
       "key": "packages/maistro-core/src/maistro/agents/spawner/spawner.py::Spawner._apply_recipe",

@@ -7,7 +7,12 @@ import logging
 
 import stores
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from middleware.auth import origin_allowed, principal_has_permission, resolve_principal
+from middleware.auth import (
+    origin_allowed,
+    principal_has_permission,
+    resolve_principal,
+    resolve_principal_async,
+)
 from services.dag_execution_scope import (
     DagExecutionScope,
     DagWorkspaceSelectionError,
@@ -23,6 +28,22 @@ logger = logging.getLogger("hive.routes.ws")
 # route here has to authenticate for itself; there is no middleware behind us.
 # 1008 is the RFC 6455 "policy violation" close code.
 _POLICY_VIOLATION = 1008
+
+
+async def _resolve_user(websocket: WebSocket, *, refresh_activity: bool = False) -> dict | None:
+    """Resolve the socket's caller the way the HTTP middleware does.
+
+    On the PostgreSQL tier session lookups are awaited (the synchronous
+    resolver refuses to run on the event loop and would answer "no session" for
+    a live one); elsewhere the synchronous resolver is used as it always was.
+    """
+    cookies = websocket.cookies
+    authorization = websocket.headers.get("authorization")
+    if getattr(stores.persistence_backend(), "bypass_local_cache", False):
+        return await resolve_principal_async(
+            cookies, authorization, refresh_activity=refresh_activity
+        )
+    return resolve_principal(cookies, authorization, refresh_activity=refresh_activity)
 
 
 async def _authenticate(websocket: WebSocket, permission: str | None = None) -> dict | None:
@@ -43,7 +64,7 @@ async def _authenticate(websocket: WebSocket, permission: str | None = None) -> 
     # Resolve identity before touching activity. A denied handshake is not
     # eligible activity: otherwise an unauthorized polling client can slide
     # the session's idle window indefinitely.
-    user = resolve_principal(websocket.cookies, websocket.headers.get("authorization"))
+    user = await _resolve_user(websocket)
     if user is None:
         await websocket.close(code=_POLICY_VIOLATION, reason="Authentication required")
         return None
@@ -63,7 +84,7 @@ async def _refresh_authenticated_activity(
     # on the denial path would let rejected (even mid-handshake-revoked)
     # callers slide the idle window, diverging from the HTTP middleware's
     # resolve -> authorize -> touch ordering.
-    user = resolve_principal(websocket.cookies, websocket.headers.get("authorization"))
+    user = await _resolve_user(websocket)
     if user is None:
         await websocket.close(code=_POLICY_VIOLATION, reason="Authentication required")
         return None
@@ -73,11 +94,7 @@ async def _refresh_authenticated_activity(
     # Authorization passed: the serialized touch re-validates the record under
     # the session lock, so expiry or revocation winning between the check and
     # this touch fails closed rather than accepting stale authorization.
-    user = resolve_principal(
-        websocket.cookies,
-        websocket.headers.get("authorization"),
-        refresh_activity=True,
-    )
+    user = await _resolve_user(websocket, refresh_activity=True)
     if user is None:
         await websocket.close(code=_POLICY_VIOLATION, reason="Authentication required")
         return None
@@ -154,13 +171,26 @@ async def _stream_dag_run(
     websocket: WebSocket, dag_id: str, user: dict, *, scope: DagExecutionScope
 ) -> None:
     await websocket.accept()
-    if dag_id not in stores.dags:
+    try:
+        dag = await stores.run_blocking_store_call(lambda: stores.dags.get(dag_id))
+    except Exception as exc:
+        # The lookup is real database work on the PostgreSQL tier; a store that
+        # is slow or down answers the way the rest of this handler does rather
+        # than dropping an accepted socket with no frame.
+        from services.graph_runner import public_failure
+
+        logger.warning("dag_lookup_failed dag_id=%s", dag_id, exc_info=exc)
+        with contextlib.suppress(Exception):
+            await websocket.send_json({"status": "failed", "error": public_failure(exc)})
+            await websocket.close()
+        return
+    if dag is None:
         await websocket.send_json({"error": "dag not found"})
         await websocket.close()
         return
 
     try:
-        await _stream_canonical_run(websocket, dag_id=dag_id, scope=scope)
+        await _stream_canonical_run(websocket, dag_id=dag_id, dag=dag, scope=scope)
     except WebSocketDisconnect:
         pass
     except Exception as exc:
@@ -177,7 +207,7 @@ async def _stream_dag_run(
 
 
 async def _stream_canonical_run(
-    websocket: WebSocket, *, dag_id: str, scope: DagExecutionScope
+    websocket: WebSocket, *, dag_id: str, dag: dict, scope: DagExecutionScope
 ) -> None:
     """Stream one canonical Run live and record the projection POST /v1/dags/{id}/run records.
 
@@ -195,7 +225,7 @@ async def _stream_canonical_run(
 
     recorder = LiveRunProjection(dag_id=dag_id, scope=scope)
     async for event in execute_dag_streaming(
-        stores.dags[dag_id],
+        dag,
         scope=scope,
         execution_mode="interactive",
         on_event=recorder.record_event,

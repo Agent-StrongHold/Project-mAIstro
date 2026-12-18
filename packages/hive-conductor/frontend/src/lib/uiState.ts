@@ -57,12 +57,16 @@ export const LANDING_NAV_PATTERN_KEY = "hive_landing_nav_pattern";
 /** JSON string[] of paths whose landing suggestion was dismissed. */
 export const LANDING_SUGGESTION_SUPPRESSED_KEY = "hive_landing_suggestion_suppressed";
 
-/** Same-tab DOM event emitted whenever learned-landing UI state changes. */
-export const LANDING_UI_STATE_EVENT = "hive:landing-ui-state-changed";
+/** Same-tab DOM event emitted whenever learned-landing UI state changes:
+ * the hop streak is written or cleared, a suggestion is suppressed, the owned
+ * keys are cleared (sign-out, account switch), or the Profile page saves a
+ * default landing. `storage` events only reach *other* tabs, so this is what
+ * lets the banner in the writing tab react without a timer. */
+export const LANDING_PATTERN_CHANGED_EVENT = "hive:landing-pattern-changed";
 
 export function notifyLandingUiStateChanged(): void {
   if (typeof window === "undefined") return;
-  window.dispatchEvent(new Event(LANDING_UI_STATE_EVENT));
+  window.dispatchEvent(new Event(LANDING_PATTERN_CHANGED_EVENT));
 }
 
 const OWNER_KEY = "hive_ui_state_owner";
@@ -189,6 +193,16 @@ export function writeLandingNavPattern(pattern: LandingNavPattern): void {
   }
 }
 
+/** Forget the hop streak, e.g. once its proposal was accepted. */
+export function clearLandingNavPattern(): void {
+  try {
+    localStorage.removeItem(LANDING_NAV_PATTERN_KEY);
+    notifyLandingUiStateChanged();
+  } catch {
+    // Storage unavailable — nothing was kept.
+  }
+}
+
 export function readSuppressedLandingSuggestions(): Set<string> {
   const raw = read(LANDING_SUGGESTION_SUPPRESSED_KEY);
   if (!raw) return new Set();
@@ -217,6 +231,78 @@ export function suppressLandingSuggestion(path: string): void {
   } catch {
     // ignore
   }
+}
+
+/** The slice of `window` the landing-suggestion triggers need. */
+export interface LandingTriggerWindow {
+  addEventListener(type: string, listener: (event: Event) => void): void;
+  removeEventListener(type: string, listener: (event: Event) => void): void;
+  setTimeout(handler: () => void, timeout?: number): number; // DevSkim: ignore DS172411 until 2027-12-31 — type signature only; the handler is a function, never a string
+  clearTimeout(id: number): void;
+}
+
+/** The slice of `document` the landing-suggestion triggers need. */
+export interface LandingTriggerDocument {
+  readonly hidden: boolean;
+  addEventListener(type: "visibilitychange", listener: () => void): void;
+  removeEventListener(type: "visibilitychange", listener: () => void): void;
+}
+
+/** A `storage` event that can change what the banner should show: one of the
+ * two landing keys, or a whole-storage clear (which reports a null key). */
+function isLandingStorageKey(key: string | null): boolean {
+  return (
+    key === null ||
+    key === LANDING_NAV_PATTERN_KEY ||
+    key === LANDING_SUGGESTION_SUPPRESSED_KEY
+  );
+}
+
+/** Call `onRefresh` whenever the learned-landing proposal may have changed,
+ * and never on a timer: once on the next tick after subscribing, on the
+ * same-tab `LANDING_PATTERN_CHANGED_EVENT`, on a cross-tab `storage` event
+ * for a landing key, and when the tab comes back from hidden (a tab that was
+ * in the background may have missed any of the others). Returns the cleanup
+ * that detaches every listener. `env` exists so a test can pass stand-ins. */
+export function subscribeLandingSuggestionTriggers(
+  onRefresh: () => void,
+  env?: { win?: LandingTriggerWindow; doc?: LandingTriggerDocument },
+): () => void {
+  const win: LandingTriggerWindow | undefined =
+    env?.win ?? (typeof window !== "undefined" ? window : undefined);
+  const doc: LandingTriggerDocument | undefined =
+    env?.doc ?? (typeof document !== "undefined" ? document : undefined);
+  if (!win) return () => {};
+
+  let wasHidden = doc ? doc.hidden : false;
+  // Deferred so a caller's first refresh is not synchronous in its effect body.
+  const boot = win.setTimeout(() => onRefresh(), 0); // DevSkim: ignore DS172411 until 2027-12-31 — fixed callback, no string or request data reaches the timer
+  const onStorage = (event: Event) => {
+    if (isLandingStorageKey((event as StorageEvent).key ?? null)) onRefresh();
+  };
+  const onPatternChanged = () => onRefresh();
+  const onVisibilityChange = () => {
+    if (!doc) return;
+    if (doc.hidden) {
+      wasHidden = true;
+      return;
+    }
+    if (wasHidden) {
+      wasHidden = false;
+      onRefresh();
+    }
+  };
+
+  win.addEventListener("storage", onStorage);
+  win.addEventListener(LANDING_PATTERN_CHANGED_EVENT, onPatternChanged);
+  doc?.addEventListener("visibilitychange", onVisibilityChange);
+
+  return () => {
+    win.clearTimeout(boot);
+    win.removeEventListener("storage", onStorage);
+    win.removeEventListener(LANDING_PATTERN_CHANGED_EVENT, onPatternChanged);
+    doc?.removeEventListener("visibilitychange", onVisibilityChange);
+  };
 }
 
 function readProjectActiveViewsMap(): Record<string, string> {

@@ -257,7 +257,18 @@ class TestTheProcessStoreIsInstalledPerStart:
 
         source = pathlib.Path(engine_module.__file__).read_text(encoding="utf-8")
 
-        assert "reset_store()" in source
+        # Called directly, or handed to a worker thread: start runs on the
+        # event loop, and a store bound to PostgreSQL may not be read from it.
+        installs = [
+            node
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Call)
+            and any(
+                isinstance(ref, ast.Name) and ref.id == "reset_store"
+                for ref in (node.func, *node.args)
+            )
+        ]
+        assert installs, "EngineService no longer installs a fresh metrics store at start"
 
 
 def _current_store() -> NodeMetricsStore:

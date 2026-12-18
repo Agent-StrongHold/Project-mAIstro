@@ -17,13 +17,17 @@ env vars — following the `_make_app` pattern in tests/api/test_auth.py.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI, Response
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from maistro.config.settings import get_settings
 from maistro.observability.metrics import (
@@ -31,11 +35,15 @@ from maistro.observability.metrics import (
     http_requests_total,
     maistro_request_duration_seconds,
 )
+from maistro.security.rate_limiter import InMemoryRateLimiter
 from maistro.tasks.http_contract import DELEGATION_HEADER, sign_delegation_context
 from maistro_server.api import auth as auth_module
 from maistro_server.api import rate_limit as rate_limit_mod
 from maistro_server.api.auth import build_auth_providers
-from maistro_server.api.rate_limit import RateLimitMiddleware, _match_route_template
+from maistro_server.api.rate_limit import (
+    RateLimitMiddleware,
+    _match_route_template_for_scope,
+)
 
 
 def _make_app() -> FastAPI:
@@ -878,11 +886,113 @@ class TestRateLimitExactContracts:
         assert client.get("/exact-dur").status_code == 429
         assert _sum_for("/exact-dur", "4xx") - before_429 == pytest.approx(7.0)
 
-        # _match_route_template catches unexpected errors and returns "unrouted"
+        # _match_route_template_for_scope catches unexpected errors and returns "unrouted"
         class _BrokenApp:
             @property
             def routes(self) -> list[object]:
                 raise RuntimeError("broken route table")
 
-        broken_req = SimpleNamespace(app=_BrokenApp(), scope={})
-        assert _match_route_template(broken_req) == "unrouted"  # type: ignore[arg-type]
+        assert _match_route_template_for_scope(_BrokenApp(), {}) == "unrouted"
+
+
+class TestRateLimitPureASGIStreaming:
+    def test_is_pure_asgi_middleware(self) -> None:
+        assert not issubclass(RateLimitMiddleware, BaseHTTPMiddleware)
+
+    async def test_streaming_response_delivers_chunks_without_buffering(self) -> None:
+        first_delivered = asyncio.Event()
+        app = FastAPI()
+
+        @app.get("/sse")
+        async def sse() -> StreamingResponse:
+            async def gen() -> Any:
+                yield b"data: 1\n\n"
+                await asyncio.wait_for(first_delivered.wait(), timeout=2.0)
+                yield b"data: 2\n\n"
+
+            return StreamingResponse(gen(), media_type="text/event-stream")
+
+        app.add_middleware(RateLimitMiddleware)
+        sent: list[dict[str, Any]] = []
+
+        async def _receive() -> dict[str, Any]:
+            await asyncio.Event().wait()
+            return {"type": "http.disconnect"}
+
+        async def _send(message: dict[str, Any]) -> None:
+            sent.append(message)
+            if message["type"] == "http.response.body" and message.get("body") == b"data: 1\n\n":
+                first_delivered.set()
+
+        await app(
+            {
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "GET",
+                "scheme": "http",
+                "path": "/sse",
+                "raw_path": b"/sse",
+                "query_string": b"",
+                "headers": [],
+                "client": ("127.0.0.1", 12345),
+                "server": ("testserver", 80),
+            },
+            _receive,
+            _send,
+        )
+
+        body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+        assert body == b"data: 1\n\ndata: 2\n\n"
+
+
+class TestInjectedRateLimiterBackend:
+    def test_two_apps_sharing_one_backend_enforce_cluster_wide_quota(
+        self, tight_limits: None
+    ) -> None:
+
+        shared_backend = InMemoryRateLimiter()
+
+        def _app_with_shared() -> FastAPI:
+            app = FastAPI()
+
+            @app.get("/thing")
+            def thing() -> dict[str, str]:
+                return {"status": "ok"}
+
+            app.add_middleware(RateLimitMiddleware, backend=shared_backend)
+            return app
+
+        pod_a = TestClient(_app_with_shared())
+        pod_b = TestClient(_app_with_shared())
+
+        assert pod_a.get("/thing").status_code == 200
+        assert pod_b.get("/thing").status_code == 200
+        denied = pod_a.get("/thing")
+        assert denied.status_code == 429
+        assert denied.headers["X-RateLimit-Limit"] == "2"
+        assert denied.headers["X-RateLimit-Remaining"] == "0"
+        assert "X-RateLimit-Reset" in denied.headers
+        assert "Retry-After" in denied.headers
+        assert denied.json()["error"]["type"] == "rate_limited"
+
+    def test_injected_backend_enforces_burst_limit(self, monkeypatch: pytest.MonkeyPatch) -> None:
+
+        monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "100")
+        monkeypatch.setenv("RATE_LIMIT_BURST", "1")
+        get_settings.cache_clear()
+
+        shared_backend = InMemoryRateLimiter()
+        app = FastAPI()
+
+        @app.get("/thing")
+        def thing() -> dict[str, str]:
+            return {"status": "ok"}
+
+        app.add_middleware(RateLimitMiddleware, backend=shared_backend)
+        client = TestClient(app)
+
+        assert client.get("/thing").status_code == 200
+        burst_denied = client.get("/thing")
+        assert burst_denied.status_code == 429
+        assert burst_denied.headers["X-RateLimit-Remaining"] == "0"

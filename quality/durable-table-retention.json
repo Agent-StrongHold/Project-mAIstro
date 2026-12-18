@@ -1800,6 +1800,90 @@
       "notes": "Workspace-scoped Workshop Agent delegation grants (#2882). Created by alembic 079 on PostgreSQL and by SqliteWorkshopAgentGrantStore.ensure_schema on SQLite. Historical revoked grants stay durable as security evidence and cascade-delete with their owning Workspace (ON DELETE CASCADE on canonical_workspaces)."
     },
     {
+      "table": "conductor_users",
+      "backends": [
+        "postgres"
+      ],
+      "owner_module": "packages/hive-conductor/backend/services/conductor_persistence.py",
+      "data_class": "customer_pii",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#2921",
+      "notes": "One row per hive-conductor account (username claim plus the account document) for multi-pod deployments. Removed only by the per-key delete the users ModelStore issues; account retention after deactivation is an open owner decision. Created by alembic 081 and by PostgresConductorBackend.initialize (guarded DDL, one definition); PostgreSQL only \u2014 single-node deployments keep this state in the SQLite State store."
+    },
+    {
+      "table": "conductor_sessions",
+      "backends": [
+        "postgres"
+      ],
+      "owner_module": "packages/hive-conductor/backend/services/conductor_persistence.py",
+      "data_class": "runtime_state",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#2921",
+      "notes": "One row per authenticated session, keyed by a hash of the session token. Logout and the async principal resolver delete a row when they see it expired, and PostgresConductorBackend.prune_expired_sessions can sweep expired rows, but no production caller schedules that sweep yet, so unread expired rows persist until one is wired. Created by alembic 081 and by PostgresConductorBackend.initialize (guarded DDL, one definition); PostgreSQL only \u2014 single-node deployments keep this state in the SQLite State store."
+    },
+    {
+      "table": "conductor_profiles",
+      "backends": [
+        "postgres"
+      ],
+      "owner_module": "packages/hive-conductor/backend/services/conductor_persistence.py",
+      "data_class": "customer_pii",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#2921",
+      "notes": "One row per user profile document. Deleted by the profile store's delete path when a user removes their profile; no sweep for profiles of deleted accounts yet. Created by alembic 081 and by PostgresConductorBackend.initialize (guarded DDL, one definition); PostgreSQL only \u2014 single-node deployments keep this state in the SQLite State store."
+    },
+    {
+      "table": "conductor_settings",
+      "backends": [
+        "postgres"
+      ],
+      "owner_module": "packages/hive-conductor/backend/services/conductor_persistence.py",
+      "data_class": "configuration",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#2921",
+      "notes": "Deployment settings documents keyed by setting key; replaced in place, deleted only by explicit setting removal. Created by alembic 081 and by PostgresConductorBackend.initialize (guarded DDL, one definition); PostgreSQL only \u2014 single-node deployments keep this state in the SQLite State store."
+    },
+    {
+      "table": "conductor_registration_policy",
+      "backends": [
+        "postgres"
+      ],
+      "owner_module": "packages/hive-conductor/backend/services/conductor_persistence.py",
+      "data_class": "configuration",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#2921",
+      "notes": "The durable registration policy record (open/closed/invitation state); replaced in place, deleted only by explicit policy reset. Created by alembic 081 and by PostgresConductorBackend.initialize (guarded DDL, one definition); PostgreSQL only \u2014 single-node deployments keep this state in the SQLite State store."
+    },
+    {
+      "table": "conductor_kv_records",
+      "backends": [
+        "postgres"
+      ],
+      "owner_module": "packages/hive-conductor/backend/services/conductor_persistence.py",
+      "data_class": "runtime_state",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#2921",
+      "notes": "The remaining hive-conductor JSON/model store namespaces as (namespace, record_key) rows; each namespace's owning store deletes its own keys, and namespace-level retention follows the SQLite twin's per-store decisions. Created by alembic 081 and by PostgresConductorBackend.initialize (guarded DDL, one definition); PostgreSQL only \u2014 single-node deployments keep this state in the SQLite State store."
+    },
+    {
+      "table": "conductor_rate_limit_windows",
+      "backends": [
+        "postgres"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/security/rate_limiter.py",
+      "data_class": "runtime_state",
+      "retention": "window_prune",
+      "deletion_path": "maistro.security.rate_limiter:PostgresRateLimiter.check_and_increment",
+      "issue": "#2921",
+      "notes": "Fixed-window rate-limit counters shared by every replica (bucket_key, window_start). check_and_increment deletes windows whose expires_at has passed on every 256th call, so rows are bounded by the active window. Created by alembic 081 and PostgresConductorBackend.initialize; PostgreSQL only."
+    },
+    {
       "table": "decision_preference_heads",
       "backends": [
         "postgres",
