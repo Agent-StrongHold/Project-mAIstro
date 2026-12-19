@@ -114,6 +114,9 @@ class _FrozenDict(dict[Any, Any]):
     setdefault = _deny
     update = _deny
 
+    def __ior__(self, other: object, /) -> Self:
+        raise TypeError("AttemptResult evidence is immutable")
+
     def popitem(self) -> tuple[Any, Any]:
         raise TypeError("AttemptResult evidence is immutable")
 
