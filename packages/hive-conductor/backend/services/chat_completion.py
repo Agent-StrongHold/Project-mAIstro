@@ -12,7 +12,7 @@ import contextvars
 import json
 import logging
 import os
-from collections.abc import AsyncIterator, Collection
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection
 from typing import Any
 
 from adapters.llm_http import HttpOpenAIProtocolLLM
@@ -1678,7 +1678,6 @@ async def _tool_create_dashboard_widget(
     }
 
 
-# Tool name (and aliases) → handler. Unknown tools fall back to poll_jira.
 async def _tool_suggest_widgets(
     args: dict[str, Any], user_id: str, jira_pat: str | None
 ) -> dict[str, Any]:
@@ -2516,16 +2515,27 @@ async def _tool_set_workspace_agent_persona(
     }
 
 
+def _with_jira_credential(
+    handler: Callable[[dict[str, Any], str, str | None], Awaitable[dict[str, Any]]],
+) -> Callable[[dict[str, Any], str, str | None], Awaitable[dict[str, Any]]]:
+    """Scope legacy credential resolution to the registered Jira operations."""
+
+    async def invoke(args: dict[str, Any], user_id: str, _credential: str | None) -> dict[str, Any]:
+        return await handler(args, user_id, _get_jira_pat(user_id))
+
+    return invoke
+
+
 _TOOL_HANDLERS: dict[str, Any] = {
-    "poll_jira": _tool_poll_jira,
-    "fetch_program_state": _tool_poll_jira,
-    "search_jira": _tool_search_jira,
-    "get_issue": _tool_get_issue,
-    "get_jira_issue": _tool_get_issue,
+    "poll_jira": _with_jira_credential(_tool_poll_jira),
+    "fetch_program_state": _with_jira_credential(_tool_poll_jira),
+    "search_jira": _with_jira_credential(_tool_search_jira),
+    "get_issue": _with_jira_credential(_tool_get_issue),
+    "get_jira_issue": _with_jira_credential(_tool_get_issue),
     "generate_exec_summary": _tool_generate_exec_summary,
-    "check_blockers": _tool_check_blockers,
-    "detect_blockers": _tool_check_blockers,
-    "scan_risks": _tool_check_blockers,
+    "check_blockers": _with_jira_credential(_tool_check_blockers),
+    "detect_blockers": _with_jira_credential(_tool_check_blockers),
+    "scan_risks": _with_jira_credential(_tool_check_blockers),
     "search_confluence": _tool_search_confluence,
     "web_search": _tool_web_search,
     "browse_url": _tool_browse_url,
@@ -2585,7 +2595,7 @@ async def _execute_tool(
     approval_request: Any | None = None,
     approval_decision: Any | None = None,
 ) -> dict[str, Any]:
-    """Execute a PM tool for real. No stubs. Calls Jira REST API directly.
+    """Authorize and dispatch an explicitly registered tool.
 
     The #315 dispatch policy is enforced here rather than in each caller, so
     every path that reaches a handler has crossed the same authorization:
@@ -2633,9 +2643,11 @@ async def _execute_tool(
             "blocked": True,
             **({"workflow_id": workflow_id} if workflow_id else {}),
         }
-    jira_pat = _get_jira_pat(user_id)
-    handler = _TOOL_HANDLERS.get(tool_name, _tool_poll_jira)
-    result = await handler(args, user_id, jira_pat)
+    handler = _TOOL_HANDLERS.get(tool_name)
+    if handler is None:
+        return {"error": f"tool '{tool_name}' is unavailable", "blocked": True}
+    # Preserve the existing three-argument handler contract during migration.
+    result = await handler(args, user_id, None)
     if tool_name == "run_workflow":
         # This records the canonical execution identity without granting its
         # approval to any node-level effect inside the graph.

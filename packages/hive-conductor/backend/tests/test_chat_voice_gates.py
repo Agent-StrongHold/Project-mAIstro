@@ -1490,3 +1490,50 @@ async def test_chat_boundary_judges_with_the_canonical_warden(
 
     assert refusal is None, "a clean turn must pass the boundary"
     assert ("what is on my board", "user_input") in seen
+
+
+@pytest.mark.asyncio
+async def test_approved_name_missing_handler_never_falls_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_lookup(user_id):
+        pytest.fail("Missing operation resolved a credential")
+
+    monkeypatch.setattr(service, "_get_jira_pat", unexpected_lookup)
+    monkeypatch.delitem(service._TOOL_HANDLERS, "list_agent_buttons")
+    result = await service._execute_tool("list_agent_buttons", {}, "user-1")
+    assert result["blocked"] is True
+    assert "unavailable" in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_memory_tool_never_receives_a_vendor_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unexpected_lookup(user_id):
+        pytest.fail("Local operation resolved an unrelated credential")
+
+    async def read(args, user_id, credential):
+        assert credential is None
+        return {"entries": []}
+
+    monkeypatch.setattr(service, "_get_jira_pat", unexpected_lookup)
+    monkeypatch.setitem(service._TOOL_HANDLERS, "memory_search", read)
+    result = await service._execute_tool("memory_search", {}, "user-1")
+    assert result == {"entries": []}
+
+
+@pytest.mark.asyncio
+async def test_jira_alias_resolves_only_after_policy(monkeypatch: pytest.MonkeyPatch) -> None:
+    lookups = []
+
+    def lookup(user_id):
+        lookups.append(user_id)
+        return None
+
+    monkeypatch.setattr(service, "_get_jira_pat", lookup)
+    denied = await service._execute_tool("fetch_program_state", {}, "")
+    assert denied.get("blocked") is True
+    assert not lookups
+    for name in ("fetch_program_state", "poll_jira"):
+        result = await service._execute_tool(name, {}, "user-1")
+        assert "No Jira PAT" in result["error"]
+    assert lookups == ["user-1", "user-1"]
