@@ -68,9 +68,11 @@ class ChatBoundaryTests(IsolatedAsyncioTestCase):
         self.owner._execute_chat_turn.assert_not_awaited()
 
     async def test_adopted_run_context_failure(self) -> None:
-        with patch("maistro.container.working_memory_context_message", side_effect=ValueError("x")):
-            with self.assertRaises(ValueError):
-                await Container.route_request(self.owner, [], run=self.run_record)
+        with (
+            patch("maistro.container.working_memory_context_message", side_effect=ValueError("x")),
+            self.assertRaises(ValueError),
+        ):
+            await Container.route_request(self.owner, [], run=self.run_record)
         self.owner._admit_chat_turn.assert_not_awaited()
         self.owner.chat_admitter.release_dispatch_pending.assert_called_once_with("turn")
         self.assertEqual(self.owner._terminalize.await_args.args[1], RunStatus.FAILED)
