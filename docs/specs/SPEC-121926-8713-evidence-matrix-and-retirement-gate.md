@@ -15,7 +15,7 @@ related: []
 supersedes: []
 blocks: []
 blocked-by: []
-contracts: [boundary, behavioral]
+contracts: []
 tests: []
 layer: Governance
 owners: []
@@ -38,6 +38,11 @@ Track claims by supported product entrypoint, canonical owner, provider profile,
 - [ ] **AC-4** Reject premature retirement with a saved reference, pinned Run or supported launcher. After migration and drain demonstrate negative dispatch, prior history readability and a rehearsal of the rollback path.
 
 ## Verification
+
+<!-- ac-state: unproven AC-1 - pending the revision-bound acceptance job (#3142) -->
+<!-- ac-state: unproven AC-2 - pending the revision-bound acceptance job (#3142) -->
+<!-- ac-state: unproven AC-3 - pending the revision-bound acceptance job (#3142) -->
+<!-- ac-state: unproven AC-4 - pending the revision-bound acceptance job (#3142) -->
 
 Exercise the actual supported entrypoint under [#3122](https://github.com/Agent-StrongHold/Project-mAIstro/issues/3122). Record the source revision, package versions, actual backend, fixture identities, observed outcomes, executed and skipped scenarios and any residual unsupported path. These are proposed tests. No execution credit is claimed by this specification.
 

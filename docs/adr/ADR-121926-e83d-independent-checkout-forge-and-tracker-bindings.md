@@ -15,7 +15,7 @@ related: []
 supersedes: []
 blocks: []
 blocked-by: []
-contracts: [boundary, behavioral]
+contracts: []
 tests: []
 layer: Connectivity
 owners: []
@@ -24,6 +24,8 @@ owners: []
 # ADR-121926-e83d | Independent checkout forge and tracker bindings
 
 ## Context
+
+This proposal has no executable contract evidence yet. Its implementation issues own the required behavioral tests.
 
 A checkout identifies local work. A forge identifies a remote collaboration service. A tracker identifies an issue or work item. A single repository string cannot express a Jujutsu checkout, an internal Gitea review, and a different tracker.
 

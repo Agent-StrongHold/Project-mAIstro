@@ -15,7 +15,7 @@ related: []
 supersedes: []
 blocks: []
 blocked-by: []
-contracts: [boundary, behavioral]
+contracts: []
 tests: []
 layer: Tools
 owners: []
@@ -38,6 +38,11 @@ Start at the actual API registration and record the transport reached. Apply exi
 - [ ] **AC-4** Cancel during transport and simulate lost responses. Reconcile unknown results before retry. A response that was delivered but not durably recorded must never be reissued solely for bookkeeping.
 
 ## Verification
+
+<!-- ac-state: unproven AC-1 - pending a recorded cross-surface provider trace (#3126) -->
+<!-- ac-state: unproven AC-2 - pending a recorded cross-surface provider trace (#3126) -->
+<!-- ac-state: unproven AC-3 - pending a recorded cross-surface provider trace (#3126) -->
+<!-- ac-state: unproven AC-4 - pending a recorded cross-surface provider trace (#3126) -->
 
 Exercise the actual supported entrypoint under [#3116](https://github.com/Agent-StrongHold/Project-mAIstro/issues/3116). Record the source revision, package versions, actual backend, fixture identities, observed outcomes, executed and skipped scenarios and any residual unsupported path. These are proposed tests. No execution credit is claimed by this specification.
 

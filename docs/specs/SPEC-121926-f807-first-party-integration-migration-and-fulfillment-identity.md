@@ -15,7 +15,7 @@ related: []
 supersedes: []
 blocks: []
 blocked-by: []
-contracts: [boundary, behavioral]
+contracts: []
 tests: []
 layer: Tools
 owners: []
@@ -38,6 +38,11 @@ Inventory each name, alias, display schema, handler, effect class, credential ow
 - [ ] **AC-4** Create two different fake print orders within one second. Distinguish their external IDs. Restart after an unknown response and reconcile the original ID before retry. Reject changed content under the same intent. Never place a paid order in a fixture.
 
 ## Verification
+
+<!-- ac-state: unproven AC-1 - pending a verified migration against saved consumers (#3118) -->
+<!-- ac-state: unproven AC-2 - pending a verified migration against saved consumers (#3118) -->
+<!-- ac-state: unproven AC-3 - pending a verified migration against saved consumers (#3118) -->
+<!-- ac-state: unproven AC-4 - pending a verified migration against saved consumers (#3118) -->
 
 Exercise the actual supported entrypoint under [#3118](https://github.com/Agent-StrongHold/Project-mAIstro/issues/3118). Record the source revision, package versions, actual backend, fixture identities, observed outcomes, executed and skipped scenarios and any residual unsupported path. These are proposed tests. No execution credit is claimed by this specification.
 

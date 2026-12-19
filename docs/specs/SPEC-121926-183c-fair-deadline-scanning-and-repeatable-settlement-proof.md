@@ -15,7 +15,7 @@ related: []
 supersedes: []
 blocks: []
 blocked-by: []
-contracts: [boundary, behavioral]
+contracts: []
 tests: []
 layer: Reliability
 owners: []
@@ -38,6 +38,11 @@ Use the continuation deadline index as discovery only. Preserve canonical Run an
 - [ ] **AC-4** At 59, 60 and 61 seconds race a slow live writer with two observers. A lease-valid writer retains authority. After expiry, recovery fences stale writes. A required PG case cannot be skipped.
 
 ## Verification
+
+<!-- ac-state: unproven AC-1 - pending a strict PostgreSQL recovery and deadline run (#3123) -->
+<!-- ac-state: unproven AC-2 - pending a strict PostgreSQL recovery and deadline run (#3123) -->
+<!-- ac-state: unproven AC-3 - pending a strict PostgreSQL recovery and deadline run (#3123) -->
+<!-- ac-state: unproven AC-4 - pending a strict PostgreSQL recovery and deadline run (#3123) -->
 
 Exercise the actual supported entrypoint under [#3115](https://github.com/Agent-StrongHold/Project-mAIstro/issues/3115). Record the source revision, package versions, actual backend, fixture identities, observed outcomes, executed and skipped scenarios and any residual unsupported path. These are proposed tests. No execution credit is claimed by this specification.
 

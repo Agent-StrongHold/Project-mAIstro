@@ -15,8 +15,9 @@ related: []
 supersedes: []
 blocks: []
 blocked-by: []
-contracts: [boundary, behavioral]
-tests: []
+contracts: [boundary]
+tests:
+  - tests/test_provider_operation_profile.py
 layer: Tools
 owners: []
 ---
@@ -24,6 +25,8 @@ owners: []
 # SPEC-121926-f3cf | Validate and execute data only operation packages
 
 ## Contract
+
+The cited tests cover descriptor shape only. Host behavior remains proposed.
 
 The first profile accepts the [read operation schema](../architecture/provider-independence/read-operation.schema.json). Install through the signed extension artifact contract. Strictly parse, validate and normalize before activation. Derive authority from the host and apply the intersection of package, operator, Workspace and agent permissions. Compile a typed operation to a registered provider call. The schema is structural. Host policy must additionally validate the destination, resolved inputs, response limits and trust.
 
@@ -38,6 +41,11 @@ The first profile accepts the [read operation schema](../architecture/provider-i
 - [ ] **AC-4** Record one Invocation for a physical read. Apply timeout and cancellation. Missing data pointer, malformed response, transport failure and access denial produce distinct outcomes. Never log an injected secret sentinel.
 
 ## Verification
+
+<!-- ac-state: unproven AC-1 - pending authorized host installation and invocation tests beyond schema checks (#3129) -->
+<!-- ac-state: unproven AC-2 - pending authorized host installation and invocation tests beyond schema checks (#3129) -->
+<!-- ac-state: unproven AC-3 - pending authorized host installation and invocation tests beyond schema checks (#3129) -->
+<!-- ac-state: unproven AC-4 - pending authorized host installation and invocation tests beyond schema checks (#3129) -->
 
 Exercise the actual supported entrypoint under [#3117](https://github.com/Agent-StrongHold/Project-mAIstro/issues/3117). Record the source revision, package versions, actual backend, fixture identities, observed outcomes, executed and skipped scenarios and any residual unsupported path. These are proposed tests. No execution credit is claimed by this specification.
 

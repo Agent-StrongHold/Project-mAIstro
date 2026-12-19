@@ -15,7 +15,7 @@ related: []
 supersedes: []
 blocks: []
 blocked-by: []
-contracts: [boundary, behavioral]
+contracts: []
 tests: []
 layer: Governance
 owners: []
@@ -24,6 +24,8 @@ owners: []
 # ADR-121926-b398 | Version pinned operations and portable project configuration
 
 ## Context
+
+This proposal has no executable contract evidence yet. Its implementation issues own the required behavioral tests.
 
 Independent package updates must coexist with long-running workflows and operator revocation. An export that carries live credentials or an existing approval would give a new installation authority it has not granted.
 

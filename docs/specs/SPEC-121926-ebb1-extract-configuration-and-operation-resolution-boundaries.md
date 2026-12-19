@@ -15,7 +15,7 @@ related: []
 supersedes: []
 blocks: []
 blocked-by: []
-contracts: [boundary, behavioral]
+contracts: []
 tests: []
 layer: Foundation
 owners: []
@@ -38,6 +38,11 @@ Characterize current behavior around the changed seam. Keep one product entrypoi
 - [ ] **AC-4** Report function complexity delta and eager, lazy and type-only import edges separately. Fail on a new runtime cycle or competing registration authority. Avoid a module split that just transfers a long dispatch table.
 
 ## Verification
+
+<!-- ac-state: unproven AC-1 - pending an isolated import and product-route regression run (#3137) -->
+<!-- ac-state: unproven AC-2 - pending an isolated import and product-route regression run (#3137) -->
+<!-- ac-state: unproven AC-3 - pending an isolated import and product-route regression run (#3137) -->
+<!-- ac-state: unproven AC-4 - pending an isolated import and product-route regression run (#3137) -->
 
 Exercise the actual supported entrypoint under [#3120](https://github.com/Agent-StrongHold/Project-mAIstro/issues/3120). Record the source revision, package versions, actual backend, fixture identities, observed outcomes, executed and skipped scenarios and any residual unsupported path. These are proposed tests. No execution credit is claimed by this specification.
 

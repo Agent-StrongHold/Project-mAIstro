@@ -15,8 +15,9 @@ related: []
 supersedes: []
 blocks: []
 blocked-by: []
-contracts: [boundary, behavioral]
-tests: []
+contracts: [boundary]
+tests:
+  - tests/test_provider_operation_profile.py
 layer: Tools
 owners: []
 ---
@@ -24,6 +25,8 @@ owners: []
 # ADR-121926-e6f9 | Portable operation descriptions with host enforced transport
 
 ## Context
+
+The cited tests cover descriptor shape only. Host behavior remains proposed.
 
 A data-only operation must be portable across deployments. Copying an environment URL, token or grant would also copy authority that belongs to the target site.
 

@@ -15,7 +15,7 @@ related: []
 supersedes: []
 blocks: []
 blocked-by: []
-contracts: [boundary, behavioral]
+contracts: []
 tests: []
 layer: Tools
 owners: []
@@ -24,6 +24,8 @@ owners: []
 # ADR-121926-d5af | Core owns execution and packages supply operations
 
 ## Context
+
+This proposal has no executable contract evidence yet. Its implementation issues own the required behavioral tests.
 
 The Hive chat service exposes provider actions, product commands and aliases through one Python mapping. Extending that mapping also changes the product release. A graph that polls through an Invocation and a widget that calls HTTP directly will produce different histories for the same work.
 

@@ -15,7 +15,7 @@ related: []
 supersedes: []
 blocks: []
 blocked-by: []
-contracts: [boundary, behavioral]
+contracts: []
 tests: []
 layer: Governance
 owners: []
@@ -38,6 +38,11 @@ The portable representation contains logical aliases, operation contract version
 - [ ] **AC-4** Roll back new admissions to a compatible version. Completed effects remain completed. An uninstall lists exactly the saved and active dependencies that prevent removal.
 
 ## Verification
+
+<!-- ac-state: unproven AC-1 - pending a two-node import and version-switch fixture (#3139) -->
+<!-- ac-state: unproven AC-2 - pending a two-node import and version-switch fixture (#3139) -->
+<!-- ac-state: unproven AC-3 - pending a two-node import and version-switch fixture (#3139) -->
+<!-- ac-state: unproven AC-4 - pending a two-node import and version-switch fixture (#3139) -->
 
 Exercise the actual supported entrypoint under [#3121](https://github.com/Agent-StrongHold/Project-mAIstro/issues/3121). Record the source revision, package versions, actual backend, fixture identities, observed outcomes, executed and skipped scenarios and any residual unsupported path. These are proposed tests. No execution credit is claimed by this specification.
 

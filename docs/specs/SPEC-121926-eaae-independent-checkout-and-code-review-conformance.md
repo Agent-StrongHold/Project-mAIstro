@@ -15,7 +15,7 @@ related: []
 supersedes: []
 blocks: []
 blocked-by: []
-contracts: [boundary, behavioral]
+contracts: []
 tests: []
 layer: Connectivity
 owners: []
@@ -38,6 +38,11 @@ Use one saved graph with source.status, source.diff, source.record, source.publi
 - [ ] **AC-4** Bind a separate issue tracker. Render review and tracker URLs from provider results. Unsupported checks remain distinguishable from passed, pending and failed. No network call to an unbound forge is allowed.
 
 ## Verification
+
+<!-- ac-state: unproven AC-1 - pending the VCS and forge fixture matrix (#3136) -->
+<!-- ac-state: unproven AC-2 - pending the VCS and forge fixture matrix (#3136) -->
+<!-- ac-state: unproven AC-3 - pending the VCS and forge fixture matrix (#3136) -->
+<!-- ac-state: unproven AC-4 - pending the VCS and forge fixture matrix (#3136) -->
 
 Exercise the actual supported entrypoint under [#3119](https://github.com/Agent-StrongHold/Project-mAIstro/issues/3119). Record the source revision, package versions, actual backend, fixture identities, observed outcomes, executed and skipped scenarios and any residual unsupported path. These are proposed tests. No execution credit is claimed by this specification.
 

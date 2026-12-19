@@ -15,7 +15,7 @@ related: []
 supersedes: []
 blocks: []
 blocked-by: []
-contracts: [boundary, behavioral]
+contracts: []
 tests: []
 layer: Reliability
 owners: []
@@ -24,6 +24,8 @@ owners: []
 # ADR-121926-3807 | Revision bound convergence and retirement evidence
 
 ## Context
+
+This proposal has no executable contract evidence yet. Its implementation issues own the required behavioral tests.
 
 A Python import graph cannot see every Express proxy. A green job can also contain no executed cases for a required provider. Subjective closure permits exported contracts and mock adapters to stand in for product behavior.
 
