@@ -55,9 +55,10 @@ Every candidate composes with the seams that already hold security authority:
 
 ## Record
 
-This note reports evidence-gathering, not a completed experiment. Except where a
-probe is cited, no candidate has been benchmarked against the canonical seams,
-and this change adds no product code, flag, label, or second authority.
+Except where a probe or experiment is cited, no candidate has been benchmarked
+against the canonical seams, and no change here adds product code, a flag, a
+production label, or a second authority. One leaf now carries an executed
+in-process experiment (below); the rest remain evidence-gathering.
 
 **Executed probe (2026-10-05, worktree head 31d891a561, `uv run python`, throwaway
 script — reproducible with the procedure below):**
@@ -137,18 +138,82 @@ asyncio.run(main())
 EOF
 ```
 
+**Executed experiment (2026-12-20, worktree head a2d6ae9cb1, slice #2981
+`taint-provenance-labels` — the per-value information-flow label prototype;
+reproducible with the test suite below):**
+
+The prototype defines the slice's minimal label lattice (`trusted >
+operator_configured > agent_generated > tool_result > external_untrusted`,
+meet = least-trusted-wins), attaches labels at the two strongest seams through
+the shipped production code unmodified — `Sentinel.process_output`
+(post-call) and `InMemoryLearningStore.store` (the ADR-057 write gate plus the
+#709 provenance fill) — and enforces the slice's named sink policy: an
+`external_untrusted`-labeled value cannot appear in a system-prompt context
+block without passing through `wrap_external_content`. The instrument is a
+test-tree module (`packages/maistro-core/tests/research/_flow_labels.py`,
+inert to the production import graph by an AST-scan test); no production type
+or API signature changes.
+
+Findings:
+
+1. **Labels survive what markers do not.** One Base64 or percent-encoding
+   transformation defeats `contains_markers` (probe item 4) but leaves the
+   metadata label intact: the encoded unwrapped external value is still
+   flagged by the sink policy. Labels-as-metadata strictly dominate
+   markers-as-text on the transformation axis.
+2. **Seams attach, never upgrade.** A pre-labeled `external_untrusted` value
+   passing the real post-call scan stays `external_untrusted` (no
+   scan-laundering); a bare value specializes to `tool_result` at the seam;
+   blocked output releases no value at all. At the memory seam the label
+   derives from the meet of the actor floor and every labeled content input,
+   so external content flowing into a learning keeps its class across the
+   store boundary.
+3. **Concatenation cannot strip a label** that flows through the combinators:
+   trusted + external meets to external, in any operand order. The escape
+   hatch is real, though: content that leaves the wrapper as a plain `str`
+   and is re-assembled outside the instrument is invisible to it by
+   construction; a marker-recheck sink probe catches escaped content only
+   when it was wrapped before escaping. The unwrapped re-quote — the
+   label-downgrade vector through agent memory that re-quotes external
+   content — succeeds against this instrument and is the recorded residual
+   gap, routed to the injection-persistence leaf's Warden re-scan proposal.
+4. **Runtime cost is small at fixture scale.** Matched workload (identical
+   fixture sequence both arms), Sentinel `pre_call` + `process_output` per
+   op, 200 ops, minimum of 3 interleaved repeats: baseline 380.7 us/op, with
+   label attachment 391.9 us/op (~2.9% overhead; WSL2, Intel i5-13500, CPython
+   3.12.14, 2026-12-20). The measurement isolates attachment cost only; it is
+   not a production traffic benchmark and asserts no latency bound.
+
+Reproduce: `uv run pytest packages/maistro-core/tests/research/test_m8g1_flow_labels_research.py -q`
+(no services; real Warden, real Sentinel, real store).
+
+Six comparison dimensions (epic contract), at fixture scale:
+
+| Dimension | Result |
+|---|---|
+| Bypass resistance | Beats textual markers on encoding evasion (Base64, percent) and labeled concatenation; the raw-string escape hatch and the unwrapped memory re-quote downgrade remain real gaps (finding 3). |
+| False positives | Not measured on real traffic — the fixture set is too small to claim a rate; recorded as the next required evidence. |
+| Developer burden | Real and unmeasured: values must flow through labeled combinators, and nothing forces that discipline (the escape hatch is silent). |
+| Runtime cost | ~2.9% attachment overhead on the post-call pipeline at matched workload (finding 4); memory-seam attachment is a dict insert. |
+| Explainability | Strong: each label carries origin, wrap history, and the scan evidence that produced it (Warden flags, containment reason, PII redaction) — a sink violation names the value, its class, and the rule. |
+| Enforceability | Demonstrated at both seams and the context-block sink in-process; enforceability across real tool paths depends on the same combinator discipline the burden dimension questions. |
+
 ## Candidate dispositions
 
-### Taint / provenance propagation through tool results and memory — WATCH
+### Taint / provenance propagation through tool results and memory — INCUBATE
 
 Hypothesis: labeling tool results at the Warden boundary and propagating labels
-into memory writes would let sinks reject tainted content. The seams exist
-(`WardenContext.provenance`, `require_write_authority`), but no label
-representation persists past a scan, and the shipped alternative — provenance-
-blind sink guarding at one transport seam (`outbound.py`) — already closes the
-egress hole taint tracking targets, at the cost of allowlist maintenance.
-Not evidenced; a label design must show bypass resistance and false-positive
-cost against that baseline before it justifies a second representation of trust.
+into memory writes would let sinks reject tainted content. Executed (experiment
+above, #2981): the seams accept persistent labels without production changes,
+the label survives encoding transformations and labeled combination that defeat
+textual markers, and the named sink rule is enforceable in-process. Not yet
+evidenced: false-positive cost and developer burden on real tool paths, and
+comparison against the shipped provenance-blind egress baseline (`outbound.py`)
+on actual traffic — the shipped alternative already closes the egress hole
+taint tracking targets, so a second representation of trust must beat it there
+before graduating. Next evidence: run the labeled memory seam against a real
+assembly workload and measure flagged-content rates with and without the sink
+policy (feeds the trust-aware-assembly leaf).
 
 ### Capability attenuation during delegation — WATCH
 
@@ -160,13 +225,21 @@ structural invariant forces a sub-agent principal within its delegator's
 authority. Whether attenuation adds bypass resistance over the existing ladder —
 without a second authorization path — is unevidenced.
 
-### Information-flow labels and sink policies — WATCH
+### Information-flow labels and sink policies — INCUBATE
 
 Hypothesis: data-level IFC labels would beat path/URL-level controls
-(`trust_boundary.py` permission grants are glob-scoped with TTL). The egress sink
-policy already enforces deny-by-default at the only seam all HTTP callers share.
-A label system must demonstrate developer-burden and false-positive costs low
-enough to survive contact with real tool paths; no such measurement exists.
+(`trust_boundary.py` permission grants are glob-scoped with TTL). Executed
+(experiment above, #2981): the slice's one named sink rule (unwrapped
+`external_untrusted` barred from system-prompt context blocks) is enforceable
+at fixture scale with ~2.9% measured attachment overhead on the post-call
+pipeline, and the label beats the textual markers on the transformation axis.
+Open, recorded: the named rule admits an unwrapped `tool_result` (whether it
+should extend is unmeasured); developer burden is real (values must flow
+through labeled combinators, and the raw-string escape hatch defeats the
+instrument silently); and the egress sink policy remains the deny-by-default
+seam all HTTP callers already share. No production adoption — GRADUATE would
+route to the memory-assembly and Sentinel owners with the false-positive and
+burden evidence above.
 
 ### Semantic exfiltration detection — WATCH
 
@@ -216,11 +289,13 @@ unevidenced.
 
 ## Disposition
 
-Per candidate: **WATCH**. No candidate has an experiment against its canonical
-seam; none graduates, and none is rejected — the shipped controls (provenance-
-blind sink policy, tier ladder with approval, write-authority gating, audit
-correlation) are the baselines any future leaf must beat on bypass resistance,
-false positives, developer burden, runtime cost, and explainability, measured on
-actual tool paths. The one executed finding (encoded-payload heuristic defeated
-by scan-time normalization, advisory layer only) is routed to canonical security
-ownership per the M8 contract, not held as research debt.
+Per candidate: **INCUBATE** for the two label-family leaves (taint/provenance
+propagation; information-flow labels and sink policies — executed experiment
+above, #2981), **WATCH** for the other six. None graduates and none is
+rejected — the shipped controls (provenance-blind sink policy, tier ladder
+with approval, write-authority gating, audit correlation) are the baselines
+any future leaf must beat on bypass resistance, false positives, developer
+burden, runtime cost, and explainability, measured on actual tool paths. The
+one executed defect finding (encoded-payload heuristic defeated by scan-time
+normalization, advisory layer only) is routed to canonical security ownership
+per the M8 contract, not held as research debt.
