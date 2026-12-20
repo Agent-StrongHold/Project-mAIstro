@@ -84,8 +84,16 @@ Every child research epic/leaf defines:
 
 | Note | Family | Epic / leaf | Disposition at this head |
 |---|---|---|---|
+| [880 — advanced verification and assurance (epic)](880-advanced-verification-assurance.md) | M8-A | epic [#880](https://github.com/Agent-StrongHold/Project-mAIstro/issues/880) (leaves #881–#897, #918) | per leaf (assurance matrix) |
 | [881 — execution-lifecycle state machines](881-execution-lifecycle-state-machines.md) | M8-A1 | leaf [#881](https://github.com/Agent-StrongHold/Project-mAIstro/issues/881), epic #880 | INCUBATE |
 | [882 — invocation effect/idempotency stateful testing](882-invocation-effect-idempotency-stateful-testing.md) | M8-A2 | leaf [#882](https://github.com/Agent-StrongHold/Project-mAIstro/issues/882), epic #880 | GRADUATE |
+| [884 — TLA+ model checking of execution concurrency](884-tla-plus-model-checking-execution-concurrency.md) | M8-A | leaf [#884](https://github.com/Agent-StrongHold/Project-mAIstro/issues/884), epic #880 | INCUBATE |
+| [885 — differential reference-model testing](885-differential-reference-model-testing.md) | M8-A | leaf [#885](https://github.com/Agent-StrongHold/Project-mAIstro/issues/885), epic #880 | INCUBATE |
+| [886 — Workspace noninterference](886-workspace-noninterference.md) | M8-A | leaf [#886](https://github.com/Agent-StrongHold/Project-mAIstro/issues/886), epic #880 | WATCH |
+| [887 — PostgreSQL concurrency race harness](887-postgresql-concurrency-race-harness.md) | M8-A | leaf [#887](https://github.com/Agent-StrongHold/Project-mAIstro/issues/887), epic #880 | INCUBATE |
+| [888 — replay/checkpoint equivalence](888-replay-checkpoint-equivalence.md) | M8-A | leaf [#888](https://github.com/Agent-StrongHold/Project-mAIstro/issues/888), epic #880 | INCUBATE |
+| [889 — metamorphic testing](889-metamorphic-testing.md) | M8-A | leaf [#889](https://github.com/Agent-StrongHold/Project-mAIstro/issues/889), epic #880 | INCUBATE |
+| [890 — CrossHair symbolic execution, pure invariants](890-crosshair-symbolic-execution-pure-invariants.md) | M8-A | leaf [#890](https://github.com/Agent-StrongHold/Project-mAIstro/issues/890), epic #880 | INCUBATE |
 | [891 — direct Z3/SMT modeling of the schedule fire decision](891-z3-smt-fire-decision.md) | M8-A11 | leaf [#891](https://github.com/Agent-StrongHold/Project-mAIstro/issues/891), epic #880 | WATCH |
 | [894 — critical-zone mutation strategy](894-critical-zone-mutation-strategy.md) | M8-A14 | leaf [#894](https://github.com/Agent-StrongHold/Project-mAIstro/issues/894), epic #880 | INCUBATE |
 | [896 — coverage-guided fuzzing of parser surfaces](896-coverage-guided-fuzzing-parser-surfaces.md) | M8-A15 | leaf [#896](https://github.com/Agent-StrongHold/Project-mAIstro/issues/896), epic #880 | INCUBATE |
@@ -111,6 +119,8 @@ Every child research epic/leaf defines:
 | [922 — adaptive context budgeting, hierarchical compression, selective omission](922-adaptive-context-budgeting.md) | M8-C3 | leaf [#922](https://github.com/Agent-StrongHold/Project-mAIstro/issues/922), epic #901 | WATCH |
 | [923 — episodic-to-semantic consolidation, temporal contradiction handling, forgetting](923-episodic-consolidation-temporal-forgetting.md) | M8-C4 | leaf [#923](https://github.com/Agent-StrongHold/Project-mAIstro/issues/923), epic #901 | WATCH |
 | [924 — provenance-, trust-, and uncertainty-aware memory selection and write suppression](924-provenance-trust-uncertainty-memory-selection.md) | M8-C5 | leaf [#924](https://github.com/Agent-StrongHold/Project-mAIstro/issues/924), epic #901 | WATCH |
+| [903 — planning, goal decomposition, Graph synthesis (epic)](903-planning-goal-decomposition-graph-synthesis.md) | M8-D | epic [#903](https://github.com/Agent-StrongHold/Project-mAIstro/issues/903) (leaves #925–#929) | WATCH (per leaf) |
+| [925 — planning strategy benchmark](925-planning-strategy-benchmark.md) | M8-D1 | leaf [#925](https://github.com/Agent-StrongHold/Project-mAIstro/issues/925), epic #903 | INCUBATE |
 | [926 — automatic canonical Graph synthesis from Goals](926-graph-synthesis-from-goals.md) | M8-D2 | leaf [#926](https://github.com/Agent-StrongHold/Project-mAIstro/issues/926), epic #903 | WATCH |
 | [927 — observation-driven replanning](927-observation-driven-replanning.md) | M8-D3 | leaf [#927](https://github.com/Agent-StrongHold/Project-mAIstro/issues/927), epic #903 | WATCH |
 | [928 — bounded beam/tree/MCTS-style plan search](928-bounded-plan-search.md) | M8-D4 | leaf [#928](https://github.com/Agent-StrongHold/Project-mAIstro/issues/928), epic #903 | INCUBATE |
@@ -123,13 +133,17 @@ Every child research epic/leaf defines:
 | [893 — stateful generated API workflows](893-stateful-api-workflows.md) | M8-A | leaf [#893](https://github.com/Agent-StrongHold/Project-mAIstro/issues/893), epic #880 | GRADUATE (this seam, this scope) |
 
 Two leaves hold a GRADUATE disposition (invocation effect/idempotency stateful testing
-#882 and stateful generated API workflows #893, each scoped to its seam); seven are INCUBATE
-(execution-lifecycle state machines #881, critical-zone mutation #894, fuzzing leaf #896,
-model-routing leaves #914 and #916, plan-search leaf #928, and graph-pattern reuse leaf
-#929) and the rest are WATCH. No leaf
+#882 and stateful generated API workflows #893, each scoped to its seam); fourteen are INCUBATE
+(execution-lifecycle state machines #881, TLA+ model checking #884, differential reference-model
+testing #885, PostgreSQL concurrency race harness #887, replay/checkpoint equivalence #888,
+metamorphic testing #889, CrossHair symbolic execution #890, critical-zone mutation #894, fuzzing
+leaf #896, model-routing leaves #914 and #916, planning strategy benchmark #925, plan-search leaf
+#928, and graph-pattern reuse leaf #929) and the rest are WATCH. No leaf
 currently holds a REJECT disposition. Dispositions are owned by
 the individual notes —
-update the note first, then this table.
+update the note first, then this table. The per-note audit of all 47 notes against the
+8-point research contract lives at
+[docs/planning/epic-878-research-contract-audit.md](../planning/epic-878-research-contract-audit.md).
 
 The initial research family, M8-A advanced software verification and assurance
 ([#880](https://github.com/Agent-StrongHold/Project-mAIstro/issues/880), leaves #881–#897), is
@@ -143,7 +157,9 @@ have produced research notes keep them in this folder ([#881](881-execution-life
 [#891](891-z3-smt-fire-decision.md), [#893](893-stateful-api-workflows.md),
 [#894](894-critical-zone-mutation-strategy.md), [#896](896-coverage-guided-fuzzing-parser-surfaces.md),
 [#897](897-lean-leanstral-rust-aeneas-correctness-kernel.md), [#918](918-concurrency-model-checking-tla-apalache.md));
-#881, #882, #891, #893, #894, #896, #918, and #897 are registered in the index above. #893's suite ships
+#881, #882, #891, #893, #894, #896, #918, and #897 are registered in the index above, as are
+the epic note ([#880](880-advanced-verification-assurance.md)) and every other leaf note in this
+folder (#884, #885, #886, #887, #888, #889, #890 included). #893's suite ships
 in the server test job rather than in `formal/`.
 
 ## Milestone object note
