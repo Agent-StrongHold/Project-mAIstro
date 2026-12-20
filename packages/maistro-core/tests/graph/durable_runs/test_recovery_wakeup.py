@@ -1,3 +1,13 @@
+# This suite deliberately passes partial test doubles to the recovery seams.
+# Pyright's protocol conformance checks are not meaningful for these fakes; the
+# behavioral assertions are the contract under test.
+# pyright: reportArgumentType=false
+# pyright: reportAttributeAccessIssue=false
+# pyright: reportOptionalMemberAccess=false
+# pyright: reportReturnType=false
+# pyright: reportCallIssue=false
+# pyright: reportGeneralTypeIssues=false
+
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
