@@ -18,8 +18,12 @@ dependable — not re-implementation of milestones that already own their initia
 Verified 2026-12-20 on the lane branch after the develop sync: lane head
 `65d38a803c82b64319748fafafcda81259adc291` merged with develop base
 `0857318467063b6aff2433620cc0b0e6d7afc84a` as `3006dddce9` (sole conflict: the prior
-lane's retro file, preserved). GitHub facts come from the dispatch snapshot captured
-2026-12-20T10:22Z; repository facts were re-executed on that tree (see the last section).
+lane's retro file, preserved). Re-verified the same day after syncing origin/develop
+`eebe672ba4ef8a34f95a4919f0a84aa3e4ee08fa` as `9e305f7c07` (again the sole conflict is the
+retro file, preserved; every baseline number below reproduced). GitHub facts come from the
+dispatch snapshots captured 2026-12-20T10:22Z and 2026-12-20T18:27Z (the later one
+reproduces every count quoted here); repository facts were re-executed on the merged tree
+(see the last section).
 
 Landed lineage already serving this epic (verified on the tree, not trusted from PR text):
 
@@ -129,8 +133,9 @@ Scope:
   `[MILESTONE]`/`[INITIATIVE]` target, consult the slice-1 reconciliation report so
   declared-but-unlinked children still block closure.
 - Regression fixtures named by #2503 C-4: root tracker (#453→#5), sibling dependency
-  (#1884→#1885), direct/ancestor distinction (#2398), closed children, conflicting owner
-  correction (#1419), cross-milestone exempt programs (#160/#412).
+  (#1884→#1885), direct/ancestor distinction (#2398), M8 research hierarchy, closed
+  children, conflicting owner correction (#1419), cross-milestone exempt programs
+  (#160/#412).
 - Mutation/negative tests on the guard (#2503 AC-8).
 
 Acceptance criteria:
