@@ -7,6 +7,11 @@ from maistro.security.sentinel.approval_effects import (
     check_effect_approval_gate,
     requires_human_approval,
 )
+from maistro.security.sentinel.attenuation import (
+    AttenuatingDelegationAuthority,
+    CallerEnvelopeSource,
+    permission_table_caller_actions,
+)
 from maistro.security.sentinel.delegation import (
     DelegationAuthority,
     DelegationDecision,
@@ -25,6 +30,8 @@ from maistro.security.sentinel.integrity import (
 
 __all__ = [
     "APPROVAL_REQUIRED_EFFECTS",
+    "AttenuatingDelegationAuthority",
+    "CallerEnvelopeSource",
     "DecisionSignature",
     "DecisionSigner",
     "DelegationAuthority",
@@ -38,6 +45,7 @@ __all__ = [
     "VerificationKey",
     "check_effect_approval_gate",
     "inspect_decision",
+    "permission_table_caller_actions",
     "requires_human_approval",
     "verify_decision",
 ]
