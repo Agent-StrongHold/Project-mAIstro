@@ -260,6 +260,24 @@ ESSENTIAL_FILES = ("manifest.json", "DESIGN.md", "tokens.css", "design-tokens.js
 PACKAGES = [
     Package("maistro-core", "maistro", CORE_PUBLIC_SURFACE, widest_extra="all"),
     Package("maistro-canvas", "maistro_canvas", widest_extra="export"),
+    # The product catalog (#2863). Its templates/ and formats/ YAML are the
+    # package's payload: the loaders resolve bare paths against the installed
+    # package directory, so a wheel without them installs fine and renders an
+    # empty catalog -- the same silent-empty failure shape as maistro-design's
+    # bundled systems. Declared per file: a partial copy is what a directory
+    # check passes.
+    Package(
+        "maistro-catalog",
+        "maistro_catalog",
+        data_files=[
+            "templates/dragons_new_friend.yaml",
+            "templates/jungle_coloring.yaml",
+            "formats/coloring_premium.yaml",
+            "formats/coloring_standard.yaml",
+            "formats/picture_book.yaml",
+            "formats/picture_book_landscape.yaml",
+        ],
+    ),
     # The extension SDK (#949) is in the release publish set: standalone,
     # pydantic-only, and the whole product surface an external author touches.
     Package("maistro-ext-sdk", "maistro_ext_sdk"),

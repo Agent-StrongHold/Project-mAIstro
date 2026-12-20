@@ -11,6 +11,7 @@
     "packages/maistro-ext-sdk/tests": 147,
     "packages/maistro-bootstrap/tests": 280,
     "packages/maistro-canvas/tests": 684,
+    "packages/maistro-catalog/tests": 0,
     "packages/maistro-turing/backend/tests": 146,
     "tests/": 7573,
     "extensions/reference-greeter/tests": 5,

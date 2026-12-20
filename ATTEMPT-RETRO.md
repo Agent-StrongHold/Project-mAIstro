@@ -1,22 +1,25 @@
-# Attempt retrospective — lane L2966 (issue #2966, slice m8-emerging-directions-disposition)
-
 ## What I tried
-- Parsed `dispatch-context.json` (job 65eed714...): issue body, parent epic #878, prior retro. Prior attempt (ba7beb7e...) died on a provider 429 before any work — started fresh.
-- Recovered the retired slice ledger (`docs/planning/epic-878-slices.json`, removed in 72cb96dd27/#3092) from git history to fix the slice's scope prose.
-- Assessed all seven family notes (906–912): 906/907/912 already carried per-direction terminal dispositions; 908/909/911 had only epic-level WATCH; 910 had leaves "to be opened".
-- Added per-direction disposition tables to 908 (A–H), 909 (A–I), 911 (A–H), per-leaf table to 910 (7 leaves) — each WATCH with reason + next required evidence, grounded in the note's own recorded seams/probes; rewrote each epic-level Disposition paragraph to reference the table.
-- Updated `docs/research/README.md` index labels (908/909 → `WATCH (per direction)`, 910 → `WATCH (per leaf)`, 911 → `WATCH (per family)`).
-- Added `tests/test_m8_emerging_direction_dispositions.py` (15 cases: per-note candidate/disposition cross-checks, README index-label pins, README summary-count check) + inventory note `docs/testing/inventory-notes/2966-m8-emerging-directions-dispositions.md` (+15, recorded via `check-suite-inventory.py --update`).
+- Round 14 (job 6b9363cf, base eebe672ba). Found an interrupted `git merge` in the worktree (MERGE_HEAD a2d6ae9c, `ATTEMPT-RETRO.md` both-added, epic-3115 slices staged). Salvaged first: `git diff`/`--cached` + both retro stages to `/home/dev/Git/wt/_salvage/incoming-2863-*.{patch,md}`; no reset/restore/abort.
+- Completed that merge (f1f9cb2c49: retro -> lane L2863 file, develop's L3115 scratch dropped; slices verbatim from develop), then merged dispatch base eebe672ba (2dc600a056: single conflict `ATTEMPT-RETRO.md` -> lane file; uv.lock auto-merged, only `maistro-catalog` entries differ from develop; `uv lock --check` 468 pkgs OK). origin/develop is now an ancestor of HEAD (PR no longer "dirty").
+- `uv sync --locked --extra dev` (5 dep bumps applied); re-installed `-e formal/ -e packages/maistro-evolve` (sync removes them — CI installs them explicitly).
+- Ran the formal-conformance workflow step-by-step with CI's exact arguments on a fresh `pgvector/pgvector:pg18` container (maistro/maistro, `maistro_test`, port 5442).
+- Re-verified #2863 acceptance criteria live (console script, README example, widget manifests), not from prior claims.
+- Logs: `/home/dev/Git/wt/_salvage/2863-r14/*.log`.
 
 ## What worked
-- All validation green: `pytest tests/test_m8_emerging_direction_dispositions.py` 15/15; `check-suite-inventory.py --suite tests/` ok (7632); `check-doc-links.py` 0 broken; `ruff check .` / `ruff format --check .` clean; `tests/test_branch_policy.py` 12/12.
-- Regression value proven: the new test run against HEAD's docs fails 8/15 (the four undispositioned notes + stale index labels); a 910 row-deletion mutation is caught loudly.
+- Driver checks at start: `uv sync --locked`, `ruff check .`, `ruff format --check .`, catalog 45/45, suite inventory ok (job check-0..4.log).
+- Quality battery on merged tree: ruff/format clean; catalog 45 passed; suite inventory 22 suites; vulture CI-exact 1256=1256 (ledger byte-identical to develop -> no amendment); radon 122=122; xenon blocks 122<=122, modules 0, average 0; reachability 1698/78; stale-baselines 3 ok; provenance `--mode verify` ok; convergence-matrix 53 subsystems/1698 modules; exec-lifecycles 19 vocabularies; model-egress ok; dep-namespaces ok; test-duplicates ok; doc-links ok; backlog ok; obligations tests 108 passed.
+- formal-conformance in-tree: oracle independence OK vs eebe672ba; `alembic upgrade head` -> 080 on fresh pg18; `pytest formal/models/ -v --timeout=300 --hypothesis-seed=0` = 738 passed, 0 skipped (79.9s); `extension_lifecycle_proof.py` PROVED 13/13 stages, 62/62 checks, rc=0.
+- Wheel gate: 13 wheels built, `verify-wheel-imports.py --dist --python 3.12` all import clean; catalog wheel ships all 6 YAML assets.
+- Acceptance live: `maistro-catalog templates` / `--json template dragons-new-friend` renders slug + 4 wizard steps + 6 typed variables; `jungle-coloring-adventure` (non-book) loads through the same package unchanged; 3 widget manifests carry only capability refs (`catalog.product.configure`, `catalog.template.wizard_step`, `catalog.browse`, `catalog.select`), no endpoint/url in any config schema; README python block executes rc=0 incl. its `assert result.is_valid`.
+- Ledgers vs develop: vulture + ratchet-authorizations identical; reachability +1/-1, stale-inventory +2/-2, suite baseline +1 (catalog row) — no row loss.
 
 ## What didn't
-- No `check-*.log` files exist in the job directory (prompt's verifier claim unverifiable; recorded, not guessed).
-- First 910 disposition table had a 3-column separator under a 2-column header — caught by self-audit and fixed before commit.
+- The only red CI gate, `formal-conformance`, still fails at step "Enforce M1 convergence freeze", reproduced: `python scripts/check-m1-convergence-freeze.py --base eebe672ba` -> `ERROR: M1 convergence freeze: new architecture subsystem(s) require the m1-convergence-exception label: Product catalog` (rc=1). With `--exception` but no plan -> 4x `exception plan is missing '<field>'`. With the 4 markers (via `M1_CONVERGENCE_EXCEPTION_PLAN` and via `GITHUB_EVENT_PATH` PR body, as CI reads it) -> `no unapproved new architecture island`, rc=0.
+- Cause is GitHub-side PR state (PR #2873 has no `m1-convergence-exception` label; body is the auto draft "Draft auto-opened at work start"), which workers may not mutate. Every other step of the job is proven green locally.
+- DoD "renders in the shell" is proven for the package's console shell only; Workshop UI rendering is owned by open #2862 and capability-ref registration in ext-sdk by open #2861 (neither in this tree). `ProductFormat` models physical specs only (trim required `gt=0`); no digital-only format exists yet.
 
 ## What might work next
-- Slice 6 (`m8-milestone-reconciliation-closeout`) can now consume per-direction dispositions for M8-G..M8-M directly from the notes' tables.
-- Supervisor may open GitHub leaf issues for 910's seven leaves; the note's Record section says opening leaves remains future work, so no doc change needed first.
-- #905 (M8-F, still `WATCH (epic)`) belongs to slice 3 (`m8-routing-inference-closeout`), deliberately untouched here.
+- Supervisor (GitHub-only, no code change): add label `m1-convergence-exception` to PR #2873 AND append to its body, one per line: `Architecture rationale: new package maistro-catalog (subsystem "Product catalog") implements ProductTemplate/ProductFormat protocols and ships static template/format/widget manifests as package YAML; no scheduler, store, event authority, or authorization path.` `Canonical owner: maistro_catalog per ADR-035 / ADR-031; shell renderer owned by #2862, cross-package capability refs by #2861.` `Disposition owner: KEEP — static catalog exercised by packages/maistro-catalog/tests.` `Retirement/convergence path: converges into the Workshop pattern shell when #2861 and #2862 land; otherwise retired with its console script and YAML assets.` (this exact plan verified rc=0 against the checker.)
+- Then re-run the merge queue at HEAD 2dc600a056 (+ this retro commit): all other required checks were green at 71357713 and the merge brought only dependabot bumps, docs, and develop's own tests.
+- If a digital format is required by #2860, add an explicit `kind: digital|physical` discriminator in a follow-up slice rather than relaxing `trim_*` in this one.

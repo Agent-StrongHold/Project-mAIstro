@@ -206,6 +206,7 @@ DEFAULT_SCAN = [
     "third_party",
     "packages/maistro-bootstrap/src",
     "packages/maistro-canvas/src",
+    "packages/maistro-catalog/src",
     "packages/maistro-core/src",
     "packages/maistro-design/src",
     "packages/maistro-ext-sdk/src",

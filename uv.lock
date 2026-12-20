@@ -18,6 +18,7 @@ members = [
     "hive-conductor",
     "maistro-bootstrap",
     "maistro-canvas",
+    "maistro-catalog",
     "maistro-core",
     "maistro-design",
     "maistro-evolve",
@@ -3231,6 +3232,38 @@ requires-dist = [
 provides-extras = ["export", "dev"]
 
 [[package]]
+name = "maistro-catalog"
+version = "0.9.0"
+source = { editable = "packages/maistro-catalog" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "structlog" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.14,<3" },
+    { name = "pydantic", specifier = ">=2.7.0,<3" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0.3,<10" },
+    { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.25,<2" },
+    { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=6.0,<8" },
+    { name = "pyyaml", specifier = ">=6.0.1,<7" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.9,<1" },
+    { name = "structlog", specifier = ">=24.4,<27" },
+]
+provides-extras = ["dev"]
+
+[[package]]
 name = "maistro-core"
 version = "0.9.0"
 source = { editable = "packages/maistro-core" }
@@ -3651,6 +3684,7 @@ dev = [
     { name = "gherkin-official" },
     { name = "google-re2" },
     { name = "hypothesis" },
+    { name = "maistro-catalog" },
     { name = "maistro-ext-harness" },
     { name = "moto", extra = ["s3", "server"] },
     { name = "mypy" },
@@ -3731,6 +3765,7 @@ requires-dist = [
     { name = "interrogate", marker = "extra == 'rsi-fitness'", specifier = ">=1.7" },
     { name = "maistro-bootstrap", marker = "extra == 'bootstrap'", editable = "packages/maistro-bootstrap" },
     { name = "maistro-canvas", editable = "packages/maistro-canvas" },
+    { name = "maistro-catalog", marker = "extra == 'dev'", editable = "packages/maistro-catalog" },
     { name = "maistro-core", extras = ["s3"], marker = "extra == 's3'", editable = "packages/maistro-core" },
     { name = "maistro-core", extras = ["tui", "identity"], editable = "packages/maistro-core" },
     { name = "maistro-ext-harness", marker = "extra == 'dev'", editable = "packages/maistro-ext-harness" },
