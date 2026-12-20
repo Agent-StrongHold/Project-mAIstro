@@ -166,11 +166,14 @@ re-implemented by the canonical owners (`maistro.graph`), not transplanted.
 
 Per-leaf terminal dispositions (M8 contract: exactly one each):
 
-- **D1 (#925) — WATCH.** The mechanism gradient is measured (declared plans survive
-  faults; ReAct pays carry-cost; Graph wins only where parallelism exists), but every
-  number is a policy-shape result on a pinned corpus, not model evidence. Escalate to
-  INCUBATE when a real-model benchmark on representative Goals reproduces the gradient at
-  matched budgets; REJECT if the gradient was a corpus artifact.
+- **D1 (#925) — INCUBATE.** The mechanism gradient is measured (declared plans
+  survive faults; ReAct pays carry-cost; Graph wins only where parallelism exists),
+  and the method is proven in-repo and immediately re-runnable — but every number is
+  a policy-shape result on a pinned corpus, not model evidence, so the leaf record
+  (which owns this disposition) holds the family at INCUBATE with the next required
+  evidence named there: [925 — planning strategy benchmark](925-planning-strategy-benchmark.md)
+  (provider-backed re-run, value-flow corpus extension, remaining M8-D arms, and
+  routing the two structural observations to the canonical owners).
 - **D2 (#926) — WATCH.** Synthesis→validate→repair is measured as a bounded, converging
   loop (0 clean-start repairs; 1–2 rounds per single defect), and the shipped
   `maistro.graph.dag_validator` already covers the check families. Nothing justifies a
@@ -180,15 +183,20 @@ Per-leaf terminal dispositions (M8 contract: exactly one each):
   with bounded oscillation proven; but the policies here are rules, not model decisions.
   Escalate to INCUBATE with a real replanning agent that beats attempt-budget retry on
   recovery *and* duplicate-work accounting on the canonical executor.
-- **D4 (#928) — WATCH.** Search uplift is real but exactly conditional on verifier
+- **D4 (#928) — INCUBATE.** Search uplift is real but exactly conditional on verifier
   accuracy and fault presence, and the naive generator spends 25% of its budget on
-  duplicate candidates. Escalate to INCUBATE only with a verifier whose measured error
-  rate on real plans is low enough to keep most of the 2× uplift, and diversity-aware
-  candidate generation.
-- **D5 (#929) — WATCH.** On this corpus, structure-preserving reuse ties synthesis at
+  duplicate candidates; the leaf record (which owns this disposition) escalates to
+  INCUBATE with the next required evidence named there:
+  [928 — bounded plan search](928-bounded-plan-search.md) (provider-backed A/B on real
+  difficult Goals, the verifier-quality ablation, and the cost frontier at production
+  rates).
+- **D5 (#929) — INCUBATE.** On this corpus, structure-preserving reuse ties synthesis at
   zero saving, while cross-family transfer measurably destroys parallelism — evidence
-  that reuse needs family-aware retrieval to be net-positive. Escalate to INCUBATE when
-  motif retrieval on real runs beats from-scratch planning latency at equal success.
+  that reuse needs family-aware retrieval to be net-positive; the leaf record (which
+  owns this disposition) holds INCUBATE with the next required evidence named there:
+  [929 — Graph pattern induction and reuse](929-graph-pattern-induction-reuse.md)
+  (a real completed-Runs corpus, the guard as a product seam, and retrieval beyond
+  kind-Jaccard).
 
 Nothing here graduates: no real-model experiment, no representative workload, and the
 canonical owners own every production change. The harness's pinned pins make each future
