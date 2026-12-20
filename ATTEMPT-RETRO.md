@@ -1,25 +1,21 @@
 ## What I tried
-- Scoped work to #2810 at 968b21bf4858; inspected supplied dispatch issue body/check-0..4 logs, repository instructions, proposed ADR-121226-9f2e and accepted ADR-083026-5fab.
-- Inspected production voice broker/routes/transport and adjacent backend/transport tests; recorded evidence in REPAIR-2810-THIS-ROUND.md.
-- Merged exact assigned develop base 204e5e01d385 as a439098beb90 (five dependency manifest/lock paths; no conflicts). No moving-target fetch or GitHub mutations.
-- Ran uv sync --locked --extra dev; uv run ruff check .; uv run ruff format --check .; scoped voice/CSP pytest; transport node tests; frontend npm ci/build; exact vulture, security inventory, enumerations, typed-client and ADR-index gates.
-- No production patch, tests, inventory changes or ledger amendments: no lane-scoped scanner defect reproduced. Earlier retrospective remains in git history at 968b21bf4858.
+- Inspected frozen issue #2810 dispatch context and supplied `check-0.log` through `check-4.log`; read Proposed ADR-121226-9f2e and Accepted ADR-083026-5fab.
+- Re-ran `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`, `uv run python scripts/check_enumerations.py`, `uv run python scripts/check-security-inventory.py`, and `uv run python scripts/check-frontend-typed-client.py`.
+- Re-ran focused voice tests, transport tests, and backend suite inventory. No production/test change was justified; recorded this attempt's evidence here.
 
 ## What worked
-- Post-sync voice/CSP pytest: 68 passed; transport node tests: 7 passed. These exercise shipped code with boundary doubles, not real-provider graduation.
-- Frontend clean npm install, typechecking and production build passed after dependency sync; ruff check/format passed.
-- Required vulture command passed against supplied base 204e5e01d385: 1256 reviewed identities / 1256 findings, unclassified=0. Security inventory, enumerations, typed-client and ADR-index gates passed.
-- Preserved incoming implementation; clean starting tree required no salvage patch. Exact captured base merged without conflicts; no services stopped.
+- Vulture gate passed: 1256 reviewed identities, 1256 findings, 0 unclassified, 0 never-allowlist. No ledger edit needed.
+- Enumeration, security inventory, and frontend typed-client gates passed; no new gaps.
+- `uv run pytest packages/hive-conductor/backend/tests/test_voice_live_sessions.py packages/hive-conductor/backend/tests/test_csp.py -x -q`: 68 passed.
+- `node --test packages/hive-conductor/frontend/tests/voice-live-transport.test.mjs`: 7 passed. Backend suite inventory matched 5849 identities; `git diff --check` passed.
+- Existing implementation retains canonical chat admission; no competing execution path was introduced.
 
 ## What didn't
-- ADR-121226-9f2e:116 says "Real-provider walkthrough still required"; :117 says "Paired device/browser scenario reports not yet collected." No real-provider walkthrough or paired reports executed here.
-- ADR :118 says "Real-browser audio-privacy verification still required"; :119 says "Owner ratification outstanding". Mock I/O tests cannot discharge these requirements.
-- Gate C not run: workflow lines 59–65/168 removes local state and volumes; docker ps confirmed shared fixed-name maistro services. Supplied "in_progress" is pending evidence, not a reproduced failure.
-- One initial ADR filename lookup returned "Path not found"; scoped find resolved the exact filename. No unresolved validation command failures.
-- Prior ac-state failure was not rerun; no assertion it is resolved.
+- The required real-provider and owner evidence was not available. ADR-121226-9f2e states verbatim: “Real-provider walkthrough still required” and “Paired device/browser scenario reports not yet collected.” Its status remains Proposed, so owner ratification is outstanding.
+- AC1 native-duplex semantics remain unresolved: production transport/readback evidence in prior review notes does not prove the requested real-provider native interaction. AC2 paired task measurements and AC3 real-browser wire privacy matrix are unverified; AC4 owner-reviewed recommendation is unverified.
+- No deterministic command failed in this attempt; the blocking symptom is missing external acceptance evidence, not a reproduced local gate failure.
 
 ## What might work next
-- Owner: resolve native-duplex versus canonical-text read-back semantics and review proposed ADR; keep Live disabled by default.
-- With approved provider budget, execute AC1 real-provider two-turn/barge-in/text/voice/end walkthrough and compare authorized artifacts; collect AC2 paired scenario/device/browser/failure reports.
-- Execute AC3 real-browser outgoing-audio/privacy, revocation, late completion and draft-preservation checks; attach redacted evidence rather than treating doubles as service proof.
-- Run canonical Gate C on a disposable runner at final commit; inspect prior ac-state drift separately without weakening gates or self-authorizing grants.
+- Owner resolves whether the canonical text turn/readback design satisfies native-duplex AC1 without bypassing canonical Run admission; update/ratify ADR only through the owner process.
+- Run a consented, registered-provider walkthrough for two hands-free turns, barge-in, text/voice switching, artifact equivalence, and explicit end; collect paired #2809 device/browser metrics and the AC3 privacy/revocation/late-completion matrix.
+- Re-run the complete acceptance suite and hosted Gate C on the resulting exact SHA; keep Live disabled by default until evidence and owner review are complete.
