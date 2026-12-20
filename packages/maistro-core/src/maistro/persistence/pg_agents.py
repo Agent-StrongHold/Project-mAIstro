@@ -254,7 +254,7 @@ def _text_or_empty(value: Any) -> str:
     """A text column read back as ``None`` from a hand-written mirror.
 
     The shipped table declares these NOT NULL with the empty string as default
-    (migration 077), so this is the mirror's shape, not the database's — kept
+    (migration 081), so this is the mirror's shape, not the database's — kept
     out of `_coerce_row` itself, whose complexity the radon ratchet pins.
     """
     return value or ""

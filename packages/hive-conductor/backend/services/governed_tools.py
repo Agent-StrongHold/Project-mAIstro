@@ -263,7 +263,8 @@ async def _hive_tool_backend(
 def _governed_executor(
     effects: CapabilityEffectContext, *, model_call: Any = None
 ) -> GovernedToolExecutor:
-    async def binding_for(_contract: ToolContract, context: ToolInvocationContext) -> Binding:
+    async def binding_for(contract: ToolContract, context: ToolInvocationContext) -> Binding:
+        del contract
         return await _hive_tool_binding(effects, context)
 
     async def backend(name: str, arguments: dict[str, Any]) -> Any:

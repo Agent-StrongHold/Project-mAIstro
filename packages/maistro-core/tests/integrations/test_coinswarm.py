@@ -10,6 +10,7 @@ import pytest
 
 from maistro.events.bus import Event, EventCategory
 from maistro.http import set_test_transport
+from maistro.integrations import coinswarm as coinswarm_mod
 from maistro.integrations.coinswarm import CoinSwarmIntegration
 
 
@@ -307,3 +308,34 @@ class TestPollAndEmit:
             "sortino": 0.0,
             "status": "unknown",
         }
+
+
+class TestCoinSwarmTimeouts:
+    @pytest.mark.asyncio
+    async def test_shared_client_exact_timeouts_across_all_endpoints(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen_timeouts: list[object] = []
+        orig_shared_client = coinswarm_mod.shared_client
+
+        def spy_shared_client(*args: Any, **kwargs: Any) -> Any:
+            seen_timeouts.append(kwargs.get("timeout"))
+            return orig_shared_client(*args, **kwargs)
+
+        monkeypatch.setattr(coinswarm_mod, "shared_client", spy_shared_client)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url).endswith("/agents"):
+                return httpx.Response(200, json=[])
+            return httpx.Response(200, json={"ok": True})
+
+        _patched_client(monkeypatch, handler)
+        integration = CoinSwarmIntegration(url="http://sw")
+        await integration.get_status()
+        await integration.list_agents()
+        await integration.get_agent("a1")
+        await integration.trigger_backtest("a1")
+        await integration.trigger_evolution()
+        await integration.pause_agent("a1")
+        await integration.resume_agent("a1")
+        assert seen_timeouts == [10, 10, 10, 30, 60, 10, 10]

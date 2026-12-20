@@ -12,7 +12,8 @@ from __future__ import annotations
 import pytest
 
 from maistro_evolve.diversity import _random_genome
-from maistro_evolve.types import EvalResult
+from maistro_evolve.population import PopulationStore
+from maistro_evolve.types import EvalResult, NodeGenome
 from maistro_rsi.evolve_bridge import (
     genome_to_competitor,
     make_code_rsi_runner,
@@ -198,3 +199,63 @@ def test_seed_population_topup_continues_rotation(tmp_path) -> None:  # type: ig
     seed_population(store, 3, models=["m-a", "m-b", "m-c"])  # top-up must add m-b, m-c
     models = {genome_to_competitor(g).model for g in store.list_all()}
     assert models == {"m-a", "m-b", "m-c"}
+
+
+def test_evolve_bridge_mutation_contracts(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    # L47: entry_node matching with non-interned string, ordered [aaa, mid, zzz] and [zzz, mid, aaa],
+    # plus missing entry_node falling back to nodes[0] (not nodes[1] or nodes[-1])
+    base = _random_genome()
+    n_aaa = NodeGenome(
+        id="aaa_node",
+        role="coder",
+        strategy="direct",
+        model="m-aaa",
+        temperature=0.1,
+        max_tokens=256,
+        system_prompt="",
+        max_tool_rounds=1,
+    )
+    n_mid = n_aaa.model_copy(update={"id": "mid_node", "model": "m-mid"})
+    n_zzz = n_aaa.model_copy(update={"id": "zzz_node", "model": "m-zzz"})
+
+    g_asc = base.model_copy(
+        update={
+            "topology": base.topology.model_copy(
+                update={"nodes": [n_aaa, n_mid, n_zzz], "entry_node": "".join(["mid_", "node"])}
+            )
+        }
+    )
+    assert genome_to_competitor(g_asc).model == "m-mid"
+
+    g_desc = base.model_copy(
+        update={
+            "topology": base.topology.model_copy(
+                update={"nodes": [n_zzz, n_mid, n_aaa], "entry_node": "".join(["mid_", "node"])}
+            )
+        }
+    )
+    assert genome_to_competitor(g_desc).model == "m-mid"
+
+    g_fallback = base.model_copy(
+        update={
+            "topology": base.topology.model_copy(
+                update={"nodes": [n_aaa, n_mid, n_zzz], "entry_node": "missing_node"}
+            )
+        }
+    )
+    assert genome_to_competitor(g_fallback).model == "m-aaa"
+
+    # L115: (existing + i) % len(seed_models) with existing=6 -> 6%3==0 (kills 6-3==3 IndexError),
+    # and existing=2, i=0..2 -> (2+1)%3==0 != (2<<1)%3==1 and != (2+1)&3==3 IndexError!
+    store = PopulationStore(db_path=tmp_path / "pop_rot.db")
+    seed_population(store, 2, models=["m0", "m1", "m2"])
+    before_mid = {g.id for g in store.list_all()}
+    seed_population(store, 5, models=["m0", "m1", "m2"])
+    added_mid = [g for g in store.list_all() if g.id not in before_mid]
+    assert sorted(genome_to_competitor(g).model for g in added_mid) == ["m0", "m1", "m2"]
+    assert [genome_to_competitor(g).model for g in added_mid] == ["m2", "m0", "m1"]
+    seed_population(store, 6, models=["m0", "m1", "m2"])
+    before_wrap = {g.id for g in store.list_all()}
+    seed_population(store, 7, models=["m0", "m1", "m2"])
+    added_wrap = [g for g in store.list_all() if g.id not in before_wrap]
+    assert [genome_to_competitor(g).model for g in added_wrap] == ["m0"]

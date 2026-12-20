@@ -34,21 +34,35 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
-from services import composition_modules, home_layouts, home_projections
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from services import (
+    composition_modules,
+    github_worksurface,
+    home_layouts,
+    home_projections,
+    worksurface_views,
+)
 from services.home_layouts import (
+    AdaptiveSlotsFullError,
     CompositionScope,
+    DirtyRegionConflictError,
+    HomeLayout,
     LayoutConflictError,
     LayoutError,
     LayoutPersistenceError,
     PinnedRegionWriteError,
+    PlacementUndoConflictError,
+    SlotRole,
 )
 from services.maistro_projects_scope import project_scope_store_or_unavailable
 from services.request_principal import require_actor_id
 from services.workspace_authority import member_role, visible_view
+from services.worksurface_views import ViewConflictError, ViewNotFoundError
 
 from routes.home import (
     AdaptiveComposeBody,
+    HomeLayoutBody,
+    RegionPinBody,
     _layout_dict,
     _refuse,
     _regions_from,
@@ -105,6 +119,80 @@ def _project_scope(workspace_id: str, project_id: str) -> CompositionScope:
     return CompositionScope(host="project", workspace_id=workspace_id, project_id=project_id)
 
 
+async def _require_owner(request: Request, workspace_id: str) -> str:
+    """Only a Workspace owner may publish a shared Project baseline (#2806 AC2)."""
+    user_id = await _require_member(request, workspace_id)
+    if await member_role(user_id, workspace_id) != "owner":
+        raise HTTPException(
+            status_code=403,
+            detail="only Workspace owners may publish a shared Project baseline",
+        )
+    return user_id
+
+
+def _view_refuse(exc: Exception, what: str) -> HTTPException:
+    if isinstance(exc, ViewNotFoundError):
+        return HTTPException(
+            status_code=404,
+            detail={
+                "error": str(exc),
+                "view_id": exc.view_id,
+                "recovery": "select_available_view",
+            },
+        )
+    if isinstance(exc, ViewConflictError):
+        return HTTPException(
+            status_code=409,
+            detail={
+                "message": f"{what} changed since you loaded it",
+                "expectedRevision": exc.expected,
+                "revision": exc.stored.revision,
+                "views": [v.model_dump(mode="json") for v in exc.stored.views],
+            },
+        )
+    if isinstance(exc, AdaptiveSlotsFullError):
+        return HTTPException(
+            status_code=409,
+            detail={
+                "code": "adaptive_slots_full",
+                "message": str(exc),
+                "choices": ["replace", "new_view", "cancel"],
+                "replaceable": exc.replaceable,
+                "dirtyBlocked": exc.dirty_blocked,
+                "lockedCount": exc.locked_count,
+                "revision": exc.stored.revision,
+                "regions": [r.model_dump(mode="json") for r in exc.stored.layout.regions],
+            },
+        )
+    if isinstance(exc, DirtyRegionConflictError):
+        return HTTPException(
+            status_code=409,
+            detail={
+                "code": "dirty_region_conflict",
+                "message": str(exc),
+                "regionId": exc.region_id,
+                "revision": exc.stored.revision,
+                "regions": [r.model_dump(mode="json") for r in exc.stored.layout.regions],
+            },
+        )
+    if isinstance(exc, PlacementUndoConflictError):
+        return HTTPException(
+            status_code=409,
+            detail={
+                "code": exc.code,
+                "message": str(exc),
+                "revision": exc.stored.revision,
+                "regions": [r.model_dump(mode="json") for r in exc.stored.layout.regions],
+            },
+        )
+    if isinstance(exc, ValidationError):
+        return HTTPException(
+            status_code=422,
+            detail=exc.errors(include_url=False, include_context=False, include_input=False),
+        )
+    return _write_refuse(exc, what)
+
+
 def _write_refuse(exc: Exception, what: str) -> HTTPException:
     """`_refuse`, plus the module-table refusals a granular control can raise
     directly (resolve/configure validate before they touch the layout)."""
@@ -128,14 +216,22 @@ class AddRegionBody(BaseModel):
     position: int | None = None
     reason: str | None = None
     instanceId: str | None = Field(default=None, min_length=1, max_length=64)
+    slotRole: SlotRole | None = None
+    adaptiveSlot: int | None = Field(default=None, ge=0, le=1)
+    colSpan: int | None = Field(default=None, ge=1, le=12)
+    minCols: int | None = Field(default=None, ge=1, le=12)
+    temporary: bool = False
     expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class ConfigureRegionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     config: dict[str, Any]
+    representation: str | None = None
     expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class MoveRegionBody(BaseModel):
@@ -143,12 +239,111 @@ class MoveRegionBody(BaseModel):
 
     position: int = Field(ge=0)
     expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class ResizeRegionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    size: str = Field(min_length=1, max_length=8)
+    size: str | None = Field(default=None, min_length=1, max_length=8)
+    colSpan: int | None = Field(default=None, ge=1, le=12)
+    expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class CreateViewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=80)
+    expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class RenameViewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=80)
+    expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class DuplicateViewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, min_length=1, max_length=80)
+    expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class ReorderViewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    order: int = Field(ge=0)
+    expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class CloseViewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    hidden: bool = True
+    expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class ClearAdaptiveBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class PlaceAdaptiveBody(BaseModel):
+    """Governed 'bring it here' adaptive placement request (#2809).
+
+    Every module, representation, config and binding is validated against the
+    hosted module registry; arbitrary URLs and client-supplied operations have
+    nowhere to land.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    module: str = Field(min_length=1, max_length=64)
+    representation: str | None = None
+    config: dict[str, Any] = Field(default_factory=dict)
+    resourceType: str = "none"
+    resourceId: str | None = None
+    reason: str | None = Field(default=None, max_length=512)
+    replaceRegionId: str | None = Field(default=None, min_length=1, max_length=64)
+    dirtyRegionIds: list[str] = Field(default_factory=list, max_length=48)
+    forceNewSlot: bool = False
+    requestId: str | None = Field(default=None, min_length=1, max_length=128)
+    runId: str | None = Field(default=None, min_length=1, max_length=128)
+    expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class UndoAdaptiveBody(BaseModel):
+    """Surgical undo of one still-matching adaptive placement (#2809)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    undoToken: str = Field(min_length=1, max_length=64)
+    dirtyRegionIds: list[str] = Field(default_factory=list, max_length=48)
+    expectedRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class PublishBaselineBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expectedBaselineRevision: int | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class AdoptBaselineBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     expectedRevision: int | None = None
 
 
@@ -207,6 +402,7 @@ async def configure_home_region(
             _home_scope(workspace_id),
             region_id,
             config=body.config,
+            representation=body.representation,
             expected_revision=body.expectedRevision,
         )
     except (
@@ -253,7 +449,9 @@ async def resize_home_region(
             _home_scope(workspace_id),
             region_id,
             size=body.size,
+            col_span=body.colSpan,
             expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
         )
     except (
         LayoutConflictError,
@@ -364,6 +562,7 @@ async def configure_project_region(
             _project_scope(workspace_id, project_id),
             region_id,
             config=body.config,
+            representation=body.representation,
             expected_revision=body.expectedRevision,
         )
     except (
@@ -412,7 +611,9 @@ async def resize_project_region(
             _project_scope(workspace_id, project_id),
             region_id,
             size=body.size,
+            col_span=body.colSpan,
             expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
         )
     except (
         LayoutConflictError,
@@ -489,6 +690,15 @@ async def project_widget_data(
     region = next((r for r in record.layout.regions if r.id == instance_id), None)
     if region is None:
         raise HTTPException(status_code=404, detail="no such widget instance")
+    if region.module in github_worksurface.GITHUB_WIDGET_MODULES:
+        req_id = getattr(request.state, "request_id", None)
+        return await github_worksurface.project_widget_data(
+            user_id,
+            workspace_id,
+            project_id,
+            region,
+            correlation_id=str(req_id) if req_id else None,
+        )
     if region.resource_type in ("none", None) or region.resource_id is None:
         return {
             "workspace_id": workspace_id,
@@ -505,3 +715,739 @@ async def project_widget_data(
         resource_id=region.resource_id,
     )
     return {"instance_id": instance_id, **result}
+
+
+# ---------------------------------------------------------------------------
+# Project host: nested worksurface views (#2806)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/{workspace_id}/projects/{project_id}/composition/views")
+async def list_project_worksurface_views(
+    workspace_id: str, project_id: str, request: Request
+) -> dict[str, Any]:
+    """List this member's nested worksurface views for one Project (#2806 AC1/AC2)."""
+    user_id = await _require_member(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    payload = worksurface_views.list_views(workspace_id, project_id, owner_id=user_id)
+    payload["modules"] = composition_modules.list_modules()
+    return payload
+
+
+@router.post("/{workspace_id}/projects/{project_id}/composition/views")
+async def create_project_worksurface_view(
+    workspace_id: str, project_id: str, body: CreateViewBody, request: Request
+) -> dict[str, Any]:
+    """Create a new empty worksurface view inside this Project."""
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        created, _record = worksurface_views.create_view(
+            workspace_id,
+            project_id,
+            owner_id=user_id,
+            title=body.title,
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (ViewConflictError, LayoutPersistenceError, LayoutError) as exc:
+        raise _view_refuse(exc, "worksurface views") from exc
+    listing = worksurface_views.list_views(workspace_id, project_id, owner_id=user_id)
+    return {"ok": True, "view_id": created.view_id, **listing}
+
+
+@router.get("/{workspace_id}/projects/{project_id}/composition/views/baseline/diff")
+async def get_project_worksurface_baseline_diff(
+    workspace_id: str, project_id: str, request: Request
+) -> dict[str, Any]:
+    """Preview the sanitized diff between this member's views and the published baseline."""
+    user_id = await _require_member(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    return worksurface_views.baseline_diff(workspace_id, project_id, owner_id=user_id)
+
+
+@router.post("/{workspace_id}/projects/{project_id}/composition/views/baseline/publish")
+async def publish_project_worksurface_baseline(
+    workspace_id: str, project_id: str, body: PublishBaselineBody, request: Request
+) -> dict[str, Any]:
+    """Publish a sanitized shared baseline (owner-only, never overwrites personal views)."""
+    user_id = await _require_owner(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        return worksurface_views.publish_baseline(
+            workspace_id,
+            project_id,
+            owner_id=user_id,
+            expected_baseline_revision=body.expectedBaselineRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (ViewConflictError, LayoutPersistenceError, LayoutError) as exc:
+        raise _view_refuse(exc, "baseline") from exc
+
+
+@router.post("/{workspace_id}/projects/{project_id}/composition/views/baseline/adopt")
+async def adopt_project_worksurface_baseline(
+    workspace_id: str, project_id: str, body: AdoptBaselineBody, request: Request
+) -> dict[str, Any]:
+    """Explicit opt-in to adopt the published Project baseline into personal views."""
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        listing = worksurface_views.adopt_baseline(
+            workspace_id,
+            project_id,
+            owner_id=user_id,
+            expected_revision=body.expectedRevision,
+        )
+    except (ViewConflictError, LayoutPersistenceError, LayoutError) as exc:
+        raise _view_refuse(exc, "worksurface views") from exc
+    return {"ok": True, **listing}
+
+
+@router.get("/{workspace_id}/projects/{project_id}/composition/views/{view_id}")
+async def get_project_worksurface_view(
+    workspace_id: str, project_id: str, view_id: str, request: Request
+) -> dict[str, Any]:
+    """Read one worksurface view's metadata and durable layout."""
+    user_id = await _require_member(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        return worksurface_views.get_view(workspace_id, project_id, view_id, owner_id=user_id)
+    except ViewNotFoundError as exc:
+        raise _view_refuse(exc, "worksurface view") from exc
+
+
+@router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/rename")
+async def rename_project_worksurface_view(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    body: RenameViewBody,
+    request: Request,
+) -> dict[str, Any]:
+    """Rename a worksurface view in place (stable `view_id` never changes)."""
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        worksurface_views.rename_view(
+            workspace_id,
+            project_id,
+            view_id,
+            owner_id=user_id,
+            title=body.title,
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (ViewNotFoundError, ViewConflictError, LayoutPersistenceError, LayoutError) as exc:
+        raise _view_refuse(exc, "worksurface view") from exc
+    return {"ok": True, **worksurface_views.list_views(workspace_id, project_id, owner_id=user_id)}
+
+
+@router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/duplicate")
+async def duplicate_project_worksurface_view(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    body: DuplicateViewBody,
+    request: Request,
+) -> dict[str, Any]:
+    """Duplicate a view's presentation layout without duplicating canonical assets."""
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        created, _record = worksurface_views.duplicate_view(
+            workspace_id,
+            project_id,
+            view_id,
+            owner_id=user_id,
+            title=body.title,
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (ViewNotFoundError, ViewConflictError, LayoutPersistenceError, LayoutError) as exc:
+        raise _view_refuse(exc, "worksurface view") from exc
+    listing = worksurface_views.list_views(workspace_id, project_id, owner_id=user_id)
+    return {"ok": True, "view_id": created.view_id, **listing}
+
+
+@router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/reorder")
+async def reorder_project_worksurface_view(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    body: ReorderViewBody,
+    request: Request,
+) -> dict[str, Any]:
+    """Move a worksurface view tab to a new ordinal position."""
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        worksurface_views.reorder_view(
+            workspace_id,
+            project_id,
+            view_id,
+            owner_id=user_id,
+            order=body.order,
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (ViewNotFoundError, ViewConflictError, LayoutPersistenceError, LayoutError) as exc:
+        raise _view_refuse(exc, "worksurface view") from exc
+    return {"ok": True, **worksurface_views.list_views(workspace_id, project_id, owner_id=user_id)}
+
+
+@router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/close")
+async def close_project_worksurface_view(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    body: CloseViewBody,
+    request: Request,
+) -> dict[str, Any]:
+    """Close (hide) or reopen a view tab without deleting its layout or assets."""
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        worksurface_views.set_view_hidden(
+            workspace_id,
+            project_id,
+            view_id,
+            owner_id=user_id,
+            hidden=body.hidden,
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (ViewNotFoundError, ViewConflictError, LayoutPersistenceError, LayoutError) as exc:
+        raise _view_refuse(exc, "worksurface view") from exc
+    return {"ok": True, **worksurface_views.list_views(workspace_id, project_id, owner_id=user_id)}
+
+
+@router.delete("/{workspace_id}/projects/{project_id}/composition/views/{view_id}")
+async def delete_project_worksurface_view(
+    workspace_id: str, project_id: str, view_id: str, request: Request
+) -> dict[str, Any]:
+    """Delete one presentation view only; never touches canonical Project assets."""
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    expected = request.query_params.get("expectedRevision")
+    idempotency = request.query_params.get("idempotencyKey")
+    try:
+        worksurface_views.delete_view(
+            workspace_id,
+            project_id,
+            view_id,
+            owner_id=user_id,
+            expected_revision=int(expected) if expected is not None else None,
+            idempotency_key=idempotency,
+        )
+    except (ViewNotFoundError, ViewConflictError, LayoutPersistenceError, LayoutError) as exc:
+        raise _view_refuse(exc, "worksurface view") from exc
+    return {"ok": True, **worksurface_views.list_views(workspace_id, project_id, owner_id=user_id)}
+
+
+@router.put("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/layout")
+async def save_project_worksurface_view_layout(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    body: HomeLayoutBody,
+    request: Request,
+) -> dict[str, Any]:
+    """Full revision-checked, idempotency-keyed layout save for one worksurface view."""
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        scope = worksurface_views.view_layout_scope_for_write(
+            workspace_id, project_id, view_id, owner_id=user_id
+        )
+        layout = HomeLayout(regions=_regions_from(body.regions))
+        record = home_layouts.save_composition(
+            scope,
+            layout,
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (
+        ViewNotFoundError,
+        ValidationError,
+        LayoutConflictError,
+        PinnedRegionWriteError,
+        LayoutPersistenceError,
+        LayoutError,
+    ) as exc:
+        raise _view_refuse(exc, "view layout") from exc
+    return {"ok": True, **_layout_dict(record)}
+
+
+@router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions")
+async def add_project_view_region(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    body: AddRegionBody,
+    request: Request,
+) -> dict[str, Any]:
+    """Add one widget instance to a specific worksurface view."""
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        scope = worksurface_views.view_layout_scope_for_write(
+            workspace_id, project_id, view_id, owner_id=user_id
+        )
+        record = home_layouts.add_region(
+            scope,
+            module=body.module,
+            representation=body.representation,
+            config=body.config,
+            resource_type=body.resourceType,
+            resource_id=body.resourceId,
+            pinned=body.pinned,
+            position=body.position,
+            reason=body.reason,
+            instance_id=body.instanceId,
+            slot_role=body.slotRole or "fixed",
+            adaptive_slot=body.adaptiveSlot,
+            col_span=body.colSpan,
+            min_cols=body.minCols,
+            temporary=body.temporary,
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (
+        ViewNotFoundError,
+        LayoutConflictError,
+        PinnedRegionWriteError,
+        LayoutPersistenceError,
+        LayoutError,
+    ) as exc:
+        raise _view_refuse(exc, "region") from exc
+    return {"ok": True, **_layout_dict(record)}
+
+
+@router.post(
+    "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/configure"
+)
+async def configure_project_view_region(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    region_id: str,
+    body: ConfigureRegionBody,
+    request: Request,
+) -> dict[str, Any]:
+    """Configure one widget instance inside a worksurface view."""
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        scope = worksurface_views.view_layout_scope_for_write(
+            workspace_id, project_id, view_id, owner_id=user_id
+        )
+        record = home_layouts.configure_region(
+            scope,
+            region_id,
+            config=body.config,
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (
+        ViewNotFoundError,
+        LayoutConflictError,
+        PinnedRegionWriteError,
+        LayoutPersistenceError,
+        LayoutError,
+    ) as exc:
+        raise _view_refuse(exc, "configuration") from exc
+    return {"ok": True, **_layout_dict(record)}
+
+
+@router.post(
+    "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/move"
+)
+async def move_project_view_region(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    region_id: str,
+    body: MoveRegionBody,
+    request: Request,
+) -> dict[str, Any]:
+    """Reorder one widget instance inside a worksurface view."""
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        scope = worksurface_views.view_layout_scope_for_write(
+            workspace_id, project_id, view_id, owner_id=user_id
+        )
+        record = home_layouts.move_region(
+            scope,
+            region_id,
+            position=body.position,
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (
+        ViewNotFoundError,
+        LayoutConflictError,
+        PinnedRegionWriteError,
+        LayoutPersistenceError,
+        LayoutError,
+    ) as exc:
+        raise _view_refuse(exc, "move") from exc
+    return {"ok": True, **_layout_dict(record)}
+
+
+@router.post(
+    "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/resize"
+)
+async def resize_project_view_region(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    region_id: str,
+    body: ResizeRegionBody,
+    request: Request,
+) -> dict[str, Any]:
+    """Resize one widget instance inside a worksurface view (honors `min_cols`)."""
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        scope = worksurface_views.view_layout_scope_for_write(
+            workspace_id, project_id, view_id, owner_id=user_id
+        )
+        record = home_layouts.resize_region(
+            scope,
+            region_id,
+            size=body.size,
+            col_span=body.colSpan,
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (
+        ViewNotFoundError,
+        LayoutConflictError,
+        PinnedRegionWriteError,
+        LayoutPersistenceError,
+        LayoutError,
+    ) as exc:
+        raise _view_refuse(exc, "resize") from exc
+    return {"ok": True, **_layout_dict(record)}
+
+
+@router.post(
+    "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/pin"
+)
+async def pin_project_view_region(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    region_id: str,
+    body: RegionPinBody,
+    request: Request,
+) -> dict[str, Any]:
+    """Lock or unlock one widget instance inside a worksurface view (#2806 AC3).
+
+    Maps directly to the protected pin invariant: a locked adaptive slot
+    cannot be moved, resized, reconfigured, overwritten, or evicted by Agent
+    `compose_adaptive`.
+    """
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        scope = worksurface_views.view_layout_scope_for_write(
+            workspace_id, project_id, view_id, owner_id=user_id
+        )
+        record = home_layouts.set_region_pinned_scope(
+            scope,
+            region_id,
+            pinned=body.pinned,
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (
+        ViewNotFoundError,
+        LayoutConflictError,
+        PinnedRegionWriteError,
+        LayoutPersistenceError,
+        LayoutError,
+    ) as exc:
+        raise _view_refuse(exc, "lock") from exc
+    return {
+        "ok": True,
+        **_layout_dict(record),
+        "region": next(
+            (r.model_dump(mode="json") for r in record.layout.regions if r.id == region_id),
+            None,
+        ),
+    }
+
+
+@router.delete(
+    "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}"
+)
+async def remove_project_view_region(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    region_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    """Remove one widget instance from a worksurface view (assets untouched)."""
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    expected = request.query_params.get("expectedRevision")
+    idempotency = request.query_params.get("idempotencyKey")
+    try:
+        scope = worksurface_views.view_layout_scope_for_write(
+            workspace_id, project_id, view_id, owner_id=user_id
+        )
+        record = home_layouts.remove_region(
+            scope,
+            region_id,
+            expected_revision=int(expected) if expected is not None else None,
+            idempotency_key=idempotency,
+        )
+    except (
+        ViewNotFoundError,
+        LayoutConflictError,
+        PinnedRegionWriteError,
+        LayoutPersistenceError,
+        LayoutError,
+    ) as exc:
+        raise _view_refuse(exc, "removal") from exc
+    return {"ok": True, **_layout_dict(record)}
+
+
+@router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/compose")
+async def compose_project_view_adaptive(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    body: AdaptiveComposeBody,
+    request: Request,
+) -> dict[str, Any]:
+    """Agent adaptive composition for one worksurface view (#2806 AC3).
+
+    Refuses with 403 any attempt to touch fixed/pinned panels or locked
+    adaptive slots, and refuses rather than evicting when both adaptive slots
+    are locked.
+    """
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        scope = worksurface_views.view_layout_scope_for_write(
+            workspace_id, project_id, view_id, owner_id=user_id
+        )
+        regions = _regions_from(body.regions)
+        record = home_layouts.compose_adaptive_scope(
+            scope,
+            regions,
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (
+        ViewNotFoundError,
+        ValidationError,
+        LayoutConflictError,
+        PinnedRegionWriteError,
+        LayoutPersistenceError,
+        LayoutError,
+    ) as exc:
+        raise _view_refuse(exc, "adaptive composition") from exc
+    return {"ok": True, **_layout_dict(record)}
+
+
+@router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/clear")
+async def clear_project_view_adaptive(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    body: ClearAdaptiveBody,
+    request: Request,
+) -> dict[str, Any]:
+    """Expire/clear unlocked adaptive panels on one view; locked panels survive."""
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        scope = worksurface_views.view_layout_scope_for_write(
+            workspace_id, project_id, view_id, owner_id=user_id
+        )
+        record = home_layouts.clear_unlocked_adaptive_scope(
+            scope,
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (
+        ViewNotFoundError,
+        LayoutConflictError,
+        PinnedRegionWriteError,
+        LayoutPersistenceError,
+        LayoutError,
+    ) as exc:
+        raise _view_refuse(exc, "clear adaptive") from exc
+    return {"ok": True, **_layout_dict(record)}
+
+
+@router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/place")
+async def place_project_view_adaptive(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    body: PlaceAdaptiveBody,
+    request: Request,
+) -> dict[str, Any]:
+    """Governed 'bring it here' adaptive placement for one worksurface view (#2809).
+
+    Routes through `#2806`'s `compose_adaptive_scope` under `_save_lock`,
+    respects Lock protection and dirty-input boundaries, prefers an already
+    open matching panel, refuses silent eviction when both adaptive slots are
+    full, and returns a surgical undo token with provenance.
+    """
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        scope = worksurface_views.view_layout_scope_for_write(
+            workspace_id, project_id, view_id, owner_id=user_id
+        )
+        outcome = home_layouts.place_adaptive_scope(
+            scope,
+            module=body.module,
+            representation=body.representation,
+            config=body.config,
+            resource_type=body.resourceType,
+            resource_id=body.resourceId,
+            reason=body.reason,
+            replace_region_id=body.replaceRegionId,
+            dirty_region_ids=set(body.dirtyRegionIds),
+            force_new_slot=body.forceNewSlot,
+            actor_id=user_id,
+            request_id=body.requestId or getattr(request.state, "request_id", None),
+            run_id=body.runId,
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (
+        ViewNotFoundError,
+        ValidationError,
+        AdaptiveSlotsFullError,
+        DirtyRegionConflictError,
+        LayoutConflictError,
+        PinnedRegionWriteError,
+        LayoutPersistenceError,
+        LayoutError,
+    ) as exc:
+        raise _view_refuse(exc, "adaptive placement") from exc
+    return {
+        "ok": True,
+        "outcome": outcome.outcome,
+        "placedRegion": (
+            outcome.placed_region.model_dump(mode="json")
+            if outcome.placed_region is not None
+            else None
+        ),
+        "replacedRegion": (
+            outcome.replaced_region.model_dump(mode="json")
+            if outcome.replaced_region is not None
+            else None
+        ),
+        "matchedRegionId": outcome.matched_region_id,
+        "reason": outcome.reason,
+        "provenance": outcome.provenance,
+        "undo": outcome.undo,
+        **_layout_dict(outcome.record),
+    }
+
+
+@router.post("/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/undo")
+async def undo_project_view_adaptive(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    body: UndoAdaptiveBody,
+    request: Request,
+) -> dict[str, Any]:
+    """Surgically undo a still-matching adaptive placement without reverting external work (#2809)."""
+    user_id = await _require_writer(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        scope = worksurface_views.view_layout_scope_for_write(
+            workspace_id, project_id, view_id, owner_id=user_id
+        )
+        outcome = home_layouts.undo_adaptive_placement_scope(
+            scope,
+            undo_token=body.undoToken,
+            dirty_region_ids=set(body.dirtyRegionIds),
+            expected_revision=body.expectedRevision,
+            idempotency_key=body.idempotencyKey,
+        )
+    except (
+        ViewNotFoundError,
+        PlacementUndoConflictError,
+        DirtyRegionConflictError,
+        LayoutConflictError,
+        PinnedRegionWriteError,
+        LayoutPersistenceError,
+        LayoutError,
+    ) as exc:
+        raise _view_refuse(exc, "layout undo") from exc
+    return {
+        "ok": True,
+        "undoToken": outcome.undo_token,
+        "removedRegionId": outcome.removed_region_id,
+        "restoredRegion": (
+            outcome.restored_region.model_dump(mode="json")
+            if outcome.restored_region is not None
+            else None
+        ),
+        **_layout_dict(outcome.record),
+    }
+
+
+@router.get(
+    "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/widget-data/{instance_id}"
+)
+async def project_view_widget_data(
+    workspace_id: str,
+    project_id: str,
+    view_id: str,
+    instance_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    """Read one bound widget instance's canonical data inside a worksurface view."""
+    user_id = await _require_member(request, workspace_id)
+    await _authorize_project_host(user_id, workspace_id, project_id)
+    try:
+        _meta, _scope, record = worksurface_views.ensure_view_exists(
+            workspace_id, project_id, view_id, owner_id=user_id
+        )
+    except ViewNotFoundError as exc:
+        raise _view_refuse(exc, "worksurface view") from exc
+    region = next((r for r in record.layout.regions if r.id == instance_id), None)
+    if region is None:
+        raise HTTPException(status_code=404, detail="no such widget instance")
+    if region.module in github_worksurface.GITHUB_WIDGET_MODULES:
+        req_id = getattr(request.state, "request_id", None)
+        gh_result = await github_worksurface.project_widget_data(
+            user_id,
+            workspace_id,
+            project_id,
+            region,
+            correlation_id=str(req_id) if req_id else None,
+        )
+        return {"view_id": view_id, **gh_result}
+    if region.resource_type in ("none", None) or region.resource_id is None:
+        return {
+            "workspace_id": workspace_id,
+            "project_id": project_id,
+            "view_id": view_id,
+            "instance_id": instance_id,
+            "status": "unsupported",
+            "reason": "this instance does not bind a canonical resource",
+            "data": None,
+        }
+    result = await home_projections.widget_data(
+        user_id,
+        workspace_id,
+        resource_type=region.resource_type,
+        resource_id=region.resource_id,
+    )
+    return {"instance_id": instance_id, "view_id": view_id, **result}

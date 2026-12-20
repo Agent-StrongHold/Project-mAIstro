@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from maistro.router.filter import (
     _modality_matches,
     _quota_allows,
@@ -173,3 +175,92 @@ def test_filter_multiple_models_only_eligible_ones_returned():
     providers = {"openai": ProviderConfig(status="active")}
     result = filter_candidates(Intent(task_type="chat", min_tier="small"), models, providers)
     assert [r[0] for r in result] == ["ok"]
+
+
+def test_modality_value_equality_and_lexicographical_boundaries() -> None:
+    fresh_img_task = "".join(["image", "_gen"])
+    fresh_img_mod = "".join(["image", "_gen"])
+    fresh_emb_task = "".join(["embed", "ding"])
+    fresh_emb_mod = "".join(["embed", "ding"])
+
+    assert _modality_matches(fresh_img_task, fresh_img_mod) is True
+    assert _modality_matches(fresh_emb_task, fresh_emb_mod) is True
+    assert _modality_matches("zzz_text_task", "text") is True
+    assert _modality_matches("image_gen", "aaa_modality") is False
+    assert _modality_matches("embedding", "aaa_modality") is False
+
+
+def test_tier_exact_max_tier_and_unknown_min_tier_boundaries() -> None:
+    assert _tier_in_range("medium", Intent(min_tier="small", max_tier="medium")) is True
+    assert _tier_in_range("small", Intent(min_tier="nonexistent_min")) is True
+
+
+def test_quota_boundaries_negative_overage_and_p0_full_usage() -> None:
+    # Negative overage costs must not be treated as paygo
+    neg_in = ProviderConfig(overage_cost_per_1k_input=-0.5, overage_cost_per_1k_output=0.0)
+    neg_out = ProviderConfig(overage_cost_per_1k_input=0.0, overage_cost_per_1k_output=-0.5)
+    assert _quota_allows(neg_in, usage_pct=1.0, intent=Intent(tier="P2"), reserve_pct=0.05) is False
+    assert (
+        _quota_allows(neg_out, usage_pct=1.0, intent=Intent(tier="P2"), reserve_pct=0.05) is False
+    )
+
+    # P0 is still blocked at usage_pct >= 1.0 (both exact 1.0 and > 1.0)
+    plain = ProviderConfig()
+    assert _quota_allows(plain, usage_pct=1.0, intent=Intent(tier="P0"), reserve_pct=0.05) is False
+    assert _quota_allows(plain, usage_pct=1.5, intent=Intent(tier="P0"), reserve_pct=0.05) is False
+
+    # Exact reserve boundary 1.0 - 0.05 = 0.95 blocks non-P0 (including tier < "P0"), allows fresh "P0"
+    assert _quota_allows(plain, usage_pct=0.95, intent=Intent(tier="P2"), reserve_pct=0.05) is False
+    assert _quota_allows(plain, usage_pct=0.96, intent=Intent(tier="A0"), reserve_pct=0.05) is False
+    fresh_p0 = "".join(["P", "0"])
+    assert (
+        _quota_allows(plain, usage_pct=0.96, intent=Intent(tier=fresh_p0), reserve_pct=0.05) is True
+    )
+
+
+def test_filter_candidates_keyword_only_default_reserve_status_and_continues() -> None:
+    providers_active = {"openai": ProviderConfig(status="".join(["act", "ive"]))}
+    with pytest.raises(TypeError):
+        filter_candidates(Intent(), {}, providers_active, {})  # type: ignore[misc]
+
+    # Default reserve_pct=0.05 blocks 0.96 usage for non-P0
+    assert (
+        filter_candidates(
+            Intent(tier="P2"),
+            {"m1": _model()},
+            providers_active,
+            usage_pcts={"openai": 0.96},
+        )
+        == []
+    )
+
+    # Status lexicographically smaller than "active" must be excluded
+    assert (
+        filter_candidates(
+            Intent(),
+            {"m1": _model()},
+            {"openai": ProviderConfig(status="aaa_inactive")},
+        )
+        == []
+    )
+
+    # Every exclusion branch must continue to later eligible models rather than breaking
+    models = {
+        "bad_provider": _model(provider="inactive_prov"),
+        "bad_modality": _model(provider="openai", modality="embedding"),
+        "bad_tier": _model(provider="openai", tier="small"),
+        "over_quota": _model(provider="full_prov", tier="medium"),
+        "ok_last": _model(provider="openai", tier="medium"),
+    }
+    providers = {
+        "inactive_prov": ProviderConfig(status="disabled"),
+        "full_prov": ProviderConfig(status="active"),
+        "openai": ProviderConfig(status="".join(["act", "ive"])),
+    }
+    res = filter_candidates(
+        Intent(task_type="chat", min_tier="medium", tier="P2"),
+        models,
+        providers,
+        usage_pcts={"full_prov": 1.0, "openai": 0.2},
+    )
+    assert [r[0] for r in res] == ["ok_last"]

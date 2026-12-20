@@ -513,13 +513,20 @@ def _assert_losslessly_migrated() -> None:
     # projection (#2506) appends past that as `074` — additive only (an
     # `event_log` column and two projection tables) — the stream
     # watermark its projector reads appends past that as `075` (equally
-    # additive), the referral attribution ledger (#2717) appends past
-    # that as `076` — its own table, no ownership column touched — and the
-    # agent wallet identity columns (#2889 slice 2) append past that as
-    # `077` — two nullable-defaulted columns on `agents`, no ownership
-    # column touched — so none of them touches the ownership rows asserted
-    # above.
-    assert _versions() == {"077"}
+    # additive), the referral attribution ledger (#2717) appends past that as
+    # `076` — its own table, no ownership column touched — the task-scoped
+    # elevation grant revision (#1239) appends past that as `077` on
+    # `elevation_grants`, the discriminated invocation scope revision (#56)
+    # appends past that as `078` on `capability_invocations`,
+    # Workspace-scoped Workshop Agent delegation grants (#2882) append past
+    # that as `079` — its own table, no ownership column touched — the
+    # decision preference heads and feedback events (ADR-121626-ebe5) append
+    # past that as `080` — two tables of their own, keyed by user id — and
+    # the agent wallet identity columns (#2889 slice 2) renumber past those
+    # landed revisions as `081` — two nullable-defaulted columns on `agents`,
+    # no ownership column touched — so none of them touches the ownership
+    # rows asserted above.
+    assert _versions() == {"081"}
 
 
 class TestMixedDataMigratesLosslessly:

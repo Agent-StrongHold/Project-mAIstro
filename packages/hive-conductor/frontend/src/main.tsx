@@ -20,6 +20,7 @@ import "@fontsource-variable/bricolage-grotesque/opsz.css";
 import "./themes/workspace-tokens.css";
 import "./themes/workspace-bridge.css";
 import "./index.css";
+import "./App.css";
 import { applyAppearance } from "./lib/appearance";
 // #1420: production perceived-load telemetry. A no-op unless the build set
 // VITE_RUM_ENABLED=true; see lib/rum.ts and docs/RUM.md for the contract.

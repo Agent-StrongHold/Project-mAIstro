@@ -98,3 +98,9 @@ class TestWorkspaceHasPmFleetAgents:
     def test_only_checks_the_given_workspaces_own_agents(self) -> None:
         stores.agents["ws-2.intake"] = _agent("ws-2", "intake")
         assert workspace_has_pm_fleet_agents("ws-1") is False
+
+    def test_bare_agent_name_without_dot_prefix_matches(self) -> None:
+        bare = _agent("ws-1", "intake")
+        bare.name = "intake"
+        stores.agents["ws-1.intake"] = bare
+        assert workspace_has_pm_fleet_agents("ws-1") is True

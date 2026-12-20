@@ -9,15 +9,22 @@ skip marker — the vendored BFCL checker needs nothing beyond the stdlib.
 
 from __future__ import annotations
 
+import builtins
 import hashlib
+import inspect
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from maistro_evolve.benchmarks import bfcl_real
 from maistro_evolve.benchmarks.bfcl_real import (
+    _HOLDOUT_PCT,
+    _MAX_FAILURE_TRACES,
     BFCLUnavailableError,
+    _sample,
+    _Totals,
     bfcl_split_of,
     load_bfcl_corpus,
     parse_tool_calls,
@@ -332,3 +339,147 @@ class TestRunBfclReal:
         seen.clear()
         await run_bfcl_real(make_genome(), recorder, split="all", max_prompts=10)
         assert sorted(seen) == first
+
+
+async def test_bfcl_real_mutation_contracts(
+    pin_corpus: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # L277/L280/L281 keyword-only split + exact defaults concurrency=8, timeout_s=60.0
+    sig = inspect.signature(run_bfcl_real)
+    assert sig.parameters["split"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert sig.parameters["concurrency"].default == 8
+    assert sig.parameters["timeout_s"].default == 60.0
+
+    # L140/L204 available() and _load_checker() handle ast_checker ImportError
+    real_import = builtins.__import__
+
+    def _fail_ast(name: str, *a: Any, **k: Any) -> Any:
+        if "ast_checker" in name:
+            raise ImportError("missing checker")
+        return real_import(name, *a, **k)
+
+    monkeypatch.setattr(builtins, "__import__", _fail_ast)
+    ok_avail, msg_avail = bfcl_real.available()
+    with pytest.raises(BFCLUnavailableError, match="vendored BFCL checker"):
+        bfcl_real._checker()
+    monkeypatch.setattr(builtins, "__import__", real_import)
+    assert ok_avail is False and "vendored checker broken" in msg_avail
+
+    # L97/L98/L167 exact constants + boundary digest[0]%100==20 ("train", kills <=),
+    # digest[0]==100 (kills %->&), digest[0]==219 (219%100==19<20 holdout vs 219%99==21>=20 train, kills % 99)
+    assert _HOLDOUT_PCT == 20
+    assert _MAX_FAILURE_TRACES == 5
+    id_eq = next(
+        f"id-{i}"
+        for i in range(5000)
+        if hashlib.sha256(f"bfcl:id-{i}".encode()).digest()[0] % 100 == 20
+    )
+    assert bfcl_split_of(id_eq) == "train"
+    id_100 = next(
+        f"id-{i}" for i in range(5000) if hashlib.sha256(f"bfcl:id-{i}".encode()).digest()[0] == 100
+    )
+    assert bfcl_split_of(id_100) == "holdout"
+    id_219 = next(
+        f"id-{i}" for i in range(5000) if hashlib.sha256(f"bfcl:id-{i}".encode()).digest()[0] == 219
+    )
+    assert bfcl_split_of(id_219) == "holdout"
+
+    # L194/L196 load_bfcl_corpus non-interned "all"/"train" and split < "all" ("aaa") returns []
+    assert len(load_bfcl_corpus("".join(["a", "ll"]))) == 1000  # type: ignore[arg-type]
+    assert len(load_bfcl_corpus("".join(["tr", "ain"]))) > 0  # type: ignore[arg-type]
+    assert load_bfcl_corpus("aaa") == []  # type: ignore[arg-type]
+
+    # L184 load_bfcl_corpus rejects BOTH < expected count AND > expected count
+    orig_vl = bfcl_real._verified_lines
+    for wrong_len in (399, 401):
+        monkeypatch.setattr(
+            bfcl_real,
+            "_verified_lines",
+            lambda p, sha, _n=wrong_len: [{"id": f"x{i}"} for i in range(_n)],
+        )
+        with pytest.raises(BFCLUnavailableError, match="expected 400"):
+            load_bfcl_corpus("all")
+    monkeypatch.setattr(bfcl_real, "_verified_lines", orig_vl)
+
+    # L263 _Totals.trace caps at exact _MAX_FAILURE_TRACES
+    tot = _Totals()
+    for i in range(_MAX_FAILURE_TRACES + 3):
+        tot.trace({"id": f"r{i}", "category": "simple_python"}, "err", "d")
+    assert len(tot.failure_traces) == _MAX_FAILURE_TRACES
+
+    # L400 _sample returns same list object when max_prompts == len(records) AND when max_prompts > len(records)
+    two = [{"id": "a"}, {"id": "b"}]
+    assert _sample(two, 2) is two
+    assert _sample(two, 5) is two
+
+    # L296/L302/L313/L314/L321/L322/L339/L344/L360/L362/L368/L370/L386 end-to-end run_bfcl_real contracts
+    base_recs = [r for r in load_bfcl_corpus("all") if r["category"] == "simple_python"][:3]
+    # Add a 2nd turn and 2nd message in question to kill question[-1][0] and question[0][-1]
+    enriched = [
+        {
+            **r,
+            "question": [
+                [r["question"][0][0], {"role": "user", "content": "WRONG_MSG_2"}],
+                [{"role": "user", "content": "WRONG_TURN_2"}],
+            ],
+        }
+        for r in base_recs
+    ]
+    pin_corpus(enriched)
+    monkeypatch.setattr(bfcl_real, "build_model_config", lambda _g: {})
+
+    ticks = iter([10.0, 23.1234])
+    monkeypatch.setattr(bfcl_real, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+
+    seen_kwargs: list[dict[str, Any]] = []
+    seen_prompts: list[str] = []
+    call_idx = {"n": 0}
+    long_bad = "X" * 250
+
+    async def _llm(messages: Any, **kw: Any) -> str:
+        seen_kwargs.append(dict(kw))
+        seen_prompts.append(messages[-1]["content"])
+        i = call_idx["n"]
+        call_idx["n"] += 1
+        if i == 0:
+            return _oracle_response(enriched[0])  # valid
+        if i == 1:
+            return _oracle_response(enriched[0])  # parseable tool call, wrong for record 1
+        return long_bad  # unparseable (>200 chars)
+
+    res = await run_bfcl_real(
+        make_genome(),
+        _llm,
+        split="".join(["a", "ll"]),
+        concurrency=1,  # type: ignore[arg-type]
+    )
+    assert seen_kwargs[0]["temperature"] == 0.1
+    assert seen_kwargs[0]["max_tokens"] == 2048
+    # indent=2 check in prompt functions JSON
+    assert json.dumps(enriched[0]["function"], indent=2) in seen_prompts[0]
+    assert "WRONG_MSG_2" not in seen_prompts[0] and "WRONG_TURN_2" not in seen_prompts[0]
+    assert res.metadata["sampled"] is False
+    assert res.metadata["official_comparable"] is True
+    assert res.metadata["accuracy_by_category"]["simple_python"] == 0.3333
+    assert res.score == 0.3333
+    assert res.cost_usd == 0.003
+    assert res.duration_seconds == 13.123
+    unp = [f for f in res.metadata["failures"] if f["error_type"] == "adapter:unparseable_response"]
+    assert len(unp) == 1 and unp[0]["detail"] == "X" * 200
+
+    # L386 official_comparable is False for split="train" (> "all") and split="aaa" (< "all") when unsampled & 0 errors
+    for non_all in ("train", "aaa"):
+        ticks2 = iter([10.0, 11.0])
+        monkeypatch.setattr(
+            bfcl_real, "time", SimpleNamespace(monotonic=lambda _t=ticks2: next(_t))
+        )
+        res_na = await run_bfcl_real(
+            make_genome(),
+            lambda m, **k: _async_str("[]"),
+            split=non_all,  # type: ignore[arg-type]
+        )
+        assert res_na.metadata["official_comparable"] is False
+
+
+async def _async_str(s: str) -> str:
+    return s

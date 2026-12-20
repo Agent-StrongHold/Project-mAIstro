@@ -22,7 +22,7 @@ Two mechanisms close that vendored set, and the stage may use either:
   `vendor/modules.txt` inconsistent and the build fails with "inconsistent
   vendoring". The x/net pin may be spelled two ways: literally inside the
   `go get`, or (the develop #2110 form) as an exact
-  `ARG X_NET_MODULE_UPGRADE=golang.org/x/net@v0.62.0` consumed by the same
+  `ARG X_NET_MODULE_UPGRADE=golang.org/x/net@v0.64.0` consumed by the same
   `go get` — either way the effective pin is asserted, so the indirection
   cannot hide a downgrade or a dropped raise.
 
@@ -45,7 +45,9 @@ DOCKERFILES_BUILDING_DOCKER_CLI = (
 )
 
 FIXED_GO_JOSE = "github.com/go-jose/go-jose/v4@v4.1.6"
-FIXED_X_NET = "golang.org/x/net@v0.62.0"
+#: v0.62.0 fixed CVE-2026-78661; CVE-2026-97044 / CVE-2026-97047
+#: (GO-2026-7051 / GO-2026-7052, HIGH) are fixed only in v0.64.0.
+FIXED_X_NET = "golang.org/x/net@v0.64.0"
 FIXED_KLAUSPOST_COMPRESS = "github.com/klauspost/compress@v1.20.2"
 
 #: First docker/cli release that vendors go-jose above the CVE-2026-116587
@@ -100,7 +102,7 @@ def test_docker_cli_stage_raises_go_jose_and_x_net_to_fixed_releases(dockerfile:
     # much a violation as a missing raise.
     pin = re.search(r"^ARG X_NET_MODULE_UPGRADE=(\S+)\s*$", stage, flags=re.MULTILINE)
     assert pin is not None and pin.group(1) == FIXED_X_NET and "${X_NET_MODULE_UPGRADE}" in args, (
-        f"{dockerfile.name}: x/net not raised to v0.62.0 — neither a literal "
+        f"{dockerfile.name}: x/net not raised to v0.64.0 — neither a literal "
         f"`{FIXED_X_NET}` inside the `go get` nor an exact "
         f"`ARG X_NET_MODULE_UPGRADE={FIXED_X_NET}` consumed by that same `go get`"
     )

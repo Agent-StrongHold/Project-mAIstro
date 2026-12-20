@@ -5,7 +5,7 @@ Issue: #768 (Design Studio; parent #17)
 All model-authored, loaded/stored, or user-edited HTML/SVG for Design Studio
 fixed-page modes crosses one frontend boundary before it is parsed into a live
 DOM, presented, or exported. The boundary is
-`packages/hive-conductor/frontend/src/lib/visualArtifactRenderer.tsx`.
+`packages/hive-conductor/frontend/src/packages/canvas/lib/visualArtifactRenderer.tsx (moved from `src/lib/` by the #2862 shell split)`.
 
 ## Contract
 

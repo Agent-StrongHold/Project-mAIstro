@@ -287,6 +287,7 @@ def test_staging_compose_renders_the_ratified_vocabulary() -> None:
         "litellm",
         "maistro-server",
         "postgres",
+        "postgres-init",
         "postgres-layout-check",
     ]
     engine = doc["services"]["maistro-server"]
@@ -304,6 +305,7 @@ def test_staging_compose_renders_the_ratified_vocabulary() -> None:
     assert env.get("MAISTRO_BASE_URL") == "http://maistro-server:8000"
     depends = conductor.get("depends_on") or {}
     assert depends.get("maistro-server", {}).get("condition") == "service_healthy"
+    assert depends.get("postgres-init", {}).get("condition") == "service_completed_successfully"
     assert "maistro-engine" not in depends, "no reference to the pre-rename service may remain"
 
     assert set(doc["volumes"]) == {"pgdata", "workspace-data", "conductor-data"}, (
