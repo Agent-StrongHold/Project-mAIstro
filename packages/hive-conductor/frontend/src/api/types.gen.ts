@@ -5513,6 +5513,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/attention/stacks/{root_run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Stacked Run Attention
+         * @description Read durable state and decision history for one dependent-Run stack (#2885).
+         */
+        get: operations["get_stacked_run_attention_v1_workspaces__workspace_id__attention_stacks__root_run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/attention/stacks/{root_run_id}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Stacked Run Attention
+         * @description Approve all, approve prefix/node, or deny (cascading downward) on one Run stack (#2885).
+         */
+        post: operations["decide_stacked_run_attention_v1_workspaces__workspace_id__attention_stacks__root_run_id__decide_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/branding": {
         parameters: {
             query?: never;
@@ -9094,6 +9134,23 @@ export interface components {
             skills?: string[];
             /** Tools */
             tools?: string[];
+        };
+        /** StackedRunDecisionBody */
+        StackedRunDecisionBody: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "approve_all" | "approve_prefix" | "approve_node" | "deny";
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /** Runids */
+            runIds?: string[] | null;
+            /** Targetrunid */
+            targetRunId?: string | null;
         };
         /** StartBody */
         StartBody: {
@@ -19462,6 +19519,78 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stacked_run_attention_v1_workspaces__workspace_id__attention_stacks__root_run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                root_run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_stacked_run_attention_v1_workspaces__workspace_id__attention_stacks__root_run_id__decide_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                root_run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StackedRunDecisionBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

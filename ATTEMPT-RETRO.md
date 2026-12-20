@@ -29,5 +29,8 @@
 - Owner decision (2026-12-14/15) defers #2870 to v1.2 — "do not merge the current design into M1"; #2828's durable decision-stream store (Codex P1 at `evolution_generations.py:114`) and #804's canonical delegation record remain recorded follow-ups, as do the Codex P2s at `evolution.py:1232` (undecided ancestors on descendant rejection) and `Attention.tsx:286` (elevation before generation decisions).
 
 ---
-
-Appendix — previous round retro (at `866b8e232d`, full text in git history): develop sync `0d811a2355`, coverage-gate fix (+9 IDs, `2870-diff-coverage-degenerate-paths.md`), Gate C local proof (engine+conductor healthy on remapped ports), acceptance-state EXIT=0 with CI argv, vulture 1195=1195, hosted-only legs unprovable locally.
+## Historical appendices (full text preserved in git history)
+- **L2870 prior round @ `866b8e232d`**: develop sync `0d811a2355`, coverage-gate fix (+9 IDs, `2870-diff-coverage-degenerate-paths.md`), Gate C local proof (engine+conductor healthy on remapped ports), acceptance-state EXIT=0 with CI argv, vulture 1195=1195, hosted-only legs unprovable locally.
+- **L2889 wallet-balance-model repair round 3** (develop `2d35c37280`, #2905): re-validated `c41c0564ea`'s fix (`28fbc3e8bd`) with CI argv — ruff I001/format/stale-baseline verify fixed; reachability baseline re-derived via full capture; all gates + suites green. Gotcha: `uv sync --locked --extra dev` alone lacks `maistro_bootstrap`/pyright/xenon for gate parity — CI installs `--all-extras`. (Slice-1 implement round `715ed8eacd` and the L2884 round-2 retro at `330ca84812` are earlier entries on this file.)
+- **L2885 verify/CI-repair round @ 1d8996fd96**: reproduced CI's 40.7s traced > 30s ceiling deterministically; fixed with `@pytest.mark.timeout(120)` (documented pattern, `tests/test_credential_authority.py:63`).
+- **L2885 repair round 1** (`9bf24e1bc5`): ADR-081226-7248 outbox reconciliation, 4 falsified regressions. **L2884 round 2** (`330ca84812`): stale-baseline capture tooling + gate wiring.

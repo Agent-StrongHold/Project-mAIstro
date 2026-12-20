@@ -33,6 +33,84 @@ export type AttentionSummary = {
   dismissed_count?: number;
 };
 
+export type StackedRunDecisionAction =
+  | "approve_all"
+  | "approve_prefix"
+  | "approve_node"
+  | "deny";
+
+export type StackedRunNode = {
+  run_id: string;
+  parent_run_id: string | null;
+  workspace_id: string;
+  project_id: string;
+  depth: number;
+  order: number;
+  run_status: string;
+  revision: string;
+  decision_status: "pending" | "approved" | "denied";
+  decision_id: string | null;
+  decided_at: string | null;
+  decided_by: string | null;
+  reason: string | null;
+  cascade_from_run_id: string | null;
+  corrective_result: string | null;
+  can_approve: boolean;
+  can_deny: boolean;
+  blocked_by_run_id: string | null;
+};
+
+export type StackedRunHistoryEntry = {
+  event_id: string;
+  event_type: string;
+  run_id: string;
+  revision: string;
+  decision_id: string;
+  detail: string;
+  at: string;
+};
+
+export type StackedRunCorrection = {
+  run_id: string;
+  revision: string;
+  corrective_result: string;
+};
+
+export type StackedRunEvidence = {
+  stack_id: string;
+  root_run_id: string;
+  overall_status: "pending" | "partially_approved" | "approved" | "denied";
+  pending_count: number;
+  approved_count: number;
+  denied_count: number;
+  can_approve_all: boolean;
+  decide_href: string;
+  nodes: StackedRunNode[];
+  decision_history: StackedRunHistoryEntry[];
+  corrections: StackedRunCorrection[];
+};
+
+export type StackedRunDecisionResponse = {
+  ok: boolean;
+  action: StackedRunDecisionAction;
+  stack_id: string;
+  root_run_id: string;
+  overall_status: string;
+  already_decided: boolean;
+  affected_run_ids: string[];
+  cascade_denied_run_ids: string[];
+  events: Array<{
+    event_id: string;
+    sequence: number | null;
+    type: string;
+    run_id: string;
+    causation_id: string;
+    correlation_id: string;
+  }>;
+  corrections: StackedRunCorrection[];
+  stack: StackedRunEvidence;
+};
+
 export type AttentionPayload = {
   workspace_id: string;
   items: AttentionItem[];
@@ -51,6 +129,9 @@ export function inspectionHref(item: AttentionItem): string {
   if (item.source_kind === "hitl_node_run") {
     const runId = item.source_id.split("/")[0] || item.source_id;
     return `/dag-runs?run=${encodeURIComponent(runId)}`;
+  }
+  if (item.source_kind === "stacked_run_decision") {
+    return `/dag-runs?run=${encodeURIComponent(item.source_id)}`;
   }
   // MessageBoard / OptimizationInbox MERGEd into Attention — stay here.
   if (item.source_kind === "agent_message" || item.source_kind === "optimizer_proposal") {
@@ -231,6 +312,67 @@ export function hitlAnswerBody(
     return { verdict };
   }
   return { answer: trimmed };
+}
+
+/** Parse stacked dependent-Run evidence from an Attention item (#2885). */
+export function stackedRunEvidenceOf(item: AttentionItem): StackedRunEvidence | null {
+  if (item.source_kind !== "stacked_run_decision") return null;
+  const ev = item.evidence;
+  if (!ev || typeof ev !== "object" || !Array.isArray(ev.nodes)) return null;
+  return ev as unknown as StackedRunEvidence;
+}
+
+/** Whether every ancestor of ``targetRunId`` has no denial (eligible for prefix approval). */
+export function canApprovePrefixTo(stack: StackedRunEvidence, targetRunId: string): boolean {
+  const byId = new Map(stack.nodes.map((n) => [n.run_id, n]));
+  const target = byId.get(targetRunId);
+  if (!target || target.decision_status !== "pending") return false;
+  let cursor: StackedRunNode | undefined = target;
+  const seen = new Set<string>();
+  while (cursor) {
+    if (seen.has(cursor.run_id)) break;
+    seen.add(cursor.run_id);
+    if (cursor.decision_status === "denied") return false;
+    cursor = cursor.parent_run_id ? byId.get(cursor.parent_run_id) : undefined;
+  }
+  return true;
+}
+
+/** Decide approve_all / approve_prefix / approve_node / deny on a stacked Run chain (#2885). */
+export async function decideStackedRuns(
+  workspaceId: string,
+  rootRunId: string,
+  payload: {
+    action: StackedRunDecisionAction;
+    targetRunId?: string;
+    runIds?: string[];
+    reason?: string;
+  },
+): Promise<StackedRunDecisionResponse> {
+  const response = await fetch(
+    `/v1/workspaces/${workspaceId}/attention/stacks/${rootRunId}/decide`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!response.ok) {
+    let detail = response.statusText;
+    try {
+      const body = (await response.json()) as { detail?: unknown };
+      if (typeof body.detail === "string") detail = body.detail;
+    } catch {
+      // keep statusText
+    }
+    throw new ApiError(
+      detail || "Couldn't record stacked Run decision",
+      response.status,
+      `/v1/workspaces/${workspaceId}/attention/stacks/${rootRunId}/decide`,
+    );
+  }
+  return (await response.json()) as StackedRunDecisionResponse;
 }
 
 /** Post an answer through the canonical HITL door (#1049 Attention CTA). */
