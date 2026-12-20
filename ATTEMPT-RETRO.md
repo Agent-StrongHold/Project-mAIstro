@@ -1,27 +1,53 @@
-# ATTEMPT-RETRO — #2889 slice 2 (`subagent-wallet-spawn`), lane L2889
+# ATTEMPT-RETRO — #2889 slice 2 (`subagent-wallet-spawn`), lane L2889 — salvage round 3
 
 ## What I tried
-- Salvaged the prior attempt's uncommitted work first: `git diff > ../incoming-2889.patch` (305 lines), then validated it instead of restarting. No resets/cleans used; pre-existing stashes untouched.
-- Read issue #2889 + 47 comments from dispatch-context.json; confirmed the committed decomposition (`docs/planning/epic-2889-slices.json`, HEAD `09ad85d61e`) and that slice 1 (wallet-balance-model, `maistro.types.wallet` + `PrincipalWallet`) landed at HEAD `2d35c37280` (#2905).
-- Inspected the diff: new `maistro/agents/wallet_spawn.py` (allocate_spawn_wallet, scope_agent_coin_ledger, lightning path/fingerprint), `SpawnWalletAllocation` wire mirror on `AgentSpec`, spawner funnel allocation before any model call, factory scoping, scoped-view billing guard in `base.py`, 17 tests, inventory note, baseline regenerations (reachability 1629→1630, stale sha, one vulture row pruned because `ErrorType.DEPENDENCY_FAILED` is now used).
-- Full validation battery: ruff check/format, 17 new + 1000 agents + 55 conformance/spawner tests, capture-baseline-provenance --mode verify, check-stale-baselines, check-reachability, check-vulture-baseline, check-ratchet-provenance, check-promotion-surface(+provenance), check-shipped-surface-truth --require-clean, check-suite-inventory, check-adr-index, check-citation-status, check-backlog-consistency, check_direct_effects/check-model-egress/check-design-model-egress, check-radon-baseline, mypy on the 7 changed modules.
-- Committed everything including this retro; re-ran ratchet gates post-commit.
+- Backed up the uncommitted salvage first (`git diff > ../incoming-2889-salvage-*.patch`, 31 lines in
+  `spawner.py`, `agent_spec.py`, `pg_agents.py`), then identified it: a partial repair of the three Codex
+  review findings on PR #2906 (P1 registry drops the wallet axes; P2 `KeyError` escapes `spawn()`; P2 coercing
+  `int` launders `true`/`1.0`). No check-*.log files exist in the job dir (manifest `checks: []`).
+- Proved the P1 repair was incomplete and would break production: the salvaged `pg_agents.py` references
+  `wallet_principal_id`/`lightning_key_fingerprint`, which migration 005/018 never created.
+- Added `alembic/versions/077_agent_wallet_identity.py` (guarded catalog probe, 071 convention); proved it on
+  real pgvector pg18 (`upgrade` → `downgrade -1` → `upgrade`; single head 077).
+- Updated both SQLite mirrors; added +21 tests (funnel 14, SQLite round-trip 4, real-schema 3); updated the
+  three migration head pins that 077 trips (same files the 076 commit bumped); inventory note → `+38`.
+- Reconciled two ratchet gates without touching a ledger: `StrictInt` instead of a validator *method* (vulture
+  flags a new method identity; unbankable outside an exact-debt round), and `_text_or_empty` helper so
+  `_coerce_row` stays at its authorized complexity 14 (radon).
+- Ran every CI gate with its exact argv and true exit capture; committed.
 
 ## What worked
-- The salvaged slice-2 implementation is sound: 17/17 new tests pass, 1000/1000 agents tests pass, and every CI-equivalent quality gate exits 0 with CI's exact arguments (e.g. `capture-baseline-provenance.py --mode verify` → "reproduce their derivations and provenance"; `check-suite-inventory.py` → "ok: 21 suite(s) match"; radon/vulture/ratchet-provenance → "OK: no candidate-approved expansion").
-- The inventory note's `+17` delta already reconciles the suite gate (expected = counts + Σ note deltas; `--update` produces no diff).
-- The vulture row prune is mandatory, not a ledger edit: the scan no longer reports `agent_spec.py::DEPENDENCY_FAILED` (the funnel's refusal path uses it), and the baseline must match the scan.
+- Regression proven at committed HEAD (modules loaded via `git show`, tree untouched): `_to_params` never wrote
+  the axes, `_coerce_row` rebuilt `''`; `True`/`1.0`/`"500"` all validated to ints that pass the money guard;
+  `spawn()` RAISED `KeyError: "unknown wallet principal: 'maistro-nobody-funded'"`.
+- Salvage-alone failure proven on real PG: `asyncpg.exceptions.UndefinedColumnError: column "wallet_principal_id"
+  of relation "agents" does not exist` (and `sqlite3.OperationalError` on the mirrors) → now 11/11 real-schema pass.
+- Post-repair: funnel+SQLite 58 passed; real-schema 11; `tests/agents` 1014; persistence dir 878 (PG);
+  migration chain 18 (PG); `test_container_postgres` 15; root gates tree (CI argv, `--timeout=30`) 7395 passed.
+- Gates exit 0: ruff check/format, mypy (7 modules + 077), vulture (CI argv: `1195 -> 1194`), radon (0 regressed),
+  reachability, stale-baselines, provenance verify, promotion-surface, shipped-surface-truth, ratchet-provenance,
+  durable-tables, suite-inventory (`21 suite(s) match`), model/design-egress, direct-effects, adr-index, backlog,
+  test-duplicates, check-diff-coverage vs PR base (`ok: every measured file ... at or above 90%/80%`).
 
 ## What didn't
-- `scripts/check-model-egress.py` first exited 1 — that was `grep -i "direct-effect"` failing on the underscore name `check_direct_effects.py`; both scripts pass (49 call sites, all dispositioned). No gate actually failed.
-- `check-vulture-baseline.py` with NO arguments exits 1 post-commit: its default scan covers `packages/hive-conductor/backend/tests` and `packages/maistro-design/tests` rows the blocking job never scans (the documented AGENTS.md trap). With CI's exact arguments — `packages/*/src --min-confidence 60 --exclude '*/third_party/*'` — it exits 0 ("1195 reviewed identities -> 1194 findings", the pruned row).
-- Several first-pass results were piped (`cmd | tail; echo $?`), which reports `tail`'s status. Re-ran every gate with true exit capture (`cmd >/dev/null 2>&1; echo $?`): reachability, promotion-surface(+provenance), suite-inventory, stale-baselines, shipped-surface-truth, ruff check/format, all test suites — all genuinely 0.
-- mypy flags `cli/_install.py` import-not-found for `maistro_bootstrap.cli` — pre-existing venv gap (file untouched by this diff; zero diff hits), not a regression.
-- No driver `check-*.log` files exist in the job directory; I ran all deterministic checks myself.
+- Salvage as found: `UndefinedColumnError` above; `_persist_agent_record` swallows the `SQLAlchemyError`, so every
+  built-in agent would silently stop reaching the registry (the #297 shape). Fixed by 077 + the real-schema test.
+- Salvage's validator: vulture exit 1 — `agent_spec.py:82: unused method '_strict_microchip_amount' (60% confidence)`
+  "not in the ledger". Cannot bank it in an ordinary PR → replaced with `StrictInt` (same refusals, plain `int`).
+- Radon exit 1 — `pg_agents.py:253 _coerce_row -> C (16) (baseline: 14)` → helper restores 14.
+- 077 tripped three literal head pins: `assert directory.get_heads() == ["076"]` (x2 files) and `_versions() == {"076"}`.
+- `test_pg_store_wiring.py::test_an_unreachable_server_fails_without_leaking_the_password` fails locally only:
+  `Failed: Timeout (>30.0s)` — WSL mirrored networking hangs on `127.0.0.1:1` (`TimeoutError` after 8s on a raw
+  socket); file untouched by this diff; CI's runner refuses instantly.
+- GitHub job logs unreadable (`gh`: `HTTP 403: API rate limit exceeded`); the publish-set 87% floor is UNVERIFIED
+  locally (needs all producers' combined data) — the Coverage gate failure was downstream of the root-gates
+  producer, which is now green locally.
 
 ## What might work next
-- Slice 3 (`admission-balance-gate`, P0): name the principal at the charge seam — replace the interim `RuntimeError` in `Agent._record_outcome` (base.py:1256) with a principal-named charge, then wire zero-balance admission refusal before Run admission (issue AC-2). The funnel's per-spec `wallet_allocation` and the factory's scoped view are the two seams to consume.
-- Slice 4 (`revocation-cascade`): revoke a principal → cascade cap_ref prefix + Lightning-path descendants (AC-3). `is_derived_cap_ref` and `derive_child_lightning_key_path` are the containment primitives, already tested.
-- Slice 5 (`settlement-reconciliation`): settle ledger vs Lightning node payments (AC-4).
-- Keep `AgentSpec.wallet_allocation` as the wire mirror (`SpawnWalletAllocation`); do NOT import `maistro.types.wallet` into `agent_spec.py` — the promotion-surface gate forbids it and the conversion at `wallet_spawn._grant_of` is the designed boundary.
-- Always run vulture/ratchet gates with CI's exact arguments and true exit capture — never `cmd | tail; echo $?`.
+- Slice 3 (`admission-balance-gate`): replace the interim `RuntimeError` in `Agent._record_outcome` (base.py:1256)
+  with a principal-named charge; wire zero-balance admission refusal (issue AC-2). The scoped `PrincipalWallet`
+  now survives a registry reload, so that work can key off `identity.wallet_principal_id`.
+- Slices 4/5 (revocation cascade, settlement reconciliation) per the committed `docs/planning/epic-2889-slices.md`.
+- When 078 lands, bump the same three pins (`test_goal_installed_base_upgrade`, `test_capability_invocation_effect
+  _index_migration`, `test_legacy_principal_ownership_live`) in the same commit.
+- Run vulture/radon with CI's exact argv and an *unquoted* `packages/*/src` glob; `cmd > log; echo $?`, never a pipe.

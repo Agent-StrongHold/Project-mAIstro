@@ -110,7 +110,7 @@ class Spawner:
                 return output
             try:
                 await allocate_spawn_wallet(self._coin_ledger, spec)
-            except ValueError as exc:
+            except (ValueError, KeyError) as exc:
                 output.mark_error(
                     f"wallet allocation refused: {exc}",
                     ErrorType.DEPENDENCY_FAILED,

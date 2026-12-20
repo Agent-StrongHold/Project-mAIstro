@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +17
+  packages/maistro-core/tests: +38
 ---
 
 # #2889 slice 2 — subagent spawn with wallet allocation (`subagent-wallet-spawn`, P0)
@@ -49,3 +49,50 @@ no money store is added under `packages/*/src`. One banked vulture row
 same change — the spawn funnel's refusal path now *uses* that enum member,
 so the debt is fixed, not reclassified (the gate's own "fixed debt must be
 pruned" instruction).
+
+## Review repairs (PR #2906 Codex review: 1×P1, 2×P2) — +21
+
+Each repair below is pinned by a test that fails against the committed HEAD
+the review ran on; the failure is reproduced there, not inferred.
+
++14 in `tests/agents/spawner/test_wallet_spawn.py`:
+
+- **Wire amounts are exact integers** (12): `SpawnWalletAllocation` refuses
+  `True`, `False`, `1.0`, `250.5`, `"500"` and `None` on the Python wire and
+  `true`/`1.0`/`1e3`/`"500"` on the JSON wire — structurally, as pydantic's
+  `int_type` refusal located on `wallet_allocation.amount_microchips` — before
+  a coercing `int` can launder them into a valid 1-microchip grant that passes
+  `require_positive_microchips` (at HEAD, all three did). The field is a
+  `StrictInt`, chosen over an explicit validator method because the latter is
+  a new unbankable vulture identity; a validated amount is asserted to be a
+  plain `int` (the downstream guard is `type(value) is not int`), and an exact
+  integer still validates *and* mints through the funnel (the guard is narrow).
+- **An unknown parent is a dependency failure** (2): a spec whose
+  `parent_principal_id` names no principal is answered with the result
+  envelope (`DEPENDENCY_FAILED`, no model call, nothing minted) instead of
+  `KeyError` escaping `spawn()` (at HEAD it escaped — `get_balance`'s
+  documented failure is `KeyError`, which the `except ValueError` missed). The
+  direct seam keeps the ledger's own `KeyError`; converting it is the funnel's.
+
++4 in `tests/persistence/test_pg_agents_roundtrip.py` (SQLite mirror, which
+now carries the two columns the registry writes):
+
+- **The wallet axes survive the registry** (4): an `AgentIdentity` and a
+  mapping row both round-trip `wallet_principal_id` and
+  `lightning_key_fingerprint` (at HEAD `_to_params` never wrote them and
+  `_coerce_row` rebuilt `''`); a row naming no wallet stays unscoped; and a
+  row rewritten without the axes drops the stale grant (the conflict path
+  takes the incoming row, as it does every column).
+
++3 in `tests/persistence/test_pg_agents_real_schema.py` (migrated
+PostgreSQL — the leg that showed the salvage alone was broken):
+
+- **A reloaded child keeps its billing account** (3): the shipped `agents`
+  table carries both columns (migration `077`); a wallet-scoped child
+  upserted, reloaded through `list_active`/`get` and handed to the production
+  `_instantiate` path comes out holding a `PrincipalWallet` for *its own*
+  principal wrapped over the raw adapter; a reloaded root still gets the raw
+  ledger. Before the migration this module failed on its first upsert with
+  `UndefinedColumnError: column "wallet_principal_id" of relation "agents"
+  does not exist` — the #297 shape, where `_persist_agent_record` logs the
+  `SQLAlchemyError` and every built-in silently stops reaching the registry.

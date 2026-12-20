@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 
 class Lane(StrEnum):
@@ -76,7 +76,12 @@ class SpawnWalletAllocation(BaseModel):
 
     parent_principal_id: str
     child_principal_id: str
-    amount_microchips: int
+    # A strict integer, not Pydantic's coercing `int`: `true`, `1.0`, `1e3` and
+    # `"500"` would otherwise be laundered into a valid grant of microchips
+    # before `require_positive_microchips` — which rejects exactly those
+    # types (`type(value) is not int`) — ever sees them. The mirror cannot
+    # import that guard, so it pins the same wire contract declaratively here.
+    amount_microchips: StrictInt
     cap_ref: str
 
 

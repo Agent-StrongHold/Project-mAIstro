@@ -23,6 +23,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from maistro.agents.base import Agent
 from maistro.agents.spawner.spawner import Spawner
@@ -369,3 +370,136 @@ class TestLightningKeyDerivation:
                 ledger,
                 AgentSpec(role=AgentRole.CODER, task_id="t", subtask_id="s", description="d"),
             )
+
+
+class TestUnknownParentIsADependencyFailure:
+    """An allocation naming a parent the ledger does not know is a refused
+    grant like any other: the funnel answers with its result envelope, never
+    an exception.
+
+    `PrincipalWallet.allocate` reads the parent's row first
+    (`CoinLedger.get_balance`), whose documented failure for an unknown
+    principal is `KeyError` — not `ValueError` like the other refusals. Left
+    uncaught it escaped `spawn()` and aborted callers that branch on the
+    envelope (PR #2906 review, P2).
+    """
+
+    async def test_unknown_parent_is_refused_as_a_dependency_failure(self) -> None:
+        ledger = await _funded_maistro_ledger()
+        spec = _wallet_spec(
+            wallet_allocation=SpawnWalletAllocation(
+                parent_principal_id="maistro-nobody-funded",
+                child_principal_id=SUBAGENT_PRINCIPAL,
+                amount_microchips=MAISTRO_BALANCE // 2,
+                cap_ref=SUBAGENT_CAP_REF,
+            )
+        )
+
+        output, calls = await _spawned(ledger, spec)  # must not raise
+
+        assert output.success is False
+        assert output.error_type is ErrorType.DEPENDENCY_FAILED
+        assert "wallet allocation refused" in (output.error or "")
+        assert calls == [], "a refused spawn must not reach the model"
+        with pytest.raises(KeyError):
+            await ledger.get_balance(SUBAGENT_PRINCIPAL)
+
+    async def test_the_direct_seam_surfaces_the_ledger_s_own_refusal(self) -> None:
+        ledger = await _funded_maistro_ledger()
+        spec = _wallet_spec(
+            wallet_allocation=SpawnWalletAllocation(
+                parent_principal_id="maistro-nobody-funded",
+                child_principal_id=SUBAGENT_PRINCIPAL,
+                amount_microchips=MAISTRO_BALANCE // 2,
+                cap_ref=SUBAGENT_CAP_REF,
+            )
+        )
+
+        # The seam keeps the ledger's failure type; converting it into the
+        # envelope is the funnel's job (the test above), not the seam's.
+        with pytest.raises(KeyError, match="unknown wallet principal"):
+            await allocate_spawn_wallet(ledger, spec)
+
+
+class TestWireAmountsAreExactIntegers:
+    """The wire mirror refuses any `amount_microchips` that is not an exact
+    integer, before Pydantic can coerce it.
+
+    `require_positive_microchips` rejects `bool` and `float` at the money
+    boundary (`type(value) is not int`), but a coercing `int` field would have
+    laundered `true` and `1.0` into a valid grant of 1 microchip before that
+    guard ever saw them (PR #2906 review, P2). The mirror is a `StrictInt`,
+    which refuses the same shapes on the Python and the JSON wire.
+    """
+
+    @staticmethod
+    def _refusal(exc: ValidationError) -> dict[str, Any]:
+        errors = exc.errors()
+        assert len(errors) == 1, errors
+        (error,) = errors
+        # Structural, not a message: pydantic's strict-integer refusal, on the
+        # one field, under the grant.
+        assert error["type"] == "int_type"
+        assert error["loc"] == ("wallet_allocation", "amount_microchips")
+        return error
+
+    @pytest.mark.parametrize("amount", [True, False, 1.0, 250.5, "500", None])
+    def test_non_integer_amounts_never_validate(self, amount: Any) -> None:
+        with pytest.raises(ValidationError) as exc_info:
+            _wallet_spec(
+                wallet_allocation={
+                    "parent_principal_id": MAISTRO_PRINCIPAL,
+                    "child_principal_id": SUBAGENT_PRINCIPAL,
+                    "amount_microchips": amount,
+                    "cap_ref": SUBAGENT_CAP_REF,
+                }
+            )
+        self._refusal(exc_info.value)
+
+    @pytest.mark.parametrize("payload", ["true", "1.0", "1e3", '"500"'])
+    def test_the_json_wire_cannot_smuggle_a_coercion_through(self, payload: str) -> None:
+        body = (
+            '{"role":"coder","task_id":"t1","subtask_id":"s1",'
+            '"description":"d","wallet_allocation":{'
+            f'"parent_principal_id":"{MAISTRO_PRINCIPAL}",'
+            f'"child_principal_id":"{SUBAGENT_PRINCIPAL}",'
+            f'"amount_microchips":{payload},'
+            f'"cap_ref":"{SUBAGENT_CAP_REF}"}}}}'
+        )
+
+        with pytest.raises(ValidationError) as exc_info:
+            AgentSpec.model_validate_json(body)
+        self._refusal(exc_info.value)
+
+    def test_a_validated_amount_is_a_plain_int_for_the_money_boundary(self) -> None:
+        # The guard downstream is `type(value) is not int`; a strict annotation
+        # must not hand it a subclass instance it would then refuse.
+        grant = SpawnWalletAllocation(
+            parent_principal_id=MAISTRO_PRINCIPAL,
+            child_principal_id=SUBAGENT_PRINCIPAL,
+            amount_microchips=500,
+            cap_ref=SUBAGENT_CAP_REF,
+        )
+        assert type(grant.amount_microchips) is int
+        assert grant.amount_microchips == 500
+
+    async def test_an_exact_integer_grant_still_mints(self) -> None:
+        # The guard is narrow: the canonical integer shape is unaffected end
+        # to end, through validation *and* the funnel.
+        ledger = await _funded_maistro_ledger()
+        spec = _wallet_spec(
+            wallet_allocation={
+                "parent_principal_id": MAISTRO_PRINCIPAL,
+                "child_principal_id": SUBAGENT_PRINCIPAL,
+                "amount_microchips": MAISTRO_BALANCE // 2,
+                "cap_ref": SUBAGENT_CAP_REF,
+            }
+        )
+
+        output, calls = await _spawned(ledger, spec)
+
+        assert output.success is True, output.error
+        assert calls
+        assert (await ledger.get_balance(SUBAGENT_PRINCIPAL)).balance_microchips == (
+            MAISTRO_BALANCE // 2
+        )
