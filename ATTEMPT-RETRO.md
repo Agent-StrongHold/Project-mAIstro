@@ -1,21 +1,21 @@
-# Attempt retrospective — lane L3115 (epic #3115 decomposition)
+# Attempt retrospective — lane L2992 (slice #2992, M8-I family D calibration)
 
 ## What I tried
-- Inspected job dir `/home/dev/maistro/jobs/773b50dc6c01400b99f3a65ad64ae641`: no `check-*.log` files exist (prior attempt died on a gemini provider 400 before any checks; prior `result.json` shows `checks: []`).
-- Parsed `dispatch-context.json` (37 sources): epic #3115 body/ACs, sub-issues #3123/#3124/#3125, refs #3114/#62/#53/#459/#3113.
-- Grounded every slice in code at head 0857318467: `canonical_store.py` (list_hitl_due 1271-1311, `_CANDIDATE_PAGES` L86, `TERMINAL_SETTLE_QUIET_PERIOD` L82, generic diagnostic 770-775, `terminal_recovery_event` 813-822), `fair_scan.py`, `continuation.py`, `recovery.py`, `attempt_executor.py`, ADR-081226-7248, shipped reachability in `hive-conductor/backend/routes/hitl.py:728`.
-- Wrote the two contracted deliverables only: `docs/planning/epic-3115-slices.md` + `docs/planning/epic-3115-slices.json` (5 slices; existing #3123/#3124/#3125 mapped as reconciles-with owners, plus evidence and closeout slices for epic ACs 2 and 3). No product code touched.
-- Validation: JSON contract check (5 items, exact `{"slug","title","p"}` keys, kebab slugs, P0-P3), line-anchor grep verification, `uv run python scripts/check-doc-links.py` (900 md files, 0 broken links).
+- Grounded the slice in the retired ledger (`git show 72cb96dd27^:docs/planning/epic-908-slices.md`) since `epic-908-slices.json` was retired from develop; recovered Slice 4's full scope + acceptance criteria (issue body alone lacks them).
+- Extended the M8-E harness in place: `CapabilityConfidenceEvidence` + `m8e_capability_confidence_observations` as the ONLY engine addition (capability-confidence input source), in `packages/maistro-rsi/tests/test_m8e_uncertainty_calibration_research.py`, plus `TestCapabilityConfidenceInputSource` (5 tests) and `TestCapabilityCalibrationExperiment` (3 tests, machinery validation with hand-checked arithmetic).
+- New canonical-seam experiment module `packages/maistro-rsi/tests/test_m8i_capability_calibration_canonical_seam.py` (6 tests): imports the M8-E engine via `sys.path.insert` (pytest `--import-mode=importlib` doesn't expose sibling test modules), wires `InMemoryOutcomeStore` (ADR-057 `SYSTEM_MANAGED` gate) → `get_task_completion_rate` grounding → bridge → temporal split → fit-on-train-only → holdout ECE/Brier/decision comparison + two-direction drift.
+- Updated `docs/research/908-persistent-agent-self-models-and-learned-capability-awareness.md`: family D entry, executed-experiment record, six comparison dimensions, artifacts, Record, and the leaf disposition (WATCH with INCUBATE/REJECT conditions). Inventory note `docs/testing/inventory-notes/2992-capability-calibration-m8e.md` (+14 node IDs).
 
 ## What worked
-- One-shot context extraction from the cached dispatch JSON made zero GitHub API calls necessary.
-- The head already contains partial fixes (`_CANDIDATE_PAGES`, quiet period, fair_scan), so slices are framed as proof-first, matching each sub-issue's "required skipped cases cannot establish completion" language.
-- `check-doc-links.py` passed both before and after citation fixes.
+- Engine sharing enforced by construction: the seam module asserts no `m8e*` names in its own globals and the engine module keeps its documented no-`maistro`-import trust boundary (seam wiring lives in a separate module instead).
+- Hand-checked fixture arithmetic (utility -0.50 → +0.10, unsafe 7/30 → 1/30, unnecessary 14/30 → 8/30, ECE 0.300 → 0.033, Brier 0.320 → 0.185) — caught two of my own arithmetic slips because tests pinned exact values.
+- Validation battery green: `uv run pytest packages/maistro-rsi/tests -q` (1977 passed, 4 skipped), `ruff check .`, `ruff format --check .`, scoped `check-suite-inventory.py --suite packages/maistro-rsi/tests`, `check-doc-links.py`.
 
 ## What didn't
-- The prompt's "check-*.log files" do not exist for this lane — nothing to reproduce; recorded instead of guessing scanner findings.
-- Issue line refs point at develop `0c2de7f5`; two of my first-pass citations were off by ~12 lines and were corrected against the head file.
+- First-pass fixtures recorded 90 rows where 60 were intended (round-robin loop counts rounds × classes) and an ECE call used a nonexistent `signal` kwarg on `m8e_ece` — fixed by restructuring; the stale Brier constant (0.179) came from superseded fit rates, corrected to 5/27.
+- Slice 2 (capability-profile experiment, the declared dependency) has NOT landed — reconciled by grounding the fit in the existing canonical seam (`get_task_completion_rate` per task class), which is what the slice's "declared priors per capability class scored on realized Outcome evidence" needs; recorded rather than waiting.
 
 ## What might work next
-- Supervisor: seed the 5 JSON slices into the backlog, then reconcile each against its existing GitHub owner (#3123/#3124/#3125) per `epic-3115-slices.md` §2 to avoid duplicate issues.
-- Implementation lanes: start with slice 1 (`epic-3115-fair-deadline-progress`) and slice 2 in parallel; reuse `fair_scan.py` and #459's PG harness rather than new fixtures.
+- Real-corpus INCUBATE path: populate `task_type` on production Outcome writes and attach declared confidence priors at the prompt boundary (join on Run), per the M8-E2 prerequisite — then rerun the same procedure on exported Runs.
+- Slices 1/2/3/5 of epic-908 can proceed independently; slice 2 landing upgrades this leaf's fixtures to its per-class empirical profile output.
+- If a verifier re-runs gates: `check-suite-inventory.py` needs my delta note present; full-suite pytest beyond maistro-rsi needs services up.

@@ -64,17 +64,28 @@ GRADUATE / INCUBATE / REJECT / WATCH.
   patterns into named recurring modes is absent. Leaf question: do clustered
   failure modes (vs the flat recent-failures list) change planner behavior on
   the next similar Run?
-- **D. Confidence calibration from historical Runs — absent.** Zero
-  calibration modules in `maistro-core` src (probe P8c). What exists is
-  adjacent, not this: `maistro_evolve.benchmarks.calibration` calibrates
-  benchmark judges, and hive-conductor's `preference_calibration` is ADR-060
-  Tier-2 Bradley-Terry preference residuals with no wired pairwise data
-  source. Calibration of the agent's own "can I do X" confidence against
-  realized Run outcomes has no implementation. The M8-E uncertainty family
-  (#904) is the sibling to reuse — a self-model calibration leaf must share
-  that harness rather than fork a second one. Leaf question: does calibrated
-  capability confidence reduce both overconfident self-execution and
-  underconfident delegation?
+- **D. Confidence calibration from historical Runs — executed at the
+  machinery+seam level (slice #2992); real-corpus evidence still absent.**
+  Zero calibration modules in `maistro-core` src (probe P8c — still true: the
+  slice lands none). What exists is adjacent, not this:
+  `maistro_evolve.benchmarks.calibration` calibrates benchmark judges, and
+  hive-conductor's `preference_calibration` is ADR-060 Tier-2 Bradley-Terry
+  preference residuals with no wired pairwise data source. The M8-E sibling
+  family (#904) is the calibration engine this leaf reuses — slice #2992
+  extends that shared harness in place with exactly one thing, the
+  capability-confidence input source
+  (`CapabilityConfidenceEvidence` + `m8e_capability_confidence_observations`
+  in `packages/maistro-rsi/tests/test_m8e_uncertainty_calibration_research.py`),
+  and runs the experiment on canonical-seam workloads
+  (`packages/maistro-rsi/tests/test_m8i_capability_calibration_canonical_seam.py`):
+  declared capability priors scored on realized `Outcome` evidence through the
+  ADR-057-gated outcome store. Leaf question: does calibrated capability
+  confidence reduce both overconfident self-execution and underconfident
+  delegation? Measured answer on the in-process seam workload: yes — unsafe
+  actions 7/30 → 1/30 and unnecessary deferrals 14/30 → 8/30 versus declared
+  priors used raw, with the honest-priors control unchanged. What is still
+  absent: any real agent outcome corpus scored through this machinery, so the
+  leaf ends WATCH, not GRADUATE.
 - **E. Learned Graph/strategy preferences — partial.** `GraphOptimizer`
   extracts `OptimizationSignal`s (per-role success rate, run count,
   bottleneck score) from traces and proposes prompt revisions
@@ -143,6 +154,56 @@ passed:
   (P8b); zero files matching "calibrat" in `maistro-core` src (P8c);
   `WorkspacePersonaAlreadyExists` enforces one Persona per Workspace (P9).
 
+## Executed experiment record — family D (slice #2992, capability confidence)
+
+Head `a2d6ae9cb1`, 2026-12-20. Procedure: in-process, no network — the
+experiment records a deterministic capability workload through the shipped
+ADR-057-gated outcome store and feeds it to the shared M8-E engine via the
+input source the slice added; three capabilities with declared priors
+deliberately miscalibrated against realized rates (summarize-docs under-, sql-
+migration over-, unit-tests honest), 20 interleaved rows per class, Beta-
+smoothed historical calibration (prior 2) fitted on the earlier temporal
+split only, scored on the holdout at threshold 0.6 under asymmetric costs
+(wrong self-execution -2, defer -0.2, correct +1):
+
+- the seam is guarded: an undeclared exposure mode refuses to record
+  (`MemoryUndeclaredModeError`), and the realized rates the fit consumes are
+  read back through the seam's own `get_task_completion_rate`;
+- **calibration quality vs declared priors, scored on realized outcomes** —
+  holdout ECE 0.300 → 0.033 (aggregate) and 0.500 → 0.067 (worst per-class
+  group; the aggregate read partially cancels opposite-signed
+  miscalibration sharing the 0.5 bin, so the subgroup read is the honest
+  one); holdout Brier 0.320 → 0.185;
+- **the two decision errors the slice names** — overconfident self-
+  execution (unsafe actions) 7/30 → 1/30; underconfident delegation
+  (unnecessary deferrals) 14/30 → 8/30; holdout utility -0.50 → +0.10, with
+  the answer *rate* unchanged (calibration reallocates which decisions are
+  answered, not how many);
+- **honesty control** — where declared priors already match realized skill,
+  calibration leaves every decision identical: the engine is not a
+  tautology that always helps;
+- **stale-belief risk when outcomes drift** — a 0.9 → 0.3 skill collapse
+  leaves the pre-drift fit answering the drifted tail at -1.1 utility per
+  decision with unsafe 0.7, where a fit refreshed on the drifted window
+  defers at -0.2 and unsafe 0.0; the mirror direction (0.3 → 0.9) leaves
+  the stale fit deferring 9/10 would-succeed rows while the refreshed fit
+  captures them. Fitted capability beliefs rot with drift in both
+  directions; recalibration cadence is the defense, and the stale-vs-
+  refreshed gap is the measured cost of skipping it.
+
+**Honesty rule (the M8-E note's, adopted by the slice):** every number above
+is measured on a deterministic in-process workload recorded through the
+shipped seam — machinery validation of the engine+seam wiring, NOT evidence
+about any real agent. No real agent outcome corpus exists in this
+repository's deterministic CI (M8 guardrail 3: absent evidence is recorded,
+not simulated), and the known seam gap stands: the production `Outcome`
+writer stores no prompt-time self-report, so a real experiment must attach
+declared confidence priors at the prompt boundary and join them on the Run
+(see the M8-E2 note's prerequisite). The slice-contract guard is asserted by
+test: the experiment module defines no calibration math of its own — the
+engine is the imported M8-E harness, extended in place, and zero new
+calibration modules exist under `packages/maistro-core/src/`.
+
 ## Comparison dimensions
 
 Every leaf reports all six, per the epic contract: planning/delegation
@@ -154,10 +215,43 @@ class), and explainability (evidence links plus the append-only revision,
 conflict, and audit ledgers the shipped dynamics engine already produces).
 Negative findings are first-class results (initiative guardrail 3).
 
+Family D (slice #2992) reports its six, honestly scoped to what the
+machinery+seam experiment can establish:
+
+- **planning/delegation improvement**: measured as decision reallocation at
+  matched answer rate — unsafe self-execution 7/30 → 1/30 and unnecessary
+  delegation 14/30 → 8/30 on the seam workload's holdout; not yet measured on
+  real Runs;
+- **calibration quality**: ECE and Brier versus the declared-prior baseline,
+  aggregate and worst-group, on realized-outcome seams (numbers above);
+- **stale-belief risk**: characterized concretely, both drift directions,
+  with the stale-vs-refreshed utility gap as the cost of skipping
+  recalibration;
+- **poisoning risk**: bounded by construction — the experiment writes only
+  through the ADR-057-gated seam (undeclared mode fails closed, proven by
+  test) and every record is frozen evidence; no self-model store, no write
+  path, nothing Warden-relevant ships;
+- **storage cost**: zero — the machinery stores one Beta-smoothed rate per
+  capability class in memory for the length of a measurement; nothing
+  persists;
+- **explainability**: every fitted rate is the realized outcome history of a
+  named capability class read back through the seam; declared priors are
+  explicit experiment inputs, and the aggregate-vs-worst-group ECE gap is
+  reported rather than hidden.
+
 ## Reproducible artifacts
 
 - The probe above is re-runnable in-process against `packages/maistro-core/src`
   at this head; it constructs only shipped classes and needs no services.
+- Family D's experiment (slice #2992) is re-runnable in-process, no services:
+  the shared engine extension
+  (`packages/maistro-rsi/tests/test_m8e_uncertainty_calibration_research.py`,
+  `CapabilityConfidenceEvidence` + `m8e_capability_confidence_observations`)
+  and the canonical-seam wiring
+  (`packages/maistro-rsi/tests/test_m8i_capability_calibration_canonical_seam.py`,
+  which constructs the shipped outcome store, records the workload through
+  the ADR-057 gate, and drives the engine). Suite-inventory delta recorded in
+  `docs/testing/inventory-notes/2992-capability-calibration-m8e.md`.
 - SPEC-278 fixes the `CapabilityProfile` schema, EMA updater, and surfacing
   rule as acceptance criteria (Proposed) — the natural vehicle for families
   A/B/D if they graduate toward a profile store.
@@ -169,12 +263,15 @@ Negative findings are first-class results (initiative guardrail 3).
 
 ## Record
 
-This note reports no experiment. No self-model, capability profile, or
-calibration method has been evidenced against a canonical MAIstro seam under
-the epic's comparison dimensions. What exists today — outcome accounting,
-variant-level success learning, learnings dynamics, the write-authority gate,
-the user model — is prior substrate, not an M8-I result. This change adds no
-product code, no flag, and no store.
+Slice #2992 reports the epic's first executed experiment: family D's
+calibration machinery is validated end-to-end on canonical-seam workloads —
+declared capability priors scored on realized `Outcome` evidence through the
+shared M8-E engine, with the comparison baseline, the honest-priors control,
+and the drift measurement. All numbers above are machinery validation, not
+evidence about real agents. Still true from the original record: no
+self-model, capability profile, or store has been evidenced on real agent
+Runs; no product code, flag, or store ships with this slice, and zero new
+calibration modules exist under `packages/maistro-core/src/`.
 
 ## Disposition
 
@@ -185,3 +282,28 @@ adoption to the persistent-Agent, memory, and governance owners — through
 ADR-070426-9f47's guardrails land for anything self-write-shaped. A self-model
 can never authorize its own activation, and the epic is done when every leaf
 carries a documented disposition.
+
+Leaf disposition — **D (confidence calibration from historical Runs):**
+**WATCH.** The calibration engine exists, is shared with the M8-E family (no
+fork), and is validated on canonical-seam workloads with concrete ECE / Brier
+and decision-error numbers plus both drift directions. It ends WATCH rather
+than GRADUATE because no real agent outcome corpus has been scored through
+it: every number is machinery validation of the wiring, and the known seam
+prerequisites (a populated capability class per row — the production writer's
+`task_type` gap the M8-E2 note names — and declared confidence priors
+attached at the prompt boundary and joined on the Run) stand between here and
+a real experiment.
+
+- **Move to INCUBATE** when: the outcome seam can supply (capability class,
+  realized outcome, declared prior) triples from real Runs at usable volume,
+  and the same procedure, run on that corpus, shows calibrated confidence
+  beating uncalibrated self-assessment on held-out unsafe-action and
+  unnecessary-deferral rates at acceptable recalibration cadence.
+- **REJECT** if: real-corpus calibration never beats the declared-prior
+  baseline at volume, or per-class rates prove too thin to fit without
+  pathological variance the Beta smoothing cannot absorb.
+- Any production adoption (calibrated capability confidence informing
+  self-execute/delegate/decline choices) is a separate, explicitly owned
+  change routed to the M8-E / uncertainty owners and the canonical
+  authorization paths — this leaf delivers evidence and machinery only, and
+  no calibrated score acts anywhere.
