@@ -1,0 +1,32 @@
+[
+  {
+    "slug": "pi6-url-redactor-leaf-module",
+    "title": "Extract URL redactor into a shared leaf module",
+    "p": "P1"
+  },
+  {
+    "slug": "pi6-config-import-isolation-entrypoints",
+    "title": "Isolate config import and entrypoint matrix",
+    "p": "P1"
+  },
+  {
+    "slug": "pi6-chat-route-characterization",
+    "title": "Characterize chat route before extraction",
+    "p": "P1"
+  },
+  {
+    "slug": "pi6-tool-catalog-extraction",
+    "title": "Extract tool catalog and scope projection",
+    "p": "P2"
+  },
+  {
+    "slug": "pi6-operation-resolution-extraction",
+    "title": "Extract typed operation resolution at the turn",
+    "p": "P2"
+  },
+  {
+    "slug": "pi6-parity-and-evidence-closeout",
+    "title": "Parity evidence and owner reconciliation closeout",
+    "p": "P2"
+  }
+]
