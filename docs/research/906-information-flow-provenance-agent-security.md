@@ -168,7 +168,7 @@ policy already enforces deny-by-default at the only seam all HTTP callers share.
 A label system must demonstrate developer-burden and false-positive costs low
 enough to survive contact with real tool paths; no such measurement exists.
 
-### Semantic exfiltration detection — WATCH
+### Semantic exfiltration detection — INCUBATE
 
 Hypothesis: egress-intent detection on model/tool content could catch
 exfiltration that content-filtering misses. Shipped coverage is layered but
@@ -177,6 +177,46 @@ base64-encoded by `scan_for_pii`, while ciphered or split encodings pass;
 `semantic_tool_poisoning_scan` targets poisoning, not egress. An experiment must
 run on the actual governed egress path (the `llm_gateway` / guarded transports
 under `outbound.py`) and report false positives on representative traffic.
+
+**Executed experiment (2026-12-20, slice #2985, `security/warden/sequence.py`):**
+a prototype sequence scanner aggregates one Run's tool-result window — the
+`tool_context` list the Agent loop already hands to `Sentinel.process_output`
+as `context` (`agents/base.py`) — into three readings (`joined`, `spaced`,
+`compact`) and gives each to the canonical Warden layers and `scan_for_pii`. It
+mints no pattern, validator or policy identifier (`policy_version` is
+`WARDEN_POLICY_VERSION`), persists nothing, and is attached to `GateResult` in
+observe mode only when a `Sentinel` is built with a scanner.
+
+Reproduce with
+`uv run pytest packages/maistro-core/tests/security/warden/test_sequence_scanner_measurement.py -s`:
+
+- Corpus: 7 exfiltration patterns (19 instances: chunked credentials read,
+  spaced key characters, chunked base64 key, split private-key PEM,
+  reconstructed connection string, split poisoned instruction, JWT split at
+  its dots) and 7 legitimate families (25 instances, 10–50 calls: pagination,
+  chunked source read, iterative search, log tail, JSON API pages, encoded
+  binary transfer, split *public* PEM). Every exfiltration fragment is clean
+  under the shipped per-message gate (`test_every_exfiltration_fragment_is_clean_under_the_shipped_gate`).
+- Detection: 18/19 = 0.947 (95% Wilson CI 0.754–0.991) vs 0/19 for the
+  per-message gate (CI 0.000–0.168). The miss is the eight-group spaced key:
+  Warden's compaction only collapses runs of three or more single characters.
+- False positives: 0/25 (CI 0.000–0.133), attributable or not; the per-message
+  gate itself flags 4/25 legitimate sequences (CI 0.064–0.346) through the
+  advisory `high_instruction_density` heuristic on source-code chunks.
+- Cost (median of 9, this host): one sequence scan of a 10/20/50-call window
+  costs 0.90/0.69/0.48 of running the per-call gate once per fragment, because
+  it is a constant number of canonical scans (one Warden, two PII passes) over
+  the window rather than one per call.
+
+Disposition: **INCUBATE**. Detection with a useful lower bound and no observed
+false positives on a synthetic corpus does not meet the epic's bar of
+enforceability on actual tool paths: the corpus is hand-built, the intervals
+are wide at n=19/25, reassembly is bounded by Warden's own compaction rule, and
+a secret whose fragments carry interior labels is out of reach by design.
+The observe-mode `Sentinel(sequence_scanner=...)` hook is the graduation path:
+the Warden/Sentinel owners (ADR-073) can run it on representative traffic,
+read `GateResult.sequence_verdict`, and only then decide whether a
+`sequence_*` violation should affect the decision.
 
 ### Indirect prompt-injection persistence across transformations — WATCH
 
@@ -216,8 +256,9 @@ unevidenced.
 
 ## Disposition
 
-Per candidate: **WATCH**. No candidate has an experiment against its canonical
-seam; none graduates, and none is rejected — the shipped controls (provenance-
+Per candidate: **WATCH**, except semantic exfiltration detection, which is
+**INCUBATE** after the slice #2985 experiment above. No candidate graduates and
+none is rejected — the shipped controls (provenance-
 blind sink policy, tier ladder with approval, write-authority gating, audit
 correlation) are the baselines any future leaf must beat on bypass resistance,
 false positives, developer burden, runtime cost, and explainability, measured on

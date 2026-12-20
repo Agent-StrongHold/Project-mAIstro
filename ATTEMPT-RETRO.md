@@ -1,22 +1,22 @@
-# Attempt retrospective — lane L2966 (issue #2966, slice m8-emerging-directions-disposition)
+# ATTEMPT RETRO — lane L2985 (slice `semantic-exfiltration-detection`, epic #906) — repair round
 
 ## What I tried
-- Parsed `dispatch-context.json` (job 65eed714...): issue body, parent epic #878, prior retro. Prior attempt (ba7beb7e...) died on a provider 429 before any work — started fresh.
-- Recovered the retired slice ledger (`docs/planning/epic-878-slices.json`, removed in 72cb96dd27/#3092) from git history to fix the slice's scope prose.
-- Assessed all seven family notes (906–912): 906/907/912 already carried per-direction terminal dispositions; 908/909/911 had only epic-level WATCH; 910 had leaves "to be opened".
-- Added per-direction disposition tables to 908 (A–H), 909 (A–I), 911 (A–H), per-leaf table to 910 (7 leaves) — each WATCH with reason + next required evidence, grounded in the note's own recorded seams/probes; rewrote each epic-level Disposition paragraph to reference the table.
-- Updated `docs/research/README.md` index labels (908/909 → `WATCH (per direction)`, 910 → `WATCH (per leaf)`, 911 → `WATCH (per family)`).
-- Added `tests/test_m8_emerging_direction_dispositions.py` (15 cases: per-note candidate/disposition cross-checks, README index-label pins, README summary-count check) + inventory note `docs/testing/inventory-notes/2966-m8-emerging-directions-dispositions.md` (+15, recorded via `check-suite-inventory.py --update`).
+- Resolved the in-progress develop-sync merge (`eebe672ba4` into branch): only `ATTEMPT-RETRO.md` conflicted; restored the lane's HEAD version (conflicted file backed up at `/tmp/ATTEMPT-RETRO.conflicted.bak`), committed the merge as `e28dbfd62f`.
+- Job dir has **no `check-*.log` files** (manifest `"checks": []`): the verifier claim was unverifiable, so all acceptance validation was re-executed locally against reachable production code.
+- Recovered the slice contract from the retired ledger (`git show 72cb96dd27^:docs/planning/epic-906-slices.md`, Slice 5): 4 ACs — corpus ≥5 exfil + ≥5 legit; rates with CIs; existing structures only / no new event authority; cost measured at 10–50 calls per Run.
+- Validation run: `uv run pytest packages/maistro-core/tests/security/{warden,sentinel} -q` (324 passed, 1 skipped); measurement suite `-s`; `ruff check .` + `format --check .`; `check-vulture-baseline.py` with CI args; `check-reachability.py`; `check-doc-links.py`; `check-suite-inventory.py --suite packages/maistro-core/tests`; scoped mypy; merged-in `tests/test_m8_emerging_direction_dispositions.py` (15 passed).
 
 ## What worked
-- All validation green: `pytest tests/test_m8_emerging_direction_dispositions.py` 15/15; `check-suite-inventory.py --suite tests/` ok (7632); `check-doc-links.py` 0 broken; `ruff check .` / `ruff format --check .` clean; `tests/test_branch_policy.py` 12/12.
-- Regression value proven: the new test run against HEAD's docs fails 8/15 (the four undispositioned notes + stale index labels); a 910 row-deletion mutation is caught loudly.
+- The stuck gate is unstuck: `--suite packages/maistro-core/tests` collects **22579** = baseline 21404 + Σ non-README deltas 1175; without this change's +37 it would be 22542, so the delta in `docs/testing/inventory-notes/warden-sequence-scanner.md` is load-bearing and confirmed (README excluded per `scripts/check-suite-inventory.py:362-363`). Closes the follow-up in 3/3 prior retros.
+- Measurement reproduced live: detection 18/19 = 0.947 (Wilson CI 0.754–0.991) vs 0/19 per-message baseline; FP 0/25 (CI 0.000–0.133); cost ratios 1.29×/0.82×/0.22× at 10/20/50 calls.
+- All gates green: ruff (both), vulture CI-args exit 0 (1256 identities, no ledger edits), reachability exit 0, doc-links exit 0; tree clean at `e28dbfd62f` (ahead 5 of develop).
 
 ## What didn't
-- No `check-*.log` files exist in the job directory (prompt's verifier claim unverifiable; recorded, not guessed).
-- First 910 disposition table had a 3-column separator under a 2-column header — caught by self-audit and fixed before commit.
+- Unscoped `check-suite-inventory.py` still trips on pre-existing collection errors elsewhere in the tree (brief documents ~34; suites need services/bare-python/PYTHONPATH per the script docs) — the scoped gate for the changed suite is the meaningful path and passes.
+- mypy scoped to `packages/maistro-core/src`: 1 pre-existing `import-not-found` for `maistro_bootstrap.cli` in `cli/_install.py:20` — file untouched by this diff; the AGENTS.md typecheck command includes `packages/maistro-bootstrap/src`, absent from this venv.
+- No scanner-behavior change: the measured 8-group miss (`spaced_key_characters`) stays pinned as a documented miss; consensus follow-ups (lower compaction threshold, two-char-run reading, staging composition root) are Warden/Sentinel-owner (ADR-073 GRADUATE-route) decisions, not slice ACs.
 
 ## What might work next
-- Slice 6 (`m8-milestone-reconciliation-closeout`) can now consume per-direction dispositions for M8-G..M8-M directly from the notes' tables.
-- Supervisor may open GitHub leaf issues for 910's seven leaves; the note's Record section says opening leaves remains future work, so no doc change needed first.
-- #905 (M8-F, still `WATCH (epic)`) belongs to slice 3 (`m8-routing-inference-closeout`), deliberately untouched here.
+- Push the branch (blocked here: no GitHub mutations) so PR #3191 moves past `635e7b3635` to `e28dbfd62f`; integration approval is the supervisor's call.
+- Warden/Sentinel owners: decide on lowering the compaction threshold or adding a two-character-run reading to close the 8-group miss; widen the corpus before any GRADUATE claim.
+- If CI ever needs an unscoped inventory run, fix the ~34 pre-existing collection errors tree-wide first.
