@@ -47,7 +47,7 @@ from maistro_canvas.canvas.executor import (
     _ModelRegistryProtocol,
     _WardenProtocol,
 )
-from maistro_canvas.layers import LoraRef
+from maistro_canvas.layers import CharacterPose, LoraRef
 from maistro_canvas.types import (
     JobAction,
     JobStatus,
@@ -235,6 +235,7 @@ class TestGovernedImageClient:
                 height=64,
                 ip_adapter_refs=("/likeness.png",),
                 lora_stack=(LoraRef(name="storybook-xl", weight=0.8),),
+                pose=CharacterPose(bones={"hip": (0.5, 0.5)}),
             )
 
     async def test_generate_refuses_an_unregistered_binding(self) -> None:

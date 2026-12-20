@@ -35,7 +35,13 @@ from maistro_canvas.canvas.asset_compositor import (
     resolve_occlusion_order,
 )
 from maistro_canvas.canvas.asset_executor import _image_to_url
-from maistro_canvas.layers import AssetDefinition, AssetInstance, LayerKind, WorldStyle
+from maistro_canvas.layers import (
+    AssetDefinition,
+    AssetInstance,
+    CharacterPose,
+    LayerKind,
+    WorldStyle,
+)
 from maistro_canvas.rig import AssetRigService
 from maistro_canvas.types import (
     AssetDefinitionNotFoundError,
@@ -123,6 +129,7 @@ class _PageImageGen(Protocol):
         world_style: WorldStyle | None = None,
         render_style: RenderStyle | None = None,
         asset_sheet: Any = None,
+        pose: CharacterPose | None = None,
         ip_adapter_refs: tuple[str, ...] = (),
         lora_stack: tuple[LoraRef, ...] = (),
     ) -> list[ImageData]: ...
@@ -175,6 +182,11 @@ class AssetStorePageService:
             )
         )
 
+    @property
+    def org_id(self) -> str:
+        """The org scope every action of this service runs under."""
+        return self._org_id
+
     # ── Page view ──────────────────────────────────────────────────
 
     async def page(self, canvas_id: str) -> LayeredPageView:
@@ -217,7 +229,9 @@ class AssetStorePageService:
         instance = await self._require_instance(instance_id)
         defn = await self._resolve_definition(instance)
         if instance.rig_binding is not None:
-            await self._resolve_layer_pose(instance, defn)
+            pose = await self._resolve_layer_pose(instance, defn)
+        else:
+            pose = None
         prompt = compose_prompt(
             world_style=world_style,
             render_style=render_style,
@@ -236,6 +250,7 @@ class AssetStorePageService:
             # Generated once, reused for conditioning — a render never
             # regenerates the sheet.
             asset_sheet=defn.asset_sheet,
+            pose=pose,
             ip_adapter_refs=instance.ip_adapter_refs,
             lora_stack=instance.lora_stack,
         )
@@ -352,15 +367,17 @@ class AssetStorePageService:
             )
         return records
 
-    async def _resolve_layer_pose(self, instance: AssetInstance, defn: AssetDefinition) -> None:
+    async def _resolve_layer_pose(
+        self, instance: AssetInstance, defn: AssetDefinition
+    ) -> CharacterPose:
+        """Resolve and return the concrete pose for a bound character layer."""
         assert instance.rig_binding is not None
         if isinstance(instance.definition, str):
-            await self._rigs.resolve_pose(defn.asset_id, instance.rig_binding)
-            return
+            return await self._rigs.resolve_pose(defn.asset_id, instance.rig_binding)
         if defn.rig is None:
             msg = f"Asset {defn.asset_id!r} has no rig to resolve a pose against"
             raise UnknownPoseError(msg)
-        AssetRigService.resolve_pose_for_rig(defn.rig, defn.asset_id, instance.rig_binding)
+        return AssetRigService.resolve_pose_for_rig(defn.rig, defn.asset_id, instance.rig_binding)
 
     async def _require_instance(self, instance_id: str) -> AssetInstance:
         instance = await self._store.get_instance(instance_id, org_id=self._org_id)

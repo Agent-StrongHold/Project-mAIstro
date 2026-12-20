@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-canvas/tests: +61
+  packages/maistro-canvas/tests: +63
   packages/maistro-server/tests: +1
 ---
 # 2865-canvas-layered-page-character-rig
@@ -74,6 +74,27 @@ the dispatcher-side deserialization path no tool test exercised), and
 - `test_tool_upsert_rejects_non_string_non_dict_definition`: a
   `definition` that is neither registry id nor inline dict raises
   `TypeError` naming the received type.
+
+## Review-repair delta (+2, pose + org-scope round)
+
+Two Codex findings on PR #2872, fixed at the source and pinned by test:
+
+- **Forward the resolved rig pose into layer generation** (P2):
+  `_resolve_layer_pose` now returns the resolved `CharacterPose` and
+  `regenerate_layer` passes it to the governed client (`pose=None` for
+  unrigged layers); `ImageGenClient`/`_PageImageGen` and the server's
+  governed gateway client accept the parameter (ignored per ADR-041 §9
+  on the OpenAI-compatible egress).
+  `test_layered_page.py` +1 pins both directions: the rigged layer's
+  generate call carries the resolved library pose, and an unrigged
+  regenerate carries `pose=None`.
+- **Bind page access to the authenticated caller's organization** (P1):
+  the page routes check the caller's org against the page service's
+  constructor-bound org before any page/composite/export/regenerate
+  work. `test_page_routes.py` +1 walks all four surfaces with a foreign
+  org-bound service and asserts 403 `ORG_SCOPE_MISMATCH` on each.
+  The server-side conditioning acceptance test gained the `pose`
+  argument (same call count).
 
 ## Why the counts moved the way they did
 

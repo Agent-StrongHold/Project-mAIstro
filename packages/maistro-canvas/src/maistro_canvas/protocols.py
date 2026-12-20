@@ -161,8 +161,8 @@ class ImageGenClient(Protocol):
     """Calls an image-generation backend (LiteLLM proxy or local P40 server).
 
     Per ADR-039 §9, `generate` accepts optional conditioning args
-    (`world_style`, `render_style`, `asset_sheet`) that the backend
-    folds into the prompt or routes to the appropriate adapter
+    (`world_style`, `render_style`, `asset_sheet`, `pose`) that the
+    backend folds into the prompt or routes to the appropriate adapter
     (IP-Adapter / FaceID / ControlNet etc.). Backends that don't
     support a given conditioning ignore it.
     """
@@ -180,6 +180,7 @@ class ImageGenClient(Protocol):
         world_style: WorldStyle | None = None,
         render_style: RenderStyle | None = None,
         asset_sheet: AssetSheet | None = None,
+        pose: CharacterPose | None = None,
         ip_adapter_refs: tuple[str, ...] = (),
         lora_stack: tuple[LoraRef, ...] = (),
     ) -> list[ImageData]: ...

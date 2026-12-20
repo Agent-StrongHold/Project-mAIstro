@@ -1017,6 +1017,22 @@ def make_router(
 
     # ── Layered page (#2865) ──────────────────────────────────────
 
+    def _require_page_scope(auth: Principal) -> None:
+        """Reject when the caller's org differs from the page service's scope.
+
+        ``AssetStorePageService`` runs every store operation under its
+        constructor-bound ``_org_id``; the caller-scoped check must therefore
+        happen here, before any page access (#857).
+        """
+        if page_service is not None and page_service.org_id != scope_org_id(auth):
+            raise HTTPException(
+                403,
+                {
+                    "detail": "canvas is not accessible from this organization",
+                    "code": "ORG_SCOPE_MISMATCH",
+                },
+            )
+
     @router.get("/canvases/{canvas_id}/page", response_model=PageOut)
     async def page(
         canvas_id: str = Path(...),
@@ -1035,7 +1051,10 @@ def make_router(
                 },
             )
         try:
+            _require_page_scope(auth)
             view = await page_service.page(canvas_id)
+        except HTTPException:
+            raise
         except Exception as exc:
             raise _http_error(exc) from exc
         return PageOut(
@@ -1066,6 +1085,7 @@ def make_router(
                 },
             )
         try:
+            _require_page_scope(auth)
             instance = await store.get_instance(instance_id, org_id=scope_org_id(auth))
             if instance is None or instance.canvas_id != canvas_id:
                 raise HTTPException(404, {"detail": f"AssetInstance {instance_id!r} not found"})
@@ -1114,6 +1134,7 @@ def make_router(
                 },
             )
         try:
+            _require_page_scope(auth)
             instance = await store.get_instance(instance_id, org_id=scope_org_id(auth))
             if instance is None or instance.canvas_id != canvas_id:
                 raise HTTPException(404, {"detail": f"AssetInstance {instance_id!r} not found"})
@@ -1143,6 +1164,7 @@ def make_router(
                 },
             )
         try:
+            _require_page_scope(auth)
             instance = await store.get_instance(instance_id, org_id=scope_org_id(auth))
             if instance is None or instance.canvas_id != canvas_id:
                 raise HTTPException(404, {"detail": f"AssetInstance {instance_id!r} not found"})
@@ -1160,7 +1182,7 @@ def make_router(
             raise _http_error(exc) from exc
         return _instance_to_out(updated)
 
-    async def _composite_response(canvas_id: str) -> Response:
+    async def _composite_response(canvas_id: str, auth: Principal) -> Response:
         if page_service is None:
             raise HTTPException(
                 503,
@@ -1169,6 +1191,7 @@ def make_router(
                     "code": "PAGE_SERVICE_UNAVAILABLE",
                 },
             )
+        _require_page_scope(auth)
         try:
             result = await page_service.composite(canvas_id)
         except Exception as exc:
@@ -1180,15 +1203,13 @@ def make_router(
         canvas_id: str = Path(...),
         auth: Principal = Depends(get_current_user),
     ) -> Response:
-        del auth  # scope enforced inside the page service
-        return await _composite_response(canvas_id)
+        return await _composite_response(canvas_id, auth)
 
     @router.post("/canvases/{canvas_id}/export", response_class=Response)
     async def export_snapshot(
         canvas_id: str = Path(...),
         auth: Principal = Depends(get_current_user),
     ) -> Response:
-        del auth  # scope enforced inside the page service
         if page_service is None:
             raise HTTPException(
                 503,
@@ -1198,8 +1219,11 @@ def make_router(
                 },
             )
         try:
+            _require_page_scope(auth)
             # The only export path: the flat composite, persisted.
             result = await page_service.export_snapshot(canvas_id)
+        except HTTPException:
+            raise
         except Exception as exc:
             raise _http_error(exc) from exc
         return Response(content=result.image_bytes, media_type="image/png")

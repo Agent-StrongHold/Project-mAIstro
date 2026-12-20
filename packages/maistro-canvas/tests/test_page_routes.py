@@ -361,3 +361,35 @@ def test_refine_layer_route_appends_history_and_guards_identity(
     )
     assert r.status_code == 409
     assert r.json()["detail"]["code"] == "IDENTITY_PROTECTION"
+
+
+def test_page_surface_rejects_foreign_org_scope(
+    store: InMemoryAssetStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``AssetStorePageService`` runs every store operation under its
+    constructor-bound org; a caller scoped to a different org must be
+    refused before any page/composite/export/regenerate work (#857, P1
+    review finding on the page routes)."""
+    monkeypatch.setenv("CANVAS_API_TOKEN", TEST_TOKEN)
+    foreign = AssetStorePageService(
+        store,
+        FakeCanvasStore(
+            CanvasRecord(id="c1", name="p", width=32, height=32, background_color="#000000")
+        ),
+        FakeImageGenClient(),
+        PilCompositorService(DictImageStore({})),
+        org_id="other-org",
+        default_model_id="draft-1",
+    )
+    app = FastAPI()
+    app.include_router(make_router(lambda: store, page_service=foreign))
+    with TestClient(app, headers={"Authorization": f"Bearer {TEST_TOKEN}"}) as c:
+        for method, path in (
+            ("get", "/v2/canvas/canvases/c1/page"),
+            ("post", "/v2/canvas/canvases/c1/composite"),
+            ("post", "/v2/canvas/canvases/c1/export"),
+            ("post", "/v2/canvas/canvases/c1/layers/bg/regenerate"),
+        ):
+            r = c.request(method, path, json={} if method == "post" else None)
+            assert r.status_code == 403, (method, path, r.status_code)
+            assert r.json()["detail"]["code"] == "ORG_SCOPE_MISMATCH"

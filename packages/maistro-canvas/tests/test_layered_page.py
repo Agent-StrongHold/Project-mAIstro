@@ -748,6 +748,10 @@ async def test_regenerate_layer_validates_rig_binding_before_egress(
     result = await service.regenerate_layer("hero-good", world_style=_world_style())
     assert result.image == "/gen-1.png"
     assert len(gen.generate_calls) == 1
+    # The resolved library pose is forwarded to the governed client —
+    # changing the binding's pose must change the generation request.
+    [call] = gen.generate_calls
+    assert call["pose"] == rig.pose_library["wave"]
 
     # Inline definition with no rig refuses a RigBinding before egress.
     await store.upsert_instance(
@@ -780,3 +784,31 @@ async def test_regenerate_layer_validates_rig_binding_before_egress(
     inline_res = await service.regenerate_layer("inline-rigged", world_style=_world_style())
     assert inline_res.image == "/gen-2.png"
     assert len(gen.generate_calls) == 2
+    assert gen.generate_calls[1]["pose"] == rig.pose_library["wave"]
+
+
+@pytest.mark.asyncio
+async def test_regenerate_layer_without_binding_sends_no_pose(
+    store: InMemoryAssetStore,
+) -> None:
+    """An unrigged layer carries no pose conditioning: the generated call
+    must pass ``pose=None`` rather than a stale or fabricated CharacterPose."""
+    gen = FakeImageGenClient()
+    service, _ = _services(store, gen)
+    await store.register_definition(
+        AssetDefinition(asset_id="sky", kind=LayerKind.BACKGROUND, base_prompt="sky"),
+        org_id=ORG,
+    )
+    await store.upsert_instance(
+        AssetInstance(
+            instance_id="bg",
+            canvas_id="c1",
+            definition="sky",
+            history=("/sky.png",),
+        ),
+        org_id=ORG,
+    )
+    result = await service.regenerate_layer("bg", world_style=_world_style())
+    assert result.image == "/gen-1.png"
+    [call] = gen.generate_calls
+    assert call["pose"] is None
