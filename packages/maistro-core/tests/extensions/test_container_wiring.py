@@ -20,6 +20,7 @@ from maistro.container import Container, create_container
 from maistro.extensions.catalog_service import InMemoryCatalogStore
 from maistro.extensions.health import InMemoryExtensionHealthStore
 from maistro.extensions.service import ExtensionInstallService, UnwiredExtensionLoader
+from maistro.extensions.sqlite_catalog_store import SqliteCatalogStore
 from maistro.extensions.sqlite_health_store import SqliteExtensionHealthStore
 from maistro.extensions.store import InMemoryExtensionStore
 from maistro.types.config import AgentConfig
@@ -155,3 +156,69 @@ class TestCatalogContainerWiring:
         service = container.ensure_catalog_service()
         assert service._store is store
         assert container.catalog_store is store
+
+    def test_catalog_opt_in_is_resolved_from_the_organization_policy_layer(self) -> None:
+        """The public catalog seam (#3022) reads opt-in from policy state.
+
+        The service's opt-in resolver is the container's policy-backed one: an
+        org with no policy record is never opted in (fail closed), and opting
+        in happens through the same organization layer the policy routes set —
+        audited with the rest of the layer, never UI configuration truth.
+        """
+
+        container = _bare_container()
+        service = container.ensure_catalog_service()
+        # The resolver is the container's policy-backed one (bound method),
+        # not a copy that could drift from it.
+        assert service._opt_in.__self__ is container
+        assert service._opt_in.__func__ is Container._public_catalog_opt_in
+        assert container._public_catalog_opt_in("org-x") is False
+        # A different org's opt-in does not leak across organizations.
+        assert container._public_catalog_opt_in("org-y") is False
+
+
+async def test_catalog_opt_in_follows_an_audited_policy_change() -> None:
+    from maistro.extensions.policy import OrgExtensionPolicy
+
+    container = _bare_container()
+    engine = container.ensure_extension_policy_engine()
+    await engine.set_org_policy(
+        OrgExtensionPolicy(org_id="org-x", public_catalog_opt_in=True),
+        actor="org-admin",
+    )
+    assert container._public_catalog_opt_in("org-x") is True
+    assert container._public_catalog_opt_in("org-y") is False
+
+
+async def test_create_container_wires_the_sqlite_catalog_twin(tmp_path: object) -> None:
+    """Published snapshots are discovery state an install decision was made
+    from (#3022): when the container owns a SQLite connection, the catalog
+    store must be the durable twin — otherwise every published snapshot,
+    private and public, vanishes on restart while installed extensions keep
+    invoking."""
+    config = AgentConfig(router_api_key="test-key", database_url=f"sqlite:///{tmp_path}/catalog.db")
+    container = await create_container(config)
+    try:
+        assert container.db_pool is not None
+        assert isinstance(container.catalog_store, SqliteCatalogStore)
+        service = container.ensure_catalog_service()
+        # One store object backs both catalog seams.
+        assert service._store is container.catalog_store
+        assert service._public is container.catalog_store
+    finally:
+        await container.aclose()
+
+
+async def test_ephemeral_container_catalog_stays_in_memory() -> None:
+    """``memory://`` owns no SQLite connection, so the deliberate ephemeral
+    configuration gets the process-lifetime store — the fallback exists for
+    tests and explicitly ephemeral containers, not for deployments."""
+    config = AgentConfig(router_api_key="test-key", database_url="memory://")
+    container = await create_container(config)
+    try:
+        # No relational backend, so the container owns no durable catalog
+        # store; the lazily-built service runs on the in-memory store.
+        assert container.catalog_store is None
+        assert isinstance(container.ensure_catalog_service()._store, InMemoryCatalogStore)
+    finally:
+        await container.aclose()

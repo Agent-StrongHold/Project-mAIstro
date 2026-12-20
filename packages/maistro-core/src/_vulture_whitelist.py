@@ -43,6 +43,7 @@ from maistro.cli._extensions import (
     extensions_verify_certification,
 )
 from maistro.container import Container
+from maistro.extensions.catalog_service import CatalogService
 from maistro.extensions.compat import (
     FEATURE_DEPRECATED,
     FEATURE_REMOVED,
@@ -79,6 +80,7 @@ from maistro.extensions.quarantine import (
     InFlightDisposition,
 )
 from maistro.extensions.resolution import LockState
+from maistro.extensions.sqlite_catalog_store import SqliteCatalogStore
 from maistro.extensions.sqlite_health_store import SqliteExtensionHealthStore
 from maistro.extensions.sqlite_store import SqliteExtensionInstallStore
 from maistro.extensions.store import (
@@ -625,6 +627,16 @@ _VULTURE_WHITELIST = (
     ExtensionInstallStore.all_installs,
     InMemoryExtensionInstallStore.all_installs,
     SqliteExtensionInstallStore.all_installs,
+    # The curated public catalog seam (#3022): publication is the curator's
+    # write path and the snapshot read is the admin/audit view. The operator
+    # HTTP surface over both is slice 4 (`registry-admin-surface`), so until
+    # that lands the in-tree consumers are the seam's test suite
+    # (packages/maistro-core/tests/extensions/) — the same
+    # contract-ships-first posture as the #952 write methods above.
+    CatalogService.publish_public_catalog,
+    CatalogService.public_catalog,
+    SqliteCatalogStore.catalog_history,
+    SqliteCatalogStore.public_catalog_history,
     extension_new,
     extensions_history,
     extensions_preflight,

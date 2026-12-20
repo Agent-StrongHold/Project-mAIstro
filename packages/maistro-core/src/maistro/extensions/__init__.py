@@ -408,6 +408,12 @@ from maistro.extensions.preflight import (
     TargetHostContract,
     run_preflight,
 )
+from maistro.extensions.public_catalog import (
+    InMemoryPublicCatalogStore,
+    PublicCatalogNotConfigured,
+    PublicCatalogOptIn,
+    PublicCatalogStore,
+)
 from maistro.extensions.quarantine import (
     GOVERNANCE_ACTOR_KINDS,
     ActorKind,
@@ -472,6 +478,11 @@ from maistro.extensions.service import (
     OwnedResourceJanitor,
     RetainAllJanitor,
     UnwiredExtensionLoader,
+)
+from maistro.extensions.sqlite_catalog_store import (
+    CatalogRevision,
+    CatalogSnapshotCorrupted,
+    SqliteCatalogStore,
 )
 from maistro.extensions.sqlite_health_store import SqliteExtensionHealthStore
 from maistro.extensions.sqlite_store import SqliteExtensionInstallStore
@@ -613,6 +624,8 @@ __all__ = [
     "CatalogDocumentError",
     "CatalogEntry",
     "CatalogRejected",
+    "CatalogRevision",
+    "CatalogSnapshotCorrupted",
     "CertificationCheck",
     "CertificationEnvironment",
     "CertificationError",
@@ -744,6 +757,7 @@ __all__ = [
     "InMemoryExtensionHealthStore",
     "InMemoryExtensionInstallStore",
     "InMemoryExtensionStore",
+    "InMemoryPublicCatalogStore",
     "InProcessExtensionLoader",
     "IncompatibleContract",
     "InspectionConflict",
@@ -804,6 +818,9 @@ __all__ = [
     "PreflightReport",
     "ProgressReporter",
     "ProgressSink",
+    "PublicCatalogNotConfigured",
+    "PublicCatalogOptIn",
+    "PublicCatalogStore",
     "PublicImportCheck",
     "PublisherIdentity",
     "PublisherKeyConflict",
@@ -830,6 +847,7 @@ __all__ = [
     "ServiceNotGranted",
     "SkippedOptional",
     "SloPosition",
+    "SqliteCatalogStore",
     "SqliteExtensionHealthStore",
     "SqliteExtensionInstallStore",
     "TargetHostContract",

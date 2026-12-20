@@ -308,6 +308,41 @@ class TestPolicyInspectionAndAudit:
         assert len(body["inheritance"]) == 7
         assert any("deny-list" in rule for rule in body["inheritance"])
 
+    def test_public_catalog_opt_in_round_trips_as_queryable_policy_state(self, harness) -> None:
+        """The curated public catalog opt-in (#3022) is set and read through
+        the organization policy routes, and the flip is audited.
+
+        Default is False: a policy set without the flag leaves the org opted
+        out, and so does an org with no policy record at all.
+        """
+        h, _workspaces, _loader = harness
+        put = h.client.put(
+            "/extensions/policy/orgs/org-1",
+            json={"allowed_extensions": ["acme.chart_tools"]},
+        )
+        assert put.status_code == 200, put.text
+        assert put.json()["public_catalog_opt_in"] is False
+
+        put = h.client.put(
+            "/extensions/policy/orgs/org-1",
+            json={"allowed_extensions": ["acme.chart_tools"], "public_catalog_opt_in": True},
+        )
+        assert put.status_code == 200, put.text
+        assert put.json()["public_catalog_opt_in"] is True
+
+        view = h.client.get("/extensions/policy/orgs/org-1")
+        assert view.status_code == 200, view.text
+        assert view.json()["org"]["public_catalog_opt_in"] is True
+
+        # The flip is audit evidence on the org's trail, like every other
+        # organization-layer change.
+        audit = h.client.get("/extensions/policy/orgs/org-1/audit")
+        assert audit.status_code == 200, audit.text
+        rows = [row for row in audit.json() if row["kind"] == "org-policy-set"]
+        assert rows
+        assert "public_catalog=not-opted-in" in rows[0]["detail"]
+        assert "public_catalog=opted-in" in rows[-1]["detail"]
+
     def test_unconfigured_org_inspection_is_an_explained_empty_layer(self, harness) -> None:
         h, _workspaces, _loader = harness
         view = h.client.get("/extensions/policy/orgs/org-unknown")

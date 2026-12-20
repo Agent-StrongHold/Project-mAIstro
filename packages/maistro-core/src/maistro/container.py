@@ -169,6 +169,7 @@ if TYPE_CHECKING:
     from maistro.extensions.health import ExtensionHealthService, InMemoryExtensionHealthStore
     from maistro.extensions.policy import ExtensionPolicyEngine
     from maistro.extensions.service import ExtensionInstallService
+    from maistro.extensions.sqlite_catalog_store import SqliteCatalogStore
     from maistro.extensions.sqlite_health_store import SqliteExtensionHealthStore
     from maistro.extensions.store import ExtensionStore
     from maistro.extensions.tenancy import TenantScopedExtensionState
@@ -640,9 +641,13 @@ class Container:
     # held extension flipping back to ready.
     extension_health_store: InMemoryExtensionHealthStore | SqliteExtensionHealthStore | None = None
     extension_health_service: ExtensionHealthService | None = None
-    # Private organizational extension catalog (#979). In-memory catalog per
-    # organization until a durable backend is configured.
-    catalog_store: InMemoryCatalogStore | None = None
+    # Private organizational extension catalog (#979) + the curated public
+    # catalog seam (#3022). In-memory catalog per organization until a
+    # durable backend is configured; create_container wires the SQLite twin
+    # whenever it owns a SQLite connection, so published snapshots — private
+    # and public — survive restart instead of discovery going dark while
+    # installed extensions keep invoking.
+    catalog_store: InMemoryCatalogStore | SqliteCatalogStore | None = None
     catalog_service: CatalogService | None = None
 
     def __post_init__(self) -> None:
@@ -2634,19 +2639,37 @@ class Container:
         return self.extension_health_service
 
     def ensure_catalog_service(self) -> CatalogService:
-        """Return the private organizational extension catalog service (#979).
+        """Return the extension catalog service (#979 private seam, #3022 public seam).
 
-        Lazily built over the process-lifetime in-memory store. The store is
-        cached back onto the container so callers that bypass the service see
-        the same snapshot the API serves.
+        Lazily built over the wired store — the SQLite twin when the container
+        owns a SQLite connection, the process-lifetime in-memory store
+        otherwise — with per-org public-catalog opt-in resolved from the
+        organization policy layer. The store is cached back onto the container
+        so callers that bypass the service see the same snapshot the API
+        serves.
         """
         from maistro.extensions.catalog_service import CatalogService, InMemoryCatalogStore
 
         if self.catalog_service is None:
             store = self.catalog_store or InMemoryCatalogStore()
             self.catalog_store = store
-            self.catalog_service = CatalogService(store)
+            self.catalog_service = CatalogService(
+                store,
+                public_catalog_opt_in=self._public_catalog_opt_in,
+            )
         return self.catalog_service
+
+    def _public_catalog_opt_in(self, org_id: str) -> bool:
+        """Whether policy opts this organization into the curated public catalog.
+
+        Read from the same organization policy layer ``PUT
+        /policy/orgs/{org_id}`` sets, so opt-in is server-side policy state —
+        audited with the rest of the layer, queryable through the policy
+        inspection routes — and never UI configuration truth. An org with no
+        policy record has not opted in: the default is fail-closed.
+        """
+        policy = self.ensure_extension_policy_engine().org_policy(org_id)
+        return bool(policy is not None and policy.public_catalog_opt_in)
 
     async def wake_external_graph_result(self, task: Any) -> None:
         """Write an A2A completion into its canonical parent Graph pause.
@@ -3192,6 +3215,7 @@ async def create_container(
 
         audit_log = await _wire_audit_log(pg_pool=pg_pool, db_pool=db_pool)
         extension_health_store = await _wire_extension_health_store(db_pool=db_pool)
+        catalog_store = await _wire_catalog_store(db_pool=db_pool)
         permission_table = build_permission_table(
             preset=config.security.permission_preset,
             permissions=config.security.permissions,
@@ -3585,6 +3609,7 @@ async def create_container(
             agents=agents,
             audit_log=audit_log,
             extension_health_store=extension_health_store,
+            catalog_store=catalog_store,
             db_pool=db_pool,
             session_conn=session_conn,
             schedule_conn=schedule_conn,
@@ -3780,6 +3805,29 @@ def _wire_sentinel_signer() -> Any:
         ) from exc
     logger.info("Sentinel signing key: %s", signer.active_key_id)
     return signer
+
+
+async def _wire_catalog_store(*, db_pool: Any) -> Any:
+    """Select the extension catalog store from the configured backend (#3022).
+
+    Published catalog snapshots — an organization's private snapshot and the
+    curated public one — are the discovery surface installed extensions were
+    chosen from: leaving them process-lifetime would let discovery go dark on
+    restart while the extensions it admitted kept invoking. The SQLite twin
+    is wired whenever the container owns a SQLite connection, matching the
+    other relational stores; the in-memory store remains only for the
+    deliberate ephemeral configuration and tests. One store object backs both
+    the private per-org seam (#979) and the curated public seam (#3022) —
+    the same persistence pattern, not a second one.
+    """
+    if db_pool is not None:
+        from maistro.extensions.sqlite_catalog_store import SqliteCatalogStore
+
+        store = SqliteCatalogStore(db_pool)
+        await store.ensure_schema()
+        return store
+
+    return None
 
 
 async def _wire_extension_health_store(*, db_pool: Any) -> Any:
