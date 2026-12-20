@@ -67,3 +67,13 @@ class TestResolveRateProfile:
         configured = ModelRateProfileConfig(provider="groq", model="groq-kimi-k2")
         profile = resolve_rate_profile("groq-kimi-k2", config=_config_with(configured))
         assert profile.scope_key_fields == ("provider", "model")
+
+    def test_exact_model_equality_distinguishes_less_greater_and_non_interned(self) -> None:
+        cfg = _config_with(
+            ModelRateProfileConfig(provider="p_aaa", model="model-aaa"),
+            ModelRateProfileConfig(provider="p_mid", model="model-mid"),
+            ModelRateProfileConfig(provider="p_zzz", model="model-zzz"),
+        )
+        fresh_mid = "model-mid".encode("ascii").decode("ascii")
+        assert resolve_rate_profile(fresh_mid, config=cfg).provider == "p_mid"
+        assert resolve_rate_profile("model-bbb", config=cfg).provider == "model"

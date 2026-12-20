@@ -1,0 +1,28 @@
+{
+  "contract": "issue #2862 — package contributions to the mAIstro's Workshop shell",
+  "rules": [
+    "Package UI lives under src/packages/<id>/ and is compiled as its own chunk, fetched only when its route is visited.",
+    "core.shell (everything outside src/packages/) must not import package UI directly; the only sanctioned seam is src/packageRegistry.ts, which attaches the dynamic loaders below by id.",
+    "requires_routers names the backend optional routers (backend/main.py _include_optional_router module names) the contribution needs; when any of them is not mounted, the shell renders the honest 'requires package' state instead of the page (AC: mounted-package report reaches the shell).",
+    "scripts/check-shell-boundary.mjs and the no-restricted-imports ESLint rule make a shell import of package UI a build error (issue #2862 DoD)."
+  ],
+  "packages": [
+    {
+      "id": "canvas",
+      "label": "Canvas & Design Studio",
+      "description": "Creative production: Design Studio, Deck Builder, fixed-page editing.",
+      "requires_routers": ["routes.design", "routes.canvas"],
+      "nav": [],
+      "routes": [
+        {
+          "path": "design-studio",
+          "load": "canvas/DesignStudio"
+        },
+        {
+          "path": "decks",
+          "load": "canvas/DeckBuilder"
+        }
+      ]
+    }
+  ]
+}

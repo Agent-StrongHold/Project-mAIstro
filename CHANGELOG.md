@@ -111,6 +111,29 @@ or placeholder-only section.
 
 ### Security
 
+- **Rebuild age + docker CLI on Go 1.27.5 and x/net v0.64.0 for five stdlib
+  and two x/net HIGH advisories (no linked issue: Container scan gate
+  regression, security.yml runs 49950069748 and 49962650036).** Trivy HIGH on
+  `usr/bin/age` / `age-keygen` (and the same stdlib in the static docker CLI)
+  when built on `golang:1.27.4-alpine`: CVE-2026-97044, -97047, -97048,
+  -97049 and -97053 in the Go standard library, fixed in go1.26.12/1.27.5.
+  The digest-pinned builder in `packages/hive-conductor/Dockerfile`, root
+  `Dockerfile`, and `Dockerfile.research` moves to `golang:1.27.5-alpine`;
+  `quality/image-pins.json` keeps a single golang row. With the Conductor
+  scan green, the engine image scan then reported two of the same CVEs
+  (CVE-2026-97044, -97047, HIGH) in `golang.org/x/net` inside
+  `usr/local/bin/docker`, fixed in x/net v0.64.0 (GO-2026-7051/7052); the
+  `X_NET_MODULE_UPGRADE` patch in both docker CLI builder stages moves from
+  v0.62.0 to v0.64.0, and the two Dockerfile-content tests follow.
+
+- **Keep Conductor decryption keys and SQLite sidecars out of backup artifacts
+  (#88, #2254).** Capture only the online database snapshot, documented
+  ciphertext, and wizard-authored `persona_templates/*.yaml`; reject
+  overlapping backup/escrow roots and reused or unsafe destinations; and
+  refuse contaminated Conductor captures during restore verification.
+  Same-day retries must use fresh disjoint roots after preserving any
+  previous attempt.
+
 - **A session cookie can no longer answer for a caller that presented its own
   bearer, and the task-acceptance gate can be told to refuse
   (#2315 review round).** On a BFF deployment
@@ -411,6 +434,19 @@ or placeholder-only section.
   MaxBytesReader HTTP/1 hang, fixed in go1.26.11/1.27.4. Digest-pinned
   builder in `packages/hive-conductor/Dockerfile`, root `Dockerfile`, and
   `Dockerfile.research`; `quality/image-pins.json` single 1.27.4 row.
+
+- **sbx image builds now vulnerability-scan before any push (#346).** CI
+  cannot build the Docker-Sandboxes template images (the preseed-daemon
+  constraint recorded in `quality/image-inventory.json`), so
+  `deploy/sbx/build.sh` owns their gate: it fail-closes trivy (HIGH/CRITICAL,
+  ignore-unfixed, the repository's `.trivyignore.yaml`) and grype
+  (--fail-on high --only-fixed) on both sbx images — at exactly the versions
+  CI pins, refusing an unpinned or missing scanner — before `PUSH_TAG` can
+  push or `sbx template load` can load. The two sbx coverage exceptions in
+  the image inventory now carry `expires` and `version_scope` per #346's
+  AC-4, and `scripts/check-image-inventory.py` enforces those fields and
+  fails on a lapsed exception. The shipped-surface matrix's #382 row is
+  refreshed to `resolved` (PR #1887's truthful 501s).
 
 - **GHAS scanner plumbing: DevSkim allowlist + absolute-safe denies, CodeQL on
   develop (no linked issue: open code-scanning backlog).** Tip SARIF still
@@ -3081,7 +3117,7 @@ or placeholder-only section.
   digest. All four production images rebuild and rescan clean under the
   gate's exact trivy (HIGH/CRITICAL, exit-code 1, ignore-unfixed) and grype
   (--fail-on high --only-fixed) invocations.
-
+|||
 - **Windows bootstrap no longer overrides execution policy when it elevates
   or resumes (#2110).** `get.ps1` removed the `-ExecutionPolicy Bypass`
   tokens from its `Invoke-Elevated` and RunOnce resume commands: an
@@ -3105,7 +3141,7 @@ or placeholder-only section.
   the rebuilt binaries rescan clean at HIGH/CRITICAL with fixes, and the
   conductor/observability runtime verify steps are unchanged.
 
-- **CodeQL / DevSkim backlog cleanup (path injection, stack-trace exposure,
+|||- **CodeQL / DevSkim backlog cleanup (path injection, stack-trace exposure,
   regex injection, and scan-scope noise)** (no linked issue: GitHub
   code-scanning backlog on develop, not a numbered tracker issue). Remaining
   open CodeQL findings are cleared with `realpath`+`startswith` containment

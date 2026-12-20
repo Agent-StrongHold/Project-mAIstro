@@ -88,11 +88,16 @@ GOAL_REVISION = "063"
 #: per-stream high-water mark its projector reads appends past that as
 #: ``075`` (append allocates and advances it, so Alembic owns its DDL),
 #: and the referral attribution ledger (#2717, M7-B5) appends past that
-#: as ``076``, and canvas layered-page conditioning & rig columns (#2865)
-#: append past that as ``077``. The Goal revision above stays the
-#: installed-base identity this file protects; the head moves every time
-#: a reviewed revision lands after it.
-CHAIN_HEAD = "077"
+#: as ``076``, the task-scoped elevation grant revision (#1239) appends past
+#: that as ``077``, the discriminated invocation scope revision (#56) appends
+#: past that as ``078``, Workspace-scoped Workshop Agent delegation grants
+#: (#2882) append past that as ``079``, and the decision preference heads and
+#: feedback events (ADR-121626-ebe5) append past that as ``080``. The canvas
+#: layered-page conditioning & rig columns (#2865) — ``077`` when written on
+#: this branch's previous tip — renumber past that landed run as ``081``. The
+#: Goal revision above stays the installed-base identity this file protects;
+#: the head moves every time a reviewed revision lands after it.
+CHAIN_HEAD = "081"
 
 GOAL_TABLES = ("canonical_goals", "canonical_goal_revisions", "canonical_goal_transitions")
 USER_MODEL_TABLES = ("user_model_facts", "user_model_statement_keys")
@@ -474,9 +479,15 @@ class TestTheMergedIdentities:
         # past that landed revision as `073`, the canonical projection
         # (#2506) appends past that as `074`, the stream watermark its
         # projector reads appends past that as `075`, the referral
-        # attribution ledger (#2717) appends past that as `076`, and canvas
-        # layered-page conditioning & rig columns (#2865) append past that
-        # as `077`.
+        # attribution ledger (#2717) appends past that as `076`, the
+        # task-scoped elevation grant revision (#1239) appends past that as
+        # `077`, the discriminated invocation scope revision (#56) appends
+        # past that as `078`, Workspace-scoped Workshop Agent delegation
+        # grants (#2882) append past that as `079`, the decision preference
+        # heads and feedback events (ADR-121626-ebe5) append past that as
+        # `080`, and canvas layered-page conditioning & rig columns (#2865)
+        # — `077` on this branch's previous tip — renumber past that landed
+        # run as `081`.
         assert revisions["064"].down_revision == GOAL_REVISION
         assert revisions["065"].down_revision == "064"
         assert revisions["066"].down_revision == "065"
@@ -487,8 +498,13 @@ class TestTheMergedIdentities:
         assert revisions["071"].down_revision == "070"
         assert revisions["072"].down_revision == "071"
         assert revisions["074"].down_revision == "073"
+        assert revisions["075"].down_revision == "074"
         assert revisions["076"].down_revision == "075"
-        assert revisions[CHAIN_HEAD].down_revision == "076"
+        assert revisions["077"].down_revision == "076"
+        assert revisions["078"].down_revision == "077"
+        assert revisions["079"].down_revision == "078"
+        assert revisions["080"].down_revision == "079"
+        assert revisions[CHAIN_HEAD].down_revision == "080"
         assert script_directory.get_heads() == [CHAIN_HEAD]
         # The filenames carry the merged identities too — a renamed file
         # and a moved id are the same silent reassignment in two clothes.

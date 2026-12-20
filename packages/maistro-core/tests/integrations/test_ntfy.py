@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 import httpx
@@ -179,3 +180,64 @@ async def test_ntfy_action_noop_without_url_or_topic(caplog: pytest.LogCaptureFi
     await ntfy_action(trigger, event)
 
     assert "missing ntfy_url or topic" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_ntfy_client_mutation_contracts(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # 1) Keyword-only signature and default timeout=5.0 forwarded to get_shared_client
+    sig = inspect.signature(NtfyClient.__init__)
+    assert sig.parameters["base_url"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert sig.parameters["timeout"].default == 5.0
+
+    seen_timeouts: list[float] = []
+    stub_client = _mock_client(lambda _req: httpx.Response(200))
+
+    def _fake_shared(*, timeout: float = 0.0) -> httpx.AsyncClient:
+        seen_timeouts.append(timeout)
+        return stub_client
+
+    monkeypatch.setattr("maistro.integrations.ntfy.get_shared_client", _fake_shared)
+    ntfy_default = NtfyClient(base_url="https://ntfy.example.com", default_topic="t")
+    assert seen_timeouts == [5.0]
+    # _owns_client must be False and aclose() must NEVER close the client
+    assert ntfy_default._owns_client is False
+    await ntfy_default.aclose()
+    assert not stub_client.is_closed
+    await stub_client.aclose()
+
+    # 2) Priority header boundary rules: 0 -> omitted, 2 -> "2", 3 -> omitted
+    sent_headers: list[httpx.Headers] = []
+
+    def _record(request: httpx.Request) -> httpx.Response:
+        sent_headers.append(request.headers)
+        return httpx.Response(200)
+
+    c = _mock_client(_record)
+    ntfy = NtfyClient(base_url="https://ntfy.example.com", default_topic="t", client=c)
+    await ntfy.send(Notification(message="p0", priority=0))
+    await ntfy.send(Notification(message="p2", priority=2))
+    await ntfy.send(Notification(message="p3", priority=3))
+    await ntfy.aclose()
+    assert not c.is_closed
+    await c.aclose()
+
+    assert "priority" not in sent_headers[0]
+    assert sent_headers[1]["priority"] == "2"
+    assert "priority" not in sent_headers[2]
+
+    # 3) Transport failure logs with exc_info=True (real traceback tuple attached)
+    def _boom(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down", request=request)
+
+    err_client = _mock_client(_boom)
+    caplog.set_level("DEBUG", logger="maistro.integrations.ntfy")
+    ntfy_err = NtfyClient(base_url="https://ntfy.example.com", default_topic="t", client=err_client)
+    await ntfy_err.send(Notification(message="boom"))
+    await err_client.aclose()
+    failed_records = [r for r in caplog.records if "ntfy_send_failed" in r.getMessage()]
+    assert len(failed_records) == 1
+    assert failed_records[0].exc_info is not None
+    assert failed_records[0].exc_info[0] is httpx.ConnectError

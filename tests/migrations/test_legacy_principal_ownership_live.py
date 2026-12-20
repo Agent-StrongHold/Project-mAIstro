@@ -513,12 +513,20 @@ def _assert_losslessly_migrated() -> None:
     # projection (#2506) appends past that as `074` — additive only (an
     # `event_log` column and two projection tables) — the stream
     # watermark its projector reads appends past that as `075` (equally
-    # additive), the referral attribution ledger (#2717) appends past
-    # that as `076` — its own table, no ownership column touched — and
-    # canvas layered-page conditioning & rig columns (#2865) append past
-    # that as `077` (additive JSONB columns on canvas asset tables) — so
-    # none of them touches the ownership rows asserted above.
-    assert _versions() == {"077"}
+    # additive), the referral attribution ledger (#2717) appends past that as
+    # `076` — its own table, no ownership column touched — the task-scoped
+    # elevation grant revision (#1239) appends past that as `077` on
+    # `elevation_grants`, the discriminated invocation scope revision (#56)
+    # appends past that as `078` on `capability_invocations`, and
+    # Workspace-scoped Workshop Agent delegation grants (#2882) append past
+    # that as `079` — its own table, no ownership column touched — and the
+    # decision preference heads and feedback events (ADR-121626-ebe5) append
+    # past that as `080` — two tables of their own, keyed by user id, with no
+    # ownership column — and canvas layered-page conditioning & rig columns
+    # (#2865) — `077` when written on this branch's previous tip — renumber
+    # past that landed run as `081` (additive JSONB columns on canvas asset
+    # tables) — so none of them touches the ownership rows asserted above.
+    assert _versions() == {"081"}
 
 
 class TestMixedDataMigratesLosslessly:

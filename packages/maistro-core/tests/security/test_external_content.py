@@ -97,6 +97,12 @@ class TestContentWrapping:
         wrapped = wrap_external_content("data", ContentSource.API, sender="bot")
         assert "Source: api" in wrapped
         assert "Sender: bot" in wrapped
+        assert "Subject:" not in wrapped
+
+    def test_wrap_includes_subject_only_when_provided(self) -> None:
+        wrapped = wrap_external_content("data", ContentSource.EMAIL, subject="Quarterly Report")
+        assert "Subject: Quarterly Report" in wrapped
+        assert "Sender:" not in wrapped
 
     def test_wrap_strips_injected_markers(self) -> None:
         """Evidence: The reference implementation strips existing markers from content to prevent

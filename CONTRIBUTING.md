@@ -2,6 +2,8 @@
 
 Author-facing summary of the conventions you need to know to land changes here. Each rule has an ADR or spec — this page links to the source of truth, doesn't duplicate it.
 
+> **Docs map:** authority order and folder guide — [`docs/README.md`](docs/README.md). **Release / backlog:** [`ROADMAP.md`](ROADMAP.md), [`BACKLOG.md`](BACKLOG.md).
+
 > Looking for the practical "where things go / how to commit / what *not* to do" field guide,
 > including the common CI-failure gotchas? See [`docs/WAYS-OF-WORKING.md`](docs/WAYS-OF-WORKING.md).
 
@@ -121,6 +123,7 @@ Imperative mood, one logical change per commit. PR titles include the backlog id
 - [ ] ADR or spec landed (or referenced) for non-trivial decisions
 - [ ] Front-matter present (registry CI green)
 - [ ] Tests at the right layer per `ADR-032`
+- [ ] Suite count changed → `uv run python scripts/check-suite-inventory.py --update` records a delta in `docs/testing/inventory-notes/` (see [`docs/testing/SUITE-INVENTORY.md`](docs/testing/SUITE-INVENTORY.md))
 - [ ] Front-matter references resolve
 - [ ] CHANGELOG `## [Unreleased]` entry for user/operator/security-visible changes — categorized and issue-linked; generated churn is excluded by policy ([`CHANGELOG.md`](CHANGELOG.md) preamble, #385)
 - [ ] BACKLOG entry status updated if shipping closes one

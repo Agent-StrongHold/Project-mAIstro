@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+import maistro.security.auth_cookie as auth_cookie_mod
 from maistro.protocols.auth import AuthError, CredentialNotApplicable
 from maistro.security._types import AuthContext
 from maistro.security.auth_cookie import CookieAuthProvider
@@ -109,3 +110,10 @@ async def test_authenticate_propagates_jwt_provider_errors() -> None:
     provider = CookieAuthProvider(jwt_provider=jwt_provider)
     with pytest.raises(RuntimeError, match="jwks fetch failed"):
         await provider.authenticate(None, headers={"cookie": "maistro_session=abc"})
+
+
+def test_init_requires_keyword_arguments_and_type_checking_stays_deferred() -> None:
+    assert "AuthContext" not in vars(auth_cookie_mod)
+    assert "JWTAuthProvider" not in vars(auth_cookie_mod)
+    with pytest.raises(TypeError):
+        CookieAuthProvider(_StubJWTProvider())  # type: ignore[misc]

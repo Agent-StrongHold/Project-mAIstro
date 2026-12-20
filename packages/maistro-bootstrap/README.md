@@ -50,3 +50,7 @@ uv run maistro-install --answers-file docs/install/examples/answers-v1-stack.yam
 ```
 
 See [docs/install/resolver-matrix.md](../../docs/install/resolver-matrix.md) for checkbox ids, compose add-ons, and extended answers fields.
+
+Builders runtime (`TurnRunner`, sandbox, LiteLLM callable) lives in **`maistro-core`**
+(`maistro.builders`). This package is **installer-only** ([SPEC-180](../../docs/specs/SPEC-180-maistro-install-bootstrap.md));
+see [ADR-121526-610a](../../docs/adr/ADR-121526-610a-builders-harness-architecture.md).

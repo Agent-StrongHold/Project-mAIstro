@@ -37,7 +37,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DESIGN_SRC = ROOT / "packages" / "maistro-design" / "src" / "maistro_design"
-FRONTEND_PAGES = ROOT / "packages" / "hive-conductor" / "frontend" / "src" / "pages"
+# #2862 (M3-E): the Design Studio surfaces moved out of the shell's src/pages
+# into the canvas package contribution tree; this gate follows them.
+FRONTEND_PAGES = ROOT / "packages" / "hive-conductor" / "frontend" / "src" / "packages" / "canvas"
 
 FORBIDDEN_PROVIDER_ROOTS = frozenset(
     {
@@ -130,7 +132,7 @@ def _check_frontend_pages() -> list[str]:
             allowed = RAW_COMPLETION_BASELINE.get((name, marker), 0)
             if count > allowed:
                 failures.append(
-                    f"frontend/src/pages/{name}: {marker!r} occurs {count}x "
+                    f"frontend/src/packages/canvas/{name}: {marker!r} occurs {count}x "
                     f"(baseline allows {allowed})"
                 )
     return failures

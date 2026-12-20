@@ -22,6 +22,14 @@ def hash_args(args: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def _task_scope_matches(grant_task_id: str | None, requested_task_id: str | None) -> bool:
+    """Enforce fail-closed task binding between grant and action (#1239)."""
+    if requested_task_id is None:
+        return grant_task_id is None
+    normalized = requested_task_id.strip()
+    return bool(normalized) and grant_task_id == normalized
+
+
 @dataclass(frozen=True)
 class ElevationGrant:
     """A cleared elevation: self-signed (human) or owner-signed (agent scoped-2FA)."""
@@ -33,15 +41,29 @@ class ElevationGrant:
     ttl_seconds: int
     signed_by: str
     action_args_hash: str | None = None
+    task_id: str | None = None
 
-    def is_valid(self, *, now: datetime, action_class: str, args_hash: str | None = None) -> bool:
-        """Whether this grant still covers the given action class (and args, for scoped-2FA)."""
-        if self.action_class != action_class:
+    def is_valid(
+        self,
+        *,
+        now: datetime,
+        action_class: str,
+        args_hash: str | None = None,
+        task_id: str | None = None,
+    ) -> bool:
+        """Whether this grant still covers the given action class, task, and args.
+
+        # SECURITY-REVIEW: Task-scoped elevation (#1239) binds each grant to a
+        # task identity and TTL. An unbound grant fails closed for a task-scoped
+        # action, and a task-bound grant never leaks to a different or missing task.
+        """
+        if self.action_class != action_class or self.ttl_seconds <= 0:
             return False
-        elapsed = (now - self.granted_at).total_seconds()
-        if elapsed > self.ttl_seconds:
+        if (now - self.granted_at).total_seconds() > self.ttl_seconds:
             return False
-        return not (self.kind == "scoped_2fa" and self.action_args_hash != args_hash)
+        if self.kind == "scoped_2fa" and self.action_args_hash != args_hash:
+            return False
+        return _task_scope_matches(self.task_id, task_id)
 
 
 @dataclass(frozen=True)
@@ -50,6 +72,7 @@ class ElevationChallenge:
 
     principal_id: str
     action_class: str
+    task_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -61,6 +84,7 @@ class ScopedApprovalRequest:
     action_class: str
     args_hash: str
     ttl_seconds: int
+    task_id: str | None = None
 
 
 class ElevationStore(Protocol):
@@ -71,9 +95,14 @@ class ElevationStore(Protocol):
         ...
 
     async def find_valid(
-        self, principal_id: str, action_class: str, args_hash: str | None
+        self,
+        principal_id: str,
+        action_class: str,
+        args_hash: str | None,
+        *,
+        task_id: str | None = None,
     ) -> ElevationGrant | None:
-        """Return an unexpired grant matching principal/action(/args), or None."""
+        """Return an unexpired grant matching principal/action/task(/args), or None."""
         ...
 
 
@@ -88,14 +117,24 @@ class InMemoryElevationStore:
         self.grants.append(grant)
 
     async def find_valid(
-        self, principal_id: str, action_class: str, args_hash: str | None
+        self,
+        principal_id: str,
+        action_class: str,
+        args_hash: str | None,
+        *,
+        task_id: str | None = None,
     ) -> ElevationGrant | None:
-        """Return the most recent unexpired grant matching principal/action(/args)."""
+        """Return the most recent unexpired grant matching principal/action/task(/args)."""
         now = datetime.now(UTC)
         for grant in reversed(self.grants):
             if grant.principal_id != principal_id:
                 continue
-            if grant.is_valid(now=now, action_class=action_class, args_hash=args_hash):
+            if grant.is_valid(
+                now=now,
+                action_class=action_class,
+                args_hash=args_hash,
+                task_id=task_id,
+            ):
                 return grant
         return None
 
@@ -104,9 +143,27 @@ DEFAULT_SELF_ELEVATION_TTL_SECONDS = 300
 DEFAULT_SCOPED_2FA_TTL_SECONDS = 120
 
 
-def request_self_elevation(principal_id: str, action_class: str) -> ElevationChallenge:
+def _normalize_task_id(task_id: str | None) -> str | None:
+    if task_id is None:
+        return None
+    normalized = task_id.strip()
+    if not normalized:
+        raise ValueError("task_id must be non-empty when provided")
+    return normalized
+
+
+def request_self_elevation(
+    principal_id: str,
+    action_class: str,
+    *,
+    task_id: str | None = None,
+) -> ElevationChallenge:
     """Build a self-elevation re-auth challenge for a human principal."""
-    return ElevationChallenge(principal_id=principal_id, action_class=action_class)
+    return ElevationChallenge(
+        principal_id=principal_id,
+        action_class=action_class,
+        task_id=_normalize_task_id(task_id),
+    )
 
 
 def confirm_self_elevation(
@@ -125,6 +182,7 @@ def confirm_self_elevation(
         granted_at=now or datetime.now(UTC),
         ttl_seconds=ttl_seconds,
         signed_by=challenge.principal_id,
+        task_id=challenge.task_id,
     )
 
 
@@ -136,6 +194,7 @@ def request_scoped_2fa(
     *,
     principal_kind: Literal["human", "agent"],
     ttl_seconds: int = DEFAULT_SCOPED_2FA_TTL_SECONDS,
+    task_id: str | None = None,
 ) -> ScopedApprovalRequest:
     """Build a scoped-2FA request for an agent; rejects human principals (ADR-068 §D)."""
     if principal_kind == "human":
@@ -148,6 +207,7 @@ def request_scoped_2fa(
         action_class=action_class,
         args_hash=hash_args(args),
         ttl_seconds=ttl_seconds,
+        task_id=_normalize_task_id(task_id),
     )
 
 
@@ -164,6 +224,7 @@ def confirm_scoped_2fa(
         ttl_seconds=request.ttl_seconds,
         signed_by=request.owner,
         action_args_hash=request.args_hash,
+        task_id=request.task_id,
     )
 
 
@@ -175,12 +236,13 @@ async def store_grant_with_audit(
 
     await store.store(grant)
     if audit_log is not None:
+        task_suffix = f" task_id={grant.task_id}" if grant.task_id else ""
         await audit_log.log(
             AuditEntry(
                 boundary="elevation",
                 user_id=grant.signed_by,
                 agent_id=grant.principal_id if grant.kind == "scoped_2fa" else "",
                 verdict="granted",
-                detail=f"{grant.kind} grant for action_class={grant.action_class}",
+                detail=f"{grant.kind} grant for action_class={grant.action_class}{task_suffix}",
             )
         )

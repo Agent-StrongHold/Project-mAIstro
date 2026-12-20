@@ -72,6 +72,10 @@ AUTHORITY_NAMES: Final[frozenset[str]] = frozenset(
         # scheduled fire with no HTTP caller still runs a bounded, configured
         # cycle. Optional everywhere; the bare default provides nothing.
         "discovery_context",
+        # Graph template store (#2827): `fusion.fan_out` resolves the
+        # pack-driven lane graph template by `lane_graph_id`. Optional
+        # everywhere; template-driven fan-out fails closed without it.
+        "graph_template_store",
     }
 )
 
@@ -259,6 +263,12 @@ def _import_node_modules() -> None:
         "discovery_curate",  # registers "discovery.curate"
         "discovery_scout",  # registers "discovery.scout"
         "discovery_source_fetch",  # registers "discovery.source_fetch"
+        "fusion_fan_out",  # registers "fusion.fan_out"
+        "fusion_judge",  # registers "fusion.judge"
+        "fusion_merge_back",  # registers "fusion.merge_back"
+        "fusion_propose",  # registers "fusion.propose"
+        "fusion_test_run",  # registers "fusion.test_run"
+        "fusion_decide",  # registers "fusion.decide"
         "human_approve_draft",  # registers "human.approve_draft"
         "human_ask_question",  # registers "human.ask_question"
         "human_delegate_to_role",  # registers "human.delegate_to_role"

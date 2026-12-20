@@ -591,7 +591,7 @@ class TestPathsFilters:
         globs = self.SHIPPED["Mutation gate (changed critical lines)"]
         matches = self._gh_paths_filter_matches
         for covered in (
-            ".cursor/context/cr-2694-eslint10-blocked.md",  # the #2694 incident envelope
+            ".cursor/context/pi-foremen-recovery.md",  # surviving context note after cruft cleanup
             ".cursor/context/README.md",  # directly under the tree, no intermediate dir
             ".cursor/context/onboarding/memory-tiers.md",  # deeper nesting
         ):

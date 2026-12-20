@@ -15,8 +15,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+import maistro.memory.episodic.decay_driver as decay_driver_mod
 from maistro.memory.episodic.decay_driver import (
     DEFAULT_DECAY_INTERVAL_S,
+    DecayTick,
     EpisodicDecayDriver,
     supports_decay,
 )
@@ -352,6 +354,149 @@ class TestRealSchedulingPath:
             await driver.stop()
 
         assert store.calls >= 3
+
+
+class TestDecayDriverMutationHardening:
+    def test_module_metadata_and_constants(self) -> None:
+        assert DEFAULT_DECAY_INTERVAL_S == 3600.0
+        assert set(decay_driver_mod.__all__) == {
+            "DEFAULT_DECAY_INTERVAL_S",
+            "DecayTick",
+            "EpisodicDecayDriver",
+            "supports_decay",
+        }
+        assert "DecayableEpisodicStore" not in vars(decay_driver_mod)
+
+    @pytest.mark.asyncio
+    async def test_initial_state_status_dict_frozen_tick_and_exact_tick_increment(self) -> None:
+        store = await _store_with(
+            _mem("a", tier=MemoryTier.LESSON, weight=0.8, last_accessed_at=_hours_ago(5))
+        )
+        driver = EpisodicDecayDriver(store=store)
+        assert driver.ticks == 0
+        assert driver.state() == "stopped"
+        assert driver.status() == {
+            "enabled": True,
+            "state": "stopped",
+            "interval_s": 3600.0,
+            "ticks": 0,
+            "last_tick": None,
+        }
+
+        with pytest.raises(TypeError):
+            EpisodicDecayDriver(store, 10.0)  # type: ignore[misc]
+
+        now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+        with pytest.raises(TypeError):
+            await driver.run_once(now)  # type: ignore[misc]
+
+        tick = await driver.run_once(now=now)
+        assert tick is not None
+        assert isinstance(tick, DecayTick)
+        assert driver.ticks == 1
+        assert tick.as_dict() == {
+            "at": now.isoformat(),
+            "scanned": 1,
+            "decayed": 1,
+            "at_floor": 0,
+        }
+        assert driver.status() == {
+            "enabled": True,
+            "state": "stopped",
+            "interval_s": 3600.0,
+            "ticks": 1,
+            "last_tick": tick.as_dict(),
+        }
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            tick.at = now  # type: ignore[misc]
+
+    @pytest.mark.asyncio
+    async def test_degraded_and_startup_log_messages_and_idempotent_start(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        disabled = EpisodicDecayDriver(None, interval_s=0)
+        with caplog.at_level(logging.WARNING, logger="maistro.memory.episodic.decay_driver"):
+            assert await disabled.run_once() is None
+            assert await disabled.start() is False
+        assert "forgetting; README's 'decays without reinforcement' does not hold" in caplog.text
+        assert "in this configuration" in caplog.text
+        assert "will not decay and stale entries keep their salience forever." in caplog.text
+        assert "positive interval to restore the documented behaviour." in caplog.text
+
+        caplog.clear()
+        unwired = EpisodicDecayDriver(None, interval_s=10.0)
+        with caplog.at_level(logging.WARNING, logger="maistro.memory.episodic.decay_driver"):
+            assert await unwired.run_once() is None
+            assert await unwired.start() is False
+        assert "episodic_decay_skipped reason=no_decayable_store" in caplog.text
+        assert "memory is NOT forgetting" in caplog.text
+        assert "store, nothing to decay." in caplog.text
+
+        caplog.clear()
+        store = await _store_with(_mem())
+        driver = EpisodicDecayDriver(store, interval_s=3600.0)
+        with caplog.at_level(logging.INFO, logger="maistro.memory.episodic.decay_driver"):
+            assert await driver.start() is True
+            assert await driver.start() is False
+        assert "episodic_decay_started" in caplog.text
+
+        # Stopping while sleeping on a 3600s cadence must cancel promptly and _loop
+        # must handle CancelledError cleanly (returning normally rather than leaving task cancelled).
+        task = driver._task
+        assert task is not None
+        await asyncio.sleep(0)
+        await asyncio.wait_for(driver.stop(), timeout=1.0)
+        assert task.done()
+        assert not task.cancelled()
+        assert task.exception() is None
+
+        # Stopping when never started or already stopped must be a safe no-op.
+        await driver.stop()
+        fresh = EpisodicDecayDriver(store, interval_s=10.0)
+        await fresh.stop()
+
+    @pytest.mark.asyncio
+    async def test_stop_does_not_cancel_already_done_task(self) -> None:
+        store = await _store_with(_mem())
+        driver = EpisodicDecayDriver(store, interval_s=10.0)
+
+        class _DoneTask:
+            def __init__(self) -> None:
+                self.cancel_called = False
+
+            def done(self) -> bool:
+                return True
+
+            def cancel(self) -> bool:
+                self.cancel_called = True
+                return True
+
+        fake_task = _DoneTask()
+        driver._task = fake_task  # type: ignore[assignment]
+        await driver.stop()
+        assert fake_task.cancel_called is False
+
+    @pytest.mark.asyncio
+    async def test_failing_sweep_logs_exc_info(self, caplog: pytest.LogCaptureFixture) -> None:
+        class _BoomStore:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            async def apply_decay(self, *, now: datetime | None = None) -> object:
+                self.calls += 1
+                raise RuntimeError("sweep boom")
+
+        store = _BoomStore()
+        driver = EpisodicDecayDriver(store, interval_s=0.005)  # type: ignore[arg-type]
+        with caplog.at_level(logging.WARNING, logger="maistro.memory.episodic.decay_driver"):
+            await driver.start()
+            try:
+                await _wait_until(lambda: store.calls >= 1)
+            finally:
+                await driver.stop()
+        matching = [r for r in caplog.records if "episodic_decay_tick_failed" in r.getMessage()]
+        assert matching
+        assert any(r.exc_info and r.exc_info[0] is RuntimeError for r in matching)
 
 
 def _hours_ago(hours: float) -> datetime:

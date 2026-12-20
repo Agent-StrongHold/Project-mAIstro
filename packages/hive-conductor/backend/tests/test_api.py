@@ -739,18 +739,37 @@ def test_elevation_revoked_on_task_completion() -> None:
         permissions=["config.write"],
         created_at=now_ts,
     )
+    task_id: str | None = None
     try:
         c = _login("frank", "frankpass")
 
-        c.post(
-            "/v1/auth/elevate",
-            json={"password": "frankpass", "permissions": ["config.write"], "task_id": "m-1"},
-        )
-        r = c.put("/v1/settings", json={"temperature": 0.5})
-        assert r.status_code == 200, "should work with elevated perm"
+        # Create a task owned by frank (#1239: elevation binds to an owned task).
+        created = c.post("/v1/tasks", json={"name": "Frank task", "description": "scoped"})
+        assert created.status_code == 200, created.text
+        task_id = created.json()["id"]
 
-        c.patch("/v1/tasks/m-1/status", json={"status": "completed"})
-        r2 = c.put("/v1/settings", json={"temperature": 0.5})
+        elev = c.post(
+            "/v1/auth/elevate",
+            json={"password": "frankpass", "permissions": ["config.write"], "task_id": task_id},
+        )
+        assert elev.status_code == 200, elev.text
+        # Missing task_id fails closed; matching task_id succeeds.
+        assert c.put("/v1/settings", json={"temperature": 0.5}).status_code == 403
+        r = c.put(
+            "/v1/settings",
+            json={"temperature": 0.5},
+            headers={"X-Task-Id": task_id},
+        )
+        assert r.status_code == 200, "should work with elevated perm for owned task"
+
+        c.patch(f"/v1/tasks/{task_id}/status", json={"status": "completed"})
+        r2 = c.put(
+            "/v1/settings",
+            json={"temperature": 0.5},
+            headers={"X-Task-Id": task_id},
+        )
         assert r2.status_code == 403, "perm should die with the task"
     finally:
+        if task_id is not None:
+            stores.missions.pop(task_id, None)
         stores.users.pop("frank", None)

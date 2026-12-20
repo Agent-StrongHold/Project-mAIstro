@@ -262,8 +262,8 @@ GitHub state (PR/issue states, owner comments) from the dispatch capture of
 
 | Stage | PR (merged) | Content |
 |-------|-------------|---------|
-| Consumption wiring (inert) | #2583, head `b420ef922d`, 2026-11-29 | The #1851 identity vocabulary and the #1852 read-side classifier threaded through the live claim loop without changing one decision; +14 core tests ([inventory note](../testing/inventory-notes/41-stage1-classifier-read-wiring.md)) |
-| Fence repair (behavioral) | #2606, head `721da486d5`, 2026-11-29 | Findings A/B/C repaired per §3.2; +11 red-before/green-after tests ([inventory note](../testing/inventory-notes/41-stage2-fence-repair.md)); mutation oracles per §5.6; live-PG atomicity proofs against a real PostgreSQL 18 server |
+| Consumption wiring (inert) | #2583, head `b420ef922d`, 2026-11-29 | The #1851 identity vocabulary and the #1852 read-side classifier threaded through the live claim loop without changing one decision; +14 core tests ([inventory note](../testing/inventory-notes/README.md), folded slug `41-stage1-classifier-read-wiring`) |
+| Fence repair (behavioral) | #2606, head `721da486d5`, 2026-11-29 | Findings A/B/C repaired per §3.2; +11 red-before/green-after tests ([inventory note](../testing/inventory-notes/README.md), folded slug `41-stage2-fence-repair`); mutation oracles per §5.6; live-PG atomicity proofs against a real PostgreSQL 18 server |
 
 ### 8.2 Findings A/B/C re-verified repaired at head `5eb655390f`
 

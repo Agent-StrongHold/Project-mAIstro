@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 import pytest
 
 from maistro.memory.episodic.ranking import keyword_overlap
@@ -40,6 +42,16 @@ class _StubEmbeddingClient:
 
     async def embed_batch(self, texts: list[str]) -> list[list[float]]:
         return [await self.embed(t) for t in texts]
+
+
+class _SpyEpisodicStore:
+    def __init__(self, memories: list[EpisodicMemory]) -> None:
+        self._memories = memories
+        self.list_calls: list[dict[str, Any]] = []
+
+    async def list_by_scope(self, **kwargs: Any) -> list[EpisodicMemory]:
+        self.list_calls.append(kwargs)
+        return list(self._memories)
 
 
 @pytest.fixture
@@ -97,6 +109,27 @@ class TestLexicalScoring:
         result = await retrieval.retrieve("cat", limit=2)
         assert len(result) == 2
 
+    async def test_pool_factor_defaults_and_keyword_only_contract(self) -> None:
+        memories = [make_memory(memory_id=f"m{i}", content="cat") for i in range(7)]
+        spy = _SpyEpisodicStore(memories)
+        retrieval = ScoredEpisodicRetrieval(cast(Any, spy))
+
+        # Default limit=5, min_weight=0.0, pool factor=10 -> recall limit=50, output capped at 5
+        result = await retrieval.retrieve("cat")
+        assert len(result) == 5
+        assert spy.list_calls[-1]["min_weight"] == 0.0
+        assert spy.list_calls[-1]["limit"] == 50
+
+        # limit=0 and limit=1 both clamp to max(limit, 1) * 10 == 10
+        await retrieval.retrieve("cat", limit=0)
+        assert spy.list_calls[-1]["limit"] == 10
+        await retrieval.retrieve("cat", limit=1)
+        assert spy.list_calls[-1]["limit"] == 10
+
+        # Keyword-only scope/limit arguments kill *, -> /,
+        with pytest.raises(TypeError):
+            await cast(Any, retrieval.retrieve)("cat", "org-1")
+
 
 class TestVectorScoring:
     async def test_vector_similarity_added_to_score_when_embeddings_available(
@@ -112,6 +145,17 @@ class TestVectorScoring:
         assert "alpha query" in embeddings.calls
         assert "alpha" in embeddings.calls
 
+    async def test_negative_component_vectors_are_treated_as_valid_embeddings(
+        self, store: InMemoryEpisodicStore
+    ) -> None:
+        # All components <= 0.0 but not all == 0.0 -> valid vector with cosine 1.0
+        # (kills all(value == 0.0 ...) -> all(value <= 0.0 ...))
+        store._memories.append(make_memory(memory_id="m1", content="unrelated"))
+        embeddings = _StubEmbeddingClient({"xyz": [-1.0, 0.0, 0.0], "unrelated": [-1.0, 0.0, 0.0]})
+        retrieval = ScoredEpisodicRetrieval(store, embedding_client=embeddings)
+        result = await retrieval.retrieve("xyz")
+        assert [m.memory_id for m in result] == ["m1"]
+
     async def test_falls_back_to_keyword_only_when_query_embedding_is_all_zero(
         self, store: InMemoryEpisodicStore
     ) -> None:
@@ -120,7 +164,6 @@ class TestVectorScoring:
         retrieval = ScoredEpisodicRetrieval(store, embedding_client=embeddings)
         result = await retrieval.retrieve("cat sat")
         assert len(result) == 1
-        # Only the query embed call happens; per-memory embed is skipped since query_vec is None.
         assert embeddings.calls == ["cat sat"]
 
     async def test_falls_back_to_keyword_only_when_query_embedding_raises(
@@ -141,19 +184,10 @@ class TestVectorScoring:
         embeddings.fail_on.add("cat sat")
         retrieval = ScoredEpisodicRetrieval(store, embedding_client=embeddings)
         result = await retrieval.retrieve("cat sat query")
-        # Lexical overlap ("cat" "sat") still produces a positive score even though
-        # the per-memory embed call raised and contributed 0.0 vector similarity.
         assert len(result) == 1
 
 
 class TestKeywordSimilarityHelper:
-    """The lexical term moved to `ranking.keyword_overlap` (#622).
-
-    It was a private static method here while `InMemoryEpisodicStore.retrieve`
-    computed a different lexical term inline, so "the" ranking was two rankings.
-    Same three cases, asked of the one implementation.
-    """
-
     def test_empty_query_words_returns_zero(self) -> None:
         assert keyword_overlap("", make_memory(content="some content")) == 0.0
 

@@ -85,7 +85,7 @@ test.describe("API reference under the enforced CSP", () => {
     // The API title renders — from the fetched schema, not from markup alone.
     // #2671: the served OpenAPI `info.title` is the product's self-declared
     // name, cut over with the rest of the branding.
-    await expect(page.locator(".info .title")).toHaveText(/Maistro Conductor/, {
+    await expect(page.locator(".info .title")).toHaveText(/mAIstro's Workshop/, {
       timeout: 15_000,
     });
 
@@ -105,7 +105,7 @@ test.describe("API reference under the enforced CSP", () => {
         (window as unknown as { ui?: SwaggerUiHandle }).ui;
       return (ui?.getState?.().getIn?.(["spec", "json", "info", "title"]) as string) ?? null;
     });
-    expect(specTitle).toBe("Maistro Conductor");
+    expect(specTitle).toBe("mAIstro's Workshop");
 
     // Zero of anything: no blocked third-party attempt, no CSP refusal, no
     // uncaught error, no failed request — the audit's console is quiet

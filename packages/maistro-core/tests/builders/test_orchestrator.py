@@ -7,8 +7,12 @@ dump/load round-tripping.
 
 from __future__ import annotations
 
+import inspect
+from datetime import UTC, datetime
+
 import pytest
 
+from maistro.builders import orchestrator as builders_orchestrator
 from maistro.builders.contracts import (
     ArtifactRef,
     RunResult,
@@ -507,3 +511,134 @@ def test_stage_event_roundtrips_through_model_validate() -> None:
     rebuilt = StageEvent.model_validate(event.model_dump(mode="json"))
     assert rebuilt.run_id == event.run_id
     assert rebuilt.event == event.event
+
+
+def test_orchestrator_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L81/L114/L161/L194/L231/L248/L264 keyword-only parameter enforcement
+    assert (
+        inspect.signature(BuildersOrchestrator.register_runtime_version).parameters["state"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(BuildersOrchestrator.create_run).parameters["run_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(BuildersOrchestrator.apply_result).parameters["next_stage"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(BuildersOrchestrator.advance_stage).parameters["next_worker"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(BuildersOrchestrator.can_complete).parameters["ci_passed"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(BuildersOrchestrator.complete_run_if_ready).parameters["ci_passed"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(BuildersOrchestrator.schedule_retry).parameters["reason"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # L97 select_runtime_version uses == "ready" (non-interned string)
+    orch = BuildersOrchestrator()
+    orch.register_runtime_version("v2", state="".join(["rea", "dy"]))
+    orch.register_runtime_version("v3", state="draining")
+    assert orch.select_runtime_version() == "v2"
+
+    # L108 active_runs_for_version exact == with v1, v2, v3 and non-interned query
+    orch.register_runtime_version("v1", state="ready")
+    orch.register_runtime_version("v3", state="ready")
+    orch.create_run(
+        run_id="r1", repo="r", issue_number=1, branch="b", workspace_ref="w", runtime_version="v1"
+    )
+    orch.create_run(
+        run_id="r2", repo="r", issue_number=2, branch="b", workspace_ref="w", runtime_version="v2"
+    )
+    orch.create_run(
+        run_id="r3", repo="r", issue_number=3, branch="b", workspace_ref="w", runtime_version="v3"
+    )
+    assert orch.active_runs_for_version("".join(["v", "2"])) == 1
+
+    # L170 apply_result deduplicates against run.events[-1] (NOT events[0]!), using value equality (not `is`)
+    # Freeze StageEvent timestamps so identical StageEvents produce equal model_dump() dicts.
+    fixed_ts = datetime(2026, 1, 1, tzinfo=UTC)
+    monkeypatch.setattr(
+        builders_orchestrator,
+        "StageEvent",
+        lambda **kwargs: StageEvent(timestamp=fixed_ts, **kwargs),
+    )
+    res1 = RunResult(
+        run_id="r1",
+        worker=WorkerName.FRANK,
+        stage="queued",
+        status=RunStatus.RUNNING,
+        summary="step one",
+        artifacts=[],
+    )
+    orch.apply_result(res1)
+    assert len(orch.get_run("r1").events) == 2
+    orch.apply_result(res1)
+    assert len(orch.get_run("r1").events) == 2  # kills is, AddNot, events[-0], events[not 1]
+    # Apply res2 then res1 again -> res1 != events[-1] (res2), so appended (len==4)
+    res2 = RunResult(
+        run_id="r1",
+        worker=WorkerName.FRANK,
+        stage="queued",
+        status=RunStatus.RUNNING,
+        summary="step two",
+        artifacts=[],
+    )
+    orch.apply_result(res2)
+    assert len(orch.get_run("r1").events) == 3
+    orch.apply_result(res1)
+    assert len(orch.get_run("r1").events) == 4
+
+    # L205/L207/L209 advance_stage non-interned completed/failed/blocked + "acceptance_defined" < "blocked"
+    orch.advance_stage("r1", "issue_analyzed")
+    orch.advance_stage("r1", "acceptance_defined")
+    assert (
+        orch.get_run("r1").status is RunStatus.RUNNING
+    )  # kills <= "blocked" ("acceptance_defined" < "blocked")
+    orch.advance_stage("r1", "".join(["bloc", "ked"]))
+    assert orch.get_run("r1").status is RunStatus.BLOCKED
+
+    orch.advance_stage("r2", "issue_analyzed")
+    orch.advance_stage("r2", "acceptance_defined")
+    orch.advance_stage("r2", "tests_written")
+    # L239 "tests_written" > "quality_checks_passed" kills >=
+    assert not orch.can_complete("r2", ci_passed=True, coverage_pct=99.0, quality_passed=True)
+    orch.advance_stage("r2", "implementation_started")
+    orch.advance_stage("r2", "".join(["fai", "led"]))
+    assert orch.get_run("r2").status is RunStatus.FAILED
+
+    # L239 non-interned "quality_checks_passed" + L252 default min_coverage_pct == 85.0
+    orch.advance_stage("r3", "issue_analyzed")
+    orch.advance_stage("r3", "acceptance_defined")
+    orch.advance_stage("r3", "tests_written")
+    orch.advance_stage("r3", "implementation_started")
+    orch.advance_stage("r3", "implementation_ready")
+    orch.advance_stage("r3", "".join(["quality_checks_", "passed"]))
+    assert orch.can_complete("r3", ci_passed=True, coverage_pct=85.0, quality_passed=True)
+    # L252 default min_coverage_pct=85.0: 84.5 fails (kills 84.0), 85.0 succeeds (kills 86.0)
+    with pytest.raises(ValueError, match="completion gates"):
+        orch.complete_run_if_ready("r3", ci_passed=True, coverage_pct=84.5, quality_passed=True)
+    orch.complete_run_if_ready("r3", ci_passed=True, coverage_pct=85.0, quality_passed=True)
+    assert orch.get_run("r3").status is RunStatus.PASSED
+
+    # L205 non-interned "completed"
+    orch.create_run(
+        run_id="r4",
+        repo="r",
+        issue_number=4,
+        branch="b",
+        workspace_ref="w",
+        initial_stage="quality_checks_passed",
+        runtime_version="v1",
+    )
+    orch.advance_stage("r4", "".join(["comp", "leted"]))
+    assert orch.get_run("r4").status is RunStatus.PASSED

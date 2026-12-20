@@ -20,10 +20,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import inspect
+from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime
 
 import pytest
+from pydantic import ValidationError
 
+import maistro_canvas.canvas.publishing as publishing_mod
 from maistro.capabilities.binding import Binding
 from maistro.capabilities.governed_invocation import (
     GovernedInvocationExecutionService,
@@ -32,6 +36,7 @@ from maistro.capabilities.governed_invocation import (
 from maistro.capabilities.invocation import (
     EffectNotApplied,
     InMemoryInvocationStore,
+    Invocation,
     InvocationExecutionService,
     InvocationStatus,
     InvocationStore,
@@ -39,12 +44,19 @@ from maistro.capabilities.invocation import (
 from maistro.events.envelope import InMemoryEventStore
 from maistro.policy.types import Decision, PolicyVerdict
 from maistro_canvas.canvas.publishing import (
+    SUPPORTED_EXPORT_FORMATS,
     DesignExportProvider,
+    ExportFailed,
     ExportFormatUnsupported,
+    ExportRequest,
+    ExportResult,
+    ExportRunSpine,
+    ExportStore,
     ExportVersion,
     ExportVersionExistsError,
     GovernedCanvasExporter,
     InMemoryExportStore,
+    _page_from,
     canvas_state_digest,
     export_media_type,
 )
@@ -617,3 +629,403 @@ def test_export_media_type_table() -> None:
     assert "presentationml" in export_media_type("pptx")
     assert export_media_type("pdf") == ""
     assert export_media_type("svg") == ""
+    assert export_media_type("aaa") == ""
+    assert export_media_type("html".encode("ascii").decode("ascii")).startswith("text/html")
+    assert "presentationml" in export_media_type("pptx".encode("ascii").decode("ascii"))
+
+
+def _fresh(s: str) -> str:
+    return s.encode("ascii").decode("ascii")
+
+
+class TestPublishingMutationContracts:
+    """Direct behavioral contracts for publishing defaults, frozen models, protocols, and store filtering."""
+
+    def test_frozen_models_properties_defaults_and_keyword_only_signatures(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        req = ExportRequest(canvas_id="c1", format="png", state_digest="d1")
+        assert req.quality == 90
+        with pytest.raises(ValidationError):
+            req.quality = 80  # type: ignore[misc]
+
+        res = ExportResult(
+            format="png",
+            media_type="image/png",
+            content=b"abc",
+            state_digest="d1",
+            composite_digest="cd1",
+            width=10,
+            height=10,
+        )
+        assert isinstance(res.sha256, str) and len(res.sha256) == 64
+        assert res.byte_size == 3
+        with pytest.raises(ValidationError):
+            res.format = "jpg"  # type: ignore[misc]
+
+        # ExportVersion frozen + defaults + to_dict include_content keyword-only
+        ver = ExportVersion(
+            export_id="e1",
+            canvas_id="c1",
+            org_id="o1",
+            format="png",
+            media_type="image/png",
+            byte_size=3,
+            sha256=res.sha256,
+            state_digest="d1",
+            composite_digest="cd1",
+            width=10,
+            height=10,
+            run_id="r1",
+            node_run_id="nr1",
+            attempt_id="a1",
+            invocation_id="inv1",
+            binding_id="b1",
+            content=b"hello",
+        )
+        assert ver.published is False
+        with pytest.raises(FrozenInstanceError):
+            ver.published = True  # type: ignore[misc]
+        assert "content" not in ver.to_dict()
+        assert ver.to_dict(include_content=True)["content"] == "hello"
+        with pytest.raises(TypeError):
+            ver.to_dict(True)  # type: ignore[misc]
+
+        # Keyword-only boundaries on ExportFailed, protocols, store, and exporter
+        with pytest.raises(TypeError):
+            ExportFailed("m", "i", "s")  # type: ignore[misc]
+        assert inspect.signature(ExportStore.get).parameters["org_id"].kind is (
+            inspect.Parameter.KEYWORD_ONLY
+        )
+        assert inspect.signature(ExportStore.list_for_canvas).parameters["org_id"].kind is (
+            inspect.Parameter.KEYWORD_ONLY
+        )
+        assert inspect.signature(ExportRunSpine.execute_export).parameters["canvas_id"].kind is (
+            inspect.Parameter.KEYWORD_ONLY
+        )
+        assert inspect.signature(InMemoryExportStore.get).parameters["org_id"].kind is (
+            inspect.Parameter.KEYWORD_ONLY
+        )
+        assert inspect.signature(InMemoryExportStore.list_for_canvas).parameters["org_id"].kind is (
+            inspect.Parameter.KEYWORD_ONLY
+        )
+        assert inspect.signature(GovernedCanvasExporter.__init__).parameters["provider"].kind is (
+            inspect.Parameter.KEYWORD_ONLY
+        )
+        assert inspect.signature(GovernedCanvasExporter.export_canvas).parameters["fmt"].kind is (
+            inspect.Parameter.KEYWORD_ONLY
+        )
+        assert (
+            inspect.signature(GovernedCanvasExporter._persist_version).parameters["canvas"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+
+        # @runtime_checkable on ExportStore and ExportRunSpine
+        assert isinstance(InMemoryExportStore(), ExportStore)
+
+        class _Spine:
+            async def execute_export(
+                self, *, canvas_id: str, actor_principal_id: str | None, executor: object
+            ) -> tuple[str, str, str]:
+                return ("r", "n", "a")
+
+        assert isinstance(_Spine(), ExportRunSpine)
+
+        # canvas_state_digest passes sort_keys=True to json.dumps
+        seen_sort_keys: list[bool] = []
+        orig_dumps = publishing_mod.json.dumps
+
+        def spy_dumps(obj: object, **kwargs: object) -> str:
+            seen_sort_keys.append(bool(kwargs.get("sort_keys")))
+            return orig_dumps(obj, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(publishing_mod.json, "dumps", spy_dumps)
+        canvas_state_digest(_canvas(), _layers())
+        assert seen_sort_keys == [True]
+
+    def test_page_from_filters_hidden_non_image_and_non_text_layers(self) -> None:
+        hidden_img = LayerRecord(
+            id="l-hidden",
+            canvas_id="canvas-1",
+            name="hidden",
+            layer_type="image",
+            z_index=1,
+            visible=False,
+            image_path="/tmp/x.png",
+        )
+        visible_empty = LayerRecord(
+            id="l-empty",
+            canvas_id="canvas-1",
+            name="empty",
+            layer_type="image",
+            z_index=2,
+            visible=True,
+            image_path="",
+        )
+        text_cfg = TextConfig(content="hi", font="sans", size=12, color="#000000")
+        text_aaa = LayerRecord(
+            id="l-aaa",
+            canvas_id="canvas-1",
+            name="aaa",
+            layer_type="aaa",
+            z_index=3,
+            visible=True,
+            text_config=text_cfg,
+        )
+        text_zzz = LayerRecord(
+            id="l-zzz",
+            canvas_id="canvas-1",
+            name="zzz",
+            layer_type="zzz",
+            z_index=4,
+            visible=True,
+            text_config=text_cfg,
+        )
+        text_real = LayerRecord(
+            id="l-real",
+            canvas_id="canvas-1",
+            name="real",
+            layer_type=_fresh("text"),
+            z_index=5,
+            visible=True,
+            text_config=text_cfg,
+        )
+        page = _page_from(
+            _canvas(), [hidden_img, visible_empty, text_aaa, text_zzz, text_real], _PNG
+        )
+        assert len(page.layers) == 1
+        assert page.layers[0].text is not None
+        assert page.layers[0].text.content == "hi"
+
+    async def test_store_scoping_provider_health_and_exporter_edge_cases(self) -> None:
+        # Provider healthcheck + unknown non-listed format + fresh html/png strings
+        provider = DesignExportProvider(StubCompositor())
+        health = await provider.healthcheck()
+        assert health.healthy is True
+
+        with pytest.raises(ExportFormatUnsupported):
+            await provider.export(
+                ExportRequest(canvas_id="canvas-1", format="bmp", state_digest="d"),
+                _canvas(),
+                _layers(),
+                _composite(),
+            )
+
+        png_res = await provider.export(
+            ExportRequest(canvas_id="canvas-1", format=_fresh("png"), state_digest="d"),
+            _canvas(),
+            _layers(),
+            _composite(),
+        )
+        assert png_res.content == _PNG
+        html_res = await provider.export(
+            ExportRequest(canvas_id="canvas-1", format=_fresh("html"), state_digest="d"),
+            _canvas(),
+            _layers(),
+            _composite(),
+        )
+        assert html_res.media_type.startswith("text/html")
+
+        # InMemoryExportStore exact scoping across <, ==, > keys and fresh strings
+        store = InMemoryExportStore()
+        for eid, cid, oid, iid in (
+            ("e-aaa", "c-aaa", "o-aaa", "i-aaa"),
+            ("e-mid", "c-mid", "o-mid", "i-mid"),
+            ("e-zzz", "c-zzz", "o-zzz", "i-zzz"),
+        ):
+            await store.save(
+                ExportVersion(
+                    export_id=eid,
+                    canvas_id=cid,
+                    org_id=oid,
+                    format="png",
+                    media_type="image/png",
+                    byte_size=1,
+                    sha256="0" * 64,
+                    state_digest="d",
+                    composite_digest="cd",
+                    width=1,
+                    height=1,
+                    run_id="r",
+                    node_run_id="n",
+                    attempt_id="a",
+                    invocation_id=iid,
+                    binding_id="b",
+                )
+            )
+        assert (await store.get(_fresh("c-mid"), "e-mid", org_id=_fresh("o-mid"))) is not None
+        for bad_c, bad_o in (
+            ("c-aaa", "o-mid"),
+            ("c-zzz", "o-mid"),
+            ("c-mid", "o-aaa"),
+            ("c-mid", "o-zzz"),
+        ):
+            assert await store.get(bad_c, "e-mid", org_id=bad_o) is None
+        listed = await store.list_for_canvas(_fresh("c-mid"), org_id=_fresh("o-mid"))
+        assert [v.export_id for v in listed] == ["e-mid"]
+        found_inv = await store.find_by_invocation(_fresh("i-mid"))
+        assert found_inv is not None and found_inv.export_id == "e-mid"
+
+        # Exporter properties, unknown format ("bmp"), default quality=90, digest/attempt pin len 16
+        captured_qualities: list[int] = []
+
+        class SpyProvider(DesignExportProvider):
+            async def export(self, request, canvas, layers, composite):
+                captured_qualities.append(request.quality)
+                return await super().export(request, canvas, layers, composite)
+
+        spy_provider = SpyProvider(StubCompositor())
+        exporter, _inv, exp_store = _make_exporter(provider=spy_provider)
+        assert exporter.supported_formats == SUPPORTED_EXPORT_FORMATS
+        assert exporter.export_store is exp_store
+
+        with pytest.raises(ExportFormatUnsupported):
+            await exporter.export_canvas(_canvas(), _layers(), _composite(), fmt="bmp")
+
+        ver = await exporter.export_canvas(_canvas(), _layers(), _composite(), fmt="png")
+        assert captured_qualities == [90]
+        digest = canvas_state_digest(_canvas(), _layers())
+        assert ver.run_id == f"canvas-export:{_canvas().org_id}:{_canvas().id}:{digest[:16]}"
+        assert len(ver.attempt_id.split(":")[-1]) == 16
+
+        # Multi-dispatch spine exercises terminal[-1] vs terminal[0]
+        class DoubleSpine:
+            async def execute_export(self, *, canvas_id, actor_principal_id, executor):
+                inv1, _ = await executor("r-1", "n-1", "a-1")
+                inv2, _ = await executor("r-2", "n-2", "a-2")
+                self.last_id = inv2.invocation_id
+                self.first_id = inv1.invocation_id
+                return "r-2", "n-2", "a-2"
+
+        inv_store_2 = InMemoryInvocationStore()
+        provider_2 = DesignExportProvider(StubCompositor())
+        exp_store_2 = InMemoryExportStore()
+        spine2 = DoubleSpine()
+        exporter_2 = GovernedCanvasExporter(
+            provider=provider_2,
+            invocation_service=InvocationExecutionService(store=inv_store_2),
+            export_store=exp_store_2,
+            binding=Binding(workspace_id="ws-1", project_id="proj-1", capability="design.export"),
+            resolver=_resolver(provider_2),
+            run_spine=spine2,
+        )
+        # First dispatch uses run r-1, second uses run r-2 -> distinct invocation_ids
+        ver2 = await exporter_2.export_canvas(_canvas(), _layers(), _composite(), fmt="png")
+        assert spine2.first_id != spine2.last_id
+        assert ver2.invocation_id == spine2.last_id
+
+        # _result_from and _persist_version error/fallback paths
+        bad_result_inv = Invocation.model_construct(
+            invocation_id="inv-bad-res",
+            status=InvocationStatus.COMPLETED,
+            result="not-an-export-result",
+            error="",
+        )
+        with pytest.raises(ExportFailed, match="no export result recorded"):
+            exporter._result_from(bad_result_inv)
+
+        failed_with_res_inv = Invocation.model_construct(
+            invocation_id="inv-fail-res",
+            status=InvocationStatus.FAILED,
+            result=png_res,
+            error="boom-err",
+        )
+        with pytest.raises(ExportFailed, match="boom-err"):
+            exporter._result_from(failed_with_res_inv)
+
+        with pytest.raises(ExportFailed) as exc_none:
+            await exporter._persist_version(
+                canvas=_canvas(),
+                fmt="png",
+                run_id="r",
+                node_run_id="n",
+                attempt_id="a",
+                invocation=None,
+                published=False,
+                design_project_id="",
+            )
+        assert exc_none.value.invocation_status == "unknown"
+
+        with pytest.raises(ExportFailed) as exc_failed:
+            await exporter._persist_version(
+                canvas=_canvas(),
+                fmt="png",
+                run_id="r",
+                node_run_id="n",
+                attempt_id="a",
+                invocation=failed_with_res_inv,
+                published=False,
+                design_project_id="",
+            )
+        assert exc_failed.value.invocation_status == "failed"
+
+        # format=result.format or fmt (both truthy and empty result.format)
+        empty_fmt_res = ExportResult(
+            format="",
+            media_type="image/png",
+            content=_PNG,
+            state_digest="d",
+            composite_digest="cd",
+            width=10,
+            height=10,
+        )
+        inv_empty_fmt = Invocation.model_construct(
+            invocation_id="inv-empty-fmt",
+            status=InvocationStatus.COMPLETED,
+            result=empty_fmt_res,
+        )
+        v_fallback = await exporter._persist_version(
+            canvas=_canvas(),
+            fmt="png",
+            run_id="r",
+            node_run_id="n",
+            attempt_id="a",
+            invocation=inv_empty_fmt,
+            published=False,
+            design_project_id="",
+        )
+        assert v_fallback.format == "png"
+
+        inv_html_fmt = Invocation.model_construct(
+            invocation_id="inv-html-fmt",
+            status=InvocationStatus.COMPLETED,
+            result=html_res,
+        )
+        v_res_fmt = await exporter._persist_version(
+            canvas=_canvas(),
+            fmt="png",
+            run_id="r",
+            node_run_id="n",
+            attempt_id="a",
+            invocation=inv_html_fmt,
+            published=False,
+            design_project_id="",
+        )
+        assert v_res_fmt.format == "html"
+
+    async def test_export_store_list_for_canvas_exact_match_boundaries(self) -> None:
+        store = InMemoryExportStore()
+        for cid in ("a", "m", "z"):
+            for oid in ("a", "m", "z"):
+                await store.save(
+                    ExportVersion(
+                        export_id=f"exp-{cid}-{oid}",
+                        canvas_id=cid,
+                        org_id=oid,
+                        format="png",
+                        media_type="image/png",
+                        byte_size=len(_PNG),
+                        sha256="d",
+                        state_digest="s",
+                        composite_digest="c",
+                        width=10,
+                        height=10,
+                        run_id="r",
+                        node_run_id="n",
+                        attempt_id="a",
+                        invocation_id=f"inv-{cid}-{oid}",
+                        binding_id="b",
+                    )
+                )
+        matched = await store.list_for_canvas("m", org_id="m")
+        assert [v.export_id for v in matched] == ["exp-m-m"]

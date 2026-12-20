@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from maistro.memory.learnings.approval import LearningApprovalGate
+from maistro.memory.learnings.approval import LearningApproval, LearningApprovalGate
 
 
 class TestRequestApproval:
@@ -187,3 +187,58 @@ class TestGetAll:
         first.requested_at -= 100
         results = gate.get_all()
         assert [r["learning_id"] for r in results] == [2, 1]
+
+
+class TestApprovalBoundaries:
+    """Pin defaults, default limit=100, non-interned comparisons, and status ordering."""
+
+    def test_dataclass_defaults_and_default_limit_100(self) -> None:
+        raw = LearningApproval(learning_id=7)
+        assert raw.reviewed_at == 0.0
+        assert raw.hit_count == 0
+
+        gate = LearningApprovalGate()
+        for i in range(101):
+            gate.request_approval(i)
+        assert len(gate.get_all()) == 100
+
+    def test_status_and_org_exact_comparisons(self) -> None:
+        gate = LearningApprovalGate()
+        # Non-interned "pending" can be approved and rejected
+        a1 = gate.request_approval(1, org_id="org-b")
+        a1.status = "".join(["pen", "ding"])
+        assert gate.approve(1, reviewer="r") is not None
+
+        a2 = gate.request_approval(2, org_id="org-b")
+        a2.status = "".join(["pen", "ding"])
+        assert gate.reject(2, reviewer="r") is not None
+
+        # Rejected (> "pending") cannot be approved; approved (< "pending") cannot be rejected
+        assert gate.approve(2, reviewer="r2") is None
+        assert gate.reject(1, reviewer="r2") is None
+
+        # get_pending excludes rejected/promoted (> "pending"), matches exact org_id only
+        a3 = gate.request_approval(3, org_id="org-a")
+        a4 = gate.request_approval(4, org_id="org-b")
+        a4.status = "".join(["pen", "ding"])
+        gate.request_approval(5, org_id="org-c")
+        a6 = gate.request_approval(6, org_id="org-b")
+        a6.status = "promoted"
+        assert a3.status == "pending"
+        assert [a.learning_id for a in gate.get_pending(org_id="".join(["org-", "b"]))] == [4]
+        assert [r["learning_id"] for r in gate.get_all(org_id="".join(["org-", "b"]))] == [
+            6,
+            4,
+            2,
+            1,
+        ]
+
+        # get_approved_ids & mark_promoted require exact "approved" (not < "approved", not is)
+        a_low = gate.request_approval(7)
+        a_low.status = "abandoned"  # lexicographically < "approved"
+        a1.status = "".join(["app", "roved"])
+        assert gate.get_approved_ids() == [1]
+        gate.mark_promoted(7)
+        assert a_low.status == "abandoned"
+        gate.mark_promoted(1)
+        assert a1.status == "promoted"

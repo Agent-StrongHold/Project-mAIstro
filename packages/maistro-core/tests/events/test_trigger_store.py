@@ -149,3 +149,67 @@ class TestTriggerStore:
         assert await store.get_matching("agent.created") == []
         await store.set_enabled(t.trigger_id, True)
         assert len(await store.get_matching("agent.created")) == 1
+
+    async def test_trigger_store_mutation_contracts(self) -> None:
+        # L42: or -> and on empty event_type with single-segment wildcard "*"
+        assert pattern_matches("*", "") is False
+        # L46: len(pattern_parts) != len(event_parts) -> is not (260 > 256 small-int cache)
+        long_seg = ".".join(["a"] * 260)
+        assert pattern_matches(long_seg, long_seg) is True
+        # L63: default trigger_id length == 8
+        assert len(TriggerDefinition().trigger_id) == 8
+        # L91: @runtime_checkable TriggerStore protocol
+        assert isinstance(InMemoryTriggerStore(), TriggerStore)
+
+        # L176 (schema upgrade adds replay_safety & contract_ref to legacy table),
+        # L196 (add enabled=False stores 0), L238 (set_enabled False stores 0),
+        # L245 & L249 (_row_to_trigger column indices)
+        conn = await aiosqlite.connect(":memory:")
+        try:
+            await conn.execute(
+                "CREATE TABLE trigger_definitions ("
+                "trigger_id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', "
+                "event_pattern TEXT NOT NULL DEFAULT '', handler_url TEXT NOT NULL DEFAULT '', "
+                "enabled INTEGER NOT NULL DEFAULT 1)"
+            )
+            await conn.commit()
+            s = SqliteTriggerStore(conn)
+            await s.ensure_schema()
+            cur = await conn.execute("PRAGMA table_info(trigger_definitions)")
+            cols = {str(r[1]) for r in await cur.fetchall()}
+            assert {"replay_safety", "contract_ref"} <= cols
+
+            disabled = TriggerDefinition(
+                trigger_id="tid-off",
+                name="off",
+                event_pattern="a.*",
+                handler_url="http://x",
+                enabled=False,
+                contract_ref="ref-off",
+            )
+            await s.add(disabled)
+            got_off = await s.get("tid-off")
+            assert got_off is not None
+            assert got_off.trigger_id == "tid-off"
+            assert got_off.enabled is False
+            cur2 = await conn.execute(
+                "SELECT enabled FROM trigger_definitions WHERE trigger_id = ?", ("tid-off",)
+            )
+            assert (await cur2.fetchone())[0] == 0
+
+            await s.set_enabled("tid-off", True)
+            await s.set_enabled("tid-off", False)
+            got_off2 = await s.get("tid-off")
+            assert got_off2 is not None and got_off2.enabled is False
+            cur3 = await conn.execute(
+                "SELECT enabled FROM trigger_definitions WHERE trigger_id = ?", ("tid-off",)
+            )
+            assert (await cur3.fetchone())[0] == 0
+
+            parsed = SqliteTriggerStore._row_to_trigger(
+                ("row-tid", "n", "p.*", "http://u", 0, "unproven", "ref-x")
+            )
+            assert parsed.trigger_id == "row-tid"
+            assert parsed.enabled is False
+        finally:
+            await conn.close()

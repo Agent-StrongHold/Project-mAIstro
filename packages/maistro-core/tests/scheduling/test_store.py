@@ -15,6 +15,7 @@ against all three.
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -22,11 +23,18 @@ from typing import Any
 import aiosqlite
 import pytest
 
-from maistro.scheduling.model import Schedule
+from maistro.scheduling.model import PendingFire, Schedule
 from maistro.scheduling.store import (
+    _MAX_RECOVERED_OCCURRENCES,
     InMemoryScheduleStore,
     ScheduleStore,
     SqliteScheduleStore,
+    _advance,
+    _advanced_cursors,
+    _is_due,
+    _merged,
+    _reserve,
+    _settle_pending,
 )
 
 NOON = datetime(2026, 8, 21, 12, 0, tzinfo=UTC)
@@ -1004,3 +1012,188 @@ async def test_sqlite_schedule_store_sharing_a_sibling_connection_collides(tmp_p
             await store.record_fire(
                 schedule.schedule_id, fired_at=NOON, run_id="run-1", next_due_at=None
             )
+
+
+async def test_schedule_store_mutation_contracts() -> None:
+    """Exact contracts for kw-only signatures, reserve/settle/advance math, and commit cancellation."""
+    kw = inspect.Parameter.KEYWORD_ONLY
+    for cls in (ScheduleStore, InMemoryScheduleStore, SqliteScheduleStore):
+        assert inspect.signature(cls.list_for_project).parameters["workspace_id"].kind is kw
+        assert inspect.signature(cls.due).parameters["now"].kind is kw
+        assert inspect.signature(cls.record_fire).parameters["fired_at"].kind is kw
+        assert inspect.signature(cls.record_fire).parameters["disable"].default is False
+        assert inspect.signature(cls.reserve_fire).parameters["fires"].default == 1
+        assert inspect.signature(cls.settle_pending_fire).parameters["run_id"].kind is kw
+
+    assert inspect.signature(_reserve).parameters["fires"].kind is kw
+    assert inspect.signature(_settle_pending).parameters["run_id"].kind is kw
+    assert inspect.signature(_advance).parameters["fired_at"].kind is kw
+    assert inspect.signature(_advanced_cursors).parameters["fired_at"].kind is kw
+    assert inspect.signature(_is_due).parameters["now"].kind is kw
+    assert _MAX_RECOVERED_OCCURRENCES == 1024
+
+    # L190: (1 + 1) + 2 = 4 <= 5 succeeds, whereas (1 + 1) << 2 = 8 > 5 would raise
+    base = _schedule(runs_so_far=1, max_runs=5)
+    r1 = _reserve(base, fires=1, fire_id="f-1")
+    r2 = _reserve(r1, fires=2, fire_id="f-2")
+    assert len(r2.pending_fires) == 2
+
+    # L220 & L223: exact fire_id lookup + exact filtering
+    p_b = PendingFire(fire_id="b", fires=1, stamped_at=NOON, updated_at_before=NOON)
+    p_c = PendingFire(fire_id="c", fires=2, stamped_at=NOON, updated_at_before=NOON)
+    s_bc = _schedule(pending_fires=(p_b, p_c), runs_so_far=0, max_runs=None)
+    settled_c = _settle_pending(s_bc, "c", run_id="run-c")
+    assert settled_c is not None
+    assert settled_c.runs_so_far == 2
+    assert settled_c.enabled is True
+    assert [m.fire_id for m in settled_c.pending_fires] == ["b"]
+
+    s_cb = _schedule(pending_fires=(p_c, p_b), runs_so_far=0, max_runs=5)
+    settled_b = _settle_pending(s_cb, "b", run_id="run-b")
+    assert settled_b is not None
+    assert settled_b.runs_so_far == 1
+    assert settled_b.enabled is True
+    assert [m.fire_id for m in settled_b.pending_fires] == ["c"]
+
+    # L226: exhaustion when > max_runs AND when == max_runs outside small-int cache
+    s_over = _schedule(pending_fires=(p_c,), runs_so_far=2, max_runs=3)
+    settled_over = _settle_pending(s_over, "c", run_id="run-over")
+    assert settled_over is not None and settled_over.enabled is False
+
+    s_big = _schedule(pending_fires=(p_b,), runs_so_far=299, max_runs=300)
+    settled_big = _settle_pending(s_big, "b", run_id="run-big")
+    assert settled_big is not None and settled_big.enabled is False
+
+    # L241: updated_at == marker.stamped_at restores updated_at_before ONLY on exact equality
+    t_before = NOON - timedelta(minutes=10)
+    t_stamp = NOON
+    m_eq = PendingFire(fire_id="m", fires=1, stamped_at=t_stamp, updated_at_before=t_before)
+    s_later = _schedule(pending_fires=(m_eq,), updated_at=t_stamp + timedelta(seconds=1))
+    rel_later = _settle_pending(s_later, "m", run_id=None)
+    assert rel_later is not None and rel_later.updated_at != t_before
+
+    s_earlier = _schedule(pending_fires=(m_eq,), updated_at=t_stamp - timedelta(seconds=1))
+    rel_earlier = _settle_pending(s_earlier, "m", run_id=None)
+    assert rel_earlier is not None and rel_earlier.updated_at != t_before
+
+    # L299, L300, L301, L302, L309, L312: _advance recovered math, cap, exhaustion, and equal fired_at
+    t1 = NOON - timedelta(hours=4)
+    t2 = NOON - timedelta(hours=3)
+    t3 = NOON - timedelta(hours=2)
+    t4 = NOON - timedelta(hours=1)
+    s_adv = _schedule(
+        runs_so_far=2,
+        max_runs=10,
+        last_fired_at=NOON,
+        last_run_id="run-old",
+        recovered_occurrences=frozenset({t1, t2}),
+    )
+    adv = _advance(
+        s_adv,
+        fired_at=datetime(2026, 8, 21, 12, 0, tzinfo=UTC),
+        run_id="run-same-ts",
+        next_due_at=NOON + timedelta(hours=1),
+        fires=1,
+        disable=False,
+        recovered=frozenset({t2, t3, t4}),
+    )
+    assert adv.runs_so_far == 5  # 2 + 1 + len({t3, t4})
+    assert adv.recovered_occurrences == frozenset({t1, t2, t3, t4})
+    assert adv.last_run_id == "run-same-ts"
+    assert adv.enabled is True
+
+    adv_later = _advance(
+        s_adv,
+        fired_at=NOON + timedelta(minutes=1),
+        run_id="run-newer",
+        next_due_at=NOON + timedelta(hours=2),
+        fires=2,
+        disable=False,
+    )
+    assert adv_later.last_run_id == "run-newer"
+    assert adv_later.last_fired_at == NOON + timedelta(minutes=1)
+
+    adv_over = _advance(
+        _schedule(runs_so_far=2, max_runs=3),
+        fired_at=NOON,
+        run_id="run-x",
+        next_due_at=NOON + timedelta(hours=1),
+        fires=2,
+        disable=False,
+    )
+    assert adv_over.enabled is False
+
+    adv_big = _advance(
+        _schedule(runs_so_far=299, max_runs=300),
+        fired_at=NOON,
+        run_id="run-300",
+        next_due_at=NOON + timedelta(hours=1),
+        fires=1,
+        disable=False,
+    )
+    assert adv_big.enabled is False
+
+    # Cap at exact 1024 newest occurrences
+    many = frozenset(NOON + timedelta(minutes=i) for i in range(1025))
+    adv_capped = _advance(
+        _schedule(),
+        fired_at=None,
+        run_id=None,
+        next_due_at=None,
+        fires=0,
+        disable=False,
+        recovered=many,
+    )
+    assert len(adv_capped.recovered_occurrences) == 1024
+    assert NOON not in adv_capped.recovered_occurrences
+
+    # L375: cron ordering > (kills != -> <)
+    stored_cron = _schedule(cron="0 * * * *", next_due_at=NOON)
+    updated_cron = stored_cron.model_copy(update={"cron": "5 * * * *"})
+    assert _merged(stored_cron, updated_cron).next_due_at is None
+
+    # L416: exact non-interned equality in InMemoryScheduleStore.list_for_project
+    mem = InMemoryScheduleStore()
+    await mem.put(_schedule(workspace_id="ws-a", project_id="proj-b"))
+    await mem.put(_schedule(workspace_id="ws-b", project_id="proj-a"))
+    s_b = await mem.put(_schedule(workspace_id="ws-b", project_id="proj-b"))
+    await mem.put(_schedule(workspace_id="ws-c", project_id="proj-b"))
+    ws_q = "".join(["ws", "-", "b"])
+    proj_q = "".join(["proj", "-", "b"])
+    listed = await mem.list_for_project(workspace_id=ws_q, project_id=proj_q)
+    assert [s.schedule_id for s in listed] == [s_b.schedule_id]
+
+    # L549, L551, L555, L557: _resolved_commit failure with and without cancellation
+    class _FailingConn:
+        def __init__(self, *, cancel_before_fail: bool = False) -> None:
+            self.rolled_back = False
+            self.cancel_before_fail = cancel_before_fail
+            self.commit_started = asyncio.Event()
+            self.release_commit = asyncio.Event()
+
+        async def commit(self) -> None:
+            self.commit_started.set()
+            if self.cancel_before_fail:
+                await self.release_commit.wait()
+            raise RuntimeError("disk full")
+
+        async def rollback(self) -> None:
+            self.rolled_back = True
+
+    conn_fail = _FailingConn()
+    sqlite_fail = SqliteScheduleStore(conn_fail)  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="disk full"):
+        await sqlite_fail._resolved_commit()
+    assert conn_fail.rolled_back is True
+
+    conn_cancel = _FailingConn(cancel_before_fail=True)
+    sqlite_cancel = SqliteScheduleStore(conn_cancel)  # type: ignore[arg-type]
+    task = asyncio.create_task(sqlite_cancel._resolved_commit())
+    await conn_cancel.commit_started.wait()
+    task.cancel()
+    await asyncio.sleep(0)
+    conn_cancel.release_commit.set()
+    with pytest.raises(asyncio.CancelledError) as cancel_exc:
+        await task
+    assert isinstance(cancel_exc.value.__cause__, RuntimeError)
+    assert conn_cancel.rolled_back is True

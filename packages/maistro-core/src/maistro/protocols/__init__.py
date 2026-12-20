@@ -12,7 +12,16 @@ from maistro.protocols.agents import AgentStore
 from maistro.protocols.auth import AuthError, AuthProvider, CredentialNotApplicable
 from maistro.protocols.classifier import IntentClassifier
 from maistro.protocols.codebase import CodeStructureIndex
-from maistro.protocols.coins import CoinLedger
+from maistro.protocols.coins import CoinLedger, PrincipalWallet
+from maistro.protocols.conductor_fee import (
+    ConductorFeeLedger,
+    ConductorFeeSchedule,
+    FeeExceedsAmount,
+    FeeLeg,
+    FeeTier,
+    FeeTierRate,
+    price_with_outbound_fee,
+)
 from maistro.protocols.embeddings import EmbeddingClient
 from maistro.protocols.feedback import FeedbackExtractor, ViolationStore
 from maistro.protocols.llm import LLMClient
@@ -39,6 +48,14 @@ from maistro.protocols.spec import SpecStore, SpecVerifier
 from maistro.protocols.strikes import StrikeTracker
 from maistro.protocols.tools import ToolExecutor, ToolPlugin, ToolRegistry
 from maistro.protocols.tracing import Span, Trace, TracingBackend
+from maistro.protocols.workshop import (
+    CompositionRuntime,
+    WidgetRegistry,
+    WorkspaceExporter,
+    WorkspaceImporter,
+    WorkspaceLayoutStore,
+    WorkspaceTemplateStore,
+)
 
 __all__ = [
     "AgentStore",
@@ -48,10 +65,17 @@ __all__ = [
     "AuthProvider",
     "CodeStructureIndex",
     "CoinLedger",
+    "CompositionRuntime",
+    "ConductorFeeLedger",
+    "ConductorFeeSchedule",
     "CredentialNotApplicable",
     "DecayableEpisodicStore",
     "EmbeddingClient",
     "EpisodicStore",
+    "FeeExceedsAmount",
+    "FeeLeg",
+    "FeeTier",
+    "FeeTierRate",
     "FeedbackExtractor",
     "IntentClassifier",
     "LLMClient",
@@ -62,6 +86,7 @@ __all__ = [
     "Notification",
     "NotificationClient",
     "OutcomeStore",
+    "PrincipalWallet",
     "PromptManager",
     "QuotaTracker",
     "RCAExtractor",
@@ -84,4 +109,10 @@ __all__ = [
     "Trace",
     "TracingBackend",
     "ViolationStore",
+    "WidgetRegistry",
+    "WorkspaceExporter",
+    "WorkspaceImporter",
+    "WorkspaceLayoutStore",
+    "WorkspaceTemplateStore",
+    "price_with_outbound_fee",
 ]

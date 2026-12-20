@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import ClassVar
 
 import pytest
@@ -74,6 +75,24 @@ class TestServiceKeyAuthProvider:
         )
         assert identity is not None
         assert identity.name == "conductor-router"
+
+    def test_valid_auth_logs_identity_and_missing_service_record_returns_none(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        provider = _make_provider()
+        with caplog.at_level(logging.INFO, logger="maistro.auth.provider"):
+            identity = provider.authenticate({"x-service-key": "sk-svc-conductor-test-key"})
+        assert identity is not None
+        assert any(
+            "Authenticated service: conductor-router" in r.getMessage() for r in caplog.records
+        )
+
+        provider._registry._services.pop("conductor-router")
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="maistro.auth.provider"):
+            missing = provider.authenticate({"x-service-key": "sk-svc-conductor-test-key"})
+        assert missing is None
+        assert not any("Authenticated service:" in r.getMessage() for r in caplog.records)
 
 
 class TestAuthProviderAdversarialProbes:

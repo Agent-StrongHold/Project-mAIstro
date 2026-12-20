@@ -126,7 +126,6 @@ export default function Memory() {
         <PageHeader
           title="Memory"
           subtitle={`${entries.length} entries — how the AI remembers things across conversations`}
-          helpHref="/docs#memory"
           actions={<button className="btn btn-accent" style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => setCreating(true)}>+ new</button>}
         />
 

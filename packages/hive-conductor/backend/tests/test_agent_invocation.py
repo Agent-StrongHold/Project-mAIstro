@@ -408,3 +408,70 @@ class TestToolBindingAtDispatch:
             created_at=t,
         )
         resolve_agent_task("builder", "run_build", {}, workspace_id="ws-1")
+
+
+class TestAgentInvocationBoundaries:
+    """Pin overlapping skills/tools union, keyword-only args & program title fallback."""
+
+    def test_overlapping_skills_and_capabilities_are_unioned_not_xored(self) -> None:
+        t = datetime.now(UTC)
+        stores.agents["ws-1.builder"] = Agent(
+            id="ws-1.builder",
+            workspace_id="ws-1",
+            name="engineering.builder",
+            description="",
+            model="x",
+            status="idle",
+            capabilities=["run_build", "deploy"],
+            skills=["run_build"],
+            created_at=t,
+        )
+        # Without binding: skills | capabilities keeps shared "run_build" (kills L62 | -> ^)
+        resolve_agent_task("builder", "run_build", {}, workspace_id="ws-1")
+
+        # With binding overlapping skills: skills | override keeps "run_build" (kills L61 | -> ^)
+        _set_binding("ws-1", "builder", ["run_build"])
+        resolve_agent_task("builder", "run_build", {}, workspace_id="ws-1")
+
+    def test_workspace_id_is_keyword_only(self) -> None:
+        with pytest.raises(TypeError):
+            resolve_agent("builder", "ws-1")  # type: ignore[misc]
+        with pytest.raises(TypeError):
+            resolve_agent_task("builder", "run_build", {}, "ws-1")  # type: ignore[misc]
+
+    def test_describe_uses_program_name_only_when_title_is_empty(self) -> None:
+        t = datetime.now(UTC)
+        stores.agents["ws-1.builder"] = Agent(
+            id="ws-1.builder",
+            workspace_id="ws-1",
+            name="engineering.builder",
+            description="",
+            model="x",
+            status="idle",
+            capabilities=["run_build"],
+            skills=[],
+            created_at=t,
+        )
+        _, desc_fallback, _ = resolve_agent_task(
+            "builder",
+            "run_build",
+            {"title": "", "program": {"program_name": "Apollo"}},
+            workspace_id="ws-1",
+        )
+        assert desc_fallback == "[builder] run_build: Apollo"
+
+        _, desc_explicit, _ = resolve_agent_task(
+            "builder",
+            "run_build",
+            {"title": "Explicit", "program": {"program_name": "Apollo"}},
+            workspace_id="ws-1",
+        )
+        assert desc_explicit == "[builder] run_build: Explicit"
+
+        _, desc_non_dict, _ = resolve_agent_task(
+            "builder",
+            "run_build",
+            {"title": "", "program": "not-a-dict"},
+            workspace_id="ws-1",
+        )
+        assert desc_non_dict == "[builder] run_build: "

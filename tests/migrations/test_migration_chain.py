@@ -125,6 +125,8 @@ EXPECTED_TABLES = frozenset(
         # until migration 019 gave the Workspace a table of its own.
         "canonical_workspaces",
         "canonical_workspace_memberships",
+        # Workspace-scoped Workshop Agent delegation grants (079, #2882).
+        "canonical_workshop_agent_grants",
         # Deleted Workspaces stay deleted (#37, 073): the tombstone create()
         # refuses, and the quarantine that holds historical orphan Projects
         # with their provenance instead of deleting them.
@@ -160,6 +162,12 @@ EXPECTED_TABLES = frozenset(
         # agent-to-agent handoff. Lives at the end of the chain (067; the
         # merged identity develop shipped, kept verbatim).
         "delegation_grants",
+        # The decision engine's per-user learned state (ADR-121626-ebe5, 080):
+        # one preference head per user and the append-only feedback events the
+        # refit replays. The SQLite twin creates the same pair in
+        # `SqlitePreferenceStore.ensure_schema`.
+        "decision_feedback_events",
+        "decision_preference_heads",
         # The durable Evolve domain snapshot + effect-publication ledger
         # (#1064, 069): versioned population/tournament reconstruction
         # snapshots and the exactly-once battle/finalize publication fence,

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import inspect
 import time
 from collections.abc import AsyncIterator
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +16,10 @@ from maistro.events.bus import Event, EventCategory
 from maistro.events.durable_log import (
     EventLogStore,
     InMemoryEventLog,
+    LoggedEvent,
     SqliteEventLog,
     append_from_bus_event,
+    require_json_encodable_payload,
 )
 
 
@@ -300,3 +304,154 @@ def test_append_from_bus_event() -> None:
         "payload": {"k": "v"},
         "source": "conductor",
     }
+
+
+async def test_durable_log_mutation_contracts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # L36 (LoggedEvent frozen) & L64 (@runtime_checkable EventLogStore)
+    mem = InMemoryEventLog()
+    assert isinstance(mem, EventLogStore)
+    ev1 = await mem.append("mmm")
+    with pytest.raises(FrozenInstanceError):
+        ev1.event_type = "x"  # type: ignore[misc]
+
+    # L144 (_next_id starts at 1) & L167 (_next_id += 1 -> 1, 2, 3)
+    ev2 = await mem.append("aaa")
+    ev3 = await mem.append("zzz")
+    assert [ev1.id, ev2.id, ev3.id] == [1, 2, 3]
+
+    # L173 (get: id == event_id — kills >=, <=, is; use large id > 256 so non-interned int!)
+    mem._events.append(LoggedEvent(id=500, event_type="big"))
+    assert (
+        await mem.get(2) == ev2
+    )  # kills >= (would return 1? no: 1>=2 False, 2>=2 True; get(3) vs get(1): 1<=2 True kills <=)
+    assert await mem.get(1) == ev1
+    assert await mem.get(3) == ev3  # kills <= (1 <= 3 would return ev1!)
+    assert await mem.get(0) is None  # kills >= (1 >= 0 would return ev1!)
+    assert await mem.get(int("500")) is not None  # kills is (non-interned int 500)
+
+    # L71, L86, L151, L179 (keyword-only *, on Protocol + InMemoryEventLog)
+    assert (
+        inspect.signature(EventLogStore.append).parameters["entity_type"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(EventLogStore.query).parameters["event_type"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert inspect.signature(EventLogStore.query).parameters["after_id"].default == 0
+    assert inspect.signature(EventLogStore.query).parameters["limit"].default == 100
+    with pytest.raises(TypeError):
+        await mem.append("e", "ent")  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        await mem.query("e")  # type: ignore[misc]
+
+    # L122 (allow_nan=False) & L123 (except TypeError & ValueError)
+    with pytest.raises(ValueError, match="JSON"):
+        require_json_encodable_payload({"x": float("nan")})
+    with pytest.raises(ValueError, match="JSON"):
+        require_json_encodable_payload({"bad": object()})
+
+    # L157 (payload or {}: non-empty invalid payload must be checked, not turned into {})
+    with pytest.raises(ValueError, match="JSON"):
+        await mem.append("bad", payload={"x": float("nan")})
+
+    # L183 (after_id default 0 excludes id=0) & L184 (limit default 100)
+    mem_q = InMemoryEventLog()
+    mem_q._events.append(LoggedEvent(id=0, event_type="zero"))
+    for _ in range(105):
+        await mem_q.append("bulk")
+    default_q = await mem_q.query()
+    assert len(default_q) == 100
+    assert default_q[0].id == 1  # id=0 excluded (kills after_id=-1)
+
+    # L190 (event_type != -> >, is not), L192-195 (since/until exact bounds & continue->break), L197 (limit >= -> ==, is)
+    mem_f = InMemoryEventLog()
+    mem_f._events = [
+        LoggedEvent(id=1, event_type="aaa", created_at=10.0),
+        LoggedEvent(id=2, event_type="mmm", created_at=20.0),
+        LoggedEvent(id=3, event_type="zzz", created_at=30.0),
+        LoggedEvent(id=4, event_type="mmm", created_at=25.0),
+    ]
+    # Non-interned "mmm" kills is not; "aaa" < "mmm" kills >
+    assert [e.id for e in await mem_f.query(event_type="".join(["m", "mm"]))] == [2, 4]
+    # since=20.0 includes id=2 (created_at==20.0, kills < -> <=) AND skips id=1 to reach id=2 (kills continue->break)
+    assert [e.id for e in await mem_f.query(since=20.0)] == [2, 3, 4]
+    # until=25.0 includes id=4 (created_at==25.0, kills > -> >=, !=, is not) AND skips id=3 (30.0 > 25.0) to reach id=4 (kills continue->break)
+    assert [e.id for e in await mem_f.query(until=25.0)] == [1, 2, 4]
+    # limit=0 stops after 1 append because len(result)==1 >= 0 (kills == 0 and is 0 which would return all 4!)
+    assert len(await mem_f.query(limit=0)) == 1
+
+    # L205 (event_id < 0: 0 allowed, -1 raises) & L208 (replay cursor default 0)
+    assert await mem_f.acknowledge_replay("c0", 0) == 0
+    with pytest.raises(ValueError, match="non-negative"):
+        await mem_f.acknowledge_replay("c0", -1)
+    assert await mem_f.acknowledge_replay("c_new", 0) == 0  # kills default 1 (would return 1!)
+    assert await mem_f.acknowledge_replay("c_neg_check", 0) == 0
+    assert await mem_f.get_replay_cursor("c_new") == 0
+    # Verify default -1 vs 0: check inspect or negative? Wait: event_id >= 0 so max(0, event_id) == max(-1, event_id) for all event_id >= 0!
+
+    # SqliteEventLog contracts
+    db = tmp_path / "mut.db"
+    conn = await aiosqlite.connect(db)
+    try:
+        slog = SqliteEventLog(conn)
+        await slog.ensure_schema()
+
+        # L247, L301, L347 (keyword-only *,)
+        with pytest.raises(TypeError):
+            await slog.purge_expired(1.0)  # type: ignore[misc]
+        with pytest.raises(TypeError):
+            await slog.append("e", "ent")  # type: ignore[misc]
+        with pytest.raises(TypeError):
+            await slog.query("e")  # type: ignore[misc]
+
+        # L308 (payload or {}: non-empty invalid payload rejected)
+        with pytest.raises(ValueError, match="JSON"):
+            await slog.append("bad", payload={"x": float("nan")})
+
+        # L253 (limit <= 0 rejects negative -1, kills == 0)
+        with pytest.raises(ValueError, match="positive"):
+            await slog.purge_expired(before=9999999999.0, limit=-1)
+
+        # L249 (default limit=1_000), L257 (legal_hold_entity_ids), L275 (max(rowcount, 0)), L295 (min_interval_s=0.0)
+        assert inspect.signature(SqliteEventLog.purge_expired).parameters["limit"].default == 1_000
+        await slog.append("old", entity_id="keep-me")
+        await slog.append("old", entity_id="drop-me")
+        # Spy on publish_retention_table_health to assert min_interval_s == 0.0 (kills -1.0)
+        pub_calls: list[dict[str, object]] = []
+        monkeypatch.setattr(
+            "maistro.events.durable_log.retention_health_probe_due", lambda _name: True
+        )
+        monkeypatch.setattr(
+            "maistro.events.durable_log.publish_retention_table_health",
+            lambda name, backend, samples, **kw: pub_calls.append(kw),
+        )
+        # Purge with legal_hold=('keep-me',) deletes ONLY drop-me (1 row); empty hold deletes 0 when before=0.0 (kills max(rowcount, 1))
+        deleted = await slog.purge_expired(
+            before=time.time() + 100.0, legal_hold_entity_ids=("keep-me",)
+        )
+        assert deleted == 1
+        assert pub_calls and pub_calls[-1]["min_interval_s"] == 0.0
+        assert await slog.purge_expired(before=0.0) == 0
+
+        # L351 (after_id default 0 excludes id=0) & L352 (limit default 100)
+        await conn.execute(
+            "INSERT INTO event_log (id, event_type, entity_type, entity_id, payload, source, created_at) "
+            "VALUES (0, 'zero', '', '', '{}', '', ?)",
+            (time.time(),),
+        )
+        await conn.commit()
+        for _ in range(105):
+            await slog.append("sbulk")
+        sq = await slog.query()
+        assert len(sq) == 100
+        assert sq[0].id > 0  # id=0 excluded (kills after_id=-1)
+
+        # L383 (acknowledge_replay event_id < 0: 0 allowed, -1 raises)
+        assert await slog.acknowledge_replay("sc0", 0) == 0
+        with pytest.raises(ValueError, match="non-negative"):
+            await slog.acknowledge_replay("sc0", -1)
+    finally:
+        await conn.close()
