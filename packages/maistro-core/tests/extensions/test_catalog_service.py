@@ -10,12 +10,13 @@ resembles install or activation authority.
 
 from __future__ import annotations
 
+import inspect
 import json
 from collections.abc import Sequence
 
 import pytest
 
-from maistro.extensions.catalog_service import CatalogService, InMemoryCatalogStore
+from maistro.extensions.catalog_service import CatalogService, CatalogStore, InMemoryCatalogStore
 from maistro.extensions.resolution import (
     CatalogEntry,
     ExtensionCatalog,
@@ -472,3 +473,54 @@ def test_service_surface_offers_no_runtime_authority():
         "_with_manifests",
     }
     assert not any("install" in name or "activat" in name for name in service_methods)
+
+
+@pytest.mark.asyncio
+async def test_catalog_service_mutation_contracts(
+    catalog_store: InMemoryCatalogStore,
+    sample_catalog: list[tuple[CatalogEntry, ExtensionManifest]],
+) -> None:
+    # L30 @runtime_checkable on CatalogStore & L184 keyword-only search param (*, vs /,)
+    assert isinstance(catalog_store, CatalogStore)
+    assert (
+        inspect.signature(CatalogService.list_extensions).parameters["search"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # L148 pair[0].version vs pair[1].version / pair[-1].version when manifest is None
+    class _NoManifestStore:
+        async def get_catalog(self, org_id: str) -> ExtensionCatalog | None:
+            return await catalog_store.get_catalog(org_id)
+
+        async def set_catalog(
+            self, org_id: str, entries: Sequence[tuple[CatalogEntry, ExtensionManifest]]
+        ) -> None:
+            await catalog_store.set_catalog(org_id, entries)
+
+        async def get_manifest(
+            self, org_id: str, identity: PackageIdentity
+        ) -> ExtensionManifest | None:
+            return None
+
+    org_id = "org-mut"
+    await catalog_store.set_catalog(org_id, sample_catalog)
+    no_man_svc = CatalogService(_NoManifestStore())
+    versions = await no_man_svc.get_extension_versions(org_id, "".join(["tool", "-a"]))
+    assert [v["version"] for v in versions] == ["2.0.0", "1.0.0"]
+
+    # L200/L220/L238/L239: non-interned strings (kills == -> is), smaller entries present (kills <=),
+    # and querying lower absent version than existing 2.0.0 (kills >= on L239)
+    svc = CatalogService(catalog_store)
+    pub_entries = await svc.list_extensions(org_id, publisher_id="".join(["pub", "-2"]))
+    assert len(pub_entries) == 1 and pub_entries[0]["publisher_id"] == "pub-2"
+
+    ext_b_versions = await svc.get_extension_versions(org_id, "".join(["tool", "-b"]))
+    assert [v["extension_name"] for v in ext_b_versions] == ["tool-b"]
+    b_ver = str(ext_b_versions[0]["version"])
+    detail_b = await svc.get_extension_version(
+        org_id, "".join(["tool", "-b"]), "".join([b_ver[:1], b_ver[1:]])
+    )
+    assert detail_b is not None and detail_b["extension_name"] == "tool-b"
+    assert await svc.get_extension_version(org_id, "tool-a", "0.5.0") is None
+    # L238 (== vs <=): "tool-a" <= "tool-b" and "tool-a" has "1.0.0", so ("tool-b", "1.0.0") must return None
+    assert await svc.get_extension_version(org_id, "tool-b", "1.0.0") is None

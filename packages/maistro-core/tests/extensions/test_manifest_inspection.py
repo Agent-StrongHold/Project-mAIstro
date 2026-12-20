@@ -243,3 +243,105 @@ class TestSnapshotIntegrity:
         manifest = inspect_manifest(json.dumps(raw).encode())
         with pytest.raises(ManifestRejected, match="size mismatch"):
             verify_package_payload(manifest, payload)
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("unit")
+class TestUiContribution:
+    """The optional ``ui`` block: declared widgets and views, each requiring
+    one host surface from the closed vocabulary, inspected without importing
+    package code (#2861)."""
+
+    @pytest.mark.contract("boundary")
+    @pytest.mark.ac("ADR-121326-2861/AC-2")
+    def test_ui_defaults_to_none(self) -> None:
+        manifest = inspect_manifest(valid_manifest())
+        assert manifest.ui is None
+
+    @pytest.mark.contract("boundary")
+    @pytest.mark.ac("ADR-121326-2861/AC-2")
+    def test_widgets_and_views_parse_into_the_snapshot(self) -> None:
+        manifest = inspect_manifest(
+            valid_manifest(
+                ui={
+                    "widgets": [
+                        {"id": "acme_catalog_picker", "host": "project", "title": "Catalog picker"}
+                    ],
+                    "views": [{"id": "acme_orders", "host": "home", "title": "Orders"}],
+                }
+            )
+        )
+        assert manifest.ui is not None
+        assert manifest.ui.widgets[0].id == "acme_catalog_picker"
+        assert manifest.ui.widgets[0].host == "project"
+        assert manifest.ui.widgets[0].title == "Catalog picker"
+        assert manifest.ui.views[0].id == "acme_orders"
+        # The contribution is anchored to the same inspected bytes as every
+        # other permission an operator is shown.
+        assert manifest.source_sha256 == sha256_hex(manifest.raw)
+
+    def test_hosts_come_from_the_closed_vocabulary_only(self) -> None:
+        raw = json.loads(valid_manifest())
+        raw["ui"] = {"widgets": [{"id": "w", "host": "desktop", "title": "W"}]}
+        with pytest.raises(ManifestRejected, match="requires a host from"):
+            inspect_manifest(json.dumps(raw).encode())
+
+    def test_unknown_ui_keys_are_refused_not_ignored(self) -> None:
+        raw = json.loads(valid_manifest())
+        raw["ui"] = {
+            "widgets": [{"id": "w", "host": "home", "title": "W"}],
+            "views": [{"id": "v", "host": "home", "title": "V"}],
+            "scripts": ["/bin/sh"],
+        }
+        with pytest.raises(ManifestRejected, match="unknown ui keys"):
+            inspect_manifest(json.dumps(raw).encode())
+
+    def test_widget_and_view_ids_share_one_namespace(self) -> None:
+        raw = json.loads(valid_manifest())
+        raw["ui"] = {
+            "widgets": [{"id": "w", "host": "home", "title": "W"}],
+            "views": [{"id": "w", "host": "home", "title": "V"}],
+        }
+        with pytest.raises(ManifestRejected, match="duplicate ui id"):
+            inspect_manifest(json.dumps(raw).encode())
+
+    def test_an_empty_ui_block_is_a_refusal_not_a_silent_noop(self) -> None:
+        raw = json.loads(valid_manifest())
+        raw["ui"] = {"widgets": []}
+        with pytest.raises(ManifestRejected, match="non-empty list"):
+            inspect_manifest(json.dumps(raw).encode())
+
+    def test_ui_entries_carry_exactly_id_host_title(self) -> None:
+        raw = json.loads(valid_manifest())
+        raw["ui"] = {"widgets": [{"id": "w", "host": "home", "title": "W", "handler": "x"}]}
+        with pytest.raises(ManifestRejected, match="exactly id, host, title"):
+            inspect_manifest(json.dumps(raw).encode())
+
+    def test_titles_are_bounded_visible_text(self) -> None:
+        raw = json.loads(valid_manifest())
+        raw["ui"] = {"widgets": [{"id": "w", "host": "home", "title": "a" * 129}]}
+        with pytest.raises(ManifestRejected, match="title must be 1-128"):
+            inspect_manifest(json.dumps(raw).encode())
+
+    def test_ui_declaring_a_host_the_workshop_model_refuses_is_a_drift_failure(self) -> None:
+        # One closed vocabulary: the manifest pipeline's host surfaces and the
+        # Workshop model's HOST_SURFACES are the same tuple by construction.
+        from maistro.extensions.types import WIDGET_HOST_SURFACES
+        from maistro.workshop.model import HOST_SURFACES
+
+        assert HOST_SURFACES == WIDGET_HOST_SURFACES
+        manifest = inspect_manifest(
+            valid_manifest(
+                ui={"widgets": [{"id": "w", "host": WIDGET_HOST_SURFACES[2], "title": "W"}]}
+            )
+        )
+        assert manifest.ui is not None
+        assert manifest.ui.widgets[0].host in HOST_SURFACES
+
+    @pytest.mark.contract("boundary")
+    @pytest.mark.ac("ADR-121326-2861/AC-2")
+    def test_ui_ids_over_64_chars_are_refused_to_match_registry_bounds(self) -> None:
+        raw = json.loads(valid_manifest())
+        raw["ui"] = {"widgets": [{"id": "a" * 65, "host": "home", "title": "Too long"}]}
+        with pytest.raises(ManifestRejected, match="malformed ui widget id"):
+            inspect_manifest(json.dumps(raw).encode())

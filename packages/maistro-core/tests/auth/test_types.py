@@ -67,6 +67,17 @@ class TestExpandScopes:
         result = expand_scopes(["llm:chat_completions", "llm:chat_completions"])
         assert len(result) == 1
 
+    def test_lexicographically_smaller_spec_and_invalid_items_before_valid(self) -> None:
+        # "!" < "*:*" kills `spec == "*:*" -> spec <= "*:*"`
+        assert expand_scopes(["!"]) == frozenset()
+        # Invalid wildcard or invalid scope BEFORE a valid scope uses continue (not break)
+        assert expand_scopes(["nonexistent:*", "llm:chat_completions"]) == frozenset(
+            {Scope.CHAT_COMPLETIONS}
+        )
+        assert expand_scopes(["nonsense:foo", "llm:chat_completions"]) == frozenset(
+            {Scope.CHAT_COMPLETIONS}
+        )
+
 
 class TestServiceIdentity:
     def test_has_scope_true(self) -> None:

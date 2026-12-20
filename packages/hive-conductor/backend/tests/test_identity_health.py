@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import sys
 
+import stores
+from services.identity_health import identity_health, identity_is_required
+
 
 def _setup_config(*, modules: list[str], did: str | None, persisted: bool) -> dict:
     return {
@@ -242,3 +245,63 @@ def test_identity_health_reports_selected_but_unprovisioned(monkeypatch) -> None
     )
 
     assert identity_health() == {"status": "misconfigured", "reason": "identity_not_provisioned"}
+
+
+def test_identity_health_did_order_type_guards_and_required_predicate(monkeypatch) -> None:
+    """Kills L23 != -> >, L89 or->and & is not True -> >/</!=, and L105 and->or."""
+    # L105: identity_is_required
+    assert (
+        identity_is_required({"status": "disabled", "reason": "crypto_identity_not_enabled"})
+        is False
+    )
+    assert identity_is_required({"status": "misconfigured", "reason": "setup_incomplete"}) is False
+    assert (
+        identity_is_required({"status": "unavailable", "reason": "identity_runtime_missing"})
+        is True
+    )
+    assert (
+        identity_is_required({"status": "misconfigured", "reason": "identity_seed_missing"}) is True
+    )
+
+    # L23: deterministic both-direction DID mismatch (seed.did_key() < did AND > did)
+    a_did, a_mn = _identity_fixture()
+    b_did, b_mn = _identity_fixture()
+    (lo_did, lo_mn), (hi_did, hi_mn) = sorted([(a_did, a_mn), (b_did, b_mn)], key=lambda x: x[0])
+
+    _patch_identity_vault(monkeypatch, mnemonic=lo_mn)
+    monkeypatch.setattr(
+        stores.sessions,
+        "get",
+        lambda key, default=None: _setup_config(
+            modules=["crypto_identity"], did=hi_did, persisted=True
+        ),
+    )
+    assert identity_health() == {
+        "status": "misconfigured",
+        "reason": "identity_seed_did_mismatch",
+    }
+
+    _patch_identity_vault(monkeypatch, mnemonic=hi_mn)
+    monkeypatch.setattr(
+        stores.sessions,
+        "get",
+        lambda key, default=None: _setup_config(
+            modules=["crypto_identity"], did=lo_did, persisted=True
+        ),
+    )
+    assert identity_health() == {
+        "status": "misconfigured",
+        "reason": "identity_seed_did_mismatch",
+    }
+
+    # L89: non-str truthy did, empty str did, and non-bool truthy identity_persisted=1 (1 == True, 1 is not True)
+    for bad_cfg in (
+        {"optional_modules": ["crypto_identity"], "user_did": 12345, "identity_persisted": True},
+        {"optional_modules": ["crypto_identity"], "user_did": "", "identity_persisted": True},
+        {"optional_modules": ["crypto_identity"], "user_did": lo_did, "identity_persisted": 1},
+    ):
+        monkeypatch.setattr(stores.sessions, "get", lambda key, default=None, _c=bad_cfg: _c)
+        assert identity_health() == {
+            "status": "misconfigured",
+            "reason": "identity_not_provisioned",
+        }

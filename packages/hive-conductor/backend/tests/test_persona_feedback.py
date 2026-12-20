@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import inspect
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from models.persona_feedback import PersonaFeedback
+from pydantic import ValidationError
 from services.persona_feedback import summarize
 
 
@@ -66,3 +69,21 @@ def test_empty_entries_yields_zero_counts() -> None:
     assert summary.thumbs_up == 0
     assert summary.thumbs_down == 0
     assert summary.recent == []
+
+
+def test_persona_feedback_mutation_contracts() -> None:
+    # models/persona_feedback.py L35: comment max_length=2000 exact boundary.
+    assert len(_feedback(comment="x" * 2000).comment) == 2000
+    with pytest.raises(ValidationError):
+        _feedback(comment="x" * 2001)
+
+    # services/persona_feedback.py L29-L33: kw-only recent_limit, default 20, exact == (not >= or is).
+    assert (
+        inspect.signature(summarize).parameters["recent_limit"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    entries = [_feedback(id=f"e-{i}", persona_template_id="pm_fleet") for i in range(25)]
+    entries.append(_feedback(id="z-1", persona_template_id="zzz_other"))
+    summary = summarize("".join(list("pm_fleet")), entries)
+    assert summary.thumbs_up == 25
+    assert len(summary.recent) == 20

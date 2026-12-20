@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from maistro.memory.exposure import MemoryExposureMode
+import pytest
+
+from maistro.memory.exposure import Actor, MemoryExposureMode
 from maistro.memory.mutations import InMemorySkillMutationStore
 from maistro.types.memory import SkillMutation
 
@@ -54,3 +56,16 @@ async def test_list_mutations_respects_limit_returning_most_recent() -> None:
         await store.record(make_mutation(skill_name=f"skill-{i}"))
     result = await store.list_mutations(limit=2)
     assert [m.skill_name for m in result] == ["skill-3", "skill-4"]
+
+
+async def test_record_actor_is_keyword_only_and_default_list_limit_is_50() -> None:
+    store = InMemorySkillMutationStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
+    with pytest.raises(TypeError):
+        await store.record(make_mutation(), Actor.AGENT)  # type: ignore[misc]
+
+    for i in range(51):
+        await store.record(make_mutation(skill_name=f"skill-{i}"))
+    default_page = await store.list_mutations()
+    assert len(default_page) == 50
+    assert default_page[0].skill_name == "skill-1"
+    assert default_page[-1].skill_name == "skill-50"

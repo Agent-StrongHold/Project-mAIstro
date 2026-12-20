@@ -88,49 +88,6 @@ async def webhook_action(trigger: Trigger, event: Event) -> None:
     logger.info("Webhook %s %s → %d", method, url, resp.status_code)
 
 
-async def conductor_chat_action(trigger: Trigger, event: Event) -> None:
-    base_url = trigger.action_config.get(
-        "conductor_url",
-        "http://localhost:8100",  # DevSkim: ignore DS162092 until 2027-12-31
-    )
-    api_key = trigger.action_config.get("api_key", "")
-    model = trigger.action_config.get("model", "auto")
-    message_template = trigger.action_config.get("message", "")
-
-    message = (
-        _render_template(message_template, event.payload)
-        if message_template
-        else (
-            f"[Trigger: {trigger.name}] Event {event.event_type} from {event.source}: "
-            f"{event.payload}"
-        )
-    )
-
-    payload: dict[str, Any] = {
-        "model": model,
-        "messages": [{"role": "user", "content": message}],
-        "stream": False,
-    }
-
-    headers: dict[str, str] = {"Content-Type": "application/json"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-
-    svc = _get_client()
-    if svc:
-        resp = await svc.post(
-            f"{base_url}/v1/chat/completions", json=payload, headers=headers, timeout=30
-        )
-    else:
-        async with shared_client(timeout=30) as client:
-            resp = await client.post(
-                f"{base_url}/v1/chat/completions",
-                json=payload,
-                headers=headers,
-            )
-    logger.info("Conductor action %s → %d", trigger.name, resp.status_code)
-
-
 async def coinswarm_action(trigger: Trigger, event: Event) -> None:
     base_url = trigger.action_config.get(
         "coinswarm_url",
@@ -233,7 +190,6 @@ async def log_action(trigger: Trigger, event: Event) -> None:
 
 BUILTIN_HANDLERS = {
     "webhook": webhook_action,
-    "conductor_chat": conductor_chat_action,
     "coinswarm": coinswarm_action,
     "ha": ha_action,
     "ntfy": ntfy_action,

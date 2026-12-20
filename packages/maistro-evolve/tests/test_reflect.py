@@ -1,17 +1,30 @@
 from __future__ import annotations
 
+import inspect
+import random
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+import maistro_evolve.reflect as reflect_mod
 from maistro_evolve.benchmarks.ifeval import run_ifeval
 from maistro_evolve.cycle import EvolutionConfig, EvolutionCycle
 from maistro_evolve.harness import EvalHarness
 from maistro_evolve.population import PopulationStore
 from maistro_evolve.reflect import (
+    _MAX_FEEDBACK_ENTRIES,
+    _PROMPT_EXCERPT_LENGTH,
+    PROPOSAL_TIPS,
     _attribute_failure_to_node,
+    _evaluate_candidates,
+    _select_target_node,
+    _target_node,
+    _triage_candidates,
     build_reflection_prompt,
+    hard_gate_threshold,
+    propose_candidates,
     reflective_improve,
     spawn_challenger,
     summarize_failures,
@@ -23,6 +36,9 @@ from maistro_evolve.types import (
     EvalWeights,
     NodeGenome,
     PipelineGenome,
+)
+from maistro_evolve.types import (
+    DAGTopology as TopologyGenome,
 )
 
 
@@ -547,3 +563,401 @@ class TestTextGradAttribution:
 
         result = await _attribute_failure_to_node(g, "some failure trace", llm)
         assert result == "n2"
+
+
+async def _assert_reflect_eval_and_improve_contracts(
+    g3: PipelineGenome,
+    seq_llm: Any,
+    fake_prefilter_cls: type[Any],
+) -> None:
+    # L350-L373 _evaluate_candidates: multi-result list kills [1]/[-1], verdict != "allow" (non-interned, <, >),
+    # stub=True suppresses observe+ledger, hard_gate_threshold exact >= boundary, and tie keeps first best
+    thresh = hard_gate_threshold("proxy_ifeval")
+
+    class _MultiResHarness:
+        def __init__(self, by_prompt: dict[str, list[EvalResult]]) -> None:
+            self._by_prompt = by_prompt
+
+        async def evaluate_genome(self, genome: Any, _b: Any, _llm: Any) -> list[EvalResult]:
+            p = genome.topology.nodes[1].system_prompt
+            return self._by_prompt[p]
+
+    pf_eval = fake_prefilter_cls(
+        {
+            "p_allow": "".join(["all", "ow"]),
+            "p_lt_eq": "aaa_warn",
+            "p_gt_below": "zzz_warn",
+            "p_above": "zzz_hi",
+            "p_stub": "zzz_stub",
+            "p_tie2": "".join(["all", "ow"]),
+        }
+    )
+    dummy_res2 = EvalResult(
+        benchmark="bfcl", score=0.01, cost_usd=9.99, metadata={"fidelity": "real"}
+    )
+    h_eval = _MultiResHarness(
+        {
+            "p_allow": [
+                EvalResult(benchmark="proxy_ifeval", score=0.5, cost_usd=0.1, metadata={}),
+                dummy_res2,
+            ],
+            "p_lt_eq": [
+                EvalResult(benchmark="proxy_ifeval", score=thresh, cost_usd=0.2, metadata={}),
+                dummy_res2,
+            ],
+            "p_gt_below": [
+                EvalResult(
+                    benchmark="proxy_ifeval",
+                    score=max(0.0, thresh - 0.1),
+                    cost_usd=0.3,
+                    metadata={},
+                ),
+                dummy_res2,
+            ],
+            "p_above": [
+                EvalResult(
+                    benchmark="proxy_ifeval",
+                    score=min(1.0, thresh + 0.1),
+                    cost_usd=0.4,
+                    metadata={},
+                ),
+                dummy_res2,
+            ],
+            "p_stub": [
+                EvalResult(
+                    benchmark="proxy_ifeval", score=0.99, cost_usd=0.5, metadata={"stub": True}
+                ),
+                dummy_res2,
+            ],
+            "p_tie2": [
+                EvalResult(
+                    benchmark="proxy_ifeval",
+                    score=min(1.0, thresh + 0.1),
+                    cost_usd=0.6,
+                    metadata={},
+                )
+            ],
+        }
+    )
+    best_ch, best_sc, best_pr = await _evaluate_candidates(
+        ["p_allow", "p_lt_eq", "p_gt_below", "p_above", "p_tie2", "p_stub"],
+        g3,
+        g3.topology.nodes[1],
+        "proxy_ifeval",
+        h_eval,  # type: ignore[arg-type]
+        seq_llm,
+        prefilter=pf_eval,  # type: ignore[arg-type]
+    )
+    assert best_ch is not None and best_sc == 0.99 and best_pr == "p_stub"
+    assert best_ch.harness_params["total_cost_usd"] == 0.5
+    assert best_ch.eval_evidence["proxy_ifeval"] == "unverified"
+    assert ("aaa_warn", True) in pf_eval.observed
+    assert ("zzz_warn", False) in pf_eval.observed
+    assert ("zzz_hi", True) in pf_eval.observed
+    assert all(v not in ("allow", "zzz_stub") for v, _ in pf_eval.observed)
+    assert "p_stub" not in pf_eval.ledger.recorded and "p_allow" in pf_eval.ledger.recorded
+
+    # Tie-breaker on L373: equal score keeps FIRST candidate; strictly lower does NOT overwrite
+    h_tie = _MultiResHarness(
+        {
+            "first": [EvalResult(benchmark="proxy_ifeval", score=0.6, cost_usd=0.1, metadata={})],
+            "tie": [EvalResult(benchmark="proxy_ifeval", score=0.6, cost_usd=0.2, metadata={})],
+            "lower": [EvalResult(benchmark="proxy_ifeval", score=0.4, cost_usd=0.3, metadata={})],
+        }
+    )
+    _, sc_t, pr_t = await _evaluate_candidates(
+        ["first", "tie", "lower"],
+        g3,
+        g3.topology.nodes[1],
+        "proxy_ifeval",
+        h_tie,
+        seq_llm,  # type: ignore[arg-type]
+    )
+    assert sc_t == 0.6 and pr_t == "first"
+
+    # L395/L405/L435/L446 reflective_improve: llm_call=None returns None; baseline_results[0] used;
+    # accept_margin=0.1 rejects best_score=0.45 vs baseline=0.5 (kills + -> - and > -> != and accepted or best_challenger)
+    assert await reflective_improve(g3, h_tie, None) is None  # type: ignore[arg-type]
+
+    class _BaseAndCandHarness:
+        async def evaluate_genome(self, genome: Any, _b: Any, _llm: Any) -> list[EvalResult]:
+            if genome.id == g3.id:
+                return [
+                    EvalResult(benchmark="proxy_ifeval", score=0.5, cost_usd=0.0, metadata={}),
+                    EvalResult(benchmark="proxy_ifeval", score=0.0, cost_usd=0.0, metadata={}),
+                ]
+            return [EvalResult(benchmark="proxy_ifeval", score=0.45, cost_usd=0.0, metadata={})]
+
+    async def _cand_llm(_p: str) -> str:
+        return "new-candidate-prompt"
+
+    out_rej = await reflective_improve(
+        g3,
+        _BaseAndCandHarness(),  # type: ignore[arg-type]
+        _cand_llm,
+        benchmarks=["proxy_ifeval"],
+        num_candidates=1,
+        accept_margin=0.1,
+    )
+    assert out_rej is not None
+    assert out_rej.baseline_score == 0.5
+    assert out_rej.accepted is False
+    assert out_rej.challenger_id is None
+    assert out_rej.challenger is None
+
+
+async def _assert_reflect_sampling_and_node_selection_contracts(g3: PipelineGenome) -> None:
+    # L155/L159 propose_candidates exact <= len(PROPOSAL_TIPS) vs < and - vs ^ / %
+    n_tips = len(PROPOSAL_TIPS)
+    seen_tips_eq: list[str] = []
+
+    async def _cap_tips_eq(prompt: str) -> str:
+        seen_tips_eq.append(prompt)
+        return f"p-{len(seen_tips_eq)}"
+
+    random.seed(1)
+    cands_eq = await propose_candidates(
+        g3, g3.topology.nodes[1], "proxy_ifeval", 0.5, "fb", _cap_tips_eq, n_tips
+    )
+    assert len(cands_eq) == n_tips
+    # With seed=1, random.sample shuffles PROPOSAL_TIPS so the order is NOT identity order
+    ordered_positions = [
+        next(i for i, tip in enumerate(PROPOSAL_TIPS) if tip in prompt) for prompt in seen_tips_eq
+    ]
+    assert ordered_positions != list(range(n_tips))
+
+    # num_candidates = 2 * n_tips => n - L == L, while n % L == 0 and n ^ L != L
+    seen_tips_2x: list[str] = []
+
+    async def _cap_tips_2x(prompt: str) -> str:
+        seen_tips_2x.append(prompt)
+        return f"p2-{len(seen_tips_2x)}"
+
+    cands_2x = await propose_candidates(
+        g3, g3.topology.nodes[1], "proxy_ifeval", 0.5, "fb", _cap_tips_2x, 2 * n_tips
+    )
+    assert len(cands_2x) == 2 * n_tips
+
+    # L199/L226/L281 reversed node IDs [ccc, bbb, aaa] targeting "aaa" with fresh non-interned id
+    g3_rev = g3.model_copy(
+        update={
+            "topology": g3.topology.model_copy(
+                update={
+                    "entry_node": "aaa",
+                    "nodes": list(reversed(g3.topology.nodes)),
+                }
+            )
+        }
+    )
+    assert _target_node(g3_rev).id == "aaa"
+    fresh_aaa = "".join(["a", "aa"])
+    ch_aaa = spawn_challenger(g3_rev, fresh_aaa, "new-aaa")
+    assert [n.system_prompt for n in ch_aaa.topology.nodes] == ["mmm", "mmm", "new-aaa"]
+
+    # For L281 is vs ==, entry_node MUST differ from attributed_id so fallback does not mask mismatch
+    g3_attr = g3.model_copy(
+        update={
+            "topology": g3.topology.model_copy(
+                update={
+                    "entry_node": "ccc",
+                    "nodes": list(reversed(g3.topology.nodes)),
+                }
+            )
+        }
+    )
+
+    async def _pick_aaa(_p: str) -> str:
+        return "".join(["a", "aa"])
+
+    sel_aaa = await _select_target_node(g3_attr, "trace", _pick_aaa, node_attribution=True)
+    assert sel_aaa.id == "aaa"
+
+    # L277 len(nodes) == 0 does NOT enter node_attribution branch (kills > 1 -> != 1)
+    g0 = g3.model_copy(update={"topology": g3.topology.model_copy(update={"nodes": []})})
+    attr_calls = 0
+    orig_attr = reflect_mod._attribute_failure_to_node
+
+    async def _spy_attr(*a: Any, **k: Any) -> Any:
+        nonlocal attr_calls
+        attr_calls += 1
+        return await orig_attr(*a, **k)
+
+    reflect_mod._attribute_failure_to_node = _spy_attr  # type: ignore[assignment]
+    try:
+        with pytest.raises(IndexError):
+            await _select_target_node(g0, "trace", _pick_aaa, node_attribution=True)
+    finally:
+        reflect_mod._attribute_failure_to_node = orig_attr  # type: ignore[assignment]
+    assert attr_calls == 0
+
+
+class _ReflectFakeLedger:
+    def __init__(self) -> None:
+        self.recorded: list[str] = []
+
+    def record(self, challenger: Any, results: Any) -> None:
+        self.recorded.append(challenger.topology.nodes[1].system_prompt)
+
+
+class _ReflectFakePrefilter:
+    def __init__(self, verdicts: dict[str, str]) -> None:
+        self._verdicts = verdicts
+        self.observed: list[tuple[str, bool]] = []
+        self.ledger = _ReflectFakeLedger()
+
+    def decide(self, probe: Any, _b: Any) -> Any:
+        p = probe.topology.nodes[1].system_prompt
+        v = self._verdicts[p]
+        return SimpleNamespace(verdict=v, summary=lambda _v=v: {"verdict": _v})
+
+    def would_filter(self, d: Any) -> bool:
+        return d.verdict == "filter"
+
+    def deprioritizes(self, d: Any) -> bool:
+        return d.verdict == "dep"
+
+    def observe_outcome(self, d: Any, *, passed: bool, genome_id: str) -> None:
+        self.observed.append((d.verdict, passed))
+
+
+@pytest.mark.asyncio
+async def test_reflect_mutation_contracts() -> None:
+    # L65/L68/L387/L389/L392 constants, keyword-only signature & exact defaults
+    assert _MAX_FEEDBACK_ENTRIES == 5
+    assert _PROMPT_EXCERPT_LENGTH == 120
+    sig_ri = inspect.signature(reflective_improve)
+    assert sig_ri.parameters["benchmarks"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert sig_ri.parameters["num_candidates"].default == 2
+    assert sig_ri.parameters["node_attribution"].default is True
+
+    # Helper 3-node genome with generation=1 (1+1=2, 1|1=1, 1^1=0) and long id
+    g3 = PipelineGenome(
+        id="abcdef1234567890",
+        name="g3",
+        generation=1,
+        eval_scores={"proxy_ifeval": 0.5},
+        eval_weights=EvalWeights(),
+        created_at=datetime.now(UTC).isoformat(),
+        updated_at=datetime.now(UTC).isoformat(),
+        topology=TopologyGenome(
+            entry_node="bbb",
+            nodes=[
+                NodeGenome(
+                    id="aaa",
+                    role="r",
+                    strategy="direct",
+                    system_prompt="mmm",
+                    model="m",
+                    temperature=0.5,
+                    max_tokens=100,
+                    max_tool_rounds=1,
+                ),
+                NodeGenome(
+                    id="bbb",
+                    role="r",
+                    strategy="direct",
+                    system_prompt="mmm",
+                    model="m",
+                    temperature=0.5,
+                    max_tokens=100,
+                    max_tool_rounds=1,
+                ),
+                NodeGenome(
+                    id="ccc",
+                    role="r",
+                    strategy="direct",
+                    system_prompt="mmm",
+                    model="m",
+                    temperature=0.5,
+                    max_tokens=100,
+                    max_tool_rounds=1,
+                ),
+            ],
+            edges=[],
+            max_cycles=1,
+            beam_width=1,
+            use_scout=False,
+        ),
+    )
+
+    # L155/L158/L159 propose_candidates boundary: <, ==, and > len(PROPOSAL_TIPS)
+    n_tips = len(PROPOSAL_TIPS)
+    for req_n in (n_tips - 1, n_tips, n_tips + 2):
+        idx = {"k": 0}
+
+        async def _uniq_llm(_p: str, _i: dict[str, int] = idx) -> str:
+            _i["k"] += 1
+            return f"cand-{_i['k']}"
+
+        cands = await propose_candidates(
+            g3, g3.topology.nodes[1], "proxy_ifeval", 0.5, "fb", _uniq_llm, req_n
+        )
+        assert len(cands) == req_n
+
+    # L175/L176/L178 propose_candidates: exception continues, empty/same/dup skipped, < prompt accepted
+    seq_replies: list[Any] = [
+        RuntimeError("transient"),
+        "   ",
+        "".join(["m", "mm"]),  # non-interned copy of node.system_prompt
+        "aaa",  # < "mmm" -> kills != -> < and <=
+        "aaa",  # duplicate -> kills and->or
+        "zzz",  # > "mmm"
+    ]
+    seq_it = iter(seq_replies)
+
+    async def _seq_llm(_p: str) -> str:
+        nxt = next(seq_it)
+        if isinstance(nxt, Exception):
+            raise nxt
+        return str(nxt)
+
+    out_cands = await propose_candidates(
+        g3, g3.topology.nodes[1], "proxy_ifeval", 0.5, "fb", _seq_llm, len(seq_replies)
+    )
+    assert out_cands == ["aaa", "zzz"]
+
+    # L188/L189/L190/L199 spawn_challenger exact id/name/generation & non-interned target node update
+    child = spawn_challenger(g3, "".join(["b", "bb"]), "NEW_PROMPT")
+    assert len(child.id) == 12
+    assert child.name == "reflect-abcdef"
+    assert child.generation == 2
+    assert [n.system_prompt for n in child.topology.nodes] == ["mmm", "NEW_PROMPT", "mmm"]
+
+    # L225/L226/L228 _target_node non-interned match & missing fallback to nodes[0]
+    g3_non_intern = g3.model_copy(deep=True)
+    g3_non_intern.topology.entry_node = "".join(["b", "bb"])
+    assert _target_node(g3_non_intern).id == "bbb"
+    g3_miss = g3.model_copy(deep=True)
+    g3_miss.topology.entry_node = "no-such-node"
+    assert _target_node(g3_miss).id == "aaa"
+
+    # L251 _attribute_failure_to_node catches Exception -> None
+    async def _boom(_p: str) -> str:
+        raise RuntimeError("boom")
+
+    assert await _attribute_failure_to_node(g3, "trace", _boom) is None
+
+    # L281 _select_target_node non-interned attributed node id matches exact node (kills >= and is)
+    async def _pick_bbb(_p: str) -> str:
+        return "".join(["b", "bb"])
+
+    picked = await _select_target_node(g3, "trace", _pick_bbb, node_attribution=True)
+    assert picked.id == "bbb"
+
+    # L303/L308/L309/L311 _triage_candidates: prefilter=None preserves all; filter/deprioritize/allow routing
+    _, ord_none, def_none = _triage_candidates(
+        ["c1", "c2"], g3, g3.topology.nodes[1], "proxy_ifeval", None
+    )
+    assert ord_none == ["c1", "c2"] and def_none == []
+
+    pf_tri = _ReflectFakePrefilter({"c_filt": "filter", "c_dep": "dep", "c_ok": "allow"})
+    _, ord_pf, def_pf = _triage_candidates(
+        ["c_filt", "c_dep", "c_ok"],
+        g3,
+        g3.topology.nodes[1],
+        "proxy_ifeval",
+        pf_tri,  # type: ignore[arg-type]
+    )
+    assert ord_pf == ["c_ok"] and def_pf == ["c_dep"]
+    await _assert_reflect_eval_and_improve_contracts(g3, _seq_llm, _ReflectFakePrefilter)
+    await _assert_reflect_sampling_and_node_selection_contracts(g3)

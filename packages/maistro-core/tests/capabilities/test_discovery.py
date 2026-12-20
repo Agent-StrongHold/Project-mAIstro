@@ -132,3 +132,30 @@ class TestDiscoverIntoAdversarialEntryPoints:
     def test_empty_entry_points_returns_zero(self) -> None:
         reg = self._registry()
         assert discover_into(reg, entry_points=[]) == 0
+
+    def test_keyword_only_and_unexpected_register_exception_is_swallowed(self) -> None:
+        reg = self._registry()
+        with pytest.raises(TypeError):
+            discover_into(reg, "maistro.capabilities")  # type: ignore[misc]
+
+        class _ExplodingRegistry:
+            def register(self, _provider: object, *, activate: bool = False) -> None:
+                raise RuntimeError("boom during register")
+
+        assert (
+            discover_into(
+                _ExplodingRegistry(),  # type: ignore[arg-type]
+                entry_points=[_FakeEP("plugin_search", _factory)],
+            )
+            == 0
+        )
+
+    def test_live_entry_points_failure_returns_empty_and_zero_registered(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def _boom(*, group: str) -> object:
+            raise RuntimeError(f"metadata broken for {group}")
+
+        monkeypatch.setattr("maistro.capabilities.discovery.entry_points", _boom)
+        reg = self._registry()
+        assert discover_into(reg) == 0

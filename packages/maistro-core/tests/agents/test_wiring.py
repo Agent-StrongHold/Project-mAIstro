@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from maistro.agents.wiring import (
@@ -60,3 +62,23 @@ async def test_wire_agent_implementations_without_llm_still_builds_spawner() -> 
         lane="test",
     )
     assert out["content"] == ""
+
+
+@pytest.mark.asyncio
+async def test_agents_wiring_mutation_contracts() -> None:
+    ext = wire_agent_implementations({})
+    # L21: @dataclass(frozen=True)
+    with pytest.raises(FrozenInstanceError):
+        ext.store = ext.store  # type: ignore[misc]
+
+    # L123: auditor_check_names MUST contain only names starting with "check_" (kills AndWithOr)
+    assert ext.auditor_check_names
+    assert all(name.startswith("check_") for name in ext.auditor_check_names)
+
+    # L71: _NullLLMCaller.call keyword-only params (*, -> /,)
+    with pytest.raises(TypeError):
+        await ext.spawner._llm.call("s", "u", "m", 0.0, 16, 1, "test")  # type: ignore[misc]
+
+    # L95: wire_agent_implementations keyword-only params (*, -> /,)
+    with pytest.raises(TypeError):
+        wire_agent_implementations({}, None)  # type: ignore[misc]

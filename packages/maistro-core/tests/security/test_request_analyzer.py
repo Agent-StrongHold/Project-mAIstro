@@ -8,7 +8,10 @@ independent of Gate wiring (see test_gate_sufficiency.py for that).
 
 from __future__ import annotations
 
-from maistro.security.request_analyzer import analyze_request_sufficiency
+from maistro.security.request_analyzer import (
+    _confidence_from_signals,
+    analyze_request_sufficiency,
+)
 
 # ─── Short requests are insufficient ────────────────────────────────────────
 
@@ -317,3 +320,217 @@ class TestConfirmationHijackGuard:
     def test_confirmation_without_context_is_insufficient(self) -> None:
         result = analyze_request_sufficiency("yes do it", task_type="code")
         assert not result.sufficient
+
+
+class TestProfilesConfidenceAndConfirmationBoundaries:
+    def test_chat_is_always_sufficient_with_exact_confidence(self) -> None:
+        res = analyze_request_sufficiency("hi", task_type="chat")
+        assert res.sufficient is True
+        assert res.confidence == 1.0
+
+    def test_min_words_boundaries_across_profiles(self) -> None:
+        # code: min_words=6 (5 fails with exact 0.1, 6 succeeds with all 4 signals)
+        res_code_5 = analyze_request_sufficiency("fix auth.py return 200 jwt", task_type="code")
+        assert res_code_5.sufficient is False
+        assert res_code_5.confidence == 0.1
+        res_code_6 = analyze_request_sufficiency("fix auth.py return 200 jwt now", task_type="code")
+        assert res_code_6.sufficient is True
+        assert res_code_6.confidence == 0.7
+
+        # automation: min_words=3
+        res_auto_2 = analyze_request_sufficiency("turn light", task_type="automation")
+        assert res_auto_2.sufficient is False
+        res_auto_3 = analyze_request_sufficiency("turn on light", task_type="automation")
+        assert res_auto_3.sufficient is True
+        assert res_auto_3.confidence == 0.7
+
+        # search: min_words=2
+        res_search_1 = analyze_request_sufficiency("search", task_type="search")
+        assert res_search_1.sufficient is False
+        assert res_search_1.confidence == 0.1
+        res_search_2 = analyze_request_sufficiency("search docs", task_type="search")
+        assert res_search_2.sufficient is True
+        assert res_search_2.confidence == 0.7
+
+        # creative: min_words=8, max_missing=0
+        res_cre_7 = analyze_request_sufficiency(
+            "write story for client formal theme now", task_type="creative"
+        )
+        assert res_cre_7.sufficient is False
+        assert res_cre_7.confidence == 0.1
+        res_cre_8_all = analyze_request_sufficiency(
+            "write story for client formal theme about dogs", task_type="creative"
+        )
+        assert res_cre_8_all.sufficient is True
+        assert res_cre_8_all.confidence == 0.7
+        # 8 words, missing context (1 missing > max_missing=0) -> insufficient despite confidence 0.7
+        res_cre_8_miss1 = analyze_request_sufficiency(
+            "write story for client formal style right now", task_type="creative"
+        )
+        assert len(res_cre_8_miss1.missing) == 1
+        assert res_cre_8_miss1.confidence == 0.7
+        assert res_cre_8_miss1.sufficient is False
+
+        # reasoning: min_words=5 and continues past empty "where" to check "how"
+        res_reas_4 = analyze_request_sufficiency("analyze this step brief", task_type="reasoning")
+        assert res_reas_4.sufficient is False
+        assert res_reas_4.confidence == 0.1
+        res_reas_5 = analyze_request_sufficiency(
+            "analyze this problem very brief", task_type="reasoning"
+        )
+        assert res_reas_5.sufficient is True
+        assert res_reas_5.confidence == 0.7
+        res_reas_miss_how = analyze_request_sufficiency(
+            "analyze why the sky looks blue today", task_type="reasoning"
+        )
+        assert [m.category for m in res_reas_miss_how.missing] == ["how"]
+
+    def test_signal_ratios_confidence_table_and_max_missing_default(self) -> None:
+        # 0/4 signals (8 words) -> ratio 0.0 -> confidence 0.1
+        r0 = analyze_request_sufficiency(
+            "alpha beta gamma delta epsilon zeta eta theta", task_type="code"
+        )
+        assert len(r0.missing) == 4
+        assert r0.confidence == 0.1
+        assert r0.sufficient is False
+
+        # 1/4 signals (only "what", 8 words) -> ratio 0.25 -> confidence 0.4
+        r1 = analyze_request_sufficiency(
+            "fix alpha beta gamma delta epsilon zeta eta", task_type="code"
+        )
+        assert len(r1.missing) == 3
+        assert r1.confidence == 0.4
+        assert r1.sufficient is False
+
+        # 2/4 signals ("what"+"where") at 7, 8, 9 words -> confidence 0.5, 0.7, 0.7
+        # and still insufficient because default max_missing=1 < 2
+        r2_7 = analyze_request_sufficiency(
+            "fix auth.py alpha beta gamma delta epsilon", task_type="code"
+        )
+        assert len(r2_7.missing) == 2
+        assert r2_7.confidence == 0.5
+        assert r2_7.sufficient is False
+
+        r2_8 = analyze_request_sufficiency(
+            "fix auth.py alpha beta gamma delta epsilon zeta", task_type="code"
+        )
+        assert len(r2_8.missing) == 2
+        assert r2_8.confidence == 0.7
+        assert r2_8.sufficient is False
+
+        r2_9 = analyze_request_sufficiency(
+            "fix auth.py alpha beta gamma delta epsilon zeta eta", task_type="code"
+        )
+        assert len(r2_9.missing) == 2
+        assert r2_9.confidence == 0.7
+        assert r2_9.sufficient is False
+
+        # 3/4 signals ("what"+"where"+"how") at 9, 10, 11 words -> confidence 0.7, 0.9, 0.9
+        r3_9 = analyze_request_sufficiency(
+            "fix auth.py return 200 alpha beta gamma delta epsilon", task_type="code"
+        )
+        assert len(r3_9.missing) == 1
+        assert r3_9.confidence == 0.7
+        assert r3_9.sufficient is True
+
+        r3_10 = analyze_request_sufficiency(
+            "fix auth.py return 200 alpha beta gamma delta epsilon zeta", task_type="code"
+        )
+        assert len(r3_10.missing) == 1
+        assert r3_10.confidence == 0.9
+        assert r3_10.sufficient is True
+
+        r3_11 = analyze_request_sufficiency(
+            "fix auth.py return 200 alpha beta gamma delta epsilon zeta eta", task_type="code"
+        )
+        assert len(r3_11.missing) == 1
+        assert r3_11.confidence == 0.9
+        assert r3_11.sufficient is True
+
+        # Direct continuous-threshold checks on _confidence_from_signals
+        assert _confidence_from_signals(0.6, 8) == 0.7
+        assert _confidence_from_signals(0.6, 7) == 0.5
+        assert _confidence_from_signals(0.3, 12) == 0.4
+        assert _confidence_from_signals(0.25, 12) == 0.4
+        assert _confidence_from_signals(0.24, 12) == 0.1
+
+    def test_confirmation_word_limit_role_filtering_proposal_length_and_recency(self) -> None:
+        proposal_15 = (
+            "I'll update the auth handler now so that it validates expired tokens properly shall I"
+        )
+        assert len(proposal_15.split()) == 15
+        proposal_14 = (
+            "I'll update the auth handler now so it validates expired tokens properly shall I"
+        )
+        assert len(proposal_14.split()) == 14
+        proposal_16 = "I'll update the auth handler right now so that it validates expired tokens properly shall I"
+        assert len(proposal_16.split()) == 16
+
+        # Non-interned "assistant" role kills == -> is
+        role_assistant = "".join(["assis", "tant"])
+        ctx_15 = [{"role": role_assistant, "content": proposal_15}]
+
+        # Exact 10-word confirmation -> sufficient with exact confidence 0.85
+        confirm_10 = "yes please go ahead and do that exact thing now"
+        assert len(confirm_10.split()) == 10
+        res_10 = analyze_request_sufficiency(
+            confirm_10, task_type="code", conversation_context=ctx_15
+        )
+        assert res_10.sufficient is True
+        assert res_10.confidence == 0.85
+
+        # 11-word confirmation -> rejected as confirmation
+        confirm_11 = "yes please go ahead and do that exact same thing now"
+        assert len(confirm_11.split()) == 11
+        res_11 = analyze_request_sufficiency(
+            confirm_11, task_type="code", conversation_context=ctx_15
+        )
+        assert res_11.sufficient is False
+        assert res_11.confidence != 0.85
+
+        # Short non-confirmation text after proposal -> rejected
+        res_non_confirm = analyze_request_sufficiency(
+            "maybe later", task_type="code", conversation_context=ctx_15
+        )
+        assert res_non_confirm.sufficient is False
+
+        # Proposal length boundaries: 14 rejected, 16 accepted
+        res_p14 = analyze_request_sufficiency(
+            "yes",
+            task_type="code",
+            conversation_context=[{"role": "assistant", "content": proposal_14}],
+        )
+        assert res_p14.sufficient is False
+        res_p16 = analyze_request_sufficiency(
+            "yes",
+            task_type="code",
+            conversation_context=[{"role": "assistant", "content": proposal_16}],
+        )
+        assert res_p16.sufficient is True
+        assert res_p16.confidence == 0.85
+
+        # Non-assistant roles lexicographically above ("user") and below ("admin") must not match
+        for bad_role in ("user", "admin"):
+            res_bad_role = analyze_request_sufficiency(
+                "yes",
+                task_type="code",
+                conversation_context=[{"role": bad_role, "content": proposal_15}],
+            )
+            assert res_bad_role.sufficient is False
+
+        # Only the MOST RECENT assistant message is checked (break, not continue)
+        stale_proposal_ctx = [
+            {"role": "assistant", "content": proposal_15},
+            {"role": "user", "content": "Tell me about something unrelated instead"},
+            {
+                "role": "assistant",
+                "content": (
+                    "JWT tokens use RSA or HMAC signatures to verify identity and never "
+                    "store secrets in browser localStorage because of XSS exposure risks."
+                ),
+            },
+        ]
+        res_stale = analyze_request_sufficiency(
+            "yes", task_type="code", conversation_context=stale_proposal_ctx
+        )
+        assert res_stale.sufficient is False

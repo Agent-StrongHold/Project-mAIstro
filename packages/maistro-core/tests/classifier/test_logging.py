@@ -55,6 +55,18 @@ class TestGetDecisions:
         assert len(log.get_decisions(since=past_cutoff)) == 2
         assert cutoff is not None
 
+    def test_default_limit_is_100_and_since_is_strictly_greater(self) -> None:
+        log = ClassifierLogger()
+        for i in range(101):
+            log.log_decision(f"t{i}", None, "chat", 0.9, "low", "agent1")
+        default_batch = log.get_decisions()
+        assert len(default_batch) == 100
+        assert default_batch[0].input_text == "t1"
+        assert default_batch[-1].input_text == "t100"
+
+        exact_ts = default_batch[-1].timestamp
+        assert log.get_decisions(since=exact_ts) == []
+
 
 class TestGetStats:
     def test_empty_returns_zero_total(self) -> None:

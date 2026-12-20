@@ -1567,6 +1567,8 @@ async def test_spawn_harness_node_has_no_adapters_by_default() -> None:
             run_id="r1",
             dag_id="d1",
             node_id="n1",
+            node_run_id="nr1",
+            attempt_id="a1",
             workspace_id="ws-rsi",
             project_id="p-rsi",
         ),

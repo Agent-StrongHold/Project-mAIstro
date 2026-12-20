@@ -13,6 +13,15 @@ from maistro.protocols.auth import AuthError, AuthProvider, CredentialNotApplica
 from maistro.protocols.classifier import IntentClassifier
 from maistro.protocols.codebase import CodeStructureIndex
 from maistro.protocols.coins import CoinLedger, PrincipalWallet
+from maistro.protocols.conductor_fee import (
+    ConductorFeeLedger,
+    ConductorFeeSchedule,
+    FeeExceedsAmount,
+    FeeLeg,
+    FeeTier,
+    FeeTierRate,
+    price_with_outbound_fee,
+)
 from maistro.protocols.embeddings import EmbeddingClient
 from maistro.protocols.exchange import CreditExchange, ExchangeBalanceRefused
 from maistro.protocols.feedback import FeedbackExtractor, ViolationStore
@@ -40,6 +49,14 @@ from maistro.protocols.spec import SpecStore, SpecVerifier
 from maistro.protocols.strikes import StrikeTracker
 from maistro.protocols.tools import ToolExecutor, ToolPlugin, ToolRegistry
 from maistro.protocols.tracing import Span, Trace, TracingBackend
+from maistro.protocols.workshop import (
+    CompositionRuntime,
+    WidgetRegistry,
+    WorkspaceExporter,
+    WorkspaceImporter,
+    WorkspaceLayoutStore,
+    WorkspaceTemplateStore,
+)
 
 __all__ = [
     "AgentStore",
@@ -49,12 +66,19 @@ __all__ = [
     "AuthProvider",
     "CodeStructureIndex",
     "CoinLedger",
+    "CompositionRuntime",
+    "ConductorFeeLedger",
+    "ConductorFeeSchedule",
     "CredentialNotApplicable",
     "CreditExchange",
     "DecayableEpisodicStore",
     "EmbeddingClient",
     "EpisodicStore",
     "ExchangeBalanceRefused",
+    "FeeExceedsAmount",
+    "FeeLeg",
+    "FeeTier",
+    "FeeTierRate",
     "FeedbackExtractor",
     "IntentClassifier",
     "LLMClient",
@@ -88,4 +112,10 @@ __all__ = [
     "Trace",
     "TracingBackend",
     "ViolationStore",
+    "WidgetRegistry",
+    "WorkspaceExporter",
+    "WorkspaceImporter",
+    "WorkspaceLayoutStore",
+    "WorkspaceTemplateStore",
+    "price_with_outbound_fee",
 ]

@@ -2,16 +2,16 @@ import { useState } from "react";
 import { Modal } from "./shared";
 
 // #2549: first-run copy describes the persistent-agent-first product. The
-// Workspace Agent is the primary surface on every page, so the walkthrough
+// Workshop Agent is the primary surface on every page, so the walkthrough
 // leads with it — and carries no project-management demo heritage (no PM,
 // Jira, or Confluence anywhere in first-run copy).
 const STEPS = [
   // #2671: the welcome step carries the owner-ratified orchestra vocabulary —
-  // the Maistro Conductor product name and the score glyph — not the retired
+  // the mAIstro's Workshop product name and the score glyph — not the retired
   // theme.
-  { title: "Welcome to Maistro Conductor", body: "Your persistent Workspace Agent is ready. Setup takes under a minute — after that, most work starts with a conversation.", icon: "🎼" },
-  { title: "Meet your Workspace Agent", body: "One agent, available on every page. Ask it anything about your Workspace — it can answer questions, run workflows, and act for you.", icon: "💬" },
-  { title: "Run DAGs", body: "Automated workflows that research, write, and optimize — all scored by evals. Your Workspace Agent can build and run these for you.", icon: "🔄" },
+  { title: "Welcome to mAIstro's Workshop", body: "Your persistent Workshop Agent is ready. Setup takes under a minute — after that, most work starts with a conversation.", icon: "🎼" },
+  { title: "Meet your Workshop Agent", body: "One agent, available on every page. Ask it anything about your Workspace — it can answer questions, run workflows, and act for you.", icon: "💬" },
+  { title: "Run DAGs", body: "Automated workflows that research, write, and optimize — all scored by evals. Your Workshop Agent can build and run these for you.", icon: "🔄" },
   { title: "You're ready!", body: "The setup checklist on Home walks the rest: activate an LLM provider (admin), then switch to your daily-driver account for your first conversation.", icon: "🚀" },
 ];
 

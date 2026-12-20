@@ -168,3 +168,32 @@ async def test_short_api_key_logs_warning_but_still_constructs(
         provider = DemoCookieAuthProvider(api_key="short-key")
     assert any("minimum recommended" in r.message for r in caplog.records)
     assert provider._key == "short-key"
+
+
+async def test_min_key_length_32_boundary_and_malformed_cookie_parse_error(
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 31-byte key warns; 32-byte and 33-byte keys do not warn (kills 32 -> 31/33 and < -> <=/!=/is not)
+    with caplog.at_level("WARNING", logger="maistro.auth.demo_cookie"):
+        caplog.clear()
+        DemoCookieAuthProvider(api_key="k" * 31)
+        assert len(caplog.records) == 1
+
+        caplog.clear()
+        DemoCookieAuthProvider(api_key="k" * 32)
+        assert caplog.records == []
+
+        caplog.clear()
+        DemoCookieAuthProvider(api_key="k" * 33)
+        assert caplog.records == []
+
+    # When SimpleCookie.load raises AND our cookie name is present, fail closed with AuthError
+    # rather than CredentialNotApplicable (kills L100 return True, "" -> return False, "")
+    def _broken_load(self: object, _raw: str) -> None:
+        raise ValueError("corrupt cookie header")
+
+    monkeypatch.setattr("maistro.security.auth_demo_cookie.SimpleCookie.load", _broken_load)
+    provider = DemoCookieAuthProvider(api_key="k" * 32)
+    with pytest.raises(AuthError, match="Empty demo session credential"):
+        await provider.authenticate(None, headers={"cookie": "maistro_session=corrupt"})

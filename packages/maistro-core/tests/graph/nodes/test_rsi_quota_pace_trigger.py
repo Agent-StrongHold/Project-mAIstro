@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+from pydantic import ValidationError
+
 from maistro.config.settings import (
     MaistroYamlConfig,
     ModelRateProfileConfig,
@@ -12,6 +15,7 @@ from maistro.config.settings import (
 )
 from maistro.graph.nodes import NodeContext, get_node, list_kinds
 from maistro.graph.nodes.rsi_quota_pace_trigger import (
+    RsiQuotaPaceTriggerIn,
     RsiQuotaPaceTriggerNode,
     RsiQuotaPaceTriggerOut,
 )
@@ -291,3 +295,63 @@ async def test_resolves_rate_profile_via_configured_yaml() -> None:
         assert result.output.num_cycles == 5.0
     finally:
         set_yaml_config(None)
+
+
+async def test_rsi_quota_pace_trigger_mutation_contracts() -> None:
+    # L60-L63, L79, L91-L92, L104, L106 schema defaults, validators, and class vars
+    inp = RsiQuotaPaceTriggerIn(model_alias="m", deadline_epoch_s=2000.0, time_per_cycle_s=10.0)
+    assert inp.requests_per_cycle == 1.0
+    assert inp.tokens_per_cycle == 0.0
+    assert inp.images_per_cycle == 0.0
+    assert inp.timeout_seconds == 3600
+
+    # Zero is allowed for ge=0 fields (kills ge=1), negative is rejected (kills ge=-1), 0 rejected for gt=0 (kills gt=-1)
+    zero_inp = RsiQuotaPaceTriggerIn(
+        model_alias="m",
+        deadline_epoch_s=2000.0,
+        time_per_cycle_s=0.1,
+        requests_per_cycle=0.0,
+        tokens_per_cycle=0.0,
+        images_per_cycle=0.0,
+    )
+    assert zero_inp.requests_per_cycle == 0.0
+    for bad_kwargs in (
+        {"time_per_cycle_s": 0.0},
+        {"time_per_cycle_s": -0.5},
+        {"time_per_cycle_s": 1.0, "requests_per_cycle": -0.1},
+        {"time_per_cycle_s": 1.0, "tokens_per_cycle": -0.1},
+        {"time_per_cycle_s": 1.0, "images_per_cycle": -0.1},
+    ):
+        with pytest.raises(ValidationError):
+            RsiQuotaPaceTriggerIn(model_alias="m", deadline_epoch_s=2000.0, **bad_kwargs)
+
+    out = RsiQuotaPaceTriggerOut(binding_id="b", model_alias="m", context={})
+    assert out.timeout_seconds == 3600
+    assert out.num_cycles == 0.0
+    assert RsiQuotaPaceTriggerNode.cost_hint == 0.5
+    assert RsiQuotaPaceTriggerNode.external_io is False
+
+    # L116 Mul_Div: rate_profile_resolver / now_fn are keyword-only
+    with pytest.raises(TypeError):
+        RsiQuotaPaceTriggerNode(InMemoryUsageLog(), None)  # type: ignore[misc]
+
+    # L135 Div_FloorDiv: seconds_to_deadline / time_per_cycle_s preserves fractional cycles (10 / 4 == 2.5 != 2)
+    profile = ModelRateProfile(
+        provider="groq",
+        model="unconfigured",
+        constraints=[RateConstraint(unit=LimitUnit.REQUESTS, window=LimitWindow.DAY, limit=100)],
+    )
+    node = RsiQuotaPaceTriggerNode(
+        InMemoryUsageLog(),
+        rate_profile_resolver=lambda _alias: profile,
+        now_fn=lambda: 1000.0,
+    )
+    res = await node.run(
+        {
+            "model_alias": "unconfigured",
+            "deadline_epoch_s": 1010.0,
+            "time_per_cycle_s": 4.0,
+        },
+        _ctx(),
+    )
+    assert res.output.num_cycles == 2.5

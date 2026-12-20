@@ -24,6 +24,7 @@ Acceptance coverage, each test naming the criterion it pins:
 
 from __future__ import annotations
 
+import inspect
 import json
 from collections.abc import Callable
 
@@ -682,3 +683,8 @@ def test_capabilities_layer_does_not_import_the_extensions_package() -> None:
                     if alias.name.startswith("maistro.extensions"):
                         offenders.append(f"{path.name}: import {alias.name}")
     assert offenders == []
+
+
+def test_attribution_from_install_record_enforces_keyword_only_scope_args() -> None:
+    params = inspect.signature(attribution_from_install_record).parameters
+    assert params["org_id"].kind is inspect.Parameter.KEYWORD_ONLY

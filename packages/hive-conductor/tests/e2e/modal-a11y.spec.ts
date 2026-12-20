@@ -7,8 +7,9 @@
  * something `showModal()` asks the *browser* to do. A jsdom suite would be
  * asserting against a stub of the exact behaviour in question.
  *
- * The New Mission dialog stands in for all of them (Agents Create was deleted
- * with Agents.tsx in #2273). That is the point of one shared component: a
+ * The Create DAG Pipeline dialog stands in for all of them (Agents Create was
+ * deleted with Agents.tsx in #2273 and New Mission was deleted with
+ * Missions.tsx in #2274). That is the point of one shared component: a
  * consumer cannot have its own semantics, so proving one proves the set.
  * These use only what every dialog has — a title, a close button, a backdrop.
  */
@@ -44,10 +45,10 @@ test.afterAll(async () => {
   await context.close();
 });
 
-async function openCreateMission(): Promise<Locator> {
-  await page.goto("/missions", { waitUntil: "domcontentloaded" });
+async function openCreateDag(): Promise<Locator> {
+  await page.goto("/dags", { waitUntil: "domcontentloaded" });
 
-  const create = page.getByRole("button", { name: "+ new", exact: true });
+  const create = page.getByRole("button", { name: "New +", exact: true });
   await expect(create).toBeVisible({ timeout: 15000 });
   await create.focus();
   await create.click();
@@ -67,7 +68,7 @@ test.describe("Shared modal dialog semantics", () => {
   test("it is a dialog, and its accessible name is its title", async () => {
     // The previous implementation was two anonymous <div>s: assistive
     // technology saw containers appear with nothing to announce.
-    const dialog = await openCreateMission();
+    const dialog = await openCreateDag();
 
     // `:modal` is true for exactly the dialogs `showModal()` opened — the
     // top-layer, background-inert ones. Asserting it rather than an
@@ -79,11 +80,11 @@ test.describe("Shared modal dialog semantics", () => {
     );
 
     expect(modal).toBe(true);
-    await expect(dialog).toHaveAccessibleName("New Mission");
+    await expect(dialog).toHaveAccessibleName("Create DAG Pipeline");
   });
 
   test("focus moves into the dialog and cannot leave it by keyboard", async () => {
-    const dialog = await openCreateMission();
+    const dialog = await openCreateDag();
 
     expect(await focusIsInsideTheDialog()).toBe(true);
 
@@ -98,7 +99,7 @@ test.describe("Shared modal dialog semantics", () => {
   });
 
   test("no control behind the dialog can be focused at all", async () => {
-    await openCreateMission();
+    await openCreateDag();
 
     // Not "nothing outside is focused" but "nothing outside is focusABLE" —
     // the tab-order half of this issue's definition of done. Asking each
@@ -120,7 +121,7 @@ test.describe("Shared modal dialog semantics", () => {
   });
 
   test("Escape closes it and focus returns to the control that opened it", async () => {
-    const dialog = await openCreateMission();
+    const dialog = await openCreateDag();
 
     await page.keyboard.press("Escape");
 
@@ -128,19 +129,19 @@ test.describe("Shared modal dialog semantics", () => {
     // Focus stranded on <body> is the failure a keyboard user feels: the next
     // Tab starts again at the top of the page instead of where they were.
     const restored = await page.evaluate(() => document.activeElement?.textContent?.trim());
-    expect(restored).toMatch(/\+?\s*new/i);
+    expect(restored).toMatch(/new\s*\+/i);
   });
 
   test("the close button closes it, and says what it closes", async () => {
-    const dialog = await openCreateMission();
+    const dialog = await openCreateDag();
 
-    await page.getByRole("button", { name: "Close New Mission" }).click();
+    await page.getByRole("button", { name: "Close Create DAG Pipeline" }).click();
 
     await expect(dialog).toBeHidden();
   });
 
   test("axe finds no violation in the open dialog", async () => {
-    await openCreateMission();
+    await openCreateDag();
 
     // #376: keep the complete axe rule set, including color contrast. Contrast
     // findings are palette defects to fix in the tokens, not scan noise to
