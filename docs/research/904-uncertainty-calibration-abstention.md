@@ -186,9 +186,9 @@ by design.
   frontier (thresholds × stronger-model / specialist / verifier / HITL bands, reporting
   human-intervention rate, escalation cost/latency, unnecessary escalation, and drift
   robustness) is implemented and hand-checked on synthetic destination parameters only.
-  Expected-utility improvement must be shown on real held-out tasks with measured destination
-  outcomes (#915 cascade data), and any escalation destination remains inside canonical
-  Warden/HITL/delegation authority.
+  Move to INCUBATE when expected-utility improvement is shown on real held-out tasks with
+  measured destination outcomes (#915 cascade data); any escalation destination remains
+  inside canonical Warden/HITL/delegation authority.
 
 The epic stays open until each leaf records a terminal disposition; WATCH is the honest
 terminal state today. No adoption is authorized by this note.

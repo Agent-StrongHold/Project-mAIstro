@@ -90,6 +90,7 @@ Every child research epic/leaf defines:
 | [894 — critical-zone mutation strategy](894-critical-zone-mutation-strategy.md) | M8-A14 | leaf [#894](https://github.com/Agent-StrongHold/Project-mAIstro/issues/894), epic #880 | INCUBATE |
 | [896 — coverage-guided fuzzing of parser surfaces](896-coverage-guided-fuzzing-parser-surfaces.md) | M8-A15 | leaf [#896](https://github.com/Agent-StrongHold/Project-mAIstro/issues/896), epic #880 | INCUBATE |
 | [900 — adaptive model routing, escalation, and inference economics](900-adaptive-model-routing-escalation-economics.md) | M8-B | epic [#900](https://github.com/Agent-StrongHold/Project-mAIstro/issues/900) (leaves #914–#919) | INCUBATE (family) |
+| [903 — planning, Goal decomposition, and Graph synthesis](903-planning-goal-decomposition-graph-synthesis.md) | M8-D | epic [#903](https://github.com/Agent-StrongHold/Project-mAIstro/issues/903) (leaves #925–#929) | WATCH (per leaf; D1/D4/D5 INCUBATE) |
 | [904 — uncertainty, calibration, abstention](904-uncertainty-calibration-abstention.md) | M8-E | [#904](https://github.com/Agent-StrongHold/Project-mAIstro/issues/904) (leaves #930–#933) | WATCH (per leaf) |
 | [931 — historical Run-outcome calibration](931-historical-outcome-calibration.md) | M8-E2 | leaf [#931](https://github.com/Agent-StrongHold/Project-mAIstro/issues/931), epic #904 | WATCH |
 | [905 — inference systems, open-model fleets, caching, batching, specialization](905-inference-systems-open-model-fleets-caching-batching-specialization.md) | M8-F | [#905](https://github.com/Agent-StrongHold/Project-mAIstro/issues/905) | WATCH (epic) |
@@ -111,6 +112,7 @@ Every child research epic/leaf defines:
 | [922 — adaptive context budgeting, hierarchical compression, selective omission](922-adaptive-context-budgeting.md) | M8-C3 | leaf [#922](https://github.com/Agent-StrongHold/Project-mAIstro/issues/922), epic #901 | WATCH |
 | [923 — episodic-to-semantic consolidation, temporal contradiction handling, forgetting](923-episodic-consolidation-temporal-forgetting.md) | M8-C4 | leaf [#923](https://github.com/Agent-StrongHold/Project-mAIstro/issues/923), epic #901 | WATCH |
 | [924 — provenance-, trust-, and uncertainty-aware memory selection and write suppression](924-provenance-trust-uncertainty-memory-selection.md) | M8-C5 | leaf [#924](https://github.com/Agent-StrongHold/Project-mAIstro/issues/924), epic #901 | WATCH |
+| [925 — planning-strategy benchmark: ReAct vs plan-and-execute vs canonical Graph](925-planning-strategy-benchmark.md) | M8-D1 | leaf [#925](https://github.com/Agent-StrongHold/Project-mAIstro/issues/925), epic #903 | INCUBATE |
 | [926 — automatic canonical Graph synthesis from Goals](926-graph-synthesis-from-goals.md) | M8-D2 | leaf [#926](https://github.com/Agent-StrongHold/Project-mAIstro/issues/926), epic #903 | WATCH |
 | [927 — observation-driven replanning](927-observation-driven-replanning.md) | M8-D3 | leaf [#927](https://github.com/Agent-StrongHold/Project-mAIstro/issues/927), epic #903 | WATCH |
 | [928 — bounded beam/tree/MCTS-style plan search](928-bounded-plan-search.md) | M8-D4 | leaf [#928](https://github.com/Agent-StrongHold/Project-mAIstro/issues/928), epic #903 | INCUBATE |
@@ -123,10 +125,10 @@ Every child research epic/leaf defines:
 | [893 — stateful generated API workflows](893-stateful-api-workflows.md) | M8-A | leaf [#893](https://github.com/Agent-StrongHold/Project-mAIstro/issues/893), epic #880 | GRADUATE (this seam, this scope) |
 
 Two leaves hold a GRADUATE disposition (invocation effect/idempotency stateful testing
-#882 and stateful generated API workflows #893, each scoped to its seam); seven are INCUBATE
+#882 and stateful generated API workflows #893, each scoped to its seam); eight are INCUBATE
 (execution-lifecycle state machines #881, critical-zone mutation #894, fuzzing leaf #896,
-model-routing leaves #914 and #916, plan-search leaf #928, and graph-pattern reuse leaf
-#929) and the rest are WATCH. No leaf
+model-routing leaves #914 and #916, planning benchmark leaf #925, plan-search leaf #928,
+and graph-pattern reuse leaf #929) and the rest are WATCH. No leaf
 currently holds a REJECT disposition. Dispositions are owned by
 the individual notes —
 update the note first, then this table.

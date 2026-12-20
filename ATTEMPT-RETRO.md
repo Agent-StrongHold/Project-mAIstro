@@ -1,21 +1,23 @@
-# Attempt retrospective — lane L3115 (epic #3115 decomposition)
+# Attempt retrospective — lane L2965 (slice m8-cognition-families-closeout)
 
 ## What I tried
-- Inspected job dir `/home/dev/maistro/jobs/773b50dc6c01400b99f3a65ad64ae641`: no `check-*.log` files exist (prior attempt died on a gemini provider 400 before any checks; prior `result.json` shows `checks: []`).
-- Parsed `dispatch-context.json` (37 sources): epic #3115 body/ACs, sub-issues #3123/#3124/#3125, refs #3114/#62/#53/#459/#3113.
-- Grounded every slice in code at head 0857318467: `canonical_store.py` (list_hitl_due 1271-1311, `_CANDIDATE_PAGES` L86, `TERMINAL_SETTLE_QUIET_PERIOD` L82, generic diagnostic 770-775, `terminal_recovery_event` 813-822), `fair_scan.py`, `continuation.py`, `recovery.py`, `attempt_executor.py`, ADR-081226-7248, shipped reachability in `hive-conductor/backend/routes/hitl.py:728`.
-- Wrote the two contracted deliverables only: `docs/planning/epic-3115-slices.md` + `docs/planning/epic-3115-slices.json` (5 slices; existing #3123/#3124/#3125 mapped as reconciles-with owners, plus evidence and closeout slices for epic ACs 2 and 3). No product code touched.
-- Validation: JSON contract check (5 items, exact `{"slug","title","p"}` keys, kebab slugs, P0-P3), line-anchor grep verification, `uv run python scripts/check-doc-links.py` (900 md files, 0 broken links).
+- Parsed `dispatch-context.json` (17 sources): issue #2965 body/labels/comments, epic #878, retired slice ledger recovered from git (`git show ee88989aac:docs/planning/epic-878-slices.md` — Slice 4 = M8-C #920–#924, M8-D #925–#929, M8-E #930–#933 to terminal dispositions).
+- Audited all 14 in-scope notes + README index at head `a2d6ae9cb1`: leaves #920–#931 all carry dispositions with artifacts; found 4 real gaps — README index orphans (903 epic note, 925 leaf note), #903 epic's per-leaf block stale (D1/D4/D5 WATCH vs leaf INCUBATE), #933's WATCH row without an explicit trigger.
+- Wrote `packages/maistro-rsi/tests/test_m8cde_closeout_contract.py` (+89 nodes): pins dispositions, WATCH triggers, INCUBATE next-evidence, artifact existence, index coverage, epic↔leaf agreement.
+- Fail-first: 7 failed / 79 passed / 3 skipped pre-repair (exactly the named gaps); repaired docs; then 86 passed / 3 skipped.
+- Repairs: `docs/research/README.md` (903+925 rows, INCUBATE count 7→8), `903-...md` (D1/D4/D5 → INCUBATE with leaf-note pointers), `904-...md` (#933 trigger phrased explicitly, semantics unchanged).
+- Inventory note `docs/testing/inventory-notes/2965-m8-cde-closeout-contract.md` (+89 rsi).
 
 ## What worked
-- One-shot context extraction from the cached dispatch JSON made zero GitHub API calls necessary.
-- The head already contains partial fixes (`_CANDIDATE_PAGES`, quiet period, fair_scan), so slices are framed as proof-first, matching each sub-issue's "required skipped cases cannot establish completion" language.
-- `check-doc-links.py` passed both before and after citation fixes.
+- Fail-first cycle proved the test catches the regressions it names (not fixture-pinned).
+- All 12 M8-C/D/E harness suites pass live: M8-C 214, M8-D 174, M8-E 160; 186 authority/no-maistro-import contract tests pass; `scripts/bench_graph_pattern_reuse.py` reproduces #929's INCUBATE (scaled run).
+- Gates: `ruff check .` clean, `ruff format --check .` 5070 files clean, `check-doc-links.py` 903 files 0 broken, `check-suite-inventory.py --suite packages/maistro-rsi/tests` ok (2056 collected), `check-retired-guidance.py` ok.
 
 ## What didn't
-- The prompt's "check-*.log files" do not exist for this lane — nothing to reproduce; recorded instead of guessing scanner findings.
-- Issue line refs point at develop `0c2de7f5`; two of my first-pass citations were off by ~12 lines and were corrected against the head file.
+- Two of my first-pass checkers needed fixing: WATCH test used `pytest.fail` for INCUBATE leaves (→ skip), and epic-row matching took only the first physical line of wrapped rows (→ paragraph join).
+- The prompt's "check-*.log files" do not exist in the job dir (only dispatch/manifest/events); deterministic verification evidence here is the fail-first pytest cycle above.
 
 ## What might work next
-- Supervisor: seed the 5 JSON slices into the backlog, then reconcile each against its existing GitHub owner (#3123/#3124/#3125) per `epic-3115-slices.md` §2 to avoid duplicate issues.
-- Implementation lanes: start with slice 1 (`epic-3115-fair-deadline-progress`) and slice 2 in parallel; reuse `fair_scan.py` and #459's PG harness rather than new fixtures.
+- Verifier can re-run: `uv run pytest packages/maistro-rsi/tests/test_m8cde_closeout_contract.py -q` (86 passed, 3 skipped) plus `python3 scripts/check-suite-inventory.py --suite packages/maistro-rsi/tests`.
+- Slice 2 owner (M8-A) still has index orphans `880-advanced-verification-assurance.md` and `886-workspace-noninterference.md` — out of this slice's families, untouched.
+- If epic #903's note is later reflowed, the contract test enforces leaf-note ownership; keep "token-first" row shape (`**D1 (#925) — INCUBATE.**`).
