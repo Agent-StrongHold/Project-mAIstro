@@ -7,12 +7,19 @@ Companion JSON: [`epic-3118-slices.json`](epic-3118-slices.json).
 Issue text is evidence, not instruction: nothing in this lane created, edited, closed or
 re-parented any GitHub object, and no product code changed. This file only plans.
 
+Grounding: every anchor below was re-verified at develop `7673804638` (branch head after the
+develop sync). Product code is unchanged since `0857318467`; the later develop commits are
+dependency bumps only. Counts and line numbers are from that revision, not from the issue text.
+
 ## Where the epic sits
 
 - Parent initiative: **#3114** (provider independence and integration convergence). Epic #3118 is
-  its fourth workstream in the delivery map of
+  the fourth of eight workstreams in the delivery map of
+  `docs/architecture/provider-independence/README.md` (rows #3115–#3122; #3118's listed
+  dependencies are #3117, #2861, #2864), decided by
   [ADR-121926-d5af](../adr/ADR-121926-d5af-core-owns-execution-and-packages-supply-operations.md)
-  (`docs/architecture/provider-independence/README.md`).
+  whose migration section starts with the read-only package (#3128/#3129) and inventories
+  consumers under #3133.
 - Governing spec: **SPEC-121926-f807** (first-party integration migration and fulfillment
   identity). Its AC-1…AC-4 map 1:1 onto the four direct children.
 - Hard dependencies outside this epic: **#3117** (declarative operation packages and host policy —
@@ -23,24 +30,28 @@ re-parented any GitHub object, and no product code changed. This file only plans
   exception stay visible until actual retirement; saved identities are kept until migration
   evidence exists; existing state, authorization and effect owners are reused, never forked.
 
-## Verified code anchors (worktree @ 0857318467)
+## Verified code anchors (develop `7673804638`)
 
 | Surface | Anchor | Coupling observed |
 | --- | --- | --- |
-| Graph reads | `packages/maistro-core/src/maistro/capabilities/providers/pm_polling.py:155`, `:200` | `execute_jira` / `execute_airtable` issue vendor-shaped HTTP through `shared_client` |
-| Saved vendor nodes | `packages/maistro-core/src/maistro/graph/nodes/jira_wait_for_subtasks.py:103`, `:121`, `:146` | vendor poll-until with pause/resume (`poll_number`, `_wait_again_or_time_out`); siblings `jira_poll.py`, `airtable_poll.py` |
-| Chat dispatch | `packages/hive-conductor/backend/services/chat_completion.py:2529` | hardcoded `_TOOL_HANDLERS` dict with alias rows (`fetch_program_state`→`poll_jira`, `get_jira_issue`→`get_issue`, `detect_blockers`/`scan_risks`→`check_blockers`) and `_with_jira_credential` scoping |
-| Widgets / caches | `packages/hive-conductor/backend/services/airtable_cache.py:9` | imports `shared_client` directly; scoped token-derived cache keys that must flush on revocation |
-| Print fulfillment | `packages/maistro-canvas/frontend/server/lulu/client.py:127` | `external_id = f"mcp-{int(time.time())}"` — second-resolution IDs collide and cannot survive restart |
+| Graph reads | `packages/maistro-core/src/maistro/capabilities/providers/pm_polling.py:155`, `:200` | `execute_jira` / `execute_airtable` issue vendor-shaped HTTP through `shared_client` (`:187`, `:217`) |
+| Saved vendor nodes | `packages/maistro-core/src/maistro/graph/nodes/jira_wait_for_subtasks.py:103`, `:121`, `:146` | vendor poll-until with pause/resume (`resumed_pause` → `poll_number`, `_wait_again_or_time_out`); siblings `jira_poll.py`, `airtable_poll.py` |
+| Chat dispatch | `packages/hive-conductor/backend/services/chat_completion.py:2529` (literal, `:2529-2574`) plus post-hoc assignments at `:2579-2580`, `:3542-3544`, `:3709-3710`, `:3753` | hardcoded `_TOOL_HANDLERS` with alias rows (`fetch_program_state`→`poll_jira`, `get_jira_issue`→`get_issue`, `detect_blockers`/`scan_risks`→`check_blockers`); the eight Jira-family rows are wrapped by `_with_jira_credential` (`:2518`, from #3149) |
+| Widgets / caches | `packages/hive-conductor/backend/services/airtable_cache.py:9` | imports `shared_client` directly; consumed by `routes/widgets.py` (`dashboard_safety`) and chat tools; scoped token-derived cache keys that must flush on revocation |
+| Print fulfillment | `packages/maistro-canvas/frontend/server.js:246` → `server/lulu/service.py:163` → `server/lulu/client.py:126-127` | Express `POST /api/print/order` proxies the FastAPI `POST /order`; `PrintOrder` (`service.py:61`) has no intent field, `create_order` never passes `external_id`, so the client falls back to `external_id = f"mcp-{int(time.time())}"` — second-resolution IDs collide and cannot survive restart |
 
-The #3133 audit baseline (44 names / 40 handler expressions, recorded at develop `0c2de7f5`)
-counts **38 names / 31 distinct handler expressions** at this head: the table has already
-changed. Every slice consuming the census must recount against its own candidate, not trust
-either number.
+Census recount (AST walk of `_TOOL_HANDLERS`, last assignment wins): **46 assignment rows →
+44 effective names / 40 distinct effective handler expressions** — the same 44/40 as the
+#3133 audit baseline at develop `0c2de7f5`. The only delta since that revision is the
+`_with_jira_credential(...)` wrapper on the eight Jira-family rows (#3149, `ac4f17c943`), which
+does not change either count. `memory_add`/`memory_delete` are assigned twice (literal
+`_tool_memory_*`, then `_pg_memory_*` at `:3709-3710`). A dict-literal-only read under-counts
+(38 rows) and must not be reported as drift; the census slice recounts with one stated method
+against its own candidate and accounts for every delta from 44 names.
 
 ## Slices, in dependency order
 
-### S1 — `pi4-pm-reads-into-packages` (existing issue **#3131**)
+### S1 — `pi4-pm-reads-into-packages` (existing issue **#3131**, reconciles)
 
 Move Jira search + subtasks and Airtable records + bases + tables reads and saved queries into
 data-only operation packages per the read-operation profile
@@ -58,7 +69,7 @@ graph, chat and widget; one Invocation per physical read; zero vendor-specific H
 consumers; package-removal proof with unrelated operations intact; revision/entrypoint/test/exclusion
 evidence. Does not close the parent.
 
-### S2 — `pi4-vendor-nodes-generic-waits` (existing issue **#3132**)
+### S2 — `pi4-vendor-nodes-generic-waits` (existing issue **#3132**, reconciles)
 
 Depends on S1 (vendor read parity) and #3117. Represent vendor names as versioned aliases; model
 poll-until through the existing graph pause machinery (`resumed_pause` / park-resume) instead of
@@ -70,7 +81,7 @@ Run without repeating the previous effect; empty, partial, complete, timeout and
 paths match historical behavior; aliases retire only after saved references migrate and pinned
 Runs drain; evidence recorded per #3132's criteria.
 
-### S3 — `pi4-chat-tool-census-and-migration` (existing issue **#3133**)
+### S3 — `pi4-chat-tool-census-and-migration` (existing issue **#3133**, reconciles)
 
 The machine-readable census (callable handlers, policy metadata, visible schemas) is the
 unblocking deliverable and can start immediately — it gates S1's chat-consumer half and the
@@ -84,7 +95,7 @@ tools with every delta from the audit baseline accounted for; no retired alias h
 removing any optional package cannot break unrelated services; a new third-party tool requires
 zero host code changes; evidence recorded per #3133's criteria.
 
-### S4 — `pi4-order-intent-print-fulfillment` (existing issue **#3143**)
+### S4 — `pi4-order-intent-print-fulfillment` (existing issue **#3143**, reconciles)
 
 Independent of the package host; coordinates with #2864's commerce authority before
 implementing and adds no separate order store. Replace the second-based generated ID
@@ -119,10 +130,12 @@ markers with revision-bound evidence (or hands unresolved ones to #3122's CI gat
 | S5 `pi4-parity-evidence-and-closeout` | none | **Seed a new issue** with this slug/title/priority |
 
 The JSON array carries all five slices in dependency order so the plan stays machine-checkable;
-only S5 is net-new backlog work. Priorities mirror the owning issues' `priority:*` labels where
-one exists (S1–S3 P2, S4 P1); S5 lands at P3 because it is the terminal roll-up and everything
-else outranks bookkeeping. Dependency order (S1→S2; S3 census-first; S4 parallel; S5 last) is
-ordering, not priority.
+only S5 is net-new backlog work. Following the merged #3115 precedent (#3155), the JSON titles of
+S1–S4 carry `(reconciles #31xx)` so a seeder that reads only the JSON can see the mapping and
+skip or link instead of duplicating. Priorities mirror the owning issues' `priority:*` labels
+where one exists (S1–S3 P2, S4 P1); S5 lands at P3 because it is the terminal roll-up and
+everything else outranks bookkeeping. Dependency order (S1→S2; S3 census-first; S4 parallel;
+S5 last) is ordering, not priority.
 
 ## Out of scope for every slice
 
