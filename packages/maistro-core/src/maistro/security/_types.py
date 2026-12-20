@@ -112,6 +112,49 @@ class WardenVerdict:
     reasoning_trace: str | None = None
 
 
+@dataclass(frozen=True)
+class SequenceFinding:
+    """One aggregate finding over a tool-result window (epic #906, #2985).
+
+    ``view`` names the reading of the window the canonical detector was handed
+    (``joined``, ``spaced`` or ``compact``); ``source`` is the shipped detector
+    that produced it (``warden`` or ``pii``); ``flag`` is that detector's own
+    flag description or PII type -- the sequence scanner mints none. ``blocked``
+    mirrors :class:`WardenVerdict.blocked`: only a Warden reject-pattern hit sets
+    it. ``contributing`` indexes the scanned fragments (in window order) whose
+    text the finding touches; a Warden finding carries no offsets, so it names
+    every fragment it was shown.
+    """
+
+    view: str
+    source: str
+    flag: str
+    confidence: float
+    blocked: bool = False
+    contributing: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class SequenceVerdict:
+    """Outcome of one sequence scan: what the canonical detectors saw in aggregate.
+
+    It records verdicts and fragment indexes only -- never content -- for the
+    same reason ``AuditEntry`` bars scanned text: a finding must not become a
+    second copy of the secret it reports. ``policy_version`` is the canonical
+    Warden mechanism version, because every finding is produced by it or by the
+    canonical PII scanner; the sequence layer is a reading of the window, not a
+    second policy.
+    """
+
+    clean: bool = True
+    blocked: bool = False
+    findings: tuple[SequenceFinding, ...] = ()
+    fragment_count: int = 0
+    scanned_bytes: int = 0
+    truncated: bool = False
+    policy_version: str = ""
+
+
 @dataclass
 class SentinelVerdict:
     allowed: bool = True
@@ -138,6 +181,10 @@ class GateResult:
     locked_until: str = ""
     account_disabled: bool = False
     clarifying_questions: tuple[ClarifyingQuestion, ...] = ()
+    # Observe-only aggregate verdict over the caller's tool-result window. Set
+    # only when the Sentinel was built with a sequence scanner; it never
+    # changes ``blocked`` or the sanitized text (epic #906, #2985).
+    sequence_verdict: SequenceVerdict | None = None
 
 
 @dataclass

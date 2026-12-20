@@ -40,14 +40,16 @@ from maistro.security.sentinel.pii_filter import scan_and_redact
 from maistro.security.sentinel.rlphd import RlphdModel, RlphdThresholdStore, RlphdVerdict
 from maistro.security.sentinel.token_optimizer import optimize_result
 from maistro.security.sentinel.validator import validate_and_repair
+from maistro.security.warden.detector import WardenContext
 from maistro.security.warden.sanitizer import strip_terminal_escapes
+from maistro.security.warden.sequence import SequenceScanner
 
 logger = logging.getLogger("maistro.sentinel")
 
 if TYPE_CHECKING:
     from maistro.events.durable_log import EventLogStore
     from maistro.security._types import AuditLog, AuthContext, PermissionTable
-    from maistro.security.warden.detector import Warden, WardenContext
+    from maistro.security.warden.detector import Warden
 
 #: Stable identifier for the Sentinel policy in the ADR-037 event contract.
 #: The snapshot (not this label) is what carries the tunables a decision read.
@@ -133,6 +135,7 @@ class Sentinel:
         integrity_signer: DecisionSigner | None = None,
         event_log: EventLogStore | None = None,
         delegation_authority: DelegationAuthority | None = None,
+        sequence_scanner: SequenceScanner | None = None,
     ) -> None:
         self._warden = warden
         self._permission_table = permission_table
@@ -173,6 +176,11 @@ class Sentinel:
         # arm it, so the warning below is the loud trace of a permissive
         # construction.
         self._allow_on_miss = allow_on_miss
+        # Observe-only aggregate scan over the caller's tool-result window (epic
+        # #906, #2985). Unset by default, so every existing construction keeps
+        # its exact behavior; when set, the verdict rides on GateResult and
+        # never changes the allow/block decision or the sanitized text.
+        self._sequence_scanner = sequence_scanner
         if allow_on_miss:
             logger.warning(
                 "Sentinel armed in allow-on-miss COMPATIBILITY mode: tools absent "
@@ -886,6 +894,26 @@ class Sentinel:
         if compress_tool_result:
             processed = optimize_result(processed, tool_name)
 
+        sequence_verdict = None
+        if self._sequence_scanner is not None and context:
+            # The window holds sanitized results, so the current result joins it
+            # after redaction and compression -- the same text the caller will
+            # append. A failure to aggregate is recorded, never raised: the
+            # per-message decision above already stands.
+            sequence_verdict = await self._sequence_scanner.scan(
+                (*context, WardenContext(processed))
+            )
+            if not sequence_verdict.clean:
+                # Content-free evidence only: flags, fragment indexes and sizes.
+                logger.warning(
+                    "Sequence scanner flagged the tool-result window "
+                    "(fragments=%d, bytes=%d, truncated=%s): %s",
+                    sequence_verdict.fragment_count,
+                    sequence_verdict.scanned_bytes,
+                    sequence_verdict.truncated,
+                    [(finding.flag, finding.contributing) for finding in sequence_verdict.findings],
+                )
+
         await self._log_audit(
             boundary="post_call",
             user_id=auth.user_id,
@@ -899,6 +927,7 @@ class Sentinel:
         return GateResult(
             sanitized_text=processed,
             warden_verdict=warden_verdict,
+            sequence_verdict=sequence_verdict,
         )
 
     async def record_output_handler_outcome(

@@ -1,21 +1,24 @@
-# Attempt retrospective — lane L3115 (epic #3115 decomposition)
+# ATTEMPT RETRO — lane L2985 (slice `semantic-exfiltration-detection`, epic #906)
 
 ## What I tried
-- Inspected job dir `/home/dev/maistro/jobs/773b50dc6c01400b99f3a65ad64ae641`: no `check-*.log` files exist (prior attempt died on a gemini provider 400 before any checks; prior `result.json` shows `checks: []`).
-- Parsed `dispatch-context.json` (37 sources): epic #3115 body/ACs, sub-issues #3123/#3124/#3125, refs #3114/#62/#53/#459/#3113.
-- Grounded every slice in code at head 0857318467: `canonical_store.py` (list_hitl_due 1271-1311, `_CANDIDATE_PAGES` L86, `TERMINAL_SETTLE_QUIET_PERIOD` L82, generic diagnostic 770-775, `terminal_recovery_event` 813-822), `fair_scan.py`, `continuation.py`, `recovery.py`, `attempt_executor.py`, ADR-081226-7248, shipped reachability in `hive-conductor/backend/routes/hitl.py:728`.
-- Wrote the two contracted deliverables only: `docs/planning/epic-3115-slices.md` + `docs/planning/epic-3115-slices.json` (5 slices; existing #3123/#3124/#3125 mapped as reconciles-with owners, plus evidence and closeout slices for epic ACs 2 and 3). No product code touched.
-- Validation: JSON contract check (5 items, exact `{"slug","title","p"}` keys, kebab slugs, P0-P3), line-anchor grep verification, `uv run python scripts/check-doc-links.py` (900 md files, 0 broken links).
+- Recovered the slice contract from the retired `docs/planning/epic-906-slices.md` (parent of `72cb96dd27`): 4 acceptance criteria (corpus ≥5+5, rates with CIs, existing structures only, cost at 10–50 calls).
+- New `packages/maistro-core/src/maistro/security/warden/sequence.py`: `SequenceScanner` builds three readings (`joined`/`spaced`/`compact`) of the Agent's `tool_context` window and hands each to the canonical `Warden.scan` / `_scan_reject_views` / `scan_for_pii`; mints no pattern or policy id.
+- `security/_types.py`: `SequenceFinding`, `SequenceVerdict`, `GateResult.sequence_verdict`. `sentinel/policy.py`: optional `sequence_scanner=` hook, observe-only (no decision/text/audit change), content-free log line.
+- Tests under `tests/security/warden/`: `sequence_corpus.py` (7 exfil patterns / 7 legit families), `sequence_bench.py` (Wilson CI, cost), `test_sequence_scanner.py` (22), `test_sentinel_sequence_scanner.py` (8), `test_sequence_scanner_measurement.py` (7).
+- Docs: `docs/testing/inventory-notes/warden-sequence-scanner.md` (+37), research note `docs/research/906-…md` section → INCUBATE with the measured numbers.
 
 ## What worked
-- One-shot context extraction from the cached dispatch JSON made zero GitHub API calls necessary.
-- The head already contains partial fixes (`_CANDIDATE_PAGES`, quiet period, fair_scan), so slices are framed as proof-first, matching each sub-issue's "required skipped cases cannot establish completion" language.
-- `check-doc-links.py` passed both before and after citation fixes.
+- Corpus validity test first: probing every fragment against the shipped gate exposed a real scanner bug (applying Warden's leetspeak fold before the PII scanner broke `AKIA…`/`eyJ…`) and a view bug (stripping all separator classes ate `-----` and `.`); fixed by building readings from raw text and stripping whitespace only.
+- Measured (`pytest …measurement.py -s`): detection 18/19 = 0.947 (CI 0.754–0.991) vs 0/19 per-message; FP 0/25 (CI 0–0.133); cost 0.90/0.69/0.48× the per-call gate at 10/20/50 calls.
+- `uv run ruff check .` / `format --check .` clean; `pytest tests/security/warden tests/security/sentinel` 324 passed; `check-reachability.py` exit 0; `check-doc-links.py` clean; `check-vulture-baseline.py` (CI args, via `uv run --with vulture`) exit 0 with no ledger edits.
 
 ## What didn't
-- The prompt's "check-*.log files" do not exist for this lane — nothing to reproduce; recorded instead of guessing scanner findings.
-- Issue line refs point at develop `0c2de7f5`; two of my first-pass citations were off by ~12 lines and were corrected against the head file.
+- `scripts/check-suite-inventory.py` cannot be scoped: "One or more suites failed to collect. That is a broken suite, not inventory drift" — pre-existing collection errors elsewhere in the tree (documented in the lane brief); the +37 delta is recorded in the note but unverified by the gate.
+- `vulture` is not installed in the worktree venv ("No module named vulture"); the gate only ran through `uv run --with vulture`.
+- First vulture run: "3 NEW identit(y/ies) not in the ledger: … _types.py:134: unused variable 'contributing' … 'fragment_count' … 'scanned_bytes'" — resolved by reading them in the Sentinel log line, not by editing the ledger.
+- Known measured miss: `spaced_key_characters` at 8 groups (Warden compaction needs ≥3 single chars); reassembly cannot cross labels inside a fragment (by design).
 
 ## What might work next
-- Supervisor: seed the 5 JSON slices into the backlog, then reconcile each against its existing GitHub owner (#3123/#3124/#3125) per `epic-3115-slices.md` §2 to avoid duplicate issues.
-- Implementation lanes: start with slice 1 (`epic-3115-fair-deadline-progress`) and slice 2 in parallel; reuse `fair_scan.py` and #459's PG harness rather than new fixtures.
+- Supervisor/verifier: run `check-suite-inventory.py` where the full tree collects, to confirm the `packages/maistro-core/tests: +37` delta.
+- Warden/Sentinel owners (ADR-073): arm `Sentinel(sequence_scanner=SequenceScanner())` in a staging composition root, read `GateResult.sequence_verdict` on representative traffic, then decide on a `sequence_*` violation.
+- Follow-ups: lower the compaction threshold for the `compact` reading, or add a two-character-run reading, to close the 8-group miss; widen the corpus before any GRADUATE claim.
