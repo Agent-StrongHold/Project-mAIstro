@@ -591,6 +591,13 @@ members = [
     "extensions/reference-greeter",
     "extensions/reference-gallery/packages/*",
 ]
+# The Workshop frontend is a Node package, not a Python one: it has no
+# pyproject.toml and must not be treated as a workspace member. Excluded so
+# `packages/*` keeps meaning "Python packages" (uv refuses a member dir that
+# lacks a pyproject.toml).
+exclude = [
+    "packages/maistro-workshop",
+]
 
 # Workspace-root sources are inherited by every member, so a member depending on
 # e.g. maistro-core gets the local checkout rather than an index lookup for a

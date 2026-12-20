@@ -1,0 +1,30 @@
+{
+  "//": "Root pyright config so pi-lens/pyright resolves every workspace package's imports from the git root. Each package uses a src/ layout; without extraPaths pyright reports 'unknown import symbol' for every cross-package import (maistro.*, maistro_server.*, maistro_canvas.*, ...). hive-conductor/backend is deliberately absent: it is a flat-layout app being retired, not a package, and its imports only resolve with backend/ itself on sys.path.",
+  "pythonVersion": "3.12",
+  "pythonPlatform": "Linux",
+  "extraPaths": [
+    "packages/maistro-core/src",
+    "packages/maistro-server/src",
+    "packages/maistro-turing/src",
+    "packages/maistro-canvas/src",
+    "packages/maistro-bootstrap/src",
+    "packages/maistro-registry/src",
+    "packages/maistro-evolve/src",
+    "packages/maistro-rsi/src",
+    "packages/maistro-design/src",
+    "packages/maistro-ext-sdk/src",
+    "packages/maistro-ext-harness/src",
+    "packages/maistro-workshop/src"
+  ],
+  "exclude": [
+    "**/__pycache__",
+    "**/node_modules",
+    "**/mutants",
+    "**/benchmarks/third_party",
+    "packages/hive-conductor/backend",
+    "packages/maistro-workshop/frontend/dist",
+    "packages/maistro-workshop/frontend/node_modules"
+  ],
+  "reportMissingImports": "warning",
+  "reportMissingTypeStubs": "none"
+}
