@@ -343,3 +343,47 @@ uv run python -c "import sys, pytest; sys.set_coroutine_origin_tracking_depth(25
   `packages/*/src --min-confidence 60 --exclude '*/third_party/*'` 1195→1195,
   stale-baselines 3 artifacts ok, provenance re-derivation verified ×3,
   ratchet-provenance 60 consumers, doc links, backlog — all exit 0.
+
+### Round 9 (develop sync to current `eebe672ba4` + full re-validation at the merged head): conflict resolved, every acceptance evidence re-proven at `5e5dbb9594`
+
+The worktree held an in-progress, uncommitted merge of `origin/develop`
+`0857318467` with exactly one conflicted file (`ATTEMPT-RETRO.md`, UD: ours
+modified, theirs deleted). Committed that resolution (`e0ec454283`), then a
+fresh fetch showed develop had advanced to `eebe672ba4` (#3162–#3186 dep bumps
++ #2966 research docs); merged it (`5e5dbb9594`), resolving the new add/add
+conflict on `ATTEMPT-RETRO.md` per house pattern (round-8 retro primary, the
+L2966 retro as appendix). `git merge-base --is-ancestor origin/develop HEAD`
+true; `git diff --numstat origin/develop HEAD -- quality/` empty (ledgers
+byte-identical to develop, 0 rows lost); the develop sync touched none of the
+#2876 files (`git diff --cached --stat` over the seven was empty at merge
+time), so the production fix is byte-identical to round 8's validated content.
+No `check-*.log` files existed in this round's job directory (driver claim
+unverifiable; recorded, not guessed) — all checks below executed in-lane.
+
+Re-validation at `5e5dbb9594` (all exit 0 unless noted):
+
+- `uv run ruff check .` / `ruff format --check .` — clean.
+- Structural tests with live scratch PG (`maistro-2876-pg:5442`, `issue2876_r9`,
+  migrated through r080; all three DSN env vars set): the 17 structural tests —
+  **17 passed** (`test_engine_loop_retirement.py` 12 + `test_receipt_write_unwind.py` 5,
+  including the live-PG force-termination test that skips without `MAISTRO_TEST_PG_DSN`).
+- Battery neighborhood, one process, documented shape (`PYTHONASYNCIODEBUG=1` +
+  `sys.set_coroutine_origin_tracking_depth(25)`, `packages/maistro-core/tests/tasks`
+  + named hive file): **925 passed, 1 skipped, RC 0** — ×2 runs (54.49s, 47.53s),
+  both with **0 `Connection._cancel` occurrences, 0 "never awaited", 0
+  unraisables, 0 unclosed, 0 non-checked-in** (`/tmp/2876-battery-r9.log`, `-r9-2.log`;
+  the only printed warning is the unrelated anyio `CallSpec2` deprecation).
+- Coverage-unit producer's exact core-leg argv (`PYTHONPATH` four-package
+  prepension, `REQUIRE_AUTH=false MAISTRO_DRY_RUN=1`, `coverage run --branch
+  --source=packages/maistro-core/src/maistro -m pytest packages/maistro-core/tests
+  --timeout=30 -q`, no PG DSN): **21043 passed, 1507 skipped, 9 xfailed, RC 0,
+  23:01** (`/tmp/2876-coverage-core-r9.log`) → `coverage xml` → **diff-coverage
+  gate vs the real base `origin/develop`: exit 0** — "every measured file this
+  change touches is at or above 90% lines / 80% branch arcs" (the two test
+  files exempt by declaration). This is the branch's own changed-file proof
+  prior retros flagged as missing; re-proven at the new base.
+- Gates with CI argv: vulture `packages/*/src --min-confidence 60
+  --exclude '*/third_party/*'` 1256→1256, suite inventory 21 suites ok, radon
+  122→122, doc links, backlog consistency, test-duplicates 0, stale-baselines
+  3 artifacts ok, provenance verify (reachability/model-egress/golden manifest
+  reproduce) — all exit 0.
