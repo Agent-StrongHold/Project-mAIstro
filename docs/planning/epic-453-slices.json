@@ -1,0 +1,7 @@
+[
+  {"slug": "epic-453-root-child-attachment", "title": "Attach the twelve declared children to the native graph", "p": "P0"},
+  {"slug": "epic-453-closure-guard-hardening", "title": "Fail the closure guard closed on missing native child links", "p": "P0"},
+  {"slug": "epic-453-progress-report-cadence", "title": "Per-milestone progress report template and first instance", "p": "P1"},
+  {"slug": "epic-453-rule-enforcement-coverage", "title": "Map the 21 sequencing rules to gates and enforce roadmap extent", "p": "P1"},
+  {"slug": "epic-453-roadmap-authority-map", "title": "Single-source the roadmap authority map in-repo", "p": "P2"}
+]

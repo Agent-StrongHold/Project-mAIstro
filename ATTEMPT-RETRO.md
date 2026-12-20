@@ -1,27 +1,27 @@
-# ATTEMPT RETRO — issue #2861 (Workshop core protocols), lane L2861
+# Attempt retrospective — epic-453 decomposition lane (auto-453-453-decomposition)
+
+Note: this file supersedes the prior lane's retro carried at head 83b9d032 (issue #2861,
+merged); that content remains in git history at that commit.
 
 ## What I tried
-- Resolved the preserved develop sync conflict (`ATTEMPT-RETRO.md`), committed merge of `f5bf1e6b1d`, fetched and merged `origin/develop` (`48254f8d24`), and verified `quality/*.json` against `origin/develop`.
-- Reproduced all 10 failed PR #2874 CI checks locally and fixed every root cause without weakening gates or amending ratchet ledgers:
-  - Enumeration coverage + `exact-debt-ledger`: added `maistro.workshop` to `CORE_PUBLIC_SURFACE` in `scripts/verify-wheel-imports.py`.
-  - Contract markers + `exact-debt-ledger`: added module/function `@pytest.mark.contract("boundary"|"behavioral")` markers on tests cited by `ADR-121326-2861`.
-  - Radon + Xenon: refactored `manifest.py` (`_parse_ui`, `_parse_ui_contribution`) and `runtime.py` (`compose_adaptive`) below CC 10; also aligned manifest `ui` widget/view id max length to 64 chars (Codex P2 #7).
-  - Pyright: added `parse_host_surface()` in `workshop/model.py` and used it in `registry.py`, `sqlite_store.py`, and `pg_store.py` (0 pyright errors in all touched files).
-  - Formal conformance (`check-m1-convergence-freeze.py`): documented `M1 product-local projection: Workspace` (and `Template` on `*TemplateStore`) on the 8 workshop store/protocol classes.
-  - Acceptance state (`check-ac-state.py`): added `**AC-1**..**AC-4**` and `ac-modules:` to `ADR-121326-2861`, marked tests with `@pytest.mark.ac(...)`, and made `tests/conformance/_legs.py` honor `MAISTRO_TEST_PG_DSN` alongside `MAISTRO_TEST_DATABASE_URL` so PG legs run in `quality-acceptance`.
-  - Coverage gate: added `test_workshop_conformance.py` to `coverage-postgres` in `.github/workflows/quality.yml` (+ updated `tests/fixtures/ci_quality_obligations.json`), added boundary-model and >64-char id tests (+2), and recorded `docs/testing/inventory-notes/2861-ci-gate-repair-and-model-bounds.md`.
+- Read job dir `/home/dev/maistro/jobs/37bf6ad6f8cd4925a2977bdcf9548f4b/`: manifest, state, dispatch-context.json (166 API calls, 139 sources); extracted issue #453 body, 13 comments, timeline (closed 2026-10-23, reopened 2026-10-24), and the 23-item native sub_issues payload.
+- Verified landed lineage at head `83b9d032`: closure guard (`scripts/check-closure-targets.py`, `.github/workflows/ci.yml:316`), ADR-080/SPEC-242 + `test_sharing.py` (PR #2163); confirmed PR #2230's metadata gate absent on this head.
+- Read child #2503's body (verified hierarchy-drift audit + Deliverables A/B/C) and programs #160/#412 states to ground slices in existing owner issues.
+- Categorized the 23 native children of #453 by set-difference against the 12 body-declared children: 5 attached, 7 missing, 16 misplaced (+1 unresolvable parent #2884).
+- Wrote `docs/planning/epic-453-slices.md` (5 slices, dependency order, per-slice scope + acceptance criteria + terminal condition) and `docs/planning/epic-453-slices.json`.
+- Validated: pytest closure-guard suite, check-backlog-consistency, check-doc-links, ruff check/format; JSON shape asserted programmatically.
 
 ## What worked
-- `check-ratchet-provenance.py` (all 9 delegated ratchets), `check-shipped-surface-truth.py --require-clean`, and `check-vulture-baseline.py` (CI argv: 1196 -> 1195, 0 unclassified) all exited 0.
-- `check-radon-baseline.py` (124 -> 124, 0 new), `xenon` (0 workshop/manifest findings, 0 module/avg violations), `check_enumerations.py`, `check-contract-markers.py`, `check-m1-convergence-freeze.py --base origin/develop`, `check-formal-oracle-independence.py`, `check-durable-table-inventory.py` (139 tables), `check-doc-links.py`, and `maistro-registry validate --strict` all exited 0.
-- `ruff check .`, `ruff format --check .`, `mypy --strict` (12 touched files, 0 errors), and `pyright` (0 errors on all touched files) all passed.
-- Real PostgreSQL 18 runs: 168/168 passed (`MAISTRO_REQUIRE_PG_LEGS=1`) with `check-diff-coverage.py --base origin/develop` passing all 13 measured files (>= 90% lines / >= 80% branches); `ac_outcome_plugin` with `MAISTRO_TEST_PG_DSN` only passed 111/111 (`ADR-121326-2861/AC-1..AC-4` all `reachable`, `run_mandate` rc=0).
-- `check-suite-inventory.py` matched `maistro-core` (21080), `hive-conductor` (5550), and `tests/` (7379); 248 passed across hive module registry, CI split, coverage topology, and durable-table tests.
+- House style matched by studying `docs/planning/epic-15-slices.md` / `epic-948-slices.md` first; JSON matches the exact {"slug","title","p"} contract (5 items, asserted).
+- All gates green after the change: 63 passed (closure-guard tests), backlog OK (167 items), doc-links 0 broken over 4037 files, ruff clean, 8059 files formatted.
+- `git status --short` shows exactly the two new docs — the allowed diff; no product code touched.
 
 ## What didn't
-- Full-repo `pyright` reported 24 vs baseline 23 locally because this worktree venv (`--extra dev`) omits `maistro_bootstrap` (`cli/_install.py:19`, untouched; CI installs `--all-extras`); 0 errors in any touched file.
-- Hosted `DevSkim: queued` and full multi-producer CI coverage merge could not be executed locally.
+- No `check-*.log` verifier files exist in the job directory (deterministic checks were not run by the driver) — baseline evidence was therefore collected by executing the battery myself.
+- Lane base `0857318` is ahead of the local `origin/develop` and not an ancestor of head `83b9d032`; worked strictly at the assigned head, did not fast-forward (37 commits behind origin/develop locally).
+- #2884's declared parent is not in the dispatch snapshot — recorded as "verify, do not guess" inside Slice 1 instead of inventing an edge.
 
 ## What might work next
-- Re-run hosted CI on PR #2874 at this head to verify all 10 previously failed checks plus `DevSkim` turn green.
-- Follow-up #2862 (shell/host split): wire `services.home_layouts` onto `WorkspaceLayoutStore` so the protocol gains a hive production consumer.
+- Slice 1 (`epic-453-root-child-attachment`) can dispatch immediately: 7 native attachments + reparenting per the doc, dry-run first, idempotence proven by second-run no-op.
+- Slice 2 should start from #2503's Deliverable C-2/C-3 text and the 404→empty finding in `check-closure-targets.py`; fixtures listed in the slice plan.
+- Supervisor: validate `epic-453-slices.json`, seed the 5 slices into the backlog; owner reviews PR.
