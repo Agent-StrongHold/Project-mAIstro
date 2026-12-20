@@ -256,3 +256,60 @@ on ≥3 GPU classes, with observed acceptance. **REJECT** this leaf if real
 marketplace availability at verified price bases never approaches the modeled
 levels, or if deposit/billing risk proves unpriceable. No adoption is
 authorized by this note.
+
+## Slice dispatch record — #2978 `gpu-marketplace-hardware-validation` (2026-12-20)
+
+Slice #2978 (epic #905) assigns this leaf's open acceptance criteria
+(AC3/AC5/AC7) to a dedicated dispatch. Its ledger
+(`docs/planning/epic-905-slices.json`, slice 4) was retired from the tree with
+the other epic planning ledgers (#3092); the slice prose quoted here is
+recovered from git history at `98ed831603`. This record is the slice's
+repo-level deliverable; it changes no disposition and authorizes nothing.
+
+**Access limitations of this dispatch (slice AC1's second branch).** The
+measured branch — the procedure against ≥3 distinct real GPU classes — was
+again unavailable: this lane holds no GPU hardware, no marketplace account,
+no rental budget, and no recorded operator approval, and the leaf's own trust
+controls (explicit operator approval before any rental, billing cap fails
+closed) forbid provisioning to obtain it. Per AC3's honesty rule — the
+fallback the slice acceptance itself defines — **no measured results are
+claimed by this dispatch**, and no number in this note or in
+`docs/benchmarks/gpu-rental-arbitrage-baseline.json` may be cited as hardware
+evidence. The measured branch additionally depends on slice 1's
+Invocation-replay corpus for pinned workloads; the fallback branch consumes
+none of it.
+
+**Go/no-go and the AC7 answer stand, unchanged (slice AC2/AC7).** No rental,
+deposit, or spending occurred and none is authorized: there is no recorded
+operator approval, so the no-go state is not merely a recommendation but the
+only legal state of this dispatch. Because the dispatch produced zero new
+evidence, there are no disposition updates to publish beyond this record:
+go/no-go remains **NO-GO**, #934 does **not** move WATCH → INCUBATE (there is
+no hardware-utilization evidence to satisfy its trigger), #2121's reconciled
+closeout (2026-12-01, PR #2569) stands, and the INCUBATE preconditions
+emitted by the harness are byte-for-byte the ones above. The 22 h/day and
+24 h/day annual TCO tables remain simulation-only (`data_class: simulation`);
+accepted-outcome/$, supervising-hour, and confidence intervals remain absent
+because there are no observed tasks, and none are invented here.
+
+**Failure injection on faithfully reproduced conditions (slice scope 3).**
+The seven injected modes (preemption, stale offer, unavailable host, OOM,
+model mismatch, invalid price, billing cap) ran in the offline replay — the
+leaf's "faithfully reproduced" branch — reusing the existing suite with no
+duplicate work and no authority widening: no new egress, no second ranking
+path, `quality/model-egress.json` unread and unwritten.
+
+**Structural validation evidence (run at head `a2d6ae9cb1`).** The slice's
+schemas-and-no-network acceptance held exactly as pinned:
+
+- `uv run pytest tests/test_bench_gpu_rental_arbitrage.py -q` → **68 passed**
+  (offer/capability schema contract, ranking, failure injection, annual
+  sensitivity at 22/24 h, determinism, AST-pinned no-network property,
+  explicit no-go disposition);
+- `uv run python scripts/check-foreign-harness-egress.py` → exit 0;
+- `uv run python scripts/bench_gpu_rental_arbitrage.py --tasks-per-class 40
+  --seed gpu-arb-v1 --hours both` (the manual workflow's canonical arguments)
+  → output semantically identical to the stored baseline; two consecutive
+  runs byte-identical (determinism holds outside the test fixture too);
+- `uv run ruff check` / `ruff format --check` on the leaf's script, tests,
+  and gate → clean.

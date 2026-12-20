@@ -1,21 +1,21 @@
-# Attempt retrospective — lane L3115 (epic #3115 decomposition)
+# Attempt retrospective — lane L2978 (slice #2978, gpu-marketplace-hardware-validation)
 
 ## What I tried
-- Inspected job dir `/home/dev/maistro/jobs/773b50dc6c01400b99f3a65ad64ae641`: no `check-*.log` files exist (prior attempt died on a gemini provider 400 before any checks; prior `result.json` shows `checks: []`).
-- Parsed `dispatch-context.json` (37 sources): epic #3115 body/ACs, sub-issues #3123/#3124/#3125, refs #3114/#62/#53/#459/#3113.
-- Grounded every slice in code at head 0857318467: `canonical_store.py` (list_hitl_due 1271-1311, `_CANDIDATE_PAGES` L86, `TERMINAL_SETTLE_QUIET_PERIOD` L82, generic diagnostic 770-775, `terminal_recovery_event` 813-822), `fair_scan.py`, `continuation.py`, `recovery.py`, `attempt_executor.py`, ADR-081226-7248, shipped reachability in `hive-conductor/backend/routes/hitl.py:728`.
-- Wrote the two contracted deliverables only: `docs/planning/epic-3115-slices.md` + `docs/planning/epic-3115-slices.json` (5 slices; existing #3123/#3124/#3125 mapped as reconciles-with owners, plus evidence and closeout slices for epic ACs 2 and 3). No product code touched.
-- Validation: JSON contract check (5 items, exact `{"slug","title","p"}` keys, kebab slugs, P0-P3), line-anchor grep verification, `uv run python scripts/check-doc-links.py` (900 md files, 0 broken links).
+- Parsed `dispatch-context.json` (17 sources): slice issue #2978 body/2 comments, epic #905, #459/#3114/#3115/#3123. No `check-*.log` files exist in the job dir (driver ran no deterministic checks; prior result.json shows rate-limit death with `checks: []`).
+- Recovered the retired slice prose from git history (`git show 98ed831603:docs/planning/epic-905-slices.md`, slice 4) since the ledger was deleted by #3092 — the issue body itself points at the retired file.
+- Read issue #2121 (read-only gh): leaf is CLOSED (2026-12-01 reconciled closeout, PR #2569 merged, head `b37c69ace1`); its AC3 carries the same access-limitation fallback the slice AC1 references.
+- Ran the slice's structural battery at head `a2d6ae9cb1`: `uv run pytest tests/test_bench_gpu_rental_arbitrage.py -q` → 68 passed; `uv run python scripts/check-foreign-harness-egress.py` → exit 0; bench at canonical workflow args (`--tasks-per-class 40 --seed gpu-arb-v1 --hours both`) reproduces `docs/benchmarks/gpu-rental-arbitrage-baseline.json` semantically; two runs byte-identical; ruff check/format clean on the leaf files.
+- Wrote the slice's one missing deliverable: a dated slice-dispatch record appended to `docs/research/2121-gpu-rental-arbitrage.md` (access limitations of this dispatch = AC1's fallback branch; go/no-go stands NO-GO with no disposition update; AC7 answer: #934 stays WATCH; no spending/operator approval; failure injection ran on faithfully reproduced offline conditions).
+- Re-ran doc gates after the edit: check-doc-links (902 files, 0 broken), check-retired-guidance, check-shipped-surface-truth → all exit 0. No test additions, so no inventory-notes delta was required.
 
 ## What worked
-- One-shot context extraction from the cached dispatch JSON made zero GitHub API calls necessary.
-- The head already contains partial fixes (`_CANDIDATE_PAGES`, quiet period, fair_scan), so slices are framed as proof-first, matching each sub-issue's "required skipped cases cannot establish completion" language.
-- `check-doc-links.py` passed both before and after citation fixes.
+- All slice-AC structural evidence already existed and held at head: 68 structural tests, AST no-network pin, egress gate, byte-identical baseline regeneration.
+- The fallback branch is not a loophole: #2121's AC3 and the slice AC1 both define it, so a doc-only record is a real acceptance path, not gate-weakening.
 
 ## What didn't
-- The prompt's "check-*.log files" do not exist for this lane — nothing to reproduce; recorded instead of guessing scanner findings.
-- Issue line refs point at develop `0c2de7f5`; two of my first-pass citations were off by ~12 lines and were corrected against the head file.
+- The real-hardware measured branch (≥3 GPU classes, exact costs) is impossible in this lane: no hardware, no marketplace account, no budget, no recorded operator approval — and the leaf's trust controls forbid provisioning to obtain it. Recorded, not faked.
+- No driver check-*.log files existed to reproduce; nothing was guessed from scanner output.
 
 ## What might work next
-- Supervisor: seed the 5 JSON slices into the backlog, then reconcile each against its existing GitHub owner (#3123/#3124/#3125) per `epic-3115-slices.md` §2 to avoid duplicate issues.
-- Implementation lanes: start with slice 1 (`epic-3115-fair-deadline-progress`) and slice 2 in parallel; reuse `fair_scan.py` and #459's PG harness rather than new fixtures.
+- Supervisor: reconcile slice #2978 against the already-closed #2121 (closure predates slice creation) — this record is the repo-level acceptance evidence; no further code work is implied by the slice.
+- If a future lane obtains operator approval + budget, follow "What a real experiment must do" (docs/research/2121-gpu-rental-arbitrage.md §207) and slice 1's replay corpus for pinned workloads; the harness's offer schema/registry/cost model are the reusable part.
