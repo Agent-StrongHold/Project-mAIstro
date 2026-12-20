@@ -55,6 +55,7 @@ class UserStore(Protocol):
         display_name: str = "",
         email: str | None = None,
         role: str = "member",
+        permissions: list[str] | None = None,
         settings: dict[str, Any] | None = None,
         user_id: str | None = None,
     ) -> User:
@@ -138,6 +139,7 @@ class InMemoryUserStore:
         display_name: str = "",
         email: str | None = None,
         role: str = "member",
+        permissions: list[str] | None = None,
         settings: dict[str, Any] | None = None,
         user_id: str | None = None,
     ) -> User:
@@ -147,6 +149,7 @@ class InMemoryUserStore:
             display_name=display_name,
             email=email,
             role=role,
+            permissions=list(permissions or []),
             settings=dict(settings or {}),
             password_hash=hash_password(password) if password is not None else None,
         )

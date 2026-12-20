@@ -85,6 +85,11 @@ class User(BaseModel):
     #: ``member``. Workspace-level authority lives on WorkspaceMembership,
     #: not here.
     role: str = "member"
+    #: Explicit permission grants, stored as data rather than inferred from a
+    #: hardcoded superuser rule. Workspace-scoped authority still lives on
+    #: WorkspaceMembership; these are the platform-level actions the User may
+    #: request when elevating for a task.
+    permissions: list[str] = Field(default_factory=list)
     status: UserStatus = UserStatus.ACTIVE
     #: Explicit, person-chosen settings (UI theme, default Workspace, notification
     #: defaults). A mapping; schema belongs to the consumer. NOT the learned

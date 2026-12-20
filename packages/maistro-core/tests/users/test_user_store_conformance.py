@@ -388,3 +388,11 @@ async def test_role_defaults_to_member_and_rejects_unknown(backend) -> None:
     assert (await _user(backend, role="admin")).role == "admin"
     with pytest.raises(ValueError):
         User(username="x", role="superuser")
+
+
+async def test_permissions_are_data_and_round_trip(backend) -> None:
+    user = await _user(backend, permissions=["graphs.write", "proposals.approve"])
+    assert user.permissions == ["graphs.write", "proposals.approve"]
+    reopened = await backend.store()
+    assert (await reopened.get(user.id)).permissions == ["graphs.write", "proposals.approve"]
+    assert (await _user(backend)).permissions == []
