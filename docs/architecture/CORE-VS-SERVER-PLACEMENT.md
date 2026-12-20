@@ -484,3 +484,326 @@ sharpest core-first build targets. The `http=` marker counts in-module FastAPI s
 `request_principal.py` (transport by intent), `chat_*` (surface adapters) and
 `cli_commands.py` carry it meaningfully. Every verdict above is grounded in the file's own
 docstring/imports; none required guessing beyond what §8 flags.
+
+---
+
+## 5. Audit of `maistro_server/api/*.py` — logic that leaked into transport
+
+31 modules scanned; every verdict grounded in import scan + targeted reads. Labels:
+**CONFORMANT** (rules live in core; router enforces), **DOC-DEVIATION** (rule executed at the
+door but through a core seam, with the reason documented), **LEAK** (business logic or state
+in the transport layer), **SCAN** (no rule-shaped code found in import/pattern scan; not
+line-audited — explicitly lower confidence).
+
+| router | verdict | evidence |
+|---|---|---|
+| tasks.py | CONFORMANT | scope-signature rule imported from core (`tasks.py:15-27` `maistro.tasks.http_contract.verify_workspace_scope_signature`); `_authorize_workspace_scope` `tasks.py:47-66` only enforces; path validation delegates to `maistro.tools.sandbox.workspace.validate_workspace_path` (`tasks.py:23,37-44`) |
+| runs.py | CONFORMANT | store + Workspace-membership boundary are two configured seams (`runs.py:46-57`, owner decision #1152); getter fails closed 503 (`runs.py:73-77`); `_require_visible_run` documents the existence-leak policy (`runs.py:82-90`); cancel path defers transitions to core lifecycle (`runs.py:123-169` comments on `RUN_TRANSITIONS`) |
+| interactions.py | CONFORMANT | gateway is **core** (`maistro.interactions.ExternalInteractionGateway`, `interactions.py:43-44`); module holds only a configure seam (`:72`), error→HTTP mapping (`:169`), external CSRF check (`:177`, transport-correct), routes delegate (`:218-414`) |
+| chat_completions.py | DOC-DEVIATION | `_admit_turn` (`:212+`) admits at the door **because streaming headers must name the Run before the first byte** (docstring); admission itself delegates to `container._admit_chat_turn` (core); 503/429 mapping mirrors core admission outcomes. Rule lives in core; deviation documented — acceptable per R2's exception clause |
+| adoption.py | **LEAK** | stateful `InMemory` settlement service **defined in the router file** (`adoption.py:134-152` `register`/`lookup`) + `SettlementEvidence.to_evidence` (`:79`) — receipt/offer/decision rules in transport. Core already has `maistro/adoption/`; extract the service there via a configure seam, keep the store swap for the #2721 durable settlement slice (§8 Q10) |
+| backlog.py, backlog_history.py | MINOR-DEVIATION | the only two routers reaching into `app.state.container` instead of a module configure seam — inconsistent with the R2 seam pattern, though still core-owned logic |
+| campaigns.py | SCAN | 28 configure/get seam calls — heaviest seam user; no rule-shaped code in scan |
+| projects.py | SCAN | 25 seam calls; no rule-shaped code in scan |
+| workspaces.py | SCAN | 11 seam calls |
+| goals.py | SCAN | 6 seam calls |
+| workspace_access.py | SCAN | 4 seam calls; access policy table transport-correct |
+| extensions.py, canvas.py | SCAN | 2 seam calls each |
+| auth.py, session_auth.py, principal.py, middleware.py, rate_limit.py, delegation.py | CONFORMANT | authentication/rate/delegation are transport-door concerns by definition; crypto/identity primitives imported from core (`maistro.identity.Principal` etc.) |
+| ws.py | CONFORMANT | websocket projection (transport) |
+| webhooks.py | CONFORMANT | delivery adapter |
+| metrics.py, health.py | CONFORMANT | ops surfaces |
+| catalog.py, models.py, schemas.py, route_table.py, api_versioning (core) | CONFORMANT | contracts/routing tables |
+| a2a.py | SCAN | door over core `maistro.a2a` |
+| strikes.py | SCAN | seam-pattern scan clean |
+| user_model.py (api) | SCAN | consumption route over core `maistro.memory.user_model` |
+
+**Net:** one LEAK (`adoption.py`), one documented deviation (`chat_completions.py`), one
+pattern inconsistency (`backlog*` container reach-through). The `ExternalInteractionGateway(
+InMemoryInteractionInviteStore())` construction raised in the task brief is **not** a
+mis-wiring: the gateway and invite-store *domain* already live in core (`maistro.interactions`);
+`main.py:795-811` wires the reference in-memory store in the lifespan and its comment states
+the plan — in-memory only per #2719 scope, durable invite/settlement state = #2721 slice 5,
+multi-replica proof = #2724 slice 7, and "`InteractionInviteStore` is the seam a PostgreSQL
+implementation plugs into without touching a single route." The gap is R1(b): no durable twin
+yet — mirrored on the hive side by `services/interaction_invitations.py` (§4 row 71) and the
+`FAMILY_INTERACTION_INVITATIONS` entry (`persistence_health.py:40`).
+
+---
+
+## 6. Audit of maistro-core for things that are NOT domain
+
+Grep over all of `packages/maistro-core/src/` for `fastapi|starlette|uvicorn` (exact import
+lines, not filename noise):
+
+| core file | finding | disposition |
+|---|---|---|
+| `maistro/auth/middleware.py:8` | `from fastapi import HTTPException, Request` — "FastAPI middleware for service key auth and scope enforcement" (`:1`) | **MOVE OUT** → server (or shared ASGI lib). The auth *rules* (`auth/checker.py`, `auth/registry.py`, `auth/provider.py`) import no FastAPI and stay |
+| `maistro/observability/middleware.py:17-19` | `starlette.middleware.base.BaseHTTPMiddleware`, `starlette.requests.Request`, `starlette.responses.Response` — request correlation-ID middleware (`:1-9`) | **MOVE OUT** → server. The correlation *context* it binds (`maistro.observability.correlation`) is process-level, transport-free, and stays |
+| `maistro/cli/_launch.py:21-25` | `maistro launch server` spawns **uvicorn** (docstring `:21`, subprocess `:25`) | **MOVE OUT** → server package console-script. Process lifecycle is host concern (R6); the Typer CLI itself may stay, the launcher must not |
+| `maistro/http.py` | pooled **httpx** outbound clients (`shared_client`); docstring `:1-24` measures per-request clients at 56.685 ms CPU vs 1.241 ms pooled (43×) | **KEEP** — it is an outbound *client* effect used by capability providers, not a server transport; no FastAPI types |
+| `maistro/security/log_redaction.py:50-52` | `"uvicorn"`, `"uvicorn.error"`, `"uvicorn.access"` logger-name strings | KEEP — redaction allow-list strings, not imports |
+| `maistro/observability/logging.py:71` | quiet-list `("httpx","httpcore","uvicorn.access","docker","asyncio")` | KEEP — logger-name strings |
+| `security/request_analyzer.py`, `auth/checker.py`, `memory/store.py`, `tasks/queue.py`, `config/settings.py` | filename-only grep matches; **no** `fastapi/starlette/uvicorn` import lines found | CLEAN |
+
+Reverse direction (verified by grep): **no core file imports `maistro_server` or hive
+modules.** The only matches are prose: `maistro/security/permission_policy.py:25` names the
+hive `tool_executor.py` path in a comment, `:37` registers the `"hive_conductor_tools"`
+policy category constant, and `maistro/events/durable_log.py:535` recalls a past
+`import maistro_server.main` incident in a comment. The one-way rule (R7) holds today;
+§6 is the complete list of core's transport-shaped violations: **three files**.
+
+---
+
+## 7. The core-first build list
+
+Every §4 `→ core` verdict, grouped into the module it becomes. "Seams" = core objects the new
+module composes (named from its current imports). "Conformance" = what the shared suite must
+cover before the module may claim R1(b). Optional-package groups follow the
+`build_*_surface()` exemplar (`maistro_canvas/canvas/composition.py:175-196`).
+
+**A. `maistro.dags` (new)** — rows 9, 14, 27, 28, 30, 81, 84, 121, 123, 129, 136
+(`canonical_dag_runner`, `dag_agents`, `dag_execution_scope`, `dag_run_inspection`,
+`node_metrics_store`, `optimizer`, `skill_optimizer`, `substrate_tools`, `topology_compare`,
+`validation_gate`, `benchmark_eval`). Seams: `maistro.runs.store.RunStore`,
+`maistro.graph.durable_runs` (DurableRunStore, HITL), `maistro.graph.templates`
+(GraphTemplateStore/NodeTemplateStore), `maistro.projects.scope_store.ProjectScopeStore`,
+`maistro.governance.promotion`, `maistro.scheduling`. Durable store: new dags projection
+store — in-memory reference + Pg twin over the canonical run spine. Conformance: scope
+admission matrix (workspace/project/deny), stranded-run recovery resume, metrics retention
+bound, promotion idempotence, legacy-shape genome→Graph mapping fixtures.
+**B. `maistro.home` (new)** — rows 24, 34, 65, 66, 67, 102, 143 (`composition_modules`,
+`dashboard_layouts`, `home_eisenhower`, `home_layouts`, `home_projections`,
+`project_composition`, `worksurface_views`). Seams: `maistro.workspaces.store`,
+`maistro.projects.scope_store`, `maistro.security` (dashboard_safety sanitizers, row 36).
+Durable store: revision-checked per-principal HomeState store (in-memory + Pg/Sqlite twins).
+Conformance: revision conflict, sanitize-before-persist, region authority split, projection
+selection fixtures. Clears six hive Json stores (R5).
+**C. `maistro.attention` (new)** — row 4. Seams: RunStore, `maistro.backlog` store, HITL
+deadlines/settlement (`maistro.graph.durable_runs.hitl`), `maistro.branding`. Read-time
+projection; conformance = ranking/selection fixtures over canonical run+backlog+HITL states.
+**D. `maistro.interactions` (extend)** — rows 71, 72. Protocol exists (`interaction_invitations`);
+build the durable twin (`FAMILY_INTERACTION_INVITATIONS`, `persistence_health.py:40`), then
+`maistro_server/main.py:811` swaps `InMemoryInteractionInviteStore` for the Pg twin — the
+#2719 comment promised exactly this swap with zero route changes. Coordinate with #2721
+slice 5 (§8 Q8).
+**E. `maistro.users` (extend)** — rows 98, 106, 120, 135, 142, 46 (`profile_store`,
+`registration_policy`, `settings_store`, `username_registry`, `workspace_preferences`,
+`entra_entitlements`). Seams: the UserStore pattern (Protocol + InMemory + Pg/Sqlite twins +
+one conformance suite), case-insensitive `username_key` uniqueness. Clears
+`FAMILY_PROFILES`, `FAMILY_REGISTRATION_POLICY`, `FAMILY_SETTINGS`
+(`persistence_health.py:35-37`).
+**F. `maistro.workspaces` (extend)** — rows 39, 139, 140 (`default_workspace`,
+`workspace_agent`, `workspace_authority`): canonical authority in core; hive presentation
+state rebuilt on the HomeState store (group B).
+**G. `maistro.goals` (extend)** — rows 11, 12, 59 (`brief_commit`, `brief_store`,
+`goal_inspection`): commit boundary + interview persistence onto core goal-revision stores.
+**H. `maistro.backlog` (extend)** — row 8: the single write path moves to the core backlog
+store; hive keeps a thin route.
+**I. `maistro.sessions` (extend)** — row 25 (`conversation_sessions`) onto
+`maistro.sessions.store` twins.
+**J. `maistro.personas` (extend)** — rows 52, 93, 126 (`persona_authoring`, `persona_feedback`,
+`tool_binding`).
+**K. `maistro.branding` (extend)** — rows 124, 125 (`tenant_branding`, `themes`).
+**L. `maistro.decisions` (extend)** — rows 38, 97 (`decision_routing`, `preference_calibration`).
+**M. `maistro.security` (extend)** — rows 36, 55, 69, 107, 114 (`dashboard_safety`,
+`execution_mode`, `hyperlight_executor`, `repo_scanner`, `safe_projection`).
+**N. `maistro.tools` (extend)** — rows 58, 75, 76, 80*, 127, 128 (`github_worksurface`,
+`mcp_client`, `mcp_defaults`, `tool_executor`, `tool_primitives`; `module_registry` row 80
+→ `maistro.extensions`). Conformance: binding-stickiness, argument validation, worksurface
+ledger replay onto a core store (R5).
+**O. `maistro.capabilities` (extend)** — rows 64, 119-logic (`hitl_authorization`;
+self-repair approval wakeup semantics; approval-store extension for the HITL inbox).
+**P. `maistro.identity` (extend)** — rows 88, 106* (`owned_records`, registration policy).
+**Q. `maistro.governance` (extend)** — rows 85, 86 (`optimizer_candidates`,
+`optimizer_scope`) onto `maistro.governance.promotion`.
+**R. `maistro.fleet_comms` (extend)** — row 122 (`stacked_run_decisions`) on the
+`SqliteDecisionStreamStore` it already imports.
+**S. `maistro.scheduling` (extend)** — rows 105-logic, 116 (`schedule_projection`
+convergence; registered-run wakeup semantics); loops stay in hive/server per R3.
+**T. `maistro.persistence` (extend)** — rows 6, 79-successor (`audit_query` paging;
+JsonStore successor seam for the R5 migrations).
+**U. `maistro.vault` (extend)** — row 118 (`secrets`). **V. `maistro.memory.outcomes`
+(extend)** — row 56 (`feedback_service`). **W. `maistro.graph.durable_runs` (extend)** —
+row 115 (`scan_continuations`). **X. `maistro.builders` (extend, split)** — row 137
+(`workshop_events`, §8 Q5). **Y. `maistro-rsi`** — rows 110, 112. **Z. `maistro-evolve`** —
+rows 13, 27*, 49, 50, 52, 63, 89, 130-132 (`canonical_corpus`, `eval_bootstrap`, `eval_judge`,
+`evolution_graph`, `hill_climber`, `pack_search`, evolve_domain_store, ui_* climbers).
+**AA. `maistro-canvas`** — rows 16, 17. **AB. `maistro-design`** — rows 40, 41.
+
+Deletions (6, with migration order): `graph_runner` + `legacy_dag_node` (after routes call
+`maistro.dags` directly), `model_store` + `pg_persisted` + `pg_store` + `onboard_db` (as each
+R5 family lands on a core store twin); `chat_completion.py` follows after the #1037
+canonical path fully replaces the legacy PM chat path (it is not counted in the 6).
+
+---
+
+## 8. Open questions for the owner
+
+1. **Optimizer proposals — domain or page projection?** §4 places the 5-signal aggregator in
+   core (`maistro.dags.optimizer`, row 84) because scoring weights and promotion gating are
+   testable policy. Trade-off: core placement couples core to the hive DAG product shape; if
+   the optimizer is really "the Home page's suggestion list," it is a server projection and
+   rows 84/121/129/136 downshift to server. Leaning stated; confirm.
+2. **`dashboard_metrics` KPI envelopes** (row 35): "measured value or explicit reason" reads
+   like a reusable contract; the KPI *selection* is page-specific. Keep server unless a
+   second surface consumes the same envelopes.
+3. **Attention vs Eisenhower overlap**: both rank pending work over canonical sources. One
+   core ranking substrate with two projections (consistent "what matters" semantics) or two
+   independent modules (simpler, risks divergence)? §4 built two modules; a shared substrate
+   would change group B/C seams.
+4. **The frontend label went unused** (0 rows): candidates were `edit_lock` (row 44) and
+   `cli_commands` (row 23), but both encode backend authority (concurrent-edit truth; the
+   `/cli` page's backend authority per #292). Confirm none of the 143 should collapse into
+   the SPA.
+5. **`workshop_events` split** (row 137, 1,120 lines, five concerns: event bus, Kanban
+   auto-actions, CI triage, quota pacing, library governance): split into five
+   `maistro.builders` seams at migration time, or migrate as one? Split = cleaner stores;
+   migrate-as-one = preserves current coupling, defers the split.
+6. **`themes`** (row 125): presentation *data* (catalog) vs tone-resolution *policy*. Placed
+   core (branding); if the catalog ships with the SPA and only tone stays server-side, split.
+7. **`cli_commands` contract authority**: server per row 23; if the `/cli` contract must hold
+   across hosts (server + hive), promote to core contracts.
+8. **Interaction invitations twin timing** (row 71 / §5): rebuild hive's JsonStore invites as
+   the Pg twin now, or wait for the #2721 settlement slice to land its store first? Waiting
+   leaves an R5 family live; going first risks colliding with slice-5's schema.
+9. **`evolution_graph`** (row 52): the evolve execution adapter imports hive's
+   `evolve_domain_store` — moving them together into `maistro-evolve` is assumed; confirm the
+   evolve package is the right product boundary vs a generic `maistro.graph` adapter.
+10. **`adoption.py` fix timing** (§5 LEAK): extract the in-file service to core
+    `maistro.adoption` now (cheap R2 fix, seam-compatible with #2721) or fold the whole move
+    into the #2721 settlement slice (single migration, violation lives longer).
+
+---
+
+### Appendix — method
+
+Per-module evidence gathered in one pass over all 143 service files: first docstring line
+(AST), import scan (`maistro.*`, package, flat-root `from config|stores|routes|services`,
+`maistro_server`), and structural markers (`class ...(Protocol)`, JsonStore usage,
+FastAPI/Request surface, loop/interval markers). Server routers: seam-call counts via
+`configure_*/get_*` grep, `app.state.container` grep, targeted line reads for the five
+routers named in the brief. Core transport: exact-line grep for
+`^from fastapi|^import fastapi|^from starlette|^import starlette|uvicorn`. Cross-layer
+reverse-dependency check: grep for `maistro_server|hive` inside core (comments only).
+All file:line references verified against this worktree at audit time. The pi-lens cascade
+on hive services is adjudicated in the header note; it does not affect any verdict here —
+every audited file parses clean under the project's own gates (ruff).
+
+### 4.2 R5 population inventory — durable product state on non-core stores
+
+The consolidation's migration ledger. Population = services whose persistence column shows
+hive `JsonStore`/`ModelStore` (from the per-file import scans in §4), mapped to the
+`persistence_health.py:34-40` families that `/health` already reports. "Fate" = the §4/§7
+destination; every row must end at a core store twin or a deletion before hive dissolution
+completes.
+
+| persistence family / store | services writing it (§4 row #) | core twin today | fate |
+|---|---|---|---|
+| model_json_stores (`persistence_health.py:34`) — the generic `ModelStore` base (`model_store.py:1-2`) | the shared substrate under most rows below; direct `stores.JsonStore` use at `node_metrics_store.py:37,50` | none | replace substrate with core store seam; delete `model_store.py` (row 79) |
+| settings (`:35`) | settings_store (120) | none (Protocol only) | build twin in `maistro.settings` (group E-adjacent) |
+| profiles (`:36`) | profile_store (98) | none (Protocol only) | build twin in `maistro.users` (group E) |
+| registration_policy (`:37`) | registration_policy (106) | none (Protocol only) | build twin in `maistro.identity` (group P) |
+| interaction_invitations (`:40`) | interaction_invitations (71); server-side twin `InMemoryInteractionInviteStore` wired at `maistro_server/main.py:811` | none — seam exists | Pg twin per #2721 slice 5 (group D, §8 Q8) |
+| (unfamilied JsonStore product state) | attention (4), audit_query (6), brief_commit (11), brief_store (12), conversation_sessions (25), default_workspace (39), discovery (43), github_worksurface (58), home_eisenhower (65), home_layouts (66), home_projections (67), interactions (72), project_composition (102), referral_ledger (104), schedule_projection (116), workshop_events (137), workspace_authority (140), worksurface_views (143) | varies (some ride core stores alongside) | rebuild on the §7 group store; R5 clears row-by-row |
+| PostgREST stores (no family) | pg_persisted (94), pg_store (95), onboard_db (83) | none | delete; core Pg twins already exist for the same concerns |
+
+Nineteen services carry hive-JsonStore product state; six of the §4 deletions exist only
+because this substrate has no migration path. This table is the checklist.
+
+### 4.3 R3 cadence inventory — loops that start in the app, logic that lives in core
+
+| loop (file) | what it ticks | decision logic already in core? |
+|---|---|---|
+| scheduler.py (row 117) | due schedules → canonical Runs | yes — `maistro.scheduling.evaluate/FireDecision/OverlapPolicy` imported; loop + Run creation stay app-side |
+| memory_decay.py (row 78) | episodic decay | policy in core `maistro.memory`; loop is conductor-process per own docstring |
+| dag_recovery.py (row 29) | stranded/due DAG Runs | recovery queries in core durable_runs + sub-recoveries (rows 105, 119) |
+| evolution_recovery.py (row 53) | stranded/due evolve Runs | recovery in `evolution_graph` (row 52, moving to maistro-evolve) |
+| canonical_recovery.py (row 15) | engine container recovery ticks | container-owned; loop start app-side |
+| memory of ui_climb_vm.py (row 131) | Hyperlight climb ticks | policy moving to maistro-evolve |
+
+Rule R3 applied: none of these loops moves to core; each shrinks to "start the tick in
+lifespan, call the core decision function," which is the shape `scheduler.py` already has.
+
+---
+
+## 9. Consolidation ordering (derived, not prescribed)
+
+The audit implies a dependency-safe order for executing §4 against §7: (1) build the two
+new substrate stores first — `maistro.dags` projection store and `maistro.home` HomeState
+store — because groups B and A unblock 18 of the 19 R5 rows; (2) migrate identity/users
+(group E) early: four persistence families close and every later group's principals resolve
+through `maistro.users`; (3) move `maistro.dags` execution/inspection, then repoint hive
+`routes/dags.py`-family routers and delete `graph_runner`/`legacy_dag_node`; (4) groups
+F–N in any order (independent seams); (5) optional-package groups Y–AA last, following the
+`build_*_surface()` exemplar so hosts (server and hive) mount identical surfaces; (6)
+delete the six R5/compat files as their consumers repoint. At every step the one-way rule
+R7 must hold: nothing imports hive; hive shrinks.
+
+### 7.1 Group → §4 row mapping (exact, self-verifying)
+
+Every `→ core` row appears in exactly one group; the counts sum to 87.
+
+| group (target module) | rows | count |
+|---|---|---|
+| A `maistro.dags` (new) | 9, 14, 27, 28, 30, 81, 84, 121, 123, 129, 136 | 11 |
+| B `maistro.home` (new) | 24, 34, 65, 66, 67, 102, 143 | 7 |
+| C `maistro.attention` (new) | 4 | 1 |
+| D `maistro.interactions` (extend) | 71, 72 | 2 |
+| E `maistro.users` (extend) | 46, 98, 106, 120, 135, 142 | 6 |
+| F `maistro.workspaces` (extend) | 39, 139, 140 | 3 |
+| G `maistro.goals` (extend) | 11, 12, 59 | 3 |
+| H `maistro.backlog` (extend) | 8 | 1 |
+| I `maistro.sessions` (extend) | 25 | 1 |
+| J `maistro.personas` (extend) | 92, 93, 126 | 3 |
+| K `maistro.branding` (extend) | 124, 125 | 2 |
+| L `maistro.decisions` (extend) | 38, 97 | 2 |
+| M `maistro.security` (extend) | 36, 55, 69, 107, 114 | 5 |
+| N `maistro.tools` (extend) | 58, 75, 76, 127, 128 | 5 |
+| — `maistro.extensions` (extend) | 80 | 1 |
+| O `maistro.capabilities` (extend) | 64 | 1 |
+| P `maistro.identity` (extend) | 88 | 1 |
+| Q `maistro.governance` (extend) | 85, 86 | 2 |
+| R `maistro.fleet_comms` (extend) | 122 | 1 |
+| S `maistro.scheduling` (extend) | 116 | 1 |
+| T `maistro.persistence` (extend) | 6 | 1 |
+| U `maistro.vault` (extend) | 118 | 1 |
+| V `maistro.memory.outcomes` (extend) | 56 | 1 |
+| W `maistro.graph.durable_runs` (extend) | 115 | 1 |
+| X `maistro.builders` (extend, split per Q5) | 137 | 1 |
+| Y `maistro-rsi` (extend) | 110, 112 | 2 |
+| Z `maistro-evolve` (extend) | 13, 49, 50, 52, 54, 63, 89, 130, 131, 132 | 10 |
+| AA `maistro-canvas` (extend) | 16, 17 | 2 |
+| AB `maistro-design` (extend) | 40, 41 | 2 |
+| AC `maistro.agents` (extend) | 1, 2, 99, 100 | 4 |
+| AD `maistro.auth` (extend) | 68 | 1 |
+| AE `maistro.discovery` (new) | 43 | 1 |
+| AF `maistro.referral` (extend) | 104 | 1 |
+| **total** | | **87** |
+
+### 3.1 Rule-to-evidence traceability
+
+| rule | supporting evidence |
+|---|---|
+| R1 Protocol + ≥2 backends + no transport | `container.py:2880` wires Protocol implementations; store twins per `maistro.runs.wiring` (`container.py:96-108` imports `SPINE_PG_TABLES, wire_chat_admission, wire_execution_spine`); R1(b) failures: 6 `persistence_health.py:34-40` families with no twin |
+| R2 routers call seams, no rules | conformant: `tasks.py:15-27,47-66`, `runs.py:46-90`; LEAK: `adoption.py:134-152`; documented deviation: `chat_completions.py:212+` |
+| R3 cadence with domain, start in lifespan | `scheduler.py` imports `maistro.scheduling.evaluate` (decision already core); §4.3 inventory |
+| R4 durable surface = core; policy projection = core; page reshape = server | exemplar `maistro_canvas/canvas/composition.py:175-196`; attention/home rows vs `dashboard_metrics` (35) |
+| R5 JsonStore ⇒ rebuild or delete | `stores.py:1-9` ("durable *product projection* ... not an execution authority"); families `persistence_health.py:34-47`; §4.2 ledger |
+| R6 host wiring = server, never core | `engine.py`/`design_service.py` singletons vs `create_container` (`container.py:2880-2890`) already owning assembly |
+| R7 one-way namespace | core has zero `maistro_server`/hive imports (comments only: `permission_policy.py:25,37`; `durable_log.py:535`); hive pyproject header `:1-15` forbids importing hive |
+| core transport violations | §6: `auth/middleware.py:8`, `observability/middleware.py:17-19`, `cli/_launch.py:21-25` — the complete list |
+
+### 2.6 Layer census (audit-time counts)
+
+| layer | modules | lines | published? |
+|---|---|---|---|
+| maistro-core `src/maistro/` | 76 top-level entries (incl. `container.py` = 4,856 lines) | — (large) | yes |
+| maistro-server `api/` | 31 modules | 9,409 | yes |
+| hive-conductor `routes/` | 53 router files | — | no (flat layout) |
+| hive-conductor `services/` | 143 modules | 67,157 | no (flat layout) |
+| optional packages | canvas, design, evolve, rsi, bootstrap, registry, turing | — | canvas/design/evolve/rsi/bootstrap yes |
+
+The 67k-line services layer is 2.3× the server's transport layer and is where 87 of the 143
+modules belong elsewhere — the quantitative case for doing placement now, during
+consolidation, rather than after.
