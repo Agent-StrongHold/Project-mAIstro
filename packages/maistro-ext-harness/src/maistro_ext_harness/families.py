@@ -8,15 +8,22 @@ and adds its own cases on top.
 
 Built-ins today:
 
-- `tool` — the one family whose entrypoint protocol is pinned by the merged
+- `tool` — the family whose entrypoint protocol is pinned by the merged
   contract (the reference extension's data-only `PLUGIN` plus a named
   handler), so its cases assert handler resolution, invocation, and
   repeat-invocation stability;
-- `skill`, `mcp-gateway`, `capability-provider`, `renderer-plugin` —
-  registered with the shared suite; their family-specific cases are the
-  corresponding SDK slices' conformance suites (connector/source M9-E2,
-  provider/tool shared runs M9-E4) and plug in through `register_family`
-  without touching the engine.
+- `capability-provider`, `skill`, `tool` (connector/tool and tool/Skill
+  surfaces) — their platform-side M9-E suite cases (provider adapters M9-E1,
+  connector/source M9-E2, tool/Skill contracts M9-E3) ship in
+  :mod:`maistro_ext_harness.platform_families` and register through
+  `register_family` without touching the engine; they are opt-in because the
+  bridge imports the product's suites (`maistro-ext-harness[platform]`):
+
+      maistro-ext-harness run --path . --platform-families --report report.json
+
+- `mcp-gateway`, `renderer-plugin` — registered with the shared suite; no
+  platform-side suite exists for them yet, so nothing to bridge is the
+  honest current statement.
 
 Two harness self-checks run in every report alongside the subject cases:
 `harness/failure-containment` (a probe whose handler raises must come back

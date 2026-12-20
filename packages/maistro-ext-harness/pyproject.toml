@@ -23,6 +23,16 @@ dependencies = []
 # downgrade to unsigned-but-claimed-signed.
 signing = ["cryptography>=42"]
 
+# The M9-E platform-suite family plug-ins (maistro_ext_harness.platform_families):
+# the bridge that runs a provider-adapter, connector/source, or tool/Skill
+# subject against the product's own conformance suites. Opt-in for the same
+# reason as signing: the default runtime stays standard-library only, and a
+# --platform-families request without the product importable fails closed with
+# the fix in the message. Resolved from the uv workspace in-repo; a PyPI
+# publication of maistro-core is the same maintainer-setup blocker the
+# README's publication reconciliation records for every package.
+platform = ["maistro-core>=0.9.0"]
+
 [project.scripts]
 maistro-ext-harness = "maistro_ext_harness.cli:main"
 
