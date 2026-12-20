@@ -508,7 +508,6 @@
         "packages/maistro-core/src/maistro/projects/domains.py::unused variable 'default_dag_seeds'",
         "packages/maistro-core/src/maistro/projects/domains.py::unused variable 'mount_path'",
         "packages/maistro-core/src/maistro/quota/reconciliation.py::unused variable 'checked_at'",
-        "packages/maistro-core/src/maistro/quota/shadow_price.py::unused variable 'burn_ratio'",
         "packages/maistro-core/src/maistro/quota/shadow_price.py::unused variable 'quoted_at_ts'",
         "packages/maistro-core/src/maistro/quota/verifiers/openrouter.py::unused variable 'FREE_MODEL_CREDITS_THRESHOLD_USD'",
         "packages/maistro-core/src/maistro/quota/verifiers/openrouter.py::unused variable 'FREE_MODEL_RPM'",
