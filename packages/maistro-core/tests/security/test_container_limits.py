@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
@@ -122,3 +123,15 @@ def test_unreadable_entry_reports_unknown(tmp_path: Path) -> None:
 def test_default_root_is_the_cgroup_v2_mount() -> None:
     default = inspect.signature(read_effective_container_limits).parameters["root"].default
     assert default == Path("/sys/fs/cgroup")
+
+
+def test_exact_20_digit_u64_ceiling_accepted_and_limits_frozen(tmp_path: Path) -> None:
+    # 20-digit max uint64 value passes (kills _U64_DIGITS=20->19 and len > 20 -> >=)
+    max_u64 = "18446744073709551615"
+    assert len(max_u64) == 20
+    root = _cgroup(tmp_path / "cgroup", memory_max=max_u64, pids_max=max_u64)
+    limits = read_effective_container_limits(root)
+    assert limits.memory_max_bytes == 18446744073709551615
+    assert limits.pids_max == 18446744073709551615
+    with pytest.raises(FrozenInstanceError):
+        limits.memory_max_bytes = 0  # type: ignore[misc]

@@ -200,3 +200,29 @@ class TestCompatible:
         registry = CodeRegistry()
         with pytest.raises(CodeRefUnresolved):
             registry.compatible("name@not-a-version", "name@2.0.0")
+
+    def test_code_registry_mutation_contracts(self) -> None:
+        signer = Ed25519PrivateKey.generate()
+        verifier = Ed25519Verifier(signer.public_key().public_bytes_raw())
+        entry = _make_signed_entry(signer=signer)
+
+        # L36 & L60: keyword-only verifier on __init__ and register
+        with pytest.raises(TypeError):
+            CodeRegistry(verifier)  # type: ignore[misc]
+        registry = CodeRegistry()
+        with pytest.raises(TypeError):
+            registry.register(entry, verifier)  # type: ignore[misc]
+
+        # L41 (@staticmethod) & L55 (@classmethod)
+        assert registry.signing_payload(entry) == CodeRegistry.signing_payload(entry)
+        CodeRegistry._verify(entry, verifier)
+
+        # L69 (existing != entry vs is not): idempotent re-register of equal distinct copy succeeds
+        registry.register(entry, verifier=verifier)
+        duplicate_copy = replace(entry)
+        assert duplicate_copy is not entry
+        registry.register(duplicate_copy, verifier=verifier)
+
+        # L95 (base_major == overlay_major): kills Eq_GtE (3 > 2) and Eq_Is (1000 outside small-int cache)
+        assert registry.compatible("name@3.0.0", "name@2.0.0") is False
+        assert registry.compatible("name@1000.0.0", "name@1000.1.0") is True

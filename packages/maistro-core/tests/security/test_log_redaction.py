@@ -44,6 +44,7 @@ def test_secret_in_message_is_redacted(captured):
     out = stream.getvalue()
     assert SECRET not in out
     assert "[REDACTED_API_KEY]" in out
+    assert out.startswith("WARNING ")
 
 
 def test_secret_in_percent_arg_is_redacted(captured):

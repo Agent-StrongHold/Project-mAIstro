@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import subprocess
 from pathlib import Path
+
+import pytest
 
 import maistro_evolve.coverage_gate as cg
 
@@ -109,3 +112,118 @@ def test_uncovered_new_lines_empty_when_all_covered() -> None:
     new_lines = {"m.py": {5, 6}}
     missing = {"m.py": [100]}
     assert cg.uncovered_new_lines(new_lines, missing) == {}
+
+
+def test_coverage_gate_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin defaults, signatures, subprocess args, diff parsing, gate tolerance, and signal math."""
+    kw = inspect.Parameter.KEYWORD_ONLY
+    assert inspect.signature(cg.measure_coverage).parameters["source"].kind is kw
+    assert inspect.signature(cg.measure_coverage).parameters["timeout"].default == 900
+    assert inspect.signature(cg.measure_coverage_detailed).parameters["source"].kind is kw
+    assert inspect.signature(cg.measure_coverage_detailed).parameters["timeout"].default == 900
+    assert inspect.signature(cg.coverage_gate).parameters["tolerance"].kind is kw
+    assert inspect.signature(cg.coverage_gate).parameters["tolerance"].default == 0.5
+
+    # L78: explicit interpreter vs None -> sys.executable
+    seen_argvs: list[list[str]] = []
+
+    def _exec(argv: list[str]) -> tuple[int, str, str]:
+        seen_argvs.append(argv)
+        return (
+            0,
+            '{"totals": {"percent_covered": 80.0}, "files": {"a\\\\b.py": {"missing_lines": [3, 4]}, "c.py": {"missing_lines": []}}}',
+            "",
+        )
+
+    total, missing = cg.measure_coverage_detailed(".", interpreter="/custom/py", execute=_exec)
+    assert seen_argvs[0][0] == "/custom/py"
+    assert total == 80.0
+    assert missing == {"a/b.py": [3, 4]}
+
+    seen_argvs.clear()
+    cg.measure_coverage_detailed(".", interpreter=None, execute=_exec)
+    assert seen_argvs[0][0] == cg.sys.executable
+
+    # L107, L108, L116, L117, L118, L121, L125: subprocess kwargs, timeout=120, OSError, rc<0 and rc>0
+    sub_calls: list[dict[str, object]] = []
+
+    class _OkProc:
+        def __init__(self, rc: int = 0, stdout: str = "") -> None:
+            self.returncode = rc
+            self.stdout = stdout
+
+    def _fake_run(argv: list[str], **kwargs: object) -> _OkProc:
+        sub_calls.append({"argv": argv, **kwargs})
+        return _OkProc(0, '{"totals": {"percent_covered": 50.0}, "files": {}}')
+
+    monkeypatch.setattr(cg.subprocess, "run", _fake_run)
+    assert cg.measure_coverage_detailed(".") == (50.0, {})
+    assert sub_calls[0]["capture_output"] is True and sub_calls[0]["text"] is True
+    assert sub_calls[1]["capture_output"] is True and sub_calls[1]["text"] is True
+    assert sub_calls[1]["timeout"] == 120
+
+    # OSError caught (L121)
+    monkeypatch.setattr(
+        cg.subprocess, "run", lambda *_a, **_kw: (_ for _ in ()).throw(OSError("no binary"))
+    )
+    assert cg.measure_coverage_detailed(".") == (None, {})
+
+    # rc < 0 and rc > 0 with non-empty valid JSON stdout BOTH return (None, {}) (L125)
+    valid_json = '{"totals": {"percent_covered": 99.0}, "files": {}}'
+    for bad_rc in (-1, 1):
+        assert cg.measure_coverage_detailed(
+            ".", execute=lambda _a, _rc=bad_rc: (_rc, valid_json, "")
+        ) == (None, {})
+    # rc == 0 with blank stdout returns (None, {}) (L125 or->and)
+    assert cg.measure_coverage_detailed(".", execute=lambda _a: (0, "   ", "")) == (None, {})
+
+    # L159, L161, L162, L168, L172, L174, L175, L176: new_source_lines diff parser
+    diff_calls: list[dict[str, object]] = []
+    diff_map = {
+        "neg.py": _OkProc(-1, "@@ -1 +1 @@\n+x\n"),
+        "pos.py": _OkProc(1, "@@ -1 +1 @@\n+x\n"),
+        "empty.py": _OkProc(0, ""),
+        "good.py": _OkProc(
+            0,
+            "--- a/good.py\n"
+            "+++ b/good.py\n"
+            "@@ -10,2 +10,3 @@\n"
+            "-removed_line\n"
+            "+added_10\n"
+            "+added_11\n"
+            "--- fake_sep\n",
+        ),
+    }
+
+    def _fake_git(argv: list[str], **kwargs: object) -> _OkProc:
+        diff_calls.append({"argv": argv, **kwargs})
+        return diff_map[argv[-1]]
+
+    monkeypatch.setattr(cg.subprocess, "run", _fake_git)
+    added = cg.new_source_lines(".", "base", ["neg.py", "pos.py", "empty.py", "good.py"])
+    assert diff_calls[0]["timeout"] == 60
+    assert added == {"good.py": {10, 11}}
+
+    # L206, L207, L208: coverage_gate exact tolerance boundary, delta math, and sign for >0, ==0, <0
+    g_exact = cg.coverage_gate(80.0, 79.5, tolerance=0.5)
+    assert g_exact.passed is True
+    assert "(-0.5, tol 0.5)" in g_exact.reason
+    g_zero = cg.coverage_gate(80.0, 80.0)
+    assert "(+0.0, tol 0.5)" in g_zero.reason
+    g_pos = cg.coverage_gate(80.0, 80.4)
+    assert "(+0.4, tol 0.5)" in g_pos.reason
+    g_neg = cg.coverage_gate(80.0, 79.8)
+    assert "(-0.2, tol 0.5)" in g_neg.reason
+
+    # L232, L235, L236: coverage_signal None candidate, exact delta=0/+0.5/-0.5 signs, swing != 2
+    s_none = cg.coverage_signal(None, None, weight=1.0)
+    assert s_none.detail["candidate"] == 0.0
+    assert "+0.0pp" in s_none.rationale
+    s_pos = cg.coverage_signal(80.0, 80.5, weight=1.0)
+    assert "+0.5pp" in s_pos.rationale
+    s_neg = cg.coverage_signal(80.0, 79.5, weight=1.0)
+    assert "coverage -0.5pp" in s_neg.rationale
+
+    monkeypatch.setattr(cg, "_COVERAGE_SWING_PP", 3.0)
+    s_swing = cg.coverage_signal(80.0, 81.5, weight=1.0)
+    assert s_swing.score == pytest.approx(0.5 + 1.5 / (2 * 3.0))

@@ -12,6 +12,7 @@ import pytest
 
 from maistro.http import aclose_shared_clients, get_shared_client, set_test_transport
 from maistro_design.providers import OpenDesignConfig, OpenDesignProvider
+from maistro_design.providers.open_design import _event_text, _sse_text
 from maistro_design.renderers import RendererRegistry, RenderSlot
 from maistro_design.trust import TrustTier
 from maistro_design.types import ArtifactKind, DesignSkill, OutputFormat, SkillMode
@@ -189,3 +190,22 @@ async def test_provider_plugs_into_registry_and_breaker_trips_on_failure() -> No
         await reg.render(RenderSlot.REFLOWABLE_WEB, "P", _skill(RenderSlot.REFLOWABLE_WEB))
     # failure (not absence) => circuit-broken, slot withdrawn until re-discovery
     assert RenderSlot.REFLOWABLE_WEB not in reg.filled_slots()
+
+
+def test_open_design_mutation_contracts() -> None:
+    # L55: default timeout == 1.5
+    assert OpenDesignConfig().timeout == 1.5
+
+    # L71: keyword-only *, on OpenDesignProvider.__init__
+    with pytest.raises(TypeError):
+        OpenDesignProvider(None, lambda: httpx.AsyncClient())  # type: ignore[misc]
+
+    # L180 (continue on empty data: line) & L185 (continue on non-JSON data: line)
+    assert _sse_text('data:\ndata: {"text": "after-empty"}\n') == "after-empty"
+    assert _sse_text('data: raw-chunk\ndata: {"text": "-json-chunk"}\n') == "raw-chunk-json-chunk"
+
+    # L199 (delta partial_json fallback, kills or "" -> and "")
+    assert _event_text({"delta": {"partial_json": "part"}}) == "part"
+
+    # L203 (isinstance(value, str) and value: skips non-str truthy value and falls through to "text")
+    assert _event_text({"content": 123, "text": "real-str"}) == "real-str"

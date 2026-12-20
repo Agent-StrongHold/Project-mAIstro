@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+import maistro.observability.tiers as tiers_mod
 from maistro.observability.tiers import (
     PIIDetector,
     SensitivityTier,
@@ -87,3 +88,70 @@ class TestPIIDetector:
     def test_invalid_mode_rejected(self) -> None:
         with pytest.raises(ValueError):
             PIIDetector(mode="staging")
+
+    def test_default_mode_is_prod(self) -> None:
+        detector = PIIDetector()
+        assert detector.mode == "prod"
+        result = detector.inspect(EMAIL_PAYLOAD)
+        assert "[REDACTED:email]" in result["request"]["prompt"]
+
+    def test_unexpected_pii_error_message_and_counter_help(self) -> None:
+        assert (
+            pii_unexpected_match_total.help
+            == "PII matches found on normal-tier observability events"
+        )
+        err = UnexpectedPIIError(["email", "email"])
+        msg = str(err)
+        assert "PII detected in normal-tier observability event: ['email']" in msg
+        assert "sensitivity tier or fix the payload" in msg
+
+    def test_dev_mode_uses_value_equality_not_identity_or_ordering(self) -> None:
+        non_interned_dev = "".join(["d", "e", "v"])
+        assert non_interned_dev == "dev"
+        detector = PIIDetector(mode=non_interned_dev)
+        with pytest.raises(UnexpectedPIIError):
+            detector.inspect(EMAIL_PAYLOAD)
+
+        # Lexicographically < "dev" must not take the dev raise branch.
+        detector.mode = "audit"
+        result = detector.inspect(EMAIL_PAYLOAD)
+        assert "[REDACTED:email]" in result["request"]["prompt"]
+
+    def test_prod_mode_redacts_lists_tuples_and_preserves_scalars(self) -> None:
+        detector = PIIDetector(mode="prod")
+        payload: dict[str, Any] = {
+            "items": ["alice@example.com", 42],
+            "pair": ("bob@example.org", None),
+            "count": 7,
+        }
+        result = detector.inspect(payload)
+        assert isinstance(result["items"], list)
+        assert result["items"] == ["[REDACTED:email]", 42]
+        assert isinstance(result["pair"], tuple)
+        assert result["pair"] == ("[REDACTED:email]", None)
+        assert result["count"] == 7
+
+    def test_walk_strings_scans_string_keys_ignores_non_string_keys_and_separates_parts(
+        self,
+    ) -> None:
+        detector = PIIDetector(mode="dev")
+        # Non-string key must not crash scanning; clean values pass through.
+        clean_with_int_key: dict[Any, Any] = {1: "hello", "a": "alice@", "b": "example.com"}
+        assert detector.inspect(clean_with_int_key) is clean_with_int_key
+
+        # String key containing PII must be detected.
+        with pytest.raises(UnexpectedPIIError) as exc_info:
+            detector.inspect({"alice@example.com": 123})
+        assert "email" in exc_info.value.pii_types
+
+    def test_module_exports_all_public_symbols(self) -> None:
+        expected = {
+            "PIIDetector",
+            "PIIMatch",
+            "SensitivityTier",
+            "UnexpectedPIIError",
+            "pii_unexpected_match_total",
+        }
+        assert set(tiers_mod.__all__) == expected
+        for name in expected:
+            assert hasattr(tiers_mod, name)

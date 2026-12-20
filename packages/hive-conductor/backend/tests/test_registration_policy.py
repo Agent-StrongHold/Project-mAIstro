@@ -1637,3 +1637,68 @@ class TestPublicSurfaceDoesNotLeakAccounts:
 
         rp.set_mode("open", actor="admin:test")
         assert rp.public_view() == {"mode": "open"}
+
+
+class TestExpiredInvitationAccountingAndConcurrentDistinctInvitations:
+    """Close remaining #313 and #1248 edge cases: expired-invitation reporting
+    and concurrent distinct invitations racing case-variant usernames."""
+
+    def test_describe_excludes_expired_invitations_from_pending_count(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services import registration_policy as rp
+
+        base = datetime.now(UTC)
+        monkeypatch.setattr(rp, "_now", lambda: base)
+        rp.issue_invitation(actor="admin:test", ttl_seconds=600)
+        rp.issue_invitation(actor="admin:test", ttl_seconds=3600)
+
+        # Advance past the first invitation's TTL while the second stays valid.
+        monkeypatch.setattr(rp, "_now", lambda: base + timedelta(seconds=1200))
+        summary = rp.describe()
+        assert summary["pending_invitations"] == 1
+
+    def test_concurrent_distinct_invitations_racing_case_variant_username_create_one_account(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Six distinct invitations racing case variants of one username admit one identity (#313, #1248)."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        import stores
+        from main import app
+        from routes import auth as auth_routes
+        from services import registration_policy as rp
+
+        from maistro.security.auth_throttle import AuthLimits, AuthThrottle
+
+        tokens = [rp.issue_invitation(actor="admin:test")["token"] for _ in range(6)]
+        variants = ["CaseRace", "caserace", "CASERACE", "CaSeRaCe", "caseRACE", "CASerace"]
+        monkeypatch.setattr(
+            auth_routes,
+            "_REGISTER_THROTTLE",
+            AuthThrottle(AuthLimits(per_client=12, per_account=12, global_failures=12)),
+        )
+
+        def slow_hash(_password: str) -> str:
+            time.sleep(0.05)
+            return "test-registration-hash"
+
+        monkeypatch.setattr(auth_routes, "hash_password", slow_hash)
+        before = len(stores.users)
+        barrier = threading.Barrier(6)
+
+        def attempt(index: int) -> int:
+            barrier.wait(timeout=10)
+            r = TestClient(app).post(
+                "/v1/auth/register", json=_register_body(variants[index], tokens[index])
+            )
+            return r.status_code
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            outcomes = list(pool.map(attempt, range(6)))
+
+        assert outcomes.count(200) == 1
+        assert outcomes.count(409) == 5
+        assert len(stores.users) == before + 1
+        matched = [u for u in stores.users.values() if u.username.casefold() == "caserace"]
+        assert len(matched) == 1

@@ -188,7 +188,7 @@ export default function Login({ onAuthenticated }: LoginProps) {
         <div style={{ textAlign: "center" }}>
           <div style={{ fontFamily: "var(--hand)", fontSize: 32, fontWeight: 700 }}>🎼</div>
           <div style={{ fontFamily: "var(--hand)", fontSize: 20, fontWeight: 600, marginTop: 4 }}>
-            {"Maistro Conductor"}
+            {"mAIstro's Workshop"}
           </div>
           <div style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)", marginTop: 2 }}>
             {mode === "login" ? "Sign in to your workspace" : "Create a new account"}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
@@ -182,3 +183,63 @@ async def test_list_tools_returns_empty_list_on_exception(monkeypatch: pytest.Mo
     result = await executor.list_tools()
 
     assert result == []
+
+
+async def test_http_tool_executor_mutation_contracts(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    seen_timeouts: list[float] = []
+    next_handler: list[Any] = []
+
+    @asynccontextmanager
+    async def _spy_shared_client(*, timeout: float = 0.0) -> Any:
+        seen_timeouts.append(timeout)
+        handler = next_handler[0]
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            yield client
+
+    monkeypatch.setattr("maistro.agents.strategies.tool_http.shared_client", _spy_shared_client)
+    ex = HTTPToolExecutor()
+
+    # 1) Exact timeouts: 120.0 for call(), 10.0 for list_tools()
+    next_handler[:] = [lambda _r: httpx.Response(200, json={"ok": True})]
+    await ex.call("t", {})
+    next_handler[:] = [lambda _r: httpx.Response(200, json={"tools": []})]
+    await ex.list_tools()
+    assert seen_timeouts == [120.0, 10.0]
+
+    # 2) call() non-200 status < 200 (kills != 200 -> > 200) and 200-char body slice (kills 199/201)
+    next_handler[:] = [lambda _r: httpx.Response(199, text="e" * 250)]
+    assert await ex.call("t", {}) == "Error: HTTP 199 - " + ("e" * 200)
+
+    # 3) raw_output[:2000] slice boundary (kills 1999/2001)
+    next_handler[:] = [
+        lambda _r: httpx.Response(
+            200, json={"passed": False, "summary": "s", "raw_output": "r" * 2500}
+        )
+    ]
+    assert await ex.call("t", {}) == '"passed": false, "summary": "s"\n' + ("r" * 2000)
+
+    # 4) "error" in data and status == "failed": non-failed statuses (< "failed", > "failed") and missing "error"
+    for payload in [
+        {"error": "boom", "status": "alpha"},
+        {"error": "boom", "status": "ok"},
+        {"status": "failed"},
+    ]:
+        next_handler[:] = [lambda _r, _p=payload: httpx.Response(200, json=_p)]
+        assert await ex.call("t", {}) == json.dumps(payload, indent=None)
+
+    # 5) list_tools() status_code == 200 exact (kills >= 200 with 201, <= 200 with 199)
+    for code in (199, 201):
+        next_handler[:] = [lambda _r, _c=code: httpx.Response(_c, json={"tools": [{"name": "x"}]})]
+        assert await ex.list_tools() == []
+
+    # 6) list_tools() exception logs line=47 (kills NumberReplacer on 47)
+    def _boom(_req: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    next_handler[:] = [_boom]
+    caplog.set_level("WARNING", logger="maistro.agents.strategies.tool_htt")
+    assert await ex.list_tools() == []
+    assert "line=47" in caplog.text

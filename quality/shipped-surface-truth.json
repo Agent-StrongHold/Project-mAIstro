@@ -24,8 +24,8 @@
     },
     {
       "issue": 382,
-      "disposition": "unresolved",
-      "scope": "container image build facade"
+      "disposition": "resolved",
+      "scope": "Containers build/suggest canned-success surfaces removed: routes return truthful 501 (PR #1887; packages/hive-conductor/backend/routes/containers.py, packages/hive-conductor/backend/tests/test_containers_routes.py)"
     }
   ],
   "product_status_checks": [
@@ -585,6 +585,16 @@
     {
       "source": "packages/hive-conductor/backend/routes/dag_runs.py",
       "method": "POST",
+      "route": "/{run_id}/hunks/apply",
+      "handler": "apply_run_hunks",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "applies human-confirmed accepted/edited unified diff hunks strictly within a server-authorized worktree for a visible Run via maistro.builders.hunk_apply.apply_selected_hunks after canonical Workspace visibility and non-viewer role checks",
+      "effect_owner": "maistro.builders.hunk_apply.apply_selected_hunks (authorized worktree patch apply + audit log)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/dag_runs.py",
+      "method": "POST",
       "route": "/{run_id}/time-travel/{sequence}/fork",
       "handler": "fork_time_travel",
       "disposition": "canonical",
@@ -701,6 +711,26 @@
       "production_enabled": true,
       "reason": "persists the principal's layout with optimistic-concurrency revision",
       "effect_owner": "services.dashboard_layouts store"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/decision_routing.py",
+      "method": "POST",
+      "route": "/decision-preferences/reset",
+      "handler": "reset_decision_preferences",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "clears the caller's own learned routing preference head and recorded feedback (SPEC-121626-d7f3), and nobody else's; the store is process memory, so there is nothing durable to clear and each worker holds its own copy",
+      "effect_owner": "services.decision_routing reset_preferences -> maistro.decisions.preference_store.InMemoryPreferenceStore (process memory, not durable)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/decision_routing.py",
+      "method": "POST",
+      "route": "/{workspace_id}/decision/feedback",
+      "handler": "post_decision_feedback",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records a Workspace member's routing feedback and applies a rank-1 update to the caller's preference head (SPEC-121626-d7f3); the store is process memory and unbounded, so heads and feedback are lost on restart and are not shared between workers, and routing runs in shadow mode, so nothing learned changes live model selection",
+      "effect_owner": "services.decision_routing record_feedback -> maistro.decisions.preference_store.InMemoryPreferenceStore (process memory, not durable)"
     },
     {
       "source": "packages/hive-conductor/backend/routes/design.py",
@@ -974,6 +1004,26 @@
       "effect_owner": "services.stacked_run_decisions (SqliteDecisionStreamStore + CanonicalEventPublisher)"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/workshop_stream.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/workshop/auto-actions",
+      "handler": "put_workshop_auto_actions",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "configures opt-in per-Workspace Workshop Event Bus automatic action rules (404 outside membership, 403 viewer on write; Slice 2G / ADR-121626-c306)",
+      "effect_owner": "services.workshop_events.auto_actions_store + audit log"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/workshop_stream.py",
+      "method": "POST",
+      "route": "/{workspace_id}/workshop/events",
+      "handler": "post_workshop_event",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "evaluates Workshop Event Bus triggers through Sentinel APPROVAL_REQUIRED_EFFECTS, DelegationGrant validation, and check_admission_holds before admitting canonical Runs via RunStore or invoking worktree quarantine salvage (Slice 2G / ADR-121626-c306)",
+      "effect_owner": "services.workshop_events.WorkshopEventBus -> engine.run_store + audit log"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/home.py",
       "method": "POST",
       "route": "/{workspace_id}/home/adaptive/compose",
@@ -982,6 +1032,56 @@
       "production_enabled": true,
       "reason": "persists the Agent's composition of the unpinned space; the service refuses pinned writes to Agent and API alike",
       "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/priorities/override",
+      "handler": "set_home_priority_override",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records a per-principal Eisenhower quadrant override (item-only or preference rule, revision-checked); never mutates canonical Attention/HITL/Backlog/Goal authority (#2807)",
+      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/home/priorities/override",
+      "handler": "reset_home_priority_override",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "resets a per-principal Eisenhower quadrant override back to canonical computed ordering (#2807)",
+      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/priorities/snooze",
+      "handler": "snooze_home_priority",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records a per-principal snooze preference on Home priorities without answering or settling HITL; severity escalation breaks through snooze (#2807)",
+      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/home/priorities/snooze",
+      "handler": "unsnooze_home_priority",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "clears a per-principal snooze preference on Home priorities (#2807)",
+      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/home/priorities/preferences",
+      "handler": "update_home_priority_preferences",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "persists per-principal Home Eisenhower widget visibility and matrix/list view mode without disabling critical Attention escalation (#2807)",
+      "effect_owner": "services.home_eisenhower.preferences_store (JsonStore preference)"
     },
     {
       "source": "packages/hive-conductor/backend/routes/composition.py",
@@ -1094,6 +1194,196 @@
       "effect_owner": "stores.home_layouts"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views",
+      "handler": "create_project_worksurface_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "creates a nested worksurface view tab for the calling member under the Project composition; revision-checked and idempotent (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/rename",
+      "handler": "rename_project_worksurface_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "renames a nested worksurface view tab without altering its key or stored layout row; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/duplicate",
+      "handler": "duplicate_project_worksurface_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "duplicates a nested worksurface view tab and clones its composition layout with freshly minted instance ids; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/reorder",
+      "handler": "reorder_project_worksurface_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "reorders a nested worksurface view tab within the member's view index; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/close",
+      "handler": "close_project_worksurface_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "hides a nested worksurface view tab from the active tab strip while retaining its durable layout; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}",
+      "handler": "delete_project_worksurface_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "permanently deletes a custom nested worksurface view tab and removes its stored layout row; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/baseline/publish",
+      "handler": "publish_project_worksurface_baseline",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "publishes the writer's worksurface views and layouts as the Project's shared baseline; writer members only (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/baseline/adopt",
+      "handler": "adopt_project_worksurface_baseline",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "adopts the Project's shared worksurface baseline into the calling member's personal views and layouts (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/layout",
+      "handler": "save_project_worksurface_view_layout",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "persists a full validated fixed/adaptive layout update for one nested worksurface view; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions",
+      "handler": "add_project_view_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "adds one widget instance to a nested worksurface view's composition; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/configure",
+      "handler": "configure_project_view_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "replaces one nested worksurface view widget's module-validated configuration; pinned instances are refused (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/move",
+      "handler": "move_project_view_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "reorders one nested worksurface view widget to a new ordinal position; pinned positions are refused (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/resize",
+      "handler": "resize_project_view_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "resizes one nested worksurface view widget within the closed size set; pinned instances are refused (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}/pin",
+      "handler": "pin_project_view_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "pins or unpins one widget instance in a nested worksurface view between fixed and adaptive zones; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/regions/{region_id}",
+      "handler": "remove_project_view_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "removes one widget instance from a nested worksurface view; pinned instances are refused and canonical resources remain untouched (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/compose",
+      "handler": "compose_project_view_adaptive",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "fills the adaptive space of a nested worksurface view through the shared composition runtime; pinned writes are refused (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/clear",
+      "handler": "clear_project_view_adaptive",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "clears adaptive widget instances from a nested worksurface view while preserving pinned fixed regions; revision-checked (#2806)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/place",
+      "handler": "place_project_view_adaptive",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "governed bring-it-here adaptive placement routed through compose_adaptive_scope; validates hosted module registry, respects locks/dirty panels, refuses silent eviction, and records surgical undo receipt (#2809)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/undo",
+      "handler": "undo_project_view_adaptive",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "surgically reverts a still-matching adaptive layout placement without overwriting external edits or locked panels; revision-checked and idempotent (#2809)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/discovery.py",
       "method": "PUT",
       "route": "/{workspace_id}/discovery/config",
@@ -1122,6 +1412,46 @@
       "production_enabled": true,
       "reason": "records keep/dismiss feedback: item status + per-category preference evidence + Attention dismissal preference; viewer members are refused",
       "effect_owner": "services.discovery store + attention dismissal store + audit log"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/github_worksurface.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/projects/{project_id}/github/binding",
+      "handler": "put_project_github_binding",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "binds an authorized owner/name GitHub repository to a Project for the read-only issue -> PR -> checks worksurface (#2808); writer members only",
+      "effect_owner": "services.github_worksurface binding store + audit log"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/github_worksurface.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/projects/{project_id}/github/binding",
+      "handler": "delete_project_github_binding",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "revokes a Project's authorized GitHub repository binding and purges cached worksurface projections (#2808); writer members only",
+      "effect_owner": "services.github_worksurface binding store + projection cache + audit log"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/github_worksurface.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/github/adaptive-request",
+      "handler": "post_project_github_adaptive_request",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "resolves a typed read-only worksurface request by composing/reusing adaptive Project regions without performing any GitHub write operation (#2808)",
+      "effect_owner": "services.github_worksurface -> stores.home_layouts adaptive composition"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/github_worksurface.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/github/webhook-invalidate",
+      "handler": "post_project_github_webhook_invalidate",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "deduplicates a webhook delivery id and invalidates only this Project's authorized GitHub worksurface cache (#2808); writer members only",
+      "effect_owner": "services.github_worksurface projection cache + delivery dedup table"
     },
     {
       "source": "packages/hive-conductor/backend/routes/interaction_access.py",
@@ -3126,16 +3456,6 @@
   ],
   "frontend_surfaces": [
     {
-      "source": "packages/hive-conductor/frontend/src/components/AppShell.tsx",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/auth/logout",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "signs out through the real backend route",
-      "effect_owner": "routes/auth.py logout (session store + audit)"
-    },
-    {
       "source": "packages/hive-conductor/frontend/src/lib/chatSessions.ts",
       "signal": "mutating-api-call",
       "method": "POST",
@@ -3144,16 +3464,6 @@
       "production_enabled": true,
       "reason": "streams a completion through the real backend route (openChatStream helper used by Chat.tsx)",
       "effect_owner": "routes/chat.py stream_complete (LLM port)"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/pages/DeckBuilder.tsx",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/chat/complete",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "requests a completion through the real backend route",
-      "effect_owner": "routes/chat.py complete (LLM port)"
     },
     {
       "source": "packages/hive-conductor/frontend/src/lib/evolution.ts",
@@ -3174,56 +3484,6 @@
       "production_enabled": true,
       "reason": "seeds the population through the real backend route",
       "effect_owner": "routes/evolution.py seed_population"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/pages/KnowledgeBase.tsx",
-      "signal": "mutating-api-call",
-      "method": "DELETE",
-      "route": "/v1/memory/entries/${id}",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "deletes an entry through the real backend route",
-      "effect_owner": "routes/memory.py delete_entry"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/pages/KnowledgeBase.tsx",
-      "signal": "mutating-api-call",
-      "method": "PATCH",
-      "route": "/v1/profile",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "updates the profile through the real backend route",
-      "effect_owner": "routes/profile.py patch_profile"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/pages/KnowledgeBase.tsx",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/chat/stream",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "streams a completion through the real backend route",
-      "effect_owner": "routes/chat.py stream_complete (LLM port)"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/pages/KnowledgeBase.tsx",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/memory/entries",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "creates an entry through the real backend route",
-      "effect_owner": "routes/memory.py create_entry"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/pages/KnowledgeBase.tsx",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/memory/entries/${id}/reinforce",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "reinforces an entry through the real backend route",
-      "effect_owner": "routes/memory.py reinforce_entry"
     },
     {
       "source": "packages/hive-conductor/frontend/src/pages/Login.tsx",
@@ -3334,16 +3594,6 @@
       "production_enabled": true,
       "reason": "interactions Remind CTA posts to the idempotent reminder door (#2722); repeated requests stay one logical reminder server-side",
       "effect_owner": "routes/interactions.py remind_workspace_interaction (interaction_reminders evidence)"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/lib/dagRuns.ts",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/dag-runs/${runId}/cancel",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "DagRuns Cancel control posts through the #1036 inspection cancel door",
-      "effect_owner": "routes/dag_runs.py cancel_run -> RunExecutionService.cancel_run"
     },
     {
       "source": "packages/hive-conductor/frontend/src/lib/profile.ts",

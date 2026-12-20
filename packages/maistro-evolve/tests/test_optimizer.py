@@ -95,3 +95,56 @@ async def test_optimize_topology_falls_back_to_heuristic_when_no_llm_call() -> N
     result = await optimize_topology(_genome(), signal, llm_call=None)
     assert result["source"] == "heuristic"
     assert "general" in result["suggestion"]
+
+
+@pytest.mark.asyncio
+async def test_optimizer_mutation_contracts() -> None:
+    # Multi-node genome: nodes[0].id="a_first" < nodes[1].id="z_last"
+    g = _genome(node_id="a_first", entry_node="missing")
+    g.topology.nodes.append(
+        NodeGenome(
+            id="z_last",
+            role="worker",
+            strategy="cot",
+            model="gpt-4",
+            temperature=0.3,
+            max_tokens=4096,
+            system_prompt="test2",
+            max_tool_rounds=5,
+        )
+    )
+    # entry_node="missing" -> falls back to nodes[0] ("a_first", NOT nodes[-1] "z_last") -> kills L22
+    # Also "a_first" < "missing" kills L21 Eq_Lt & Eq_LtE!
+    sig_missing = extract_signal(g, [EvalResult(benchmark="b1", score=0.2)])
+    assert sig_missing["weakest_node_id"] == "a_first"
+
+    # Non-interned equal string for entry_node kills L21 Eq_Is!
+    non_interned = "".join(["z", "_", "last"])
+    assert non_interned is not g.topology.nodes[1].id
+    g.topology.entry_node = non_interned
+    sig_match = extract_signal(g, [EvalResult(benchmark="b1", score=0.2)])
+    assert sig_match["weakest_node_id"] == "z_last"
+
+    # Prompt inspection: missing score defaults to 0.000 (kills L55 0 -> 1/-1),
+    # entry strategy uses nodes[0].strategy ("react", NOT nodes[-1] "cot") (kills L57 nodes[0] -> nodes[-1]),
+    # and empty nodes yields "Entry node strategy: none" (kills L57 AddNot)
+    seen_prompts: list[str] = []
+
+    async def capture_llm(prompt: str) -> str:
+        seen_prompts.append(prompt)
+        return "ok"
+
+    await optimize_topology(g, {"weakest_benchmark": "b1"}, llm_call=capture_llm)
+    assert "scored 0.000 on b1" in seen_prompts[-1]
+    assert "Entry node strategy: react" in seen_prompts[-1]
+
+    g_empty = _genome()
+    g_empty.topology.nodes = []
+    await optimize_topology(
+        g_empty, {"score": 0.5, "weakest_benchmark": "b2"}, llm_call=capture_llm
+    )
+    assert "Entry node strategy: none" in seen_prompts[-1]
+
+    # Passing llm_call=None must NOT call anything and must return heuristic (kills L63 AddNot)
+    res_none = await optimize_topology(g, {"weakest_benchmark": "b1"}, llm_call=None)
+    assert res_none["source"] == "heuristic"

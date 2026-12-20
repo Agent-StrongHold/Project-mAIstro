@@ -7,7 +7,11 @@ onward and the scout produced nothing for the rest of the run)."""
 
 from __future__ import annotations
 
+import json
+from dataclasses import FrozenInstanceError, asdict
 from pathlib import Path
+
+import pytest
 
 from maistro_rsi.scout_fallback import (
     ScoutFallbackState,
@@ -94,3 +98,31 @@ def test_load_corrupt_file_returns_empty_state(tmp_path: Path) -> None:
     path = tmp_path / "scout_fallback.json"
     path.write_text("not json", encoding="utf-8")
     assert load_state(path) == ScoutFallbackState()
+
+
+def test_scout_fallback_mutation_contracts(tmp_path: Path) -> None:
+    # L34 (frozen=True)
+    st = ScoutFallbackState()
+    with pytest.raises(FrozenInstanceError):
+        st.rotation = 5  # type: ignore[misc]
+
+    # L72 (missing model defaults to score 0: ranks strictly below 1 and strictly above -1)
+    st_scores = ScoutFallbackState(scores={"hi": 1, "lo": -1})
+    order, _ = next_order(st_scores, ["lo", "unscored", "hi"])
+    assert order == ["hi", "unscored", "lo"]
+
+    # L77 (state.rotation % len(members) vs - len(members): rotation=5, len=2 -> 5%2=1 ([b,a]) vs 5-2=3 ([a,b]))
+    st_rot = ScoutFallbackState(scores={"a": 1, "b": 1}, rotation=5)
+    order_rot, _ = next_order(st_rot, ["a", "b"])
+    assert order_rot == ["b", "a"]
+
+    # L90 (missing "rotation" key defaults to 0)
+    p_min = tmp_path / "min.json"
+    p_min.write_text('{"scores": {"a": 2}}', encoding="utf-8")
+    assert load_state(p_min) == ScoutFallbackState(scores={"a": 2}, rotation=0)
+
+    # L94 (parents=True) & L95 (indent=2 exact)
+    nested = tmp_path / "a" / "b" / "state.json"
+    st_save = ScoutFallbackState(scores={"m": 1}, rotation=2)
+    save_state(nested, st_save)
+    assert nested.read_text(encoding="utf-8") == json.dumps(asdict(st_save), indent=2)

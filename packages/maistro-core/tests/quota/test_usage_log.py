@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from maistro.quota.rate_profile import LimitUnit
-from maistro.quota.usage_log import InMemoryUsageLog, get_default_usage_log, set_default_usage_log
+from maistro.quota.usage_log import (
+    InMemoryUsageLog,
+    UsageEvent,
+    get_default_usage_log,
+    set_default_usage_log,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -105,3 +112,58 @@ def test_set_default_usage_log_none_resets_to_a_fresh_instance() -> None:
     set_default_usage_log(override)
     set_default_usage_log(None)
     assert get_default_usage_log() is not override
+
+
+def test_usage_event_is_frozen_and_defaults_to_zeros() -> None:
+    ev = UsageEvent(timestamp=12.5)
+    assert ev.input_tokens == 0
+    assert ev.output_tokens == 0
+    assert ev.images == 0
+    assert ev.cost_usd == 0.0
+    with pytest.raises(FrozenInstanceError):
+        ev.input_tokens = 1  # type: ignore[misc]
+
+
+def test_record_defaults_event_id_events_for_and_keyword_only_args() -> None:
+    log = InMemoryUsageLog()
+    assert log.events_for("missing") == ()
+
+    log.record("s1", now=10.0)
+    log.record("s1", now=11.0, event_id="custom-evt")
+    events = log.events_for("s1")
+    assert len(events) == 2
+    assert events[0].input_tokens == 0
+    assert events[0].output_tokens == 0
+    assert events[0].images == 0
+    assert events[0].cost_usd == 0.0
+    assert isinstance(events[0].event_id, str)
+    assert len(events[0].event_id) == 32
+    assert events[1].event_id == "custom-evt"
+
+    with pytest.raises(TypeError):
+        log.record("s1", 10)  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        log.count_since("s1", 60, 100.0)  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        log.tokens_since("s1", 60, LimitUnit.TOTAL_TOKENS, 100.0)  # type: ignore[misc]
+
+
+def test_default_retention_86400_and_exact_cutoff_boundary() -> None:
+    log = InMemoryUsageLog()
+    log.record("s1", now=100_000.0)
+    # Exactly at cutoff (186_400.0 - 86_400.0 == 100_000.0): must be retained
+    log.record("s1", now=186_400.0)
+    assert len(log.events_for("s1")) == 2
+    # 0.5s past retention (cutoff 100_000.5 > 100_000.0): oldest event pruned
+    log.record("s1", now=186_400.5)
+    retained = log.events_for("s1")
+    assert len(retained) == 2
+    assert retained[0].timestamp == 186_400.0
+
+
+def test_tokens_since_window_subtraction_distinguishes_div_and_mod() -> None:
+    log = InMemoryUsageLog()
+    log.record("s1", input_tokens=100, now=40.0)
+    log.record("s1", input_tokens=25, now=60.0)
+    # (100 - 50, 100] == (50, 100] includes only 60.0; div/floordiv/mod would include 40.0
+    assert log.tokens_since("s1", 50.0, LimitUnit.INPUT_TOKENS, now=100.0) == 25.0

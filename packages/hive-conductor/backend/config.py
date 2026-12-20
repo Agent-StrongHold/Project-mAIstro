@@ -345,6 +345,7 @@ class Settings(BaseSettings):
     # `maistro.types.config.ModelBindingConfig` objects, e.g.
     # `MAISTRO_MODEL_BINDINGS='[{"binding_id": "b1", "project_id": "p1", "provider_name": "gpt-4"}]'`.
     maistro_model_bindings: list[ModelBindingConfig] = Field(default_factory=list)
+    maistro_evaluator_binding: str = ""
 
     conductor_data_dir: str = "~/.conductor"
     conductor_vault_path: str | None = None

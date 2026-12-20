@@ -1,17 +1,26 @@
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
 
 import pytest
 
+from maistro_evolve import fitness as fitness_mod
+from maistro_evolve.curriculum import RESERVED_BENCHMARK_PREFIX
 from maistro_evolve.fitness import (
+    _ELO_FLOOR,
+    _ELO_SPREAD,
     _HARD_GATE_THRESHOLDS,
     _check_hard_gate,
     _cost_efficiency,
+    _diversity_bonus,
     _elo_bonus,
+    _evidence_hash,
     _latency_efficiency,
     _weighted_eval_score,
     compute_fitness,
+    hard_gate_threshold,
+    hard_gate_thresholds,
 )
 from maistro_evolve.objective import DEFAULT_OBJECTIVE
 from maistro_evolve.types import DAGTopology, EvalWeights, NodeGenome, PipelineGenome
@@ -300,3 +309,185 @@ class TestComputeFitness:
         f_padded = compute_fitness(padded, [padded, other])
         assert f_padded.capability_score == pytest.approx(f_plain.capability_score)
         assert f_padded.total > f_plain.total
+
+
+class TestFitnessMutationContracts:
+    """Comprehensive mutation contracts for thresholds, efficiency, diversity, Elo, evidence hash, and total formula."""
+
+    def test_thresholds_constants_and_gate_boundaries(self) -> None:
+        assert hard_gate_thresholds() == {
+            "proxy_ifeval": 0.25,
+            "proxy_bfcl": 0.20,
+            "proxy_swebench": 0.15,
+            "proxy_tau_bench": 0.20,
+            "proxy_gaia": 0.30,
+            "proxy_ragas": 0.25,
+            "proxy_terminalbench": 0.20,
+            "ifeval": 0.25,
+            "bfcl": 0.20,
+        }
+        assert _ELO_FLOOR == 1000.0
+        assert _ELO_SPREAD == 400.0
+        assert hard_gate_threshold("proxy_ifeval") == 0.25
+        assert hard_gate_threshold("unlisted_bench") == 0.01
+
+        # Exact threshold passes hard gate (score < threshold, not <=)
+        passed, failures = _check_hard_gate(_genome(eval_scores={"proxy_ifeval": 0.25}))
+        assert passed is True
+        assert failures == []
+
+        # _weighted_eval_score: curriculum key sorted BEFORE external key ("zzz_ext" > "self_gen:a")
+        g_mixed = _genome(
+            eval_scores={
+                f"{RESERVED_BENCHMARK_PREFIX}a": 1.0,
+                "zzz_ext": 0.6,
+            }
+        )
+        assert _weighted_eval_score(g_mixed) == pytest.approx(0.6)
+        # Only curriculum key -> total_weight == 0 -> exact 0.0
+        g_curr = _genome(eval_scores={f"{RESERVED_BENCHMARK_PREFIX}only": 0.9})
+        assert _weighted_eval_score(g_curr) == 0.0
+
+    def test_cost_latency_and_elo_efficiency_boundaries(self) -> None:
+        # _cost_efficiency: ValueError, TypeError, <=0 (negative and 0), positive
+        assert _cost_efficiency(_genome(harness_params={"total_cost_usd": "bad"})) is None
+        assert _cost_efficiency(_genome(harness_params={"total_cost_usd": object()})) is None
+        assert _cost_efficiency(_genome(harness_params={"total_cost_usd": -0.5})) is None
+        assert _cost_efficiency(_genome(harness_params={"total_cost_usd": 0.0})) is None
+        assert _cost_efficiency(_genome(harness_params={"total_cost_usd": 2.0})) == pytest.approx(
+            1.0 / 3.0
+        )
+
+        # _latency_efficiency: ValueError, TypeError, <=0 (negative and 0), positive
+        assert _latency_efficiency(_genome(harness_params={"avg_latency_seconds": "bad"})) is None
+        assert (
+            _latency_efficiency(_genome(harness_params={"avg_latency_seconds": object()})) is None
+        )
+        assert _latency_efficiency(_genome(harness_params={"avg_latency_seconds": -0.5})) is None
+        assert _latency_efficiency(_genome(harness_params={"avg_latency_seconds": 0.0})) is None
+        assert _latency_efficiency(
+            _genome(harness_params={"avg_latency_seconds": 2.0})
+        ) == pytest.approx(1.0 / 3.0)
+
+        # _elo_bonus: invalid battles, <=0 battles, valid battles=1, missing/invalid/<=0/clamped avg_elo
+        assert _elo_bonus(_genome(harness_params={"elo_battles": "bad", "avg_elo": 1200})) is None
+        assert (
+            _elo_bonus(_genome(harness_params={"elo_battles": object(), "avg_elo": 1200})) is None
+        )
+        assert _elo_bonus(_genome(harness_params={"elo_battles": -1, "avg_elo": 1200})) is None
+        assert _elo_bonus(_genome(harness_params={"elo_battles": 0, "avg_elo": 1200})) is None
+        assert _elo_bonus(_genome(harness_params={"elo_battles": 1})) is None
+        assert _elo_bonus(_genome(harness_params={"elo_battles": 1, "avg_elo": "bad"})) is None
+        assert _elo_bonus(_genome(harness_params={"elo_battles": 1, "avg_elo": object()})) is None
+        assert _elo_bonus(_genome(harness_params={"elo_battles": 1, "avg_elo": -50.0})) is None
+        assert _elo_bonus(_genome(harness_params={"elo_battles": 1, "avg_elo": 0.0})) is None
+        assert _elo_bonus(_genome(harness_params={"elo_battles": 1, "avg_elo": 0.5})) == 0.0
+        assert _elo_bonus(_genome(harness_params={"elo_battles": 1, "avg_elo": 900.0})) == 0.0
+        assert _elo_bonus(
+            _genome(harness_params={"elo_battles": 1, "avg_elo": 1200.0})
+        ) == pytest.approx(0.5)
+        assert _elo_bonus(_genome(harness_params={"elo_battles": 1, "avg_elo": 1600.0})) == 1.0
+
+    def test_diversity_bonus_evidence_hash_and_exact_total_formula(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        g_aaa = _genome(eval_scores={"proxy_ifeval": 0.8})
+        g_aaa.id = "g_aaa"
+        g_mid = _genome(
+            eval_scores={"proxy_ifeval": 0.8},
+            harness_params={
+                "total_cost_usd": 2.0,
+                "avg_latency_seconds": 3.0,
+                "elo_battles": 5,
+                "avg_elo": 1200.0,
+            },
+        )
+        g_mid.id = "g_mid"
+        g_mid_dup = _genome(eval_scores={"proxy_ifeval": 0.8})
+        g_mid_dup.id = "g_mid".encode("ascii").decode("ascii")
+        g_zzz = _genome(eval_scores={"proxy_ifeval": 0.8})
+        g_zzz.id = "g_zzz"
+
+        # len(population) < 2 -> exact 0.0 (both empty and 1 OTHER genome, kills < 2 -> < 1!)
+        assert _diversity_bonus(g_mid, []) == 0.0
+        assert _diversity_bonus(g_mid, [g_aaa]) == 0.0
+
+        # Controlled trait vectors for exact distance, clamping, and 9-decimal rounding in _evidence_hash
+        vec_map = {
+            "g_aaa": [0.1234567894],
+            "g_mid": [2.1234567894],
+            "g_zzz": [5.1234567894],
+        }
+        monkeypatch.setattr(fitness_mod, "trait_vector", lambda g: vec_map.get(g.id, [0.0]))
+        # Distances from g_mid (2.1234567894): to g_aaa = 2.0, to g_zzz = 3.0; g_mid_dup excluded!
+        # avg_dist = (2.0 + 3.0) / 2 = 2.5 -> min(2.5 / 5.0, 1.0) = 0.5
+        assert _diversity_bonus(g_mid, [g_aaa, g_mid_dup, g_zzz]) == pytest.approx(0.5)
+        # Clamped at 1.0 when avg_dist > 5.0
+        vec_map_far = {"g_aaa": [0.0], "g_mid": [10.0], "g_zzz": [20.0]}
+        monkeypatch.setattr(fitness_mod, "trait_vector", lambda g: vec_map_far[g.id])
+        assert _diversity_bonus(g_mid, [g_aaa, g_mid, g_zzz]) == 1.0
+
+        # Restore vec_map and verify exact compute_fitness total formula + missing_evidence + failed gate capability=0.0
+        monkeypatch.setattr(fitness_mod, "trait_vector", lambda g: vec_map.get(g.id, [0.0]))
+        fc = compute_fitness(g_mid, [g_aaa, g_mid_dup, g_zzz], DEFAULT_OBJECTIVE)
+        fw = DEFAULT_OBJECTIVE.fitness_term_weights
+        expected_total = (
+            0.8 * fw.eval_score
+            + (1.0 / 3.0) * fw.cost_efficiency
+            + (1.0 / 4.0) * fw.latency_efficiency
+            + 0.5 * fw.diversity_bonus
+            + 0.5 * fw.elo_bonus
+        ) * 100.0
+        assert fc.total == pytest.approx(expected_total, abs=1e-9)
+        assert fc.missing_evidence == []
+
+        failed = compute_fitness(_genome(eval_scores={"proxy_ifeval": 0.01}), [])
+        assert failed.passed_hard_gate is False
+        assert failed.capability_score == 0.0
+        assert failed.missing_evidence == ["cost_efficiency", "latency_efficiency", "elo_bonus"]
+
+        # Exact _evidence_hash verification: tests _num (None, ValueError, TypeError, round(..., 9)),
+        # self_traits/population_traits round(..., 9), gid != genome.id (non-interned), and sort_keys=True
+        sort_keys_seen: list[bool] = []
+        orig_dumps = fitness_mod.json.dumps
+
+        def spy_dumps(obj: object, **kwargs: object) -> str:
+            if "sort_keys" in kwargs:
+                sort_keys_seen.append(bool(kwargs["sort_keys"]))
+            return orig_dumps(obj, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(fitness_mod.json, "dumps", spy_dumps)
+        g_hash = _genome(
+            eval_scores={"b_num": 0.1234567894},
+            harness_params={
+                "total_cost_usd": 2.0,
+                "avg_latency_seconds": None,
+                "avg_elo": "bad",
+                "elo_battles": object(),
+            },
+        )
+        g_hash.id = "g_mid"
+        got_hash = _evidence_hash(g_hash, [g_aaa, g_mid_dup, g_zzz], DEFAULT_OBJECTIVE)
+        assert sort_keys_seen[-1] is True
+        expected_payload = {
+            "objective": DEFAULT_OBJECTIVE.model_dump(),
+            "eval_scores": {"b_num": 0.123456789},
+            "cost_evidence": 2.0,
+            "latency_evidence": None,
+            "elo_evidence": None,
+            "elo_battles_evidence": None,
+            "transfer_evidence": None,
+            "transfer_epsilon": fitness_mod.TRANSFER_EPSILON,
+            "approved_for_promotion": False,
+            "self_traits": [2.123456789],
+            "population_traits": [
+                ("g_aaa", [0.123456789]),
+                ("g_zzz", [5.123456789]),
+            ],
+        }
+        expected_blob = orig_dumps(expected_payload, sort_keys=True, separators=(",", ":"))
+        assert got_hash == hashlib.sha256(expected_blob.encode("utf-8")).hexdigest()
+
+        # _diversity_bonus returns 0.0 whenever len(population) < 2, even if population
+        # contains a distinct genome (kills L277 len(population) < 2 -> < 1)
+        assert fitness_mod._diversity_bonus(g_hash, [g_aaa]) == 0.0

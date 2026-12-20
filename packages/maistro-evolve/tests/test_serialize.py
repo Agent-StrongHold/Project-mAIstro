@@ -86,3 +86,24 @@ def test_to_yaml_uses_block_style_not_flow_style() -> None:
     text = to_yaml(genome)
     assert "id: test-g1" in text
     assert "{" not in text
+    # sort_keys=False preserves schema field order ("id:" before "created_at:") -> kills L13
+    assert text.index("id:") < text.index("created_at:")
+    # to_json uses exact indent=2 (2 leading spaces on first field, not 1 or 3) -> kills L22
+    json_lines = to_json(genome).splitlines()
+    assert json_lines[1].startswith('  "id":')
+
+
+def test_save_yaml_and_json_multi_level_parents_and_overwrite_existing(tmp_path: Path) -> None:
+    genome = _genome()
+    # Multi-level non-existent parent dirs kills parents=False (L30, L39)
+    ypath = tmp_path / "a" / "b" / "c" / "genome.yaml"
+    save_yaml(genome, ypath)
+    # Second save to existing parent dir kills exist_ok=False (L30)
+    save_yaml(genome, ypath)
+    assert load_yaml(ypath) == genome
+
+    jpath = tmp_path / "x" / "y" / "z" / "genome.json"
+    save_json(genome, jpath)
+    # Second save to existing parent dir kills exist_ok=False (L39)
+    save_json(genome, jpath)
+    assert load_json(jpath) == genome

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
+from maistro.observability.correlation import bind_execution_context
 from maistro.sessions.store import InMemorySessionStore
 from maistro.types.session import SessionConfig
 
@@ -192,3 +195,166 @@ class TestDeleteSession:
 
         assert store._sessions == {}
         assert store._next_seq == {}
+
+
+class TestSessionTurnsPurgeAndProvenance:
+    async def test_seq_ordering_and_monotonic_increment(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Decreasing timestamps with increasing seq: sorting by seq (x[0]) preserves
+        # insertion order, whereas sorting by ts (x[-1]) reverses it.
+        timestamps = iter([1000.0, 999.0, 998.0, 997.0, 996.0, 1005.0, 1005.0])
+        monkeypatch.setattr(time, "time", lambda: next(timestamps))
+        store = InMemorySessionStore(SessionConfig(ttl_seconds=100))
+        for i in range(5):
+            await store.append_messages("s1", [{"role": "user", "content": f"m{i}"}])
+
+        assert store._next_seq["s1"] == 5
+        assert [e[0] for e in store._sessions["s1"]] == [0, 1, 2, 3, 4]
+        assert [m["content"] for m in await store.get_history("s1")] == [
+            "m0",
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+        ]
+        assert [m["content"] for m in await store.transcript("s1")] == [
+            "m0",
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+        ]
+
+    async def test_exact_cutoff_boundaries_and_turn_id_dedup_on_append(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        now = 1000.0
+        monkeypatch.setattr(time, "time", lambda: now)
+        store = InMemorySessionStore(SessionConfig(ttl_seconds=100))
+
+        # Entry at t=500 (expires when now=1000, cutoff=900; catches now / ttl, //, %)
+        now = 500.0
+        await store.append_messages("s1", [{"role": "user", "content": "ancient"}], turn_id="t0")
+
+        # Entry at t=1000 (exact boundary when now=1100, cutoff=1000)
+        now = 1000.0
+        await store.append_messages("s1", [{"role": "user", "content": "boundary"}], turn_id="t1")
+        # Duplicate turn_id is a no-op
+        await store.append_messages("s1", [{"role": "user", "content": "dup"}], turn_id="t1")
+        assert [m["content"] for m in await store.get_history("s1")] == ["boundary"]
+        assert store.turn_provenance("s1", "t0") is None
+        assert store.turn_provenance("s1", "t1") is not None
+
+        # At now=1100, cutoff=1000: ts == cutoff MUST be retained in get_history, transcript,
+        # and append_messages (both messages and turn markers)
+        now = 1100.0
+        assert [m["content"] for m in await store.get_history("s1")] == ["boundary"]
+        assert [m["content"] for m in await store.transcript("s1")] == ["boundary"]
+
+        await store.append_messages("s1", [{"role": "user", "content": "fresh"}], turn_id="t2")
+        assert [m["content"] for m in await store.get_history("s1")] == ["boundary", "fresh"]
+        assert store.turn_provenance("s1", "t1") is not None
+        assert store.turn_provenance("s1", "t2") is not None
+
+        # Entry at t=1099.0 is strictly below cutoff=1100.0 when now=1200.0 -> pruned
+        now = 1200.0
+        await store.append_messages("s1", [{"role": "user", "content": "newest"}], turn_id="t3")
+        assert [m["content"] for m in await store.get_history("s1")] == ["fresh", "newest"]
+        assert store.turn_provenance("s1", "t1") is None
+        assert store.turn_provenance("s1", "t2") is not None
+
+    async def test_purge_expired_exact_boundary_counts_and_zero_ttl(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        now = 1000.0
+        monkeypatch.setattr(time, "time", lambda: now)
+        store = InMemorySessionStore(SessionConfig(ttl_seconds=100))
+
+        # 5 messages in s1: 2 older (< cutoff), 1 at exact cutoff (purged because > cutoff), 2 newer
+        now = 950.0
+        await store.append_messages(
+            "s1",
+            [{"role": "user", "content": "old1"}, {"role": "user", "content": "old2"}],
+            turn_id="t_old",
+        )
+        now = 1000.0
+        await store.append_messages("s1", [{"role": "user", "content": "at_cut"}], turn_id="t_cut")
+        now = 1001.0
+        await store.append_messages(
+            "s1",
+            [{"role": "user", "content": "new1"}, {"role": "user", "content": "new2"}],
+            turn_id="t_new",
+        )
+
+        # Purge using default config ttl=100 at now=1100 -> cutoff=1000
+        # 5 entries - 2 kept == 3 removed (distinct from +, &, |, ^, //, <<, %, *, **, >>)
+        now = 1100.0
+        removed = await store.purge_expired()
+        assert removed == 3
+        assert [m["content"] for m in await store.get_history("s1")] == ["new1", "new2"]
+        assert store.turn_provenance("s1", "t_old") is None
+        assert store.turn_provenance("s1", "t_cut") is None
+        assert store.turn_provenance("s1", "t_new") is not None
+
+        # Second purge at same instant removes 0 (kills removed = 1 / -1)
+        assert await store.purge_expired() == 0
+
+        # Explicit ttl_seconds=0 must NOT fall back to config TTL (kills ttl_seconds is None)
+        assert await store.purge_expired(ttl_seconds=0) == 2
+        assert await store.get_history("s1") == []
+        assert store.turn_provenance("s1", "t_new") is None
+
+        # Append prunes already-expired entries in-place so a later purge_expired(0) only sees live ones
+        now = 2000.0
+        await store.append_messages("s2", [{"role": "user", "content": "stale"}], turn_id="ts1")
+        now = 2200.0
+        await store.append_messages("s2", [{"role": "user", "content": "fresh"}], turn_id="ts2")
+        assert await store.purge_expired(ttl_seconds=0) == 1
+
+    async def test_produced_runs_ordering_filtering_and_delete_session_turn_isolation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        now = 200.0
+        monkeypatch.setattr(time, "time", lambda: now)
+        store = InMemorySessionStore(SessionConfig(ttl_seconds=1000))
+
+        # Insert sess-b runs out of timestamp order + duplicate + blank run_id + sibling sessions
+        with bind_execution_context(run_id="run-2"):
+            now = 200.0
+            await store.append_messages("sess-b", [{"role": "user", "content": "b2"}], turn_id="t2")
+        with bind_execution_context(run_id="run-1"):
+            now = 100.0
+            await store.append_messages("sess-b", [{"role": "user", "content": "b1"}], turn_id="t1")
+            now = 250.0
+            await store.append_messages(
+                "sess-b", [{"role": "user", "content": "b1-dup"}], turn_id="t1b"
+            )
+        # Blank provenance on sess-b (must be skipped by produced_runs)
+        now = 300.0
+        await store.append_messages("sess-b", [{"role": "user", "content": "no-run"}], turn_id="t3")
+
+        with bind_execution_context(run_id="run-a"):
+            now = 150.0
+            # turn_id == "sess-b" on sess-a catches key[0] -> key[1] / key[-1] in delete_session
+            await store.append_messages(
+                "sess-a", [{"role": "user", "content": "a1"}], turn_id="sess-b"
+            )
+        with bind_execution_context(run_id="run-c"):
+            now = 160.0
+            await store.append_messages("sess-c", [{"role": "user", "content": "c1"}], turn_id="tc")
+
+        # Non-interned session_id kills == -> is / >= / <= / < / > / !=
+        fresh_b = "".join(["sess-", "b"])
+        assert await store.produced_runs(fresh_b) == ["run-1", "run-2"]
+
+        prov = store.turn_provenance("sess-b", "t1")
+        assert prov is not None
+        assert prov.run_id == "run-1"
+        assert store.turn_provenance("sess-b", "missing") is None
+
+        # delete_session removes ONLY sess-b turns, leaving sess-a (with turn_id="sess-b") & sess-c
+        await store.delete_session("".join(["sess-", "b"]))
+        assert store.turn_provenance("sess-b", "t1") is None
+        assert store.turn_provenance("sess-a", "sess-b") is not None
+        assert store.turn_provenance("sess-c", "tc") is not None

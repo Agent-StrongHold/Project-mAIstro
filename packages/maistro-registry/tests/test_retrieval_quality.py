@@ -11,7 +11,9 @@ to lower the floor silently.
 
 from __future__ import annotations
 
+import inspect
 import math
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
@@ -29,6 +31,8 @@ from maistro_registry.retrieval.index import IndexedDocument
 from maistro_registry.retrieval.quality import (
     GRADE_RELEVANT,
     GoldenQuery,
+    QualityReport,
+    QueryEvaluation,
     mrr,
     ndcg_at_k,
     recall_at_k,
@@ -276,3 +280,118 @@ def test_real_corpus_meets_the_recorded_quality_floor() -> None:
     )
     # Every golden query must retrieve something at all.
     assert all(case.ranked_ids for case in report.cases)
+
+
+def test_quality_frozen_dataclasses_thresholds_empty_means_and_render_status() -> None:
+    gq = GoldenQuery(query="q", relevant={"A": GRADE_RELEVANT, "B": 0})
+    with pytest.raises(FrozenInstanceError):
+        gq.query = "mutated"  # type: ignore[misc]
+
+    # Exact GRADE_RELEVANT boundary in mrr() (L119 `>=` vs `>`).
+    assert mrr(["B", "A"], gq.relevant) == 0.5
+    # Negative grade exercises idcg <= 0.0 vs == 0.0 (L134).
+    assert ndcg_at_k(["A"], {"A": -1}, k=5) == 0.0
+
+    # evaluate() keyword-only `k` defaulting to 10, empty query list -> 0.0 means (L207-223).
+    k_param = inspect.signature(evaluate).parameters["k"]
+    assert k_param.kind is inspect.Parameter.KEYWORD_ONLY
+    assert k_param.default == 10
+
+    seen_k: list[int] = []
+
+    def _fake_search(q: str, k: int) -> SearchResponse:
+        seen_k.append(k)
+        ids = ["A", "B"] if q == "q1" else ["B", "A"]
+        results = tuple(
+            SearchResult(
+                document=IndexedDocument(
+                    document=CorpusDocument(
+                        doc_id=doc_id,
+                        title=doc_id,
+                        kind="adr",
+                        status="Accepted",
+                        layer="Foundation",
+                        path=f"docs/adr/{doc_id}.md",
+                        version="v1",
+                        body="",
+                        front_matter=None,
+                    ),
+                    term_frequencies={},
+                ),
+                score=1.0,
+                matched_terms=(),
+            )
+            for doc_id in ids
+        )
+        return SearchResponse(
+            query=q,
+            query_terms=(),
+            expanded_terms=(),
+            rejected_terms=(),
+            results=results,
+        )
+
+    empty_rep = evaluate(_fake_search, [])
+    assert (empty_rep.mean_recall, empty_rep.mean_mrr, empty_rep.mean_ndcg) == (0.0, 0.0, 0.0)
+    with pytest.raises(FrozenInstanceError):
+        empty_rep.k = 5  # type: ignore[misc]
+
+    # Exact GRADE_RELEVANT boundary in evaluate() matched_relevant (L191) and fractional mean_ndcg (L223).
+    q1 = GoldenQuery(query="q1", relevant={"A": GRADE_RELEVANT, "B": 0})
+    q2 = GoldenQuery(query="q2", relevant={"A": GRADE_RELEVANT, "B": 0})
+    rep = evaluate(_fake_search, [q1, q2])
+    assert seen_k == [10, 10]
+    assert rep.cases[0].matched_relevant == ("A",)
+    assert rep.cases[1].matched_relevant == ("A",)
+    with pytest.raises(FrozenInstanceError):
+        rep.cases[0].mrr = 0.0  # type: ignore[misc]
+    expected_ndcg = (1.0 + (1.0 / math.log2(3))) / 2.0
+    assert rep.mean_ndcg == pytest.approx(expected_ndcg, abs=1e-9)
+
+    # QualityReport.render status marker: mrr > 0 -> "ok ", mrr == 0 / < 0 -> "MISS" (L96).
+    hit_case = QueryEvaluation(
+        query="hit",
+        ranked_ids=("A",),
+        relevant_ids=frozenset({"A"}),
+        matched_relevant=("A",),
+        recall=1.0,
+        mrr=0.5,
+        ndcg=1.0,
+    )
+    miss_case = QueryEvaluation(
+        query="miss",
+        ranked_ids=(),
+        relevant_ids=frozenset({"A"}),
+        matched_relevant=(),
+        recall=0.0,
+        mrr=0.0,
+        ndcg=0.0,
+    )
+    neg_case = QueryEvaluation(
+        query="neg",
+        ranked_ids=(),
+        relevant_ids=frozenset({"A"}),
+        matched_relevant=(),
+        recall=0.0,
+        mrr=-0.1,
+        ndcg=0.0,
+    )
+    rendered = QualityReport(
+        k=10,
+        cases=(hit_case, miss_case, neg_case),
+        mean_recall=0.33,
+        mean_mrr=0.13,
+        mean_ndcg=0.33,
+    ).render()
+    assert "[ok ] 'hit':" in rendered
+    assert "[MISS] 'miss':" in rendered
+    assert "[MISS] 'neg':" in rendered
+
+    # Pin default k=10 on SearchResponse and RetrievalSearcher.search (kills search.py L79 & L102).
+    assert (
+        SearchResponse(
+            query="q", query_terms=(), expanded_terms=(), rejected_terms=(), results=()
+        ).k
+        == 10
+    )
+    assert inspect.signature(RetrievalSearcher.search).parameters["k"].default == 10

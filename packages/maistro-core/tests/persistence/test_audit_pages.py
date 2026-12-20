@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from dataclasses import replace
+from dataclasses import FrozenInstanceError, replace
 from datetime import UTC, datetime, timedelta
 from itertools import product
 from time import perf_counter
@@ -13,7 +13,14 @@ from time import perf_counter
 import aiosqlite
 import pytest
 
-from maistro.persistence.audit_pages import AUDIT_PAGE_INDEXES, MAX_PAGE_SIZE, page_query
+from maistro.persistence.audit_pages import (
+    AUDIT_PAGE_INDEXES,
+    MAX_PAGE_SIZE,
+    AuditPage,
+    decode_cursor,
+    make_page,
+    page_query,
+)
 from maistro.persistence.pg_audit import PgAuditLog
 from maistro.persistence.sqlite_audit import SqliteAuditLog
 from maistro.security.sentinel.audit import InMemoryAuditLog
@@ -341,3 +348,85 @@ def test_postgres_query_uses_typed_cursor_and_exact_scope_before_limit():
             cursor=naive,
             postgres=True,
         )
+
+
+def test_audit_pages_mutation_contracts() -> None:
+    # L28: range(4) includes all 8 subsets of the 3 filters (kills range(3) -> 7)
+    assert len(AUDIT_PAGE_INDEXES) == 8
+
+    # L33: AuditPage is frozen
+    empty_page = AuditPage(records=[], next_cursor=None)
+    with pytest.raises(FrozenInstanceError):
+        empty_page.next_cursor = "x"  # type: ignore[misc]
+
+    # L41 (len(cursor) > 1024): exact length 1024 succeeds (kills >= 1024, == 1024, > 1023),
+    # length 1025 fails (kills > 1025, == 1024)
+    # 768 raw JSON bytes -> exact 1024 base64url chars (no padding needed, 768 % 3 == 0)!
+    base_json = '["2026-01-01T00:00:00+00:00", 1]'
+    padded_768 = base_json[:-1] + (" " * (768 - len(base_json))) + "]"
+    cursor_1024 = base64.urlsafe_b64encode(padded_768.encode()).decode()
+    assert len(cursor_1024) == 1024
+    assert decode_cursor(cursor_1024) == ("2026-01-01T00:00:00+00:00", 1)
+
+    with pytest.raises(ValueError, match="malformed audit cursor"):
+        decode_cursor(cursor_1024 + "A")
+
+    # L43 (validate=True): non-base64 char '!' inside valid base64 must fail (validate=False strips it!)
+    valid_cursor = base64.urlsafe_b64encode(
+        json.dumps(["2026-01-01T00:00:00+00:00", 5]).encode()
+    ).decode()
+    with pytest.raises(ValueError, match="malformed audit cursor"):
+        decode_cursor("!" + valid_cursor)
+
+    # L47 & L48: non-str timestamp with valid row_id fails (kills OrWithAnd),
+    # row_id=0 fails, row_id=2**63-1 succeeds, row_id=2**63 fails!
+    for bad_payload in (
+        [12345, 1],
+        ["2026-01-01T00:00:00+00:00", 0],
+        ["2026-01-01T00:00:00+00:00", 2**63],
+        ["2026-01-01T00:00:00+00:00", True],
+    ):
+        bad_cursor = base64.urlsafe_b64encode(json.dumps(bad_payload).encode()).decode()
+        with pytest.raises(ValueError, match="malformed audit cursor"):
+            decode_cursor(bad_cursor)
+
+    max_row_cursor = base64.urlsafe_b64encode(
+        json.dumps(["2026-01-01T00:00:00+00:00", 2**63 - 1]).encode()
+    ).decode()
+    assert decode_cursor(max_row_cursor) == ("2026-01-01T00:00:00+00:00", 2**63 - 1)
+
+    # L79: size = max(1, min(limit, MAX_PAGE_SIZE)) + 1
+    # limit=0 -> size == 2 (kills max(0, ...) -> 1 and max(2, ...) -> 3!)
+    # limit=1 -> size == 2 (kills | 1 because 1 | 1 == 1!)
+    _, args_0 = page_query(
+        org_id="", user_id=None, boundary=None, denied=None, limit=0, cursor=None
+    )
+    assert args_0[-1] == 2
+    _, args_1 = page_query(
+        org_id="", user_id=None, boundary=None, denied=None, limit=1, cursor=None
+    )
+    assert args_1[-1] == 2
+
+    # L120: make_page handles BOTH str timestamps and datetime timestamps
+    dt = datetime(2026, 2, 3, 4, 5, 6, tzinfo=UTC)
+    row_common = {
+        "boundary": "tool",
+        "user_id": "u",
+        "org_id": "o",
+        "team_id": "t",
+        "agent_id": "a",
+        "tool_name": "tn",
+        "verdict": "allowed",
+        "detail": "",
+        "trace_id": "tr",
+        "request_id": "rq",
+    }
+    page = make_page(
+        [
+            {"id": 2, "timestamp": dt.isoformat(), **row_common},
+            {"id": 1, "timestamp": dt, **row_common},
+        ],
+        limit=10,
+    )
+    assert page.records[0][1].timestamp == dt
+    assert page.records[1][1].timestamp == dt

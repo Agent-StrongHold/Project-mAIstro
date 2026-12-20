@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import time
+
 import pytest
 
-from maistro.resilience.classifier import ErrorCategory
+from maistro.resilience.classifier import ClassifiedError, ErrorCategory
 from maistro.resilience.fallback import (
     FailoverReason,
     FallbackChain,
@@ -40,6 +42,14 @@ class TestFallbackState:
         assert state.is_on_primary is True
         assert state.failover_count == 0
         assert state.consecutive_successes == 0
+        assert FallbackState(current_index=-1).is_on_primary is False
+
+    def test_config_defaults(self):
+        cfg = FallbackChainConfig()
+        assert cfg.restore_after_successes == 3
+        assert cfg.restore_cooldown_seconds == 30.0
+        assert cfg.max_failovers == 10
+        assert cfg.retry_primary_on_context_overflow is False
 
     def test_to_dict(self):
         state = FallbackState(
@@ -93,11 +103,40 @@ class TestFallbackChainFailover:
         result = chain.record_failure(ConnectionError("Connection reset by peer"))
         assert result is True
 
-    def test_no_failover_on_permanent_error(self):
+    def test_no_failover_on_permanent_and_auth_errors(self):
         chain = FallbackChain([_ep("primary"), _ep("fallback")])
-        result = chain.record_failure(ValueError("Invalid request format"))
-        assert result is False
+        assert chain.record_failure(ValueError("Invalid request format")) is False
         assert chain.state.is_on_primary
+
+        # ErrorCategory.AUTH ("auth" < "context_overflow") must also not fail over
+        class _AuthErr(Exception):
+            status_code = 401
+
+        assert chain.record_failure(_AuthErr("unauthorized")) is False
+        assert chain.state.is_on_primary
+
+    def test_context_overflow_failover_and_retry_primary_flag(self):
+        overflow = RuntimeError("maximum context length exceeded")
+
+        # Default retry_primary_on_context_overflow=False fails over on context overflow
+        chain_default = FallbackChain([_ep("primary"), _ep("fallback")])
+        assert chain_default.record_failure(overflow) is True
+        assert chain_default.current.name == "fallback"
+        assert chain_default.state.last_failover_reason == FailoverReason.CONTEXT_OVERFLOW
+
+        # retry_primary_on_context_overflow=True suppresses failover ONLY for CONTEXT_OVERFLOW,
+        # not for CONNECTION ("connection" < "context_overflow") or TIMEOUT ("timeout" > "context_overflow")
+        chain_retry = FallbackChain(
+            [_ep("primary"), _ep("fb1"), _ep("fb2")],
+            FallbackChainConfig(retry_primary_on_context_overflow=True),
+        )
+        assert chain_retry.record_failure(overflow) is False
+        assert chain_retry.current.name == "primary"
+
+        assert chain_retry.record_failure(ConnectionError("reset")) is True
+        assert chain_retry.current.name == "fb1"
+        assert chain_retry.record_failure(TimeoutError("timed out")) is True
+        assert chain_retry.current.name == "fb2"
 
     def test_no_failover_when_exhausted(self):
         chain = FallbackChain([_ep("primary"), _ep("fallback")])
@@ -149,15 +188,44 @@ class TestFallbackChainRestore:
         assert chain.current.name == "fallback"
         chain.record_success()
         assert chain.current.name == "primary"
+        assert chain.state.consecutive_successes == 0
 
-    def test_restore_respects_cooldown(self):
+    def test_restore_respects_exact_cooldown_and_exceeding_success_threshold(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        now = 100.0
+        monkeypatch.setattr(time, "monotonic", lambda: now)
         chain = FallbackChain(
             [_ep("primary"), _ep("fallback")],
-            FallbackChainConfig(restore_after_successes=1, restore_cooldown_seconds=9999),
+            FallbackChainConfig(restore_after_successes=1, restore_cooldown_seconds=30.0),
         )
+        # Already on primary -> _try_restore_primary returns False
+        assert chain._try_restore_primary() is False
+
         chain.record_failure(ConnectionError("429"))
-        chain.record_success()
         assert chain.current.name == "fallback"
+
+        # Before cooldown (elapsed=29.0 < 30.0): restore blocked; successes climb past threshold
+        now = 129.0
+        assert chain._try_restore_primary() is False
+        chain.record_success()
+        chain.record_success()
+        assert chain.state.consecutive_successes == 2
+        assert chain.current.name == "fallback"
+
+        # At exact cooldown boundary (elapsed == 30.0): restore succeeds even with successes > 1
+        now = 130.0
+        chain.record_success()
+        assert chain.current.name == "primary"
+        assert chain.state.consecutive_successes == 0
+
+        # Failover at t=100, restore at t=205 (205-100=105 >= 30, while 205/100=2.05, 205%100=5 < 30)
+        now = 100.0
+        chain.record_failure(ConnectionError("429"))
+        now = 205.0
+        assert chain._try_restore_primary() is True
+        assert chain.current.name == "primary"
+        assert chain.state.consecutive_successes == 0
 
     def test_no_restore_when_already_on_primary(self):
         chain = FallbackChain([_ep("primary")])
@@ -205,8 +273,6 @@ class TestClassifyToReason:
 
 
 def _classify_to_reason_type(category: ErrorCategory) -> FailoverReason:
-    from maistro.resilience.classifier import ClassifiedError
-
     ce = ClassifiedError(
         category=category,
         original=RuntimeError("test"),

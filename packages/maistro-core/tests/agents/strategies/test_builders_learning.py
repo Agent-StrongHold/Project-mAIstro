@@ -143,6 +143,10 @@ def test_strategy_has_no_effect_performing_helpers() -> None:
 
     from maistro.agents.strategies import builders_learning
 
+    assert (
+        inspect.signature(BuildersLearningStrategy.reason).parameters["trace"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
     source = inspect.getsource(builders_learning)
     for helper in ("_check_repository_state", "_analyze_failure_patterns", "_run_pr_diagnostics"):
         assert helper not in source, f"retired helper {helper} reappeared"
