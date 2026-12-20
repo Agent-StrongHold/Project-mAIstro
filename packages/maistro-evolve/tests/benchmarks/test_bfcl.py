@@ -10,10 +10,13 @@ used to score.
 
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+import maistro_evolve.benchmarks.bfcl as bfcl_mod
 from maistro_evolve.benchmarks.bfcl import (
     _extract_tool_call,
     _name_score,
@@ -275,3 +278,108 @@ class TestRunBfcl:
 
         await run_bfcl(genome, llm_call)
         assert seen == {"temperature": 0.42, "max_tokens": 777}
+
+    async def test_bfcl_mutation_contracts(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # L22: list extraction with len == 0 returns None (kills > -1 and >= 0) and len == 1 returns item (kills > 1)
+        assert _extract_tool_call("[]") is None
+        assert _extract_tool_call('[{"name": "solo"}]') == {"name": "solo"}
+
+        # L41 & L43: numeric param scoring boundaries
+        # actual < expected with diff == 1.0 -> 0.0 (kills Eq_LtE on L41, < 2.0 and <= 1.0 on L43!)
+        assert _score_numeric_param(4.0, 5.0) == 0.0
+        assert _score_numeric_param(6.0, 5.0) == 0.0
+        assert _score_numeric_param(4.5, 5.0) == 0.5
+
+        # L62: bool param Eq_GtE ("true" > "false" alphabetically! actual=True vs expected=False must be 0.0!)
+        assert _score_single_param(True, False) == 0.0
+        assert _score_single_param(False, True) == 0.0
+        assert _score_single_param(True, True) == 1.0
+
+        # L102 (fc_score > 0 vs > 1 / < 0), L109 (function / action fallback keys),
+        # L112 (param_score = 1.0 if expected_params is None), L114 (name_score * 0.4 + param_score * 0.6):
+        # 1. Partial fc_score in (0, 1): kills L102 `> 1` and `< 0`
+        monkeypatch.setattr(bfcl_mod, "function_call_match", lambda *_a, **_k: 0.5)
+        assert (
+            _score_tool_call('{"name": "x"}', {"expected_name": "x", "expected_params": None})
+            == 0.5
+        )
+
+        # 2. Force fc_score == 0.0 so we exercise L109-L114 directly!
+        monkeypatch.setattr(bfcl_mod, "function_call_match", lambda *_a, **_k: 0.0)
+        # L109: "function" key alone works (kills `or -> and` with action)
+        s_fn = _score_tool_call(
+            '{"function": "get_weather"}',
+            {"expected_name": "get_weather", "expected_params": None},
+        )
+        assert s_fn == pytest.approx(1.0)
+        # L109: "action" key alone works (kills `or -> and` with "")
+        s_act = _score_tool_call(
+            '{"action": "get_weather"}',
+            {"expected_name": "get_weather", "expected_params": None},
+        )
+        assert s_act == pytest.approx(1.0)
+        # L114: partial param_score (0.5) with name_score (1.0) -> 0.4 + 0.3 = 0.7
+        # kills + -> -, * 0.6 -> * 1.6 / * -0.4 / / 0.6 / // 0.6 / % 0.6 / ** 0.6!
+        s_blend = _score_tool_call(
+            '{"name": "get_weather", "parameters": {"temp": 4.5}}',
+            {"expected_name": "get_weather", "expected_params": {"temp": 5.0}},
+        )
+        assert s_blend == pytest.approx(0.7)
+        monkeypatch.undo()
+
+        # L145 (for fn in sample["functions"]), L162-165 (defaults temp=0.1, max_tokens=1024, timeout=30.0),
+        # L174-181 (0 samples, 1 sample, 3 samples with 1/3=0.3333, deterministic monotonic 1.23456->1.235)
+        monkeypatch.setattr(bfcl_mod, "build_model_config", lambda _g: {})
+        genome = make_genome()
+
+        seen_timeouts: list[float | None] = []
+        orig_wait_for = asyncio.wait_for
+
+        async def spying_wait_for(coro: Any, timeout: float | None = None) -> Any:
+            seen_timeouts.append(timeout)
+            return await orig_wait_for(coro, timeout=timeout)
+
+        monkeypatch.setattr(bfcl_mod.asyncio, "wait_for", spying_wait_for)
+
+        # 0 samples -> no ZeroDivisionError (kills max(evaluated, 0))
+        monkeypatch.setattr(bfcl_mod, "BFCL_SAMPLES", [])
+
+        async def noop_llm(messages: Any, **kwargs: Any) -> str:
+            return "{}"
+
+        empty_res = await run_bfcl(genome, noop_llm)
+        assert empty_res.score == 0.0
+
+        # 1 sample -> verifies function description in prompt (L145), defaults (L162-165), max(evaluated, 2) (L174)
+        sample_one = BFCL_SAMPLES[0]
+        seen_prompts: list[str] = []
+        seen_kwargs: list[dict[str, Any]] = []
+
+        async def spy_one(messages: Any, **kwargs: Any) -> str:
+            seen_prompts.append(messages[-1]["content"])
+            seen_kwargs.append(kwargs)
+            return '{"name": "get_weather", "parameters": {"location": "Tokyo"}}'
+
+        monkeypatch.setattr(bfcl_mod, "BFCL_SAMPLES", [sample_one])
+        one_res = await run_bfcl(genome, spy_one)
+        assert one_res.score == 1.0
+        assert sample_one["functions"][0]["name"] in seen_prompts[0]
+        assert seen_kwargs == [{"temperature": 0.1, "max_tokens": 1024}]
+        assert seen_timeouts[-1] == 30.0
+
+        # 3 samples (1 pass, 2 fail -> 1/3 = 0.3333) + deterministic monotonic delta 1.23456 -> 1.235
+        monkeypatch.setattr(bfcl_mod, "BFCL_SAMPLES", [sample_one, sample_one, sample_one])
+        calls = 0
+
+        async def one_of_three(messages: Any, **kwargs: Any) -> str:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return '{"name": "get_weather", "parameters": {"location": "Tokyo"}}'
+            return "{}"
+
+        ticks = iter([100.0, 201.23456])
+        monkeypatch.setattr(bfcl_mod, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+        three_res = await run_bfcl(genome, one_of_three)
+        assert three_res.score == 0.3333
+        assert three_res.duration_seconds == 101.235

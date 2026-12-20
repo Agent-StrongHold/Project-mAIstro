@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from ..state import get_state
+
 
 def test_admin_endpoints_require_admin(authed_client):
     # Logged-in non-admin user → 403.
@@ -46,3 +48,61 @@ def test_admin_patch_unknown_facet(admin_client):
 
 def test_admin_patch_empty_mood(admin_client):
     assert admin_client.patch("/v1/admin/mood", json={}).status_code == 400
+
+
+def test_admin_mood_and_facet_exact_range_bounds(admin_client) -> None:
+    # MoodPatch bounds: valence [-1, 1], arousal [0, 1], focus [0, 1]
+    assert admin_client.patch("/v1/admin/mood", json={"valence": -1.0}).status_code == 200
+    assert admin_client.patch("/v1/admin/mood", json={"valence": -1.5}).status_code == 422
+    assert admin_client.patch("/v1/admin/mood", json={"arousal": 0.0}).status_code == 200
+    assert admin_client.patch("/v1/admin/mood", json={"arousal": -0.1}).status_code == 422
+    assert admin_client.patch("/v1/admin/mood", json={"arousal": 1.0}).status_code == 200
+    assert admin_client.patch("/v1/admin/mood", json={"arousal": 1.5}).status_code == 422
+    assert admin_client.patch("/v1/admin/mood", json={"focus": 0.0}).status_code == 200
+    assert admin_client.patch("/v1/admin/mood", json={"focus": -0.1}).status_code == 422
+    assert admin_client.patch("/v1/admin/mood", json={"focus": 1.0}).status_code == 200
+    assert admin_client.patch("/v1/admin/mood", json={"focus": 1.5}).status_code == 422
+
+    # FacetPatch bounds: score [1.0, 5.0]
+    assert (
+        admin_client.patch(
+            "/v1/admin/facet", json={"facet_id": "creativity", "score": 1.0}
+        ).status_code
+        == 200
+    )
+    assert (
+        admin_client.patch(
+            "/v1/admin/facet", json={"facet_id": "creativity", "score": 0.5}
+        ).status_code
+        == 422
+    )
+    assert (
+        admin_client.patch(
+            "/v1/admin/facet", json={"facet_id": "creativity", "score": 5.0}
+        ).status_code
+        == 200
+    )
+    assert (
+        admin_client.patch(
+            "/v1/admin/facet", json={"facet_id": "creativity", "score": 5.5}
+        ).status_code
+        == 422
+    )
+
+
+def test_admin_patch_facet_maps_key_and_value_errors_to_400(admin_client, monkeypatch) -> None:
+    st = get_state()
+
+    def _raise_key(*_args, **_kwargs) -> None:
+        raise KeyError("missing facet")
+
+    monkeypatch.setattr(st, "set_facet", _raise_key)
+    r_key = admin_client.patch("/v1/admin/facet", json={"facet_id": "creativity", "score": 3.0})
+    assert r_key.status_code == 400
+
+    def _raise_val(*_args, **_kwargs) -> None:
+        raise ValueError("invalid score")
+
+    monkeypatch.setattr(st, "set_facet", _raise_val)
+    r_val = admin_client.patch("/v1/admin/facet", json={"facet_id": "creativity", "score": 3.0})
+    assert r_val.status_code == 400

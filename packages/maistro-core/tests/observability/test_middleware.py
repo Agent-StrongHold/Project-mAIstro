@@ -60,11 +60,14 @@ def test_dispatch_reuses_valid_request_id_from_header(request_id: str) -> None:
 
 
 def test_one_character_request_id_is_preserved() -> None:
+    assert REQUEST_ID_MAX_LENGTH == 128
     client = TestClient(_make_app())
     response = client.get("/", headers={"X-Request-ID": "a"})
 
     assert response.headers["X-Request-ID"] == "a"
     assert response.text == "a"
+    assert client.get("/", headers={"X-Request-ID": "a" * 128}).headers["X-Request-ID"] == "a" * 128
+    assert client.get("/", headers={"X-Request-ID": "a" * 129}).headers["X-Request-ID"] != "a" * 129
 
 
 async def _dispatch_with_raw_request_ids(*raw_request_ids: bytes) -> PlainTextResponse:

@@ -9,8 +9,15 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from maistro.graph.nodes import NodeContext, get_node, list_kinds
-from maistro.graph.nodes.human_delegate_to_role import HumanDelegateToRoleNode
+from maistro.graph.nodes.human_delegate_to_role import (
+    DelegateToRoleIn,
+    DelegateToRoleOut,
+    HumanDelegateToRoleNode,
+    RoleHolderResolver,
+)
 
 
 def _ctx(**overrides: Any) -> NodeContext:
@@ -121,3 +128,32 @@ async def test_resume_with_timed_out_flag() -> None:
 
 def test_kind_is_registered() -> None:
     assert "human.delegate_to_role" in set(list_kinds())
+
+
+async def test_human_delegate_to_role_mutation_contracts() -> None:
+    # L34 @runtime_checkable
+    assert isinstance(_StubResolver("alice"), RoleHolderResolver)
+
+    # L51, L62, L71, L73 defaults & class vars
+    assert DelegateToRoleIn(role="pm").timeout_seconds == 86_400
+    assert DelegateToRoleOut(verdict="approved").timed_out is False
+    assert HumanDelegateToRoleNode.cost_hint == 0.0
+    assert HumanDelegateToRoleNode.external_io is False
+
+    # L80 Mul_Div (keyword-only role_resolver)
+    with pytest.raises(TypeError):
+        HumanDelegateToRoleNode(_StubResolver("alice"))  # type: ignore[misc]
+
+    # L93 ReplaceAndWithOr: whitespace-only verdict string fails closed back to paused
+    node = HumanDelegateToRoleNode(role_resolver=_StubResolver("alice"))
+    ctx_blank = _ctx(node_id="delegate-1")
+    ctx_blank.metadata["hitl_answers"] = {"delegate-1": {"verdict": "   "}}
+    blank_res = await node.run({"role": "on_call_pm"}, ctx_blank)
+    assert blank_res.status == "paused"
+
+    # L106 ReplaceFalseWithTrue: omitted "timed_out" defaults to False
+    ctx_ok = _ctx(node_id="delegate-1")
+    ctx_ok.metadata["hitl_answers"] = {"delegate-1": {"verdict": "approved"}}
+    ok_res = await node.run({"role": "on_call_pm"}, ctx_ok)
+    assert ok_res.output.verdict == "approved"
+    assert ok_res.output.timed_out is False

@@ -36,6 +36,9 @@ class TestDepthRole:
         assert get_role(1, 2) == DepthRole.ORCHESTRATOR
         assert get_role(2, 2) == DepthRole.LEAF
 
+    def test_negative_depth_is_not_root(self):
+        assert get_role(-1, 3) == DepthRole.ORCHESTRATOR
+
 
 class TestCanSpawn:
     def test_root_can_spawn(self):

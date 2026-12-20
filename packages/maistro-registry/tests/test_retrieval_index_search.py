@@ -8,6 +8,9 @@ refuses to impersonate a different corpus state.
 
 from __future__ import annotations
 
+import inspect
+import math
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
@@ -21,6 +24,18 @@ from maistro_registry.retrieval import (
     load_index,
     save_index,
     stale_index_reason,
+)
+from maistro_registry.retrieval.corpus import CorpusDocument
+from maistro_registry.retrieval.index import (
+    BODY_WEIGHT,
+    DEFAULT_K1,
+    HEADING_WEIGHT,
+    KEYWORD_WEIGHT,
+    TITLE_WEIGHT,
+    corpus_fingerprint,
+    index_from_dict,
+    index_to_dict,
+    slug_keyword_terms,
 )
 from maistro_registry.retrieval.terms import CorpusStats, idf, tokenize
 
@@ -261,3 +276,115 @@ def test_fingerprint_moves_with_any_corpus_change(tiny_repo: Path, make_doc: obj
     assert "ADR-004" not in {d.document.doc_id for d in index_after_removal.documents}, (
         "a removed source must not survive in a rebuilt index"
     )
+
+
+def test_index_field_weights_avgdl_fingerprint_serialization_and_frozen_types(
+    tmp_path: Path,
+) -> None:
+    assert TITLE_WEIGHT == 3.0
+    assert HEADING_WEIGHT == 2.0
+    assert KEYWORD_WEIGHT == 2.0
+    assert BODY_WEIGHT == 1.0
+    assert DEFAULT_K1 == 1.5
+
+    doc1 = CorpusDocument(
+        doc_id="ADR-042",
+        title="Titleonly",
+        kind="adr",
+        status="Accepted",
+        layer="Layeronly",
+        path="docs/adr/ADR-042-slugonly.md",
+        version="v1",
+        body="## Headingonly\n\nZeta alpha bodyonly.",
+        front_matter=None,
+    )
+    doc2 = CorpusDocument(
+        doc_id="PLAIN",
+        title="Short",
+        kind="doc",
+        status=None,
+        layer=None,
+        path="PLAIN.md",
+        version="v2",
+        body="Single.",
+        front_matter=None,
+    )
+
+    enrichment = enrich_document(doc1)
+    with pytest.raises(FrozenInstanceError):
+        enrichment.title_terms = ()  # type: ignore[misc]
+
+    # Prefix stripping on hyphenated stems avoids duplicating ADR/042 in keyword_terms.
+    kw_terms = slug_keyword_terms(doc1)
+    assert "slugonly" in kw_terms
+    assert kw_terms.count("042") == 1
+    assert slug_keyword_terms(doc2) == ("plain", "plain")
+
+    empty_idx = build_index([])
+    assert empty_idx.avgdl == 0.0
+    assert empty_idx.k1 == 1.5
+    with pytest.raises(TypeError):
+        build_index([], 1.5)  # type: ignore[misc]
+
+    idx = build_index([doc1, doc2])
+    assert len(corpus_fingerprint([doc1, doc2])) == 16
+    assert idx.avgdl == pytest.approx((idx.documents[0].length + idx.documents[1].length) / 2.0)
+    # Odd sum guarantees float division differs from integer floor division.
+    assert (idx.documents[0].length + idx.documents[1].length) % 2 != 0 or idx.avgdl != (
+        (idx.documents[0].length + idx.documents[1].length) // 2
+    )
+
+    tf = idx.documents[0].term_frequencies
+    assert tf["titleonly"] == 3.0
+    assert tf["headingonly"] == 3.0  # 1.0 body + 2.0 heading
+    assert tf["slugonly"] == 2.0
+    assert tf["layeronly"] == 2.0
+    assert tf["bodyonly"] == 1.0
+
+    with pytest.raises(FrozenInstanceError):
+        idx.documents[0].document = doc2  # type: ignore[misc]
+    with pytest.raises(FrozenInstanceError):
+        idx.avgdl = 0.0  # type: ignore[misc]
+
+    # index_to_dict sorts term_frequencies by (-weight, term): highest weight first, then alpha.
+    dumped = index_to_dict(idx)
+    tf_keys = list(dumped["documents"][0]["term_frequencies"].keys())
+    assert tf_keys.index("titleonly") < tf_keys.index("bodyonly")
+    assert tf_keys.index("alpha") < tf_keys.index("zeta")
+
+    # format_version lower than expected (0 < 1) must raise IndexVersionError.
+    bad_low = dict(dumped, format_version=0)
+    with pytest.raises(IndexVersionError):
+        index_from_dict(bad_low)
+
+    # Multi-level nested parent mkdir, 2-space indent, and sorted top-level keys (`avgdl` first).
+    deep_path = save_index(idx, tmp_path / "lvl1" / "lvl2" / "index.json")
+    raw = deep_path.read_text(encoding="utf-8")
+    assert raw.startswith('{\n  "avgdl":')
+    assert raw.endswith("\n")
+
+
+def test_retrieval_terms_mutation_contracts() -> None:
+    """Pin MIN_TOKEN_LENGTH, trailing-s normalization floor, frozen CorpusStats, kwonly, and BM25 IDF."""
+    # MIN_TOKEN_LENGTH == 2 and >= (keeps 2-char tokens, drops 1-char)
+    assert tokenize("a id ac x") == ["id", "ac"]
+    # len(token) >= 4 for trailing-s strip: 3-char "ids" kept intact, 4-char "cats" -> "cat"
+    assert tokenize("ids cats") == ["ids", "cat"]
+
+    stats = CorpusStats(total_documents=10, document_frequency={"rare": 3})
+    with pytest.raises(FrozenInstanceError):
+        stats.total_documents = 5  # type: ignore[misc]
+
+    # reject_useless max_df_share is keyword-only
+    assert (
+        inspect.signature(CorpusStats.reject_useless).parameters["max_df_share"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # BM25 idf exact formula with n=10, df=3 kills all numeric & binary-operator mutants on L156,
+    # plus n=1, df=1 kills n==1, plus n=0, df=1 kills n<0, plus n=-1, df=1 kills n==-1!
+    assert idf(stats, "rare") == pytest.approx(math.log(1.0 + (10 - 3 + 0.5) / (3 + 0.5)))
+    assert idf(CorpusStats(total_documents=1, document_frequency={"a": 1}), "a") == pytest.approx(
+        math.log(1.0 + 0.5 / 1.5)
+    )
+    assert idf(CorpusStats(total_documents=0, document_frequency={"a": 1}), "a") == 0.0

@@ -1,0 +1,11 @@
+profile: read.v1
+capability: records.list
+method: GET
+path:
+  - v0
+  - {input: base_id, type: string}
+  - {input: table, type: string}
+query:
+  pageSize: {input: limit, type: positive_integer}
+items: /records
+max_bytes: 524288

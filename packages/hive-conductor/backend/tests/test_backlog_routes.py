@@ -19,9 +19,16 @@ Covers the acceptance criteria that live on the server side:
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
+from types import SimpleNamespace
 
+import httpx
 import pytest
 import stores
+from main import app
+from services.audit_bridge import bind_audit_event_loop
+from services.engine import get_engine
 
 
 @pytest.fixture(autouse=True)
@@ -63,7 +70,6 @@ def _create_item(client, workspace_id: str | None = None, title: str = "Ship the
 def test_anonymous_callers_fail_closed(authed_client) -> None:
     """No session: no list, no detail, no edit — before the service is reached."""
     from fastapi.testclient import TestClient
-    from main import app
 
     anon = TestClient(app)
     assert anon.get("/v1/backlog").status_code == 401
@@ -98,6 +104,35 @@ def test_non_member_cannot_see_or_edit_a_workspace_item(admin_client, authed_cli
         f"/v1/backlog/{item['id']}", json={"expected_version": 1, "changes": {"title": "x"}}
     )
     assert r.status_code == 404
+
+
+def test_status_patch_on_an_unreadable_item_is_404_and_moves_nothing(
+    admin_client, authed_client
+) -> None:
+    """A status move reads the prior column first; a refused read must not become a write."""
+    from services.workshop_events import default_workshop_event_bus
+
+    ws = _create_workspace(admin_client)
+    item = _create_item(admin_client, workspace_id=ws)
+
+    # Non-member: the prior-status read is refused, and so is the move.
+    r = authed_client.patch(
+        f"/v1/backlog/{item['id']}",
+        json={"expected_version": 1, "changes": {"status": "in_progress"}},
+    )
+    assert r.status_code == 404
+    # The missing-id answer is identical, so a status move is not an oracle either.
+    r = authed_client.patch(
+        "/v1/backlog/no-such-id",
+        json={"expected_version": 1, "changes": {"status": "in_progress"}},
+    )
+    assert r.status_code == 404
+
+    stored = admin_client.get(f"/v1/backlog/{item['id']}").json()["item"]
+    assert stored["status"] == item["status"]
+    assert stored["version"] == 1
+    # No Workshop event announces a move that never happened.
+    assert default_workshop_event_bus.list_receipts(ws) == []
 
 
 def test_viewer_member_can_read_but_not_edit(admin_client, authed_client) -> None:
@@ -503,6 +538,46 @@ def test_operator_controls_pin_pause_archive(admin_client) -> None:
     assert [row["id"] for row in admin_client.get("/v1/backlog").json()["items"]] == [item_id]
 
 
+def test_pausing_or_archiving_a_workspace_item_emits_run_paused_to_the_workshop_bus(
+    admin_client,
+) -> None:
+    from services.workshop_events import default_workshop_event_bus
+
+    ws = _create_workspace(admin_client)
+    item_id = _create_item(admin_client, workspace_id=ws)["id"]
+
+    def _run_paused_receipts() -> list:
+        return [
+            receipt
+            for receipt in default_workshop_event_bus.list_receipts(ws)
+            if receipt.trigger == "run_paused"
+        ]
+
+    # Pinning is an operator control too, but it stops nothing.
+    pinned = admin_client.post(f"/v1/backlog/{item_id}/pin", json={"expected_version": 1})
+    assert pinned.status_code == 200
+    assert _run_paused_receipts() == []
+
+    paused = admin_client.post(
+        f"/v1/backlog/{item_id}/pause", json={"expected_version": 2, "reason": "waiting for #98"}
+    )
+    assert paused.status_code == 200 and paused.json()["paused"] is True
+    receipts = _run_paused_receipts()
+    assert len(receipts) == 1
+    assert receipts[0].workspace_id == ws
+    assert receipts[0].item_id == item_id
+    assert receipts[0].actor == "admin"
+    assert receipts[0].action_taken == "none"
+
+    # Clearing the flag is not a pause; setting the other stopping flag is.
+    resumed = admin_client.post(f"/v1/backlog/{item_id}/resume", json={"expected_version": 3})
+    assert resumed.status_code == 200
+    assert len(_run_paused_receipts()) == 1
+    archived = admin_client.post(f"/v1/backlog/{item_id}/archive", json={"expected_version": 4})
+    assert archived.status_code == 200 and archived.json()["archived"] is True
+    assert [receipt.item_id for receipt in _run_paused_receipts()] == [item_id, item_id]
+
+
 def test_archived_item_refuses_plain_edits_until_restored(admin_client) -> None:
     item = _create_item(admin_client)
     assert (
@@ -621,3 +696,65 @@ def test_route_mutations_are_visible_to_the_service_and_the_audit_log(
     )
     service_view = [i for i in asyncio.run(backlog_svc.list_items("admin")) if i.id == item["id"]]
     assert service_view[0].status == "in_progress"
+
+
+class _AsyncOnlyCoreAuditLog:
+    """Async-only AuditLog shaped like PgAuditLog (no sync SQLite/InMemory fast path)."""
+
+    def __init__(self) -> None:
+        self.entries: list[object] = []
+
+    async def log(self, entry: object) -> None:
+        await asyncio.sleep(0)
+        self.entries.append(entry)
+
+
+async def test_backlog_create_and_block_write_async_core_audit_without_loop_deadlock(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """POST /v1/backlog and /block must await core audit writes on the running loop.
+
+    Regression for the 10s event-loop self-deadlock where async backlog routes
+    called ``write_core_audit_sync`` -> ``future.result(timeout=10)`` on the
+    running ASGI loop whenever a Postgres-like async AuditLog was bound.
+    """
+    audit_log = _AsyncOnlyCoreAuditLog()
+    fake_container = SimpleNamespace(audit_log=audit_log)
+    monkeypatch.setattr(get_engine(), "_agent_port", SimpleNamespace(container=fake_container))
+    bind_audit_event_loop(asyncio.get_running_loop())
+
+    try:
+        with caplog.at_level(logging.ERROR, logger="services.audit_bridge"):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://testserver",
+            ) as client:
+                login = await client.post(
+                    "/v1/auth/login",
+                    json={"username": "testadmin", "password": "adminpass"},
+                )
+                assert login.status_code == 200, login.text
+
+                started = time.monotonic()
+                created = await client.post(
+                    "/v1/backlog",
+                    json={"title": "Async audit backlog item"},
+                )
+                assert created.status_code == 201, created.text
+                item = created.json()
+
+                blocked = await client.post(
+                    f"/v1/backlog/{item['id']}/block",
+                    json={"expected_version": item["version"], "reason": "waiting on review"},
+                )
+                assert blocked.status_code == 200, blocked.text
+                elapsed = time.monotonic() - started
+    finally:
+        bind_audit_event_loop(None)
+
+    assert elapsed < 2.0, f"backlog mutations stalled for {elapsed:.2f}s"
+    assert not [r for r in caplog.records if "core audit write failed" in r.getMessage()]
+    boundaries = [getattr(entry, "boundary", None) for entry in audit_log.entries]
+    assert "backlog.item.created" in boundaries
+    assert "backlog.item.blocked" in boundaries

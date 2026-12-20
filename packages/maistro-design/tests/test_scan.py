@@ -11,7 +11,22 @@ Contract x Scope axes per ADR-032:
 
 from __future__ import annotations
 
+import inspect
+from dataclasses import FrozenInstanceError
+
 import pytest
+
+from maistro_design.scan import (
+    ScanReport,
+    _css_network_or_code_is_blocking,
+    _is_allowlisted_url,
+    _pattern_matches,
+    _reviewed_url_parts,
+    _scan_active_markup_patterns,
+    scan_blocking_patterns,
+    scan_design_output,
+    scan_design_text,
+)
 
 
 def _file_output(value: str):
@@ -283,7 +298,7 @@ class TestCssNetworkPrimitiveReview:
     @pytest.mark.scope("unit")
     def test_same_authority_path_drift_is_not_the_reviewed_url(self):
         """An allowlist entry naming a path licenses that path, not the host."""
-        from maistro_design.scan import scan_design_output
+        from maistro_design.scan import scan_blocking_patterns, scan_design_output
 
         report = scan_design_output(
             _file_output("<style>@import url(https://fonts.googleapis.com/leak.css);</style>"),
@@ -291,6 +306,15 @@ class TestCssNetworkPrimitiveReview:
         )
         assert not report.passed
         assert any("CSS network/code primitive" in f for f in report.blocking_flags)
+
+        # Exact path match with query-string difference so urlsplit cache returns distinct path str objects (kills L95 Eq_Is)
+        exact_blocking = scan_blocking_patterns(
+            "theme.css",
+            "@import url(https://fonts.googleapis.com/assets/theme-exact.css?v=1);",
+            None,
+            url_allowlist=("https://fonts.googleapis.com/assets/theme-exact.css",),
+        )
+        assert exact_blocking == []
 
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("unit")
@@ -392,3 +416,127 @@ class TestVisualMarkupFormatGate:
         report = scan_design_output(output)
         assert not report.passed
         assert any("visual artifact" in f for f in report.blocking_flags)
+
+
+class TestScanPrimitivesMutationHardening:
+    @pytest.mark.contract("boundary")
+    @pytest.mark.scope("unit")
+    def test_url_parsing_allowlist_css_timeout_base64_unicode_and_kwonly(self) -> None:
+        # ScanReport is frozen
+        sr = ScanReport(passed=True)
+        with pytest.raises(FrozenInstanceError):
+            sr.passed = False  # type: ignore[misc]
+
+        # Keyword-only signatures
+        assert (
+            inspect.signature(scan_blocking_patterns).parameters["url_allowlist"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+        assert (
+            inspect.signature(scan_design_text).parameters["label"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+        assert (
+            inspect.signature(scan_design_output).parameters["banish_list"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+
+        # _reviewed_url_parts: userinfo, missing host, scheme default ports (443 vs 80), explicit port
+        assert _reviewed_url_parts("https://user@example.com/a") is None
+        assert _reviewed_url_parts("https://:pass@example.com/a") is None
+        assert _reviewed_url_parts("https://") is None
+        assert _reviewed_url_parts("".join(["ht", "tps"]) + "://example.com/p") == (
+            "https",
+            "example.com",
+            443,
+            "/p",
+        )
+        assert _reviewed_url_parts("http://example.com/p") == ("http", "example.com", 80, "/p")
+        assert _reviewed_url_parts("https://example.com:8443/p") == (
+            "https",
+            "example.com",
+            8443,
+            "/p",
+        )
+
+        # _is_allowlisted_url: invalid/mismatch entries before match use continue (not break),
+        # exact path match with non-interned path, shorter path rejected, empty allowed_path allows subpaths
+        allowlist = (
+            "ftp://bad",
+            "https://other.com/x",
+            "https://cdn.example.com/other",
+            "https://cdn.example.com/sub",
+        )
+        assert (
+            _is_allowlisted_url("https://cdn.example.com" + "".join(["/s", "ub"]), allowlist)
+            is True
+        )
+        assert _is_allowlisted_url("https://cdn.example.com/a", allowlist) is False
+        assert (
+            _is_allowlisted_url("https://cdn.example.com/any/path", ("https://cdn.example.com",))
+            is True
+        )
+
+        # CSS url(#fragment) uses continue (not break) before blocked url();
+        # quoted @import uses group(4) and allows allowlisted URLs
+        assert (
+            _css_network_or_code_is_blocking(
+                "background: url(#grad); mask: url(https://evil.example.com/x);",
+                ("https://fonts.googleapis.com",),
+            )
+            is True
+        )
+        assert (
+            _css_network_or_code_is_blocking(
+                '@import "https://fonts.googleapis.com/css2";',
+                ("https://fonts.googleapis.com",),
+            )
+            is False
+        )
+
+        # _pattern_matches passes exact timeout=0.5
+        seen_timeouts: list[float | None] = []
+
+        class _SpyPattern:
+            def search(self, content: str, timeout: float | None = None) -> bool:
+                seen_timeouts.append(timeout)
+                return False
+
+        assert _pattern_matches(_SpyPattern(), "ok") is False
+        assert seen_timeouts == [0.5]
+
+        # Active markup pattern with description > "CSS network/code primitive" still matches
+        assert _scan_active_markup_patterns(
+            '<iframe src="https://evil.example.com"></iframe>',
+            ("https://fonts.googleapis.com",),
+        )
+
+        # Base64 blob detection reports exact char length (group(0))
+        b64_flags = scan_blocking_patterns("lbl", "A" * 210, None)
+        assert any("base64 blob (210 chars)" in f for f in b64_flags)
+
+        # Suspicious Unicode: two Cf chars produce only 1 flag (break, not continue); Cc control flagged
+        cf_flags = [
+            f
+            for f in scan_blocking_patterns("lbl", "\u200b\u200c", None)
+            if "suspicious Unicode" in f
+        ]
+        assert len(cf_flags) == 1
+        assert "U+200B at offset 0" in cf_flags[0]
+
+        cc_flags = [
+            f for f in scan_blocking_patterns("lbl", "\x01ok", None) if "suspicious Unicode" in f
+        ]
+        assert len(cc_flags) == 1
+        assert "Cc U+0001 at offset 0" in cc_flags[0]
+
+        # Exact path allowlist match must use value equality (==), not identity (is)
+        p1 = "/fonts/" + "inter.woff2"
+        p2 = "/fonts/" + "inter.woff2".encode("ascii").decode("ascii")
+        assert (
+            _is_allowlisted_url(
+                f"https://fonts.example.com{p1}",
+                (f"https://fonts.example.com{p2}",),
+            )
+            is True
+        )

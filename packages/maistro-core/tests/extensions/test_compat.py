@@ -19,7 +19,9 @@ Each test names the acceptance criterion it pins:
 from __future__ import annotations
 
 import builtins
+import inspect
 import json
+from dataclasses import FrozenInstanceError
 from typing import Any
 
 import pytest
@@ -35,6 +37,7 @@ from maistro.extensions.compat import (
     CompatError,
     CompatibilityReport,
     CompatMetadataError,
+    ContractRange,
     ContractVersion,
     Degradation,
     DeprecationNotice,
@@ -44,6 +47,10 @@ from maistro.extensions.compat import (
     HostContractMetadata,
     IncompatibleContract,
     Verdict,
+    _missed_boundary,
+    _spec_satisfied,
+    _Unavailable,
+    _walk_features,
     ensure_compatible,
     negotiate,
     parse_compat_metadata,
@@ -707,3 +714,138 @@ def test_ensure_compatible_raises_incompatible_with_actionable_message() -> None
     report = negotiate(host, make_extension(contract=">=1.0.0,<2.0.0", required=("teleport",)))
     for reason in report.reasons:
         assert reason in message
+
+
+def test_compat_mutation_contracts() -> None:
+    """Pin HOST_FEATURES, staticmethods, kwonly markers, range ops, frozen dataclasses & boundary checks."""
+    # HOST_FEATURES exact versions (L517-520)
+    assert [(f.name, f.since) for f in HOST_FEATURES] == [
+        ("background", ContractVersion(1, 0, 0)),
+        ("interactive", ContractVersion(1, 0, 0)),
+        ("scheduled", ContractVersion(1, 0, 0)),
+        ("streaming", ContractVersion(1, 0, 0)),
+    ]
+
+    # @staticmethod works on instances too (L199, L501)
+    parsed_range = ContractRange.parse(">=1.0.0")
+    assert parsed_range.parse(">=1.0.0") == parsed_range
+    current_host = HostContractMetadata.current()
+    assert current_host.current() == current_host
+
+    # keyword-only markers (L223, L790)
+    assert (
+        inspect.signature(ContractRange.explain).parameters["supported_majors"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(_walk_features).parameters["required"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # ContractRange.parse rejects non-str cleanly with CompatMetadataError (L202 or->and)
+    with pytest.raises(CompatMetadataError):
+        ContractRange.parse(123)  # type: ignore[arg-type]
+
+    # _spec_satisfied exact operators & invalid-op rejection (L246-255)
+    v1 = ContractVersion(1, 0, 0)
+    v2 = ContractVersion(2, 0, 0)
+    v3 = ContractVersion(3, 0, 0)
+    assert _spec_satisfied("".join(["=", "="]), ContractVersion(2, 0, 0), v2) is True
+    assert _spec_satisfied("==", v2, v1) is False
+    assert _spec_satisfied("==", v2, v3) is False
+    assert _spec_satisfied(">", v2, v1) is False
+    assert _spec_satisfied(">", v2, v2) is False
+    assert _spec_satisfied(">", v2, v3) is True
+    assert _spec_satisfied("".join(["<", "="]), ContractVersion(2, 0, 0), v1) is True
+    assert _spec_satisfied("<=", ContractVersion(2, 0, 0), v2) is True
+    assert _spec_satisfied("<=", ContractVersion(2, 0, 0), v3) is False
+    for bad_op in ("zz", "!!"):
+        with pytest.raises(CompatError):
+            _spec_satisfied(bad_op, v2, v2)
+
+    # _missed_boundary when floor major < version major (L265 > -> != / is not)
+    boundary = _missed_boundary([(">=", ContractVersion(1, 5, 0))], ContractVersion(2, 0, 0))
+    assert "same-major" in boundary
+
+    # parse_feature_status non-interned string (L327)
+    assert parse_feature_status("".join(["sup", "ported"])) is FEATURE_SUPPORTED
+
+    # HostContractMetadata.feature exact match in middle (L497 >= / is)
+    host_abc = make_host(
+        features=(
+            feature("alpha", FEATURE_SUPPORTED),
+            feature("mid", FEATURE_SUPPORTED),
+            feature("zzz", FEATURE_SUPPORTED),
+        )
+    )
+    found = host_abc.feature("".join(["m", "id"]))
+    assert found is not None and found.name == "mid"
+
+    # _validate_removal_window: deprecated removal_target.major < host.major raises (L432 <= -> == / is)
+    with pytest.raises(CompatError, match="not a future major"):
+        HostContractMetadata(
+            contract_version=ContractVersion(2, 0, 0),
+            supported_majors=(1, 2),
+            features=(
+                feature("old", FEATURE_DEPRECATED, removal_target="1.0.0", migration="migrate"),
+            ),
+        )
+
+    # _validate_removal_window: removed_in == host_version is allowed (L442 > -> >=)
+    host_rem = HostContractMetadata(
+        contract_version=ContractVersion(1, 0, 0),
+        supported_majors=(1,),
+        features=(feature("gone", FEATURE_REMOVED, removed_in="1.0.0", migration="migrate"),),
+    )
+    assert host_rem.feature("gone") is not None
+
+    # _check_feature: since == host_version is provided (L858 > -> >=)
+    host_eq = HostContractMetadata(
+        contract_version=ContractVersion(1, 0, 0),
+        supported_majors=(1,),
+        features=(feature("eqfeat", FEATURE_SUPPORTED, since="1.0.0"),),
+    )
+    rep_eq = negotiate(host_eq, make_extension(required=("eqfeat",)))
+    assert rep_eq.verdict is Verdict.COMPATIBLE and "eqfeat" in rep_eq.supported_features
+
+    # HostContractMetadata duplicate majors where sorted(set(m)) > m (L469 != -> <)
+    with pytest.raises(CompatError, match="strictly increasing and unique"):
+        HostContractMetadata(
+            contract_version=ContractVersion(1, 0, 0),
+            supported_majors=(1, 1, 2),
+            features=(),
+        )
+
+    # All 9 dataclasses are frozen (L146, L185, L341, L450, L529, L628, L641, L651, L829)
+    frozen_cases: list[tuple[object, str, object]] = [
+        (ContractVersion(1, 0, 0), "major", 2),
+        (parsed_range, "text", "x"),
+        (feature("f", FEATURE_SUPPORTED), "name", "g"),
+        (current_host, "supported_majors", (2,)),
+        (make_extension(), "required_features", ("x",)),
+        (Degradation(feature="f", reason="r"), "feature", "g"),
+        (
+            DeprecationNotice(
+                feature="f",
+                status=FEATURE_DEPRECATED,
+                removal_target=ContractVersion(2, 0, 0),
+                migration="m",
+            ),
+            "feature",
+            "g",
+        ),
+        (rep_eq, "verdict", Verdict.INCOMPATIBLE),
+        (_Unavailable(message="nope"), "message", "changed"),
+    ]
+    for obj, attr, val in frozen_cases:
+        with pytest.raises(FrozenInstanceError):
+            setattr(obj, attr, val)
+
+    # L497: HostContractMetadata.feature uses exact equality, not `>=`.
+    host_z = HostContractMetadata(
+        contract_version=ContractVersion(1, 0, 0),
+        supported_majors=(1,),
+        features=(feature("zzz", FEATURE_SUPPORTED),),
+    )
+    assert host_z.feature("aaa") is None
+    assert host_z.feature("zzz") is not None

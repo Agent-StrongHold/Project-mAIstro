@@ -142,3 +142,37 @@ class TestFileMode:
         state_file = str(tmp_path / "nonexistent" / "rates.json")
         coord = RateLimitCoordinator(state_file=state_file)
         assert coord.is_rate_limited("openai") is False
+
+    def test_exact_expiry_not_limited_nested_parent_dir_oserror_and_atomic_cleanup(
+        self, tmp_path, monkeypatch
+    ):
+        # Exact boundary: time.time() == reset_time is NOT rate-limited (kills < -> <=)
+        monkeypatch.setattr(time, "time", lambda: 100.0)
+        mem = RateLimitCoordinator()
+        assert mem._load_file() == {}
+        mem.record_rate_limit("openai", 100.0)
+        assert mem.is_rate_limited("openai") is False
+
+        # OSError when state_file is a directory returns empty state cleanly (kills except OSError)
+        dir_coord = RateLimitCoordinator(state_file=str(tmp_path))
+        assert dir_coord.is_rate_limited("openai") is False
+
+        # Nested non-existent parent directory is created automatically (kills if parent -> if not parent)
+        nested_file = tmp_path / "nested" / "deep" / "rates.json"
+        nested_coord = RateLimitCoordinator(state_file=str(nested_file))
+        nested_coord.record_rate_limit("openai", 200.0)
+        assert nested_file.exists()
+        assert nested_coord.is_rate_limited("openai") is True
+
+        # Atomic write failure cleans up temp file and re-raises (kills except BaseException)
+        fail_dir = tmp_path / "fail_dir"
+        fail_dir.mkdir()
+        fail_coord = RateLimitCoordinator(state_file=str(fail_dir / "rates.json"))
+
+        def _boom(_src: str, _dst: str) -> None:
+            raise RuntimeError("replace failed")
+
+        monkeypatch.setattr("os.replace", _boom)
+        with pytest.raises(RuntimeError, match="replace failed"):
+            fail_coord.record_rate_limit("openai", 200.0)
+        assert list(fail_dir.iterdir()) == []

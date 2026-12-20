@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+import maistro.security.auth_jwt as auth_jwt_mod
 from maistro.protocols.auth import AuthError, CredentialNotApplicable
 from maistro.security._types import IdentityKind
 from maistro.security.auth_jwt import JWTAuthProvider
@@ -350,3 +351,116 @@ class TestExtractNested:
 
     def test_dotted_path_returns_none_when_missing(self) -> None:
         assert JWTAuthProvider._extract_nested({}, "a.b.c") is None
+
+
+class TestJwtMutationHardening:
+    def test_init_requires_keyword_args_and_sets_exact_defaults(self) -> None:
+        with pytest.raises(TypeError):
+            JWTAuthProvider("https://idp/jwks", "https://idp", "aud")  # type: ignore[misc]
+        provider = make_provider()
+        assert provider._require_org is False
+        assert provider._jwks_cache_ttl == 3600
+        assert provider._jwks_cache_at == 0.0
+
+    @pytest.mark.asyncio
+    async def test_non_interned_kinds_and_non_agent_ignores_on_behalf_of(self) -> None:
+        svc_kind = "".join(list("service_account"))
+        agent_kind = "".join(list("interactive_agent"))
+
+        svc_ctx = await make_provider(
+            jwt_decode=lambda _t: {"sub": "s1", "kind": svc_kind, "on_behalf_of": "u9"}
+        ).authenticate("Bearer tok")
+        assert svc_ctx.kind == IdentityKind.SERVICE_ACCOUNT
+        assert svc_ctx.on_behalf_of == ""
+
+        user_ctx = await make_provider(
+            jwt_decode=lambda _t: {"sub": "u1", "on_behalf_of": "u9"}
+        ).authenticate("Bearer tok")
+        assert user_ctx.kind == IdentityKind.USER
+        assert user_ctx.on_behalf_of == ""
+
+        agent_ctx = await make_provider(
+            jwt_decode=lambda _t: {"sub": "a1", "kind": agent_kind, "on_behalf_of": "u9"}
+        ).authenticate("Bearer tok")
+        assert agent_ctx.kind == IdentityKind.INTERACTIVE_AGENT
+        assert agent_ctx.on_behalf_of == "u9"
+
+    @pytest.mark.asyncio
+    async def test_jwks_fast_path_double_check_and_stale_boundaries(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        now = 1000.0
+        monkeypatch.setattr(auth_jwt_mod.time, "monotonic", lambda: now)
+
+        # Fast-path hit skips acquiring the lock completely.
+        provider = make_provider(jwks_url="https://idp.example.com/jwks", jwks_cache_ttl=100)
+        provider._jwks_cache = "fresh-fast"
+        provider._jwks_cache_at = 950.0
+        lock = FakeLock(locked=False)
+        provider._cache_lock = lock  # type: ignore[assignment]
+        assert await provider._get_jwks_client(None, object) == "fresh-fast"
+        assert lock.entered is False
+
+        # Exact TTL boundary (now - cache_at == ttl) is expired and refreshes inside lock.
+        created: list[str] = []
+
+        class CountingClient:
+            def __init__(self, url: str) -> None:
+                created.append(url)
+
+        now = 1050.0
+        result = await provider._get_jwks_client(None, CountingClient)
+        assert isinstance(result, CountingClient)
+        assert lock.entered is True
+        assert len(created) == 1
+
+        # Inside-lock double-check: fresh cache filled during lock wait avoids construction.
+        provider2 = make_provider(jwks_url="https://idp.example.com/jwks", jwks_cache_ttl=100)
+        now = 1000.0
+
+        def fill_fresh() -> None:
+            provider2._jwks_cache = "filled-fresh"
+            provider2._jwks_cache_at = 950.0
+
+        provider2._cache_lock = FakeLock(locked=False, on_enter=fill_fresh)  # type: ignore[assignment]
+        assert await provider2._get_jwks_client(None, CountingClient) == "filled-fresh"
+        assert len(created) == 1
+
+        # Inside-lock double-check: expired cache (now=1000, cache_at=500, ttl=10) MUST refresh
+        # (kills /, //, % mutations where 1000/500=2 < 10 and 1000%500=0 < 10).
+        provider3 = make_provider(jwks_url="https://idp.example.com/jwks", jwks_cache_ttl=10)
+
+        def fill_stale() -> None:
+            provider3._jwks_cache = "filled-stale"
+            provider3._jwks_cache_at = 500.0
+
+        provider3._cache_lock = FakeLock(locked=False, on_enter=fill_stale)  # type: ignore[assignment]
+        res3 = await provider3._get_jwks_client(None, CountingClient)
+        assert isinstance(res3, CountingClient)
+        assert len(created) == 2
+
+        # Inside-lock exact TTL boundary (now - cache_at == ttl) MUST refresh.
+        provider4 = make_provider(jwks_url="https://idp.example.com/jwks", jwks_cache_ttl=100)
+
+        def fill_exact_boundary() -> None:
+            provider4._jwks_cache = "filled-boundary"
+            provider4._jwks_cache_at = 900.0
+
+        provider4._cache_lock = FakeLock(locked=False, on_enter=fill_exact_boundary)  # type: ignore[assignment]
+        res4 = await provider4._get_jwks_client(None, CountingClient)
+        assert isinstance(res4, CountingClient)
+        assert len(created) == 3
+
+        # Stale fallback bound is strictly `< 5 * ttl`: age 45 succeeds, age 50 hard-fails.
+        class FailingClient:
+            def __init__(self, url: str) -> None:
+                raise RuntimeError("down")
+
+        stale_provider = make_provider(jwks_url="https://idp.example.com/jwks", jwks_cache_ttl=10)
+        stale_provider._jwks_cache = "stale-ok"
+        stale_provider._jwks_cache_at = 1000.0
+        now = 1045.0
+        assert await stale_provider._get_jwks_client(None, FailingClient) == "stale-ok"
+        now = 1050.0
+        with pytest.raises(RuntimeError, match="down"):
+            await stale_provider._get_jwks_client(None, FailingClient)

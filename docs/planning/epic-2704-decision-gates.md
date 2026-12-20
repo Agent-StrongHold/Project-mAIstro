@@ -1,6 +1,6 @@
 # Epic #2704 — decision-gate map, lane boundary and native-metadata reconciliation
 
-Companion to [`epic-2704-slices.md`](epic-2704-slices.md). Slice 1
+Companion to the retired `epic-2704-slices.md` / `epic-2704-slices.json` slice ledger (git history). Slice 1
 (`m7-commercial-decision-records`) asks for the D1–D4 decision records, for each record to
 link forward to the implementation issues it gates, and for the epic's native GitHub
 hierarchy to be reconciled *or* the reconciliation explicitly tracked under #2503. This file
@@ -86,7 +86,7 @@ this lane is prohibited from performing. The reconciliation therefore remains op
 - [ ] native `blocked-by` edges per §1 recorded on #2715, #2717, #2718, #2723, #2726
 - [ ] epic #2703's A-children edges reconciled in the same pass (M7 hooks consume them)
 
-Until those land, backlog seeding must read this file and `epic-2704-slices.json` rather than
+Until those land, backlog seeding must read this file rather than
 parsing checkboxes or the sub-issue API.
 
 ## 3. Measured state at this head — what the ratchets rest on

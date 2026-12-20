@@ -1,24 +1,32 @@
 import { test, expect } from "./fixtures";
 
 test.describe("App Shell", () => {
-  test("has icon sidebar", async ({ page }) => {
+  test("has Chrome top tab bar", async ({ page }) => {
     await page.goto("/chat");
-    const sidebar = page.locator(".icon-sidebar").first();
-    await expect(sidebar).toBeVisible({ timeout: 10000 });
+    const tabBar = page.locator(".chrome-tab-bar").first();
+    await expect(tabBar).toBeVisible({ timeout: 10000 });
   });
 
-  test("sidebar navigation links work", async ({ page }) => {
+  test("top bar navigation is the Project-first permanent set (#2862)", async ({ page }) => {
     await page.goto("/chat");
-    const navLinks = page.locator("a.nav-icon");
-    const count = await navLinks.count();
-    expect(count).toBeGreaterThanOrEqual(8);
+    const tabBar = page.locator(".chrome-tab-bar");
+    // ADR-120326-b51e decision 1: the permanent top bar carries Home and the
+    // Library/Settings utilities — subsystem destinations hold no permanent
+    // tab (their contextual entry is the composition widget inside a Project,
+    // and their deep links stay registered until #2274 burns their rows).
+    await expect(tabBar.getByRole("link", { name: "Home", exact: true })).toBeVisible({ timeout: 10000 });
+    await expect(tabBar.getByRole("button", { name: "Library", exact: true })).toBeVisible({ timeout: 10000 });
+    await expect(tabBar.getByRole("link", { name: "Settings", exact: true })).toBeVisible({ timeout: 10000 });
+    for (const label of ["Goals", "Approvals", "Attention", "Backlog", "Capabilities", "DAG Builder", "DAG Runs", "Schedules", "Missions", "Quotas", "Inner Temple", "RSI", "Containers", "CLI", "Audit", "Chat", "Design Studio"]) {
+      await expect(tabBar.getByRole("link", { name: label, exact: true })).toHaveCount(0);
+    }
   });
 });
 
 test.describe("Chat Page", () => {
   test("shows chat empty state with suggestions", async ({ page }) => {
     await page.goto("/chat");
-    await expect(page.locator("text=Maistro Conductor").first()).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("text=mAIstro's Workshop").first()).toBeVisible({ timeout: 10000 });
   });
 
   test("has message input", async ({ page }) => {
@@ -51,11 +59,21 @@ test.describe("Capabilities Page", () => {
   });
 });
 
-test.describe("Missions Page", () => {
-  test("loads missions from API", async ({ page }) => {
-    await page.goto("/missions");
-    const response = await page.waitForResponse("**/v1/tasks", { timeout: 10000 }).catch(() => null);
-    if (response) expect(response.status()).toBe(200);
+test.describe("Retired Backlog & Knowledge deep links (#2274)", () => {
+  test("/missions and /work-items redirect to Backlog", async ({ page }) => {
+    for (const path of ["/missions", "/work-items"]) {
+      await page.goto(path);
+      await page.waitForURL("**/backlog");
+      await expect(page.getByRole("heading", { name: "Backlog", exact: true })).toBeVisible({
+        timeout: 10000,
+      });
+    }
+  });
+
+  test("/knowledge redirects to Profile", async ({ page }) => {
+    await page.goto("/knowledge");
+    await page.waitForURL("**/profile");
+    await expect(page.getByTestId("workspace-default-landing")).toBeVisible({ timeout: 10000 });
   });
 });
 

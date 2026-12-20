@@ -52,12 +52,16 @@ from maistro.runs.lifecycle import (
     transition_run,
 )
 from maistro.runs.lineage import (
+    UNKNOWN_COST,
     ArtifactNotInRunLineage,
+    AttemptCostEvidence,
     AttemptLineage,
     NodeRunLineage,
     RubricRevisionBinding,
+    RunEvidenceBundle,
     RunLineage,
     artifact_lineage,
+    export_run_evidence_bundle,
     run_lineage,
 )
 from maistro.runs.model import (
@@ -100,6 +104,7 @@ __all__ = [
     "RUN_TRANSITIONS",
     "TERMINAL_ATTEMPT_STATUSES",
     "TERMINAL_RUN_STATUSES",
+    "UNKNOWN_COST",
     "AcceptedNodeOutcome",
     "ActiveAttemptExists",
     "AdmissionAssessment",
@@ -108,6 +113,7 @@ __all__ = [
     "ArtifactNotInRunLineage",
     "Attempt",
     "AttemptCancellation",
+    "AttemptCostEvidence",
     "AttemptExecutionService",
     "AttemptLifecycleReconciler",
     "AttemptLineage",
@@ -141,6 +147,7 @@ __all__ = [
     "RunConcurrencyLimits",
     "RunEffectClaim",
     "RunEvalScore",
+    "RunEvidenceBundle",
     "RunExecutionService",
     "RunIntegrityError",
     "RunLineage",
@@ -161,6 +168,7 @@ __all__ = [
     "artifact_lineage",
     "eval_summary",
     "exploration_plan_of",
+    "export_run_evidence_bundle",
     "fan_out_wave",
     "merge_thesis_record",
     "name_wave_winner",

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+
 from maistro.agents.auditor.checks import (
     check_architecture_update,
     check_bundled_changes,
@@ -397,3 +399,86 @@ def test_check_bundled_changes_ignores_paths_without_enough_segments() -> None:
 def test_check_bundled_changes_no_findings_when_clean() -> None:
     findings = check_bundled_changes(["src/maistro/mod1/a.py"], commit_count=1)
     assert findings == []
+
+
+def test_auditor_checks_mutation_contracts() -> None:
+    # L46/L139/L165/L199/L231/L255/L297 keyword-only parameter enforcement
+    assert (
+        inspect.signature(check_mock_usage).parameters["file_path"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(check_production_code_in_test_pr).parameters["is_test_pr"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(check_type_annotations).parameters["file_path"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(check_hardcoded_secrets).parameters["file_path"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(check_missing_tests).parameters["is_test_pr"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(check_private_field_access).parameters["file_path"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(check_bundled_changes).parameters["commit_count"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # L52/L53 check_mock_usage skips non-plus context line (continue, not break) and strips leading '+'
+    mock_f = check_mock_usage([" context", "+import unittest.mock"], file_path="tests/t.py")
+    assert len(mock_f) == 1
+    assert mock_f[0].line_number == 2
+    assert mock_f[0].description == "unittest.mock usage detected: import unittest.mock"
+
+    # L80 check_architecture_update: file < "ARCHITECTURE.md" ("00_FIRST.md") does NOT satisfy update
+    arch_f = check_architecture_update(["00_FIRST.md", "src/maistro/newpkg/__init__.py"])
+    assert len(arch_f) == 1
+
+    # L172/L174/L175/L177/L179 check_type_annotations: skips non-plus, comments, noqa (continue not break),
+    # preserves exact 1-based line_number=4, and strips only 1 leading '+' (not line[2:])
+    ta_f = check_type_annotations(
+        [
+            " context",
+            "+# comment: Any",
+            "+x: Any  # noqa",
+            "+def foo(x: Any) -> int:",
+        ],
+        file_path="src/maistro/foo.py",
+    )
+    assert len(ta_f) == 1
+    assert ta_f[0].line_number == 4
+    assert ta_f[0].description == "Any usage in business logic: def foo(x: Any) -> int:"
+
+    # L206/L208/L209/L217 check_hardcoded_secrets: skips non-plus, exact line_number=2, strips '+', exact [:60]
+    secret_body = 'api_key = "super_secret_token_value_1234567890_abcdefghijklmnopqrstuvwxyz"'
+    assert len(secret_body) > 65
+    sec_f = check_hardcoded_secrets([" context", "+" + secret_body], file_path="src/maistro/s.py")
+    assert len(sec_f) == 1
+    assert sec_f[0].line_number == 2
+    assert sec_f[0].description == f"Potential hardcoded secret: {secret_body[:60]}..."
+
+    # L262/L264/L267/L274/L280/L288 check_private_field_access: skips non-plus & comment, skips self._ok via continue
+    # (not break!) to catch other._bad, breaks after first non-self match on line (not two findings!), exact [:80]
+    priv_body = "self._ok = other._bad_field_name + third._also_bad_field_name + " + ("x" * 40)
+    assert len(priv_body) > 85
+    priv_f = check_private_field_access(
+        [" context", "+# comment ._x", "+" + priv_body],
+        file_path="src/maistro/p.py",
+    )
+    assert len(priv_f) == 1
+    assert priv_f[0].line_number == 3
+    assert priv_f[0].description == f"Private field access: {priv_body[:80]}"
+
+    # L304 check_bundled_changes: len(parts) == 3 ignored (kills >= 3); len(parts) == 5 counted (kills == 4 and <= 4)
+    three_seg = [f"src/maistro/f{i}.py" for i in range(6)]
+    assert check_bundled_changes(three_seg, commit_count=1) == []
+    five_seg = [f"src/maistro/m{i}/sub/a.py" for i in range(5)]
+    assert len(check_bundled_changes(five_seg, commit_count=1)) == 1

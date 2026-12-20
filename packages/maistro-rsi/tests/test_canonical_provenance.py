@@ -8,10 +8,14 @@ cycle execute under, and where is its evidence durable?
 
 from __future__ import annotations
 
+import asyncio
+import inspect
+from dataclasses import FrozenInstanceError
 from types import SimpleNamespace
 
 import pytest
 
+from maistro.graph.definitions import Graph, Node
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.runs.lifecycle import transition_path
 from maistro.runs.model import AcceptedNodeOutcome, AttemptResult, AttemptStatus, RunStatus
@@ -26,6 +30,7 @@ from maistro_rsi.canonical_provenance import (
     CanonicalCycleRecord,
     RsiCycleProvenance,
     RsiProvenanceError,
+    executor_result,
 )
 from maistro_rsi.coordinator import ExecutionReport
 from maistro_rsi.htr import HypothesisEvidence
@@ -595,3 +600,267 @@ class TestDegenerateCanonicalPaths:
         assert run is not None
         objective = run.graph.materialize().nodes[0].parameters["objective"]
         assert objective == "RSI cycle"
+
+
+def test_canonical_provenance_sync_facade_outside_loop() -> None:
+    # L414 record_completed_cycle_sync catches RuntimeError when no event loop is running
+    async def _mk():
+        return await _provenance()
+
+    provenance, _runs, _ = asyncio.run(_mk())
+    rec = provenance.record_completed_cycle_sync(
+        campaign_id="camp-sync",
+        cycle_id="c-sync",
+        objective="sync obj",
+        actor_principal_id="human:op-1",
+        outcome={"ok": True},
+    )
+    assert rec.completed is True
+
+
+async def test_canonical_provenance_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L79/L94 CanonicalCycleRecord frozen & completed property (non-interned str + < "completed")
+    rec_ok = CanonicalCycleRecord(
+        campaign_id="c",
+        cycle_id="1",
+        run_id="r",
+        node_run_id="nr",
+        attempt_id="a",
+        run_status="".join(["comp", "leted"]),
+        node_run_status="completed",
+        attempt_status="completed",
+    )
+    assert rec_ok.completed is True
+    with pytest.raises(FrozenInstanceError):
+        rec_ok.run_status = "failed"  # type: ignore[misc]
+    rec_cancelled = CanonicalCycleRecord(
+        campaign_id="c",
+        cycle_id="1",
+        run_id="r",
+        node_run_id="nr",
+        attempt_id="a",
+        run_status="cancelled",
+        node_run_status="cancelled",
+        attempt_status="failed",
+    )
+    assert rec_cancelled.completed is False
+
+    # L148/L194/L256/L300/L323/L390/L424 keyword-only seams
+    for fn, param in (
+        (RsiCycleProvenance.__init__, "workspace_id"),
+        (RsiCycleProvenance.admit_cycle, "campaign_id"),
+        (RsiCycleProvenance.run_cycle, "timeout_s"),
+        (RsiCycleProvenance._fail_run, "error"),
+        (RsiCycleProvenance.record_completed_cycle, "campaign_id"),
+        (RsiCycleProvenance._fail_recorded_cycle, "error"),
+        (RsiCycleProvenance.wrap_executor, "campaign_id"),
+    ):
+        assert inspect.signature(fn).parameters[param].kind is inspect.Parameter.KEYWORD_ONLY
+
+    provenance, runs, project_id = await _provenance()
+
+    # L163/L167 @property workspace_id and project_id
+    assert provenance.workspace_id == WORKSPACE
+    assert provenance.project_id == project_id
+
+    # L180/L186 find_cycle passes limit=10_000 and exact campaign_id (kills >=)
+    seen_limits: list[int] = []
+    real_list = runs.list_by_status
+
+    async def _spy_list(status: RunStatus, **kwargs: object):
+        seen_limits.append(int(kwargs["limit"]))  # type: ignore[arg-type]
+        return await real_list(status, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(runs, "list_by_status", _spy_list)
+    await provenance.admit_cycle(
+        campaign_id="camp-z",
+        cycle_id="cyc-1",
+        objective="o",
+        actor_principal_id="human:op-1",
+    )
+    assert await provenance.find_cycle("camp-a", "cyc-1") is None
+    assert all(lim == 10_000 for lim in seen_limits) and len(seen_limits) > 0
+    monkeypatch.setattr(runs, "list_by_status", real_list)
+
+    # L240 goal_id=None with goal_revision=1 raises (kills != -> <)
+    with pytest.raises(RsiProvenanceError, match="both-or-neither"):
+        await provenance.admit_cycle(
+            campaign_id="camp-goal",
+            cycle_id="cyc-goal",
+            objective="o",
+            actor_principal_id="human:op-1",
+            goal_id=None,
+            goal_revision=1,
+        )
+
+    # L268/L349 nodes[0] vs nodes[-1] on 2-node graphs
+    two_node_graph = Graph(
+        graph_id="g-two-run",
+        workspace_id=WORKSPACE,
+        project_id=project_id,
+        name="two",
+        nodes=[
+            Node(node_id="first-node", node_type="rsi.cycle"),
+            Node(node_id="second-node", node_type="rsi.cycle"),
+        ],
+        edges=[],
+    )
+    run_two = await runs.create_run(
+        two_node_graph,
+        actor_principal_id="human:op-1",
+        provenance={
+            ADMISSION_SOURCE: RSI_ADMISSION_SOURCE,
+            RSI_CAMPAIGN_ID_KEY: "camp-two-run",
+            RSI_CYCLE_ID_KEY: "c1",
+        },
+    )
+    rec_two = await provenance.run_cycle(run_two, lambda: _return_value({"n": 1}))
+    nr_two = await runs.get_node_run(rec_two.node_run_id)
+    assert nr_two is not None and nr_two.node_id == "first-node"
+
+    two_node_rec_graph = Graph(
+        graph_id="g-two-rec",
+        workspace_id=WORKSPACE,
+        project_id=project_id,
+        name="two-rec",
+        nodes=[
+            Node(node_id="first-rec", node_type="rsi.cycle"),
+            Node(node_id="second-rec", node_type="rsi.cycle"),
+        ],
+        edges=[],
+    )
+    await runs.create_run(
+        two_node_rec_graph,
+        actor_principal_id="human:op-1",
+        provenance={
+            ADMISSION_SOURCE: RSI_ADMISSION_SOURCE,
+            RSI_CAMPAIGN_ID_KEY: "camp-two-rec",
+            RSI_CYCLE_ID_KEY: "c2",
+        },
+    )
+    rec_two2 = await provenance.record_completed_cycle(
+        campaign_id="camp-two-rec",
+        cycle_id="c2",
+        objective="o",
+        actor_principal_id="human:op-1",
+        outcome={"ok": True},
+    )
+    nr_two2 = await runs.get_node_run(rec_two2.node_run_id)
+    assert nr_two2 is not None and nr_two2.node_id == "first-rec"
+
+    # L313/L318 _fail_run & L394/L398/L401/L403 _fail_recorded_cycle:
+    # Start in CREATED so transition_path yields [QUEUED, RUNNING, FAILED];
+    # record (status, error) for every transition and assert error is passed ONLY on FAILED!
+    nr_transitions: list[tuple[RunStatus, str | None]] = []
+    run_transitions: list[tuple[RunStatus, str | None]] = []
+    real_tnr = runs.transition_node_run
+    real_tr = runs.transition_run
+
+    async def _spy_tnr(node_run_id: str, status: RunStatus, **kwargs: object):
+        nr_transitions.append((status, kwargs.get("error")))  # type: ignore[arg-type]
+        return await real_tnr(node_run_id, status, **kwargs)  # type: ignore[arg-type]
+
+    async def _spy_tr(run_id: str, status: RunStatus, **kwargs: object):
+        run_transitions.append((status, kwargs.get("error")))  # type: ignore[arg-type]
+        return await real_tr(run_id, status, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(runs, "transition_node_run", _spy_tnr)
+    monkeypatch.setattr(runs, "transition_run", _spy_tr)
+
+    run_f1 = await provenance.admit_cycle(
+        campaign_id="camp-f1", cycle_id="c1", objective="o", actor_principal_id="human:op-1"
+    )
+    await runs.create_node_run(run_f1.run_id, node_id=run_f1.graph.materialize().nodes[0].node_id)
+    nr_transitions.clear()
+    run_transitions.clear()
+    await provenance._fail_run(run_f1.run_id, error="fail-msg-1")
+    assert nr_transitions == [
+        (RunStatus.QUEUED, None),
+        (RunStatus.RUNNING, None),
+        (RunStatus.FAILED, "fail-msg-1"),
+    ]
+    assert run_transitions == [
+        (RunStatus.QUEUED, None),
+        (RunStatus.RUNNING, None),
+        (RunStatus.FAILED, "fail-msg-1"),
+    ]
+
+    run_f2 = await provenance.admit_cycle(
+        campaign_id="camp-f2", cycle_id="c2", objective="o", actor_principal_id="human:op-1"
+    )
+    nr_f2 = await runs.create_node_run(
+        run_f2.run_id, node_id=run_f2.graph.materialize().nodes[0].node_id
+    )
+    nr_transitions.clear()
+    run_transitions.clear()
+    await provenance._fail_recorded_cycle(run_f2, nr_f2, error="fail-msg-2")
+    assert nr_transitions == [
+        (RunStatus.QUEUED, None),
+        (RunStatus.RUNNING, None),
+        (RunStatus.FAILED, "fail-msg-2"),
+    ]
+    assert run_transitions == [
+        (RunStatus.QUEUED, None),
+        (RunStatus.RUNNING, None),
+        (RunStatus.FAILED, "fail-msg-2"),
+    ]
+    monkeypatch.setattr(runs, "transition_node_run", real_tnr)
+    monkeypatch.setattr(runs, "transition_run", real_tr)
+
+    # L506/L511/L513/L516/L557 _close_run_from_node & executor_result:
+    # 1) 3 attempts -> picks attempts[-1] (kills -0, -2, 1, ~1, not 1, +1); 0 attempts -> executor_result None
+    run_att = await provenance.admit_cycle(
+        campaign_id="camp-att", cycle_id="c1", objective="o", actor_principal_id="human:op-1"
+    )
+    await provenance._resume_for_execution(run_att)
+    nr_att = await runs.create_node_run(
+        run_att.run_id, node_id=run_att.graph.materialize().nodes[0].node_id
+    )
+    for st in transition_path(nr_att.status, RunStatus.RUNNING):
+        nr_att = await runs.transition_node_run(nr_att.node_run_id, st)
+    empty_rec = CanonicalCycleRecord(
+        "c", "1", run_att.run_id, nr_att.node_run_id, "none", "running", "running", "created"
+    )
+    assert await executor_result(runs, empty_rec) is None
+
+    att_ids: list[str] = []
+    last_att = None
+    for idx in range(3):
+        att = await runs.create_attempt(
+            nr_att.node_run_id, executor_id="rsi-cycle", lease_holder="rsi-cycle"
+        )
+        tok = att.execution_lease.fencing_token if att.execution_lease else None
+        await runs.transition_attempt(att.attempt_id, AttemptStatus.RUNNING, fencing_token=tok)
+        last_att = await runs.transition_attempt(
+            att.attempt_id, AttemptStatus.COMPLETED, result={"idx": idx}, fencing_token=tok
+        )
+        att_ids.append(att.attempt_id)
+    assert last_att is not None
+    await runs.transition_node_run(
+        nr_att.node_run_id,
+        RunStatus.COMPLETED,
+        result={"idx": 2},
+        accepted_outcome=AcceptedNodeOutcome(
+            node_run_id=nr_att.node_run_id,
+            attempt_result=AttemptResult.from_attempt(last_att),
+            logical_status=RunStatus.COMPLETED,
+        ),
+    )
+    closed_att = await provenance._close_run_from_node(run_att.run_id, nr_att.node_run_id)
+    assert closed_att.attempt_id == att_ids[-1]
+    assert closed_att.run_status == RunStatus.COMPLETED.value  # kills L516 target > RUNNING
+    assert await executor_result(runs, closed_att) == {"idx": 2}
+
+    # 2) L511/L513 node_run.status == CANCELLED (< COMPLETED and < FAILED) leaves Run RUNNING!
+    run_can = await provenance.admit_cycle(
+        campaign_id="camp-can", cycle_id="c1", objective="o", actor_principal_id="human:op-1"
+    )
+    await provenance._resume_for_execution(run_can)
+    nr_can = await runs.create_node_run(
+        run_can.run_id, node_id=run_can.graph.materialize().nodes[0].node_id
+    )
+    await runs.create_attempt(nr_can.node_run_id, executor_id="rsi-cycle")
+    for st in transition_path(nr_can.status, RunStatus.CANCELLED):
+        nr_can = await runs.transition_node_run(nr_can.node_run_id, st)
+    rec_can = await provenance._close_run_from_node(run_can.run_id, nr_can.node_run_id)
+    assert rec_can.run_status == RunStatus.RUNNING.value

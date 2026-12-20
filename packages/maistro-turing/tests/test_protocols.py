@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+
 from maistro_turing.protocols import (
     ImmutableViolation,
     MemoryRepo,
@@ -22,10 +24,20 @@ def test_error_hierarchy() -> None:
 
 
 def test_memory_repo_is_runtime_checkable() -> None:
-    assert hasattr(MemoryRepo, "__protocol_attrs__") or hasattr(MemoryRepo, "_is_protocol")
+    assert isinstance(object(), MemoryRepo) is False
+    assert (
+        inspect.signature(MemoryRepo.find).parameters["self_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
 
 
 def test_working_memory_store_is_runtime_checkable() -> None:
-    assert hasattr(WorkingMemoryStore, "__protocol_attrs__") or hasattr(
-        WorkingMemoryStore, "_is_protocol"
+    assert isinstance(object(), WorkingMemoryStore) is False
+    assert (
+        inspect.signature(WorkingMemoryStore.add).parameters["priority"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(WorkingMemoryStore.update_priority).parameters["priority"].kind
+        is inspect.Parameter.KEYWORD_ONLY
     )

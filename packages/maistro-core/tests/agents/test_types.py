@@ -48,6 +48,8 @@ class TestReviewOutput:
 
     def test_score_bounds(self) -> None:
         """Evidence: Score must be 0-10 range."""
+        assert ReviewOutput(approved=False, score=0.0).score == 0.0
+        assert ReviewOutput(approved=True, score=10.0).score == 10.0
         with pytest.raises(ValidationError):
             ReviewOutput(approved=True, score=11.0)
         with pytest.raises(ValidationError):
@@ -56,6 +58,9 @@ class TestReviewOutput:
 
 class TestConductorOutput:
     def test_full_pipeline_output(self) -> None:
+        code = CodeOutput(files_changed=["a.py"], description="Added code")
+        assert code.tests_added is False
+        assert ConductorOutput().success is True
         output = ConductorOutput(
             plan=PlanOutput(summary="test", subtasks=[]),
             code=CodeOutput(files_changed=["a.py"], description="Added code"),

@@ -14,7 +14,7 @@ function myRole(
 }
 
 /**
- * Workspace Agent persona swap (#2277) — same durable row as
+ * Workshop Agent persona swap (#2277) — same durable row as
  * `PUT /v1/workspaces/{id}/agent` and the Agent tool
  * `set_workspace_agent_persona`. Distinct from WorkspaceTabs (Workspace
  * persona-template chrome / PersonaWizard authoring).
@@ -61,7 +61,7 @@ export function WorkspaceAgentPersonaControl() {
         setOptions(agents);
       } catch (e) {
         if (cancelled) return;
-        setError(e instanceof ApiError ? e.message : "Couldn't load Workspace Agent persona.");
+        setError(e instanceof ApiError ? e.message : "Couldn't load Workshop Agent persona.");
       }
     })();
     return () => {
@@ -81,10 +81,10 @@ export function WorkspaceAgentPersonaControl() {
       });
       setAgent(updated);
       setDraft(updated.persona_template_id);
-      toast("Workspace Agent persona updated", "ok");
+      toast("Workshop Agent persona updated", "ok");
       setOpen(false);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't swap Workspace Agent persona.");
+      setError(e instanceof ApiError ? e.message : "Couldn't swap Workshop Agent persona.");
     } finally {
       setBusy(false);
     }
@@ -107,9 +107,9 @@ export function WorkspaceAgentPersonaControl() {
         Agent persona
       </button>
       {open && (
-        <div className="workspace-share-panel" role="region" aria-label="Workspace Agent persona">
+        <div className="workspace-share-panel" role="region" aria-label="Workshop Agent persona">
           <div className="workspace-share-title">
-            Workspace Agent persona
+            Workshop Agent persona
             {agent && (
               <span className="workspace-share-role" title={agent.workspace_agent_id}>
                 {agent.workspace_agent_id}
@@ -117,7 +117,7 @@ export function WorkspaceAgentPersonaControl() {
             )}
           </div>
           <p style={{ margin: "0 0 8px", fontSize: 13, opacity: 0.8 }}>
-            Swaps the hat on the stable Workspace Agent without changing its id. This is not the
+            Swaps the hat on the stable Workshop Agent without changing its id. This is not the
             Workspace tab persona picker.
           </p>
           <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13 }}>
@@ -126,7 +126,7 @@ export function WorkspaceAgentPersonaControl() {
               value={draft}
               disabled={!canEdit || busy || !agent}
               onChange={(e) => setDraft(e.target.value)}
-              aria-label="Workspace Agent persona template"
+              aria-label="Workshop Agent persona template"
             >
               {Array.from(optionIds).map((id) => {
                 const opt = options.find((o) => o.agent_id === id);

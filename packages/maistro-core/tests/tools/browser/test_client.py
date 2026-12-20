@@ -9,17 +9,22 @@ that runs a browser session without the guard.
 
 from __future__ import annotations
 
+import inspect
 import sys
+from dataclasses import FrozenInstanceError
 from types import SimpleNamespace
 from typing import Any, ClassVar
 from unittest.mock import MagicMock
 
 import pytest
 
+import maistro.tools.browser.client as client_mod
 from maistro.security.outbound import reset_outbound_policy
 from maistro.tools.browser.client import (
     BrowserClient,
     BrowserToolError,
+    _ctor_param_names,
+    _GuardedSession,
     _is_truthy,
     _resolve_browser_allowed_origins,
     _resolve_browser_model,
@@ -922,3 +927,85 @@ class TestExtractTitle:
     def test_returns_none_when_missing(self) -> None:
         run_result = SimpleNamespace()
         assert BrowserClient._extract_title(run_result) is None
+
+
+@pytest.mark.asyncio
+async def test_browser_client_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L132 _GuardedSession frozen=True
+    gs = _GuardedSession(
+        agent_kwargs={},
+        guard=SimpleNamespace(),  # type: ignore[arg-type]
+        context=object(),
+        teardown=None,
+    )
+    with pytest.raises(FrozenInstanceError):
+        gs.agent_kwargs = {"x": 1}  # type: ignore[misc]
+
+    # L182 _ctor_param_names catches BOTH TypeError (non-callable) and ValueError (signature-less builtin)
+    assert _ctor_param_names(123) == set()
+    monkeypatch.setattr(
+        client_mod.inspect, "signature", lambda _obj: (_ for _ in ()).throw(ValueError("no sig"))
+    )
+    assert _ctor_param_names(object) == set()
+    monkeypatch.undo()
+
+    # L197 & L403 keyword-only params & default max_results=3
+    assert (
+        inspect.signature(BrowserClient.__init__).parameters["llm_model"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    sig_sw = inspect.signature(BrowserClient.search_web)
+    assert sig_sw.parameters["max_results"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert sig_sw.parameters["max_results"].default == 3
+
+    # L239 _build_llm raises when ONLY base_url is missing OR ONLY api_key is missing (kills or -> and)
+    client = BrowserClient()
+    monkeypatch.setattr(client_mod, "_resolve_llm_base_url", lambda: "http://gw:4000")
+    monkeypatch.setattr(client_mod, "_resolve_llm_api_key", lambda: "")
+    with pytest.raises(BrowserToolError, match="not configured"):
+        client._build_llm()
+    monkeypatch.setattr(client_mod, "_resolve_llm_base_url", lambda: "")
+    monkeypatch.setattr(client_mod, "_resolve_llm_api_key", lambda: "key")
+    with pytest.raises(BrowserToolError, match="not configured"):
+        client._build_llm()
+
+    # L336/L342 _build_browser_arg rejects when Agent accepts browser/browser_session BUT class is None (kills and -> or)
+    class _AgentBoth:
+        def __init__(self, browser=None, browser_session=None):
+            pass
+
+    bu_missing_classes = SimpleNamespace(Agent=_AgentBoth, Browser=None, BrowserSession=None)
+    with pytest.raises(BrowserToolError, match="cannot be governed"):
+        client._wrap_for_browser_use(bu_missing_classes, object(), object(), SimpleNamespace())  # type: ignore[arg-type]
+
+    # Also rejects when Browser / BrowserSession exists BUT Agent does NOT name that param
+    class _AgentNeither:
+        def __init__(self, task=None):
+            pass
+
+    class _FakeBrowser:
+        def __init__(self, playwright_browser_context=None):
+            pass
+
+    bu_wrong_agent = SimpleNamespace(
+        Agent=_AgentNeither, Browser=_FakeBrowser, BrowserSession=_FakeBrowser
+    )
+    with pytest.raises(BrowserToolError, match="cannot be governed"):
+        client._wrap_for_browser_use(bu_wrong_agent, object(), object(), SimpleNamespace())  # type: ignore[arg-type]
+
+    # L417 & L444 exact duration_ms = int((time.monotonic() - start) * 1000) with [2.0, 5.234] -> 3234
+    async def _fake_run_agent(_self: object, _task: str) -> object:
+        return SimpleNamespace(final_result="ok summary", title="T")
+
+    monkeypatch.setattr(BrowserClient, "_run_agent", _fake_run_agent)
+    monkeypatch.setattr(client_mod, "_browser_policy_allows", lambda _u: True)
+
+    ticks_sw = iter([2.0, 5.234])
+    monkeypatch.setattr(client_mod, "time", SimpleNamespace(monotonic=lambda: next(ticks_sw)))
+    sw_res = await client.search_web("test query")
+    assert sw_res.duration_ms == 3234
+
+    ticks_br = iter([2.0, 5.234])
+    monkeypatch.setattr(client_mod, "time", SimpleNamespace(monotonic=lambda: next(ticks_br)))
+    br_res = await client.browse("https://example.com", "summarize")
+    assert br_res.duration_ms == 3234

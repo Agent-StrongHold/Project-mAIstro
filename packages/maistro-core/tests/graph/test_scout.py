@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 from typing import Any
 
+import pytest
+
+from maistro.graph import scout as scout_mod
 from maistro.graph.scout import _scout_prompt, _strip_json_block, run_scout
 from maistro.graph.types import GraphBlackboard, GraphTask, OptimizationSignal
 
@@ -152,3 +156,34 @@ async def test_run_scout_returns_unchanged_blackboard_when_llm_call_raises() -> 
     blackboard = _blackboard()
     result = await run_scout(_task(), blackboard, llm_call)
     assert result is blackboard
+
+
+async def test_scout_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L30: optimization_history[-1] uses latest entry, not [0]
+    old_sig = OptimizationSignal(node_metrics=[], weakest_node="old_node", total_runs=1)
+    new_sig = OptimizationSignal(node_metrics=[], weakest_node="latest_node", total_runs=2)
+    prompt = _scout_prompt(_task(), _blackboard(optimization_history=[old_sig, new_sig]))
+    assert "latest_node" in prompt
+    assert "old_node" not in prompt
+
+    # L53 (keyword-only *,) & L57 (default max_retries == 3)
+    async def llm_ok(
+        messages: list[dict[str, str]], *, model: str, temperature: float | None
+    ) -> str:
+        return VALID_SCOUT_JSON
+
+    with pytest.raises(TypeError):
+        await run_scout(_task(), _blackboard(), llm_ok, "m")  # type: ignore[misc]
+    assert inspect.signature(run_scout).parameters["max_retries"].default == 3
+
+    # L56: default timeout == 120.0
+    seen_timeouts: list[float | None] = []
+    orig_wait_for = scout_mod.asyncio.wait_for
+
+    async def spy_wait_for(coro: Any, timeout: float | None = None) -> Any:
+        seen_timeouts.append(timeout)
+        return await orig_wait_for(coro, timeout=timeout)
+
+    monkeypatch.setattr(scout_mod.asyncio, "wait_for", spy_wait_for)
+    await run_scout(_task(), _blackboard(), llm_ok)
+    assert seen_timeouts == [120.0]

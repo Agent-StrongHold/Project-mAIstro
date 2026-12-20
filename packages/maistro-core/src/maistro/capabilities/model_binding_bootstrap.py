@@ -7,6 +7,7 @@ loaded here; no Provider registry entry auto-authorizes itself.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from maistro.capabilities.binding import Binding
@@ -19,6 +20,8 @@ from maistro.capabilities.providers.llm_gateway import (
 from maistro.credentials.types import CredentialRecord
 from maistro.types.config import AgentConfig, ModelBindingConfig
 from maistro.types.errors import ConfigError
+
+logger = logging.getLogger(__name__)
 
 
 async def bootstrap_model_bindings(
@@ -83,6 +86,13 @@ async def bootstrap_model_bindings(
             values["created_at"] = existing.created_at
         binding = Binding.model_validate(values)
         loaded.append(await effects.bindings.put(binding))
+    if isinstance(config, AgentConfig) and config.evaluator_binding.strip():
+        evaluator_id = config.evaluator_binding.strip()
+        if await effects.bindings.get(evaluator_id) is None:
+            logger.warning(
+                "evaluator_binding_not_registered_at_boot binding_id=%s",
+                evaluator_id,
+            )
     return tuple(loaded)
 
 

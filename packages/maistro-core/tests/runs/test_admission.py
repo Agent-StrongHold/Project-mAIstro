@@ -9,6 +9,8 @@ than an honest rejection.
 
 from __future__ import annotations
 
+import inspect
+
 import pytest
 
 from maistro.graph.nodes import list_kinds
@@ -203,3 +205,8 @@ async def test_caller_provenance_cannot_override_the_admission_source(scoped) ->
 
     assert run.provenance[ADMISSION_SOURCE] == "task_queue"
     assert run.provenance["other"] == "kept"
+
+
+def test_admit_direct_work_enforces_keyword_only_parameters() -> None:
+    params = inspect.signature(admit_direct_work).parameters
+    assert params["workspace_id"].kind is inspect.Parameter.KEYWORD_ONLY

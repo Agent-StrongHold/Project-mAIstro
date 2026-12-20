@@ -132,6 +132,33 @@ class TestLoadProviderRegistry:
         assert (await registry.get_model("claude-3-opus")).provider == "anthropic"
         assert (await registry.get_embedding_model("text-embedding-ada-002")).dimension == 1536
 
+    def test_provider_config_mutation_contracts(self, tmp_path: Path) -> None:
+        # L64: default embedding max_input_tokens == 8192
+        _, embeddings = load_provider_config(_write(tmp_path, VALID_YAML))
+        assert embeddings[0].max_input_tokens == 8192
+
+        # L66: _parse_embedding wraps both TypeError (dimension: null) and ValueError (dimension: bad)
+        with pytest.raises(ProviderConfigError, match="invalid embeddings entry"):
+            load_provider_config(
+                _write(
+                    tmp_path,
+                    "embeddings:\n  - name: e1\n    provider: p\n    dimension: null\n    cost_per_1k: 0.1\n",
+                )
+            )
+        with pytest.raises(ProviderConfigError, match="invalid embeddings entry"):
+            load_provider_config(
+                _write(
+                    tmp_path,
+                    "embeddings:\n  - name: e1\n    provider: p\n    dimension: not-an-int\n    cost_per_1k: 0.1\n",
+                )
+            )
+
+        # L89: models non-list with valid embeddings list (kills or -> and)
+        with pytest.raises(ProviderConfigError, match="must be lists"):
+            load_provider_config(_write(tmp_path, "models: nope\nembeddings: []\n"))
+        with pytest.raises(ProviderConfigError, match="must be lists"):
+            load_provider_config(_write(tmp_path, "models: []\nembeddings: nope\n"))
+
 
 class TestQuotaAllocations:
     """``quota_allocations`` (#2614): declared provider-plan quota specs parse
