@@ -20,6 +20,7 @@ from models.schemas import (
 )
 from pydantic import BaseModel, ConfigDict
 from services import (
+    chat_runs,
     conversation_sessions,
     project_composition,
     workspace_authority,
@@ -35,13 +36,24 @@ from services.chat_gate import (
     gate_untrusted,
     openai_refusal,
 )
-from services.chat_runs import AdmittedTurn, admit_turn, cancel_unstarted, execute_turn
+from services.chat_runs import (
+    AdmittedTurn,
+    TURN_CANCELLED,
+    TURN_COMPLETED,
+    TURN_FAILED,
+    TURN_PENDING,
+    admit_turn,
+    canonical_turn_status,
+    cancel_unstarted,
+    execute_turn,
+)
 from services.program_hyperagent import user_id_from_request
 from services.request_principal import require_actor_id
 from services.workspace_agent import persona_template_id, resolve_workspace_agent
 from services.workspace_authority import visible_view
 
 from maistro.capabilities.model_chat import model_execution_context
+from maistro.runs.chat_admission import failure_category
 
 router = APIRouter(tags=["chat"])
 
@@ -128,12 +140,19 @@ async def get_chat_turn_status(turn_id: str, request: Request) -> dict[str, Any]
     """Check one client turn/request ID's server status before retrying (#2809 AC2).
 
     Scoped strictly to the authenticated actor: unknown or foreign turn IDs
-    return 404 (no existence oracle).
+    return 404 (no existence oracle). The reported status is the canonical
+    Run's recorded fate, re-read from the spine — the receipt ring is the
+    handle, not the authority (#3144).
     """
     user_id = require_actor_id(request)
     receipt = _lookup_turn_receipt(user_id, turn_id)
     if receipt is None:
         raise HTTPException(status_code=404, detail="turn not found")
+    receipt["status"] = await canonical_turn_status(
+        chat_runs._container(),
+        receipt.get("run_id"),
+        fallback=str(receipt.get("status") or TURN_PENDING),
+    )
     return receipt
 
 
@@ -812,17 +831,30 @@ def _done_event_data(
     run_id: str,
     project_id: str | None,
     *,
+    status: str = TURN_COMPLETED,
     context: dict[str, Any] | None = None,
     deduplicated: bool = False,
+    error: str | None = None,
+    turn_id: str | None = None,
 ) -> dict[str, Any]:
-    """One final frame's payload, carrying the turn's Project and worksurface binding."""
-    data: dict[str, Any] = {"type": "done", "content": content, "run_id": run_id}
+    """One terminal frame's payload, carrying the turn's Project and worksurface binding.
+
+    `type: "done"` names the transport end of the stream (#3144); `status`
+    names what the canonical Run recorded — `completed`, `failed`,
+    `cancelled`, or `pending` for a Run still open for recovery. The two are
+    deliberately independent: a stream that ends is not a turn that succeeded.
+    """
+    data: dict[str, Any] = {"type": "done", "status": status, "content": content, "run_id": run_id}
     if project_id:
         data["project_id"] = project_id
     if context:
         data["context"] = context
     if deduplicated:
         data["deduplicated"] = True
+    if error:
+        data["error"] = error
+    if turn_id:
+        data["turn_id"] = turn_id
     return data
 
 
@@ -876,6 +908,30 @@ def _deduplicated_receipt(
     if req_ws and receipt.get("workspace_id") and receipt["workspace_id"] != req_ws:
         return None
     if req_session and receipt.get("session_id") and receipt["session_id"] != req_session:
+        return None
+    return receipt
+
+
+async def _in_flight_receipt(req: ChatCompletionRequest, request: Request) -> dict[str, Any] | None:
+    """Return this exact client turn_id's receipt while its Run is still open (#3144).
+
+    A reconnect while the turn is in flight resolves the same durable Run: a
+    second admission would execute the turn twice. `completed` receipts are
+    `_deduplicated_receipt`'s replay, `failed`/`cancelled` ones a retry the
+    caller may take; only a Run that has not terminalized refuses here.
+    """
+    extra = req.model_extra or {}
+    turn_id = _clean_id(extra.get("turn_id"))
+    if not turn_id:
+        return None
+    user_id = user_id_from_request(request)
+    receipt = _lookup_turn_receipt(user_id, turn_id)
+    if receipt is None or not receipt.get("run_id"):
+        return None
+    status = await canonical_turn_status(
+        chat_runs._container(), str(receipt["run_id"]), fallback=str(receipt.get("status") or "")
+    )
+    if status != TURN_PENDING:
         return None
     return receipt
 
@@ -946,10 +1002,13 @@ async def complete(req: ChatCompletionRequest, request: Request) -> dict:
         raise
     choice = (result.get("choices") or [{}])[0]
     content = (choice.get("message") or {}).get("content") or ""
+    # The receipt reports the Run's recorded fate, not the fact that this
+    # call returned (#3144): a dispatch the spine could not record leaves the
+    # Run open, and the receipt must say pending until recovery closes it.
     _record_turn_receipt(
         user_id,
         turn.client_turn_id,
-        status="completed",
+        status=await canonical_turn_status(chat_runs._container(), turn.run.run_id, "completed"),
         run_id=turn.run.run_id,
         session_id=turn.session_id,
         workspace_id=verified_ctx.get("workspace_id"),
@@ -973,8 +1032,10 @@ def _replay_stream_response(prior: dict[str, Any]) -> StreamingResponse:
         prior.get("content") or "",
         str(prior.get("run_id") or ""),
         prior.get("project_id"),
+        status=prior.get("status") or TURN_COMPLETED,
         context=replay_ctx or None,
         deduplicated=True,
+        turn_id=prior.get("turn_id"),
     )
 
     async def _replay_gen():
@@ -982,6 +1043,37 @@ def _replay_stream_response(prior: dict[str, Any]) -> StreamingResponse:
 
     return StreamingResponse(
         _replay_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _reconnect_stream_response(receipt: dict[str, Any]) -> StreamingResponse:
+    """The in-flight reconnect's one frame: the same Run, still open (#3144).
+
+    The POST admits nothing. Its single frame carries the original Run's id
+    and a `pending` status so the client resolves the same durable Run — by
+    polling `GET /v1/chat/turns/{turn_id}` — instead of a new attempt.
+    """
+    reconnect_ctx = {
+        k: receipt[k]
+        for k in ("workspace_id", "project_id", "view_id", "request_id", "turn_id")
+        if receipt.get(k)
+    }
+    payload = _done_event_data(
+        "",
+        str(receipt.get("run_id") or ""),
+        receipt.get("project_id"),
+        status=TURN_PENDING,
+        context=reconnect_ctx or None,
+        turn_id=receipt.get("turn_id"),
+    )
+
+    async def _reconnect_gen():
+        yield f"data: {json.dumps(payload)}\n\n"
+
+    return StreamingResponse(
+        _reconnect_gen(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
@@ -1015,7 +1107,18 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
 
     prior = _deduplicated_receipt(req, request)
     if prior is not None:
+        # The replay reports the Run's recorded fate, re-read from the spine —
+        # the ring's cached word is only the fallback (#3144).
+        prior["status"] = await canonical_turn_status(
+            chat_runs._container(),
+            str(prior.get("run_id") or ""),
+            fallback=str(prior.get("status") or TURN_COMPLETED),
+        )
         return _replay_stream_response(prior)
+
+    in_flight = await _in_flight_receipt(req, request)
+    if in_flight is not None:
+        return _reconnect_stream_response(in_flight)
 
     turn = await _interview_turn(req, request)
     if turn is not None:
@@ -1065,10 +1168,16 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
             )
             choice = (result.get("choices") or [{}])[0]
             content = (choice.get("message") or {}).get("content") or ""
+            # The frame says what the Run recorded, not what this handler did
+            # (#3144): an answer the spine could not record leaves the Run
+            # open, and the frame says pending until recovery closes it.
+            status = await canonical_turn_status(
+                turn.container, run_id, fallback=TURN_COMPLETED
+            )
             _record_turn_receipt(
                 user_id,
                 turn.client_turn_id,
-                status="completed",
+                status=status,
                 run_id=run_id,
                 session_id=turn.session_id,
                 workspace_id=verified_ctx.get("workspace_id"),
@@ -1078,7 +1187,7 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
                 content=content,
             )
             yield (
-                f"data: {json.dumps(_done_event_data(content, run_id, project_binding, context=frame_ctx))}\n\n"
+                f"data: {json.dumps(_done_event_data(content, run_id, project_binding, status=status, context=frame_ctx, turn_id=turn.client_turn_id))}\n\n"
             )
         except asyncio.CancelledError:
             _record_turn_receipt(
@@ -1094,10 +1203,18 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
             )
             raise
         except Exception as exc:
+            # The failure is the frame's typed status, never a fabricated
+            # answer (#3144): `content` stays empty — the transcript gains no
+            # assistant turn — and the status comes from the Run's recorded
+            # fate (pending when a lapsed lease left it open for recovery),
+            # with the failure's category and no provider detail in it.
+            status = await canonical_turn_status(
+                turn.container, run_id, fallback=TURN_FAILED
+            )
             _record_turn_receipt(
                 user_id,
                 turn.client_turn_id,
-                status="failed",
+                status=status,
                 run_id=run_id,
                 session_id=turn.session_id,
                 workspace_id=verified_ctx.get("workspace_id"),
@@ -1105,10 +1222,16 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
                 view_id=verified_ctx.get("view_id"),
                 request_id=verified_ctx.get("request_id"),
             )
-            content = f"Error: {type(exc).__name__}"
-            yield (
-                f"data: {json.dumps(_done_event_data(content, run_id, project_binding, context=frame_ctx))}\n\n"
+            failure_frame = _done_event_data(
+                "",
+                run_id,
+                project_binding,
+                status=status,
+                context=frame_ctx,
+                error=failure_category(exc),
+                turn_id=turn.client_turn_id,
             )
+            yield f"data: {json.dumps(failure_frame)}\n\n"
 
     async def on_finished() -> None:
         if not started:
@@ -1152,15 +1275,21 @@ def _brief_events(turn):
 
     async def gen():
         yield f"data: {json.dumps(turn.payload())}\n\n"
-        yield f"data: {json.dumps({'type': 'done', 'content': turn.text})}\n\n"
+        yield f"data: {json.dumps({'type': 'done', 'status': TURN_COMPLETED, 'content': turn.text})}\n\n"
 
     return gen()
 
 
 def _single_done_event(content: str):
-    """One `done` SSE frame — the shape every contained stream answer takes."""
+    """One `done` SSE frame — the shape every contained stream answer takes.
+
+    Status `completed`, deliberately: these frames are answers that crossed no
+    Run at all (a Warden refusal is the turn's recorded terminal answer, and
+    the dashboard-edit prohibition is policy, not an execution failure), so
+    there is no canonical terminal state to disagree with (#3144).
+    """
 
     async def gen():
-        yield f"data: {json.dumps({'type': 'done', 'content': content})}\n\n"
+        yield f"data: {json.dumps({'type': 'done', 'status': TURN_COMPLETED, 'content': content})}\n\n"
 
     return gen()
