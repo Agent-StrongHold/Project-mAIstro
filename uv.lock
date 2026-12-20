@@ -1944,14 +1944,14 @@ source = { editable = "extensions/reference-gallery/packages/gallery-weather-con
 
 [[package]]
 name = "gherkin-official"
-version = "43.0.0"
+version = "43.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5a/cf/974241bcfdeb0d9994b1268128b5d7c7d280b90c86eafc3af68f8d40f0a9/gherkin_official-43.0.0.tar.gz", hash = "sha256:a928f06282cd9d1f848eacd5b80dac39f318cbfc053187defa5122c8019b6e43", size = 36540, upload-time = "2026-11-13T01:07:45.661Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d1/6a/17a0b3910e03f6549b64c62ba23bc0c75fcda0f2f6c782a31b0e5604a94f/gherkin_official-43.1.1.tar.gz", hash = "sha256:3953542a2f4bafa3676f597b8e75826d1af10895a14cbb88e976395c22eb0781", size = 36449, upload-time = "2026-12-14T00:57:44.508Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e4/c6/663271fd9bd4c28483e99546c9ea6fa107339383c36c30106bc205901767/gherkin_official-43.0.0-py3-none-any.whl", hash = "sha256:ec0e20c765c062cc457408a930ef376ccbbddd813f40e2bfedf3c72e481f96b2", size = 40021, upload-time = "2026-11-13T01:07:44.559Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/94/f35f7295405a24161eba187af7ca07d93627d391be4712e3ec3bbbcb430b/gherkin_official-43.1.1-py3-none-any.whl", hash = "sha256:3d39dd64e15773ce1a0482bdaf6a7a1509d917fd91e1f8deccf97e8865077d43", size = 39949, upload-time = "2026-12-14T00:57:43.575Z" },
 ]
 
 [[package]]
