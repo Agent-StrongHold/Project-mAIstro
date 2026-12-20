@@ -167,7 +167,7 @@ _PATH_CALLS: dict[tuple[str, str, str], tuple[str, str]] = {
     # detection cannot see the model endpoint from the call alone; the exact
     # triple keeps the effect counted at its real shipped call site.
     (
-        "packages/maistro-bootstrap/src/maistro_bootstrap/builders/responses_callable.py",
+        "packages/maistro-core/src/maistro/builders/responses_callable.py",
         "LiteLLMCallable._post_with_pacing",
         "_post",
     ): ("MODEL_EFFECT", "openai-compatible-http"),

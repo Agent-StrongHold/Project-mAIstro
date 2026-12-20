@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 
 import pytest
@@ -273,3 +274,60 @@ class TestProposeActions:
         result = propose_actions(ctx, roster=_pm_fleet_roster(), max_actions=2)
         assert len(result) <= 2
         assert all(isinstance(a, ProposedAction) for a in result)
+
+
+def test_hyperagent_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L110/L142/L231 keyword-only signatures (*, vs /,) & L144/L233 default max_actions
+    assert (
+        inspect.signature(interview_status).parameters["use_case"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(propose_autonomous_actions).parameters["roster"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert inspect.signature(propose_autonomous_actions).parameters["max_actions"].default == 4
+    assert (
+        inspect.signature(propose_actions).parameters["roster"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert inspect.signature(propose_actions).parameters["max_actions"].default == 3
+
+    # L133 interview_step + 1 (step=1 -> 2, kills | 1 == 1 and ^ 1 == 0)
+    q = interview_status(_ctx(interview_complete=False, interview_step=1))
+    assert q["step"] == 2
+
+    # L166 (len >= max_actions vs is) with max_actions=-1, L167 (break vs continue stops generator),
+    # and L185 (continue vs break on duplicate (agent_id, capability) keeps subsequent distinct action)
+    roster = [
+        RosterAgent(name="a1", capabilities=frozenset({"cap_one"})),
+        RosterAgent(name="a2", capabilities=frozenset({"cap_two"})),
+    ]
+    ctx = _ctx(interview_complete=True, program_name="Apollo", tools=["jira"])
+    yielded = 0
+
+    def _gen_candidates(_tools: list[str]):  # type: ignore[no-untyped-def]
+        nonlocal yielded
+        for cap, reason in [
+            ("cap_one", "first"),
+            ("cap_one", "dup"),
+            ("cap_two", "second"),
+        ]:
+            yielded += 1
+            yield (cap, reason)
+
+    monkeypatch.setattr(hyperagent_mod, "autonomous_pulse_candidates", _gen_candidates)
+    assert propose_autonomous_actions(ctx, roster=roster, max_actions=-1) == []
+    assert yielded == 1  # broke on first iteration (kills break -> continue!)
+
+    yielded = 0
+    deduped = propose_autonomous_actions(ctx, roster=roster, max_actions=4)
+    assert [a.capability for a in deduped] == ["cap_one", "cap_two"]
+
+    # L204 ctx.goals[0][:50] (kills [-1], [:51], [:49])
+    g0 = "A" * 60
+    g1 = "B" * 60
+    sugs = propose_work_item_suggestions(
+        _ctx(interview_complete=True, program_name="Apollo", goals=[g0, g1]), "u1"
+    )
+    assert f"Goal '{'A' * 50}'" in sugs[0].reason

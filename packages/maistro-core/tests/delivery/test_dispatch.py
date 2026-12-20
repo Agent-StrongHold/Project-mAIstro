@@ -95,7 +95,42 @@ class TestCircuitBreaker:
             _registry(channel), _target(), DeliveryPayload(text="hi"), breaker=breaker
         )
         assert result.status == "dropped"
+        assert result.attempts == 0
         assert channel.calls == 0
+
+    async def test_mutation_contracts_defaults_bounds_and_kw_position(self) -> None:
+        # Calling with keyword args for first 3 params kills L22 (*, -> /,)
+        ok_ch = FakeChannel(fail_times=0)
+        ok_res = await dispatch(
+            registry=_registry(ok_ch),
+            target=_target(),
+            payload=DeliveryPayload(text="kw"),
+        )
+        assert ok_res.status == "sent"
+        assert ok_ch.calls == 1
+
+        # Default max_attempts=3 with full exhaustion kills L24 (3->2/4), L47 (+1->+2/<<1), L54 (< -> <=)
+        default_ch = FakeChannel(fail_times=99)
+        with patch("maistro.delivery.dispatch.asyncio.sleep", new_callable=AsyncMock) as sleep:
+            res = await dispatch(_registry(default_ch), _target(), DeliveryPayload(text="fail"))
+        assert res.status == "failed"
+        assert res.attempts == 3
+        assert default_ch.calls == 3
+        assert sleep.call_count == 2
+
+        # Non-interned max_attempts=300 kills L54 (attempt < max_attempts -> is not)
+        big_ch = FakeChannel(fail_times=999)
+        big_max = int("300")
+        with patch("maistro.delivery.dispatch.asyncio.sleep", new_callable=AsyncMock) as sleep:
+            big_res = await dispatch(
+                _registry(big_ch),
+                _target(),
+                DeliveryPayload(text="big"),
+                max_attempts=big_max,
+            )
+        assert big_res.status == "failed"
+        assert big_ch.calls == 300
+        assert sleep.call_count == 299
 
 
 class TestRegistry:

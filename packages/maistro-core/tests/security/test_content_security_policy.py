@@ -128,11 +128,14 @@ class TestTheHeaderItCarries:
     def test_the_enforcing_and_reporting_names_come_from_one_place(self) -> None:
         """Spelling the report-only name at a call site is how a policy ends up
         served under it permanently."""
+        policy = ContentSecurityPolicy.build(_floor())
         assert ContentSecurityPolicy.header_name(report_only=False) == "Content-Security-Policy"
         assert (
             ContentSecurityPolicy.header_name(report_only=True)
             == "Content-Security-Policy-Report-Only"
         )
+        assert policy.header_name(report_only=False) == "Content-Security-Policy"
+        assert policy.header_name(report_only=True) == "Content-Security-Policy-Report-Only"
 
     def test_a_directive_that_was_not_stated_reports_no_sources(self) -> None:
         policy = ContentSecurityPolicy.build(_floor())

@@ -12,23 +12,29 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Iterator
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import aiosqlite
 import pytest
 
 from maistro.graph.seeds.pack_fixtures import (
+    BOOK_CATALOG,
     BOOK_GRAPH_ID,
     BOOK_WAVE1_THESIS_CONVENTIONAL,
     BOOK_WAVE1_THESIS_WORDLESS,
     BOOK_WAVE2_WINNER,
     FENCE_REVIEW_NODE,
+    GAME_CATALOG,
     GAME_EXPLORE_THESIS,
     GAME_GRAPH_ID,
     GAME_PACK,
     PACK_FIXTURE_PROVENANCE_KEY,
     PACK_FIXTURE_WORKSPACE_ID,
+    PACK_FIXTURES_PROJECT_NAME,
     PackFixtureSeed,
+    _complete_node,
+    ensure_pack_fixture_project,
     seed_book_fixture,
     seed_game_fixture,
 )
@@ -371,3 +377,104 @@ def test_fixture_content_never_lives_in_a_frontend_store() -> None:
         if any(marker in text for marker in markers):
             offenders.append(str(path))
     assert offenders == []
+
+
+@pytest.mark.asyncio
+async def test_pack_fixtures_mutation_contracts() -> None:
+    """Pin catalog versions, frozen seed, kw-only helper, project lookup, and all rubric/score values."""
+    assert BOOK_CATALOG["version"] == 1
+    assert GAME_CATALOG["version"] == 1
+    assert inspect.signature(_complete_node).parameters["attempt_results"].kind is (
+        inspect.Parameter.KEYWORD_ONLY
+    )
+
+    project_store, run_store = _memory_stores()
+    # Pre-seed siblings both < and > PACK_FIXTURES_PROJECT_NAME to kill L230 >=, <=, and `is`.
+    root = await project_store.create_root(PACK_FIXTURE_WORKSPACE_ID)
+    await project_store.create(
+        workspace_id=PACK_FIXTURE_WORKSPACE_ID,
+        parent_project_id=root.project_id,
+        name="aaa-before-fixtures",
+    )
+    await project_store.create(
+        workspace_id=PACK_FIXTURE_WORKSPACE_ID,
+        parent_project_id=root.project_id,
+        name="zzz-after-fixtures",
+    )
+    created_proj = await ensure_pack_fixture_project(project_store)
+    assert created_proj.name == PACK_FIXTURES_PROJECT_NAME
+    reused_proj = await ensure_pack_fixture_project(project_store)
+    assert reused_proj.project_id == created_proj.project_id
+
+    book = await seed_book_fixture(run_store, project_store)
+    with pytest.raises(FrozenInstanceError):
+        book.pack = "mutated"  # type: ignore[misc]
+
+    book_run = await run_store.get_run(book.run_id)
+    assert book_run is not None
+    assert book_run.result["rubric_revision"] == 2
+    assert book_run.result["artifact"]["pages"] == 32
+    assert book_run.result["artifact"]["spot_colors"] == 2
+
+    conv_attempts = await run_store.list_attempts(book.node_run_id("wave1_thesis_conventional"))
+    conv_eval = conv_attempts[0].result["eval_record"]
+    assert conv_eval["rubric_revision"] == 1
+    assert {d["dimension"]: d["score"] for d in conv_eval["dimensions"]} == {
+        "rule_not_moral": 1,
+        "contained_fear": 2,
+        "audience_fit": 3,
+    }
+
+    word_attempts = await run_store.list_attempts(book.node_run_id("wave1_thesis_wordless"))
+    word_eval = word_attempts[0].result["eval_record"]
+    assert word_eval["rubric_revision"] == 1
+    assert {d["dimension"]: d["score"] for d in word_eval["dimensions"]} == {
+        "audience_fit": 1,
+        "print_survivable": 2,
+    }
+
+    win_attempts = await run_store.list_attempts(book.node_run_id("wave2_winner"))
+    assert win_attempts[0].result["eval_record"]["rubric_revision"] == 2
+    assert {
+        d["dimension"]: d["score"] for d in win_attempts[0].result["eval_record"]["dimensions"]
+    } == {
+        "contained_fear": 2,
+    }
+    assert win_attempts[1].result["eval_record"]["rubric_revision"] == 2
+    assert {
+        d["dimension"]: d["score"] for d in win_attempts[1].result["eval_record"]["dimensions"]
+    } == {
+        "contained_fear": 5,
+        "rule_not_moral": 5,
+        "object_ending": 5,
+        "print_survivable": 4,
+        "audience_fit": 5,
+    }
+
+    fence_attempts = await run_store.list_attempts(book.node_run_id("fence"))
+    assert fence_attempts[0].result["fence_decision"]["rubric_revision"] == 2
+
+    game = await seed_game_fixture(run_store, project_store)
+    game_run = await run_store.get_run(game.run_id)
+    assert game_run is not None
+    assert game_run.provenance["goal_revision"] == 1
+    assert game_run.provenance["rubric_revision"] == 1
+
+    game_thesis_nr = await run_store.get_node_run(game.node_run_id("explore_thesis"))
+    assert game_thesis_nr is not None
+    assert game_thesis_nr.result["eval_record"]["rubric_revision"] == 1
+    game_attempts = await run_store.list_attempts(game.node_run_id("explore_thesis"))
+    assert game_attempts[0].result["thesis"]["not_a_combat_loop"] is True
+    game_eval = game_attempts[0].result["eval_record"]
+    assert game_eval["rubric_revision"] == 1
+    assert {d["dimension"]: d["score"] for d in game_eval["dimensions"]} == {
+        "readable_verb": 5,
+        "one_session": 4,
+        "failure_without_spite": 5,
+        "taught_by_play": 2,
+        "session_shape": 3,
+    }
+
+    game_fence_nr = await run_store.get_node_run(game.node_run_id("fence"))
+    assert game_fence_nr is not None
+    assert game_fence_nr.result["fence_decision"]["awaits_human"] is True

@@ -46,3 +46,8 @@ def test_reasoning_effort_participates_in_equality_prompt_and_label_do_not() -> 
     assert base == Competitor(
         model="o3", reasoning_effort="high", prompt="ignored", label="ignored"
     )
+
+
+def test_leading_blank_entry_skips_rather_than_stopping() -> None:
+    # L52 (continue vs break on blank comma-separated segment)
+    assert parse_competitors(", codestral") == [Competitor(model="codestral")]

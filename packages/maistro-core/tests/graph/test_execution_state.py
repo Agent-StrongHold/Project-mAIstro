@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import inspect
+
 import pytest
 from pydantic import ValidationError
 
-from maistro.graph.execution_state import GraphEdgeDecision, GraphExecutionState
+from maistro.graph.execution_state import GraphEdgeDecision, GraphExecutionState, _freeze_json
 
 
 def test_state_can_persist_multi_node_frontier() -> None:
@@ -176,3 +178,63 @@ def test_graph_state_does_not_duplicate_universal_lifecycle_fields() -> None:
     assert "deadline_at" not in fields
     assert "result" not in fields
     assert "error" not in fields
+
+
+def test_execution_state_mutation_contracts() -> None:
+    # L19 _freeze_json keyword-only path parameter (*, vs /,)
+    assert inspect.signature(_freeze_json).parameters["path"].kind is inspect.Parameter.KEYWORD_ONLY
+
+    # L60 GraphEdgeDecision cycle ge=0 (rejects -1) & L63 @field_validator rejects blank ids
+    with pytest.raises(ValidationError):
+        GraphEdgeDecision(
+            edge_id="e1",
+            source_node_id="s",
+            source_node_run_id="r",
+            target_node_id="t",
+            selected=True,
+            cycle=-1,
+        )
+    with pytest.raises(ValidationError):
+        GraphEdgeDecision(
+            edge_id="   ",
+            source_node_id="s",
+            source_node_run_id="r",
+            target_node_id="t",
+            selected=True,
+            cycle=0,
+        )
+
+    # L89 default cycle == 0 and ge=0 (rejects -1); L95 @field_validator rejects blank run_id
+    default_state = GraphExecutionState(run_id="run-default")
+    assert default_state.cycle == 0
+    with pytest.raises(ValidationError):
+        GraphExecutionState(run_id="run-neg", cycle=-1)
+    with pytest.raises(ValidationError):
+        GraphExecutionState(run_id="   ")
+
+    # L117 visit_counts: 0 is allowed (kills < 1, == 0, <= 0), -1 is rejected (kills < -1)
+    st_zero = GraphExecutionState(run_id="run-zero", visit_counts={"n1": 0})
+    assert st_zero.visit_counts["n1"] == 0
+    with pytest.raises(ValidationError):
+        GraphExecutionState(run_id="run-neg-vc", visit_counts={"n1": -1})
+
+    # L105 & L135 (len != len(set) vs is not): 260 unique items (> 256 non-interned int!)
+    many_ids = tuple(f"n{i}" for i in range(260))
+    many_decisions = tuple(
+        GraphEdgeDecision(
+            edge_id=f"e{i}",
+            source_node_id="s",
+            source_node_run_id=f"r{i}",
+            target_node_id="t",
+            selected=True,
+            cycle=0,
+        )
+        for i in range(260)
+    )
+    st_many = GraphExecutionState(
+        run_id="run-many",
+        active_node_ids=many_ids,
+        edge_decisions=many_decisions,
+    )
+    assert len(st_many.active_node_ids) == 260
+    assert len(st_many.edge_decisions) == 260

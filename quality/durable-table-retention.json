@@ -1376,6 +1376,18 @@
       "notes": "Both backends purge rows past the store TTL inline on every append_messages that writes (a duplicate-turn retry returns before the purge): PgSessionStore (the store the PostgreSQL container wires) inside the append transaction via _purge_through, SqliteSessionStore.append_messages right after commit via purge_expired. Messages and turn markers are always deleted together. The purge is driven by chat traffic, not a timer: expired rows persist until the next append on any session. Test: packages/maistro-core/tests/persistence/test_session_ttl_purge.py."
     },
     {
+      "table": "shadow_samples",
+      "backends": [
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/governance/shadow.py",
+      "data_class": "event_history",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#325",
+      "notes": "Optional SQLite shadow-evaluation sample log for ShadowRecorder (SPEC-121626-52fd); stores hashed inputs, live/candidate JSON outputs, and agreement counts for offline cutover inspection. No automated retention sweep yet; tracked under #325."
+    },
+    {
       "table": "story_templates",
       "backends": [
         "postgres"
@@ -1772,6 +1784,46 @@
       "deletion_path": null,
       "issue": "#2861",
       "notes": "One row per composition scope key (home:{workspace} or project:{workspace}:{project}) - the generalized durable layout boundary. Presentation state over canonical resources; no production-driven deletion path yet (#2862 owns the host wiring)."
+    },
+    {
+      "table": "canonical_workshop_agent_grants",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/workspaces/agent_delegation/sqlite_store.py",
+      "data_class": "security_evidence",
+      "retention": "bounded_by_parent",
+      "deletion_path": "maistro.workspaces.sqlite_store:SqliteWorkspaceStore.delete",
+      "issue": "#2882",
+      "parent": "canonical_workspaces",
+      "notes": "Workspace-scoped Workshop Agent delegation grants (#2882). Created by alembic 079 on PostgreSQL and by SqliteWorkshopAgentGrantStore.ensure_schema on SQLite. Historical revoked grants stay durable as security evidence and cascade-delete with their owning Workspace (ON DELETE CASCADE on canonical_workspaces)."
+    },
+    {
+      "table": "decision_preference_heads",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/decisions/preference_store.py",
+      "data_class": "memory",
+      "retention": "undecided",
+      "deletion_path": "maistro.decisions.preference_store:SqlitePreferenceStore.reset_user",
+      "issue": "#325",
+      "notes": "Per-user learned routing preference head (ADR-121626-ebe5): one row per user, overwritten in place under an optimistic version check, so it is bounded by the user population rather than by time. Created by alembic 080 on PostgreSQL and by SqlitePreferenceStore.ensure_schema on SQLite. Deleted only when the user resets their learned preferences (reset_user; PgPreferenceStore.reset_user does the same on the other backend) - an explicit delete, not a retention sweep, so a user who never resets keeps the row for the life of the deployment."
+    },
+    {
+      "table": "decision_feedback_events",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/decisions/preference_store.py",
+      "data_class": "event_history",
+      "retention": "undecided",
+      "deletion_path": "maistro.decisions.preference_store:SqlitePreferenceStore.reset_user",
+      "issue": "#325",
+      "notes": "Append-only per-user routing feedback (override, pin, not-this, silent approval) with the propensity and features the preference refit replays (ADR-121626-ebe5). Created by alembic 080 on PostgreSQL and by SqlitePreferenceStore.ensure_schema on SQLite. The refit reads only the newest rows per user, but nothing prunes the older ones: the only DELETE is the user's own reset (reset_user on both backends), which removes that user's events with their head. No retention sweep, so rows accumulate until a horizon is decided on #325."
     }
   ]
 }

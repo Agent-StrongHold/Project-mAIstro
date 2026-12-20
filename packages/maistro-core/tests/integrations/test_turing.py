@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -403,3 +404,67 @@ class TestHandleHaEvent:
             payload={"entity_id": "light.x", "state": "on"},
         )
         await turing.handle_ha_event(event)
+
+
+class TestTuringMutationContracts:
+    @pytest.mark.asyncio
+    async def test_timeouts_non_interned_event_types_and_defaults(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen_timeouts: list[float] = []
+
+        @asynccontextmanager
+        async def _spy_shared_client(*, timeout: float = 0.0) -> Any:
+            seen_timeouts.append(timeout)
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda _req: httpx.Response(200, json={"response": "ok", "cpu": 1})
+                )
+            ) as client:
+                yield client
+
+        monkeypatch.setattr("maistro.integrations.turing.shared_client", _spy_shared_client)
+        turing = TuringIntegration(chat_url="http://chat", metrics_url="http://metrics")
+        assert await turing.chat("hi") == "ok"
+        assert await turing.get_metrics() == {"response": "ok", "cpu": 1}
+        assert seen_timeouts == [30, 10]
+
+        sent: list[str] = []
+
+        async def _record_chat(message: str, user: str = "system") -> str:
+            sent.append(message)
+            return "ok"
+
+        monkeypatch.setattr(turing, "chat", _record_chat)
+
+        # Non-interned strings kill `==` -> `is`; empty payloads verify 0.0 / 0 defaults
+        await turing.handle_coinswarm_event(
+            Event(
+                category=EventCategory.AGENT,
+                event_type=b"agent_fitness".decode("ascii"),
+                payload={},
+            )
+        )
+        assert len(sent) == 1
+        assert "fitness is 0.00." in sent[0]
+
+        await turing.handle_coinswarm_event(
+            Event(
+                category=EventCategory.AGENT,
+                event_type=b"evolution_cycle_complete".decode("ascii"),
+                payload={},
+            )
+        )
+        assert len(sent) == 2
+        assert "Evolution cycle 0 complete." in sent[1]
+        assert "Best fitness: 0.00." in sent[1]
+
+        # Lexicographically smaller event types ("a" < "agent_fitness", "b" < "evolution_cycle_complete")
+        # must NOT match (`==` -> `<=` mutants)
+        await turing.handle_coinswarm_event(
+            Event(category=EventCategory.AGENT, event_type="a", payload={})
+        )
+        await turing.handle_coinswarm_event(
+            Event(category=EventCategory.AGENT, event_type="b", payload={})
+        )
+        assert len(sent) == 2

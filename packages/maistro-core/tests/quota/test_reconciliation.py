@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
+import time
+from dataclasses import FrozenInstanceError
 
 import pytest
 
@@ -11,7 +14,10 @@ from maistro.quota.rate_profile import LimitUnit
 from maistro.quota.reconciliation import (
     AdaptiveReconciliationPolicy,
     ProviderQuotaSnapshot,
+    QuotaVerifier,
+    ReconciliationOutcome,
     ReconciliationState,
+    _compare_and_update,
     maybe_reconcile,
     reconcile_ambient,
 )
@@ -329,3 +335,170 @@ async def test_steady_ambient_traffic_does_not_indefinitely_suppress_explicit_ch
     outcome = await maybe_reconcile(state, "s1", log, verifier, now=70.0)
     assert outcome is not None
     assert verifier.calls == 1
+
+
+def test_policy_defaults_validation_bounds_frozen_and_protocol() -> None:
+    # QuotaVerifier is @runtime_checkable
+    assert isinstance(_FakeVerifier([]), QuotaVerifier)
+
+    # Exact defaults & hidden _current_interval_s repr
+    default_policy = AdaptiveReconciliationPolicy()
+    assert default_policy.min_interval_s == 30.0
+    assert default_policy.max_interval_s == 3600.0
+    assert default_policy.increase_factor == 1.25
+    assert default_policy.decrease_factor == 0.4
+    assert "_current_interval_s" not in repr(default_policy)
+
+    # ReconciliationState defaults
+    st = ReconciliationState(policy=default_policy)
+    assert st.last_checked_at == 0.0
+    assert st.last_explicit_check_at == 0.0
+
+    # Frozen dataclasses & ReconciliationOutcome.available truth table
+    snap = _snapshot(10.0)
+    with pytest.raises(FrozenInstanceError):
+        snap.remaining = 20.0  # type: ignore[misc]
+    out_ok = ReconciliationOutcome(matched=True, local_delta=0.0, provider_delta=0.0, snapshot=snap)
+    with pytest.raises(FrozenInstanceError):
+        out_ok.matched = False  # type: ignore[misc]
+    assert out_ok.available is True
+    assert (
+        ReconciliationOutcome(
+            matched=None, local_delta=0.0, provider_delta=0.0, snapshot=snap, error="boom"
+        ).available
+        is False
+    )
+    assert (
+        ReconciliationOutcome(
+            matched=None, local_delta=0.0, provider_delta=0.0, snapshot=None, error=None
+        ).available
+        is False
+    )
+    assert (
+        ReconciliationOutcome(
+            matched=None, local_delta=0.0, provider_delta=0.0, snapshot=None, error="boom"
+        ).available
+        is False
+    )
+
+    # Exact validation boundaries
+    for bad_min in (0.0, -0.5):
+        with pytest.raises(ValueError, match="min_interval_s"):
+            AdaptiveReconciliationPolicy(min_interval_s=bad_min)
+    with pytest.raises(ValueError, match="max_interval_s"):
+        AdaptiveReconciliationPolicy(min_interval_s=30.0, max_interval_s=30.0)
+    with pytest.raises(ValueError, match="increase_factor"):
+        AdaptiveReconciliationPolicy(increase_factor=0.5)
+    for bad_dec in (0.0, -0.5, 1.0, 1.5):
+        with pytest.raises(ValueError, match=r"in \(0, 1\)"):
+            AdaptiveReconciliationPolicy(decrease_factor=bad_dec)
+    # Exact boundary decrease_factor == 1 / increase_factor + formatted inverse in message
+    with pytest.raises(ValueError, match=r"\(0\.5000\)"):
+        AdaptiveReconciliationPolicy(increase_factor=2.0, decrease_factor=0.5)
+
+    # Keyword-only signatures
+    assert (
+        inspect.signature(maybe_reconcile).parameters["tolerance"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(reconcile_ambient).parameters["tolerance"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(_compare_and_update).parameters["tolerance"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+
+async def test_exact_tolerance_abs_floor_logging_and_ambient_default_clock(
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Outage outcome exact zero deltas and exc_info=True
+    outage_state = ReconciliationState(policy=AdaptiveReconciliationPolicy(min_interval_s=1.0))
+    with caplog.at_level(logging.WARNING, logger="maistro.quota.reconciliation"):
+        outage = await maybe_reconcile(
+            outage_state, "s-out", InMemoryUsageLog(), _UnavailableVerifier(), now=10.0
+        )
+    assert outage is not None
+    assert outage.local_delta == 0.0
+    assert outage.provider_delta == 0.0
+    assert any(
+        isinstance(r.exc_info, tuple) and r.exc_info[0] is OSError
+        for r in caplog.records
+        if "unavailable" in r.getMessage()
+    )
+
+    # Baseline outcome exact zero deltas
+    base_state = ReconciliationState(policy=AdaptiveReconciliationPolicy(min_interval_s=1.0))
+    base_out = reconcile_ambient(base_state, "s-base", InMemoryUsageLog(), _snapshot(50.0), now=5.0)
+    assert base_out.local_delta == 0.0
+    assert base_out.provider_delta == 0.0
+
+    # Ambient default now=None uses time.time()
+    monkeypatch.setattr(time, "time", lambda: 777.0)
+    clock_state = ReconciliationState(policy=AdaptiveReconciliationPolicy())
+    reconcile_ambient(clock_state, "s-clk", InMemoryUsageLog(), _snapshot(10.0))
+    assert clock_state.last_checked_at == 777.0
+
+    # Default abs_floor=1.0 exact boundary on maybe_reconcile: tolerance=0.05 * 1.0 = 0.05
+    log_a = InMemoryUsageLog()
+    log_a.record("s-af", cost_usd=0.05, now=15.0)
+    st_a = ReconciliationState(
+        policy=AdaptiveReconciliationPolicy(min_interval_s=1.0),
+        last_checked_at=0.0,
+        last_remaining=100.0,
+    )
+    out_exact = await maybe_reconcile(st_a, "s-af", log_a, _FakeVerifier([100.0]), now=30.0)
+    assert out_exact is not None and out_exact.matched is True
+
+    log_b = InMemoryUsageLog()
+    log_b.record("s-af2", cost_usd=0.06, now=15.0)
+    st_b = ReconciliationState(
+        policy=AdaptiveReconciliationPolicy(min_interval_s=1.0),
+        last_checked_at=0.0,
+        last_remaining=100.0,
+    )
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="maistro.quota.reconciliation"):
+        out_over = await maybe_reconcile(st_b, "s-af2", log_b, _FakeVerifier([100.0]), now=30.0)
+    assert out_over is not None and out_over.matched is False
+    assert any("invocation_usage_is_authoritative=True" in r.getMessage() for r in caplog.records)
+
+    # Default abs_floor=1.0 exact boundary on reconcile_ambient + scale > 1 multiplication check
+    log_c = InMemoryUsageLog()
+    log_c.record("s-amb", cost_usd=0.05, now=10.0)
+    st_c = ReconciliationState(
+        policy=AdaptiveReconciliationPolicy(), last_checked_at=0.0, last_remaining=100.0
+    )
+    assert (
+        reconcile_ambient(
+            st_c, "s-amb", log_c, _snapshot(100.0, unit=LimitUnit.CREDITS_USD), now=20.0
+        ).matched
+        is True
+    )
+    log_d = InMemoryUsageLog()
+    log_d.record("s-amb2", cost_usd=0.06, now=10.0)
+    st_d = ReconciliationState(
+        policy=AdaptiveReconciliationPolicy(), last_checked_at=0.0, last_remaining=100.0
+    )
+    assert (
+        reconcile_ambient(
+            st_d, "s-amb2", log_d, _snapshot(100.0, unit=LimitUnit.CREDITS_USD), now=20.0
+        ).matched
+        is False
+    )
+
+    # Scale = 10.0: tolerance * scale = 0.5 (kills * -> /, //, %, **)
+    log_e = InMemoryUsageLog()
+    log_e.record("s-sc", cost_usd=10.5, now=10.0)
+    st_e = ReconciliationState(
+        policy=AdaptiveReconciliationPolicy(), last_checked_at=0.0, last_remaining=100.0
+    )
+    assert (
+        reconcile_ambient(
+            st_e, "s-sc", log_e, _snapshot(90.0, unit=LimitUnit.CREDITS_USD), now=20.0
+        ).matched
+        is True
+    )

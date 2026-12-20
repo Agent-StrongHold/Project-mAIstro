@@ -170,3 +170,29 @@ def test_query_returns_deep_copy(ontology: InMemoryOntology) -> None:
 
     fresh = ontology.query("Person")
     assert fresh[0].get_semantic()["name"] == "Alice"
+
+
+def test_ontology_identity_check_and_non_interned_filter_equality(
+    ontology: InMemoryOntology,
+) -> None:
+    # Distinct class whose metaclass __eq__ returns True must still raise on re-registration (is not vs !=)
+    class _EqMeta(type(BaseModel)):  # type: ignore[misc]
+        def __eq__(cls, other: object) -> bool:
+            return True
+
+    class _PersonA(BaseModel, metaclass=_EqMeta):
+        name: str
+
+    class _PersonB(BaseModel, metaclass=_EqMeta):
+        name: str
+
+    ontology.register("EqPerson", _PersonA)
+    with pytest.raises(KindAlreadyRegisteredError, match="already registered"):
+        ontology.register("EqPerson", _PersonB)
+
+    # Non-interned kind & filter values + upper-bound filter (kills != -> is not, == -> is / <=)
+    ontology.register("Person", Person)
+    ontology.upsert(OntologyEntity(kind="Person").with_semantic({"name": "Alice", "age": 30}))
+    hits = ontology.query("".join(["Per", "son"]), name="".join(["Ali", "ce"]))
+    assert len(hits) == 1
+    assert ontology.query("Person", name="Zzz_higher") == []

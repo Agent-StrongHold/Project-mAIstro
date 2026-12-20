@@ -10,6 +10,7 @@ import pytest
 
 from maistro.events.bus import Event, EventCategory
 from maistro.http import set_test_transport
+from maistro.integrations import home_assistant as ha_mod
 from maistro.integrations.home_assistant import HomeAssistantIntegration
 
 
@@ -290,3 +291,30 @@ class TestListDevices:
         ha = HomeAssistantIntegration(url="http://ha")
         devices = await ha.list_devices()
         assert devices == [{"entity_id": "light.x", "state": "on", "friendly_name": ""}]
+
+
+class TestHomeAssistantTimeouts:
+    @pytest.mark.asyncio
+    async def test_shared_client_exact_timeouts_across_all_endpoints(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen_timeouts: list[object] = []
+        orig_shared_client = ha_mod.shared_client
+
+        def spy_shared_client(*args: Any, **kwargs: Any) -> Any:
+            seen_timeouts.append(kwargs.get("timeout"))
+            return orig_shared_client(*args, **kwargs)
+
+        monkeypatch.setattr(ha_mod, "shared_client", spy_shared_client)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if str(request.url).endswith("/api/states") or "/api/services/" in str(request.url):
+                return httpx.Response(200, json=[])
+            return httpx.Response(200, json={"entity_id": "light.x", "state": "on"})
+
+        _patched_client(monkeypatch, handler)
+        ha = HomeAssistantIntegration(url="http://ha")
+        await ha.get_states()
+        await ha.get_state("light.x")
+        await ha.call_service("light", "turn_on", {"entity_id": "light.x"})
+        assert seen_timeouts == [10, 10, 10]

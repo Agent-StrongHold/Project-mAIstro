@@ -87,7 +87,7 @@ def sandbox_factory(monkeypatch: pytest.MonkeyPatch) -> list[_FakeSandbox]:
         def __init__(self, repo_root: Path, *, image: str = "img") -> None:
             super().__init__(repo_root, image=image)
 
-    module = pytest.importorskip("maistro_bootstrap.builders.container_sandbox")
+    module = pytest.importorskip("maistro.builders.container_sandbox")
 
     def _factory(repo_root: Path, *, image: str = "img") -> _FakeSandbox:
         fake = _RecordedFake(repo_root, image=image)
@@ -741,7 +741,7 @@ def _docker_ready() -> bool:
     probe = subprocess.run(["docker", "version"], capture_output=True, text=True, timeout=30)
     if probe.returncode != 0:
         return False
-    from maistro_bootstrap.builders.container_sandbox import DEFAULT_IMAGE
+    from maistro.builders.container_sandbox import DEFAULT_IMAGE
 
     r = subprocess.run(
         ["docker", "image", "inspect", DEFAULT_IMAGE], capture_output=True, text=True
@@ -751,7 +751,7 @@ def _docker_ready() -> bool:
 
 @pytest.mark.skipif(not _docker_ready(), reason="docker daemon or builders image unavailable")
 def test_real_container_runs_the_vector_and_returns_its_status(tmp_path: Path) -> None:
-    from maistro_bootstrap.builders.container_sandbox import DEFAULT_IMAGE
+    from maistro.builders.container_sandbox import DEFAULT_IMAGE
 
     (tmp_path / "test_smoke.py").write_text(
         "def test_passes():\n    assert True\n", encoding="utf-8"
@@ -783,7 +783,7 @@ def _fitness_toolchain_in_image() -> bool:
     in its skip reason instead of silently weakening its assertions."""
     if not _docker_ready():
         return False
-    from maistro_bootstrap.builders.container_sandbox import DEFAULT_IMAGE
+    from maistro.builders.container_sandbox import DEFAULT_IMAGE
 
     probe = subprocess.run(
         [
@@ -839,7 +839,7 @@ def test_real_evaluation_scores_every_signal_inside_one_container(
     signal — vector, coverage run+report, red/green replay, static tools,
     per-file collection, the mutation probe — ran inside the ONE container,
     with the results crossing back as data and the host tree never touched."""
-    from maistro_bootstrap.builders.container_sandbox import DEFAULT_IMAGE
+    from maistro.builders.container_sandbox import DEFAULT_IMAGE
     from maistro_rsi.candidate_fitness import evaluate_candidate
 
     pkg, tests = tmp_path / "pkg", tmp_path / "tests"

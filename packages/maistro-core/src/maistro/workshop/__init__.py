@@ -23,6 +23,13 @@ from maistro.workshop.importer import (
     canonical_document_bytes,
     parse_template_document,
 )
+from maistro.workshop.library_file import (
+    LayoutDefinition,
+    WidgetDefinition,
+    backup,
+    parse_jsonl,
+    parse_yaml,
+)
 from maistro.workshop.model import (
     MAX_REGIONS,
     SCHEMA_VERSION,
@@ -78,6 +85,7 @@ __all__ = [
     "InMemoryWorkspaceLayoutStore",
     "InMemoryWorkspaceTemplateStore",
     "LayoutConflictError",
+    "LayoutDefinition",
     "LayoutError",
     "LayoutPersistenceError",
     "PackageRequirement",
@@ -89,6 +97,7 @@ __all__ = [
     "SqliteWorkspaceLayoutStore",
     "SqliteWorkspaceTemplateStore",
     "UnknownTemplate",
+    "WidgetDefinition",
     "WidgetInstance",
     "WidgetNotAvailable",
     "WidgetRegistration",
@@ -100,7 +109,10 @@ __all__ = [
     "WorkspaceTemplateExporter",
     "WorkspaceTemplateImporter",
     "Worksurface",
+    "backup",
     "canonical_document_bytes",
+    "parse_jsonl",
     "parse_template_document",
+    "parse_yaml",
     "populate_widget_registry",
 ]

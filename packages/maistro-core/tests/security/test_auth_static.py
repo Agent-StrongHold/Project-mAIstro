@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hmac
+from unittest import mock
+
 import pytest
 
 from maistro.protocols.auth import AuthError, CredentialNotApplicable
@@ -78,3 +81,12 @@ class TestAuthenticate:
         provider = StaticKeyAuthProvider(api_key="secret")
         result = await provider.authenticate("Bearer secret", headers={"x-foo": "bar"})
         assert result is SYSTEM_AUTH
+
+    @pytest.mark.asyncio
+    async def test_empty_token_or_empty_key_short_circuits_before_compare_digest(self) -> None:
+        with mock.patch.object(hmac, "compare_digest", wraps=hmac.compare_digest) as spy:
+            with pytest.raises(AuthError, match="Invalid API key"):
+                await StaticKeyAuthProvider(api_key="secret").authenticate("Bearer ")
+            with pytest.raises(AuthError, match="Invalid API key"):
+                await StaticKeyAuthProvider(api_key="").authenticate("Bearer non-empty")
+        assert spy.call_count == 0

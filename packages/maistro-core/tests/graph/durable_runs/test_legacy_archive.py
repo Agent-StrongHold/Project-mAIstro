@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from copy import deepcopy
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,7 @@ from maistro.graph.durable_runs.legacy_archive import (
     ArchivedGraphRun,
     LegacyGraphRunArchive,
     LegacyRunNotResumable,
+    _reproduce,
 )
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.runs import InMemoryRunStore
@@ -263,3 +265,26 @@ def test_listing_an_empty_archive_says_it_is_empty(tmp_path: Path) -> None:
     conn.close()
 
     assert "No archived runs" in _cli("archive", "list", str(empty))
+
+
+def test_legacy_archive_mutation_contracts(archived: ArchivedGraphRun) -> None:
+    # L53 @dataclass(frozen=True) on ArchivedGraphRun
+    with pytest.raises(FrozenInstanceError):
+        archived.run = archived.run  # type: ignore[misc]
+
+    # L76 attempts_for(node_run_id): returns ONLY matching node_run_id attempts (kills == vs !=)
+    first_nr_id = archived.node_runs[0].node_run_id
+    matched = archived.attempts_for(first_nr_id)
+    assert matched and all(a.node_run_id == first_nr_id for a in matched)
+    assert archived.attempts_for("nonexistent-node-run") == ()
+
+    # L152 payload.get("version", 0): omitted version defaults to 0 (kills 1 and -1)
+    conn = sqlite3.connect(FIXTURE)
+    try:
+        row = conn.execute("SELECT record_json FROM durable_graph_runs LIMIT 1").fetchone()
+    finally:
+        conn.close()
+    payload = deepcopy(json.loads(row[0]))
+    payload.pop("version", None)
+    reproduced = _reproduce(payload)
+    assert reproduced.version == 0

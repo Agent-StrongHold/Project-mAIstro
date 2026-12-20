@@ -8,15 +8,23 @@ These hold the wiring to producing three objects that agree with each other.
 
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 import aiosqlite
 import pytest
 
 from maistro.projects.scope_store import InMemoryProjectScopeStore
+from maistro.runs.concurrency import RunConcurrencyLimits
 from maistro.runs.store import InMemoryRunStore
-from maistro.runs.wiring import wire_execution_spine, wire_node_template_store
+from maistro.runs.wiring import (
+    _wire_admission_coordinator,
+    wire_chat_admission,
+    wire_execution_spine,
+    wire_node_template_store,
+)
 from maistro.tasks.models import TaskCreate
+from maistro.tasks.pg_admission import PgRootAdmissionCoordinator
 from maistro.tasks.queue import TaskQueue
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 
@@ -438,3 +446,41 @@ async def test_the_sqlite_schedule_store_writes_on_the_connection_it_is_given(tm
 
         *_rest, fallback, _continuations = await wire_execution_spine(conn, workspace_id="w1")
         assert fallback._conn is conn, "a caller that opened one connection gets one"  # type: ignore[attr-defined]
+
+
+async def test_wiring_mutation_contracts() -> None:
+    # L188/L361/L400 keyword-only parameter enforcement
+    assert (
+        inspect.signature(wire_execution_spine).parameters["workspace_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(wire_node_template_store).parameters["pg_pool"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(wire_chat_admission).parameters["workspace_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # L44 _wire_admission_coordinator requires BOTH pg_pool AND insert_prepared_run
+    class _WithInsert:
+        async def insert_prepared_run(self, *args: Any, **kwargs: Any) -> Any:
+            return None
+
+    class _WithoutInsert:
+        pass
+
+    assert _wire_admission_coordinator(None, _WithInsert()) is None  # type: ignore[arg-type]
+    assert _wire_admission_coordinator(object(), _WithoutInsert()) is None  # type: ignore[arg-type]
+    coord = _wire_admission_coordinator(object(), _WithInsert())  # type: ignore[arg-type]
+    assert isinstance(coord, PgRootAdmissionCoordinator)
+
+    # L250 explicit concurrency_limits is preserved (kills `or -> and`), while None falls back to configured()
+    custom_limits = RunConcurrencyLimits(per_principal=3, per_workspace=7, system=15)
+    _ps, rs, _admitter, *_ = await wire_execution_spine(
+        None, workspace_id="w-lim", concurrency_limits=custom_limits
+    )
+    assert rs._concurrency_limits is custom_limits  # type: ignore[attr-defined]
+    _ps2, rs2, _admitter_def, *_ = await wire_execution_spine(None, workspace_id="w-lim2")
+    assert rs2._concurrency_limits is not None  # type: ignore[attr-defined]

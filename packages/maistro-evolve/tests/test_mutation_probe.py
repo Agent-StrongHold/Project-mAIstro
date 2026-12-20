@@ -5,12 +5,21 @@ candidate's changed tests against its changed source."""
 
 from __future__ import annotations
 
+import ast
+import inspect
 from pathlib import Path
 
 import pytest
 
+from maistro_evolve import mutation_probe as mp_mod
 from maistro_evolve.mutation_probe import (
     MutationProbe,
+    MutationRunner,
+    _boolop_site,
+    _build_plan,
+    _compare_site,
+    _const_site,
+    _mutants,
     probe_diff_mutations,
 )
 from maistro_rsi.contained_validation import ContainmentUnavailable
@@ -175,3 +184,125 @@ def test_score_rounds_and_summary_reads() -> None:
     assert "killed" in probe.summary()
     assert "m.py:4" in probe.summary()
     assert "unavailable" in MutationProbe(available=False).summary()
+
+
+def test_mutation_probe_mutation_contracts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # L59/L278/L279/L280 keyword-only signatures & exact defaults
+    assert (
+        inspect.signature(MutationRunner.run_tests).parameters["timeout"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    sig_p = inspect.signature(probe_diff_mutations)
+    assert sig_p.parameters["timeout"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert sig_p.parameters["timeout"].default == 120
+    assert sig_p.parameters["max_mutants"].default == 6
+
+    # L222/L223/L224/L237 MutationProbe defaults & exact 5-survivor summary slice
+    p0 = MutationProbe(available=True)
+    assert (p0.total, p0.killed, p0.survived) == (0, 0, 0)
+    p6 = MutationProbe(
+        available=True, total=6, killed=0, survived=6, survivors=[f"s{i}" for i in range(6)]
+    )
+    s6 = p6.summary()
+    assert "s4" in s6 and "s5" not in s6
+
+    # L101/L103/L105/L109 _compare_site: single op, chained op (len=2), synthetic empty ops (len=0), unmapped op
+    t_lt = ast.parse("a < b", mode="eval").body
+    site_lt = _compare_site(t_lt, 1)
+    assert site_lt is not None and site_lt.label == "compare Lt->GtE"
+    site_lt.apply()
+    assert ast.unparse(t_lt) == "a >= b"
+    assert _compare_site(ast.parse("a < b < c", mode="eval").body, 1) is None
+    assert _compare_site(ast.Compare(left=ast.Constant(1), ops=[], comparators=[]), 1) is None
+    assert _compare_site(ast.parse("a in b", mode="eval").body, 1) is None
+
+    # L120/L122 _boolop_site both and->or and or->and
+    t_and = ast.parse("a and b", mode="eval").body
+    s_and = _boolop_site(t_and, 1)
+    assert s_and is not None and s_and.label == "boolop and->or"
+    s_and.apply()
+    assert ast.unparse(t_and) == "a or b"
+
+    t_or = ast.parse("a or b", mode="eval").body
+    s_or = _boolop_site(t_or, 1)
+    assert s_or is not None and s_or.label == "boolop or->and"
+    s_or.apply()
+    assert ast.unparse(t_or) == "a and b"
+
+    # L142/L143/L151 _const_site: bool flip (True->False) and int bump (3->4, distinct from +2/^1/<<1/%1/>>1/-1)
+    c_bool = ast.Constant(True)
+    s_bool = _const_site(c_bool, 1)
+    assert s_bool is not None and s_bool.label == "const True->False"
+    s_bool.apply()
+    assert c_bool.value is False
+
+    c_num = ast.Constant(3)
+    s_num = _const_site(c_num, 1)
+    assert s_num is not None and s_num.label == "const 3->4"
+    s_num.apply()
+    assert c_num.value == 4
+
+    # L198/L208/L209 _mutants: SyntaxError -> empty; unparse error skips & continues to next site
+    assert list(_mutants("def bad(:", {1})) == []
+    real_unparse = ast.unparse
+    unparse_calls = {"n": 0}
+
+    def _flaky_unparse(tree: ast.AST) -> str:
+        unparse_calls["n"] += 1
+        if unparse_calls["n"] == 1:
+            raise RuntimeError("exotic ast")
+        return real_unparse(tree)
+
+    monkeypatch.setattr(ast, "unparse", _flaky_unparse)
+    muts = list(_mutants("x = 3 + 4\n", {1}))
+    monkeypatch.setattr(ast, "unparse", real_unparse)
+    assert len(muts) >= 1
+
+    # L256/L257/L264/L266/L267/L269 _build_plan boundaries
+    (tmp_path / "b_real.py").write_text("z = 3\n", encoding="utf-8")
+    (tmp_path / "c_real.py").write_text("y = 3\n", encoding="utf-8")
+    # max_mutants=-1 returns [] immediately (kills >= -> == and is at L256)
+    assert _build_plan(tmp_path, {"b_real.py": {1}}, max_mutants=-1) == []
+    # max_mutants=1 across 2 files stops at 1 (kills L256 > & L257 break->continue)
+    assert len(_build_plan(tmp_path, {"b_real.py": {1}, "c_real.py": {1}}, max_mutants=1)) == 1
+    # missing file before existing file is skipped (kills L264 continue->break)
+    plan_skip = _build_plan(tmp_path, {"a_missing.py": {1}, "b_real.py": {1}}, max_mutants=5)
+    assert len(plan_skip) == 1 and plan_skip[0][0] == "b_real.py"
+
+    # L266/L267 no-op mutant (equal non-interned copy of source) skipped, followed by mutant < source
+    src_z = "z = 3\n"
+    monkeypatch.setattr(
+        mp_mod,
+        "_mutants",
+        lambda _s, _l: [(1, "".join([src_z])), (1, "a = 3\n"), (1, "b = 3\n")],
+    )
+    plan_noop = _build_plan(tmp_path, {"b_real.py": {1}}, max_mutants=1)
+    assert plan_noop == [("b_real.py", 1, "a = 3\n")]
+    # L269 with max_mutants=0 stops after loop guard; test inner cap directly with negative after first append impossible,
+    # so verify max_mutants=2 gets exactly 2 (and max_mutants=1 gets 1, not 2)
+    plan_two = _build_plan(tmp_path, {"b_real.py": {1}}, max_mutants=2)
+    assert len(plan_two) == 2
+
+    # L338/L346 probe_diff_mutations: negative rc (-1) counts as killed; killed=1, survived=1 -> total=2 (not | or ^)
+    class _SeqRunner:
+        def __init__(self, rcs: list[int]) -> None:
+            self.files = {"b_real.py": src_z}
+            self._rcs = iter(rcs)
+
+        def read_text(self, rel: str) -> str:
+            return self.files[rel]
+
+        def write_text(self, rel: str, content: str) -> None:
+            self.files[rel] = content
+
+        def run_tests(self, selectors: list[str], *, timeout: int) -> tuple[int, str]:
+            return (next(self._rcs), "")
+
+    res_mix = probe_diff_mutations(
+        tmp_path,
+        {"b_real.py": {1}},
+        ["test_x.py"],
+        max_mutants=2,
+        runner=_SeqRunner([-1, 0]),
+    )
+    assert (res_mix.killed, res_mix.survived, res_mix.total) == (1, 1, 2)

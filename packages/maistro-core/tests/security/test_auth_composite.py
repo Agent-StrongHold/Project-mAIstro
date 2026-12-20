@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+import maistro.security.auth_composite as auth_composite_mod
 from maistro.security._types import SYSTEM_AUTH, AuthContext
 from maistro.security.auth_composite import (
     AuthError,
@@ -267,3 +268,6 @@ class TestCompositeAuthProvider:
         messages = [record.getMessage() for record in caplog.records]
         assert any("scheme=static_api_key" in message for message in messages)
         assert all(secret not in message for message in messages)
+
+    def test_type_checking_imports_stay_deferred(self) -> None:
+        assert "AuthProvider" not in vars(auth_composite_mod)

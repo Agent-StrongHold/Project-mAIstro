@@ -94,3 +94,10 @@ async def test_non_2xx_raises() -> None:
     )
     with pytest.raises(httpx.HTTPStatusError):
         await client.get_json("/full")
+
+
+def test_default_timeout_and_keyword_only_init() -> None:
+    client = HttpxAsyncHttp("http://host:8150")
+    assert client._timeout == 10.0
+    with pytest.raises(TypeError):
+        HttpxAsyncHttp("http://host:8150", "tok")  # type: ignore[misc]

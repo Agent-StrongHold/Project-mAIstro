@@ -84,12 +84,24 @@ REGION_KINDS: tuple[str, ...] = (
     "design",
     "attention",
     "note",
+    "github",
 )
 
 #: Canonical resource types a representation may reference. Mirrors
 #: ``services.home_layouts.RESOURCE_TYPES``; same anti-drift pin.
 RESOURCE_TYPES: frozenset[str] = frozenset(
-    {"goal", "backlog_item", "run", "chat_session", "design_surface", "attention_item", "none"}
+    {
+        "goal",
+        "backlog_item",
+        "run",
+        "chat_session",
+        "design_surface",
+        "attention_item",
+        "github_repo",
+        "github_issue",
+        "github_pr",
+        "none",
+    }
 )
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
@@ -1266,6 +1278,44 @@ def _first_party_descriptors() -> list[dict[str, Any]]:
                     "service": {"seam": "hitl.cancel"},
                     "permission": "dags.write",
                     "resource_type": "run",
+                },
+            ],
+        },
+        {
+            "module_id": "core.github",
+            "version": "1.0.0",
+            "title": "GitHub Worksurface",
+            "description": (
+                "Read-only governed GitHub issue, linked PR, and check-run projections "
+                "bound to an authorized Project repository (#2808)."
+            ),
+            "representations": [
+                {
+                    "representation_id": "github.issues",
+                    "description": "Paginated issue browser over an authorized Project GitHub repository.",
+                    "hosts": ("home", "project"),
+                    "region_kind": "github",
+                    "resource_types": ("github_repo", "none"),
+                },
+                {
+                    "representation_id": "github.change_inspector",
+                    "description": (
+                        "Linked PR and change inspector with explicit vs heuristic linkage "
+                        "and Files/Diff/Why tabs."
+                    ),
+                    "hosts": ("project",),
+                    "region_kind": "github",
+                    "resource_types": ("github_repo", "github_issue", "github_pr", "none"),
+                },
+                {
+                    "representation_id": "github.checks",
+                    "description": (
+                        "Head-SHA-pinned check-run strip that never fabricates passing status "
+                        "and quarantines stale heads."
+                    ),
+                    "hosts": ("project",),
+                    "region_kind": "github",
+                    "resource_types": ("github_repo", "github_pr", "none"),
                 },
             ],
         },
