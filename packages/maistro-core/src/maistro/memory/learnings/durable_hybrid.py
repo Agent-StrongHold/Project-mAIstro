@@ -157,9 +157,10 @@ class DurableHybridLearningStore:
         *,
         org_id: str = "",
         min_confidence: float = DEFAULT_MIN_PROMOTION_CONFIDENCE,
+        actor: Actor = Actor.AGENT,
     ) -> list[Learning]:
         return await self._store.check_auto_promotions(
-            threshold, org_id=org_id, min_confidence=min_confidence
+            threshold, org_id=org_id, min_confidence=min_confidence, actor=actor
         )
 
     async def promote_learning(
@@ -172,12 +173,15 @@ class DurableHybridLearningStore:
         validated_at: datetime | None = None,
         validation_run_ids: Sequence[str] = (),
         validation_content_hash: str = "",
+        authority: Actor = Actor.AGENT,
     ) -> Learning | None:
         """Delegate: a promotion is the wrapped store's transaction to run (M4-B2).
 
         This wrapper adds embeddings, not promotion policy, so the Gauntlet's
         validation provenance is written by `PgLearningStore.promote_learning`
-        under the same scope rules as every other write here.
+        under the same scope rules as every other write here. The caller's
+        authority is forwarded unchanged — rewriting an Actor declaration in a
+        delegation layer would silently move the ADR-057 principal.
         """
         return await self._store.promote_learning(
             learning_id,
@@ -187,6 +191,7 @@ class DurableHybridLearningStore:
             validated_at=validated_at,
             validation_run_ids=validation_run_ids,
             validation_content_hash=validation_content_hash,
+            authority=authority,
         )
 
     async def get_promoted(

@@ -16,6 +16,11 @@ from maistro.agents.base import (
     _extract_user_text,
     _redact_message_content,
 )
+from maistro.memory.exposure import Actor, MemoryExposureMode, MemoryWriteDenied
+from maistro.memory.learnings.gauntlet import OutcomeEvidenceGauntlet
+from maistro.memory.learnings.promoter import LearningPromoter
+from maistro.memory.learnings.store import InMemoryLearningStore
+from maistro.memory.types import Learning, LearningStage
 from maistro.security._types import ANONYMOUS_AUTH, AuthContext
 from maistro.security.sentinel.policy import Sentinel as RealSentinel
 from maistro.security.warden.detector import Warden
@@ -1497,6 +1502,176 @@ class TestHandleRcaAndLearningExtraction:
         await agent.handle(messages=[{"role": "user", "content": "x"}], auth=_Auth())
 
         assert promoter.captured == []
+
+    async def test_promotion_failure_is_contained_turn_still_responds(self) -> None:
+        # M4-B slice 4: the Run is persisted and the response is produced by
+        # the time the promotion pass runs — a decision that fails (a store
+        # fault, an ADR-057 denial) must not retroactively turn the turn into
+        # an error response.
+        class _ExplodingPromoter(_FakeLearningPromoter):
+            async def check_and_promote(self, *, org_id: str) -> None:
+                self.calls.append(org_id)
+                raise MemoryWriteDenied(
+                    scope="promote",
+                    actor=Actor.AGENT,
+                    mode=MemoryExposureMode.SYSTEM_MANAGED,
+                    reason="agent promote denied under system_managed exposure mode",
+                )
+
+        promoter = _ExplodingPromoter()
+        context_builder = _FakeContextBuilder(learning_ids=[1, 2])
+        agent = _make_agent(
+            _RecordingStrategy(ReasoningResult(response="the real answer")),
+            context_builder=context_builder,
+            learning_promoter=promoter,
+        )
+
+        response = await agent.handle(messages=[{"role": "user", "content": "x"}], auth=_Auth())
+
+        assert response.content == "the real answer"
+        assert not response.failed
+        assert promoter.calls == ["org-1"]
+
+    async def test_capture_failure_is_contained_turn_still_responds(self) -> None:
+        # Same containment for the #121 capture sweep, which runs on the
+        # failure path of a turn whose outcome is already written.
+        class _ExplodingCapturePromoter(_FakeLearningPromoter):
+            async def capture_anti_patterns(self, org_id: str = "", *, min_uses: int = 3):
+                raise RuntimeError("capture sweep blew up")
+
+        result = ReasoningResult(
+            response="failure knowledge kept",
+            tool_history=[{"tool_name": "x", "result": "Error: failed"}],
+        )
+        agent = _make_agent(
+            _RecordingStrategy(result),
+            context_builder=_FakeContextBuilder(learning_ids=[7]),
+            learning_store=_FakeLearningStore(),
+            learning_promoter=_ExplodingCapturePromoter(),
+        )
+
+        response = await agent.handle(messages=[{"role": "user", "content": "x"}], auth=_Auth())
+
+        assert response.content == "failure knowledge kept"
+        assert not response.failed
+
+    async def test_system_managed_turn_completes_and_promotes_via_system_principal(
+        self,
+    ) -> None:
+        # M4-B slice 4, ADR-057 principal decision: the independent validator,
+        # not the producer, promotes — so under SYSTEM_MANAGED the turn loses
+        # no promotion authority it never had, and the container-owned
+        # promoter writes the acceptance as Actor.SYSTEM. Whatever the
+        # promotion decision, the turn itself completes with its response.
+        learning_store = InMemoryLearningStore(exposure_mode=MemoryExposureMode.SYSTEM_MANAGED)
+        await learning_store.store(
+            Learning(
+                category="tooling",
+                trigger_keys=["deploy"],
+                learning="snapshot the workspace before deploying",
+                tool_name="bash",
+                run_id="run-producer-1",
+                hit_count=10,
+                success_after_use=3,
+                confidence=1.0,
+                org_id="org-1",
+            ),
+            actor=Actor.SYSTEM,
+        )
+        # A Gauntlet over recorded outcome evidence only: no trial execution
+        # needed for this seam, and the container-level suites own the
+        # independent-trials wiring.
+        promoter = LearningPromoter(learning_store, gauntlet=OutcomeEvidenceGauntlet())
+        agent = _make_agent(
+            _RecordingStrategy(ReasoningResult(response="turn answer")),
+            context_builder=_FakeContextBuilder(learning_ids=[1]),
+            learning_store=learning_store,
+            learning_promoter=promoter,
+        )
+
+        response = await agent.handle(messages=[{"role": "user", "content": "x"}], auth=_Auth())
+
+        assert response.content == "turn answer"
+        assert not response.failed
+        rows = await learning_store.list_all(org_id="org-1")
+        assert rows[0].status == "promoted"
+        assert rows[0].stage is LearningStage.REPERTOIRE
+        assert rows[0].validated_by == "outcome-evidence"
+
+    async def test_system_managed_turn_completes_when_the_gauntlet_rejects(self) -> None:
+        learning_store = InMemoryLearningStore(exposure_mode=MemoryExposureMode.SYSTEM_MANAGED)
+        await learning_store.store(
+            Learning(
+                category="tooling",
+                trigger_keys=["deploy"],
+                learning="unproven correction",
+                tool_name="bash",
+                run_id="run-producer-1",
+                hit_count=10,
+                success_after_use=0,
+                failure_after_use=1,
+                confidence=0.0,
+                org_id="org-1",
+            ),
+            actor=Actor.SYSTEM,
+        )
+        promoter = LearningPromoter(learning_store, gauntlet=OutcomeEvidenceGauntlet())
+        agent = _make_agent(
+            _RecordingStrategy(ReasoningResult(response="turn answer")),
+            context_builder=_FakeContextBuilder(learning_ids=[1]),
+            learning_store=learning_store,
+            learning_promoter=promoter,
+        )
+
+        response = await agent.handle(messages=[{"role": "user", "content": "x"}], auth=_Auth())
+
+        assert response.content == "turn answer"
+        assert not response.failed
+        rows = await learning_store.list_all(org_id="org-1")
+        # Rejected: active and local, the recorded failure evidence intact.
+        assert rows[0].status == "active"
+        assert rows[0].stage is LearningStage.MEMORY
+        assert rows[0].failure_after_use == 1
+
+    async def test_system_managed_turn_completes_when_legacy_promoter_is_denied(
+        self,
+    ) -> None:
+        # A promoter without a Gauntlet is not what shipped composition runs,
+        # but a library caller can still build one; under SYSTEM_MANAGED its
+        # legacy agent-principal promotion is denied at the store boundary —
+        # and that denial is contained to the promotion pass, never the turn.
+        learning_store = InMemoryLearningStore(exposure_mode=MemoryExposureMode.SYSTEM_MANAGED)
+        await learning_store.store(
+            Learning(
+                category="tooling",
+                trigger_keys=["deploy"],
+                learning="threshold darling",
+                tool_name="bash",
+                run_id="run-producer-1",
+                hit_count=10,
+                success_after_use=3,
+                confidence=1.0,
+                org_id="org-1",
+            ),
+            actor=Actor.SYSTEM,
+        )
+        legacy_promoter = LearningPromoter(learning_store)  # no gauntlet
+        agent = _make_agent(
+            _RecordingStrategy(ReasoningResult(response="turn answer")),
+            context_builder=_FakeContextBuilder(learning_ids=[1]),
+            learning_store=learning_store,
+            learning_promoter=legacy_promoter,
+        )
+
+        response = await agent.handle(messages=[{"role": "user", "content": "x"}], auth=_Auth())
+
+        assert response.content == "turn answer"
+        assert not response.failed
+        rows = await learning_store.list_all(org_id="org-1")
+        # Denied before any status flip: nothing promotes without validation
+        # provenance, ever.
+        assert rows[0].status == "active"
+        assert rows[0].validated_by == ""
 
 
 class TestHandlePersistence:

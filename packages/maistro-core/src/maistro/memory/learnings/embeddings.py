@@ -16,6 +16,7 @@ import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+from maistro.memory.exposure import Actor
 from maistro.memory.learnings.evidence import DEFAULT_MIN_PROMOTION_CONFIDENCE
 
 if TYPE_CHECKING:
@@ -198,8 +199,11 @@ class HybridLearningStore:
         threshold: int = 5,
         *,
         min_confidence: float = DEFAULT_MIN_PROMOTION_CONFIDENCE,
+        actor: Actor = Actor.AGENT,
     ) -> list[Learning]:
-        return await self._store.check_auto_promotions(threshold, min_confidence=min_confidence)
+        return await self._store.check_auto_promotions(
+            threshold, min_confidence=min_confidence, actor=actor
+        )
 
     async def promote_learning(
         self,
@@ -211,8 +215,14 @@ class HybridLearningStore:
         validated_at: datetime | None = None,
         validation_run_ids: Sequence[str] = (),
         validation_content_hash: str = "",
+        authority: Actor = Actor.AGENT,
     ) -> Learning | None:
-        """Delegate: this wrapper adds search ranking, not promotion policy (M4-B2)."""
+        """Delegate: this wrapper adds search ranking, not promotion policy (M4-B2).
+
+        The caller's authority is forwarded unchanged — rewriting an Actor
+        declaration in a delegation layer would silently move the ADR-057
+        principal.
+        """
         return await self._store.promote_learning(
             learning_id,
             org_id=org_id,
@@ -221,6 +231,7 @@ class HybridLearningStore:
             validated_at=validated_at,
             validation_run_ids=validation_run_ids,
             validation_content_hash=validation_content_hash,
+            authority=authority,
         )
 
     async def get_promoted(
