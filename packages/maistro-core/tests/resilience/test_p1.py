@@ -6,6 +6,8 @@ gating, error-code classification, backoff, and executor integration.
 
 from __future__ import annotations
 
+import inspect
+from dataclasses import FrozenInstanceError
 from typing import Any
 
 import pytest
@@ -421,3 +423,126 @@ async def test_mixed_error_codes_route_to_matching_policies() -> None:
             op, budget=RetryBudget(max_retries=10), emit=rec.emit, sleep=rec.sleep
         )
     assert rec.types() == ["node.retry_attempted", "node.escalated"]
+
+
+# --------------------------------------------------- mutation-hardening specs
+
+
+class _AuthError(Exception):
+    def __init__(self) -> None:
+        super().__init__("401 unauthorized")
+        self.status_code = 401
+
+
+def test_p1_defaults_frozen_kwonly_and_remaining_bounds() -> None:
+    # Auth error has category ErrorCategory.AUTH ("auth" < "content_filter"),
+    # killing `category is CONTENT_FILTER -> <= CONTENT_FILTER`.
+    assert classify_error_code(_AuthError()) == "unknown"
+
+    # Frozen dataclasses
+    attempt = RetryAttempt(error_code="timeout", message="m", timestamp=1.0)
+    with pytest.raises(FrozenInstanceError):
+        attempt.error_code = "x"  # type: ignore[misc]
+    compacted = CompactedRetry(
+        error_code="timeout",
+        count=2,
+        first_timestamp=0.0,
+        last_timestamp=1.0,
+        common_cause="m",
+    )
+    with pytest.raises(FrozenInstanceError):
+        compacted.count = 3  # type: ignore[misc]
+    policy = ResiliencePolicy()
+    with pytest.raises(FrozenInstanceError):
+        policy.max_p1_retries = 9  # type: ignore[misc]
+
+    # Exact defaults
+    budget = RetryBudget()
+    assert budget.max_retries == 3
+    assert budget.compaction_window_ms == 5000
+    assert policy.max_p1_retries == 3
+    assert policy.max_delay_s == 60.0
+
+    # Keyword-only boundaries
+    assert (
+        inspect.signature(RetryBudget.record).parameters["error_code"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(exponential_backoff).parameters["base_delay"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(linear_backoff).parameters["base_delay"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(InMemoryResiliencePolicyStore.__init__).parameters["default"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # Exhausted when len > max_retries, remaining clamps at 0 (not -1),
+    # and subtraction kills ^ / >> mutations
+    b2 = RetryBudget(max_retries=2)
+    b2.record(ValueError("a" * 250))
+    assert len(b2.attempts[0].message) == 200
+    assert b2.remaining == 1  # 2 - 1 == 1 (kills 2 ^ 1 == 3)
+    b2.record(ValueError("b"))
+    b2.record(ValueError("c"))
+    assert b2.exhausted is True  # len 3 > max_retries 2 (kills >= -> == / is)
+    assert b2.remaining == 0  # max(0, -1) == 0 (kills max(-1, ...))
+
+    b3 = RetryBudget(max_retries=3)
+    b3.record(ValueError("a"))
+    assert b3.remaining == 2  # 3 - 1 == 2 (kills 3 >> 1 == 1)
+
+    # Backoff defaults (max_delay=60.0), attempt < 1 vs < 0, and strategy matching
+    assert exponential_backoff(100) == 60.0
+    assert linear_backoff(100) == 60.0
+    assert linear_backoff(0, max_delay=-1.0) == 0.0
+    assert ResiliencePolicy(backoff_strategy="".join(["lin", "ear"])).backoff_for(3) == 6.0  # type: ignore[arg-type]
+    assert ResiliencePolicy(backoff_strategy="zzz").backoff_for(3) == 8.0  # type: ignore[arg-type]
+
+
+def test_compact_attempts_boundaries_ordering_and_large_input() -> None:
+    # Different codes at indices 0, 1, 2, 3 kill j = i << 1 at i=2
+    distinct = [
+        _attempt("a", 0.0),
+        _attempt("b", 1.0),
+        _attempt("c", 2.0),
+        _attempt("d", 2.5),
+    ]
+    assert len(compact_attempts(distinct, window_ms=5000)) == 4
+
+    # Descending codes ("z_err" then "a_err") kill == -> <=
+    assert (
+        len(compact_attempts([_attempt("z_err", 0.0), _attempt("a_err", 0.5)], window_ms=5000)) == 2
+    )
+
+    # Non-interned equal error_codes kill == -> is
+    c1 = "".join(["rate_", "limit_custom"])
+    c2 = "".join(["rate_", "limit_custom"])
+    res_ni = compact_attempts([_attempt(c1, 0.0), _attempt(c2, 1.0)], window_ms=5000)
+    assert len(res_ni) == 1 and isinstance(res_ni[0], CompactedRetry)
+
+    # Exact window_ms boundary: dt=5.0s -> 5000.0ms is NOT < 5000 (kills <= and * 999.0);
+    # dt=4.997s -> 4997.0ms IS < 5000 (kills * 1001.0 = 5001.997)
+    assert len(compact_attempts([_attempt("rl", 0.0), _attempt("rl", 5.0)], window_ms=5000)) == 2
+    res_in = compact_attempts([_attempt("rl", 0.0), _attempt("rl", 4.997)], window_ms=5000)
+    assert len(res_in) == 1 and isinstance(res_in[0], CompactedRetry)
+
+    # Group of 3 checks last_timestamp == group[-1] (not group[1])
+    res_three = compact_attempts(
+        [_attempt("rl", 1.0), _attempt("rl", 2.0), _attempt("rl", 3.0)],
+        window_ms=5000,
+    )
+    assert len(res_three) == 1
+    assert isinstance(res_three[0], CompactedRetry)
+    assert res_three[0].last_timestamp == 3.0
+
+    # Length > 256 kills `i < len -> i is not len` and `j < len -> j is not len`
+    many = [_attempt("rl", float(k) * 10.0) for k in range(260)]
+    assert len(compact_attempts(many, window_ms=1000)) == 260
+
+    # window_ms=0 with 2 attempts ensures j = i + 1 advances (kills j = i + 0 / | 1 / // 1 / * 1 / ** 1)
+    assert len(compact_attempts([_attempt("a", 0.0), _attempt("b", 1.0)], window_ms=0)) == 2

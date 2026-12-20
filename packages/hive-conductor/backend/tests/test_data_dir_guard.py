@@ -291,6 +291,48 @@ def test_fs_type_returns_deepest_containing_mount(tmp_path: Path) -> None:
     assert fs_type(Path("/nonexistent"), tmp_path / "absent") is None
 
 
+def test_fs_type_malformed_lines_escapes_exact_prefix_and_tiebreak(tmp_path: Path) -> None:
+    table = tmp_path / "mounts"
+    table.write_text(
+        "malformed /onlytwo\n"
+        "dev /exact3 ext4\n"
+        "dev .. bogus rw 0 0\n"
+        "overlay / overlay rw 0 0\n"
+        "ext4 /a ext4 rw 0 0\n"
+        "xfs /a/b/c xfs rw 0 0\n"
+        "tmpfs /a/b/c tmpfs rw 0 0\n"
+        "tmpfs /mnt/my\\040dir\\011tab\\134slash tmpfs rw 0 0\n",
+        encoding="utf-8",
+    )
+    assert _fs_type(Path("/exact3/sub"), table) == "ext4"
+    assert _fs_type(Path("/exact3"), table) == "ext4"
+    assert _fs_type(Path("/data/x"), table) == "overlay"
+    assert _fs_type(Path("/a/b/c/data"), table) == "xfs"
+    assert _fs_type(Path("/mnt/my dir\ttab\\slash/data"), table) == "tmpfs"
+
+
+def test_in_container_st_dev_uses_exact_equality_not_identity_or_ordering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _in_container(monkeypatch)
+    # Non-interned equal device IDs (> 256) must still be refused as root fs (kills == -> is)
+    same_dir = tmp_path / "same"
+    same_dir.mkdir()
+    monkeypatch.setattr(
+        "services.data_dir_guard._st_dev",
+        lambda p: int("900001") if p == Path("/") else int("900000") + 1,
+    )
+    with pytest.raises(DataDirRefused, match="DATA_DIR_EPHEMERAL"):
+        verify_durable_data_dir(same_dir)
+
+    # Data dir device ID strictly smaller than root's must still pass as mounted (kills == -> <=)
+    smaller_dir = tmp_path / "smaller"
+    smaller_dir.mkdir()
+    monkeypatch.setattr("services.data_dir_guard._st_dev", lambda p: 20 if p == Path("/") else 10)
+    monkeypatch.setattr("services.data_dir_guard._fs_type", lambda p, mounts_path=None: "ext4")
+    assert verify_durable_data_dir(smaller_dir) == smaller_dir
+
+
 def test_escape_hatch_allows_ephemeral_but_still_probes_writability(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -353,3 +395,9 @@ def test_foundation_start_refuses_before_touching_subsystems(
     with pytest.raises(DataDirRefused, match="DATA_DIR_EPHEMERAL"):
         asyncio.run(foundation.start(settings))  # type: ignore[arg-type]
     assert started == []
+
+
+def test_fs_type_skips_two_field_malformed_mount_line(tmp_path: Path) -> None:
+    mounts = tmp_path / "mounts"
+    mounts.write_text(f"dev {tmp_path}\n", encoding="utf-8")
+    assert _fs_type(tmp_path, mounts_path=mounts) is None

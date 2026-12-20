@@ -515,6 +515,15 @@ jobs:
       # the store scores as untested code. The suite is self-contained (its
       # stores create their own schema tables on the migrated chain applied
       # above) and shares this job's service only.
+      #
+      # The decision preference store parity suite joins by that same rule:
+      # it is parametrised over memory/sqlite/postgres and gates the
+      # PostgreSQL leg on MAISTRO_TEST_PG_DSN, so everywhere else that leg
+      # skips and the diff gate scored `persistence/pg_decision_preferences.py`
+      # at 0% of its 38 changed lines while the same arcs pass against a real
+      # server. One file, not the whole `decisions` suite: the rest of it is
+      # server-free and runs in `coverage (no services)`. The PostgreSQL leg
+      # uses the tables migration 080 creates, applied by the chain above.
       - name: Apply the chain, then the suites that need a schema (under coverage)
         run: |
           uv run alembic upgrade head
@@ -529,6 +538,7 @@ jobs:
             packages/maistro-core/tests/projects \
             packages/maistro-core/tests/workspaces \
             packages/maistro-core/tests/personas \
+            packages/maistro-core/tests/decisions/test_preference_store_twins.py \
             packages/maistro-core/tests/goals \
             packages/maistro-core/tests/scheduling \
             packages/maistro-core/tests/tasks/test_idempotency_purge_driven.py \
@@ -539,6 +549,7 @@ jobs:
             packages/maistro-core/tests/memory/test_working_log_pg_schema_agreement.py \
             packages/maistro-core/tests/memory/test_working_log_store_conformance.py \
             packages/maistro-core/tests/memory/test_working_memory.py \
+            packages/maistro-core/tests/conformance/test_workshop_conformance.py \
             packages/maistro-core/tests/quota -v --tb=short
           # The backlog suite runs as its own invocation, not appended to the
           # list above (#102). Its `test_backlog_stores_import_no_rsi` pins the
@@ -620,7 +631,7 @@ jobs:
             packages/hive-conductor/backend/services
           suites: |
             tests/migrations -v --tb=short
-            packages/maistro-core/tests/persistence packages/maistro-core/tests/test_container_postgres.py packages/maistro-core/tests/events packages/maistro-core/tests/capabilities/test_backend_effect_context.py packages/maistro-core/tests/runs packages/maistro-core/tests/graph packages/maistro-core/tests/projects packages/maistro-core/tests/workspaces packages/maistro-core/tests/personas packages/maistro-core/tests/goals packages/maistro-core/tests/scheduling packages/maistro-core/tests/tasks/test_idempotency_purge_driven.py packages/maistro-core/tests/tasks/test_pg_admission_atomicity_live.py packages/maistro-core/tests/security/test_elevation_durable.py packages/maistro-core/tests/security/test_delegation_durable.py packages/maistro-core/tests/memory/user_model packages/maistro-core/tests/memory/test_working_log_pg_schema_agreement.py packages/maistro-core/tests/memory/test_working_log_store_conformance.py packages/maistro-core/tests/memory/test_working_memory.py packages/maistro-core/tests/quota -v --tb=short
+            packages/maistro-core/tests/persistence packages/maistro-core/tests/test_container_postgres.py packages/maistro-core/tests/events packages/maistro-core/tests/capabilities/test_backend_effect_context.py packages/maistro-core/tests/runs packages/maistro-core/tests/graph packages/maistro-core/tests/projects packages/maistro-core/tests/workspaces packages/maistro-core/tests/personas packages/maistro-core/tests/goals packages/maistro-core/tests/scheduling packages/maistro-core/tests/tasks/test_idempotency_purge_driven.py packages/maistro-core/tests/tasks/test_pg_admission_atomicity_live.py packages/maistro-core/tests/security/test_elevation_durable.py packages/maistro-core/tests/security/test_delegation_durable.py packages/maistro-core/tests/memory/user_model packages/maistro-core/tests/memory/test_working_log_pg_schema_agreement.py packages/maistro-core/tests/memory/test_working_log_store_conformance.py packages/maistro-core/tests/memory/test_working_memory.py packages/maistro-core/tests/conformance/test_workshop_conformance.py packages/maistro-core/tests/quota -v --tb=short
             packages/maistro-core/tests/backlog -v --tb=short
             packages/maistro-canvas/tests --timeout=30 -q
             packages/hive-conductor/backend/tests/test_evolution_restart_replay.py packages/hive-conductor/backend/tests/test_evolution_restart_replay_pg.py packages/hive-conductor/backend/tests/test_evolve_domain_retention.py packages/hive-conductor/backend/tests/test_evolve_domain_store.py --timeout=120 -q
@@ -850,10 +861,17 @@ jobs:
   coverage-scripts:
     name: coverage (root gates tree)
     runs-on: ubuntu-latest
-    # 30: the root tree measured 7m49s on #1591 and 17m39s (6081 tests) after
-    # #1064; setup plus the leg keeps this ceiling with the same 1.5x margin
-    # the old gate's raises used.
-    timeout-minutes: 30
+    # 45: the root tree measured 7m49s on #1591 and 17m39s (6081 tests) after
+    # #1064. Across the 144 runs from 2026-12-16 01:10Z the passing ones took
+    # 17.4 to 30.0 minutes (median 23.4), and 18 runs were cancelled at the
+    # old 30-minute ceiling while executing the same test sequence as a
+    # passing run, about 1.45 times slower: runner-speed variance, not a hang.
+    # A cancelled producer reds the required Coverage gate through its
+    # "Refuse failed, cancelled or skipped producers" step and the merge queue
+    # rejects pull requests that did not cause it. 45 is 1.5x the slowest
+    # passing run and 1.5x the old ceiling, and stays well inside the queue's
+    # 90-minute check_response_timeout_minutes.
+    timeout-minutes: 45
     env:
       # The root suite carries the shipped-state `check-*` self-checks. On a
       # push to `develop` the resolver's local fallback degenerates to HEAD
@@ -1854,7 +1872,16 @@ jobs:
           # entries for a module that no longer exists fail the radon checker.
           # The xenon re-run reports 124 block identities matching the ledger
           # one-for-one, rank for rank; module and average axes clean.
-          XENON_BASELINE: 124
+          #
+          # 124 -> 122: two independent drops that met at the merge. #2808
+          # extracted `_authenticate_github_webhook` from
+          # `packages/maistro-server/src/maistro_server/api/webhooks.py::github_webhook`,
+          # and the Fleet & Factory / Builders integration refactored
+          # `Sentinel.authorize` below the C ceiling. Each branch lowered the
+          # ceiling to 123 for its own row; the radon ledger dropped both rows,
+          # so the ceiling follows it to 122 as test_complexity_gate_scope.py
+          # requires.
+          XENON_BASELINE: 122
 
           # Module rank was never gated at all. The old count matched only
           # '^ERROR:xenon:block', so a whole module drifting to C passed in
@@ -2036,6 +2063,20 @@ jobs:
       # This ratchet closes that blind spot at module granularity.
       - name: reachability ratchet (built-but-never-wired modules)
         run: uv run python scripts/check-reachability.py
+      # #2884: the drift primitive over the registered baselines. The
+      # inventory is produced by capture-baseline-provenance.py --mode capture
+      # (real derivations), never by hand; this step fails a PR whose PR
+      # changed a derivation path without a re-baseline.
+      - name: stale-baseline drift gate (#2884)
+        run: >-
+          uv run python scripts/check-stale-baselines.py
+          --inventory quality/stale-baseline-inventory.json
+      # The hand-edit half of #2884 AC-3: re-run every registered artifact's
+      # real derivation and refuse provenance a real capture would not have
+      # written (content, artifact digest, inputs digest, or input-path
+      # mismatch).
+      - name: stale-baseline provenance re-derivation (#2884)
+        run: uv run python scripts/capture-baseline-provenance.py --mode verify
 
   quality-proof-envelope:
     name: Quality / Installed proof CLI

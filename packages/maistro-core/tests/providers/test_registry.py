@@ -28,7 +28,7 @@ class TestListModels:
         assert len(names) == len(set(names))
 
     async def test_filter_by_provider(self, registry: InMemoryProviderRegistry) -> None:
-        models = await registry.list_models(filter_by={"provider": "openai"})
+        models = await registry.list_models(filter_by={"provider": "".join(["open", "ai"])})
         assert {m.name for m in models} == {"gpt-4-turbo", "gpt-3.5-turbo"}
 
     async def test_filter_by_tier(self, registry: InMemoryProviderRegistry) -> None:

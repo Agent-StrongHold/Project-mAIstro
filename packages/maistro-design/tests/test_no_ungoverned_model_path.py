@@ -16,8 +16,16 @@ from pathlib import Path
 import pytest
 
 DESIGN_SRC = Path(__file__).resolve().parents[1] / "src" / "maistro_design"
+# #2862 (M3-E): the Design Studio surfaces moved out of the shell's src/pages
+# into the canvas package contribution tree; this gate follows them (same
+# location scripts/check-design-model-egress.py scans).
 FRONTEND_PAGES = (
-    Path(__file__).resolve().parents[2] / "hive-conductor" / "frontend" / "src" / "pages"
+    Path(__file__).resolve().parents[2]
+    / "hive-conductor"
+    / "frontend"
+    / "src"
+    / "packages"
+    / "canvas"
 )
 
 #: Provider SDKs a design module must never import, directly or via alias.

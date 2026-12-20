@@ -87,6 +87,34 @@ class PgProjectScopeStore:
             raise ProjectScopeDenied("Project not found")
         await require_project_administer(project, workspace_store, principal_id)
 
+    async def _require_project_administer_on(
+        self, conn: Any, project: Project, principal_id: str | None
+    ) -> None:
+        """Re-decide ADMINISTER for a Project write on the writing connection.
+
+        The pre-write `_authorize_administer` is a fast refusal, not the
+        decision: an administer grant revoked between it and the write's lock
+        still let the write through, because the check had answered about a
+        roster that had already changed (#1150). Re-asking on the connection
+        that holds the lock — through `require_project_administer_on`, so the
+        rule is still the one `WorkspaceAuthorizer` applies — serialises the
+        read that decides with the revocation it races. ``None`` stays the
+        internal/system shape.
+        """
+        if principal_id is None:
+            return
+        from maistro.workspaces.store_boundary import (
+            is_blank_principal,
+            require_project_administer_on,
+        )
+
+        workspace_store = self._workspace_store
+        if workspace_store is None:
+            raise ProjectScopeDenied("Project not found")
+        if is_blank_principal(principal_id):
+            raise ProjectScopeDenied("Project not found")
+        await require_project_administer_on(project, workspace_store, conn, principal_id)
+
     async def _resolve_for_authorization(
         self, project_id: str, principal_id: str | None
     ) -> Project:
@@ -371,11 +399,17 @@ class PgProjectScopeStore:
         # Locking the whole Workspace serialises moves rather than trying to
         # lock the particular rows a lineage walk will visit, which is not
         # knowable before the walk.
+        #
+        # Authority is re-decided under that same lock, on the writing
+        # connection: the pre-lock `_authorize_administer` is only the fast
+        # refusal, and a grant revoked between it and the lock still let the
+        # move complete (#1150's acting-principal write race, closed for #38).
         async with self._pool.acquire() as conn, conn.transaction():
             await conn.execute(
                 "SELECT project_id FROM canonical_projects WHERE workspace_id = $1 FOR UPDATE",
                 project.workspace_id,
             )
+            await self._require_project_administer_on(conn, project, principal_id)
             ancestor_ids = {
                 item.project_id for item in await self._lineage(parent_project_id, conn=conn)
             }

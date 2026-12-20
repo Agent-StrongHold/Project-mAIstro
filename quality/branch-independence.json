@@ -357,6 +357,14 @@
         "quality/license-policy.json"
       ],
       "reason": "Reviewed legal license policy (#363): dependency-class evidence requirements, surface classifications, and per-component reviewed resolutions are policy whose change is the substantive, reviewable legal decision; the inventory gate reads the candidate copy as the landing state, so a prior-tree oracle would predate the review it must not substitute for."
+    },
+    {
+      "id": "stale-baseline-inventory",
+      "kind": "generated",
+      "paths": [
+        "quality/stale-baseline-inventory.json"
+      ],
+      "reason": "Artifact provenance rows are machine-derived and checker-validated (#2884): capture-baseline-provenance.py writes each row from a real derivation and verify refuses hand-shaped provenance, so amendments are branch-independent evidence, not bookkeeping edits."
     }
   ]
 }

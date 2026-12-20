@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Proposed read operation artifact v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "profile",
+    "capability",
+    "method",
+    "path",
+    "query",
+    "items",
+    "max_bytes"
+  ],
+  "properties": {
+    "profile": {
+      "const": "read.v1"
+    },
+    "capability": {
+      "type": "string",
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+    },
+    "method": {
+      "const": "GET"
+    },
+    "path": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "oneOf": [
+          {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$"
+          },
+          {
+            "$ref": "#/$defs/input"
+          }
+        ]
+      }
+    },
+    "query": {
+      "type": "object",
+      "maxProperties": 16,
+      "propertyNames": {
+        "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/input"
+      }
+    },
+    "items": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^(/[A-Za-z0-9_-]+)+$"
+    },
+    "max_bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1048576
+    }
+  },
+  "$defs": {
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input",
+        "type"
+      ],
+      "properties": {
+        "input": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "type": {
+          "enum": [
+            "string",
+            "positive_integer"
+          ]
+        }
+      }
+    }
+  }
+}

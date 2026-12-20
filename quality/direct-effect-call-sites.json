@@ -26,7 +26,7 @@
     "packages/hive-conductor/backend/services/airtable_cache.py::get_airtable_base_tables_json.load::PM_POLLING_EFFECT:pm-polling-http#1": {
       "path": "packages/hive-conductor/backend/services/airtable_cache.py",
       "qualname": "get_airtable_base_tables_json.load",
-      "line": 86,
+      "line": 81,
       "category": "PM_POLLING_EFFECT",
       "entry_point": "pm-polling-http",
       "callee": "client.get",
@@ -37,7 +37,7 @@
     "packages/hive-conductor/backend/services/airtable_cache.py::get_airtable_bases_json.load::PM_POLLING_EFFECT:pm-polling-http#1": {
       "path": "packages/hive-conductor/backend/services/airtable_cache.py",
       "qualname": "get_airtable_bases_json.load",
-      "line": 111,
+      "line": 106,
       "category": "PM_POLLING_EFFECT",
       "entry_point": "pm-polling-http",
       "callee": "client.get",
@@ -48,7 +48,7 @@
     "packages/hive-conductor/backend/services/airtable_cache.py::get_airtable_records_json.load::PM_POLLING_EFFECT:pm-polling-http#1": {
       "path": "packages/hive-conductor/backend/services/airtable_cache.py",
       "qualname": "get_airtable_records_json.load",
-      "line": 59,
+      "line": 54,
       "category": "PM_POLLING_EFFECT",
       "entry_point": "pm-polling-http",
       "callee": "client.get",
@@ -92,7 +92,7 @@
     "packages/hive-conductor/backend/services/chat_completion.py::_tool_check_blockers::PM_POLLING_EFFECT:pm-polling-http#1": {
       "path": "packages/hive-conductor/backend/services/chat_completion.py",
       "qualname": "_tool_check_blockers",
-      "line": 1014,
+      "line": 1172,
       "category": "PM_POLLING_EFFECT",
       "entry_point": "pm-polling-http",
       "callee": "client.get",
@@ -103,7 +103,7 @@
     "packages/hive-conductor/backend/services/chat_completion.py::_tool_get_issue::PM_POLLING_EFFECT:pm-polling-http#1": {
       "path": "packages/hive-conductor/backend/services/chat_completion.py",
       "qualname": "_tool_get_issue",
-      "line": 955,
+      "line": 1113,
       "category": "PM_POLLING_EFFECT",
       "entry_point": "pm-polling-http",
       "callee": "client.get",
@@ -114,7 +114,7 @@
     "packages/hive-conductor/backend/services/chat_completion.py::_tool_poll_jira::PM_POLLING_EFFECT:pm-polling-http#1": {
       "path": "packages/hive-conductor/backend/services/chat_completion.py",
       "qualname": "_tool_poll_jira",
-      "line": 869,
+      "line": 1027,
       "category": "PM_POLLING_EFFECT",
       "entry_point": "pm-polling-http",
       "callee": "client.get",
@@ -125,7 +125,7 @@
     "packages/hive-conductor/backend/services/chat_completion.py::_tool_search_jira::PM_POLLING_EFFECT:pm-polling-http#1": {
       "path": "packages/hive-conductor/backend/services/chat_completion.py",
       "qualname": "_tool_search_jira",
-      "line": 914,
+      "line": 1072,
       "category": "PM_POLLING_EFFECT",
       "entry_point": "pm-polling-http",
       "callee": "client.get",
@@ -147,7 +147,7 @@
     "packages/hive-conductor/backend/services/legacy_dag_node.py::_build_llm_call._httpx_llm::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/hive-conductor/backend/services/legacy_dag_node.py",
       "qualname": "_build_llm_call._httpx_llm",
-      "line": 689,
+      "line": 713,
       "category": "MODEL_EFFECT",
       "entry_point": "openai-compatible-http",
       "callee": "client.post",
@@ -158,7 +158,7 @@
     "packages/hive-conductor/backend/services/legacy_dag_node.py::_tool_browse_url::TOOL_EFFECT:hive.browse_url#1": {
       "path": "packages/hive-conductor/backend/services/legacy_dag_node.py",
       "qualname": "_tool_browse_url",
-      "line": 261,
+      "line": 277,
       "category": "TOOL_EFFECT",
       "entry_point": "hive.browse_url",
       "callee": "browse_url",
@@ -169,7 +169,7 @@
     "packages/hive-conductor/backend/services/legacy_dag_node.py::_tool_clarify::MODEL_EFFECT:hive.clarify#1": {
       "path": "packages/hive-conductor/backend/services/legacy_dag_node.py",
       "qualname": "_tool_clarify",
-      "line": 246,
+      "line": 262,
       "category": "MODEL_EFFECT",
       "entry_point": "hive.clarify",
       "callee": "clarify",
@@ -180,7 +180,7 @@
     "packages/hive-conductor/backend/services/legacy_dag_node.py::_tool_web_search::TOOL_EFFECT:hive.web_search#1": {
       "path": "packages/hive-conductor/backend/services/legacy_dag_node.py",
       "qualname": "_tool_web_search",
-      "line": 232,
+      "line": 248,
       "category": "TOOL_EFFECT",
       "entry_point": "hive.web_search",
       "callee": "web_search",
@@ -298,39 +298,6 @@
       "owner": "#56",
       "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
     },
-    "packages/maistro-bootstrap/src/maistro_bootstrap/builders/model_selector.py::_probe_model::MODEL_EFFECT:openai-compatible-http#1": {
-      "path": "packages/maistro-bootstrap/src/maistro_bootstrap/builders/model_selector.py",
-      "qualname": "_probe_model",
-      "line": 228,
-      "category": "MODEL_EFFECT",
-      "entry_point": "openai-compatible-http",
-      "callee": "client.post",
-      "disposition": "INTENTIONAL_LIBRARY/INFRASTRUCTURE",
-      "owner": "bootstrap",
-      "rationale": "Explicit operator-only diagnostic probe; ordinary product composition is cache-only and cannot invoke this physical effect."
-    },
-    "packages/maistro-bootstrap/src/maistro_bootstrap/builders/model_selector.py::_run_code_probe::MODEL_EFFECT:openai-compatible-http#1": {
-      "path": "packages/maistro-bootstrap/src/maistro_bootstrap/builders/model_selector.py",
-      "qualname": "_run_code_probe",
-      "line": 183,
-      "category": "MODEL_EFFECT",
-      "entry_point": "openai-compatible-http",
-      "callee": "client.post",
-      "disposition": "INTENTIONAL_LIBRARY/INFRASTRUCTURE",
-      "owner": "bootstrap",
-      "rationale": "Explicit operator-only diagnostic probe; ordinary product composition is cache-only and cannot invoke this physical effect."
-    },
-    "packages/maistro-bootstrap/src/maistro_bootstrap/builders/responses_callable.py::LiteLLMCallable._post_with_pacing::MODEL_EFFECT:openai-compatible-http#1": {
-      "path": "packages/maistro-bootstrap/src/maistro_bootstrap/builders/responses_callable.py",
-      "qualname": "LiteLLMCallable._post_with_pacing",
-      "line": 543,
-      "category": "MODEL_EFFECT",
-      "entry_point": "openai-compatible-http",
-      "callee": "_post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
-      "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
-    },
     "packages/maistro-canvas/frontend/server/mcp/character.py::analyze_photo::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/maistro-canvas/frontend/server/mcp/character.py",
       "qualname": "analyze_photo",
@@ -408,10 +375,21 @@
       "owner": "#59",
       "rationale": "Canvas MCP-hosted model/provider effect bypasses canonical authorization; #59 owns MCP convergence using #56 model egress."
     },
+    "packages/maistro-core/src/maistro/builders/responses_callable.py::LiteLLMCallable._post_with_pacing::MODEL_EFFECT:openai-compatible-http#1": {
+      "path": "packages/maistro-core/src/maistro/builders/responses_callable.py",
+      "qualname": "LiteLLMCallable._post_with_pacing",
+      "line": 553,
+      "category": "MODEL_EFFECT",
+      "entry_point": "openai-compatible-http",
+      "callee": "_post",
+      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
+      "owner": "#56",
+      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
+    },
     "packages/maistro-core/src/maistro/capabilities/governed_invocation.py::GovernedInvocationExecutionService.invoke::CANONICAL_INVOCATION:InvocationExecutionService.invoke#1": {
       "path": "packages/maistro-core/src/maistro/capabilities/governed_invocation.py",
       "qualname": "GovernedInvocationExecutionService.invoke",
-      "line": 298,
+      "line": 412,
       "category": "CANONICAL_INVOCATION",
       "entry_point": "InvocationExecutionService.invoke",
       "callee": "self._invocations.invoke",
@@ -441,27 +419,38 @@
       "owner": "#286",
       "rationale": "The approved image.generate Provider implementation itself. The call executes beneath a resolved image.generate Binding, Binding-scoped credential routing and a governed Invocation (ImageGenerationEgress), so this site IS the governed image egress, not a bypass."
     },
-    "packages/maistro-core/src/maistro/events/handlers.py::conductor_chat_action::MODEL_EFFECT:openai-compatible-http#1": {
-      "path": "packages/maistro-core/src/maistro/events/handlers.py",
-      "qualname": "conductor_chat_action",
-      "line": 121,
-      "category": "MODEL_EFFECT",
-      "entry_point": "openai-compatible-http",
-      "callee": "svc.post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
-      "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
-    },
-    "packages/maistro-core/src/maistro/events/handlers.py::conductor_chat_action::MODEL_EFFECT:openai-compatible-http#2": {
-      "path": "packages/maistro-core/src/maistro/events/handlers.py",
-      "qualname": "conductor_chat_action",
-      "line": 126,
+    "packages/maistro-core/src/maistro/capabilities/providers/llm_gateway.py::_dispatch_adapter_model_chat::MODEL_EFFECT:openai-compatible-http#1": {
+      "path": "packages/maistro-core/src/maistro/capabilities/providers/llm_gateway.py",
+      "qualname": "_dispatch_adapter_model_chat",
+      "line": 609,
       "category": "MODEL_EFFECT",
       "entry_point": "openai-compatible-http",
       "callee": "client.post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
+      "disposition": "INTENTIONAL_LIBRARY/INFRASTRUCTURE",
       "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
+      "rationale": "The approved Provider implementation itself: the one module #56 authorizes to hold an HTTP client for a model endpoint. The call executes beneath a resolved canonical Binding and a governed Invocation, so this site IS the governed egress, not a bypass."
+    },
+    "packages/maistro-core/src/maistro/capabilities/providers/llm_gateway.py::_post_model_chat::MODEL_EFFECT:openai-compatible-http#1": {
+      "path": "packages/maistro-core/src/maistro/capabilities/providers/llm_gateway.py",
+      "qualname": "_post_model_chat",
+      "line": 648,
+      "category": "MODEL_EFFECT",
+      "entry_point": "openai-compatible-http",
+      "callee": "client.stream",
+      "disposition": "INTENTIONAL_LIBRARY/INFRASTRUCTURE",
+      "owner": "56",
+      "rationale": "The approved Provider implementation's protocol-fallback helper: the one module #56 authorizes to hold an HTTP client for a model endpoint. The call executes beneath a resolved canonical Binding and a governed Invocation, so this site IS the governed egress, not a bypass."
+    },
+    "packages/maistro-core/src/maistro/capabilities/providers/llm_gateway.py::_post_model_chat::MODEL_EFFECT:openai-compatible-http#2": {
+      "path": "packages/maistro-core/src/maistro/capabilities/providers/llm_gateway.py",
+      "qualname": "_post_model_chat",
+      "line": 662,
+      "category": "MODEL_EFFECT",
+      "entry_point": "openai-compatible-http",
+      "callee": "client.post",
+      "disposition": "INTENTIONAL_LIBRARY/INFRASTRUCTURE",
+      "owner": "56",
+      "rationale": "The approved Provider implementation's protocol-fallback helper: the one module #56 authorizes to hold an HTTP client for a model endpoint. The call executes beneath a resolved canonical Binding and a governed Invocation, so this site IS the governed egress, not a bypass."
     },
     "packages/maistro-evolve/src/maistro_evolve/providers/openai_compatible.py::OpenAICompatibleProvider.__call__::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/maistro-evolve/src/maistro_evolve/providers/openai_compatible.py",
@@ -473,39 +462,6 @@
       "disposition": "INTENTIONAL_LIBRARY/INFRASTRUCTURE",
       "owner": "#56",
       "rationale": "Terminal model-provider adapter egress; #56 owns ensuring callers reach it through governed Binding/Invocation."
-    },
-    "packages/maistro-core/src/maistro/capabilities/providers/llm_gateway.py::_dispatch_adapter_model_chat::MODEL_EFFECT:openai-compatible-http#1": {
-      "path": "packages/maistro-core/src/maistro/capabilities/providers/llm_gateway.py",
-      "qualname": "_dispatch_adapter_model_chat",
-      "line": 397,
-      "category": "MODEL_EFFECT",
-      "entry_point": "openai-compatible-http",
-      "callee": "client.post",
-      "disposition": "INTENTIONAL_LIBRARY/INFRASTRUCTURE",
-      "owner": "#56",
-      "rationale": "The approved Provider implementation itself: the one module #56 authorizes to hold an HTTP client for a model endpoint. The call executes beneath a resolved canonical Binding and a governed Invocation, so this site IS the governed egress, not a bypass."
-    },
-    "packages/maistro-core/src/maistro/capabilities/providers/llm_gateway.py::_post_model_chat::MODEL_EFFECT:openai-compatible-http#1": {
-      "path": "packages/maistro-core/src/maistro/capabilities/providers/llm_gateway.py",
-      "qualname": "_post_model_chat",
-      "line": 429,
-      "category": "MODEL_EFFECT",
-      "entry_point": "openai-compatible-http",
-      "callee": "client.stream",
-      "disposition": "INTENTIONAL_LIBRARY/INFRASTRUCTURE",
-      "owner": "56",
-      "rationale": "The approved Provider implementation's protocol-fallback helper: the one module #56 authorizes to hold an HTTP client for a model endpoint. The call executes beneath a resolved canonical Binding and a governed Invocation, so this site IS the governed egress, not a bypass."
-    },
-    "packages/maistro-core/src/maistro/capabilities/providers/llm_gateway.py::_post_model_chat::MODEL_EFFECT:openai-compatible-http#2": {
-      "path": "packages/maistro-core/src/maistro/capabilities/providers/llm_gateway.py",
-      "qualname": "_post_model_chat",
-      "line": 441,
-      "category": "MODEL_EFFECT",
-      "entry_point": "openai-compatible-http",
-      "callee": "client.post",
-      "disposition": "INTENTIONAL_LIBRARY/INFRASTRUCTURE",
-      "owner": "56",
-      "rationale": "The approved Provider implementation's protocol-fallback helper: the one module #56 authorizes to hold an HTTP client for a model endpoint. The call executes beneath a resolved canonical Binding and a governed Invocation, so this site IS the governed egress, not a bypass."
     }
   }
 }

@@ -46,7 +46,7 @@ Binding -> Invocation -> the single approved gateway provider
 (``maistro.capabilities.model_chat``,
 ``maistro.capabilities.providers.llm_gateway``), with model selection behind
 ``CostAwareRouter`` (ADR-038). The only shipped cache is the opt-in Anthropic
-prefix breakpoint in ``maistro_bootstrap.builders.responses_callable``;
+prefix breakpoint in ``maistro.builders.responses_callable``;
 RSI/evolve bodies affirmatively send no-cache headers. This harness measures
 none of that surface — it is the reproducible benchmark procedure the leaf's
 disposition conditions require.

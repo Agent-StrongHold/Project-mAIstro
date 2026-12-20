@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from maistro.security.warden.flag_response import build_audit_payload, build_flagged_response
 
 
@@ -99,3 +101,8 @@ def test_build_audit_payload_defaults_llm_classification_to_none() -> None:
     )
     assert payload["llm_classification"] is None
     assert payload["content_preview"] == ""
+
+
+def test_build_flagged_response_requires_keyword_args_after_content() -> None:
+    with pytest.raises(TypeError):
+        build_flagged_response("content", ["x"], "Layer 1 (Pattern)")  # type: ignore[misc]

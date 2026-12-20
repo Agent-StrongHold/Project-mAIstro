@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 import typer
 
+from maistro.builders import hunk_apply as _real_hunk_apply
 from maistro.cli._builders import _launch_app, builders_main
 
 
@@ -403,7 +404,7 @@ class _FakeBar(_FakeChat):
 
 
 def _install_bootstrap_stubs(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
-    """Install the `maistro_bootstrap.builders` modules the TUI imports.
+    """Install the `maistro.builders` modules the TUI imports.
 
     `maistro-bootstrap` is an optional extra (absent from the base test env),
     so the shipped TUI's execution wiring is driven against recorded stubs —
@@ -416,8 +417,11 @@ def _install_bootstrap_stubs(monkeypatch: pytest.MonkeyPatch) -> dict[str, objec
         def __init__(self, work_dir: object) -> None:
             recorded["sandboxes"].append(work_dir)  # type: ignore[union-attr]
 
+    turn_context = object()
+
     class _AgentLoopConfig:
-        pass
+        def __init__(self, turn_context: object = None) -> None:
+            self.turn_context = turn_context
 
     class _ResponsesAPICallable:
         pass
@@ -447,36 +451,38 @@ def _install_bootstrap_stubs(monkeypatch: pytest.MonkeyPatch) -> dict[str, objec
             setattr(mod, key, value)
         return mod
 
-    monkeypatch.setitem(sys.modules, "maistro_bootstrap", _module("maistro_bootstrap"))
-    monkeypatch.setitem(
-        sys.modules, "maistro_bootstrap.builders", _module("maistro_bootstrap.builders")
-    )
+    monkeypatch.setitem(sys.modules, "maistro.builders", _module("maistro.builders"))
     monkeypatch.setitem(
         sys.modules,
-        "maistro_bootstrap.builders.agent_loop",
+        "maistro.builders.agent_loop",
         _module(
-            "maistro_bootstrap.builders.agent_loop",
+            "maistro.builders.agent_loop",
             AgentLoopConfig=_AgentLoopConfig,
             TurnRunner=_TurnRunner,
         ),
     )
     monkeypatch.setitem(
         sys.modules,
-        "maistro_bootstrap.builders.responses_callable",
+        "maistro.builders.responses_callable",
         _module(
-            "maistro_bootstrap.builders.responses_callable",
+            "maistro.builders.responses_callable",
             ResponsesAPICallable=_ResponsesAPICallable,
         ),
     )
     monkeypatch.setitem(
         sys.modules,
-        "maistro_bootstrap.builders.sandbox",
-        _module("maistro_bootstrap.builders.sandbox", LocalWorktreeSandbox=_LocalWorktreeSandbox),
+        "maistro.builders.sandbox",
+        _module("maistro.builders.sandbox", LocalWorktreeSandbox=_LocalWorktreeSandbox),
     )
     monkeypatch.setitem(
         sys.modules,
-        "maistro_bootstrap.builders.session",
-        _module("maistro_bootstrap.builders.session", BuilderSession=_BuilderSession),
+        "maistro.builders.session",
+        _module("maistro.builders.session", BuilderSession=_BuilderSession),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "maistro.builders.tool_dispatch",
+        _module("maistro.builders.tool_dispatch", turn_context_from_env=lambda: turn_context),
     )
     return recorded
 
@@ -572,10 +578,10 @@ class TestCodingScreenExecutesOnTheCanonicalSpine:
         assert [call["session_id"] for call in spine.calls] == ["session-1", "session-1"]
         assert [call["repo"] for call in spine.calls] == [str(tmp_path), str(tmp_path)]
         assert [call["prompt"] for call in spine.calls] == ["edit the file", "and again"]
-        # The system prompt plus the session's own ReAct history is what the
-        # canonical attempt executes — the TUI does not build a second one.
+        # The session's own ReAct history is what the canonical attempt
+        # executes. The TurnRunner supplies the system prompt, so the TUI adds
+        # none that would mask it.
         assert spine.calls[0]["messages"] == [
-            {"role": "system", "content": "You are a coding assistant."},
             {"role": "user", "content": "edit the file"},
         ]
         # The runner handed to the canonical executor is the cached TurnRunner
@@ -657,6 +663,218 @@ class TestCodingScreenExecutesOnTheCanonicalSpine:
         assert spine.opens == 1
         assert spine.closes == 1
         assert chat.lines == ["[red]Error: canonical admission refused[/red]"]
+
+    def test_a_turn_without_the_builders_extras_names_the_install_and_echoes_the_request(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A base install has no agent runtime: the turn says so, it does not crash."""
+        import asyncio
+
+        spine = _RecordingSpine(None)
+        _tui, screen, chat, _bar, _bootstrap = _drive_coding_screen(
+            monkeypatch, tmp_path, spine=spine, recorded_runs=[]
+        )
+        # Same forcing as `TestLaunchApp`: a `None` entry makes the import fail.
+        monkeypatch.setitem(sys.modules, "maistro.builders.interactive", None)
+
+        asyncio.run(screen._run_agent_turn("edit the file"))
+
+        assert chat.lines == [
+            "[yellow]Agent not available (install maistro-core[builders,llm]).[/yellow]",
+            "[dim]You said: edit the file[/dim]",
+        ]
+        # No turn was admitted, so no canonical run is claimed for the session.
+        assert spine.opens == 0
+        assert screen.canonical_run_ids == []
+
+
+class TestApplySettlesChangesAlreadyInTheDirectory:
+    """The session edits `work_dir` in place, so Apply must not replay its diff."""
+
+    def test_apply_keeps_the_edits_that_are_already_in_the_working_directory(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import subprocess
+
+        def _git(*args: str) -> str:
+            return subprocess.run(
+                ["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True
+            ).stdout
+
+        _git("init")
+        _git("config", "user.email", "builders@test.local")
+        _git("config", "user.name", "Builders Test")
+        target = tmp_path / "sample.txt"
+        target.write_text("alpha\nbravo\n", encoding="utf-8")
+        _git("add", "sample.txt")
+        _git("commit", "-m", "init")
+
+        _tui, screen, chat, _bar, _bootstrap = _drive_coding_screen(
+            monkeypatch, tmp_path, spine=_RecordingSpine(None)
+        )
+        screen.action_show_diff = lambda: None  # type: ignore[method-assign]
+        # The bootstrap stubs replace the `maistro.builders` package entry, so
+        # the real module Apply imports by name is put back explicitly. Without
+        # this the test passes only when another file has imported it first.
+        monkeypatch.setitem(sys.modules, "maistro.builders.hunk_apply", _real_hunk_apply)
+        # An agent turn edited the file in place; the pending diff is read back
+        # from the same directory, exactly as `_refresh_pending_diff` does.
+        target.write_text("alpha\nagent-edit\nbravo\n", encoding="utf-8")
+        screen._pending_diff = _git("diff")
+
+        screen.action_apply_changes()
+
+        assert chat.lines == ["[green]Applied 1 hunk(s).[/green]"]
+        assert target.read_text(encoding="utf-8") == "alpha\nagent-edit\nbravo\n"
+        assert screen._pending_diff == ""
+
+        # A diff that no longer matches the directory is refused, not forced.
+        screen._pending_diff = "diff --git a/sample.txt b/sample.txt\n--- a/sample.txt\n+++ b/sample.txt\n@@ -1 +1 @@\n-nothing like the file\n+replacement\n"
+        screen.action_apply_changes()
+        assert chat.lines[-1].startswith("[red]Apply failed: ")
+        assert target.read_text(encoding="utf-8") == "alpha\nagent-edit\nbravo\n"
+
+    def test_apply_with_nothing_pending_says_so_and_settles_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        settled: list[tuple[object, ...]] = []
+        _tui, screen, chat, _bar, _bootstrap = _drive_coding_screen(
+            monkeypatch, tmp_path, spine=_RecordingSpine(None)
+        )
+        hunk_apply = types.ModuleType("maistro.builders.hunk_apply")
+        hunk_apply.finalize_worktree_diff = (  # type: ignore[attr-defined]
+            lambda *args, **kwargs: settled.append(args)
+        )
+        monkeypatch.setitem(sys.modules, "maistro.builders.hunk_apply", hunk_apply)
+        # Whitespace is not a diff: there is nothing for Apply to keep or take out.
+        screen._pending_diff = "  \n"
+
+        screen.action_apply_changes()
+
+        assert chat.lines == ["[dim]No changes to apply.[/dim]"]
+        assert settled == []
+
+
+class _FakeViewer(_FakeChat):
+    """The `#diff-viewer` log: `clear()` empties it, as `RichLog.clear` does."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.clears = 0
+
+    def clear(self) -> None:
+        self.clears += 1
+        self.lines.clear()
+
+
+def _wire_diff_viewer(screen: object, chat: _FakeChat, bar: _FakeBar) -> _FakeViewer:
+    viewer = _FakeViewer()
+    widgets: dict[str, object] = {"#chat-log": chat, "#diff-viewer": viewer}
+    screen.query_one = lambda selector, *args: widgets.get(selector, bar)  # type: ignore[attr-defined]
+    return viewer
+
+
+class TestThePendingDiffIsReviewedInTheDiffPane:
+    """A turn's edits are read back from the sandbox, shown, and can be dismissed."""
+
+    _DIFF = "diff --git a/sample.txt b/sample.txt\n@@ -1 +1 @@\n-alpha\n+agent-edit\n"
+
+    def _completed_turn(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sandbox_diff):
+        """Drive one completed turn against a session whose sandbox reports a diff."""
+        import asyncio
+
+        from maistro.builders.interactive import InteractiveTurnResult
+        from maistro.runs.model import RunStatus
+
+        spine = _RecordingSpine(
+            InteractiveTurnResult(
+                run_id="run-1", status=RunStatus.COMPLETED, output="edited file", raw_result=None
+            )
+        )
+        _tui, screen, chat, bar, _bootstrap = _drive_coding_screen(
+            monkeypatch, tmp_path, spine=spine, recorded_runs=[]
+        )
+        viewer = _wire_diff_viewer(screen, chat, bar)
+        # The stub sandbox has no `diff`; give this session's sandbox one, the
+        # way `LocalWorktreeSandbox` reports the working directory's changes.
+        session, _runner = asyncio.run(screen._get_execution())
+        session.sandbox.diff = sandbox_diff
+        # State left over from reviewing an earlier turn's diff.
+        screen._pending_diff = "stale diff from the previous turn"
+        screen._accepted_hunk_indices = {0}
+
+        asyncio.run(screen._run_agent_turn("edit the file"))
+
+        assert "\n[bold green]agent:[/bold green] edited file" in chat.lines
+        return screen, chat, viewer
+
+    def test_a_completed_turn_reads_the_sandbox_diff_back_and_shows_it_on_request(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        screen, _chat, viewer = self._completed_turn(monkeypatch, tmp_path, lambda: self._DIFF)
+
+        assert screen._pending_diff == self._DIFF
+        # A hunk selection made against the previous diff does not carry over.
+        assert screen._accepted_hunk_indices is None
+        # Nothing is pushed into the pane until the operator asks for it.
+        assert viewer.lines == []
+
+        screen.action_show_diff()
+        screen.action_show_diff()
+
+        # Each press replaces the pane's content; it never appends a second copy.
+        assert viewer.clears == 2
+        assert viewer.lines == [self._DIFF]
+
+    def test_a_sandbox_that_cannot_produce_a_diff_leaves_nothing_pending(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        def _broken_diff() -> str:
+            raise RuntimeError("git diff exited 128")
+
+        screen, chat, viewer = self._completed_turn(monkeypatch, tmp_path, _broken_diff)
+
+        # The turn itself succeeded; only the read-back failed, and the stale
+        # diff from the previous turn is not kept in its place.
+        assert screen._pending_diff == ""
+        assert screen._accepted_hunk_indices is None
+        assert not any(line.startswith("[red]") for line in chat.lines)
+
+        screen.action_show_diff()
+
+        assert viewer.lines == [
+            "[dim]No diff yet. Run a turn that edits files, then press Diff.[/dim]"
+        ]
+
+    def test_reject_drops_the_pending_diff_view_without_touching_the_files(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "sample.txt"
+        target.write_text("agent-edit\n", encoding="utf-8")
+        _tui, screen, chat, bar, _bootstrap = _drive_coding_screen(
+            monkeypatch, tmp_path, spine=_RecordingSpine(None)
+        )
+        viewer = _wire_diff_viewer(screen, chat, bar)
+        screen._pending_diff = self._DIFF
+        screen._accepted_hunk_indices = {0}
+        screen.action_show_diff()
+        assert viewer.lines == [self._DIFF]
+
+        screen.action_reject_changes()
+
+        assert screen._pending_diff == ""
+        assert screen._accepted_hunk_indices is None
+        assert viewer.lines == ["[dim]Pending diff cleared (worktree files unchanged).[/dim]"]
+        assert chat.lines == ["[dim]Rejected pending diff view.[/dim]"]
+        # Reject only clears the view: the agent's edit is still on disk.
+        assert target.read_text(encoding="utf-8") == "agent-edit\n"
+
+        # With nothing pending a second Reject says so and leaves the pane alone.
+        clears_before = viewer.clears
+        screen.action_reject_changes()
+        assert chat.lines[-1] == "[dim]No changes to reject.[/dim]"
+        assert viewer.clears == clears_before
+        assert viewer.lines == ["[dim]Pending diff cleared (worktree files unchanged).[/dim]"]
 
 
 class TestResumeCarriesTheCanonicalRunIdentity:

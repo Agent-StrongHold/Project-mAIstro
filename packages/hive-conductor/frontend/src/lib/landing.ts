@@ -24,7 +24,6 @@ export const LANDING_OPTIONS: { path: string; label: string }[] = [
   { path: "/chat", label: "Chat" },
   { path: "/goals", label: "Goals" },
   { path: "/backlog", label: "Backlog" },
-  { path: "/work-items", label: "Work items" },
 ];
 
 const ALLOWED_LANDING = new Set(LANDING_OPTIONS.map((o) => o.path));

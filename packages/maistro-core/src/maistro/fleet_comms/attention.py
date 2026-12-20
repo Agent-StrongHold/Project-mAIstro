@@ -8,7 +8,10 @@ that fix class by construction:
 - **Deduplicate**: events with the same ``(lane, kind, subject)`` key inside
   the dedupe window collapse into one entry carrying a ``occurrences``.
   Fifty-seven repeats of the same overlap are one entry that says ``x57``,
-  not fifty-seven rows.
+  not fifty-seven rows. The row speaks for its latest occurrence: a repeat
+  that arrives with a detail replaces the row's detail, so the entry never
+  carries news older than the ``last_at`` stamp beside it (an empty-detail
+  repeat erases nothing).
 - **Bound**: the ledger holds at most ``total_cap`` entries and at most
   ``per_lane_cap`` entries per lane. Events over a cap are *counted*
   (:meth:`AttentionLedger.suppressed`), never silently dropped and never
@@ -106,7 +109,10 @@ class AttentionLedger:
 
         ``at`` is the caller's ISO-8601 observation stamp. Returns the entry
         the event landed in, or ``None`` when a cap suppressed it (the event
-        is still counted — see :meth:`suppressed`).
+        is still counted — see :meth:`suppressed`). A repeat inside the window
+        advances the row's ``last_at`` and ``occurrences`` and, when the
+        arriving event carries a detail, the row's detail — the row always
+        describes its latest occurrence, never a stale first sighting.
         """
         key = (event.lane, event.kind, event.subject)
         existing = self._rows.get(key)
@@ -114,6 +120,8 @@ class AttentionLedger:
             if _seconds_between(existing.first_at, at) < self.dedupe_window_seconds:
                 existing.occurrences += 1
                 existing.last_at = at
+                if event.detail:
+                    existing.detail = event.detail
                 return existing.freeze()
             # Window expired: the old sighting ages out of dedupe and this
             # event competes for capacity as a fresh signal.

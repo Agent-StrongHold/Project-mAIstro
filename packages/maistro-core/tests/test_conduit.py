@@ -11,10 +11,22 @@ fakes and assert a well-formed response comes back without raising.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, ClassVar
 
-from maistro.conduit import Conduit
+import pytest
+
+from maistro.conduit import (
+    CONTENT_FILTER,
+    DISPATCHED_AGENT_KEY,
+    Conduit,
+    _apply_intent_hint,
+    _as_response,
+    _stop_response,
+    determine_execution_tier,
+)
 from maistro.security._types import GateResult
+from maistro.types.agent import AgentResponse
 from maistro.types.config import TaskTypeConfig
 from maistro.types.intent import Intent
 
@@ -159,3 +171,144 @@ async def test_container_route_request_delegates_end_to_end() -> None:
     # Mirror Container.route_request's delegation.
     result = await container.conduit.route_request(_messages())
     assert result["choices"][0]["message"]["content"] == "hello back"
+
+
+async def test_determine_execution_tier_overrides_and_identity() -> None:
+    base = Intent(task_type="chat", tier="P2")
+    assert await determine_execution_tier(base, None) is base
+    assert await determine_execution_tier(base, object()) is base
+
+    class _TierAgent:
+        def __init__(self, tier: str) -> None:
+            self.priority_tier = tier
+
+    same_tier = "".join(["P", "2"])
+    assert await determine_execution_tier(base, _TierAgent(same_tier)) is base
+
+    higher = await determine_execution_tier(base, _TierAgent("P0"))
+    assert higher.tier == "P0"
+    assert higher is not base
+
+    lower = await determine_execution_tier(base, _TierAgent("P4"))
+    assert lower.tier == "P4"
+    assert lower is not base
+
+
+def test_stop_response_keyword_only_and_as_response_shapes() -> None:
+    with pytest.raises(TypeError):
+        _stop_response("hi", "stop")  # type: ignore[misc]
+
+    ok = _as_response(AgentResponse(content="the real answer"))
+    assert ok["choices"][0]["message"]["content"] == "the real answer"
+    assert ok["choices"][0]["finish_reason"] == "stop"
+
+    blocked = _as_response(
+        AgentResponse(content="ignored", blocked=True, block_reason="policy denied")
+    )
+    assert blocked["choices"][0]["message"]["content"] == "Request blocked: policy denied"
+    assert blocked["choices"][0]["finish_reason"] == CONTENT_FILTER
+
+    plain = _as_response("plain text")
+    assert plain["choices"][0]["message"]["content"] == "plain text"
+
+
+def test_apply_intent_hint_matching_empty_and_unknown_warnings(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    base = Intent(task_type="chat")
+    assert _apply_intent_hint(base, "", {"code": TaskTypeConfig()}) is base
+
+    task_types = {
+        "alpha": TaskTypeConfig(),
+        "code": TaskTypeConfig(),
+        "zzz": TaskTypeConfig(),
+    }
+    hint = "".join(["CO", "DE"])
+    matched = _apply_intent_hint(base, hint, task_types)
+    assert matched.task_type == "code"
+
+    with caplog.at_level(logging.WARNING, logger="maistro.conduit"):
+        same1 = _apply_intent_hint(base, "unknown_hint", task_types)
+    assert same1 is base
+    assert any("alpha, code, zzz" in r.getMessage() for r in caplog.records)
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="maistro.conduit"):
+        same2 = _apply_intent_hint(base, "unknown_hint", None)
+    assert same2 is base
+    assert any("none configured" in r.getMessage() for r in caplog.records)
+
+
+async def test_route_request_keyword_only_message_scan_gate_errors_fallback_and_agent_errors(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    gate = FakeGate(blocked=False)
+    classifier = FakeClassifier()
+    echo_agent = FakeAgent()
+    other_agent = FakeAgent()
+    container = FakeContainer(gate=gate, classifier=classifier, agent=echo_agent)
+    container.agents = {"other": other_agent, "echo": echo_agent}
+    conduit = Conduit(container)  # type: ignore[arg-type]
+
+    # Keyword-only options on route_request
+    with pytest.raises(TypeError):
+        await conduit.route_request(_messages(), None)  # type: ignore[misc]
+
+    # Empty messages list and non-user roles (< "user" and > "user") return "No message provided."
+    assert (await conduit.route_request([]))["choices"][0]["message"][
+        "content"
+    ] == "No message provided."
+    no_user = await conduit.route_request(
+        [{"role": "assistant", "content": "a"}, {"role": "zzz", "content": "z"}]
+    )
+    assert no_user["choices"][0]["message"]["content"] == "No message provided."
+    assert DISPATCHED_AGENT_KEY not in no_user
+
+    # User message at index 0 followed by assistant at index 1 with non-interned "user" role
+    res_step = await conduit.route_request(
+        [
+            {"role": "".join(["us", "er"]), "content": "first message"},
+            {"role": "assistant", "content": "reply"},
+        ]
+    )
+    assert res_step[DISPATCHED_AGENT_KEY] == "echo"
+    assert echo_agent.handled is True
+    assert other_agent.handled is False
+
+    # Fallback when resolved agent is missing rebinds to first available agent
+    container.agents = {"fallback": other_agent}
+    res_fb = await conduit.route_request(_messages())
+    assert res_fb[DISPATCHED_AGENT_KEY] == "fallback"
+    assert other_agent.handled is True
+
+    # Empty agent roster returns "No agents available."
+    container.agents = {}
+    res_empty = await conduit.route_request(_messages())
+    assert res_empty["choices"][0]["message"]["content"] == "No agents available."
+    assert DISPATCHED_AGENT_KEY not in res_empty
+
+    # Gate exception fails closed with content_filter
+    class _ExplodingGate(FakeGate):
+        async def process_input(self, content: str, **kwargs: Any) -> GateResult:
+            raise RuntimeError("gate exploded")
+
+    container.gate = _ExplodingGate()
+    container.agents = {"echo": echo_agent}
+    res_gate_err = await conduit.route_request(_messages())
+    assert res_gate_err["choices"][0]["finish_reason"] == CONTENT_FILTER
+    assert "could not be screened" in res_gate_err["choices"][0]["message"]["content"]
+
+    # Agent exception is logged and re-raised
+    class _ExplodingAgent(FakeAgent):
+        async def handle(self, **kwargs: Any) -> dict[str, Any]:
+            raise RuntimeError("agent exploded")
+
+    container.gate = FakeGate(blocked=False)
+    container.agents = {"echo": _ExplodingAgent()}
+    caplog.clear()
+    with (
+        caplog.at_level(logging.ERROR, logger="maistro.conduit"),
+        pytest.raises(RuntimeError, match="agent exploded"),
+    ):
+        await conduit.route_request(_messages())
+    assert any("Agent echo failed" in r.getMessage() for r in caplog.records)

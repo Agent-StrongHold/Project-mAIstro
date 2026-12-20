@@ -1,13 +1,24 @@
 from __future__ import annotations
 
+import inspect
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from maistro_evolve import population as pop_mod
+from maistro_evolve.archive import (
+    CandidateArchive,
+    GovernanceDecision,
+    HistoricalRegressionBlocked,
+    RetentionReport,
+)
+from maistro_evolve.audit import GenomeAuditTrail
 from maistro_evolve.cycle import EvolutionConfig, EvolutionCycle
 from maistro_evolve.harness import EvalHarness
 from maistro_evolve.population import IslandPopulation, PopulationStore, migrate_islands
+from maistro_evolve.promotion import PromotionPolicy
 from maistro_evolve.tournament import EloTournament
 from maistro_evolve.types import DAGTopology, EvalWeights, NodeGenome, PipelineGenome
 
@@ -27,6 +38,7 @@ def _evidence(
     }
     genome.harness_params["objective_version"] = "objective-test"
     genome.harness_params["evidence_cycle"] = cycle
+    genome.harness_params["transfer_by_benchmark"] = {"proxy_ifeval": {"transfer": 0.1}}
     return genome
 
 
@@ -418,3 +430,289 @@ class TestCycleMarkers:
         store = PopulationStore()
         store.record_cycle_marker("finalize:node-1", {"status": "committed"})
         assert store.get_cycle_marker("finalize:node-2") is None
+
+
+class _MemoryAudit(GenomeAuditTrail):
+    def __init__(self, fail_on: str | None = None) -> None:
+        self.events: list[tuple[str, str, str]] = []
+        self.fail_on = fail_on
+
+    async def record(self, event: str, genome_id: str, detail: str = "") -> None:
+        if event == self.fail_on:
+            raise RuntimeError(f"audit fail: {event}")
+        self.events.append((event, genome_id, detail))
+
+
+class TestPopulationMutationContracts:
+    """Comprehensive mutation contracts for promotion, rollback, retention, culling, and islands."""
+
+    def test_champion_provenance_none_and_raw_promote_rollback_contracts(self) -> None:
+        store = PopulationStore()
+        assert store.champion_provenance() is None
+
+        # Keyword-only + default require_capability=True on _promote, keyword-only archive on promote_audited
+        sig_p = inspect.signature(PopulationStore._promote)
+        assert sig_p.parameters["require_capability"].kind is inspect.Parameter.KEYWORD_ONLY
+        assert sig_p.parameters["require_capability"].default is True
+        assert inspect.signature(PopulationStore.promote_audited).parameters["archive"].kind is (
+            inspect.Parameter.KEYWORD_ONLY
+        )
+
+        # _promote error paths: unknown, unapproved, capability gate failure
+        with pytest.raises(ValueError, match="unknown genome_id"):
+            store._promote("missing")
+
+        unapproved = _evidence(_genome("g_unapproved", fitness_score=0.9))
+        unapproved.approved_for_promotion = False
+        store.add(unapproved)
+        with pytest.raises(PermissionError, match="not been approved"):
+            store._promote("g_unapproved")
+
+        weak = _genome("g_weak", fitness_score=0.9)
+        weak.approved_for_promotion = True
+        weak.eval_scores = {"proxy_ifeval": 0.0}
+        store.add(weak)
+        with pytest.raises(PermissionError, match="correctness gates"):
+            store._promote("g_weak")
+        # require_capability=False bypasses capability gate (compensation path)
+        promoted_weak = store._promote("g_weak", require_capability=False)
+        assert promoted_weak.is_active is True
+        assert promoted_weak.rollback_target_id is None
+
+        # Promote g_mid -> re-promote with non-interned id -> promote g_aaa (<) -> promote g_zzz (>)
+        for gid in ("g_aaa", "g_mid", "g_zzz"):
+            g = _evidence(_genome(gid, fitness_score=0.9))
+            g.approved_for_promotion = True
+            store.add(g)
+
+        store._promote("g_mid")
+        assert store.get_active() is not None and store.get_active().id == "g_mid"
+        assert store.get("g_weak").is_active is False  # type: ignore[union-attr]
+
+        # Re-promoting already-active genome with fresh string must NOT deactivate+save previous (kills != -> is not)
+        save_states: list[bool] = []
+        orig_add = store.add
+
+        def spy_add(g: PipelineGenome) -> None:
+            save_states.append(g.is_active)
+            orig_add(g)
+
+        store.add = spy_add  # type: ignore[method-assign]
+        try:
+            store._promote("g_mid".encode("ascii").decode("ascii"))
+        finally:
+            store.add = orig_add  # type: ignore[method-assign]
+        assert store.get("g_mid").is_active is True  # type: ignore[union-attr]
+        assert save_states == [True]
+
+        # Promoting id < previous.id and id > previous.id deactivates previous & sets rollback_target_id
+        store._promote("g_aaa")
+        assert store.get("g_mid").is_active is False  # type: ignore[union-attr]
+        assert store.get("g_aaa").rollback_target_id == "g_mid"  # type: ignore[union-attr]
+
+        store._promote("g_zzz")
+        assert store.get("g_aaa").is_active is False  # type: ignore[union-attr]
+        assert store.get("g_zzz").rollback_target_id == "g_aaa"  # type: ignore[union-attr]
+
+        # _rollback: valid rollback, missing target, no rollback_target_id, no active
+        restored = store._rollback()
+        assert restored is not None and restored.id == "g_aaa"
+        assert store.get("g_zzz").is_active is False  # type: ignore[union-attr]
+        assert store.get("g_aaa").is_active is True  # type: ignore[union-attr]
+
+        # Target removed -> rollback returns None
+        store.remove("g_mid")
+        assert store._rollback() is None
+
+        # Active with rollback_target_id=None -> returns None
+        empty_store = PopulationStore()
+        assert empty_store._rollback() is None
+        solo = _evidence(_genome("solo", fitness_score=0.9))
+        solo.approved_for_promotion = True
+        empty_store.add(solo)
+        empty_store._promote("solo")
+        assert empty_store._rollback() is None
+
+    async def test_promote_audited_rollback_audited_and_retention(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        sort_keys_seen: list[bool] = []
+        orig_dumps = pop_mod.json.dumps
+
+        def spy_dumps(obj: object, **kwargs: object) -> str:
+            if "sort_keys" in kwargs:
+                sort_keys_seen.append(bool(kwargs["sort_keys"]))
+            return orig_dumps(obj, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(pop_mod.json, "dumps", spy_dumps)
+
+        store = PopulationStore()
+        audit = _MemoryAudit()
+
+        # Unknown candidate with no incumbent -> ValueError + sort_keys=True + incumbent_id=None
+        with pytest.raises(ValueError, match="unknown genome_id"):
+            await store.promote_audited("ghost", audit)
+        assert json.loads(audit.events[-1][2])["incumbent_id"] is None
+        assert sort_keys_seen[-1] is True
+
+        # Ineligible candidate with no incumbent -> PermissionError + sort_keys=True + incumbent_id=None
+        bad = _evidence(_genome("bad", fitness_score=0.8))
+        bad.approved_for_promotion = False
+        store.add(bad)
+        with pytest.raises(PermissionError):
+            await store.promote_audited("bad", audit)
+        assert json.loads(audit.events[-1][2])["incumbent_id"] is None
+        assert sort_keys_seen[-1] is True
+
+        # Compensation when commit fails with NO incumbent -> candidate deactivated
+        g1 = _evidence(_genome("g1", fitness_score=0.8))
+        g1.approved_for_promotion = True
+        store.add(g1)
+        with pytest.raises(RuntimeError, match="audit fail"):
+            await store.promote_audited("g1", _MemoryAudit(fail_on="promotion_committed"))
+        assert store.get("g1").is_active is False  # type: ignore[union-attr]
+
+        # Successful promotion with archive (empty -> "no prior proven set", no prior_archive_event)
+        archive = CandidateArchive()
+        monkeypatch.setattr(pop_mod, "evaluate_retention", lambda _s, _a, _c, _g: None)
+        await store.promote_audited("g1", audit, archive=archive)
+        assert store.get_active().id == "g1"  # type: ignore[union-attr]
+        assert store.last_promotion_record is not None
+        entries_g1 = archive.entries_for("g1")
+        assert "no prior proven set" in entries_g1[-1].detail
+        assert "prior_archive_event=" not in entries_g1[-1].detail
+
+        # Unknown & ineligible candidates WITH incumbent populate incumbent_id
+        with pytest.raises(ValueError):
+            await store.promote_audited("ghost2", audit, archive=archive)
+        assert json.loads(audit.events[-1][2])["incumbent_id"] == "g1"
+
+        with pytest.raises(PermissionError):
+            await store.promote_audited("bad", audit)
+        assert json.loads(audit.events[-1][2])["incumbent_id"] == "g1"
+
+        # Retention block -> records "blocked" and raises HistoricalRegressionBlocked;
+        # then governance override unlocks it and archive records "retention:" + "prior_archive_event=blocked"
+        g2 = _evidence(_genome("g2", fitness_score=0.95), score=0.95)
+        g2.approved_for_promotion = True
+        store.add(g2)
+        blocked_report = RetentionReport(
+            policy_mode="replay",
+            objective="obj-v1",
+            blocked=True,
+        )
+        monkeypatch.setattr(pop_mod, "evaluate_retention", lambda _s, _a, _c, _g: blocked_report)
+        with pytest.raises(HistoricalRegressionBlocked):
+            await store.promote_audited("g2", audit, archive=archive)
+        assert archive.latest_event("g2") == "blocked"
+
+        gov = GovernanceDecision(
+            decided_by="ops",
+            rationale="new objective",
+            new_objective="obj-v2",
+        )
+        await store.promote_audited("g2", audit, archive=archive, governance=gov)
+        entries_g2 = archive.entries_for("g2")
+        assert "retention:" in entries_g2[-1].detail
+        assert "prior_archive_event=blocked" in entries_g2[-1].detail
+
+        # Compensation when commit fails WITH incumbent whose capability scores later decayed
+        g2_active = store.get("g2")
+        assert g2_active is not None
+        g2_active.eval_scores = {"proxy_ifeval": 0.0}
+        store.add(g2_active)
+        g3 = _evidence(_genome("g3", fitness_score=0.99), score=0.99)
+        g3.approved_for_promotion = True
+        store.add(g3)
+        with pytest.raises(RuntimeError, match="audit fail"):
+            await store.promote_audited(
+                "g3",
+                _MemoryAudit(fail_on="promotion_committed"),
+                policy=PromotionPolicy(min_promotion_margin=0.0),
+            )
+        assert store.get("g2").is_active is True  # type: ignore[union-attr]
+        assert store.get("g3").is_active is False  # type: ignore[union-attr]
+
+        # rollback_audited: commit failure with target restores `before` and deactivates `target`
+        with pytest.raises(RuntimeError, match="audit fail"):
+            await store.rollback_audited(_MemoryAudit(fail_on="rollback_committed"))
+        assert store.get("g2").is_active is True  # type: ignore[union-attr]
+        assert store.get("g3").is_active is False  # type: ignore[union-attr]
+
+        # rollback_audited: success logs rollback with last_promotion_record and audits both ids
+        caplog.set_level("INFO", logger="maistro_evolve.population")
+        rb_audit = _MemoryAudit()
+        target = await store.rollback_audited(rb_audit)
+        assert target is not None and target.id == "g3"
+        assert rb_audit.events == [
+            ("rollback_attempt", "g2", ""),
+            ("rollback_committed", "g3", ""),
+        ]
+        assert "rollback to g3" in caplog.text
+
+        # rollback_audited with target=None and last_promotion_record!=None must not crash on `or`
+        solo_store = PopulationStore()
+        solo = _evidence(_genome("solo", fitness_score=0.9))
+        solo.approved_for_promotion = True
+        solo_store.add(solo)
+        await solo_store.promote_audited("solo", _MemoryAudit())
+        assert solo_store.last_promotion_record is not None
+        assert await solo_store.rollback_audited(_MemoryAudit()) is None
+        with pytest.raises(RuntimeError, match="audit fail"):
+            await solo_store.rollback_audited(_MemoryAudit(fail_on="rollback_committed"))
+
+        # rollback_audited on empty store records empty ids
+        empty_audit = _MemoryAudit()
+        assert await PopulationStore().rollback_audited(empty_audit) is None
+        assert empty_audit.events == [("rollback_attempt", "", ""), ("rollback_committed", "", "")]
+
+    def test_cull_bottom_min_one_island_defaults_force_assign_and_migrate_edge_cases(
+        self,
+    ) -> None:
+        # cull_bottom cutoff = max(1, int(2 * 0.01)) == 1 (not 2)
+        store = PopulationStore()
+        store.add(_genome("a", fitness_score=0.1))
+        store.add(_genome("b", fitness_score=0.9))
+        assert store.cull_bottom(0.01) == 1
+        assert store.get("b") is not None
+
+        # IslandPopulation default island_count=3, property, clamp max(1, 0)==1
+        ip_default = IslandPopulation()
+        assert ip_default.island_count == 3
+        assert IslandPopulation(island_count=0).island_count == 1
+
+        # assign with parent_a_id not in _primary falls back cleanly
+        orphan = _genome("orphan", parent_a_id="missing_parent")
+        iid = ip_default.assign(orphan)
+        assert iid in (0, 1, 2)
+
+        # force_assign idempotency & no duplicate append when already in island list
+        ip_default.force_assign("orphan", (iid + 1) % 3)
+        assert ip_default.home_island("orphan") == iid
+        ip_default._islands[0].append("pre_present")
+        ip_default.force_assign("pre_present", 0)
+        assert ip_default.get_members(0).count("pre_present") == 1
+
+        # migrate_islands: empty island 0 (continue not break), unscored/missing ids,
+        # 0.0 vs +0.5 (kills or 1.0 & and 0.0) and 0.0 vs -0.5 (kills or -1.0)
+        m_store = PopulationStore()
+        m_store.add(_genome("unscored", fitness_score=None))
+        m_store.add(_genome("zero1", fitness_score=0.0))
+        m_store.add(_genome("pos1", fitness_score=0.5))
+        m_store.add(_genome("zero2", fitness_score=0.0))
+        m_store.add(_genome("neg2", fitness_score=-0.5))
+
+        ip = IslandPopulation(island_count=3)
+        # Island 0 has only unscored + missing id -> best_id is None
+        ip.force_assign("unscored", 0)
+        ip.force_assign("dangling_missing", 0)
+        # Island 1 has 0.0 and 0.5 -> pos1 must win
+        ip.force_assign("zero1", 1)
+        ip.force_assign("pos1", 1)
+        # Island 2 has 0.0 and -0.5 -> zero2 must win
+        ip.force_assign("zero2", 2)
+        ip.force_assign("neg2", 2)
+
+        migrate_islands(ip, m_store)
+        assert "pos1" in ip.get_members(0) and "zero1" not in ip.get_members(0)
+        assert "zero2" in ip.get_members(0) and "neg2" not in ip.get_members(0)

@@ -169,7 +169,7 @@ export default function Quotas() {
 
   return (
     <div style={{ minHeight: "calc(100vh - 60px)" }}>
-      <PageHeader title="Quotas & Stats" subtitle={`${providerList.length} providers · ${modelList.length} models — track AI usage and costs`} helpHref="/docs#quotas" />
+      <PageHeader title="Quotas & Stats" subtitle={`${providerList.length} providers · ${modelList.length} models — track AI usage and costs`} />
       <Tabs tabs={[`Providers (${providerList.length})`, `Models (${modelList.length})`, "Outcomes (unmeasured)"]} active={tab} onChange={setTab} />
 
       {loading ? <LoadingSpinner /> : (

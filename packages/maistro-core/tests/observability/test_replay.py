@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
 from typing import Any
 
 import pytest
@@ -9,6 +10,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from maistro.observability.replay import (
+    AccessAuditRecord,
     InMemoryRecordStore,
     ReplayDivergenceError,
     ReplayEvent,
@@ -335,3 +337,44 @@ class TestReplaySession:
         for i, kind in enumerate(kinds):
             response = await session.next_response(kind, {"i": i, "seed": seed})  # type: ignore[arg-type]
             assert response == {"content": f"a{i}"}
+
+    async def test_replay_mutation_contracts(self) -> None:
+        # L37 & L50: frozen dataclasses
+        ev = make_event(0)
+        with pytest.raises(FrozenInstanceError):
+            ev.seq = 99  # type: ignore[misc]
+        audit_rec = AccessAuditRecord(trace_id="t", seq=0, accessor="a", reason="r")
+        with pytest.raises(FrozenInstanceError):
+            audit_rec.reason = "x"  # type: ignore[misc]
+
+        # L220: kind mismatch with recorded "tool" vs attempted "llm" ("tool" > "llm", kills NotEq_Lt)
+        # AND matching kind with non-interned str (kills NotEq_IsNot)
+        store = InMemoryRecordStore()
+        await store.record(make_event(0, kind="tool", args={"k": "v"}, response={"ok": True}))
+        s_kind = ReplaySession(store, "trace-1")
+        with pytest.raises(ReplayDivergenceError, match="kind"):
+            await s_kind.next_response("llm", {"k": "v"})
+
+        non_interned_tool = "".join(["to", "ol"])
+        assert await s_kind.next_response(non_interned_tool, {"k": "v"}) == {"ok": True}  # type: ignore[arg-type]
+
+        # L227 (event.request_hash != attempted_hash -> >): pick pair with recorded_hash < attempted_hash
+        args_a, args_b = {"v": 1}, {"v": 2}
+        if canonical_request_hash(args_a) > canonical_request_hash(args_b):
+            args_a, args_b = args_b, args_a
+        assert canonical_request_hash(args_a) < canonical_request_hash(args_b)
+        store_h = InMemoryRecordStore()
+        await store_h.record(make_event(0, args=args_a))
+        s_hash = ReplaySession(store_h, "trace-1")
+        with pytest.raises(ReplayDivergenceError):
+            await s_hash.next_response("llm", args_b)
+
+        # L212 (self._cursor >= len(events) -> is): 260 events so len(events) == 260 (outside [-5, 256] cache!)
+        big_store = InMemoryRecordStore()
+        for i in range(260):
+            await big_store.record(make_event(i, args={"i": i}, response={"n": i}))
+        s_big = ReplaySession(big_store, "trace-1")
+        for i in range(260):
+            assert await s_big.next_response("llm", {"i": i}) == {"n": i}
+        with pytest.raises(ReplayDivergenceError, match="exhausted"):
+            await s_big.next_response("llm", {"i": 260})

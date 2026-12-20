@@ -21,6 +21,11 @@ from fastmcp import FastMCP
 from pydantic import Field
 
 from maistro.tools.git.github import create_pr, get_pr, list_issues
+from maistro.tools.git.github_worksurface import (
+    GitHubWorksurfaceReadError,
+    fetch_issue_linked_prs,
+    fetch_pr_checks,
+)
 from maistro.tools.result import fail, ok
 from maistro.tools.sandbox.workspace import validate_workspace_path
 
@@ -969,3 +974,64 @@ async def github_list_issues(
     issues = await list_issues(repo, limit)
     summary = f"{len(issues)} open issue(s)" if issues else "No open issues"
     return ok(stdout=summary, issues=issues, issue_count=len(issues))
+
+
+@mcp.tool()
+async def github_list_linked_prs(
+    repo: str,
+    issue_number: Annotated[int, Field(ge=1)],
+) -> dict[str, Any]:
+    """Read-only governed discovery of PRs linked to a GitHub issue (#2808).
+
+    Separates explicit timeline/closing-keyword links from heuristic `#N`
+    mentions. Requires a configured read token via `GITHUB_TOKEN` (no write
+    scopes needed). Never executes arbitrary `gh` commands.
+    """
+    token = os.environ.get("GITHUB_TOKEN") or None
+    try:
+        linked = await fetch_issue_linked_prs(repo, issue_number, token=token)
+    except (ValueError, GitHubWorksurfaceReadError) as exc:
+        error_code = exc.kind if isinstance(exc, GitHubWorksurfaceReadError) else "invalid_repo"
+        return fail(
+            stdout=str(exc),
+            error_code=error_code,
+            recoverable=error_code in {"rate_limited", "timeout", "network_error"},
+            suggested_action="Verify repository binding and read-only GitHub token, then retry.",
+        )
+    serialized = [pr.model_dump(mode="json") for pr in linked]
+    return ok(
+        stdout=f"{len(serialized)} linked PR(s) for #{issue_number}",
+        linked_prs=serialized,
+        linked_pr_count=len(serialized),
+    )
+
+
+@mcp.tool()
+async def github_get_pr_checks(
+    repo: str,
+    head_sha: str,
+    expected_head_sha: str | None = None,
+) -> dict[str, Any]:
+    """Read-only governed check-run summary for an exact commit `head_sha` (#2808).
+
+    Quarantines stale-head check results if `expected_head_sha` does not match
+    and never reports zero check runs as passing.
+    """
+    token = os.environ.get("GITHUB_TOKEN") or None
+    try:
+        summary = await fetch_pr_checks(
+            repo,
+            head_sha,
+            token=token,
+            expected_head_sha=expected_head_sha,
+        )
+    except (ValueError, GitHubWorksurfaceReadError) as exc:
+        error_code = exc.kind if isinstance(exc, GitHubWorksurfaceReadError) else "invalid_input"
+        return fail(
+            stdout=str(exc),
+            error_code=error_code,
+            recoverable=error_code in {"rate_limited", "timeout", "network_error"},
+            suggested_action="Verify commit head SHA and read-only GitHub token, then retry.",
+        )
+    payload = summary.model_dump(mode="json")
+    return ok(stdout=f"{summary.overall_state} ({summary.total_count} check runs)", **payload)

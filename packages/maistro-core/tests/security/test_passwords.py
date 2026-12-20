@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import base64
+import secrets
+
 import pytest
 
+import maistro.security.passwords as passwords_mod
 from maistro.security.passwords import hash_password, needs_rehash, verify_password
 
 
@@ -302,3 +306,36 @@ class TestEveryDenialCostsTheSame:
         assert equal_cost_verify("correct horse battery", stored) is True
         assert equal_cost_verify("wrong", stored) is False
         assert spends == []
+
+
+def test_argon2_owasp_parameters_and_decoy_entropy(monkeypatch) -> None:
+    assert "PasswordHasher" not in vars(passwords_mod)
+
+    hasher = passwords_mod._hasher()
+    assert hasher.time_cost == 3
+    assert hasher.memory_cost == 65536
+    assert hasher.parallelism == 4
+    assert hasher.hash_len == 32
+    assert hasher.salt_len == 16
+
+    encoded = hash_password("correct horse battery")
+    parts = encoded.split("$")
+    assert parts[3] == "m=65536,t=3,p=4"
+    salt_bytes = base64.b64decode(parts[4] + "==")
+    digest_bytes = base64.b64decode(parts[5] + "==")
+    assert len(salt_bytes) == 16
+    assert len(digest_bytes) == 32
+
+    seen_nbytes: list[int] = []
+    real_token_urlsafe = secrets.token_urlsafe
+
+    def spy_token_urlsafe(nbytes: int | None = None) -> str:
+        assert nbytes is not None
+        seen_nbytes.append(nbytes)
+        return real_token_urlsafe(nbytes)
+
+    monkeypatch.setattr(secrets, "token_urlsafe", spy_token_urlsafe)
+    monkeypatch.setattr(passwords_mod, "_DECOY_HASH", None)
+    decoy = passwords_mod._decoy_hash()
+    assert decoy.startswith("$argon2")
+    assert seen_nbytes == [32]

@@ -146,6 +146,7 @@ async def _construct_runtime(settings: Settings) -> EmbeddedRuntime:
         # embedded Container is built from, or every governed model-egress
         # node refuses every Binding.
         model_bindings=settings.maistro_model_bindings,
+        evaluator_binding=settings.maistro_evaluator_binding,
     )
 
     # Bounded proactive discovery (#1051): the host's per-cycle context

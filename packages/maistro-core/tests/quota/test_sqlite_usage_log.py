@@ -4,14 +4,20 @@ in-memory sqlite3 DB (via aiosqlite) — no mocking needed."""
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections.abc import AsyncIterator
 from typing import Any
 
 import aiosqlite
 import pytest
 
+from maistro.quota import sqlite_usage_log as sqlite_usage_mod
 from maistro.quota.rate_profile import LimitUnit
-from maistro.quota.sqlite_usage_log import SqliteUsageLog
+from maistro.quota.sqlite_usage_log import (
+    _TOMBSTONE_WINDOW_S,
+    DEFAULT_PURGE_BATCH,
+    SqliteUsageLog,
+)
 from maistro.quota.usage_log import InMemoryUsageLog
 
 
@@ -624,3 +630,86 @@ async def test_retirement_by_identity_keeps_a_replicas_late_distinct_event(
     async with persist._operation_lock:
         cursor = await persist._conn.execute("SELECT COUNT(*) FROM usage_events")
         assert (await cursor.fetchone())[0] == 0
+
+
+async def test_sqlite_usage_log_mutation_contracts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # L123/L126/L268/L389 constants, keyword-only signatures, and exact defaults
+    assert _TOMBSTONE_WINDOW_S == 30 * 86_400.0
+    assert DEFAULT_PURGE_BATCH == 1_000
+    assert (
+        inspect.signature(SqliteUsageLog.purge_expired).parameters["before"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    sig_res = inspect.signature(SqliteUsageLog.restore)
+    assert sig_res.parameters["max_retention_s"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert sig_res.parameters["max_retention_s"].default == 86_400.0
+
+    async with aiosqlite.connect(":memory:") as conn:
+        persist = SqliteUsageLog(conn)
+        await persist.ensure_schema()
+
+        # L288 limit <= 0 rejects BOTH 0 and -1 (kills <= -1, == 0, < 0)
+        for bad_limit in (0, -1):
+            with pytest.raises(ValueError, match="positive"):
+                await persist.purge_expired(before=1_000.0, limit=bad_limit)
+
+        # L356 tombstone window uses `before - _TOMBSTONE_WINDOW_S` (kills / and //)
+        before = 10_000_000.0
+        cutoff = before - _TOMBSTONE_WINDOW_S
+        await conn.execute(
+            "INSERT INTO usage_retired_events (event_id, scope_key, timestamp) VALUES (?, ?, ?)",
+            ("old-tomb", "s", cutoff - 1.0),
+        )
+        await conn.execute(
+            "INSERT INTO usage_retired_events (event_id, scope_key, timestamp) VALUES (?, ?, ?)",
+            ("keep-tomb", "s", cutoff + 1.0),
+        )
+        await conn.commit()
+
+        # L387 publish_retention_table_health called with exact min_interval_s=0.0
+        pub_kwargs: list[dict[str, Any]] = []
+        orig_pub = sqlite_usage_mod.publish_retention_table_health
+
+        def _spy_pub(*a: Any, **kw: Any) -> Any:
+            pub_kwargs.append(dict(kw))
+            return orig_pub(*a, **kw)
+
+        monkeypatch.setattr(sqlite_usage_mod, "retention_health_probe_due", lambda _k: True)
+        monkeypatch.setattr(sqlite_usage_mod, "publish_retention_table_health", _spy_pub)
+
+        await persist.purge_expired(before=before)
+        assert pub_kwargs and pub_kwargs[-1]["min_interval_s"] == 0.0
+        cur = await conn.execute("SELECT event_id FROM usage_retired_events")
+        assert [r[0] for r in await cur.fetchall()] == ["keep-tomb"]
+
+        # L366 exception during purge rolls back cleanly (kills except BaseException replacer)
+        rolled_back = {"n": 0}
+
+        class _FailOnDelete:
+            def __init__(self, inner: aiosqlite.Connection) -> None:
+                self._inner = inner
+
+            async def execute(self, sql: str, params: Any = ()) -> Any:
+                if sql.startswith("DELETE FROM usage_events"):
+                    raise RuntimeError("disk full")
+                return await self._inner.execute(sql, params)
+
+            async def rollback(self) -> None:
+                rolled_back["n"] += 1
+                await self._inner.rollback()
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(self._inner, name)
+
+        log = InMemoryUsageLog()
+        log.record("s", input_tokens=5, now=100.0, event_id="ev-rb")
+        await persist.snapshot(log)
+
+        failing = SqliteUsageLog(_FailOnDelete(conn))  # type: ignore[arg-type]
+        with pytest.raises(RuntimeError, match="disk full"):
+            await failing.purge_expired(before=200.0)
+        assert rolled_back["n"] == 1
+        cur2 = await conn.execute("SELECT COUNT(*) FROM usage_events WHERE event_id = 'ev-rb'")
+        assert (await cur2.fetchone())[0] == 1

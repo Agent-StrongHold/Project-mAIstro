@@ -164,6 +164,9 @@ _PG_SCRATCH_TABLES = (
     # (#845) Host delegation grants carry deterministic test principals for the
     # same reason: a leftover valid grant would answer for the wrong test.
     "delegation_grants",
+    # (#2882) Workspace-scoped Workshop Agent delegation grants carry
+    # deterministic test agent principals and enforce one active grant per agent.
+    "canonical_workshop_agent_grants",
     "handler_invocations",
     "trigger_definitions",
     "event_log",
@@ -176,6 +179,10 @@ _PG_SCRATCH_TABLES = (
     # read a previous run's row. A regression that stopped `put` writing would
     # have been masked by data the fixture never cleared.
     "node_templates",
+    # Decision preference heads and feedback are keyed by fixed test user ids;
+    # a head left by one test would refuse the next test's first save as stale.
+    "decision_feedback_events",
+    "decision_preference_heads",
 )
 
 

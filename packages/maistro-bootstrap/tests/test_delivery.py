@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import inspect
+import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
 
+import maistro_bootstrap.delivery as delivery_mod
 from maistro_bootstrap.delivery import (
     pinned_images,
     render_image_pull_compose,
@@ -229,3 +232,49 @@ def test_materialize_survives_a_corrupted_delivery_artifact(tmp_path: Path) -> N
     materialize_install_artifacts(plan, target)
     assert "docker compose" in (target / "Makefile").read_text(encoding="utf-8")
     assert "docker compose" in (target / "install.sh").read_text(encoding="utf-8")
+
+
+def test_delivery_git_revision_rewrite_continue_and_makefile_mode_boundaries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Prebuilt service BEFORE built service uses continue (not break)
+    rewritten = render_image_pull_compose(
+        {"services": {"postgres": {"image": "pg:18"}, "app": {"build": "."}}},
+        {"app": "ghcr.io/maistro/app:1.0"},
+    )
+    assert rewritten["services"]["app"]["image"] == "ghcr.io/maistro/app:1.0"
+    assert "build" not in rewritten["services"]["app"]
+
+    # render_makefile: keyword-only base_compose_path, non-interned "image_pull" & mode < "image_pull"
+    assert (
+        inspect.signature(render_makefile).parameters["base_compose_path"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    pull_mk = render_makefile("".join(["image", "_pull"]), base_compose_path=None, revision="abc")
+    assert "compose.install.yml" in pull_mk
+    other_mk = render_makefile("aaa_mode", base_compose_path=None, revision="abc")
+    assert "compose.override.yml" in other_mk
+
+    # git_revision: text=True, timeout=10, returncode 0/1/-1, empty stdout, and OSError
+    seen_kwargs: list[dict[str, object]] = []
+
+    def _run_case(rc: int, stdout: str):
+        def _fake_run(*args, **kwargs):
+            seen_kwargs.append(kwargs)
+            return subprocess.CompletedProcess(args, rc, stdout=stdout, stderr="")
+
+        monkeypatch.setattr(delivery_mod.subprocess, "run", _fake_run)
+        return delivery_mod.git_revision(tmp_path)
+
+    assert _run_case(0, "deadbeef\n") == "deadbeef"
+    assert seen_kwargs[-1]["text"] is True
+    assert seen_kwargs[-1]["timeout"] == 10
+    assert _run_case(0, "   \n") is None
+    assert _run_case(1, "deadbeef\n") is None
+    assert _run_case(-1, "deadbeef\n") is None
+
+    def _raise_oserror(*args, **kwargs):
+        raise OSError("git missing")
+
+    monkeypatch.setattr(delivery_mod.subprocess, "run", _raise_oserror)
+    assert delivery_mod.git_revision(tmp_path) is None
