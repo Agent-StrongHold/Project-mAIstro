@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from maistro.tools.reversibility import (
@@ -15,10 +17,11 @@ from maistro.tools.reversibility_registry import ReversibilityRegistry
 
 class TestRegistration:
     def test_internal_tool_no_compensator_succeeds(self) -> None:
+        reg = ToolRegistration(name="read_file", reversibility=ToolReversibility.INTERNAL)
+        with pytest.raises(FrozenInstanceError):
+            reg.name = "other"  # type: ignore[misc]
         registry = ReversibilityRegistry()
-        registry.register(
-            ToolRegistration(name="read_file", reversibility=ToolReversibility.INTERNAL)
-        )
+        registry.register(reg)
         assert registry.reversibility_of("read_file") == ToolReversibility.INTERNAL
 
     def test_irreversible_tool_no_compensator_succeeds(self) -> None:

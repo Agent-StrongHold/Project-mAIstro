@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from maistro_ext_harness.cli import main
+from maistro_ext_harness import cli as cli_mod
+from maistro_ext_harness.cli import _read_signing_key, build_parser, main
+from maistro_ext_harness.report import CaseStatus
 
 
 def _cli(*args: str) -> subprocess.CompletedProcess[str]:
@@ -403,3 +407,103 @@ class TestVerifyCertificationCommand:
         captured = capsys.readouterr()
         assert "INVALID" in captured.err
         assert "verification failed" in captured.err
+
+
+class TestCliMutationHardening:
+    def test_required_subcommands_and_flags_reject_missing_inputs(self) -> None:
+        parser = build_parser()
+        for bad_argv in (
+            [],
+            ["run"],
+            ["certify", "--artifact", "a.whl"],
+            ["certify", "--path", "."],
+            ["verify-certification", "--artifact", "a.whl"],
+            ["verify-certification", "--report", "r.json"],
+        ):
+            with pytest.raises(SystemExit):
+                parser.parse_args(bad_argv)
+
+    def test_read_signing_key_dash_identity_and_ordering(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        # Non-interned "-" reads stdin (kills L188 == -> is).
+        monkeypatch.setattr(sys, "stdin", io.StringIO("deadbeef\n"))
+        non_interned_dash = Path("".join(["", "-"]))
+        assert (
+            _read_signing_key(
+                argparse.Namespace(signing_key=None, signing_key_file=non_interned_dash)
+            )
+            == "deadbeef"
+        )
+
+        # Path string lexicographically < "-" ("!" has ord 33 < 45) reads file, NOT stdin (kills L188 == -> <=).
+        bang = tmp_path / "!"
+        bang.write_text("filekey\n", encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        assert (
+            _read_signing_key(argparse.Namespace(signing_key=None, signing_key_file=Path("!")))
+            == "filekey"
+        )
+
+    def test_main_dispatch_exact_command_names_and_skip_line_filtering(
+        self,
+        conforming_extension: Path,
+        certifiable: tuple[Path, Path],
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        root, wheel = certifiable
+        # Non-interned "certify" dispatches to _certify (kills L277 == -> is).
+        assert main(["".join(["cer", "tify"]), "--path", str(root), "--artifact", str(wheel)]) == 0
+        # Non-interned "verify-certification" dispatches to _verify (kills L279 == -> is).
+        verify_called: list[list[str]] = []
+        monkeypatch.setattr(cli_mod, "_verify", lambda a: verify_called.append(a) or 0)
+        assert (
+            main(["".join(["verify", "-certification"]), "--report", "r", "--artifact", "a"]) == 0
+        )
+        assert verify_called and verify_called[0][0] == "verify-certification"
+
+        # Unknown command < "certify" ("a_bad") does NOT dispatch to _certify (kills L277 == -> <=).
+        monkeypatch.setattr(
+            cli_mod,
+            "_certify",
+            lambda _a: (_ for _ in ()).throw(AssertionError("unexpected _certify")),
+        )
+        monkeypatch.setattr(
+            cli_mod,
+            "_verify",
+            lambda _a: (_ for _ in ()).throw(AssertionError("unexpected _verify")),
+        )
+        with pytest.raises(SystemExit):
+            main(["a_bad"])
+        # Unknown command > "verify-certification" ("zzz_bad") does NOT dispatch to _verify (kills L279 == -> >=).
+        with pytest.raises(SystemExit):
+            main(["zzz_bad"])
+
+        # _run prints SKIP ONLY for CaseStatus.SKIPPED, NOT for PASSED or FAILED (kills L265 mutants).
+        fake_report = SimpleNamespace(
+            passed_count=1,
+            failed=[SimpleNamespace(subject="ext", case_id="c-fail", detail="boom")],
+            skipped=[SimpleNamespace(subject="ext", case_id="c-skip", detail="waived")],
+            contract_version="1",
+            harness_version="1",
+            cases=[
+                SimpleNamespace(
+                    status=CaseStatus.PASSED, subject="ext", case_id="c-pass", detail="ok"
+                ),
+                SimpleNamespace(
+                    status=CaseStatus.FAILED, subject="ext", case_id="c-fail", detail="boom"
+                ),
+                SimpleNamespace(
+                    status=CaseStatus.SKIPPED, subject="ext", case_id="c-skip", detail="waived"
+                ),
+            ],
+            write_json=lambda _p: None,
+        )
+        monkeypatch.setattr(cli_mod, "run_conformance", lambda _req: fake_report)
+        capsys.readouterr()
+        rc = main(["run", "--path", str(conforming_extension)])
+        out = capsys.readouterr().out
+        assert rc == 1
+        skip_lines = [line for line in out.splitlines() if line.startswith("SKIP ")]
+        assert skip_lines == ["SKIP ext:c-skip - waived"]

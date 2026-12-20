@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from datetime import UTC, datetime
 from typing import Any
 
@@ -14,6 +15,7 @@ from maistro.capabilities.invocation import (
     Invocation,
     InvocationExecutionService,
     InvocationStatus,
+    StaleInvocationUpdate,
     UnsafeEffectRetry,
 )
 from maistro.capabilities.invocation_store import SqliteInvocationStore
@@ -1024,3 +1026,214 @@ async def test_claim_releases_the_write_lock_when_something_unexpected_raises(tm
 
         # Proof the lock was released: this write would block otherwise.
         await store.create(_invocation(resolved, "inv-after"))
+
+
+@pytest.mark.asyncio
+async def test_invocation_store_mutation_contracts(tmp_path) -> None:
+    # L275/L306 keyword-only signatures
+    assert (
+        inspect.signature(SqliteInvocationStore.list_effect).parameters["run_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(SqliteInvocationStore.list_ambiguous).parameters["stale_before"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    async with aiosqlite.connect(tmp_path / "mut.db") as conn:
+        store = SqliteInvocationStore(conn)
+        await store.ensure_schema()
+        _binding, resolved = _binding_and_resolved()
+
+        # L134/L166 create: empty effect_scope falls back to node_run_id (kills or -> and) AND returns deep copy
+        orig_req = {"nested": [1]}
+        inv1 = _invocation(resolved, "inv-1", effect_key="k1", effect_scope="", request=orig_req)
+        created = await store.create(inv1)
+        assert created.request is not orig_req
+        created.request["nested"].append(99)
+        assert inv1.request == {"nested": [1]}
+
+        with pytest.raises(UnsafeEffectRetry):
+            await store.create(
+                _invocation(resolved, "inv-1-dup-scope", effect_key="k1", effect_scope="")
+            )
+
+        # L158 create catches sqlite3.IntegrityError on duplicate invocation_id (different effect_key)
+        with pytest.raises(UnsafeEffectRetry):
+            await store.create(_invocation(resolved, "inv-1", effect_key="k-different"))
+
+        # L163 create rolls back on unexpected BaseException
+        orig_rv = store._row_values
+
+        def _boom_rv(_inv: Invocation) -> tuple[object, ...]:
+            raise KeyboardInterrupt("abort-create")
+
+        store._row_values = _boom_rv  # type: ignore[method-assign]
+        try:
+            with pytest.raises(KeyboardInterrupt):
+                await store.create(_invocation(resolved, "inv-kb", effect_key="k-kb"))
+        finally:
+            store._row_values = orig_rv  # type: ignore[method-assign]
+        assert conn.in_transaction is False
+
+        # L174 get() returns None for missing and exact Invocation for present
+        assert await store.get("does-not-exist") is None
+        fetched = await store.get("inv-1")
+        assert fetched is not None and fetched.invocation_id == "inv-1"
+
+        # L191/L194/L200/L203/L209 save(): advance revision 0->1->2->3->4 (at 3->4 every binary op on +1 differs!),
+        # verify deep=True, verify KeyError on missing, StaleInvocationUpdate on stale
+        cur = created
+        while cur.revision < 3:
+            cur = await store.save(cur)
+        assert cur.revision == 3
+        cur.request = {"nested": [10]}
+        saved4 = await store.save(cur)
+        assert saved4.revision == 4
+        assert saved4.request is not cur.request
+        saved4.request["nested"].append(20)
+        assert cur.request == {"nested": [10]}
+        reloaded4 = await store.get("inv-1")
+        assert reloaded4 is not None and reloaded4.revision == 4
+
+        with pytest.raises(KeyError):
+            await store.save(_invocation(resolved, "inv-never-created", effect_key="k-none"))
+        with pytest.raises(StaleInvocationUpdate):
+            await store.save(cur)
+
+        # L245/L271 claim(): returns deep copy on fresh claim, raises UnsafeEffectRetry when existing is CREATED (< FAILED)
+        claim_req = {"nested": [7]}
+        inv_c = _invocation(resolved, "inv-claim-1", effect_key="k-claim", request=claim_req)
+        claimed = await store.claim(inv_c)
+        assert claimed.request is not claim_req
+        claimed.request["nested"].append(8)
+        assert inv_c.request == {"nested": [7]}
+
+        with pytest.raises(UnsafeEffectRetry):
+            await store.claim(_invocation(resolved, "inv-claim-2", effect_key="k-claim"))
+
+        # L318-L325 list_ambiguous boundary matrix around stale_before = t0
+        t0 = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
+        t0_eq = datetime(
+            2026, 6, 1, 12, 0, 0, tzinfo=UTC
+        )  # distinct object, equal value (kills is / is not)
+        t_old = datetime(2026, 6, 1, 11, 59, 0, tzinfo=UTC)
+        t_new = datetime(2026, 6, 1, 12, 1, 0, tzinfo=UTC)
+
+        # 1. UNKNOWN with fresh created_at > t0 -> MUST be included
+        await store.create(
+            _invocation(
+                resolved,
+                "amb-unk",
+                effect_key="amb-1",
+                status=InvocationStatus.UNKNOWN,
+                created_at=t_new,
+                finished_at=t_new,
+            )
+        )
+        # 2. RUNNING with started_at == t0_eq (and old created_at) -> MUST be included (kills <, is)
+        await store.create(
+            _invocation(
+                resolved,
+                "amb-run-eq",
+                effect_key="amb-2",
+                status=InvocationStatus.RUNNING,
+                created_at=t_old,
+                started_at=t0_eq,
+            )
+        )
+        # 3. RUNNING with started_at < t0 -> MUST be included (kills ==, >, >=)
+        await store.create(
+            _invocation(
+                resolved,
+                "amb-run-old",
+                effect_key="amb-3",
+                status=InvocationStatus.RUNNING,
+                created_at=t_old,
+                started_at=t_old,
+            )
+        )
+        # 4. RUNNING with started_at > t0 AND created_at < t0 -> MUST NOT be included (kills started_at and created_at, and->or, !=)
+        await store.create(
+            _invocation(
+                resolved,
+                "amb-run-fresh",
+                effect_key="amb-4",
+                status=InvocationStatus.RUNNING,
+                created_at=t_old,
+                started_at=t_new,
+            )
+        )
+        # 5. CREATED with started_at=None, created_at < t0 -> MUST be included
+        await store.create(
+            _invocation(
+                resolved,
+                "amb-cr-old",
+                effect_key="amb-5",
+                status=InvocationStatus.CREATED,
+                created_at=t_old,
+                started_at=None,
+            )
+        )
+        # 6. CREATED with started_at=None, created_at > t0 -> MUST NOT be included
+        await store.create(
+            _invocation(
+                resolved,
+                "amb-cr-fresh",
+                effect_key="amb-6",
+                status=InvocationStatus.CREATED,
+                created_at=t_new,
+                started_at=None,
+            )
+        )
+
+        amb_ids = {i.invocation_id for i in await store.list_ambiguous(stale_before=t0)}
+        assert {"amb-unk", "amb-run-eq", "amb-run-old", "amb-cr-old"}.issubset(amb_ids)
+        assert "amb-run-fresh" not in amb_ids
+        assert "amb-cr-fresh" not in amb_ids
+
+        # L134 effect_scope or node_run_id: two invocations with SAME effect_scope and DIFFERENT node_run_id
+        # must conflict on effect_scope (kills `or -> and` which would look up node_run_id instead!)
+        inv_s1 = _invocation(
+            resolved,
+            "scope-1",
+            effect_key="ek-scope",
+            node_run_id="nr-a",
+            effect_scope="shared-scope",
+            status=InvocationStatus.RUNNING,
+        )
+        await store.create(inv_s1)
+        inv_s2 = _invocation(
+            resolved,
+            "scope-2",
+            effect_key="ek-scope",
+            node_run_id="nr-b",
+            effect_scope="shared-scope",
+            status=InvocationStatus.CREATED,
+        )
+        with pytest.raises(UnsafeEffectRetry):
+            await store.create(inv_s2)
+
+        # Reverse L134 kill: inv_s3 has (effect_scope="", node_run_id="nr-rev"), inv_s4 has
+        # (effect_scope="distinct-scope", node_run_id="nr-rev") -> MUST succeed (whereas `or -> and`
+        # looks up "nr-rev" and falsely raises UnsafeEffectRetry!)
+        await store.create(
+            _invocation(
+                resolved,
+                "scope-rev-1",
+                effect_key="ek-rev",
+                node_run_id="nr-rev",
+                effect_scope="",
+                status=InvocationStatus.RUNNING,
+            )
+        )
+        await store.create(
+            _invocation(
+                resolved,
+                "scope-rev-2",
+                effect_key="ek-rev",
+                node_run_id="nr-rev",
+                effect_scope="distinct-scope",
+                status=InvocationStatus.CREATED,
+            )
+        )

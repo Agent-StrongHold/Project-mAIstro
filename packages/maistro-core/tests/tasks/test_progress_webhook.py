@@ -10,6 +10,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
+import maistro.tasks.progress_webhook as progress_webhook_mod
 from maistro.agents.types import CodeOutput, ConductorOutput
 from maistro.tasks.models import TaskCreate, TaskResponse, TaskStatus
 from maistro.tasks.progress_webhook import (
@@ -161,3 +162,53 @@ async def test_task_runner_emits_webhook_snapshots() -> None:
     assert "coding" in statuses
     assert "completed" in statuses
     assert payloads[-1].status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_progress_webhook_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L30 & L31: ConductorProgressPayload default steps_total == 0 and steps_completed == 0
+    default_payload = ConductorProgressPayload(task_id="t1", status="queued")
+    assert default_payload.steps_total == 0
+    assert default_payload.steps_completed == 0
+
+    # L60: keyword-only __init__ parameters
+    with pytest.raises(TypeError):
+        ProgressWebhookNotifier("http://example.test/hook")  # type: ignore[misc]
+
+    # L74: default shared client requested with exact timeout=5.0
+    seen_timeouts: list[float] = []
+    dummy_client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(200)))
+
+    def fake_get_shared_client(*, timeout: float = 0.0) -> httpx.AsyncClient:
+        seen_timeouts.append(timeout)
+        return dummy_client
+
+    monkeypatch.setattr(progress_webhook_mod, "get_shared_client", fake_get_shared_client)
+    shared_notifier = ProgressWebhookNotifier(post_url="http://example.test/hook")
+    assert seen_timeouts == [5.0]
+    assert shared_notifier._owns_client is False
+    # L73 & L93: aclose must NOT close non-owned client
+    await shared_notifier.aclose()
+    assert not dummy_client.is_closed
+    # And when _owns_client is True, aclose MUST close it (kills L93 AddNot)
+    shared_notifier._owns_client = True
+    await shared_notifier.aclose()
+    assert dummy_client.is_closed
+
+    # L89: notify failure logs with exc_info=True
+    log_calls: list[dict[str, Any]] = []
+
+    async def fake_adebug(event: str, **kwargs: Any) -> None:
+        log_calls.append({"event": event, **kwargs})
+
+    monkeypatch.setattr(progress_webhook_mod.logger, "adebug", fake_adebug)
+
+    def boom(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down", request=request)
+
+    err_client = httpx.AsyncClient(transport=httpx.MockTransport(boom))
+    err_notifier = ProgressWebhookNotifier(post_url="http://example.test/hook", client=err_client)
+    await err_notifier.notify(default_payload)
+    await err_client.aclose()
+    assert len(log_calls) == 1
+    assert log_calls[0]["exc_info"] is True

@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 
 import pytest
 
 import maistro_rsi.selfbranch as selfbranch
 from maistro_rsi.quarantine import QuarantineVerdict, diff_sha256
-from maistro_rsi.selfbranch import new_attempt, paths_touched_by_diff, run_self_branch_attempt
+from maistro_rsi.selfbranch import (
+    SelfBranchResult,
+    _default_pr_body,
+    _repo_slug,
+    _resolve_source_pin,
+    new_attempt,
+    paths_touched_by_diff,
+    run_self_branch_attempt,
+)
 
 
 class FakeSandbox:
@@ -836,3 +845,133 @@ class TestDefaultPrBodyIsEvidenceDerived:
         unattested = QuarantineVerdict(cleared=True, requires_adversarial_review=False, flags=())
         body = await self._body(0, quarantine_verdict=unattested)
         assert "none is claimed" in body
+
+
+async def test_selfbranch_mutation_contracts(
+    patch_git_ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # L104 tests_passed with negative exit_code == -1 is False (kills <= 0)
+    a0 = new_attempt("https://github.com/org/repo", "pytest")
+    assert (
+        SelfBranchResult(attempt=a0, test_exit_code=-1, test_output="", diff="").tests_passed
+        is False
+    )
+
+    # L110/L153/L154 keyword-only parameters + open_pr default False + L116 run_id len == 10
+    assert (
+        inspect.signature(new_attempt).parameters["base_branch"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    sig_run = inspect.signature(run_self_branch_attempt)
+    assert sig_run.parameters["open_pr"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert sig_run.parameters["open_pr"].default is False
+    assert len(a0.branch_name.split("/")[1]) == 10
+
+    # L265 _repo_slug extracts last 2 path components
+    assert _repo_slug("https://github.com/my-org/my-repo.git") == "my-org/my-repo"
+
+    # L294 _default_pr_body keeps exact last 2000 chars of test_output
+    long_out = "A" * 500 + "B" * 2000
+    body = _default_pr_body(a0, long_out, 0, "p" * 40, None)
+    assert "A" not in body
+    assert ("B" * 2000) in body
+
+    # L143 _resolve_source_pin fails on success=False with commit OR success=True with empty commit
+    monkeypatch.setattr(
+        selfbranch, "git_remote_tip", lambda url: _async_val({"success": False, "commit": "abc"})
+    )
+    pin, err = await _resolve_source_pin(a0)
+    assert pin is None and err is not None
+
+    monkeypatch.setattr(
+        selfbranch, "git_remote_tip", lambda url: _async_val({"success": True, "commit": ""})
+    )
+    pin, err = await _resolve_source_pin(a0)
+    assert pin is None and err is not None
+
+    # L182 pin resolution failure yields test_exit_code == 1
+    res_nopin = await run_self_branch_attempt(FakeSandbox(), "/tmp/w", a0, _noop_patch)
+    assert res_nopin.test_exit_code == 1 and res_nopin.error is not None
+
+    # L188/L191 clone failure conditions: ok=False with exit_code=0, exit_code=-1, exit_code=1;
+    # and empty dict {} (default ok=True, exit_code=0) succeeds
+    a_pin = new_attempt("https://github.com/org/repo", "pytest", commit="c" * 40)
+    for bad_clone in (
+        {"ok": False, "exit_code": 0},
+        {"ok": True, "exit_code": -1},
+        {"ok": True, "exit_code": 1},
+    ):
+        monkeypatch.setattr(
+            selfbranch, "git_clone", lambda u, w, commit=None, _c=bad_clone: _async_val(_c)
+        )
+        res_bad = await run_self_branch_attempt(FakeSandbox(), "/tmp/w", a_pin, _noop_patch)
+        assert res_bad.test_exit_code == 1 and res_bad.error is not None
+
+    # Capture L200 checkout=True, L214 add_all=True, L217 timeout=900, L230/L244/L246 logger.ainfo
+    monkeypatch.setattr(selfbranch, "git_clone", lambda u, w, commit=None: _async_val({}))
+    branch_kwargs: list[dict[str, object]] = []
+    commit_kwargs: list[dict[str, object]] = []
+    exec_timeouts: list[int] = []
+    log_calls: list[dict[str, object]] = []
+
+    async def _cap_branch(w: str, b: str, **kw: object) -> dict[str, object]:
+        branch_kwargs.append(dict(kw))
+        return {"ok": True}
+
+    async def _cap_commit(w: str, msg: str, **kw: object) -> dict[str, object]:
+        commit_kwargs.append(dict(kw))
+        return {"ok": True}
+
+    async def _cap_ainfo(event: str, **kw: object) -> None:
+        log_calls.append(dict(kw))
+
+    class _SpySandbox(FakeSandbox):
+        async def exec(self, command, timeout=60):
+            exec_timeouts.append(timeout)
+            return await super().exec(command, timeout=timeout)
+
+    monkeypatch.setattr(selfbranch, "git_branch", _cap_branch)
+    monkeypatch.setattr(selfbranch, "git_commit", _cap_commit)
+    monkeypatch.setattr(selfbranch.logger, "ainfo", _cap_ainfo)
+
+    async def _cleared(diff: str, paths: tuple[str, ...]) -> QuarantineVerdict:
+        return QuarantineVerdict(
+            cleared=True,
+            requires_adversarial_review=False,
+            flags=(),
+            diff_sha256=diff_sha256(diff),
+        )
+
+    # exit_code == 0 -> opens PR, logs tests_passed=True, opened_pr=True
+    r_ok = await run_self_branch_attempt(
+        _SpySandbox((0, "ok")),
+        "/tmp/w",
+        a_pin,
+        _noop_patch,
+        open_pr=True,
+        quarantine_check=_cleared,
+    )
+    assert r_ok.pr_url is not None
+    assert branch_kwargs[-1]["checkout"] is True
+    assert commit_kwargs[-1]["add_all"] is True
+    assert exec_timeouts[-1] == 900
+    assert log_calls[-1]["tests_passed"] is True
+    assert log_calls[-1]["opened_pr"] is True
+
+    # exit_code == 1 and -1 -> does NOT open PR, logs tests_passed=False, opened_pr=False
+    for bad_rc in (1, -1):
+        r_fail = await run_self_branch_attempt(
+            _SpySandbox((bad_rc, "fail")),
+            "/tmp/w",
+            a_pin,
+            _noop_patch,
+            open_pr=True,
+            quarantine_check=_cleared,
+        )
+        assert r_fail.pr_url is None
+        assert log_calls[-1]["tests_passed"] is False
+        assert log_calls[-1]["opened_pr"] is False
+
+
+async def _async_val(val: dict[str, object]) -> dict[str, object]:
+    return val

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from maistro.graph.strategy import (
     STRATEGY_REGISTRY,
     CoderStrategy,
     ConductorStrategy,
+    HarnessStrategy,
+    NodeStrategy,
     PlannerStrategy,
     PMStrategy,
     ReviewerStrategy,
@@ -19,6 +23,7 @@ from maistro.graph.types import (
     CodeOutput,
     GraphBlackboard,
     GraphTask,
+    HarnessOutput,
     OptimizationSignal,
     PlanOutput,
     PMRoleOutput,
@@ -281,3 +286,78 @@ class TestGetStrategy:
     def test_get_strategy_unknown_string_raises(self) -> None:
         with pytest.raises(ValueError, match="No strategy registered"):
             get_strategy("not_a_real_role")
+
+
+class TestStrategyMutationContracts:
+    def test_protocol_and_property_decorators(self) -> None:
+        assert isinstance(PlannerStrategy(), NodeStrategy)
+        assert isinstance(NodeStrategy.role, property)
+        assert isinstance(NodeStrategy.output_type, property)
+
+    def test_coder_multi_subtask_numbering_and_three_files_score(self) -> None:
+        strategy = CoderStrategy()
+        plan = PlanOutput(
+            summary="two steps",
+            subtasks=[
+                SubTask(title="first", description="d1"),
+                SubTask(title="second", description="d2"),
+            ],
+        )
+        prompt = strategy.build_user_prompt(_task(), _board(), plan, None, None)
+        assert "1. first: d1" in prompt
+        assert "2. second: d2" in prompt
+        assert (
+            strategy.score_output(
+                CodeOutput(files_changed=["a.py", "b.py", "c.py"], tests_added=True)
+            )
+            == 5.0
+        )
+
+    def test_scout_uses_last_optimization_history_entry(self) -> None:
+        strategy = ScoutStrategy()
+        first = OptimizationSignal(node_metrics=[], weakest_node="planner", total_runs=1)
+        second = OptimizationSignal(node_metrics=[], weakest_node="reviewer", total_runs=2)
+        board = _board(optimization_history=[first, second])
+        prompt = strategy.build_user_prompt(_task(), board, None, None, None)
+        assert "weakest node was reviewer" in prompt
+        assert "planner" not in prompt
+
+    def test_pm_strategy_source_exact_equality(self) -> None:
+        strategy = PMStrategy(AgentRole.RESEARCH)
+        non_interned_llm = "".join(["l", "l", "m"])
+        assert (
+            strategy.score_output(
+                PMRoleOutput(capability="poll_jira", summary="x" * 80, source=non_interned_llm)
+            )
+            == 1.0
+        )
+        assert (
+            strategy.score_output(
+                PMRoleOutput(capability="poll_jira", summary="x" * 80, source="heuristic")
+            )
+            == 0.0
+        )
+
+    def test_harness_strategy_prompt_score_and_blackboard(self) -> None:
+        strategy = HarnessStrategy()
+        prompt_with = strategy.build_user_prompt(
+            _task(constraints=["no network"]), _board(), None, None, None
+        )
+        assert "- no network" in prompt_with
+        prompt_without = strategy.build_user_prompt(_task(), _board(), None, None, None)
+        assert "Constraints:\nNone" in prompt_without
+
+        assert (
+            strategy.score_output(
+                HarnessOutput(actions=[{"a": 1}, {"a": 2}, {"a": 3}], summary="done")
+            )
+            == 4.0
+        )
+        assert strategy.score_output(HarnessOutput(actions=[{"a": 1}, {"a": 2}], summary="")) == 2.0
+        assert strategy.score_output(CodeOutput()) == 0.0
+
+        board = _board()
+        updated = strategy.update_blackboard(HarnessOutput(summary="did it"), board)
+        assert updated.node_annotations["harness"] == "did it"
+        assert strategy.update_blackboard(HarnessOutput(summary=""), board) is board
+        assert strategy.update_blackboard(SimpleNamespace(summary="fake"), board) is board  # type: ignore[arg-type]

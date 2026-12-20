@@ -501,7 +501,15 @@ def _agent_config(settings: Settings) -> AgentConfig:
         # `model_bindings:` YAML declarations must reach this config or every
         # `llm.summarize` node refuses every Binding in production.
         model_bindings=_model_bindings(),
+        evaluator_binding=_evaluator_binding(),
     )
+
+
+def _evaluator_binding() -> str:
+    yaml_config = settings_module.get_yaml_config()
+    if isinstance(yaml_config, settings_module.MaistroYamlConfig):
+        return yaml_config.evaluator_binding
+    return str(getattr(yaml_config, "evaluator_binding", "") or "")
 
 
 def _security_config() -> SecurityConfig:

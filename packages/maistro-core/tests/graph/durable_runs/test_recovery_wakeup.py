@@ -113,9 +113,12 @@ class _FailingRunStore:
 
 
 def _record(run_id: str, status: RunStatus, resume_at: datetime | None):
+    # `run.provenance` mirrors the canonical Run model (#2882's resumption
+    # authority probe reads it before anything else); a record without it is
+    # not a shape production ever produces.
     return SimpleNamespace(
         run_id=run_id,
-        run=SimpleNamespace(status=status),
+        run=SimpleNamespace(status=status, provenance={}),
         resume_at=resume_at,
     )
 

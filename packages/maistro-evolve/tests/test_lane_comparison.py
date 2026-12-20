@@ -10,7 +10,10 @@ docs/specs/SPEC-282-self-generated-curriculum.md.
 
 from __future__ import annotations
 
+import inspect
+from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -21,6 +24,11 @@ from maistro_evolve.lane_comparison import (
     CURRICULUM_ENABLED_LANE,
     EXTERNAL_ONLY_LANE,
     LaneBudget,
+    LaneComparisonReport,
+    LaneMeasurement,
+    _refusal_counts,
+    _render,
+    _verdict,
     compare_lanes,
 )
 from maistro_evolve.types import DAGTopology, EvalWeights, NodeGenome, PipelineGenome
@@ -269,3 +277,72 @@ class TestLaneBudget:
             LaneBudget(generation_rounds=0)
         with pytest.raises(ValueError, match="generation_rounds"):
             LaneBudget(generation_rounds=-2)
+
+
+def test_lane_comparison_mutation_contracts() -> None:
+    # L59/L72/L80/L98 frozen dataclasses + generation_rounds == 1 allowed
+    budget = LaneBudget(generation_rounds=1)
+    with pytest.raises(FrozenInstanceError):
+        budget.generation_rounds = 2  # type: ignore[misc]
+    ext = LaneMeasurement(
+        lane="external-only",
+        capability=0.5,
+        fitness_total=0.5,
+        passed_hard_gate=True,
+        cost_probes={"shared": 1, "ext_only": 2},
+    )
+    with pytest.raises(FrozenInstanceError):
+        ext.capability = 0.9  # type: ignore[misc]
+    cur = LaneMeasurement(
+        lane="curriculum-enabled",
+        capability=0.5,
+        fitness_total=0.5,
+        passed_hard_gate=True,
+        cost_probes={"shared": 3},
+        failures={"refused_by/g1": 2},
+    )
+    rep = LaneComparisonReport(
+        external_only=ext,
+        curriculum_enabled=cur,
+        capability_delta=0.0,
+        capability_verdict="no improvement",
+        admission_yield=0.5,
+    )
+    with pytest.raises(FrozenInstanceError):
+        rep.capability_delta = 1.0  # type: ignore[misc]
+
+    # L150 _refusal_counts increments past 1 (1+1=2 kills |1=1 and ^1=0)
+    rej = SimpleNamespace(outcomes=[SimpleNamespace(executed=True, passed=False, gate="g1")])
+    counts = _refusal_counts(SimpleNamespace(rejected=[rej, rej], proposer_errors=[]))  # type: ignore[arg-type]
+    assert counts == {"refused_by/g1": 2}
+
+    # L159 _verdict(nan) == "no improvement" kills < 0 -> != 0
+    assert _verdict(float("nan")) == "no improvement"
+
+    # L168/L188/L190/L192 _render shared + ext_only keys and with/without failures
+    rendered = _render(rep, 1)
+    assert "shared: external_only=1 curriculum_enabled=3" in rendered
+    assert "ext_only: external_only=2 curriculum_enabled=0" in rendered
+    assert "curriculum-lane failures:\n    refused_by/g1: 2" in rendered
+
+    rep_clean = LaneComparisonReport(
+        external_only=ext,
+        curriculum_enabled=LaneMeasurement(
+            lane="curriculum-enabled",
+            capability=0.5,
+            fitness_total=0.5,
+            passed_hard_gate=True,
+            cost_probes={"shared": 3},
+            failures={},
+        ),
+        capability_delta=0.0,
+        capability_verdict="no improvement",
+        admission_yield=0.5,
+    )
+    assert "curriculum-lane failures: none recorded" in _render(rep_clean, 1)
+
+    # L207 compare_lanes keyword-only propose
+    assert (
+        inspect.signature(compare_lanes).parameters["propose"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )

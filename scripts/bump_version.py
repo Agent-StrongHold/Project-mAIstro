@@ -193,9 +193,8 @@ _INTERPKG_SITES = [
     # was only a failure because this list said one was expected.
     _interpkg_dep("packages/maistro-server/pyproject.toml", "maistro-core[llm]"),
     _interpkg_dep("packages/maistro-turing/pyproject.toml", "maistro-core"),
-    _interpkg_dep("packages/maistro-rsi/pyproject.toml", "maistro-core[llm]"),
+    _interpkg_dep("packages/maistro-rsi/pyproject.toml", "maistro-core[llm,builders]"),
     _interpkg_dep("packages/maistro-rsi/pyproject.toml", "maistro-evolve"),
-    _interpkg_dep("packages/maistro-rsi/pyproject.toml", "maistro-bootstrap"),
     _interpkg_dep("packages/maistro-design/pyproject.toml", "maistro-core"),
     _interpkg_dep("packages/maistro-design/pyproject.toml", "maistro-canvas"),
     # Sibling lower bounds introduced with the central SSRF outbound guard:

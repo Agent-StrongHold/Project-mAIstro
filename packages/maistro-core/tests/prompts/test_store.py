@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+
 import pytest
 
 from maistro.prompts.store import InMemoryPromptManager
@@ -102,3 +104,36 @@ class TestUpsertAndGet:
         await manager.upsert("agent.foo", "v1", user_id="u1")
         content = await manager.get("agent.foo")
         assert content == "v1"
+
+    @pytest.mark.asyncio
+    async def test_prompt_store_version_numbering_label_and_kwonly_contracts(self) -> None:
+        # Keyword-only API boundaries
+        assert (
+            inspect.signature(InMemoryPromptManager.get).parameters["label"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+        assert (
+            inspect.signature(InMemoryPromptManager.get_with_config).parameters["label"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+        assert (
+            inspect.signature(InMemoryPromptManager.upsert).parameters["config"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+
+        # Sequential version numbering 1 -> 2 -> 3 -> next=4 (kills +2/^1/<<1/%1/>>1/-1)
+        manager = InMemoryPromptManager()
+        await manager.upsert("p", "v1", label=None)
+        assert None not in manager._labels["p"]
+        await manager.upsert("p", "v2")
+        await manager.upsert("p", "v3")
+        assert sorted(manager._versions["p"]) == [1, 2, 3]
+        assert manager._next_version["p"] == 4
+
+        # Second upsert does NOT backfill "production" when it was removed (kills version >= 1 & or)
+        manager2 = InMemoryPromptManager()
+        await manager2.upsert("q", "v1", label="staging")
+        assert manager2._labels["q"]["production"] == 1
+        del manager2._labels["q"]["production"]
+        await manager2.upsert("q", "v2", label="staging")
+        assert "production" not in manager2._labels["q"]

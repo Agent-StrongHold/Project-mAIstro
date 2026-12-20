@@ -55,7 +55,7 @@ export default function Evolution() {
 
   return (
     <div style={{ padding: 24, maxWidth: 1200 }}>
-      <PageHeader title="Evolution Engine" subtitle={`Automatically improve agents over time using genetic algorithms${canRunEvolution ? "" : " · admin role required for runs"}`} helpHref="/docs#evolution" />
+      <PageHeader title="Evolution Engine" subtitle={`Automatically improve agents over time using genetic algorithms${canRunEvolution ? "" : " · admin role required for runs"}`} />
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
         <div style={{ display: "flex", gap: 8 }}>
           {(["overview", "population", "tournament"] as const).map((t) => (

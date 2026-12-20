@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from maistro.security.task_policy import InMemoryTaskAcceptancePolicy
+from maistro.security.task_policy import InMemoryTaskAcceptancePolicy, TaskAcceptancePolicy
 
 
 def test_task_creation_allowed_by_default() -> None:
@@ -115,4 +115,51 @@ def test_check_budget_multiple_dimensions_fail_independently() -> None:
             wall_clock_seconds=99999,
         )
         is False
+    )
+
+
+def test_task_acceptance_policy_protocol_and_all_tier_boundaries() -> None:
+    policy = InMemoryTaskAcceptancePolicy()
+    assert isinstance(policy, TaskAcceptancePolicy)
+
+    expected_tiers = [
+        ("P0", 10.0, 300, 200_000, 0),
+        ("P1", 5.0, 600, 150_000, 1),
+        ("P2", 20.0, 3600, 100_000, 2),
+        ("P3", 10.0, 1800, 75_000, 3),
+        ("P4", 50.0, 7200, 50_000, 4),
+        ("P5", 100.0, 14400, 25_000, 5),
+    ]
+    for tier, max_cost, max_seconds, base_tokens, priority in expected_tiers:
+        max_tokens = base_tokens / math.log2(priority + 2)
+        # Strictly below limit passes (kills > -> != on all three checks)
+        assert (
+            policy.check_budget(
+                "u1",
+                tier,
+                token_budget=max_tokens - 0.5,
+                cost_budget=max_cost - 0.5,
+                wall_clock_seconds=max_seconds - 0.5,
+            )
+            is True
+        )
+        # At exact limit passes (kills N -> N - 1)
+        assert (
+            policy.check_budget(
+                "u1",
+                tier,
+                token_budget=max_tokens,
+                cost_budget=max_cost,
+                wall_clock_seconds=max_seconds,
+            )
+            is True
+        )
+        # Slightly above each limit fails (kills N -> N + 1 and bitwise priority+2 mutants)
+        assert policy.check_budget("u1", tier, token_budget=max_tokens + 0.1) is False
+        assert policy.check_budget("u1", tier, cost_budget=max_cost + 0.1) is False
+        assert policy.check_budget("u1", tier, wall_clock_seconds=max_seconds + 0.1) is False
+
+    # Fallback base_tokens=100_000 for an unconfigured tier
+    assert math.isclose(
+        policy._calculate_token_budget("P6"), 100_000 / math.log2(8), rel_tol=0.0, abs_tol=1e-9
     )

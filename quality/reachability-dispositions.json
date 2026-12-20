@@ -318,6 +318,18 @@
         "maistro.graph.executor",
         "maistro.graph.run"
       ]
+    },
+    {
+      "id": "decision-preference-learning-unwired",
+      "subsystem": "Shared contracts and config",
+      "disposition": "CONNECT",
+      "rationale": "ADR-121626-ebe5 / SPEC-121626-6522: the nightly preference refit (maistro.decisions.refit, maistro.decisions.nightly) and the PostgreSQL preference store have tests but no caller. Nothing schedules the refit, and the PreferenceStore protocol cannot yet enumerate the users a scheduler would visit; the Workspace service (services.decision_routing) holds an in-memory store, so no running path constructs the PostgreSQL one. SPEC-121626-6522 AC-5 and AC-6 are declared unproven for this reason. CONNECT rather than LIBRARY: these are owed wiring, not a published surface. The persistence module sits under the Relational persistence row of the matrix; it is grouped here with the refit it serves.",
+      "root": "maistro.container wiring a durable PreferenceStore for services.decision_routing, and a scheduled refit driver started from the Workspace service lifespan (SPEC-121626-6522 AC-5, AC-6)",
+      "modules": [
+        "maistro.decisions.nightly",
+        "maistro.decisions.refit",
+        "maistro.persistence.pg_decision_preferences"
+      ]
     }
   ]
 }

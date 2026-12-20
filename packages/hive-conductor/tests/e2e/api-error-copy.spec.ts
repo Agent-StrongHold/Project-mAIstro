@@ -42,22 +42,22 @@ test.afterAll(async () => {
 });
 
 test("a failed request with no backend detail shows a human sentence, not a bare status or route", async () => {
-  await page.route("**/v1/work-items*", async (route) => {
+  await page.route("**/v1/capabilities/approvals*", async (route) => {
     if (route.request().method() !== "GET") return route.continue();
     // No `detail` field -- the case that used to fall back to the raw
     // status code as the entire user-facing message.
     await route.fulfill({ status: 500, json: { error: "internal" } });
   });
 
-  await page.goto("/work-items", { waitUntil: "domcontentloaded" });
-  const toast = page.getByRole("status").filter({ hasText: /./ });
-  await expect(toast).toBeVisible({ timeout: 15000 });
-  const text = (await toast.textContent()) ?? "";
+  await page.goto("/approvals", { waitUntil: "domcontentloaded" });
+  const alert = page.getByRole("alert").filter({ hasText: /./ }).first();
+  await expect(alert).toBeVisible({ timeout: 15000 });
+  const text = (await alert.textContent()) ?? "";
 
-  expect(text).not.toContain("/v1/work-items");
+  expect(text).not.toContain("/v1/capabilities/approvals");
   expect(text.trim()).not.toBe("500");
   expect(text).not.toMatch(/^500$/);
   expect(text.toLowerCase()).toContain("try again");
 
-  await page.unroute("**/v1/work-items*");
+  await page.unroute("**/v1/capabilities/approvals*");
 });

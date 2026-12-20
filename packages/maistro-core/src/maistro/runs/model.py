@@ -114,6 +114,11 @@ class _FrozenDict(dict[Any, Any]):
     setdefault = _deny
     update = _deny
 
+    # Python calls this hook for |=. As with _FrozenList.__iadd__, the
+    # mutating operator always raises even though ordinary union succeeds.
+    def __ior__(self, _other: object, /) -> Self:  # type: ignore[misc]  # noqa: V103
+        raise TypeError("AttemptResult evidence is immutable")
+
     def popitem(self) -> tuple[Any, Any]:
         raise TypeError("AttemptResult evidence is immutable")
 

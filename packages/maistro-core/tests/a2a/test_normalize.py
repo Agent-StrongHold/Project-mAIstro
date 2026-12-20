@@ -11,6 +11,8 @@ Each test names the acceptance criterion it pins (issue #960):
 
 from __future__ import annotations
 
+import inspect
+from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -335,3 +337,88 @@ def test_progress_history_is_capped() -> None:
         )
     assert len(history) == PROGRESS_HISTORY_LIMIT
     assert history[-1]["detail"] == f"tick {PROGRESS_HISTORY_LIMIT + 9}"
+
+
+def test_normalize_frozen_dataclasses_properties_kwonly_and_duplicate_boundaries() -> None:
+    assert PROGRESS_HISTORY_LIMIT == 20
+
+    # All 6 dataclasses are frozen=True
+    rs = RemoteState(outcome="completed")
+    truth = Truth(status="running", terminal=False)
+    sd = decide_settlement("cancelled", truth)
+    rd = decide_retry("working", boundary_crossed=True)
+    cp = decide_cancellation(remote_acknowledged=True)
+    obs, _ = record_progress(
+        [], raw_state="working", receipt="r1", detail="d1", observed_at=_observation_at(0)
+    )
+    for obj, field, val in [
+        (rs, "progress", True),
+        (truth, "terminal", True),
+        (sd, "applies", False),
+        (rd, "reason", "x"),
+        (cp, "reason", "x"),
+        (obs, "duplicate", True),
+    ]:
+        with pytest.raises(FrozenInstanceError):
+            setattr(obj, field, val)
+
+    # is_unknown @property and `outcome is None and not progress`
+    assert RemoteState().is_unknown is True
+    assert RemoteState(progress=True).is_unknown is False
+    assert RemoteState(outcome="completed", progress=False).is_unknown is False
+
+    # revoked maps to cancelled=True, and cancelled settlement reason differs from plain failed
+    assert normalize_remote_state("revoked").cancelled is True
+    assert "cancelled" in sd.reason
+    plain_failed = decide_settlement("failed", truth)
+    assert "cancelled" not in plain_failed.reason
+
+    # Keyword-only API boundaries
+    assert (
+        inspect.signature(decide_retry).parameters["boundary_crossed"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(record_progress).parameters["raw_state"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # Duplicate checks compare against history[-1] (not history[0]) with exact == (not is/>=/<=)
+    _, h1 = record_progress(
+        [], raw_state="submitted", receipt="r0", detail="d0", observed_at=_observation_at(0)
+    )
+    _, h2 = record_progress(
+        h1,
+        raw_state="mmm_state",
+        receipt="mmm_rcpt",
+        detail="mmm_det",
+        observed_at=_observation_at(1),
+    )
+    # Matching history[0] (not history[-1]) must NOT be marked duplicate (kills -1 -> -0 / not 1)
+    re_first, _ = record_progress(
+        h2, raw_state="submitted", receipt="r0", detail="d0", observed_at=_observation_at(2)
+    )
+    assert re_first.duplicate is False
+
+    # Non-interned exact match against history[-1] IS duplicate (kills all three == -> is)
+    exact_dup, _ = record_progress(
+        h2,
+        raw_state="".join(["mmm_", "state"]),
+        receipt="".join(["mmm_", "rcpt"]),
+        detail="".join(["mmm_", "det"]),
+        observed_at=_observation_at(2),
+    )
+    assert exact_dup.duplicate is True
+
+    # Single-field differences (< and >) are NOT duplicate (kills all >= and <=)
+    for raw_state, receipt, detail in [
+        ("aaa_state", "mmm_rcpt", "mmm_det"),
+        ("mmm_state", "aaa_rcpt", "mmm_det"),
+        ("mmm_state", "zzz_rcpt", "mmm_det"),
+        ("mmm_state", "mmm_rcpt", "aaa_det"),
+        ("mmm_state", "mmm_rcpt", "zzz_det"),
+    ]:
+        diff_obs, _ = record_progress(
+            h2, raw_state=raw_state, receipt=receipt, detail=detail, observed_at=_observation_at(2)
+        )
+        assert diff_obs.duplicate is False

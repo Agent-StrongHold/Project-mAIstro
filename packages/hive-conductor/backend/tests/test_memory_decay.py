@@ -314,3 +314,71 @@ class TestObservability:
 
         assert status["enabled"] is True
         assert status["state"] == "stopped"
+
+    async def test_mutation_hardening_boundaries_and_error_fallbacks(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # L44: _resolve_episodic_store catches RuntimeError from get_engine and returns None.
+        monkeypatch.setattr(
+            "services.engine.get_engine",
+            lambda: (_ for _ in ()).throw(RuntimeError("engine down")),
+        )
+        assert decay_mod._resolve_episodic_store() is None
+
+        # L55 & L68: start_memory_decay(settings=None) reads get_settings(); running driver does NOT warn.
+        _patch_store(monkeypatch, await _seeded_store())
+        _patch_settings(monkeypatch, memory_decay_interval_s=1)
+        with caplog.at_level(logging.WARNING):
+            driver = await decay_mod.start_memory_decay()
+        assert driver.enabled is True
+        assert "memory_decay_not_running" not in caplog.text
+
+        # L96/L98: failing _driver.status() returns unavailable with enabled=False.
+        monkeypatch.setattr(
+            driver,
+            "status",
+            lambda: (_ for _ in ()).throw(RuntimeError("status failed")),
+        )
+        assert decay_mod.memory_decay_status() == {"enabled": False, "state": "unavailable"}
+        await decay_mod.stop_memory_decay()
+
+        # L68: disabled driver (started=False, enabled=False) does NOT log memory_decay_not_running.
+        caplog.clear()
+        _patch_settings(monkeypatch, memory_decay_interval_s=0)
+        with caplog.at_level(logging.WARNING):
+            await decay_mod.start_memory_decay()
+        assert "memory_decay_not_running" not in caplog.text
+        await decay_mod.stop_memory_decay()
+
+        # L108-L111: pre-start status exact intervals 1, 0, -1 (kills >1, >-1, >=0, !=0, <=1, <=-1, ==0, <0, ticks).
+        _patch_settings(monkeypatch, memory_decay_interval_s=1)
+        assert decay_mod.memory_decay_status() == {
+            "enabled": True,
+            "state": "stopped",
+            "interval_s": 1.0,
+            "ticks": 0,
+            "last_tick": None,
+        }
+        _patch_settings(monkeypatch, memory_decay_interval_s=0)
+        assert decay_mod.memory_decay_status() == {
+            "enabled": False,
+            "state": "disabled",
+            "interval_s": 0.0,
+            "ticks": 0,
+            "last_tick": None,
+        }
+        _patch_settings(monkeypatch, memory_decay_interval_s=-1)
+        assert decay_mod.memory_decay_status() == {
+            "enabled": False,
+            "state": "disabled",
+            "interval_s": -1.0,
+            "ticks": 0,
+            "last_tick": None,
+        }
+
+        # L105/L106: get_settings() error returns unavailable with enabled=False.
+        monkeypatch.setattr(
+            "config.get_settings",
+            lambda: (_ for _ in ()).throw(RuntimeError("settings broken")),
+        )
+        assert decay_mod.memory_decay_status() == {"enabled": False, "state": "unavailable"}

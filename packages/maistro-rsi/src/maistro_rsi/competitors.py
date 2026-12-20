@@ -18,7 +18,7 @@ class Competitor:
 
     ``reasoning_effort`` (reasoning-model effort level) and ``temperature``
     (non-reasoning sampling) are mutually exclusive at the LLM callable — see
-    ``maistro_bootstrap.builders.responses_callable.LiteLLMCallable`` — a
+    ``maistro.builders.responses_callable.LiteLLMCallable`` — a
     competitor may carry either, both (reasoning_effort wins), or neither.
 
     ``label`` and ``prompt`` are excluded from equality so two competitors with the

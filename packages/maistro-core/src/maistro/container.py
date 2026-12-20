@@ -865,38 +865,11 @@ class Container:
                 dispatch_pending=True,
             )
 
-        # Working memory (#776): the turn's Run names its Workspace, so the
-        # graph-backed context block is projected from that Workspace's own
-        # projection and from nowhere else. It rides in as a system message
-        # ahead of the turn — never a user turn, so it is not Warden-scanned
-        # as input, not session-transcribed, and never replaces the client's
-        # message shape. It is context for the answering agent only: the
-        # Conduit passes it around the gate scan and the classifier, so
-        # projected memory neither becomes scanned input nor reclassifies the
-        # turn (#142). Degradation is rendered into the block, so the agent
-        # sees the state of its working memory instead of a confident blank;
-        # durable truth is untouched either way.
-        working_block = await working_memory_context_message(
-            self.working_memory, run.workspace_id, messages
-        )
-        context_messages = (working_block,) if working_block is not None else ()
-
-        async def _dispatch() -> dict[str, Any]:
-            dispatched: dict[str, Any] = await self.conduit.route_request(
-                messages,
-                auth=auth,
-                session_id=session_id,
-                intent_hint=intent_hint,
-                context_messages=context_messages,
-                # The Run names this turn for the session store, so a second
-                # Attempt under the same Run appends nothing rather than
-                # writing the user's message again (#327, ADR-083026-5fab).
-                turn_id=run.run_id,
-            )
-            return dispatched
-
         try:
-            result: dict[str, Any] = await self._execute_chat_turn(run, messages, _dispatch)
+            dispatch = await self._prepare_chat_dispatch(
+                run, messages, auth=auth, session_id=session_id, intent_hint=intent_hint
+            )
+            result: dict[str, Any] = await self._execute_chat_turn(run, messages, dispatch)
         except ChatDispatchUnrecorded as exc:
             # The turn was answered and the spine could not say so (#1108). The
             # answer goes back as it is -- never through a second dispatch --
@@ -953,6 +926,48 @@ class Container:
         # through the canonical spine.
         result["run_id"] = run.run_id
         return result
+
+    async def _prepare_chat_dispatch(
+        self,
+        run: Run,
+        messages: list[dict[str, Any]],
+        *,
+        auth: Any,
+        session_id: str | None,
+        intent_hint: str,
+    ) -> ChatDispatch:
+        """Project context once before starting any physical Attempt."""
+        # Working memory (#776): the turn's Run names its Workspace, so the
+        # graph-backed context block is projected from that Workspace's own
+        # projection and from nowhere else. It rides in as a system message
+        # ahead of the turn — never a user turn, so it is not Warden-scanned
+        # as input, not session-transcribed, and never replaces the client's
+        # message shape. It is context for the answering agent only: the
+        # Conduit passes it around the gate scan and the classifier, so
+        # projected memory neither becomes scanned input nor reclassifies the
+        # turn (#142). Degradation is rendered into the block, so the agent
+        # sees the state of its working memory instead of a confident blank;
+        # durable truth is untouched either way.
+        working_block = await working_memory_context_message(
+            self.working_memory, run.workspace_id, messages
+        )
+        context_messages = (working_block,) if working_block is not None else ()
+
+        async def _dispatch() -> dict[str, Any]:
+            dispatched: dict[str, Any] = await self.conduit.route_request(
+                messages,
+                auth=auth,
+                session_id=session_id,
+                intent_hint=intent_hint,
+                context_messages=context_messages,
+                # The Run names this turn for the session store, so a second
+                # Attempt under the same Run appends nothing rather than
+                # writing the user's message again (#327, ADR-083026-5fab).
+                turn_id=run.run_id,
+            )
+            return dispatched
+
+        return _dispatch
 
     def _require_auth_while_armed(self, auth: Any) -> None:
         """Refuse an unauthenticated turn while a caller-keyed control is armed.

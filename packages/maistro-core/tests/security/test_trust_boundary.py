@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import time
 
+import maistro.security.trust_boundary as trust_boundary_mod
 from maistro.security.trust_boundary import (
+    DEFAULT_GRANT_TTL_SECONDS,
+    MAX_TASK_DESCRIPTION_CHARS,
     Action,
     PermissionGrant,
     TaskSpec,
@@ -169,3 +172,77 @@ class TestCreateGrantForTask:
         assert check_permission(grant, Action.EXECUTE, command="pytest tests/")
         assert check_permission(grant, Action.EXECUTE, command="ruff check src/")
         assert check_permission(grant, Action.EXECUTE, command="git status")
+
+
+class TestTrustBoundaryMutationHardening:
+    def test_permission_grant_defaults_deny_execute_and_compute_exact_expiry_and_id(
+        self, monkeypatch
+    ) -> None:
+        seen_sizes: list[int] = []
+        real_secure_id = trust_boundary_mod.secure_id
+
+        def spy_secure_id(nbytes: int) -> str:
+            seen_sizes.append(nbytes)
+            return real_secure_id(nbytes)
+
+        monkeypatch.setattr(trust_boundary_mod.time, "time", lambda: 1_000_000.0)
+        monkeypatch.setattr(trust_boundary_mod, "secure_id", spy_secure_id)
+
+        grant = PermissionGrant(grantee="agent-1")
+        assert grant.can_execute is False
+        assert grant.expires_at == 1_000_000.0 + DEFAULT_GRANT_TTL_SECONDS
+        assert seen_sizes == [6]
+        assert grant.grant_id.startswith("grant-1000000-")
+
+        task_grant = create_grant_for_task("agent-1", "/workspace/app", ttl_seconds=120)
+        assert task_grant.expires_at == 1_000_120.0
+
+    def test_description_at_exact_max_input_is_allowed(self) -> None:
+        spec = TaskSpec(task_id="t1", description="a" * MAX_TASK_DESCRIPTION_CHARS)
+        assert spec.validate_spec() == []
+        over = TaskSpec(task_id="t1", description="a" * (MAX_TASK_DESCRIPTION_CHARS + 1))
+        assert len(over.validate_spec()) == 1
+
+    def test_expiry_exact_boundary_and_action_dispatch_edges(self, monkeypatch) -> None:
+        monkeypatch.setattr(trust_boundary_mod.time, "time", lambda: 1000.0)
+        grant = PermissionGrant(
+            grantee="coder",
+            read_paths=["/workspace/**"],
+            write_paths=["/workspace/**"],
+            can_execute=False,
+            expires_at=1000.0,
+        )
+        # Exact boundary time.time() == expires_at is not expired.
+        assert check_permission(grant, Action.READ, path="/workspace/a.py") is True
+        # Action.EXECUTE ("execute" < "read" < "write") with path must not match READ/WRITE branches.
+        assert check_permission(grant, Action.EXECUTE, path="/workspace/a.py") is False
+        # Missing path on READ/WRITE must fall through to default-deny False.
+        exec_grant = PermissionGrant(
+            grantee="coder",
+            read_paths=["/workspace/**"],
+            write_paths=["/workspace/**"],
+            can_execute=True,
+            allowed_commands=[r"^pytest\b"],
+            expires_at=2000.0,
+        )
+        assert check_permission(exec_grant, Action.READ, path=None) is False
+        assert check_permission(exec_grant, Action.WRITE, path=None) is False
+        # Lexicographically smaller ("delete" < "execute") and larger ("zz_op" > "write") unknown actions return False.
+        assert check_permission(exec_grant, "delete", path="/workspace/a.py") is False  # type: ignore[arg-type]
+        assert check_permission(exec_grant, "zz_op", path="/workspace/a.py") is False  # type: ignore[arg-type]
+        # Non-interned equal strings verify value equality (==) rather than identity (is).
+        read_str = "".join(["r", "e", "a", "d"])
+        write_str = "".join(["w", "r", "i", "t", "e"])
+        exec_str = "".join(["e", "x", "e", "c", "u", "t", "e"])
+        assert check_permission(exec_grant, read_str, path="/workspace/a.py") is True  # type: ignore[arg-type]
+        assert check_permission(exec_grant, write_str, path="/workspace/a.py") is True  # type: ignore[arg-type]
+        assert check_permission(exec_grant, exec_str, command="pytest -q") is True  # type: ignore[arg-type]
+        # Execute with command=None or empty allowed_commands falls back to grant.can_execute (True).
+        assert check_permission(exec_grant, Action.EXECUTE, command=None) is True
+        unrestricted_exec = PermissionGrant(
+            grantee="coder",
+            can_execute=True,
+            allowed_commands=[],
+            expires_at=2000.0,
+        )
+        assert check_permission(unrestricted_exec, Action.EXECUTE, command="any-cmd") is True

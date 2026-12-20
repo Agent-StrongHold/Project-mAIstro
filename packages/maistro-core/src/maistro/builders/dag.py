@@ -40,6 +40,7 @@ human-escalation stage remains reachable).
 
 from __future__ import annotations
 
+from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
@@ -49,11 +50,17 @@ from maistro.builders.graph_executor import (
     CanonicalGraphPipelineExecutor,
     PipelineDispatcher,
 )
+from maistro.builders.verifier import (
+    VerificationParseError,
+    VerificationReport,
+    VerificationVerdict,
+    parse_verification_result,
+)
 from maistro.graph.node import IterationBudget
 from maistro.graph.types import AgentRole, GraphConfig, GraphEdge, NodeConfig
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping
+    from collections.abc import Awaitable, Callable
 
     from maistro.graph.durable_runs.protocol import DurableRunStore
     from maistro.runs.store import RunStore
@@ -172,6 +179,130 @@ def review_gate(
         max_iterations=max_iterations,
         exhausted=exhausted,
         graph_condition="review.approved is False",
+    )
+
+
+def _verdict_from_str(text: str) -> VerificationVerdict | None:
+    stripped = text.strip()
+    if not stripped:
+        return None
+    if "MAISTRO_RESULT" in stripped:
+        try:
+            return parse_verification_result(stripped).verdict
+        except VerificationParseError:
+            return None
+    try:
+        return VerificationVerdict(stripped)
+    except ValueError:
+        return None
+
+
+def _verdict_from_mapping(data: Mapping[str, Any]) -> VerificationVerdict | None:
+    if data.get("tampered") is True:
+        return VerificationVerdict.BLOCKED
+    raw_verdict = data.get("verdict")
+    if not isinstance(raw_verdict, str):
+        return None
+    try:
+        return VerificationVerdict(raw_verdict.strip())
+    except ValueError:
+        return None
+
+
+def _extract_verdict(result: StageResult, *, key: str) -> VerificationVerdict | None:
+    """Resolve a typed :class:`VerificationVerdict` from context or output, fail-closed."""
+    candidate = result.context.get(key)
+    if candidate is None:
+        return _verdict_from_str(result.output)
+    if isinstance(candidate, VerificationReport):
+        return VerificationVerdict.BLOCKED if candidate.tampered else candidate.verdict
+    if isinstance(candidate, VerificationVerdict):
+        return candidate
+    if isinstance(candidate, Mapping):
+        return _verdict_from_mapping(candidate)
+    if isinstance(candidate, str):
+        return _verdict_from_str(candidate)
+    return None
+
+
+def _record_review_state(
+    context: Mapping[str, Any],
+    *,
+    verdict: VerificationVerdict | None,
+    awaiting_human_review: bool,
+    reason: str = "",
+) -> None:
+    if not isinstance(context, MutableMapping):
+        return
+    context["verification_verdict"] = verdict.value if verdict is not None else None
+    context["awaiting_human_review"] = awaiting_human_review
+    if awaiting_human_review:
+        context["awaiting_human_review_reason"] = reason
+    else:
+        context.pop("awaiting_human_review_reason", None)
+
+
+def verdict_gate(
+    *,
+    key: str = "verification_report",
+    max_iterations: int = DEFAULT_GATE_MAX_ITERATIONS,
+) -> Gate:
+    """Fail-closed typed gate over :class:`VerificationReport` or verdict dicts.
+
+    - Passes **only** on ``VerificationVerdict.MERGE_READY``.
+    - Loops back on ``VerificationVerdict.NEEDS_REPAIR`` up to ``max_iterations``
+      (default ``DEFAULT_GATE_MAX_ITERATIONS = 3``).
+    - Marks ``awaiting_human_review = True`` and fails closed (never silently
+      passes) on ``BLOCKED``, ``NEEDS-DEEP-REVIEW``, missing/invalid verdicts,
+      or iteration exhaustion.
+    """
+    if max_iterations < 0:
+        raise ValueError("max_iterations must be >= 0")
+
+    def predicate(result: StageResult) -> bool:
+        verdict = _extract_verdict(result, key=key)
+        if verdict is VerificationVerdict.MERGE_READY:
+            _record_review_state(result.context, verdict=verdict, awaiting_human_review=False)
+            return True
+
+        if verdict is VerificationVerdict.NEEDS_REPAIR:
+            if result.iterations >= max_iterations:
+                _record_review_state(
+                    result.context,
+                    verdict=verdict,
+                    awaiting_human_review=True,
+                    reason=f"Repair budget exhausted after {max_iterations} iterations",
+                )
+            else:
+                _record_review_state(result.context, verdict=verdict, awaiting_human_review=False)
+            return False
+
+        if (
+            verdict is VerificationVerdict.BLOCKED
+            or verdict is VerificationVerdict.NEEDS_DEEP_REVIEW
+        ):
+            _record_review_state(
+                result.context,
+                verdict=verdict,
+                awaiting_human_review=True,
+                reason=f"Verification verdict {verdict.value} requires human review",
+            )
+            return False
+
+        _record_review_state(
+            result.context,
+            verdict=None,
+            awaiting_human_review=True,
+            reason="Missing or invalid verification verdict",
+        )
+        return False
+
+    return Gate(
+        name=f"verdict.{key}",
+        predicate=predicate,
+        max_iterations=max_iterations,
+        exhausted="fail",
+        graph_condition="verify.verdict != 'MERGE-READY'",
     )
 
 
