@@ -1,20 +1,24 @@
 ## What I tried
-- Frozen scope: issue #2724 only, exact head `a2c34bdae0` (clean, = assigned start), base `b186f8b8f5` verified ancestor via merge `1fd78e3cd4`. Strategy change vs. cycles 20-26: no re-pinning or re-deriving provenance (already committed); this round independently re-executed every acceptance check instead of trusting prior claims.
-- Ran the full battery fresh: certification gate default (ADMISSIBLE 9/9, exit 0) + strict `--gate` (exit 1 as designed); ruff check/format; CI-exact vulture 1195=1195; mypy clean (1051 files); suite inventory 21 ok; radon/promotion/reachability/execution-lifecycles/durable-tables/stale-baselines/provenance-verify/doc-links all OK.
-- Re-executed tests at the head: vectors+certification 188 passed/1 xfailed; real-PG legs `MAISTRO_REQUIRE_PG_LEGS=1` on a container freshly migrated 0→077 (`DATABASE_URL=… alembic upgrade head`): 42 passed + 167 shipped-door suites + migration chain 18; AC3: core graph/interactions/server api 3671 + hive hitl 169.
-- Read-only external-evidence audit of dispatch-context.json (captured 2026-12-15T17:42Z): all 765 issue comments are lane retros; PR #2751 draft, mergeable_state dirty, head `00bb5399dd54` ≠ candidate, Coverage gate RED.
-- Wrote `docs/testing/issue-2724-validation-a2c34bdae0.md`, prepended round entry to `docs/testing/issue-2724-current-attempt.md`, committed all three docs.
+- Froze issue #2724 at assigned head 7ab09f0815 and supplied dispatch-context.json; initial git log/diff/status showed clean, committed salvage. Assigned base is an ancestor.
+- Read accepted runtime/canonical-store/Hybrid ADRs and proposed interaction ADR; inspected shipped gateway composition in maistro_server/main.py:97-145.
+- Ran CI-exact vulture, certification default/--gate, ruff check/format, vectors/certification tests, core graph/interactions/server API tests, Hive HITL/interaction tests.
+- Wrote docs/testing/issue-2724-validation-7ab09f0815.md and this retrospective; no source, test, inventory or ledger changes.
+- Strategy change: prior rounds repeatedly exhausted local validation without external evidence; stop after focused blocker confirmation, not another full PG/provenance loop.
 
 ## What worked
-- Everything locally reachable is green at the exact candidate head, executed this round: certification composition preflight, all local quality gates, and every AC1/AC2/AC3 test node including real-PG adversarial legs (shipped HTTP → real-PG continuation, shipped OIDC verifier over real loopback JWKS, SIGKILL'd real uvicorn restart, durable invite store, settlement replicas, human-branch progression).
-- The certification ledger/gate design correctly refuses to claim: `exit_ready=false`, `candidate_sha=null`, strict gate exit 1 — evidence-based non-claim, not gate breakage.
-- Real-PG workflow recovered cleanly: unmigrated container → alembic 0→077 in one command; an asyncpg DSN-scheme error (`postgresql+asyncpg` rejected) failed loudly, corrected to plain `postgresql://`, no silent skip.
+- Vulture: 1195 reviewed identities = 1195 findings, exit 0; no genuine exact-debt defect demonstrated.
+- Ruff check and format pass (8167 files already formatted).
+- Vectors/certification: 188 passed, 1 xfailed; core/server: 3671 passed, 190 skipped, 4 xfailed; Hive: 169 passed.
+- Default certification preflight: 9/9 surfaces, ADMISSIBLE, certified=False. No competing execution authority introduced.
 
 ## What didn't
-- AC4 remains UNVERIFIED and is not manufacturable from this lane: no hosted CI at the pinned candidate SHA (lane may not push; owner's PR #2751 is draft/conflicted at a different head with a Coverage-gate failure) and no deployed Entra/Google UAT (no reachable provider test bed). Captured comments contain zero owner artifacts — 15 new comments since the last round are all lane retros.
-- Job directory again had no driver `check-*.log` files; driver verification unavailable (14th consecutive round).
+- Strict certification command exited 1: "Verdict: **ADMISSIBLE** (admissible=True, certified=False)". Local admissibility is not production certification.
+- Job directory contains no check-*.log files, so driver verification cannot be inspected.
+- AC4 remains UNVERIFIED: captured PR #2751 is draft/dirty at 00bb5399dd54, not this candidate; no new candidate-pinned hosted CI or deployed provider UAT established.
+- Fresh metadata labels program "deferred:v1.2" with description "Owner-deferred until v1.2; redesign required before implementation." Not authority to invent a redesign here.
+- Real-PG legs were not re-executed in this focused round; AC1/AC2 deployed and PG lifecycle certification remain UNVERIFIED, not inherited from prior claims.
 
 ## What might work next
-- Owner supplies candidate-pinned hosted CI (green, at a SHA reachable from develop's future history) and deployed positive/negative email→Entra AND Google→scoped UI→policy-required signing UAT; then rebase/re-push PR #2751 to resolve its `dirty` state.
-- At closure: set `exit_ready=true` with the exact `candidate_sha` and let `scripts/check-external-interaction-certification.py --gate` verify the claim against the tree; prefer a merge-commit PR so the tested SHA stays an ancestor (no ledger re-pin needed).
-- If a future lane finds AC4 artifacts, only the ledger claims block certification — local evidence at this head is complete and freshly proven.
+- Owner clarifies deferred/redesign disposition and supplies exact-candidate hosted CI plus deployed email→Entra AND Google→scoped UI→policy-required signing positive/negative UAT.
+- Once external evidence exists, execute real-PG acceptance legs with MAISTRO_REQUIRE_PG_LEGS=1 and validate evidence claims through strict --gate.
+- Do not retry local debt/provenance repairs without an actual failed check. Checked 1, done 0, skipped 0, unexpected errors 0; next: owner evidence.
