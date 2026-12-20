@@ -75,6 +75,7 @@ async def materialized(
         run_store=s.runs,
         model_chat_client=None,
         provider_adapter_catalog=None,
+        learning_promoter=None,
         audit_log=None,
         **{
             name: object()

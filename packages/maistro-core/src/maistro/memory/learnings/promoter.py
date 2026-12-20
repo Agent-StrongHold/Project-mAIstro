@@ -30,6 +30,7 @@ import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from maistro.memory.exposure import Actor
 from maistro.memory.learnings.evidence import DEFAULT_MIN_PROMOTION_CONFIDENCE, promotion_blockers
 from maistro.persistence.learning_scope import matches_learning_scope
 from maistro.protocols.memory import AntiPatternSink, IneffectiveLearningSource
@@ -57,6 +58,28 @@ class LearningPromoter:
     promotion, and the human queue answers a different one. Without a
     Gauntlet, an approval gate (if configured) queues candidates for a
     human; with neither, promotion is automatic (legacy behavior).
+
+    Two decisions this class records for the shipped wiring (M4-B slice 4):
+
+    - **Promotion principal (ADR-057).** The Gauntlet-accepted promotion is
+      written as ``Actor.SYSTEM``: the independent validator, not the
+      producer, promotes, and the container owns this promoter the way it
+      owns every other system cadence. The legacy ``_check_auto`` path keeps
+      the agent principal and stays denied under ``SYSTEM_MANAGED`` — the
+      shipped composition never constructs a promoter without a Gauntlet, so
+      the legacy path only runs for library callers that ask for it.
+    - **Sync versus deferred.** Trial execution happens synchronously inside
+      ``check_and_promote`` on the agent turn, *contained*: the pass runs
+      after the outcome this turn recorded (the ordering contract at the
+      call site), every failure is contained to its candidate and the pass
+      never breaks the caller (see ``capture_anti_patterns`` and the turn
+      call sites). A deferred sweep would need a durable pending queue and
+      an execution authority to drain it — none may be introduced here
+      (#450 Wave 0) — and the evaluator's contract fails closed fast when no
+      evaluation harness exists, bounding the sync cost. If a production
+      evaluator (M4-B slice 3) proves too costly for the turn, moving the
+      pass onto the existing decay-driver cadence is a wiring change behind
+      this same API; the promoter neither knows nor cares when it runs.
     """
 
     def __init__(
@@ -180,16 +203,31 @@ class LearningPromoter:
         evaluation Run ids, the evaluator version, and the frozen-content
         hash that was validated. Returns None when the row raced away or
         left scope between enumeration and promotion — not ours to resurrect.
+
+        The Gauntlet is the promotion principal (Actor.SYSTEM, see the class
+        docstring): the evaluator, not the producer, promotes, so a curated
+        ``SYSTEM_MANAGED`` deployment denies the agent here but not the
+        independent validator it runs. A store failure — denial included — is
+        contained to this candidate like every other promotion failure: the
+        row keeps its evidence and the pass moves on.
         """
-        updated = await self._store.promote_learning(
-            lr.id or 0,
-            org_id=lr.org_id,
-            validated_by=verdict.evaluator_name or verdict.gauntlet,
-            evaluator_version=verdict.evaluator_version,
-            validated_at=datetime.now(UTC),
-            validation_run_ids=verdict.evaluation_run_ids,
-            validation_content_hash=verdict.content_hash,
-        )
+        try:
+            updated = await self._store.promote_learning(
+                lr.id or 0,
+                org_id=lr.org_id,
+                validated_by=verdict.evaluator_name or verdict.gauntlet,
+                evaluator_version=verdict.evaluator_version,
+                validated_at=datetime.now(UTC),
+                validation_run_ids=verdict.evaluation_run_ids,
+                validation_content_hash=verdict.content_hash,
+                authority=Actor.SYSTEM,
+            )
+        except Exception:
+            logger.exception(
+                "Promotion failed for learning #%s; contained to the candidate",
+                lr.id,
+            )
+            return None
         if updated is None:
             return None
         logger.info(
@@ -241,9 +279,26 @@ class LearningPromoter:
             # measurement (the failures it cost are the evidence) (M4-B3).
             lr.confidence = max(lr.confidence or 0.0, ANTI_PATTERN_CONFIDENCE_FLOOR)
             if sink is not None and lr.id is not None:
-                await sink.mark_anti_pattern(lr.id, ANTI_PATTERN_CONFIDENCE_FLOOR, org_id=lr.org_id)
+                await self._write_anti_pattern(sink, lr)
             captured.append(lr)
         return captured
+
+    async def _write_anti_pattern(self, sink: AntiPatternSink, lr: Learning) -> None:
+        """Write one reclassification back, contained to the row.
+
+        The sweep runs inline on the agent turn: one row's write-back failing
+        must not cost the caller's turn, and the row keeps its decision in
+        memory so the next sweep retries the write.
+        """
+        try:
+            await sink.mark_anti_pattern(
+                lr.id or 0, ANTI_PATTERN_CONFIDENCE_FLOOR, org_id=lr.org_id
+            )
+        except Exception:
+            logger.exception(
+                "Anti-pattern write-back failed for learning #%s; contained",
+                lr.id,
+            )
 
     async def _check_with_gate(self, org_id: str = "") -> list[Learning]:
         """Gate-aware promotion: queue for approval + process approved."""
