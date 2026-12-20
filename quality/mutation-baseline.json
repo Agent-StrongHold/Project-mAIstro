@@ -2,5 +2,21 @@
   "version": 1,
   "owner": "@BlakeMatthews-dev",
   "policy": "Incremental per-source ratchet. A source is report-only until its reviewed candidate entry is committed; later runs of that source must not regress below its recorded kill rate.",
-  "entries": {}
+  "entries": {
+    "packages/maistro-core/src/maistro/privilege.py": {
+      "killed": 3,
+      "total": 4,
+      "kill_rate": 0.75
+    },
+    "packages/maistro-core/src/maistro/security/resource_policy.py": {
+      "killed": 3,
+      "total": 4,
+      "kill_rate": 0.75
+    },
+    "packages/maistro-core/src/maistro/security/secret_equal.py": {
+      "killed": 3,
+      "total": 4,
+      "kill_rate": 0.75
+    }
+  }
 }
