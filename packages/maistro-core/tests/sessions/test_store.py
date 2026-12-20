@@ -250,9 +250,7 @@ class TestSessionOwnership:
 
     async def test_write_under_a_different_owner_is_refused(self) -> None:
         store = InMemorySessionStore()
-        await store.append_messages(
-            "s1", [{"role": "user", "content": "alice"}], owner_id="alice"
-        )
+        await store.append_messages("s1", [{"role": "user", "content": "alice"}], owner_id="alice")
 
         with pytest.raises(SessionNotOwned):
             await store.append_messages(
