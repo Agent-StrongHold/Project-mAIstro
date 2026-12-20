@@ -14,15 +14,11 @@
 - Wrote `docs/planning/epic-20-m3-b-disposition.md`: §1 disposition (#20 stays open; #93/#94/
   #95/#773 open, 16 closed, nested 4 closed), §2 deferral log D1–D20 (owner/target/evidence),
   §3 repairs, §4 extension rules, §5 verified references.
-- Repaired `KNOWN-GAPS.md` (15 entries), the two `(#346)` owner cites on `SECURITY.md`'s
-  elevation/signed-registry rows, and added the doc to `docs/README.md`'s planning row.
-- Added `tests/test_epic_20_disposition_references.py` (12 node IDs) + inventory note
-  `docs/testing/inventory-notes/2936-epic-20-disposition-references.md` (`tests/: +12`).
-- Validation: `ruff check .` / `ruff format --check .` clean; `check-doc-links` 0 broken;
-  `check-backlog-consistency`, `check-retired-guidance`, `check-security-inventory`,
-  `check-release-consistency`, `check-shipped-surface-truth`, `check-adr-index`,
-  `check-adr-status-language`, `check-durable-table-inventory`, `check_direct_effects`,
-  `check-design-model-egress` all OK; `check-suite-inventory.py --suite tests` 7629 = 7629.
+- Repaired `KNOWN-GAPS.md` (15 entries), `SECURITY.md`'s two `(#346)` owner cites, `docs/README.md`.
+- Added `tests/test_epic_20_disposition_references.py` (12 node IDs) + inventory note (+12).
+- Validation: ruff check/format clean; `check-doc-links` 0 broken; backlog, retired-guidance,
+  security-inventory, release-consistency, shipped-surface-truth, adr-index, adr-status-language,
+  durable-table-inventory, direct_effects, design-model-egress gates OK; suite inventory 7629=7629.
 - Anchors: hive `test_version_negotiation/test_entra_*/test_degraded_mode_surface/
   test_canvas_model_egress/test_scheduler` 179 passed; core `test_llm_gateway_resilience_connect/
   test_node/test_retry_policy/test_exposure_mode/test_write_authority_conformance/api_versioning`
@@ -43,8 +39,7 @@
 
 ## What didn't
 
-- Slices #2932–#2935 were open with nothing landed, so "consolidate Slices 1–4 residuals" could
-  only be seeded from my own re-proof; §2 is append-only for them (documented in §4).
+- Slices #2932–#2935 had landed nothing, so §2 was seeded from my own re-proof; append-only (§4).
 - No `check-*.log` verifier files exist in the job directory; ran the battery directly.
 - Playwright e2e specs (`degraded-mode.spec.ts`, `design-studio-truthfulness.spec.ts`) were
   verified present on tree, not executed in a browser stack — that deployed-stack proof is
