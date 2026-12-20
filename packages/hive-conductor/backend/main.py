@@ -188,6 +188,80 @@ async def _shutdown_background_services() -> None:
         _log.warning("oauth_login_stop_failed: %s", exc)
 
 
+async def _startup_background_services(settings: object, log: logging.Logger) -> None:
+    """Start optional background services, one bad start never blocking the rest.
+
+    Extracted from `lifespan` so adding a service does not push that function past
+    the complexity gate. Each service is started in its own try/except so a
+    failure degrades that capability only, and the Conductor still comes up.
+    """
+    # Engine — core graph execution. A failure here is logged but doesn't
+    # prevent the API from serving other traffic (health, auth, settings).
+    try:
+        await engine_service.start_engine(settings)
+    except Exception as exc:
+        log.warning("engine_start_failed: %s", exc, exc_info=True)
+
+    # Agent roster materialization — fail-closed: a roster that cannot be
+    # built leaves NO rows and logs loudly; fabricated demo rows are demo-mode-only.
+    try:
+        from services.agent_materialization import materialize_boot_roster
+
+        await materialize_boot_roster(settings, engine_service.get_engine().agent_port)
+    except Exception as exc:
+        log.error("agent_roster_materialization_failed: %s", exc, exc_info=True)
+
+    # Design service + preview/render — optional feature slice.
+    try:
+        from services.design_preview import init_design_preview_service
+        from services.design_render import init_design_render_service
+        from services.design_service import start_design_service
+
+        await start_design_service(settings)
+        init_design_preview_service()
+        init_design_render_service()
+        log.info("Design preview and render services initialized")
+    except Exception as exc:
+        log.warning("design_service_start_failed: %s", exc, exc_info=True)
+
+    # Scheduler — optional.
+    try:
+        from services.scheduler import start_scheduler
+
+        start_scheduler()
+    except Exception as exc:
+        log.warning("scheduler_start_failed: %s", exc, exc_info=True)
+
+    # Brief commit recovery — deterministic resumption of interrupted intakes.
+    try:
+        from services.brief_commit import recover_pending_commits
+
+        recovered = await recover_pending_commits()
+        if recovered:
+            log.info(
+                "brief_commit_recovery: %d interrupted commit(s) resumed",
+                len(recovered),
+            )
+    except Exception as exc:
+        log.warning("brief_commit_recovery_failed: %s", exc, exc_info=True)
+
+    # Memory decay — system cadence, process-lifetime task.
+    try:
+        from services.memory_decay import start_memory_decay
+
+        await start_memory_decay(settings)
+    except Exception as exc:
+        log.warning("memory_decay_start_failed: %s", exc, exc_info=True)
+
+    # Evolution — optional.
+    try:
+        from services.evolution import start_evolution
+
+        await start_evolution()
+    except Exception as exc:
+        log.warning("evolution_start_failed: %s", exc, exc_info=True)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     configure_logging()
@@ -211,88 +285,27 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     #
     # A warning would not do. A warning about a cookie is read once, by whoever
     # ran the container, in a log nobody keeps.
-    _settings = get_settings()
+    settings = get_settings()
     # Seed before any startup service can make an HTTP request. This path also
     # runs when the embedded core bridge is disabled or degrades to its stub,
     # so a configured private gateway never depends on Container construction
     # to become reachable (#285).
-    _seed_outbound_policy(_settings)
+    _seed_outbound_policy(settings)
     assert_session_transport_is_safe(
-        cookie_secure=_settings.session_cookie_secure,
-        allow_insecure_transport=_settings.allow_insecure_transport,
+        cookie_secure=settings.session_cookie_secure,
+        allow_insecure_transport=settings.allow_insecure_transport,
         profile="hive-conductor",
     )
 
     # The state database owns provisioned accounts, sessions, settings, and
     # registration policy. A startup failure must stop the API rather than
     # rebinding those security-critical surfaces to a fresh in-memory registry.
-    await foundation_service.start_foundation(get_settings())
+    await foundation_service.start_foundation(settings)
     apply_default_settings_if_needed()
-    try:
-        await engine_service.start_engine(get_settings())
-    except Exception as exc:
-        _lifespan_log.warning("engine_start_failed: %s", exc, exc_info=True)
-    try:
-        # #840: the product roster is a projection of the canonical manifest
-        # roster, re-materialized on EVERY boot in non-demo, non-POC modes --
-        # the store is durable, so a when-empty seed branch could neither
-        # re-materialize it nor reap stale rows. Fail-closed: a roster that
-        # cannot be built leaves NO rows and logs loudly; the fabricated demo
-        # rows are demo-mode-only and never substitute for it.
-        from services.agent_materialization import materialize_boot_roster
 
-        await materialize_boot_roster(get_settings(), engine_service.get_engine().agent_port)
-    except Exception as exc:
-        _lifespan_log.error("agent_roster_materialization_failed: %s", exc, exc_info=True)
-    try:
-        from services.design_service import start_design_service
+    # Optional background services — each degrades independently.
+    await _startup_background_services(settings, _lifespan_log)
 
-        await start_design_service(get_settings())
-        from services.design_preview import init_design_preview_service
-        from services.design_render import init_design_render_service
-
-        init_design_preview_service()
-        init_design_render_service()
-        _lifespan_log.info("Design preview and render services initialized")
-    except Exception as exc:
-        _lifespan_log.warning("design_service_start_failed: %s", exc, exc_info=True)
-    try:
-        from services.scheduler import start_scheduler
-
-        start_scheduler()
-    except Exception as exc:
-        _lifespan_log.warning("scheduler_start_failed: %s", exc, exc_info=True)
-    try:
-        # #1823: a crash between the Goal and brief writes (or after the
-        # durable commit but before its response) leaves a resumable commit
-        # record behind. Recovery is deterministic — the record carries the
-        # pre-minted identities — so startup completes each interrupted pair
-        # instead of leaving a half-complete intake behind.
-        from services.brief_commit import recover_pending_commits
-
-        recovered = await recover_pending_commits()
-        if recovered:
-            _lifespan_log.info(
-                "brief_commit_recovery: %d interrupted commit(s) resumed",
-                len(recovered),
-            )
-    except Exception as exc:
-        _lifespan_log.warning("brief_commit_recovery_failed: %s", exc, exc_info=True)
-    try:
-        # SPEC-080126-9e42: the episodic decay cadence. A process-lifetime task,
-        # not a /v1/schedules record — decay is a system cadence and should live
-        # exactly as long as the process does.
-        from services.memory_decay import start_memory_decay
-
-        await start_memory_decay(get_settings())
-    except Exception as exc:
-        _lifespan_log.warning("memory_decay_start_failed: %s", exc, exc_info=True)
-    try:
-        from services.evolution import start_evolution
-
-        await start_evolution()
-    except Exception as exc:
-        _lifespan_log.warning("evolution_start_failed: %s", exc, exc_info=True)
     yield
     await _shutdown_background_services()
     await engine_service.stop_engine()

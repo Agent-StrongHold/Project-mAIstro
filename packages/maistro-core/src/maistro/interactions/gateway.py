@@ -23,10 +23,9 @@ external party to see and settle one assigned interaction.
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 
 from maistro.interactions.model import (
     InteractionInvite,
@@ -37,21 +36,30 @@ from maistro.interactions.model import (
 from maistro.interactions.store import (
     InteractionInviteNotFound,
     InteractionInviteStore,
+    token_digest,
 )
+
+
+class CanonicalSettlementContinuation(Protocol):
+    """The canonical continuation a composed gateway forwards settlements to.
+
+    The concrete adapter (:class:`maistro.interactions.canonical_settlement.
+    ExternalCanonicalSettlement`) hands a validated settlement to the canonical
+    durable store. The gateway depends on this shape only, so the interactions
+    package keeps its one import edge into ``maistro.graph.durable_runs`` on
+    the adapter side and the gateway stays store-agnostic.
+    """
+
+    async def continue_settlement(
+        self,
+        settlement: InteractionSettlement,
+        *,
+        at: datetime | None = None,
+    ) -> object | None: ...
 
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
-
-
-def _token_hash(token: str) -> str:
-    """One-way hash of a token for audit records.
-
-    The raw token is never stored in settlement records. A SHA-256 hex
-    digest is sufficient to correlate settlements with an invite while
-    preventing token reconstruction from a leaked audit row.
-    """
-    return hashlib.sha256(token.encode()).hexdigest()
 
 
 class InteractionGatewayError(Exception):
@@ -93,8 +101,21 @@ class ExternalInteractionGateway:
     no broad session, and no membership implied by a successful resolve.
     """
 
-    def __init__(self, store: InteractionInviteStore) -> None:
+    def __init__(
+        self,
+        store: InteractionInviteStore,
+        *,
+        canonical: CanonicalSettlementContinuation | None = None,
+    ) -> None:
         self._store = store
+        # The canonical continuation (#2724) forwards a validated settlement
+        # to the durable store's ``submit_hitl_answer`` so the waiting NodeRun
+        # the invite was minted for actually resumes. Uncomposed, the gateway
+        # keeps the #2719 contract: settlement is recorded and nothing else
+        # moves — which is exactly why a host that composes a principal
+        # verifier (the door becomes settle-able) must compose this too, or
+        # every settlement is a parallel record the graph never reads.
+        self._canonical = canonical
 
     async def resolve(
         self,
@@ -196,8 +217,15 @@ class ExternalInteractionGateway:
                 "Payload does not match the assigned interaction",
             )
 
-        # Record the use
-        updated = await self._store.record_use(resolved.invite_id)
+        # Resolve is not a reservation. Another settlement or revocation may
+        # win while the store suspends, so consumption must recheck live state.
+        try:
+            updated = await self._store.record_use(resolved.invite_id)
+        except InteractionInviteNotFound:
+            raise InteractionGatewayError(
+                "not_found",
+                "Interaction invite not found or not accessible",
+            ) from None
 
         # If uses are now exhausted, transition to SETTLED
         if updated.uses >= updated.max_uses:
@@ -210,8 +238,17 @@ class ExternalInteractionGateway:
             workspace_id=resolved.workspace_id,
             payload=dict(payload.data),
             settled_at=at,
-            token_hash=_token_hash(token),
+            token_hash=token_digest(token),
         )
+        # Canonical continuation BEFORE the audit row: the durable store is
+        # the single lifecycle authority, and a settlement row must never
+        # claim an answer the waiting NodeRun refused (elapsed deadline,
+        # already settled, foreign Workspace, schema mismatch). A refusal
+        # here propagates with the use already consumed — an attempt costs
+        # one use, the same settlement-consumption contract the durable
+        # race tests pin — and writes no phantom row.
+        if self._canonical is not None:
+            await self._canonical.continue_settlement(settlement, at=at)
         await self._store.record_settlement(settlement)
         return settlement
 

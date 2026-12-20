@@ -25,15 +25,19 @@ The duplicate races are made deterministic with an ``asyncio.Barrier`` in
 front of both replicas' continuation writes: both reads provably happen
 before either write, so the version guard is exercised, not dodged.
 
-Skipped unless ``MAISTRO_TEST_PG_DSN`` names a migrated database.
+Skipped unless ``MAISTRO_TEST_PG_DSN`` names a migrated database — except where
+``MAISTRO_REQUIRE_PG_LEGS`` promises one, which is where a silent skip would be an
+unexecuted leg banked as evidence (#2724; see :func:`_require_pg_leg`).
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from typing import Any, ClassVar
 
 import pytest
@@ -42,10 +46,15 @@ from pydantic import BaseModel
 from maistro.graph import Edge, Graph, Node
 from maistro.graph.durable_runs import (
     CanonicalDurableRunStore,
+    ExternalHumanRecipient,
     HitlAuthorization,
+    InteractionAssurance,
+    InteractionAssuranceFloor,
+    interaction_request_from_pause,
     recover_queued_graph_runs,
     resume_due_graph_runs,
     run_durable_graph,
+    settle_interaction,
 )
 from maistro.graph.durable_runs import canonical_store as canonical_store_module
 from maistro.graph.durable_runs.hitl import HitlDeadlineElapsed
@@ -224,10 +233,41 @@ async def _fresh_replica() -> _Replica:
     )
 
 
+def _require_pg_leg(pg_pool: Any) -> Any:
+    """The shared pool, or a skip — fatal where the runner promised a server.
+
+    The whole content of this suite *is* the PostgreSQL leg, so ``pg_pool is
+    None`` here means the leg did not run at all. ``maistro-core``'s shared
+    ``pg_pool`` fixture deliberately yields ``None`` instead of skipping (a
+    backend-parametrized suite must skip only its postgres parametrization), so
+    the translation is this file's job, and it follows the convention every other
+    repository PG leg already honors: under ``MAISTRO_REQUIRE_PG_LEGS`` a missing
+    DSN is an error, everywhere else it is a skip.
+
+    The flag is not decoration. CI sets it in the jobs that own a server, and
+    #2724's certification batteries run this file with it, because a skipped leg
+    is untested rather than passing: a run that exported
+    ``MAISTRO_REQUIRE_PG_LEGS`` but forgot ``MAISTRO_TEST_PG_DSN`` reported
+    ``12 skipped`` at exit 0, which is how a certification round banks the
+    cross-replica half of ``race`` and the cancellation typed-contract refusal
+    without executing either (recorded in
+    ``docs/testing/issue-2724-current-attempt.md``).
+    """
+    if pg_pool is not None:
+        return pg_pool
+    if os.environ.get("MAISTRO_REQUIRE_PG_LEGS"):
+        msg = (
+            "MAISTRO_REQUIRE_PG_LEGS is set but MAISTRO_TEST_PG_DSN is empty: the "
+            "#2724 multi-replica settlement leg cannot run and must not be silently "
+            "skipped"
+        )
+        raise RuntimeError(msg)
+    pytest.skip("MAISTRO_TEST_PG_DSN is not set")
+
+
 @pytest.fixture
 async def replicas(pg_pool: Any) -> AsyncIterator[tuple[_Replica, _Replica, str]]:
-    if pg_pool is None:
-        pytest.skip("MAISTRO_TEST_PG_DSN is not set")
+    pg_pool = _require_pg_leg(pg_pool)
     await provision_workspace(pg_pool, _WORKSPACE)
     projects = PgProjectScopeStore(pg_pool)
     root = await projects.create_root(_WORKSPACE)
@@ -415,6 +455,205 @@ async def test_external_result_mirror_crash_is_reconciled_and_continues(
     completed = await b.durable().get(run_id)
     assert completed is not None and completed.run.status is RunStatus.COMPLETED
     assert completed.hitl_answers["work"]["result"] == "done"
+
+
+@pytest.mark.parametrize("outcome", ["answered", "cancelled", "timed_out"])
+async def test_external_human_contract_cannot_revive_settled_work_on_peer(
+    replicas: tuple[_Replica, _Replica, str], outcome: str
+) -> None:
+    """#2724: compose A1's external-human contract with A8's real-PG store.
+
+    Keep the request derived *before* settlement, just as a stale browser or
+    delayed delivery would. A fresh peer must consult canonical state rather
+    than treating that once-valid request as authority to revive the Run.
+    The answered case is the positive control: the same typed request and
+    resolution can continue live work, so a blanket refusal cannot pass.
+
+    This is library-seam evidence, not gateway/OIDC/assurance certification:
+    the fixture supplies operator authorization and no provider is contacted.
+    """
+    a, b, project_id = replicas
+    run_id = await _park(a, project_id, _Ask(), "ask")
+    parked = await a.durable().get(run_id)
+    assert parked is not None and parked.run.status is RunStatus.PAUSED
+    request = interaction_request_from_pause(
+        parked,
+        "ask",
+        recipient=ExternalHumanRecipient(subject_ref="external:certification-recipient"),
+        assurance=InteractionAssurance(floor=InteractionAssuranceFloor.AUTHENTICATED),
+    )
+    answer = {"answer": "yes"}
+
+    if outcome == "answered":
+        accepted = await settle_interaction(
+            b.durable(), request, answer, at=_BEFORE, authorization=_authorization()
+        )
+        assert accepted.run_id == run_id
+        assert accepted.run.status is RunStatus.QUEUED
+        assert accepted.hitl_answers["ask"]["answer"] == "yes"
+        assert await _resume_queued(b, _Ask()) == 1
+        completed = await a.durable().get(run_id)
+        assert completed is not None and completed.run.status is RunStatus.COMPLETED
+        assert await _resume_queued(a, _Ask()) == 0
+        return
+
+    expected_status = RunStatus.CANCELLED if outcome == "cancelled" else RunStatus.TIMED_OUT
+    if outcome == "cancelled":
+        await a.durable().cancel_hitl(run_id, "ask", at=_BEFORE, authorization=_authorization())
+    else:
+        await a.durable().timeout_hitl(run_id, "ask", at=_AFTER, authorization=_authorization())
+
+    # New independent pool/store objects: no process-local request or lock
+    # from the terminalizing replica can supply the refusal on this reader.
+    peer = await _fresh_replica()
+    try:
+        terminal = await peer.durable().get(run_id)
+        assert terminal is not None and terminal.run.status is expected_status
+        assert terminal.node_runs[-1].status is expected_status
+        assert terminal.hitl_answers == {}
+        assert terminal.attempts == parked.attempts
+        assert terminal.graph_state.metadata["hitl_settlements"]["ask"]["outcome"] == outcome
+
+        with pytest.raises(ValueError, match="not paused on HITL"):
+            await settle_interaction(
+                peer.durable(),
+                request,
+                answer,
+                # Backdating cannot bypass the terminal-state check, either.
+                at=_BEFORE,
+                authorization=_authorization(),
+            )
+        assert await peer.durable().get(run_id) == terminal
+        assert await _resume_queued(peer, _Ask()) == 0
+        assert await a.durable().get(run_id) == terminal
+    finally:
+        await peer.pool.close()
+
+
+class _IndependentBranchBlocked(AssertionError):
+    """The human pause deferred runnable independent successors, not a setup failure."""
+
+
+# The requirement nodes live in test_pg_external_human_branch_requirements_2724.py:
+# this module's test definitions are all citable positive evidence, a contract
+# enforced by tests/test_external_interaction_certification.py. Share the probe
+# and real-PG fixture here without making an expected failure a citable node.
+async def _check_external_human_branch_progress(
+    replicas: tuple[_Replica, _Replica, str], branch_depth: int
+) -> None:
+    """#2724 AC1: an unanswered external human cannot hold an independent branch.
+
+    Derive A1's external-human request from committed PG state on a peer. The
+    one-hop sibling is a control, not general independent-progress proof: a
+    three-hop branch must also finish before any answer, not merely after it.
+    Recovery must finish that same Run without rerunning the completed sibling.
+    This is canonical-seam evidence, not HTTP/OIDC or real-process restart proof.
+    """
+    a, b, project_id = replicas
+    nodes = {"start": _Start(), "ask": _Ask(), "independent": _Start()}
+    successors = [f"independent-{index}" for index in range(2, branch_depth + 1)]
+    nodes.update({node_id: _Start() for node_id in successors})
+    chain = ["independent", *successors]
+    graph = Graph(
+        workspace_id=_WORKSPACE,
+        project_id=project_id,
+        name="external human with independent work",
+        nodes=[Node(node_id=node_id, node_type=node.kind) for node_id, node in nodes.items()],
+        edges=[
+            Edge(edge_id="s-a", from_node="start", to_node="ask"),
+            Edge(
+                edge_id="s-i",
+                from_node="start",
+                to_node="independent",
+                metadata={"parallel": True},
+            ),
+            *(
+                Edge(edge_id=f"{source}-next", from_node=source, to_node=target)
+                for source, target in pairwise(chain)
+            ),
+        ],
+        metadata={"entry_node": "start"},
+    )
+    admitted = await a.run_store.create_run(
+        graph, initial_status=RunStatus.QUEUED, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+    )
+    await run_durable_graph(
+        graph,
+        store=a.durable(),
+        run_store=a.run_store,
+        run_id=admitted.run_id,
+        node_resolver=lambda node_id, _graph: nodes[node_id],
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+
+    # The walker has returned, the external human has not answered, and a peer
+    # that shares no locks or store objects sees completed independent work.
+    parked = await b.durable().get(admitted.run_id)
+    assert parked is not None and parked.run.status is RunStatus.PAUSED
+    assert parked.hitl_answers == {}
+    assert parked.graph_state.active_node_ids == ("ask",)
+    sibling_rows = tuple(n for n in parked.node_runs if n.node_id == "independent")
+    assert len(sibling_rows) == 1 and sibling_rows[0].status is RunStatus.COMPLETED
+    sibling_attempts = tuple(
+        attempt for attempt in parked.attempts if attempt.node_run_id == sibling_rows[0].node_run_id
+    )
+    assert len(sibling_attempts) == 1
+    canonical_sibling = await b.run_store.get_node_run(sibling_rows[0].node_run_id)
+    assert canonical_sibling == sibling_rows[0]
+    missing = [
+        node_id
+        for node_id in successors
+        if not any(
+            n.node_id == node_id and n.status is RunStatus.COMPLETED for n in parked.node_runs
+        )
+    ]
+    if missing:
+        # Only this precise progress failure is expected. The post-answer control
+        # below must still prove the branch is valid and runs to completion.
+        assert missing == successors
+        assert tuple(parked.graph_state.metadata["deferred_frontier"]) == (successors[0],)
+    request = interaction_request_from_pause(
+        parked,
+        "ask",
+        recipient=ExternalHumanRecipient(subject_ref="external:certification-recipient"),
+        assurance=InteractionAssurance(floor=InteractionAssuranceFloor.AUTHENTICATED),
+    )
+    settled = await settle_interaction(
+        b.durable(), request, {"answer": "yes"}, at=_BEFORE, authorization=_authorization()
+    )
+    assert settled.run_id == admitted.run_id and settled.run.status is RunStatus.QUEUED
+
+    async def recover(replica: _Replica) -> int:
+        return await recover_queued_graph_runs(
+            store=replica.durable(),
+            run_store=replica.run_store,
+            node_resolver_factory=lambda _run: lambda node_id, _graph: nodes[node_id],
+            eligible=lambda run: run.run_id == admitted.run_id,
+        )
+
+    assert await recover(b) == 1
+    completed = await a.durable().get(admitted.run_id)
+    assert completed is not None and completed.run.status is RunStatus.COMPLETED
+    assert completed.hitl_answers["ask"]["answer"] == "yes"
+    for node_id in chain:
+        rows = [n for n in completed.node_runs if n.node_id == node_id]
+        assert len(rows) == 1 and rows[0].status is RunStatus.COMPLETED
+    assert tuple(n for n in completed.node_runs if n.node_id == "independent") == sibling_rows
+    assert (
+        tuple(
+            attempt
+            for attempt in completed.attempts
+            if attempt.node_run_id == sibling_rows[0].node_run_id
+        )
+        == sibling_attempts
+    )
+    assert await recover(a) == 0
+    assert await a.durable().get(admitted.run_id) == completed
+    if missing:
+        raise _IndependentBranchBlocked(
+            f"{missing} completed only after the human answered; ready independent "
+            "successors were deferred while the external-human request was unanswered"
+        )
 
 
 async def test_answer_and_cancel_race_across_replicas_has_one_winner(
