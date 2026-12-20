@@ -38,6 +38,7 @@ from maistro_ext_harness.certification import (
 from maistro_ext_harness.contract import FAMILIES, ContractError
 from maistro_ext_harness.lifecycle import HostError
 from maistro_ext_harness.manifest import ManifestRejected
+from maistro_ext_harness.platform_families import PlatformSuitesUnavailable
 from maistro_ext_harness.report import CaseStatus
 from maistro_ext_harness.runner import RunRequest, run_conformance
 
@@ -81,6 +82,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--with-reference",
         action="store_true",
         help="also run the same cases against the built-in reference extension",
+    )
+    run.add_argument(
+        "--platform-families",
+        action="store_true",
+        help="register the M9-E platform-suite family plug-ins (provider "
+        "adapter, connector/source, tool/Skill; maistro-ext-harness[platform]) "
+        "before running, so those families conform against the platform "
+        "suites and not only the shared protocol/security suite",
     )
     run.add_argument(
         "--allow-missing-backend",
@@ -243,6 +252,17 @@ def _verify(argv: list[str]) -> int:
 
 def _run(argv: list[str]) -> int:
     args = build_parser().parse_args(argv)
+    if args.platform_families:
+        # Opt-in bridge to the product's M9-E suites. Fail closed with the fix
+        # in the message: a run that promises the platform suites must not
+        # quietly execute without them.
+        try:
+            from maistro_ext_harness.platform_families import install_platform_families
+
+            install_platform_families()
+        except PlatformSuitesUnavailable as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
     backends = BackendRegistry(waivers=frozenset(args.allow_missing_backend))
     request = RunRequest(
         subject=args.path,

@@ -23,8 +23,10 @@ harness loads extension code; an extension never imports the harness.
 1. **Discover → validate → grant → load**, in the documented order: the
    manifest is parsed and rejected *before any extension code executes*.
 2. Runs the family's conformance cases (every family inherits the shared
-   protocol/security suite; `tool` adds the pinned handler cases; other
-   families register through `register_family`).
+   protocol/security suite; `tool` adds the pinned handler cases; the M9-E
+   platform-suite plug-ins for `capability-provider`/connector-tool/`skill`
+   register through `--platform-families`, backed by
+   `maistro-ext-harness[platform]`).
 3. Optionally runs **the same cases** against the built-in reference
    extension (`--with-reference`), so an external implementation is compared
    to a known-conforming one, case for case.

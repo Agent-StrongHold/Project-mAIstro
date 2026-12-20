@@ -32,28 +32,37 @@ def test_runtime_imports_are_standard_library_only() -> None:
     package itself — the property that makes third-party CI installability
     real, and the boundary the namespace policy records.
 
-    One fenced exception: `signing.py` may import `cryptography`, the
-    certification signing extra (`maistro-ext-harness[signing]`, M9-H3). The
-    import is function-local and every use is behind a fail-closed guard, so
-    a bare install imports cleanly and a signing request without the extra
-    names the fix. The fence below keeps the exception a single file wide:
-    any other module importing a non-stdlib root fails here."""
+    Two fenced exceptions, each one file wide and each behind a fail-closed
+    guard, so a bare install imports cleanly and a request without its extra
+    names the fix:
+
+    - `signing.py` may import `cryptography` — the certification signing
+      extra (`maistro-ext-harness[signing]`, M9-H3);
+    - `platform_families.py` may import `maistro` — the M9-E platform-suite
+      family plug-ins (`maistro-ext-harness[platform]`, #942 slice
+      harness-family-plugins-m9e), the bridge that wraps the product's own
+      suites into harness cases.
+
+    The fence below keeps each exception a single file wide: any other module
+    importing a non-stdlib root fails here."""
     assert SRC.is_dir(), f"harness source tree missing at {SRC}"
     first_party_allowed = {"maistro_ext_harness"}
-    #: The opt-in signing extra's distribution — allowed in `signing.py` only.
-    optional_extra_roots = {"cryptography"}
+    #: The opt-in extras' distributions — allowed in their one fenced file only.
+    optional_extra_roots = {
+        "signing.py": {"cryptography"},
+        "platform_families.py": {"maistro"},
+    }
     for path in sorted(SRC.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        allowed = first_party_allowed | (
-            optional_extra_roots if path.name == "signing.py" else set()
-        )
+        allowed = first_party_allowed | optional_extra_roots.get(path.name, set())
         for root in _import_roots(tree):
             if root in allowed:
                 continue
             assert root in sys.stdlib_module_names, (
                 f"{path.name} imports {root!r}: the harness runtime must stay "
-                "standard-library only (the single fenced exception is the "
-                "signing extra in signing.py)"
+                "standard-library only (the fenced exceptions are the opt-in "
+                "extras: signing.py -> cryptography, platform_families.py -> "
+                "maistro)"
             )
 
 
@@ -66,6 +75,17 @@ def test_signing_extra_is_declared_for_the_exception_it_asks_for() -> None:
     signing = data["project"]["optional-dependencies"]["signing"]
     assert any(dep.startswith("cryptography") for dep in signing), (
         "signing.py imports cryptography; the [signing] extra must declare it"
+    )
+
+
+def test_platform_extra_is_declared_for_the_exception_it_asks_for() -> None:
+    """The fenced `maistro` exception in platform_families.py must correspond
+    to a real optional dependency — same rule as the signing fence."""
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    platform = data["project"]["optional-dependencies"]["platform"]
+    assert any(dep.startswith("maistro-core") for dep in platform), (
+        "platform_families.py imports maistro; the [platform] extra must declare maistro-core"
     )
 
 
