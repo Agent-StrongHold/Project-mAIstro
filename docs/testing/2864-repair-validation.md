@@ -65,3 +65,67 @@ allow/deny tests, not a parallel authorization mechanism.
 Result: named exact-debt-ledger failure no longer reproduces after preserved
 sync, but the issue remains BLOCKED by lifecycle policy and incomplete acceptance.
 Hosted CI was not queried and is UNVERIFIED. No GitHub mutations were performed.
+
+## Revalidation at `cc61c504c633` (job `aad84fd9199e48ebac6904519fb0e4e9`)
+
+Frozen scope: issue #2864 and its named exact-debt-ledger repair only. The assigned
+worktree started clean at `cc61c504c633fba19d428c1b49e584697cfe962a`; the supplied
+base `eebe672ba4ef8a34f95a4919f0a84aa3e4ee08fa` resolves locally. No develop sync
+conflict was present. No production, test, policy, grant or ledger edit was made.
+The named failure does not reproduce, so no speculative ledger amendment is justified.
+
+Independently executed with 1200-second command timeouts:
+
+- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`:
+  exit 0, 1251 findings, zero unclassified, `commerce-unused-function: 0`.
+  The gate reports the supplied trusted base `eebe672ba4ef`.
+- With `RATCHET_BASE_REV=eebe672ba4ef8a34f95a4919f0a84aa3e4ee08fa`,
+  `uv run python scripts/check-ratchet-provenance.py`: exit 0, 59 consumers;
+  `uv run python scripts/check-shipped-surface-truth.py --require-clean`: exit 0.
+  These complete the three exact-debt-ledger steps from
+  `.github/workflows/vulture-ratchet.yml`.
+- Against the same explicit base,
+  `uv run python scripts/check-execution-lifecycles.py`: **exit 1**,
+  `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
+- `uv run ruff check .`: pass; `uv run ruff format --check .`: 5109 files clean.
+- `uv run pytest packages/commerce/tests -x -q`: **128 passed**, dependency
+  deprecation warnings only.
+- `uv run python scripts/check-suite-inventory.py --suite packages/commerce/tests`:
+  pass, 128 unique identities, zero copied evidence. Existing +128 inventory note
+  remains accurate; no new tests or inventory delta.
+- `uv run commerce --help` and `git diff --check`: pass.
+
+All five supplied driver logs were also inspected; their passing outcomes agree
+with the independent runs. Raw revalidation logs are in the job directory.
+
+Acceptance was checked against production and adjacent tests, not just old reports:
+
+- Order fields and lifecycle have passing type/service/CLI tests, but
+  `types.py:24` remains blocked by trusted-base lifecycle policy. The candidate
+  classification at `quality/execution-lifecycles.json:47` cannot authorize itself:
+  the gate loads authorization from the base at `scripts/check-execution-lifecycles.py:787`.
+- Lulu estimates, sandbox default and SecretBackend resolution are exercised by
+  provider tests; `providers/lulu/provider.py:53` implements that boundary.
+  Actual live submission remains **UNVERIFIED**.
+- `services/preflight.py:180` validates both local artifacts and refuses remote
+  URLs; passing CLI/service tests exercise real PDF parsing and refusal cases.
+- Widget metadata is tested, but `widgets/order_table.py:94` only computes
+  status-dependent actions and `services/commerce.py:173` directly invokes the
+  provider. Server-side governed action reauthorization remains **UNVERIFIED**.
+- `tests/test_cli.py:136` exercises the shell dispatch path, but its artifacts
+  are generated blank PDFs (`:37`) and its provider is `StubLuluClient` (`:60`).
+  A finalized BookMaker export reaching a real sandbox order is **UNVERIFIED**.
+- `tests/test_cli.py:352` proves custom non-book format order creation,
+  confirmation and generic preflight without canvas, not live fulfillment.
+
+Accepted ADR-032 section 7 prohibits candidate self-authorization; accepted
+ADR-121326-2861 preserves the canonical execution chain and mounted-manifest
+widget contract; accepted ADR-081226-6b46 requires authorized Binding/Invocation
+fulfillment. The commercial ownership ADR-120826-2711 is Proposed, not a new
+accepted authority. No gate bypass or parallel authorization path was introduced.
+
+Handoff remains **BLOCKED**: obtain the authorized, separately landed lifecycle
+classification/grant before rerunning the unchanged gate; wire widget actions
+through the existing governed boundary with meaningful denied-action tests; and
+supply an actual finalized BookMaker artifact and approved sandbox credentials
+for a real receipt. Hosted CI at this head is **UNVERIFIED**. No GitHub mutations.
