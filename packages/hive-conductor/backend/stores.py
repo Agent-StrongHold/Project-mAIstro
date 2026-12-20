@@ -632,7 +632,6 @@ def _seed_messages() -> None:
     pass
 
 
-
 def _seed_memory_entries_b() -> None:
     if len(memory_entries) == 0:
         t = now()

@@ -62,6 +62,7 @@ from maistro_server.api import (
     metrics,
     models,
     runs,
+    session_auth,
     strikes,
     tasks,
     user_model,
@@ -1137,6 +1138,9 @@ app.include_router(user_model.router, prefix=API_V1_PREFIX)
 # External interaction gateway: scoped non-member access (#2719).
 # Member routes (workspace-scoped) and external routes (token-gated).
 app.include_router(interactions.router, prefix=API_V1_PREFIX)
+# Session cookie auth for the BFF UI layer (login/logout/whoami/elevate).
+# Independent door from the bearer API-key auth; shares the /v1/auth prefix.
+app.include_router(session_auth.router, prefix="/v1/auth")
 
 # Post-settlement adoption surface (#2725): receipt + optional trial opt-in
 # for external participants, authenticated by receipt-token capability (no
