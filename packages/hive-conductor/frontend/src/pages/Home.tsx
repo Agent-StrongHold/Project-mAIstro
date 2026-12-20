@@ -1,36 +1,29 @@
 // Workspace Home (#1048, composed through the shared runtime #2554) —
-// Mission-Control composition over canonical services.
+// Calm Chrome-New-Tab style landing surface over canonical services.
 //
-// This page is a projection layer only: layout, module identity and pin state
-// come from `/v1/workspaces/{id}/home/layout` and the composition controls
-// (`services.home_layouts` through `routes/composition.py`); compact sections
-// come from `/…/home/projections`. It owns no Goals, chat, backlog, runs, or
-// adaptive authority. Selecting a compact item navigates to that resource's
-// full surface via the projection's own `href` — the same resource id the
-// backend returned.
-//
-// The instance grid is the shared renderer (`components/CompositionRenderer`),
-// which hosts every instance — two instances of one module bound to different
-// resources each render their own binding and config. Responsive rearrangement
-// is CSS and ephemeral; only explicit control writes (add, pin, configure,
-// move, resize, remove) reach the durable, revision-checked layout.
+// Zero hardcoded PM-Fleet connectors or setup checklists: connectors live in
+// the opt-in Addons & Connectors Library. Empty adaptive placeholder regions
+// stay hidden unless pinned, populated, or explicitly expanded by the user.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { ArrowRight, Blocks, Play, Plus, Sparkles } from "lucide-react";
 import { ApiError, apiDelete, apiGet, apiPost } from "../lib/api";
-import type { HomeLayout, HomeProjections, HomeRegion } from "../lib/home";
-import { layoutPath, pinPath, projectionsPath } from "../lib/home";
-import type { CompositionScope } from "../lib/composition";
+import { dispatchAgentPrompt, openAddonLibrary } from "../lib/addonLibrary";
+import type { HomeLayout, HomeProjectionSection, HomeProjections, HomeRegion } from "../lib/home";
+import { adaptiveDismissPath, layoutPath, pinPath, projectionsPath } from "../lib/home";
+import type { CompositionScope, WidgetRepresentation } from "../lib/composition";
 import {
   ADDABLE_MODULES,
   addRegionPath,
+  moduleForRegion,
   regionControlPath,
   removeRegionPath,
 } from "../lib/composition";
 import { useWorkspaces } from "../context/WorkspaceContext";
-import { Card, EmptyState, LoadingSpinner, PageHeader, useToast } from "../components/shared";
-import { SetupChecklist } from "../components/SetupChecklist";
+import { Card, EmptyState, LoadingSpinner, useToast } from "../components/shared";
 import { CompositionRenderer } from "../components/CompositionRenderer";
+import { HomeEisenhowerMatrix } from "../components/HomeEisenhowerMatrix";
 
 function homeScope(workspaceId: string): CompositionScope {
   return { host: "home", workspaceId };
@@ -41,8 +34,23 @@ function applyRegionUpdate(prev: HomeLayout, result: HomeLayout & { ok?: boolean
   return { revision: result.revision, updatedAt: result.updatedAt, regions: result.regions };
 }
 
+function regionHasVisibleContent(
+  region: HomeRegion,
+  sections: HomeProjectionSection[],
+  configuringId: string | null,
+): boolean {
+  if (region.pinned) return true;
+  if (configuringId === region.id) return true;
+  if (region.resource_type !== "none" && region.resource_id != null) return true;
+  if (moduleForRegion(region) === "note") {
+    return typeof region.config?.text === "string" && region.config.text.trim().length > 0;
+  }
+  const section = sections.find((s) => s.kind === region.kind);
+  return Boolean(section && section.status === "ok" && section.items.length > 0);
+}
+
 export default function Home() {
-  const { activeWorkspaceId, ready: workspacesReady } = useWorkspaces();
+  const { activeWorkspace, activeWorkspaceId, ready: workspacesReady } = useWorkspaces();
   const toast = useToast();
   const navigate = useNavigate();
   const [layout, setLayout] = useState<HomeLayout | null>(null);
@@ -51,7 +59,28 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [configuringId, setConfiguringId] = useState<string | null>(null);
-  const [addModule, setAddModule] = useState<string>("note");
+  const [prompt, setPrompt] = useState("");
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [showEmptyAdaptive, setShowEmptyAdaptive] = useState(true);
+  const addMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!addMenuOpen) return;
+    const onDocClick = (event: MouseEvent) => {
+      if (addMenuRef.current && !addMenuRef.current.contains(event.target as Node)) {
+        setAddMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setAddMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDocClick);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [addMenuOpen]);
 
   const load = useCallback(async () => {
     if (!activeWorkspaceId) {
@@ -79,23 +108,30 @@ export default function Home() {
   }, [activeWorkspaceId]);
 
   useEffect(() => {
-    // Defer the first fetch to a timer tick (same pattern as Goals.tsx): a
-    // synchronous load in the effect body cascades a render on mount.
     if (!workspacesReady) return;
     const first = setTimeout(() => void load(), 0);
     return () => clearTimeout(first);
   }, [load, workspacesReady]);
 
-  // Display order: dense by position, tie-broken by id — the same order the
-  // durable store keeps, re-derived defensively so the renderer's move
-  // controls always speak the visible order.
-  const regions = useMemo(() => {
+  const allRegions = useMemo(() => {
     const list = layout?.regions ?? [];
     return [...list].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
   }, [layout]);
 
-  /** One control write: send it revision-checked, adopt the returned durable
-   * layout, and on any refusal say what happened and re-sync. */
+  const sections = useMemo(() => projections?.sections ?? [], [projections]);
+
+  const emptyAdaptiveCount = useMemo(
+    () => allRegions.filter((region) => !regionHasVisibleContent(region, sections, configuringId)).length,
+    [allRegions, sections, configuringId],
+  );
+
+  const visibleRegions = useMemo(() => {
+    if (showEmptyAdaptive) return allRegions;
+    return allRegions.filter((region) => regionHasVisibleContent(region, sections, configuringId));
+  }, [allRegions, sections, configuringId, showEmptyAdaptive]);
+
+  const hiddenEmptyCount = allRegions.length - visibleRegions.length;
+
   const control = useCallback(
     async (label: string, regionId: string, send: () => Promise<HomeLayout & { ok?: boolean }>) => {
       if (!activeWorkspaceId || layout == null) return;
@@ -110,7 +146,7 @@ export default function Home() {
         setBusyId(null);
       }
     },
-    [activeWorkspaceId, layout, toast, load]
+    [activeWorkspaceId, layout, toast, load],
   );
 
   const onTogglePin = (region: HomeRegion) => {
@@ -152,7 +188,28 @@ export default function Home() {
     );
   };
 
-  const onMove = (region: HomeRegion, position: number) => {
+  const onPersistRepresentation = (
+    region: HomeRegion,
+    representation: WidgetRepresentation,
+  ) => {
+    void control("save the widget mode", region.id, () =>
+      apiPost<HomeLayout & { ok: boolean }>(
+        regionControlPath(homeScope(activeWorkspaceId ?? ""), region.id, "configure"),
+        {
+          config: region.config ?? {},
+          representation,
+          expectedRevision: layout?.revision,
+        },
+      ),
+    );
+  };
+
+  const onMove = (region: HomeRegion, visibleTargetPosition: number) => {
+    const targetRegion = visibleRegions[visibleTargetPosition];
+    const fullPosition = targetRegion
+      ? allRegions.findIndex((candidate) => candidate.id === targetRegion.id)
+      : visibleTargetPosition;
+    const position = fullPosition >= 0 ? fullPosition : visibleTargetPosition;
     void control("move the widget", region.id, () =>
       apiPost<HomeLayout & { ok: boolean }>(
         regionControlPath(homeScope(activeWorkspaceId ?? ""), region.id, "move"),
@@ -178,14 +235,44 @@ export default function Home() {
     );
   };
 
-  const onAdd = () => {
+  const onDismiss = (region: HomeRegion) => {
+    if (!activeWorkspaceId || layout == null || region.pinned) return;
+    void control("dismiss the adaptive widget", region.id, async () => {
+      try {
+        await apiPost(adaptiveDismissPath(activeWorkspaceId), {
+          itemType: region.resource_type !== "none" ? region.resource_type : region.kind,
+          itemId: region.resource_id ?? region.id,
+        });
+      } catch {
+        // Best-effort preference recording; still remove the unpinned slot below.
+      }
+      return apiDelete<HomeLayout & { ok: boolean }>(
+        `${removeRegionPath(homeScope(activeWorkspaceId), region.id)}?expectedRevision=${layout.revision}`,
+      );
+    });
+  };
+
+  const onAddModule = (moduleId: string) => {
     if (!activeWorkspaceId || layout == null) return;
-    void control("add the widget", "new", () =>
-      apiPost<HomeLayout & { ok: boolean }>(addRegionPath(homeScope(activeWorkspaceId)), {
-        module: addModule,
-        expectedRevision: layout.revision,
-      }),
-    );
+    setAddMenuOpen(false);
+    void control("add the widget", "new", async () => {
+      const result = await apiPost<HomeLayout & { ok: boolean }>(
+        addRegionPath(homeScope(activeWorkspaceId)),
+        {
+          module: moduleId,
+          expectedRevision: layout.revision,
+        },
+      );
+      if (moduleId === "note") {
+        const added = result.regions.find(
+          (r) => !layout.regions.some((prev) => prev.id === r.id),
+        );
+        if (added) setConfiguringId(added.id);
+      } else {
+        setShowEmptyAdaptive(true);
+      }
+      return result;
+    });
   };
 
   const onOpen = (href: string) => {
@@ -193,19 +280,125 @@ export default function Home() {
     else window.location.assign(href);
   };
 
+  function handleCommandSubmit(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = prompt.trim();
+    dispatchAgentPrompt(trimmed);
+    setPrompt("");
+  }
+
+  const onRevoked = useCallback(() => {
+    setLayout(null);
+    setProjections(null);
+    setError("Access to this Workspace was revoked.");
+  }, []);
+
+  const onLayoutChanged = useCallback((result: HomeLayout & { ok?: boolean }) => {
+    setLayout((prev) => applyRegionUpdate(prev ?? { revision: 0, updatedAt: "", regions: [] }, result));
+  }, []);
+
   const scope = activeWorkspaceId ? homeScope(activeWorkspaceId) : null;
 
   return (
-    <div style={{ padding: 16 }} data-testid="workspace-home">
-      <PageHeader
-        title="Home"
-        subtitle="Mission Control for this Workspace — compact projections over the same services the Agent and API use."
-        helpHref="/docs#workspaces"
-      />
+    <div className="home-canvas" data-testid="workspace-home">
+      <section className="home-hero" aria-label="Workspace Home">
+        <div className="home-hero-heading">
+          <h1 className="home-eyebrow">Home</h1>
+          <p className="home-greeting">
+            {activeWorkspace ? activeWorkspace.name : "mAIstro's Workshop"}
+          </p>
+          <p className="home-subtitle">
+            Start with a question, open a Project tab above, or add surfaces as you need them.
+          </p>
+        </div>
 
-      {/* Setup checklist moved here from the retired Dashboard page (#2274):
-          renders null while loading or when every step is done/dismissed. */}
-      <SetupChecklist />
+        <form className="home-command-bar" onSubmit={handleCommandSubmit} role="search" aria-label="Ask Workshop Agent">
+          <Sparkles size={18} strokeWidth={1.7} className="home-command-icon" aria-hidden="true" />
+          <input
+            type="text"
+            className="home-command-input"
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            placeholder="Ask your Workshop Agent anything — plan a goal, inspect a run, or start a surface…"
+            aria-label="Ask your Workshop Agent"
+            data-testid="home-agent-command-input"
+          />
+          <button
+            type="submit"
+            className="home-command-submit"
+            data-testid="home-agent-command-submit"
+          >
+            <span>Ask</span>
+            <ArrowRight size={15} strokeWidth={2} aria-hidden="true" />
+          </button>
+        </form>
+
+        <div className="home-quick-chips">
+          <button
+            type="button"
+            className="home-chip"
+            onClick={() => openAddonLibrary()}
+          >
+            <Blocks size={14} strokeWidth={1.7} aria-hidden="true" />
+            <span>Browse Addon Library</span>
+          </button>
+          <button
+            type="button"
+            className="home-chip"
+            onClick={() => navigate("/dag-runs")}
+          >
+            <Play size={14} strokeWidth={1.7} aria-hidden="true" />
+            <span>View Runs</span>
+          </button>
+          <div className="home-add-widget-wrap" ref={addMenuRef}>
+            <button
+              type="button"
+              className="home-chip"
+              aria-haspopup="menu"
+              aria-expanded={addMenuOpen}
+              disabled={busyId !== null || !activeWorkspaceId || layout == null}
+              data-testid="home-add-widget"
+              onClick={() => setAddMenuOpen((open) => !open)}
+            >
+              <Plus size={14} strokeWidth={1.9} aria-hidden="true" />
+              <span>Add surface widget</span>
+            </button>
+            {addMenuOpen && (
+              <div className="home-add-widget-menu" role="menu" aria-label="Add surface widget">
+                {ADDABLE_MODULES.map((m) => (
+                  <button
+                    key={m.module_id}
+                    type="button"
+                    role="menuitem"
+                    className="chrome-menu-item"
+                    onClick={() => onAddModule(m.module_id)}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          {hiddenEmptyCount > 0 && (
+            <button
+              type="button"
+              className="home-chip home-chip-subtle"
+              onClick={() => setShowEmptyAdaptive(true)}
+            >
+              Show {hiddenEmptyCount} empty adaptive {hiddenEmptyCount === 1 ? "slot" : "slots"}
+            </button>
+          )}
+          {showEmptyAdaptive && emptyAdaptiveCount > 0 && (
+            <button
+              type="button"
+              className="home-chip home-chip-subtle"
+              onClick={() => setShowEmptyAdaptive(false)}
+            >
+              Hide empty slots
+            </button>
+          )}
+        </div>
+      </section>
 
       {!workspacesReady || loading ? (
         <div data-testid="home-loading" aria-busy="true" aria-label="Loading Workspace Home">
@@ -214,11 +407,11 @@ export default function Home() {
       ) : !activeWorkspaceId || !scope ? (
         <EmptyState
           title="No Workspace selected"
-          action="Open a Workspace tab to load Home"
+          action="Choose or create a Workspace from the top bar"
         />
       ) : error ? (
         <Card>
-          <p style={{ margin: 0, color: "#c4452a" }} data-testid="home-error">
+          <p style={{ margin: 0, color: "var(--danger)" }} data-testid="home-error">
             {error}
           </p>
           <button type="button" onClick={() => void load()} style={{ marginTop: 8 }}>
@@ -227,72 +420,39 @@ export default function Home() {
         </Card>
       ) : (
         <>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 12,
-              margin: "0 0 12px",
-              flexWrap: "wrap",
-            }}
-          >
-            <p style={{ margin: 0, fontSize: 13, color: "var(--pencil)" }}>
-              Pinning changes presentation only — live domain state still comes
-              from the surfaces each region links to.
-            </p>
-            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-              <label
-                htmlFor="home-add-module"
-                style={{ fontSize: 12, fontFamily: "var(--mono)", display: "flex", gap: 6, alignItems: "center" }}
-              >
-                Add widget
-                <select
-                  id="home-add-module"
-                  aria-label="Add widget module"
-                  value={addModule}
-                  onChange={(e) => setAddModule(e.target.value)}
-                  style={{ fontFamily: "var(--mono)", fontSize: 12 }}
-                >
-                  {ADDABLE_MODULES.map((m) => (
-                    <option key={m.module_id} value={m.module_id}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="button"
-                style={{ fontFamily: "var(--mono)", fontSize: 12 }}
-                disabled={busyId !== null}
-                data-testid="home-add-widget"
-                aria-label="Add widget"
-                onClick={onAdd}
-              >
-                Add
-              </button>
-            </div>
-          </div>
-          <CompositionRenderer
-            scope={scope}
-            regions={regions}
-            sections={projections?.sections ?? []}
-            busyId={busyId}
-            configuringId={configuringId}
-            onTogglePin={onTogglePin}
-            onConfigure={onConfigure}
-            onConfigureSave={onConfigureSave}
-            onConfigureCancel={onConfigureCancel}
-            onMove={onMove}
-            onResize={onResize}
-            onRemove={onRemove}
-            onOpen={onOpen}
+          <HomeEisenhowerMatrix
+            workspaceId={activeWorkspaceId}
+            layoutRevision={layout?.revision ?? null}
+            onLayoutChanged={onLayoutChanged}
+            onRevoked={onRevoked}
+            onNavigate={onOpen}
           />
-          {regions.length === 0 && (
-            <EmptyState
-              title="An empty Home"
-              action="Add a widget above, or let the Agent compose this space."
-            />
+          {visibleRegions.length > 0 && (
+            <section className="home-surfaces-section" aria-label="Active Home surfaces">
+              <div className="home-surfaces-header">
+                <h2 className="home-surfaces-title">Active surfaces</h2>
+                <span className="home-surfaces-hint">
+                  Showing pinned and active projections
+                </span>
+              </div>
+              <CompositionRenderer
+                scope={scope}
+                regions={visibleRegions}
+                sections={sections}
+                busyId={busyId}
+                configuringId={configuringId}
+                onTogglePin={onTogglePin}
+                onConfigure={onConfigure}
+                onConfigureSave={onConfigureSave}
+                onConfigureCancel={onConfigureCancel}
+                onMove={onMove}
+                onResize={onResize}
+                onRemove={onRemove}
+                onDismiss={onDismiss}
+                onOpen={onOpen}
+                onPersistRepresentation={onPersistRepresentation}
+              />
+            </section>
           )}
         </>
       )}

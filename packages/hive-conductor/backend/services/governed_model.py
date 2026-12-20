@@ -101,16 +101,16 @@ def _endpoint() -> GatewayEndpoint:
         os.environ.get("MAISTRO_LLM_BASE_URL")
         or os.environ.get("LITELLM_PROXY_URL")
         or os.environ.get("LITELLM_API_BASE")
-        or settings.litellm_api_base
+        or getattr(settings, "litellm_api_base", "")
         or ""
     ).strip()
+    if not base_url:
+        raise ProviderActivationError("LLM gateway is not configured")
     # The one effective-key contract (#1824), not a private alias chain: the
     # governed egress and the embedded runtime's roster clients must resolve
     # the deployment's credential the same way, or the two doors drift onto
     # different credentials.
     api_key = effective_llm_gateway_key(settings) or ""
-    if not base_url:
-        raise ProviderActivationError("LLM gateway is not configured")
     return GatewayEndpoint(base_url=base_url, api_key=api_key)
 
 

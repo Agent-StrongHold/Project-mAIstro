@@ -22,6 +22,12 @@ class ChatMessage(BaseModel):
     tool_call_id: str | None = None
 
 
+#: What a durable chat session is for. `workspace_agent` marks the one
+#: transcript the persistent Workspace Agent dock adopts; it is set only at
+#: creation, so a session is never adopted by the dock because of its title.
+ChatSessionKind = Literal["chat", "workspace_agent"]
+
+
 class ChatSession(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -29,6 +35,7 @@ class ChatSession(BaseModel):
     user_id: str = ""
     workspace_id: str | None = None
     title: str
+    kind: ChatSessionKind = "chat"
     messages: list[ChatMessage] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
@@ -41,6 +48,7 @@ class ChatSessionSummary(BaseModel):
     user_id: str = ""
     workspace_id: str | None = None
     title: str
+    kind: ChatSessionKind = "chat"
     message_count: int
     updated_at: datetime
 
@@ -50,12 +58,15 @@ class CreateSessionBody(BaseModel):
 
     title: str = "New chat"
     workspace_id: str
+    kind: ChatSessionKind = "chat"
 
 
 class ChatCompletionRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     messages: list[dict[str, Any]]
+    # One literal user-provided passage; never interpreted as a path or asset ID.
+    pinned_text: str | None = Field(default=None, min_length=1, max_length=4096)
     model: str | None = None
     stream: bool = False
     temperature: float = 0.7

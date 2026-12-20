@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import subprocess
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
 
-from maistro.tools.git.shadow import create_shadow_workspace
+from maistro.tools.git.shadow import _run, create_shadow_workspace
 
 
 def _log_count(workspace_ref: Path) -> int:
@@ -118,3 +119,24 @@ class TestDiscard:
         with pytest.raises(ValueError, match="outside shadow root"):
             ws.discard()
         assert outside.exists()
+
+    def test_shadow_pr_candidate_frozen_git_check_escape_and_existing_dir(
+        self, tmp_path: Path
+    ) -> None:
+        ws = create_shadow_workspace(tmp_path, "task-dup")
+        ws.commit_edit({"a.txt": "v1"}, "c1")
+        candidate = ws.produce_pr_candidate(base=ws.base_sha, branch="pr-dup")
+        with pytest.raises(FrozenInstanceError):
+            candidate.branch = "other"  # type: ignore[misc]
+
+        # Re-creating an existing shadow workspace succeeds (exist_ok=True)
+        ws2 = create_shadow_workspace(tmp_path, "task-dup")
+        assert ws2.workspace_ref == ws.workspace_ref
+
+        # Task id ".." passes regex but escapes shadow_root -> raises ValueError (kills except ValueError)
+        with pytest.raises(ValueError, match="escapes root"):
+            create_shadow_workspace(tmp_path, "..")
+
+        # _run uses check=True so invalid git subcommand raises CalledProcessError
+        with pytest.raises(subprocess.CalledProcessError):
+            _run(["rev-parse", "--verify", "refs/heads/does-not-exist-xyz"], ws.workspace_ref)

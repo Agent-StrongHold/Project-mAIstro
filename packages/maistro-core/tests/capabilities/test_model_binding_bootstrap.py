@@ -447,3 +447,39 @@ async def test_bootstrap_loads_an_enabled_binding_naming_a_declared_but_blank_po
 
     assert loaded[0].disabled is False
     assert loaded[0].credential_refs == ("litellm-gateway:zai",)
+
+
+async def test_bootstrap_credential_ref_comparison_uses_value_equality_and_rejects_higher_names() -> (
+    None
+):
+    effects = new_in_memory_effect_context()
+    fresh_default_ref = "".join(
+        [DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF[:4], DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF[4:]]
+    )
+    assert fresh_default_ref is not DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF
+
+    ok_config = _config(
+        litellm_key="sk-gateway",
+        bindings=(
+            ModelBindingConfig(
+                binding_id="b-ok",
+                project_id="p1",
+                credential_refs=(fresh_default_ref,),
+            ),
+        ),
+    )
+    loaded = await bootstrap_model_bindings(ok_config, effects)
+    assert loaded[0].credential_refs == (DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,)
+
+    bad_config = _config(
+        litellm_key="sk-gateway",
+        bindings=(
+            ModelBindingConfig(
+                binding_id="b-bad",
+                project_id="p1",
+                credential_refs=("zzz-custom-ref",),
+            ),
+        ),
+    )
+    with pytest.raises(ConfigError, match="zzz-custom-ref"):
+        await bootstrap_model_bindings(bad_config, effects)

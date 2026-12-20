@@ -43,7 +43,7 @@ What this deliberately does **not** do:
   What still owns the ``restart`` vector, the half of ``race`` that needs *two*
   processes sharing durable state, and ``cancellation`` E2E through this HTTP
   door is real-PostgreSQL certification evidence: the durable invite store landed
-  (``PgInteractionInviteStore`` over the canonical spine pool, alembic 077) and
+  (``PgInteractionInviteStore`` over the canonical spine pool, alembic 081) and
   its restart/cross-replica evidence lives at the ``InteractionInviteStore`` seam
   in ``packages/maistro-core/tests/interactions/test_pg_invite_store.py``, with
   the cross-replica settlement evidence at the canonical seam in
@@ -215,7 +215,7 @@ BLOCKED_VECTORS: dict[str, str] = {
     ),
     "restart": (
         "the durable PgInteractionInviteStore is composed at startup whenever "
-        "the spine has a pool (2b58edd67e, alembic 077) and its restart and "
+        "the spine has a pool (2b58edd67e, alembic 081) and its restart and "
         "cross-replica evidence lives at the InteractionInviteStore seam "
         "(packages/maistro-core/tests/interactions/test_pg_invite_store.py on "
         "real PG); the reconstruction probe in this file still builds the "

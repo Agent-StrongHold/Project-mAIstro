@@ -103,16 +103,17 @@ def test_the_served_conductor_name_default_is_the_orchestra_copy(
 
     The SPA wizard's placeholder seeds its ``conductor_name`` field from this
     exact served default, so the value crossing the HTTP boundary is the
-    user-facing branding. #2671 retired the bee theme, so the served default
-    must be the ratified orchestra vocabulary — pinned as a literal, not via
-    the constant, so a regression to the retired brand cannot re-serve itself
-    through a renamed constant.
+    user-facing branding. #2671 retired the bee theme and #2862 retired the
+    Conductor name, so the served default must be the owner-ratified product
+    name — pinned as a literal, not via the constant, so a regression to a
+    retired brand cannot re-serve itself through a renamed constant.
     """
     questions = _served_questions(monkeypatch)
-    assert questions["conductor_name"]["default"] == "Maistro Conductor"
+    assert questions["conductor_name"]["default"] == "mAIstro's Workshop"
     served = questions["conductor_name"]["default"].lower()
     assert "hive" not in served
     assert "bee" not in served
+    assert "conductor" not in served
 
 
 def test_crypto_profile_mapping_keeps_both_paths_in_agreement(

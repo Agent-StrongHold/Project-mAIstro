@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from maistro.agents.catalog import AgentCard, AgentCatalog
+from dataclasses import FrozenInstanceError
+
+import pytest
+
+from maistro.agents.catalog import _SCOPE_PRIORITY, AgentCard, AgentCatalog, _card_visible
 from maistro.types.agent import AgentIdentity
 
 
@@ -229,3 +233,54 @@ class TestAgentCatalogFilters:
         result = catalog.list_by_trust_tier("t1", user_id="u2")
 
         assert result == []
+
+    def test_catalog_priority_frozen_visibility_tie_break_and_non_interned_filters(self) -> None:
+        assert _SCOPE_PRIORITY == {"builtin": 0, "user": 2}
+        card = _card()
+        assert card.max_tool_rounds == 3
+        with pytest.raises(FrozenInstanceError):
+            card.name = "mutated"  # type: ignore[misc]
+
+        # Visibility: non-interned "builtin"/"user"/user_id + boundary scopes (< builtin, between, > user)
+        assert _card_visible(_card(scope="".join(["built", "in"])), "") is True
+        assert _card_visible(_card(scope="aaa"), "u1") is False
+        assert (
+            _card_visible(
+                _card(scope="".join(["us", "er"]), user_id="".join(["u", "-m"])),
+                "".join(["u", "-m"]),
+            )
+            is True
+        )
+        assert _card_visible(_card(scope="zzz", user_id="u-m"), "u-m") is False
+        assert _card_visible(_card(scope="mmm", user_id="u-m"), "u-m") is False
+        assert _card_visible(_card(scope="user", user_id="u-z"), "u-m") is False
+
+        # resolve: card.id < agent_id skipped (kills != -> >) & non-interned agent_id matches (kills is not)
+        catalog = AgentCatalog()
+        catalog.register(_card(id="aaa_first", name="aaa"))
+        catalog.register(_card(id="mmm_target", name="mmm"))
+        resolved = catalog.resolve("".join(["mmm_", "target"]))
+        assert resolved is not None and resolved.id == "mmm_target"
+
+        # list_agents: invisible card before visible card does NOT break loop; equal-priority keeps first (> not >=)
+        catalog2 = AgentCatalog()
+        catalog2.register(_card(id="inv", name="inv", scope="user", user_id="other"))
+        catalog2.register(
+            _card(id="dup", name="first", scope="builtin", trust_tier="t1", priority_tier="P0")
+        )
+        catalog2.register(
+            _card(id="dup", name="second", scope="builtin", trust_tier="t1", priority_tier="P0")
+        )
+        catalog2.register(
+            _card(id="hi", name="hi", scope="builtin", trust_tier="t2", priority_tier="P2")
+        )
+        listed = catalog2.list_agents(user_id="me")
+        assert [(c.id, c.name) for c in listed] == [("dup", "first"), ("hi", "hi")]
+
+        # Non-interned & upper tier filters kill == -> is and == -> <=
+        assert [c.id for c in catalog2.list_by_trust_tier("".join(["t", "2"]), user_id="me")] == [
+            "hi"
+        ]
+        assert [
+            c.id for c in catalog2.list_by_priority_tier("".join(["P", "2"]), user_id="me")
+        ] == ["hi"]

@@ -87,3 +87,24 @@ def test_repeated_agent_name_across_spawns_deduplicates_by_id() -> None:
     ids = [i.id for i in items]
     assert ids == ["intake.tool.create_epic", "intake.skill.triage"]
     assert len(ids) == len(set(ids))
+
+
+def test_duplicate_tool_and_skill_do_not_abort_remaining_items() -> None:
+    template = PersonaTemplate(
+        kind="workspace",
+        id="dup_continue",
+        spawns=[
+            SpawnSpec(
+                agent="intake",
+                tools=["dup_tool", "dup_tool", "after_tool"],
+                skills=["dup_skill", "dup_skill", "after_skill"],
+            ),
+        ],
+    )
+    ids = [i.id for i in capability_checklist(template)]
+    assert ids == [
+        "intake.tool.dup_tool",
+        "intake.tool.after_tool",
+        "intake.skill.dup_skill",
+        "intake.skill.after_skill",
+    ]

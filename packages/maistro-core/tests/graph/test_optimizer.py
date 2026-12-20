@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
 
 from maistro.graph.optimizer import (
+    _ROLE_DOWNSTREAM,
+    _ROLE_OUTPUT_SPEC,
+    _ROLE_UPSTREAM,
     GraphOptimizer,
     _compute_bottleneck_score,
     _describe_pipeline,
+    _format_failures,
+    _node_metric_values,
+    _other_nodes_text,
+    _rank_with_suffix,
+    _role_context,
     _role_name,
 )
 from maistro.graph.types import (
@@ -19,6 +28,8 @@ from maistro.graph.types import (
     GraphNodeResult,
     HyperagentOutput,
     NodeConfig,
+    NodePerformanceMetrics,
+    OptimizationSignal,
     ReviewOutput,
 )
 
@@ -342,3 +353,134 @@ async def test_optimize_updates_node_config_with_improved_prompt() -> None:
     assert result.node_configs["coder"].system_prompt == "improved prompt"
     # original config untouched
     assert "coder" not in config.node_configs
+
+
+async def test_optimizer_mutation_contracts(caplog: pytest.LogCaptureFixture) -> None:
+    """Pin exact arithmetic, lookup, ranking, suffix, formatting, failure, and log contracts."""
+    # L64: _compute_bottleneck_score clamps max_avg_tokens to >= 1.0 (not 2.0 or 0.0)
+    score = _compute_bottleneck_score(
+        success_rate=0.5, avg_review_score=10.0, avg_tokens=0.5, max_avg_tokens=0.5
+    )
+    assert score == pytest.approx(0.5 * 0.5 + 0.1 * (0.5 / 1.0) * 0.5)
+
+    # L91-94 & L100-101: _node_metric_values and _rank_with_suffix
+    metrics = [
+        NodePerformanceMetrics(
+            role=AgentRole.CODER,
+            run_count=3,
+            success_rate=0.4,
+            avg_tokens=10.0,
+            bottleneck_score=0.7,
+        ),
+        NodePerformanceMetrics(
+            role=AgentRole.PLANNER,
+            run_count=5,
+            success_rate=0.8,
+            avg_tokens=20.0,
+            bottleneck_score=0.3,
+        ),
+        NodePerformanceMetrics(
+            role=AgentRole.REVIEWER,
+            run_count=2,
+            success_rate=0.9,
+            avg_tokens=5.0,
+            bottleneck_score=0.2,
+        ),
+        NodePerformanceMetrics(
+            role=AgentRole.SCOUT,
+            run_count=1,
+            success_rate=1.0,
+            avg_tokens=5.0,
+            bottleneck_score=0.1,
+        ),
+    ]
+    sig = OptimizationSignal(
+        node_metrics=metrics, weakest_node=AgentRole.CODER, total_runs=5, avg_review_score=8.0
+    )
+    planner_str = "".join(["plan", "ner"])
+    assert _node_metric_values(sig, planner_str) == (0.8, 5, 0.3)
+    assert _node_metric_values(sig, "missing-role") == (1.0, 0, 0.0)
+
+    assert _rank_with_suffix(sig, "".join(["co", "der"])) == (1, "st")
+    assert _rank_with_suffix(sig, planner_str) == (2, "nd")
+    assert _rank_with_suffix(sig, AgentRole.REVIEWER) == (3, "rd")
+    assert _rank_with_suffix(sig, AgentRole.SCOUT) == (4, "th")
+    assert _rank_with_suffix(sig, "missing-role") == (1, "st")
+
+    # L114: _format_failures 1-based numbering for >= 3 entries (kills BitOr/BitXor)
+    formatted = _format_failures(["f1", "f2", "f3"])
+    assert "[1] f1" in formatted
+    assert "[2] f2" in formatted
+    assert "[3] f3" in formatted
+
+    # L118: _other_nodes_text excludes exact role (both < and > roles retained, non-interned)
+    cfg = GraphConfig(nodes=[AgentRole.CODER, AgentRole.PLANNER, AgentRole.REVIEWER])
+    assert _other_nodes_text(cfg, planner_str) == "coder, reviewer"
+
+    # L130, L132, L135: _role_context returns known role descriptions
+    up, out, down = _role_context(AgentRole.PLANNER)
+    assert up == _ROLE_UPSTREAM[AgentRole.PLANNER]
+    assert out == _ROLE_OUTPUT_SPEC[AgentRole.PLANNER]
+    assert down == _ROLE_DOWNSTREAM[AgentRole.PLANNER]
+
+    # L163, L172, L176, L182: extract_signal non-ReviewOutput review, float division, REVIEWER vs SCOUT
+    opt = _optimizer()
+    bad_review_trace = HyperagentOutput.model_construct(
+        task_id="t-bad",
+        success=True,
+        review="not-a-review",
+        node_results=[_node_result(AgentRole.CODER, True, 100)],
+    )
+    rev_str = "".join(["rev", "iewer"])
+    nr_rev_str = GraphNodeResult.model_construct(
+        role=rev_str, success=True, tokens_used=4, output=""
+    )
+    t1 = _trace(
+        [nr_rev_str, _node_result(AgentRole.SCOUT, True, 10)],
+        review=ReviewOutput(approved=True, score=7.5, issues=[], suggestions=[]),
+    )
+    t2 = _trace(
+        [
+            GraphNodeResult.model_construct(role=rev_str, success=True, tokens_used=3, output=""),
+            GraphNodeResult.model_construct(role=rev_str, success=True, tokens_used=3, output=""),
+        ],
+        review=ReviewOutput(approved=True, score=8.0, issues=[], suggestions=[]),
+    )
+    extracted = opt.extract_signal([bad_review_trace, t1, t2])
+    assert extracted.avg_review_score == pytest.approx(7.75)
+    by_role = {m.role: m for m in extracted.node_metrics}
+    assert by_role[AgentRole.CODER].avg_tokens == pytest.approx(100.0)
+    assert by_role[rev_str].avg_tokens == pytest.approx(10.0 / 3.0)
+    assert by_role[rev_str].avg_review_score == pytest.approx(7.75)
+    assert by_role[AgentRole.SCOUT].avg_review_score is None
+
+    # L221: _collect_failures filters exact role (not <= or is)
+    fail_traces = [
+        _trace(
+            [
+                _node_result(AgentRole.CODER, False, 10, output="coder-fail"),
+                _node_result(AgentRole.PLANNER, False, 10, output="planner-fail"),
+            ]
+        )
+    ]
+    assert opt._collect_failures(fail_traces, planner_str) == ["planner-fail"]
+
+    # L304: optimize logs signal.node_metrics[0].bottleneck_score (weakest, not [1] or [-1])
+    async def llm_call(_messages: list[dict[str, str]], *, model: str) -> str:
+        return "better"
+
+    opt_live = GraphOptimizer(task_description="t", llm_call=llm_call)
+    opt_traces = [
+        _trace(
+            [
+                _node_result(AgentRole.PLANNER, True, 10),
+                _node_result(AgentRole.CODER, False, 200, output="err"),
+            ]
+        )
+    ]
+    expected_weakest = opt_live.extract_signal(opt_traces).node_metrics[0].bottleneck_score
+    with caplog.at_level(logging.INFO, logger="maistro.graph.optimizer"):
+        await opt_live.optimize(GraphConfig(nodes=[AgentRole.PLANNER, AgentRole.CODER]), opt_traces)
+    start_records = [r for r in caplog.records if r.getMessage() == "optimizer_start"]
+    assert start_records
+    assert start_records[-1].bottleneck_score == pytest.approx(expected_weakest)

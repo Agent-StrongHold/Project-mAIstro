@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime
+
+import pytest
 
 from maistro.personas.golden import (
     EvidencedCriterion,
+    GoldenRecord,
+    GoldenRecordDiff,
     GoldenRecordStore,
     InMemoryGoldenRecordStore,
     SourceEvidence,
     diff_records,
+    signoff_report,
 )
 
 
@@ -74,3 +80,54 @@ async def test_diff_no_changes() -> None:
     v1 = await store.save("p", [], [_criterion("a")])
     v2 = await store.save("p", [], [_criterion("a")])
     assert diff_records(v1, v2).has_changes is False
+
+
+async def test_golden_mutation_contracts() -> None:
+    # L28/L38/L49/L61 frozen=True & L46 needs_review default False
+    now = datetime.now(UTC)
+    src = SourceEvidence(url="https://example.com", title="T", full_text="body", fetch_ts=now)
+    with pytest.raises(FrozenInstanceError):
+        src.title = "x"  # type: ignore[misc]
+    crit = EvidencedCriterion(name="c1", weight=10, check={"kind": "x"})
+    assert crit.needs_review is False
+    with pytest.raises(FrozenInstanceError):
+        crit.weight = 99  # type: ignore[misc]
+    rec = GoldenRecord(persona_id="p", version=1, sources=[src], criteria=[crit], created_at=now)
+    with pytest.raises(FrozenInstanceError):
+        rec.version = 2  # type: ignore[misc]
+    diff_added = GoldenRecordDiff(persona_id="p", old_version=None, new_version=1, added=["a"])
+    with pytest.raises(FrozenInstanceError):
+        diff_added.new_version = 9  # type: ignore[misc]
+
+    # L74 has_changes: each single non-empty list triggers True (kills both or -> and)
+    assert diff_added.has_changes is True
+    assert (
+        GoldenRecordDiff(persona_id="p", old_version=1, new_version=2, removed=["r"]).has_changes
+        is True
+    )
+    assert (
+        GoldenRecordDiff(persona_id="p", old_version=1, new_version=2, changed=["c"]).has_changes
+        is True
+    )
+
+    # L87 diff_records detects weight decrease (old > new, kills != -> <)
+    store = InMemoryGoldenRecordStore()
+    v1 = await store.save("p", [src], [_criterion("c1", 50)])
+    v2 = await store.save("p", [src], [_criterion("c1", 10)])
+    assert diff_records(v1, v2).changed == ["c1"]
+
+    # L182/L186 signoff_report: empty store (latest is None), single version (supersedes is None), two versions (supersedes is not None)
+    empty = await signoff_report(store, "missing")
+    assert empty == {"persona_id": "missing", "versions": [], "latest": None}
+
+    solo_store = InMemoryGoldenRecordStore()
+    await solo_store.save("solo", [src], [_criterion("c1", 10)])
+    solo_rep = await signoff_report(solo_store, "solo")
+    assert solo_rep["latest"] == 1
+    assert solo_rep["added"] == ["c1"]
+    assert solo_rep["changed"] == []
+
+    two_rep = await signoff_report(store, "p")
+    assert two_rep["latest"] == 2
+    assert two_rep["changed"] == ["c1"]
+    assert two_rep["added"] == []

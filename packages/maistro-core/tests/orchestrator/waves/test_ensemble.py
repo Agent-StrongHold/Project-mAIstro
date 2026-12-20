@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -11,6 +13,7 @@ from maistro.graph.strategy import NodeStrategy
 from maistro.graph.types import GraphBlackboard, GraphTask
 from maistro.orchestrator.planner import SuperPlanner
 from maistro.orchestrator.waves.ensemble import (
+    EVENT_RECOVERY_RESUMED,
     EVENT_WAVE_COMPLETED,
     EVENT_WAVE_FAILED,
     EVENT_WAVE_STARTED,
@@ -18,21 +21,26 @@ from maistro.orchestrator.waves.ensemble import (
     EVENT_WAVES_PLANNED,
     STATE_WAVES_COMPLETE,
     STATE_WAVES_PLANNED,
+    AsyncResultComparator,
+    CheckpointStore,
     InMemoryCheckpointStore,
     LLMJudgeComparator,
     MultiStrategyExpander,
     QualityComparator,
+    ResultComparator,
     SuperPlannerConfig,
     Wave,
     WaveEnsembleError,
     WaveEnsembleOutput,
     WaveEnsembleStrategy,
+    WaveExpander,
     WaveOrchestrator,
     WaveResult,
     WaveTask,
+    _result_from_payload,
     task_to_wave_task,
 )
-from maistro.tasks.checkpoint import CheckpointKind
+from maistro.tasks.checkpoint import CheckpointKind, TaskCheckpoint
 
 
 def make_task(task_id: str = "task-1") -> WaveTask:
@@ -414,3 +422,245 @@ class TestConcurrentInvocations:
 
         results = await asyncio.gather(*(run_one(i) for i in range(10)))
         assert [r.task_id for r in results] == [f"task-{i}" for i in range(10)]
+
+
+async def _assert_ensemble_priority_and_timeouts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # L351 priority ordering: priority 1 BEFORE priority 2 in input -> priority 2 runs FIRST (kills +/none/not)
+    run_order: list[str] = []
+
+    class _TwoWaveExpander:
+        async def expand(self, task: WaveTask, count: int) -> list[Wave]:
+            return [
+                Wave(id="low", agent_ids=["a1"], priority=1, timeout_ms=5000),
+                Wave(id="high", agent_ids=["a2"], priority=2, timeout_ms=5000),
+            ]
+
+    async def _order_runner(wave: Wave, task: WaveTask) -> WaveResult:
+        run_order.append(wave.id)
+        return make_result(wave.id, 0.8, task.id)
+
+    orch_ord = WaveOrchestrator(_order_runner, expander=_TwoWaveExpander())
+    await orch_ord.execute(make_task("t-ord"))
+    assert run_order == ["high", "low"]
+
+    # L354 return_exceptions=True survives an exception escaping _run_wave
+    orig_run_wave = orch_ord._run_wave
+
+    async def _boom_on_high(wave: Wave, task: WaveTask) -> WaveResult:
+        if wave.id == "high":
+            raise RuntimeError("escaped")
+        return await orig_run_wave(wave, task)
+
+    monkeypatch.setattr(orch_ord, "_run_wave", _boom_on_high)
+    res_surv = await orch_ord.execute(make_task("t-surv"))
+    assert res_surv.wave_id == "low"
+
+    # L480/L488 _run_wave passes exact wave.timeout_ms / 1000.0 and marks timed_out=True on TimeoutError
+    seen_timeouts: list[float | None] = []
+    real_wait_for = asyncio.wait_for
+
+    async def _spy_wait_for(coro: Any, timeout: float | None = None) -> Any:
+        seen_timeouts.append(timeout)
+        return await real_wait_for(coro, timeout=timeout)
+
+    monkeypatch.setattr(asyncio, "wait_for", _spy_wait_for)
+    orch_to = WaveOrchestrator(echo_runner)
+    await orch_to._run_wave(Wave(id="wt", agent_ids=["a1"], timeout_ms=5000), make_task("t"))
+    assert seen_timeouts[-1] == pytest.approx(5.0)
+
+
+@pytest.mark.asyncio
+async def test_ensemble_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L114/L115/L135/L145/L288/L289/L296/L549/L551 exact dataclass & model defaults
+    w0 = Wave(id="w0", agent_ids=["a1"])
+    assert w0.timeout_ms == 30_000
+    assert w0.priority == 0
+    assert WaveResult(wave_id="w0", task_id="t0").quality_score == 0.0
+    assert _result_from_payload({"wave_id": "w0", "task_id": "t0"}).timed_out is False
+
+    cfg0 = SuperPlannerConfig()
+    assert cfg0.max_waves == 3
+    assert cfg0.timeout_ms == 60_000
+    assert cfg0.max_recovery_attempts == 3
+
+    out0 = WaveEnsembleOutput()
+    assert out0.quality_score == 0.0
+    assert out0.wave_count == 0
+
+    # L154/L205/L224/L247 @runtime_checkable protocols
+    assert isinstance(MultiStrategyExpander(), WaveExpander)
+    assert isinstance(QualityComparator(), ResultComparator)
+    assert isinstance(LLMJudgeComparator(), AsyncResultComparator)
+    assert isinstance(InMemoryCheckpointStore(), CheckpointStore)
+
+    # L177/L178/L313/L502 keyword-only parameters + defaults
+    exp_sig = inspect.signature(MultiStrategyExpander.__init__)
+    assert exp_sig.parameters["timeout_ms"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert exp_sig.parameters["timeout_ms"].default == 30_000
+    assert (
+        inspect.signature(WaveOrchestrator.__init__).parameters["expander"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    cmp_sig = inspect.signature(WaveOrchestrator._compare)
+    assert cmp_sig.parameters["recovered"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert cmp_sig.parameters["recovered"].default is False
+
+    # L619 task_to_wave_task id length == 12
+    wt = task_to_wave_task(GraphTask(description="d", workspace="/ws"))
+    assert len(wt.id) == 12
+
+    # L334 recovery_strategy exact == "resume" (non-interned resumes; "zzz_other" > "resume" does NOT)
+    store = InMemoryCheckpointStore()
+    task_res = make_task("t-res")
+    done_payload = {
+        "state": "".join(["waves_", "complete"]),
+        "results": [
+            {
+                "wave_id": "w-prev",
+                "task_id": "t-res",
+                "output": "cached",
+                "metadata": {"quality_score": 0.9},
+            }
+        ],
+    }
+    await store.save(
+        TaskCheckpoint(
+            task_id="t-res",
+            sequence=0,
+            kind=CheckpointKind.WAVE_COMPLETED,
+            payload=done_payload,
+            recipe_version=cfg0.recipe_version,
+            code_registry_version=cfg0.code_registry_version,
+            created_at=datetime.now(UTC),
+        )
+    )
+    events: list[tuple[str, dict[str, Any]]] = []
+    orch_res = WaveOrchestrator(
+        echo_runner,
+        config=SuperPlannerConfig(recovery_strategy="".join(["res", "ume"])),
+        checkpoint_store=store,
+        emit=lambda ev, **kw: events.append((ev, dict(kw))),
+    )
+    res_rec = await orch_res.execute(task_res)
+    assert res_rec.wave_id == "w-prev"
+    assert any(ev == EVENT_RECOVERY_RESUMED and kw.get("complete") is True for ev, kw in events)
+    assert any(ev == EVENT_WAVES_COMPARED and kw.get("recovered") is True for ev, kw in events)
+
+    # recovery_strategy > "resume" ("zzz") skips recovery and runs fresh
+    orch_no_res = WaveOrchestrator(
+        echo_runner,
+        config=SuperPlannerConfig(recovery_strategy="zzz"),
+        checkpoint_store=store,
+    )
+    res_fresh = await orch_no_res.execute(task_res)
+    assert res_fresh.wave_id == "wave_0"
+
+    # L411/L424 checkpoint with state < "waves_complete" ("aaa_partial") emits complete=False and runs fresh
+    store_part = InMemoryCheckpointStore()
+    await store_part.save(
+        TaskCheckpoint(
+            task_id="t-part",
+            sequence=0,
+            kind=CheckpointKind.WAVE_FAN_OUT,
+            payload={"state": "aaa_partial"},
+            recipe_version=cfg0.recipe_version,
+            code_registry_version=cfg0.code_registry_version,
+            created_at=datetime.now(UTC),
+        )
+    )
+    part_events: list[tuple[str, dict[str, Any]]] = []
+    orch_part = WaveOrchestrator(
+        echo_runner,
+        checkpoint_store=store_part,
+        emit=lambda ev, **kw: part_events.append((ev, dict(kw))),
+    )
+    await orch_part.execute(make_task("t-part"))
+    assert any(
+        ev == EVENT_RECOVERY_RESUMED and kw.get("complete") is False for ev, kw in part_events
+    )
+
+    # L460/L461/L467/L469 _quarantine_reason with APPROVAL_GATE_ANSWERED (< RECOVERY_ATTEMPTED)
+    # and WAVE_COMPLETED (> RECOVERY_ATTEMPTED)
+    orch_q = WaveOrchestrator(echo_runner, config=SuperPlannerConfig(max_recovery_attempts=2))
+    now = datetime.now(UTC)
+
+    def _cp(seq: int, kind: CheckpointKind) -> TaskCheckpoint:
+        return TaskCheckpoint(
+            task_id="tq",
+            sequence=seq,
+            kind=kind,
+            payload={},
+            recipe_version=cfg0.recipe_version,
+            code_registry_version=cfg0.code_registry_version,
+            created_at=now,
+        )
+
+    assert (
+        orch_q._quarantine_reason(
+            (_cp(0, CheckpointKind.APPROVAL_GATE_ANSWERED), _cp(1, CheckpointKind.WAVE_COMPLETED))
+        )
+        is None
+    )
+    assert (
+        orch_q._quarantine_reason(
+            (
+                _cp(0, CheckpointKind.APPROVAL_GATE_ANSWERED),
+                _cp(1, CheckpointKind.RECOVERY_ATTEMPTED),
+                _cp(2, CheckpointKind.WAVE_COMPLETED),
+            )
+        )
+        is None
+    )
+    reason = orch_q._quarantine_reason(
+        (
+            _cp(0, CheckpointKind.RECOVERY_ATTEMPTED),
+            _cp(1, CheckpointKind.RECOVERY_ATTEMPTED),
+        )
+    )
+    assert reason is not None and "2 time(s)" in reason
+    await _assert_ensemble_priority_and_timeouts(monkeypatch)
+
+    async def _slow_runner(wave: Wave, task: WaveTask) -> WaveResult:
+        await asyncio.sleep(1.0)
+        return make_result(wave.id, 1.0, task.id)
+
+    orch_slow = WaveOrchestrator(_slow_runner)
+    r_to = await orch_slow._run_wave(
+        Wave(id="wt2", agent_ids=["a1"], timeout_ms=10), make_task("t")
+    )
+    assert r_to.timed_out is True
+
+    # L522 _checkpoint uses len(store.load()) for non-InMemoryCheckpointStore
+    class _CustomStore:
+        def __init__(self) -> None:
+            self.saved: list[TaskCheckpoint] = []
+
+        async def save(self, cp: TaskCheckpoint) -> None:
+            self.saved.append(cp)
+
+        async def load(self, task_id: str) -> tuple[TaskCheckpoint, ...]:
+            return tuple(c for c in self.saved if c.task_id == task_id)
+
+    cstore = _CustomStore()
+    orch_cs = WaveOrchestrator(echo_runner, checkpoint_store=cstore)
+    await orch_cs._checkpoint("t-cs", CheckpointKind.WAVE_FAN_OUT, {"a": 1})
+    await orch_cs._checkpoint("t-cs", CheckpointKind.WAVE_COMPLETED, {"b": 2})
+    assert [c.sequence for c in cstore.saved] == [0, 1]
+
+    # L576/L577 WaveEnsembleStrategy.run_ensemble with None output -> "" and missing wave_count -> 0
+    async def _none_runner(wave: Wave, task: WaveTask) -> WaveResult:
+        return WaveResult(
+            wave_id=wave.id, task_id=task.id, output=None, metadata={"quality_score": 0.5}
+        )
+
+    strat_none = WaveEnsembleStrategy(WaveOrchestrator(_none_runner))
+    ens_out = await strat_none.run_ensemble(make_task("t-none"))
+    assert ens_out.output == ""
+    assert ens_out.wave_count == 0
+
+    # L461 _quarantine_reason with max_recovery_attempts=1 and attempts==1 MUST quarantine (kills attempts == 1)
+    orch_q1 = WaveOrchestrator(echo_runner, config=SuperPlannerConfig(max_recovery_attempts=1))
+    reason_q1 = orch_q1._quarantine_reason((_cp(0, CheckpointKind.RECOVERY_ATTEMPTED),))
+    assert reason_q1 is not None and "recovered 1 time(s)" in reason_q1

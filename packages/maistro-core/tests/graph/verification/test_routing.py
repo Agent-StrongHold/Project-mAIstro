@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import inspect
+from collections.abc import Mapping
+
 import pytest
 from pydantic import ValidationError
 
 from maistro.graph.verification import (
+    ObservationModality,
     ObservationRoute,
     classify_observation,
     encode_observation,
     route_observation,
     route_observations,
 )
+from maistro.graph.verification.routing import _text_summary
 
 
 def test_plain_text_is_text() -> None:
@@ -123,4 +128,74 @@ def test_encode_image_bearing_content_part_list_preserves_the_nested_reference()
     assert encode_observation(payload, ObservationRoute(modality="image", model="i")) == {
         "type": "image_url",
         "image_url": {"url": "https://x/y.png"},
+    }
+
+
+def test_routing_mutation_contracts() -> None:
+    # L45 frozen=True
+    route = ObservationRoute(modality="text", model="t")
+    with pytest.raises(ValidationError):
+        route.model = "other"  # type: ignore[misc]
+
+    # L98/L112 keyword-only parameters
+    assert (
+        inspect.signature(route_observation).parameters["text_model"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(route_observations).parameters["text_model"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # L91 list containing only text items stays TEXT (kills >, >=, !=, is not)
+    assert classify_observation({"parts": ["plain text"]}) == ObservationModality.TEXT
+
+    # L135/L203/L205/L207 encode_observation & _text_summary branches
+    text_route = ObservationRoute(modality="text", model="t")
+    assert encode_observation(None, text_route) == {"type": "text", "text": ""}
+    assert encode_observation(123, text_route) == {"type": "text", "text": "123"}
+    assert _text_summary("hello") == "hello"
+
+    class _CustomMap(Mapping[str, int]):
+        def __getitem__(self, k: str) -> int:
+            if k == "a":
+                return 1
+            raise KeyError(k)
+
+        def __iter__(self):
+            yield "a"
+
+        def __len__(self) -> int:
+            return 1
+
+        def __str__(self) -> str:
+            return "CUSTOM_STR"
+
+    assert _text_summary(_CustomMap()) == "{'a': 1}"
+
+    # L177 _nested_image_reference requires Mapping AND IMAGE modality
+    img_route = ObservationRoute(modality="image", model="i")
+    # Non-mapping string data-URI inside list is skipped when `and`, returned when `or`
+    assert encode_observation({"parts": ["data:image/png;base64,AAA"]}, img_route) == {
+        "type": "image_url",
+        "image_url": {"url": ""},
+    }
+    # Nested TEXT mapping with "url" is skipped when == IMAGE, accepted when >= IMAGE
+    assert encode_observation({"parts": [{"text": "note", "url": "https://nope"}]}, img_route) == {
+        "type": "image_url",
+        "image_url": {"url": ""},
+    }
+
+    # L189/L195/L198 default image/png mime, b64_json fallback, mime_type without mimetype
+    assert encode_observation({"inline_data": {"data": "AAA"}}, img_route) == {
+        "type": "image_url",
+        "image_url": {"url": "data:image/png;base64,AAA"},
+    }
+    assert encode_observation({"b64_json": "BBB"}, img_route) == {
+        "type": "image_url",
+        "image_url": {"url": "data:image/png;base64,BBB"},
+    }
+    assert encode_observation({"data": "CCC", "mime_type": "image/webp"}, img_route) == {
+        "type": "image_url",
+        "image_url": {"url": "data:image/webp;base64,CCC"},
     }

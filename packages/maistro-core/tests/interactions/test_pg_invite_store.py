@@ -32,7 +32,7 @@ Skipped unless ``MAISTRO_TEST_PG_DSN`` names a migrated database — except
 where ``MAISTRO_REQUIRE_PG_LEGS`` promises one, which is where a silent skip
 would be an unexecuted leg banked as evidence (#2724; the convention
 ``test_pg_external_settlement_replicas`` established). Requires the alembic
-chain at the DSN to be at revision ``077`` (``interaction_invites`` /
+chain at the DSN to be at revision ``081`` (``interaction_invites`` /
 ``interaction_settlements``).
 
 This is store-seam evidence, not OIDC/assurance or canonical-continuation
@@ -99,7 +99,7 @@ async def _clear_tables(pool: Any) -> None:
     """Reset only this suite's tables; the shared scratch list stays untouched.
 
     Adding the new tables to the shared ``_PG_SCRATCH_TABLES`` would make
-    every pg_pool suite in the package depend on revision 077 being applied;
+    every pg_pool suite in the package depend on revision 081 being applied;
     truncating here keeps the blast radius of the new tables inside this
     module while still isolating tests from each other's rows.
     """

@@ -108,7 +108,7 @@ class PgInteractionInviteStore:
 
     Takes the same asyncpg pool the container already opened for the
     canonical Run spine — one database, one schema authority (Alembic
-    revision ``077``), no second connection path. Settlement audit rows and
+    revision ``081``), no second connection path. Settlement audit rows and
     invite rows survive restarts and are visible to every replica, so a
     restarted process reconstructs its outstanding tokens from committed
     rows instead of answering them with a forgery's uniform 404.

@@ -1376,6 +1376,18 @@
       "notes": "Both backends purge rows past the store TTL inline on every append_messages that writes (a duplicate-turn retry returns before the purge): PgSessionStore (the store the PostgreSQL container wires) inside the append transaction via _purge_through, SqliteSessionStore.append_messages right after commit via purge_expired. Messages and turn markers are always deleted together. The purge is driven by chat traffic, not a timer: expired rows persist until the next append on any session. Test: packages/maistro-core/tests/persistence/test_session_ttl_purge.py."
     },
     {
+      "table": "shadow_samples",
+      "backends": [
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/governance/shadow.py",
+      "data_class": "event_history",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#325",
+      "notes": "Optional SQLite shadow-evaluation sample log for ShadowRecorder (SPEC-121626-52fd); stores hashed inputs, live/candidate JSON outputs, and agreement counts for offline cutover inspection. No automated retention sweep yet; tracked under #325."
+    },
+    {
       "table": "story_templates",
       "backends": [
         "postgres"
@@ -1744,7 +1756,7 @@
       "retention": "undecided",
       "deletion_path": null,
       "issue": "#2724",
-      "notes": "The external interaction gateway's invite lifecycle rows (A10 #2724, alembic 077; #2721's durable invite seam). The at-rest credential is the one-way SHA-256 digest (token_hash TEXT NOT NULL + unique index on token_hash, alembic 077); the raw token has no column at all (structural anti-vacuity pinned by TestTokenDigestAtRest in packages/maistro-core/tests/interactions/test_pg_invite_store.py: information_schema must show no token column, the whole committed row must not contain the minted value, and read-back rows carry token='' - mint-once delivery). Revocation and expiry are status/derived state, and closed rows stay readable so the gateway can answer a settled or revoked token with the correct fail-closed reason instead of an existence-oracle difference. The 2026-12-10 recorded security-posture divergence's at-rest half is CLOSED by the digest-at-rest repair (job 4a0e163f67e4464085ce5b8dbf98d663): unlike the earlier state, this door no longer persists the raw bearer credential; the sibling A4 door (hive-conductor interaction_invitations) additionally refuses URL carriage, and this door still carries the token as a query parameter (packages/maistro-server/src/maistro_server/api/interactions.py) - that carriage decision belongs to #325 together with the retention decision. No production-driven deletion path today, so rows persist until that decision lands; with only a digest at rest the retained rows no longer hold usable credentials."
+      "notes": "The external interaction gateway's invite lifecycle rows (A10 #2724, alembic 081; #2721's durable invite seam). The at-rest credential is the one-way SHA-256 digest (token_hash TEXT NOT NULL + unique index on token_hash, alembic 081); the raw token has no column at all (structural anti-vacuity pinned by TestTokenDigestAtRest in packages/maistro-core/tests/interactions/test_pg_invite_store.py: information_schema must show no token column, the whole committed row must not contain the minted value, and read-back rows carry token='' - mint-once delivery). Revocation and expiry are status/derived state, and closed rows stay readable so the gateway can answer a settled or revoked token with the correct fail-closed reason instead of an existence-oracle difference. The 2026-12-10 recorded security-posture divergence's at-rest half is CLOSED by the digest-at-rest repair (job 4a0e163f67e4464085ce5b8dbf98d663): unlike the earlier state, this door no longer persists the raw bearer credential; the sibling A4 door (hive-conductor interaction_invitations) additionally refuses URL carriage, and this door still carries the token as a query parameter (packages/maistro-server/src/maistro_server/api/interactions.py) - that carriage decision belongs to #325 together with the retention decision. No production-driven deletion path today, so rows persist until that decision lands; with only a digest at rest the retained rows no longer hold usable credentials."
     },
     {
       "table": "interaction_settlements",
@@ -1756,7 +1768,86 @@
       "retention": "indefinite_by_decision",
       "deletion_path": null,
       "issue": "#2724",
-      "notes": "One audit row per accepted external settlement payload (A10 #2724, alembic 077). The raw token is never stored - the gateway records its SHA-256 hash. Rows are written by PgInteractionInviteStore.record_settlement; the store exposes no shipped settlement read API yet, so read-back after a restart or from a peer replica is proven in the suite with direct SQL (packages/maistro-core/tests/interactions/test_pg_invite_store.py), not through a production method - the earlier note here cited 'store settlements_for_invite', which does not exist anywhere in the tree. Kept as durable settlement evidence; no purge path exists today, mirroring the other audit-class ledgers."
+      "notes": "One audit row per accepted external settlement payload (A10 #2724, alembic 081). The raw token is never stored - the gateway records its SHA-256 hash. Rows are written by PgInteractionInviteStore.record_settlement; the store exposes no shipped settlement read API yet, so read-back after a restart or from a peer replica is proven in the suite with direct SQL (packages/maistro-core/tests/interactions/test_pg_invite_store.py), not through a production method - the earlier note here cited 'store settlements_for_invite', which does not exist anywhere in the tree. Kept as durable settlement evidence; no purge path exists today, mirroring the other audit-class ledgers."
+    },
+    {
+      "table": "workshop_widget_registrations",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/workshop/sqlite_store.py",
+      "data_class": "runtime_state",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#2861",
+      "notes": "One row per (widget_id, host) the host's registry governs, contributed by mounted package manifests. Rows are re-derived from manifests at mount time; no production-driven deletion path yet - the retirement seam follows the shell/host split (#2862)."
+    },
+    {
+      "table": "workshop_workspace_templates",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/workshop/sqlite_store.py",
+      "data_class": "user_content",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#2861",
+      "notes": "One row per (template_id, version) of a stored workspace template (a pattern). User-imported data; no production-driven deletion path yet - delete_template exists on the store, host wiring follows the shell split (#2862)."
+    },
+    {
+      "table": "workshop_compositions",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/workshop/sqlite_store.py",
+      "data_class": "user_content",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#2861",
+      "notes": "One row per composition scope key (home:{workspace} or project:{workspace}:{project}) - the generalized durable layout boundary. Presentation state over canonical resources; no production-driven deletion path yet (#2862 owns the host wiring)."
+    },
+    {
+      "table": "canonical_workshop_agent_grants",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/workspaces/agent_delegation/sqlite_store.py",
+      "data_class": "security_evidence",
+      "retention": "bounded_by_parent",
+      "deletion_path": "maistro.workspaces.sqlite_store:SqliteWorkspaceStore.delete",
+      "issue": "#2882",
+      "parent": "canonical_workspaces",
+      "notes": "Workspace-scoped Workshop Agent delegation grants (#2882). Created by alembic 079 on PostgreSQL and by SqliteWorkshopAgentGrantStore.ensure_schema on SQLite. Historical revoked grants stay durable as security evidence and cascade-delete with their owning Workspace (ON DELETE CASCADE on canonical_workspaces)."
+    },
+    {
+      "table": "decision_preference_heads",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/decisions/preference_store.py",
+      "data_class": "memory",
+      "retention": "undecided",
+      "deletion_path": "maistro.decisions.preference_store:SqlitePreferenceStore.reset_user",
+      "issue": "#325",
+      "notes": "Per-user learned routing preference head (ADR-121626-ebe5): one row per user, overwritten in place under an optimistic version check, so it is bounded by the user population rather than by time. Created by alembic 080 on PostgreSQL and by SqlitePreferenceStore.ensure_schema on SQLite. Deleted only when the user resets their learned preferences (reset_user; PgPreferenceStore.reset_user does the same on the other backend) - an explicit delete, not a retention sweep, so a user who never resets keeps the row for the life of the deployment."
+    },
+    {
+      "table": "decision_feedback_events",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/decisions/preference_store.py",
+      "data_class": "event_history",
+      "retention": "undecided",
+      "deletion_path": "maistro.decisions.preference_store:SqlitePreferenceStore.reset_user",
+      "issue": "#325",
+      "notes": "Append-only per-user routing feedback (override, pin, not-this, silent approval) with the propensity and features the preference refit replays (ADR-121626-ebe5). Created by alembic 080 on PostgreSQL and by SqlitePreferenceStore.ensure_schema on SQLite. The refit reads only the newest rows per user, but nothing prunes the older ones: the only DELETE is the user's own reset (reset_user on both backends), which removes that user's events with their head. No retention sweep, so rows accumulate until a horizon is decided on #325."
     }
   ]
 }

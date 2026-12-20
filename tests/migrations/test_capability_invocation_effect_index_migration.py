@@ -224,10 +224,27 @@ def test_effect_claim_revision_follows_the_chain_tip() -> None:
     # revision as `073`, the canonical-Envelope -> durable-log projection
     # (#2506) appends past that as `074`, the durable per-stream high-water
     # mark its projector reads appends past that as `075`, the referral
-    # attribution ledger (#2717, M7-B5) appends past that as `076`, and the
+    # attribution ledger (#2717, M7-B5) appends past that as `076`, the
+    # task-scoped elevation grant revision (#1239) appends past that as `077`,
+    # and the discriminated invocation scope migration (#56) appends past that
+    # as `078`, Workspace-scoped Workshop Agent delegation grants (#2882,
+    # M1-C3) append past that as `079`, the decision preference heads and
+    # feedback events (ADR-121626-ebe5) append past that as `080`, and the
     # durable external-interaction invite/settlement store (#2724, A10)
-    # appends past that as `077`.
-    assert directory.get_heads() == ["077"]
+    # appends past that as `081`.
+    assert directory.get_heads() == ["081"]
+    assert directory.get_revision("080").down_revision == "079"
+    assert Path(directory.get_revision("080").path).name == "080_decision_preference_learning.py"
+    assert directory.get_revision("079").down_revision == "078"
+    assert (
+        Path(directory.get_revision("079").path).name == "079_workshop_agent_delegation_grants.py"
+    )
+    assert directory.get_revision("078").down_revision == "077"
+    assert Path(directory.get_revision("078").path).name == "078_invocation_scope.py"
+    assert directory.get_revision("077").down_revision == "076"
+    assert Path(directory.get_revision("077").path).name == "077_elevation_grant_task_id.py"
+    assert directory.get_revision("081").down_revision == "080"
+    assert Path(directory.get_revision("081").path).name == "081_interaction_invites.py"
     assert directory.get_revision("064").down_revision == "063"
     assert directory.get_revision("065").down_revision == "064"
     assert directory.get_revision("066").down_revision == "065"

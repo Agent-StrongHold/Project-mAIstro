@@ -72,6 +72,15 @@ def test_resource_type_vocabulary_matches_the_home_layout_store() -> None:
     assert module_registry.RESOURCE_TYPES == home_layouts.RESOURCE_TYPES
 
 
+def test_host_vocabulary_matches_the_manifest_ui_closed_vocabulary() -> None:
+    """The manifest ``ui`` contribution (#2861) names its required host
+    surface from the same closed vocabulary this registry hosts
+    representations on — one hosting contract (#2551), two producers."""
+    from maistro.extensions.types import WIDGET_HOST_SURFACES
+
+    assert tuple(module_registry.HOSTS) == WIDGET_HOST_SURFACES
+
+
 # --- first-party registration -------------------------------------------------
 
 
