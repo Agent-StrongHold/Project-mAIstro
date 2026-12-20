@@ -221,11 +221,38 @@ sanitizing renderers — is prior substrate that defines the baselines, not an
 M8-J result. A2UI remains unimplemented (ADR-070426-3a1f and SPEC-277 are
 Proposed). This change adds no product code, no flag, and no client surface.
 
+## Direction dispositions
+
+Every candidate direction A–I above carries exactly one terminal disposition.
+No direction has a run experiment, so none graduates, none is rejected, and
+none is INCUBATE (INCUBATE would imply a kept prototype, and no prototype is
+kept); the shipped interaction machinery is real and tested, so each is
+dispositioned WATCH with the next required evidence named.
+
+| Direction (leaf of #909) | Seam it must ride | Disposition |
+|---|---|---|
+| A. Generative / A2UI interfaces | A2UI declarative messages over a trust-reviewed component catalog vs the generate-then-sanitize artifact path (`maistro-design` outputs, `visualArtifactRenderer`/`deckSanitizer`; `routes/design.py` render returns 501) | **WATCH** — A2UI is adopted on paper (ADR-070426-3a1f, SPEC-277, both Proposed) with zero implementation; a comparing leaf must first stand the generate-then-sanitize baseline up. Trigger for reassessment: SPEC-277 implementation landing |
+| B. Mixed-initiative planning and editing | `human.*` node family (durable pauses) + DagBuilder pre-execution editing | **WATCH** — initiative mixing is already server-authoritative by construction; when asking beats deciding-then-explaining on comprehension and recovery at matched task completion is unmeasured |
+| C. Progressive disclosure of reasoning/evidence | NodeRun → Attempts record chain + `/runs/{run_id}/node-runs` drill-down | **WATCH** — one drill-down level ships; attempt-level drill-down's effect on recovery from mistaken actions without raising interaction cost for users who never expand it is unmeasured |
+| D. Approval / fence interaction patterns | answers door + structured redlines + durable deadlines + promotion fences (`maistro.governance.promotion`) | **WATCH** — approval machinery ships; whether batch approval raises mistaken-approval rate relative to per-pause settlement, and at what supervision-burden saving, is unmeasured |
+| E. Live Graph/Run visualization | `EventSource` on `/v1/dag-runs/{run_id}/events` (run level) vs 10 s list poll; must project the canonical event store (#61) | **WATCH** — run-level push ships; goal/run-list-level push projected from the canonical event log, its time-to-notice gain and server cost, are unmeasured |
+| F. Interruption, redirect, and resume UX | cancel with cause + parked-run resume + time-travel epochs (shipped); mid-Run redirect (absent) | **WATCH** — the mechanism exists and is tested; whether mid-Run redirect beats cancel-and-replan on recovery cost and task completion is unmeasured |
+| G. Confidence/uncertainty presentation | recorded, calibrated confidence owned by the M8-E uncertainty family (#904) | **WATCH** — nothing exposes uncertainty to a user today and no presentation leaf may re-derive it client-side (projection rule); its effect on interception quality and approval-rate habituation is unmeasured |
+| H. Collaborative artifact editing with Agents | structured redlines (`human.review_and_edit`) vs flat replacement (`human.approve_draft` modify); fixed-page editor durability caveat | **WATCH** — the structured path ships; whether redlines outperform free-form replacement on comprehension of what changed and on mistaken-edit recovery at equal interaction cost is unmeasured, and the fixed-page artifact must first become durable server-side or the leaf scopes to the redline path |
+| I. Notification/attention policies for long-running Goals | attention read projection (#1049) + `Notification`/ntfy push (not policy-wired to Runs) | **WATCH** — the projection ships with producer-less classes by design; which horizon and class ladder minimizes time-to-settle without inflating notifications per settled item is unmeasured |
+
+WATCH, not REJECT: the durable stores and interaction machinery are real and
+tested, so a leaf can be evidenced without new product scaffolding. WATCH,
+not INCUBATE: no prototype is kept and nothing outperformed anything yet.
+The likely first leaves are D and E, because their instrumentation (verdict
+counts, event-log projection) already ships and only the measurement over
+real Runs is missing.
+
 ## Disposition
 
-WATCH at epic level. Directions A–I become leaves ending individually in
-GRADUATE / INCUBATE / REJECT / WATCH. Any GRADUATE result routes product
-changes to Design Studio/product/HITL owners per the epic's exit contract;
-it can never authorize a client-side execution authority, because the
-projection rule is the thing being tested *and* the boundary the result must
-respect. The epic is done when every leaf carries a documented disposition.
+WATCH at epic level, with every candidate direction A–I carrying its own
+documented WATCH disposition in the table above. Any GRADUATE result routes
+product changes to Design Studio/product/HITL owners per the epic's exit
+contract; it can never authorize a client-side execution authority, because
+the projection rule is the thing being tested *and* the boundary the result
+must respect.
