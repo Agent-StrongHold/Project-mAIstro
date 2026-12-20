@@ -7,7 +7,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from maistro.capabilities.approval_store import (
     APPROVAL_DECISION_WINDOW,
@@ -267,29 +267,29 @@ class GovernedInvocationExecutionService:
             ),
         )
 
-    async def invoke(
+    @staticmethod
+    def _normalize_scope(
+        *,
+        scope_kind: Literal["node", "run"],
+        run_id: str,
+        node_run_id: str | None,
+        attempt_id: str | None,
+        effect_key: str,
+        effect_scope: str | None,
+    ) -> str | None:
+        if scope_kind == "run":
+            if node_run_id is not None or attempt_id is not None:
+                raise ValueError("run scope cannot carry node_run_id or attempt_id")
+            return f"run:{run_id}:{effect_key}"
+        return effect_scope
+
+    async def _evaluate_policy(
         self,
         *,
         binding: Binding,
-        run_id: str,
-        node_run_id: str,
-        attempt_id: str,
-        effect_key: str,
         request: Any,
-        effect_scope: str | None = None,
-        resolver: ProviderResolver,
-        executor: ProviderExecutor,
-        usage_from: UsageExtractor | None = None,
-        expected_effect: ExpectedEffectEvidence | None = None,
-        actor_id: str = "",
-    ) -> Invocation:
-        context = InvocationPolicyContext(
-            run_id=run_id,
-            node_run_id=node_run_id,
-            attempt_id=attempt_id,
-            effect_key=effect_key,
-            effect_scope=effect_scope,
-        )
+        context: InvocationPolicyContext,
+    ) -> tuple[PolicyVerdict, EventEnvelope]:
         try:
             verdict = await self._policy(binding, request, context)
         except Exception:
@@ -306,31 +306,107 @@ class GovernedInvocationExecutionService:
             context=context,
             verdict=verdict,
         )
-
         if verdict.decision is Decision.DENY:
             raise InvocationDenied(verdict.reason or "capability invocation denied by policy")
+        return verdict, policy_event
 
+    async def _authorize_scope_approval(
+        self,
+        *,
+        scope_kind: Literal["node", "run"],
+        binding: Binding,
+        run_id: str,
+        node_run_id: str | None,
+        attempt_id: str | None,
+        effect_key: str,
+        effect_scope: str | None,
+        request: Any,
+        verdict: PolicyVerdict,
+        policy_event: EventEnvelope,
+        actor_id: str,
+    ) -> EventEnvelope:
+        if scope_kind == "run":
+            if verdict.decision is Decision.REQUIRE_APPROVAL:
+                raise InvocationApprovalRequired(
+                    f"run-scoped invocation for Binding {binding.binding_id!r} requires approval "
+                    f"under policy {verdict.rule!r}: {verdict.reason}"
+                )
+            return policy_event
+        node_id = node_run_id or ""
+        attempt = attempt_id or ""
         existing_approval = await self._find_approval(
             binding=binding,
             run_id=run_id,
-            node_run_id=node_run_id,
+            node_run_id=node_id,
             effect_key=effect_key,
             effect_scope=effect_scope,
         )
-        if existing_approval is not None or verdict.decision is Decision.REQUIRE_APPROVAL:
-            policy_event = await self._enforce_approval(
-                binding=binding,
-                run_id=run_id,
-                node_run_id=node_run_id,
-                attempt_id=attempt_id,
-                effect_key=effect_key,
-                effect_scope=effect_scope,
-                request=request,
-                verdict=verdict,
-                policy_event=policy_event,
-                actor_id=actor_id,
-                existing=existing_approval,
-            )
+        if existing_approval is None and verdict.decision is not Decision.REQUIRE_APPROVAL:
+            return policy_event
+        return await self._enforce_approval(
+            binding=binding,
+            run_id=run_id,
+            node_run_id=node_id,
+            attempt_id=attempt,
+            effect_key=effect_key,
+            effect_scope=effect_scope,
+            request=request,
+            verdict=verdict,
+            policy_event=policy_event,
+            actor_id=actor_id,
+            existing=existing_approval,
+        )
+
+    async def invoke(
+        self,
+        *,
+        binding: Binding,
+        run_id: str,
+        node_run_id: str | None,
+        attempt_id: str | None,
+        effect_key: str,
+        request: Any,
+        effect_scope: str | None = None,
+        scope_kind: Literal["node", "run"] = "node",
+        resolver: ProviderResolver,
+        executor: ProviderExecutor,
+        usage_from: UsageExtractor | None = None,
+        expected_effect: ExpectedEffectEvidence | None = None,
+        actor_id: str = "",
+    ) -> Invocation:
+        effect_scope = self._normalize_scope(
+            scope_kind=scope_kind,
+            run_id=run_id,
+            node_run_id=node_run_id,
+            attempt_id=attempt_id,
+            effect_key=effect_key,
+            effect_scope=effect_scope,
+        )
+        context = InvocationPolicyContext(
+            run_id=run_id,
+            node_run_id=node_run_id or "",
+            attempt_id=attempt_id or "",
+            effect_key=effect_key,
+            effect_scope=effect_scope,
+        )
+        verdict, policy_event = await self._evaluate_policy(
+            binding=binding,
+            request=request,
+            context=context,
+        )
+        policy_event = await self._authorize_scope_approval(
+            scope_kind=scope_kind,
+            binding=binding,
+            run_id=run_id,
+            node_run_id=node_run_id,
+            attempt_id=attempt_id,
+            effect_key=effect_key,
+            effect_scope=effect_scope,
+            request=request,
+            verdict=verdict,
+            policy_event=policy_event,
+            actor_id=actor_id,
+        )
 
         try:
             invocation = await self._invocations.invoke(
@@ -340,6 +416,7 @@ class GovernedInvocationExecutionService:
                 attempt_id=attempt_id,
                 effect_key=effect_key,
                 effect_scope=effect_scope,
+                scope_kind=scope_kind,
                 request=request,
                 resolver=resolver,
                 executor=executor,
@@ -347,21 +424,13 @@ class GovernedInvocationExecutionService:
                 expected_effect=expected_effect,
                 actor_id=actor_id,
             )
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, Exception):
             await self._append_latest_terminal_event(
                 binding=binding,
                 run_id=run_id,
-                node_run_id=node_run_id,
+                node_run_id=node_run_id or "",
                 effect_key=effect_key,
-                causation_id=policy_event.event_id,
-            )
-            raise
-        except Exception:
-            await self._append_latest_terminal_event(
-                binding=binding,
-                run_id=run_id,
-                node_run_id=node_run_id,
-                effect_key=effect_key,
+                effect_scope=effect_scope,
                 causation_id=policy_event.event_id,
             )
             raise
@@ -746,12 +815,14 @@ class GovernedInvocationExecutionService:
         node_run_id: str,
         effect_key: str,
         causation_id: str,
+        effect_scope: str | None = None,
     ) -> None:
         invocation = await self.latest_effect(
             binding=binding,
             run_id=run_id,
             node_run_id=node_run_id,
             effect_key=effect_key,
+            effect_scope=effect_scope,
         )
         if invocation is None or invocation.status not in {
             InvocationStatus.COMPLETED,
@@ -788,8 +859,8 @@ class GovernedInvocationExecutionService:
                 workspace_id=invocation.binding.workspace_id,
                 project_id=invocation.binding.project_id,
                 run_id=invocation.run_id,
-                node_run_id=invocation.node_run_id,
-                attempt_id=invocation.attempt_id,
+                node_run_id=invocation.node_run_id or "",
+                attempt_id=invocation.attempt_id or "",
                 invocation_id=invocation.invocation_id,
                 correlation_id=invocation.run_id,
                 causation_id=causation_id,

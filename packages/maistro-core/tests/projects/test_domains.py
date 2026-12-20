@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from maistro.projects import (
     KNOWN_DOMAINS,
+    DomainConfig,
     InMemoryProjectStore,
     domain_for,
     domain_use_cases,
@@ -44,9 +45,11 @@ def test_each_domain_has_a_distinct_mount_path() -> None:
 
 def test_domain_for_returns_config_or_none_for_custom() -> None:
     """Standard use_case → config; custom user-minted → None (generic fallback)."""
-    assert domain_for("pm_fleet") is not None
+    assert DomainConfig.__total__ is False
+    assert domain_for("".join(["pm_", "fleet"])) is not None
     assert domain_for("pm_fleet")["display_name"] == "PM Fleet"
     assert domain_for("brand_compliance") is None  # user-minted; fine
+    assert domain_for("zzz_custom_domain") is None  # > all curated keys; kills == -> <=
 
 
 # --- User → Domain → many Projects filtering -----------------------------

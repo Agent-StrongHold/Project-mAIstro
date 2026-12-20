@@ -1,9 +1,8 @@
 """Phase 5 — Signal #3: eval-judge as an INTERNAL maistro agent.
 
 This is NOT a Claude Code subagent. It's a service that builds a
-rubric-scoring prompt + sends it to the LiteLLM gateway via the same
-`_build_llm_call` path every other fleet agent uses (graph_runner._
-build_llm_call).
+rubric-scoring prompt and sends it through the governed model egress using
+an explicitly configured evaluator Binding.
 
 Scoring contract (the LLM is asked for JSON):
 
@@ -211,7 +210,7 @@ async def score_run(
     feedback_outcomes : optional list of Outcome rows from the thumbs API,
         already filtered to relevant outcomes
     llm_call : async callable accepting `messages=[...], model=...` and
-        returning a string. If None, builds via graph_runner._build_llm_call.
+        returning a string. If None, uses the configured governed evaluator.
     persist : if True, writes the verdict to stores.eval_verdicts
     now : test seam for the timestamp
     actor_id : canonical principal that authorized this scoring effect
@@ -232,6 +231,11 @@ async def score_run(
     """
     if run_record is None:
         raise ValueError("run_record is required")
+    if llm_call is None and (not canonical_run_id.strip() or not workspace_id.strip()):
+        return {
+            "status": "error",
+            "detail": "eval-judge requires canonical_run_id and workspace_id",
+        }
 
     if not persist:
         return await _score_run_once(
@@ -246,7 +250,12 @@ async def score_run(
         )
 
     run_id = str(getattr(run_record, "run_id", "") or "")
-    leader = _score_inflight.get(run_id) if run_id else None
+    # Join only the same canonical scope and actor: joining an unrelated
+    # request would otherwise bypass its Binding and scope checks entirely.
+    inflight_key: str | tuple[str, str, str, str] = (
+        (run_id, canonical_run_id, workspace_id, actor_id) if llm_call is None else run_id
+    )
+    leader = _score_inflight.get(inflight_key) if run_id else None
     if leader is not None and leader.get_loop() is asyncio.get_running_loop():
         # One logical scoring effect per run: joiners await the leader's
         # invocation instead of issuing a second paid model call. The await
@@ -268,9 +277,12 @@ async def score_run(
                 canonical_run_id=canonical_run_id,
             )
         )
-        _score_inflight[run_id] = task
+        _score_inflight[inflight_key] = task
 
-        def _release(t: asyncio.Task[dict[str, Any]] = task, rid: str = run_id) -> None:
+        def _release(
+            t: asyncio.Task[dict[str, Any]] = task,
+            rid: str | tuple[str, str, str, str] = inflight_key,
+        ) -> None:
             # Retain the registry entry until the scoring task itself
             # finishes: this caller may be cancelled mid-await while the
             # shared task keeps running, and later callers must still join
@@ -294,10 +306,10 @@ async def score_run(
     )
 
 
-#: One in-flight scoring invocation per run id (#2470). Process memory: a
+#: One in-flight scoring invocation per Run/scope/actor (#2470). Process memory: a
 #: restart drops it, which is exactly the chosen semantics — after a restart
 #: the persisted-verdict guard (not the registry) dedupes.
-_score_inflight: dict[str, asyncio.Task[dict[str, Any]]] = {}
+_score_inflight: dict[str | tuple[str, str, str, str], asyncio.Task[dict[str, Any]]] = {}
 
 
 def reset_score_dedupe_for_tests() -> None:
@@ -314,6 +326,68 @@ def is_valid_verdict(verdict: Any) -> bool:
     return isinstance(verdict, dict) and verdict.get("status") == "ok"
 
 
+class EvaluatorAuthorityError(RuntimeError):
+    """Evaluator identity or Binding authority is absent or mismatched."""
+
+
+async def _governed_judge_call(
+    *, messages: list[dict[str, Any]], run_id: str, workspace_id: str, actor_id: str
+) -> str:
+    from maistro.capabilities.binding_store import (
+        BindingResolutionError,
+        resolve_run_scoped_binding,
+    )
+    from maistro.capabilities.model_chat import ModelChatEgress
+    from maistro.capabilities.providers.llm_gateway import MODEL_CHAT_CAPABILITY, ModelChatRequest
+    from maistro.observability.correlation import bind_run_scoped
+    from services.engine import get_engine
+    from services.governed_model import _runtime
+
+    container = getattr(get_engine().agent_port, "container", None)
+    if container is None:
+        raise EvaluatorAuthorityError("canonical evaluator runtime unavailable")
+    binding_id = str(getattr(container.config, "evaluator_binding", "") or "").strip()
+    if not binding_id:
+        raise EvaluatorAuthorityError("no evaluator binding configured")
+    run_store = getattr(container, "run_store", None)
+    run = await run_store.get_run(run_id) if run_store is not None else None
+    if run is None:
+        raise EvaluatorAuthorityError("canonical scored Run not found")
+    if run.workspace_id != workspace_id:
+        raise EvaluatorAuthorityError("scored Run belongs to a different Workspace")
+    try:
+        binding = await resolve_run_scoped_binding(
+            container.capability_effects.bindings,
+            binding_id,
+            workspace_id=workspace_id,
+            project_id=run.project_id,
+            capability=MODEL_CHAT_CAPABILITY,
+        )
+    except BindingResolutionError as exc:
+        raise EvaluatorAuthorityError(f"evaluator binding refused: {exc}") from exc
+    runtime = _runtime()
+    egress = ModelChatEgress(
+        runtime.effects, registry=runtime.registry, router=runtime.router, endpoint=runtime.endpoint
+    )
+    with bind_run_scoped(
+        run_id=run_id, workspace_id=workspace_id, project_id=run.project_id, actor_id=actor_id
+    ):
+        result = await egress.complete(
+            binding=binding,
+            run_id=run_id,
+            effect_key="eval-judge",
+            request=ModelChatRequest(model="", messages=messages, temperature=0.2),
+            actor_id=actor_id,
+        )
+    try:
+        content = result.body["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise RuntimeError("evaluator response has no message content") from exc
+    if not isinstance(content, str):
+        raise RuntimeError("evaluator response content is not text")
+    return content
+
+
 async def _score_run_once(
     run_record: Any,
     *,
@@ -325,36 +399,23 @@ async def _score_run_once(
     workspace_id: str,
     canonical_run_id: str,
 ) -> dict[str, Any]:
-    if llm_call is None:
-        # Import lazily so tests can override without the heavy settings hop.
-        try:
-            from services.graph_runner import _build_llm_call
-
-            llm_call = _build_llm_call()
-        except Exception as exc:
-            logger.warning("eval_judge_llm_unavailable: %s", exc)
-            verdict = {
-                "status": "error",
-                "detail": f"LLM client unavailable: {type(exc).__name__}",
-            }
-            if persist:
-                _persist(
-                    run_record,
-                    verdict,
-                    now=now,
-                    actor_id=actor_id,
-                    workspace_id=workspace_id,
-                    canonical_run_id=canonical_run_id,
-                )
-            return verdict
-
     evidence = _build_evidence_payload(run_record, feedback_outcomes)
     messages = [
         {"role": "system", "content": _RUBRIC},
         {"role": "user", "content": json.dumps(evidence, default=str)},
     ]
     try:
-        raw = await llm_call(messages=messages, temperature=0.2)
+        if llm_call is None:
+            raw = await _governed_judge_call(
+                messages=messages,
+                run_id=canonical_run_id,
+                workspace_id=workspace_id,
+                actor_id=actor_id,
+            )
+        else:
+            raw = await llm_call(messages=messages, temperature=0.2)
+    except EvaluatorAuthorityError as exc:
+        return {"status": "error", "detail": str(exc)}
     except Exception as exc:
         logger.warning("eval_judge_llm_call_failed: %s", exc)
         verdict = {

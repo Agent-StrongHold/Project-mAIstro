@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+import maistro_evolve.benchmarks.ragas as ragas_mod
 from maistro_evolve.benchmarks.datasets import RAGAS_SAMPLES
 from maistro_evolve.benchmarks.ragas import (
     _judge_rag_quality,
@@ -321,3 +324,143 @@ class TestRunRagas:
         assert result.samples_evaluated == 12
         assert result.score == 0.0
         assert result.cost_usd == 0.0
+
+
+@pytest.mark.asyncio
+async def test_ragas_mutation_contracts(genome, monkeypatch: pytest.MonkeyPatch) -> None:
+    # L34 len(s.strip()) > 15: len==15 excluded (support_ratio=1.0), len==16 included (support_ratio=0.0)
+    assert _score_faithfulness("ok", "a" * 15, "ok") == pytest.approx(1.0)
+    assert _score_faithfulness("ok", "a" * 16, "ok") == pytest.approx(0.6)
+
+    # L39 len(claim_words) == 1 supported (kills == 1) & L45 1 claim -> support_ratio == 1.0 (kills max(..., 2))
+    assert _score_faithfulness(
+        "supercalifragilistic", "supercalifragilistic", "supercalifragilistic"
+    ) == pytest.approx(1.0)
+
+    # L41/L42 overlap > 0.3: 3/10 == 0.3 NOT supported (kills >=0.3, <0.3, <=0.3, AddNot, ^, -, %); 4/10 == 0.4 supported
+    ten_words = "w1 w2 w3 w4 w5 w6 w7 w8 w9 w10"
+    assert _score_faithfulness("w1 w2 w3", ten_words, "w1") == pytest.approx(0.6)
+    assert _score_faithfulness("w1 w2 w3 w4", ten_words, "w1") == pytest.approx(1.0)
+
+    # L101 has_explanation = len(resp_lower) > 30: len==30 False (0.8), len==31 True (1.0)
+    r30 = "alpha" + " " * 25
+    r31 = "alpha" + " " * 26
+    assert len(r30) == 30 and len(r31) == 31
+    assert _score_relevance(r30, "what is alpha", "alpha") == pytest.approx(0.8)
+    assert _score_relevance(r31, "what is alpha", "alpha") == pytest.approx(1.0)
+
+    # L114/L142 _judge_rag_quality: non-interned "faithfulness", "aaa_other" (< "faithfulness"), and wait_for timeout == 15.0
+    seen_prompts: list[str] = []
+    seen_timeouts: list[float] = []
+    real_wait_for = asyncio.wait_for
+
+    async def _spy_wait_for(coro: Any, timeout: float | None = None) -> Any:
+        if timeout is not None:
+            seen_timeouts.append(timeout)
+        return await real_wait_for(coro, timeout=timeout)
+
+    monkeypatch.setattr(ragas_mod.asyncio, "wait_for", _spy_wait_for)
+
+    async def _judge_stub(messages: Any, **_kw: Any) -> str:
+        seen_prompts.append(messages[-1]["content"])
+        return "score: 8"
+
+    await _judge_rag_quality("q", "c", "r", "".join(["faith", "fulness"]), _judge_stub)
+    await _judge_rag_quality("q", "c", "r", "aaa_other", _judge_stub)
+    assert "faithful" in seen_prompts[0]
+    assert "relevant" in seen_prompts[1]
+    assert seen_timeouts == [15.0, 15.0]
+
+    # Empty RAGAS_SAMPLES -> kills L184 static_sum=1/-1 & L231/L247 max(evaluated, 0) ZeroDivisionError
+    monkeypatch.setattr(ragas_mod, "RAGAS_SAMPLES", [])
+    empty_res = await run_ragas(genome, _judge_stub)
+    assert empty_res.score == 0.0
+    assert empty_res.metadata["evidence"]["static_overlap_diagnostic_mean"] == 0.0
+
+    # Single sample with empty model_config -> kills L204 temp=0.1, L205 max_tokens=512, L207 timeout=30.0, L231/L247 max(evaluated, 2)
+    monkeypatch.setattr(ragas_mod, "build_model_config", lambda _g: {})
+    seen_timeouts.clear()
+    seen_llm_kwargs: list[dict[str, Any]] = []
+
+    async def _one_llm(messages: Any, **kw: Any) -> str:
+        seen_llm_kwargs.append(kw)
+        return "supercalifragilistic"
+
+    async def _one_judge(messages: Any, **_kw: Any) -> str:
+        return "score: 8"
+
+    monkeypatch.setattr(
+        ragas_mod,
+        "RAGAS_SAMPLES",
+        [
+            {
+                "context": "supercalifragilistic",
+                "question": "q",
+                "expected_answer": "supercalifragilistic",
+                "eval_type": "".join(["faith", "fulness"]),
+            }
+        ],
+    )
+    ticks_one = iter([2.0, 5.23456])
+    monkeypatch.setattr(ragas_mod, "time", SimpleNamespace(monotonic=lambda: next(ticks_one)))
+    one_res = await run_ragas(genome, _one_llm, judge_llm_call=_one_judge)
+    assert seen_llm_kwargs == [{"temperature": 0.1, "max_tokens": 512}]
+    assert seen_timeouts == [30.0, 15.0]
+    assert one_res.score == 0.8
+    assert one_res.duration_seconds == 3.235
+    assert one_res.metadata["evidence"]["static_overlap_diagnostic_mean"] == 1.0
+
+    # 3 samples with non-interned "faithfulness", "aaa_other" (<), "zzz_other" (>) -> kills ALL L212 eval_type mutations,
+    # L236/L237/L247 rounding (4 decimals vs 3/5) and L247 // vs /
+    dispatched: list[str] = []
+    orig_f = ragas_mod._score_faithfulness
+    orig_r = ragas_mod._score_relevance
+    monkeypatch.setattr(
+        ragas_mod,
+        "_score_faithfulness",
+        lambda *a: (dispatched.append("f"), orig_f(*a))[1],
+    )
+    monkeypatch.setattr(
+        ragas_mod,
+        "_score_relevance",
+        lambda *a: (dispatched.append("r"), orig_r(*a))[1],
+    )
+    monkeypatch.setattr(
+        ragas_mod,
+        "RAGAS_SAMPLES",
+        [
+            {
+                "context": "a" * 16,
+                "question": "q",
+                "expected_answer": "supercalifragilistic",
+                "eval_type": "".join(["faith", "fulness"]),
+            },
+            {
+                "context": "c",
+                "question": "what is alpha",
+                "expected_answer": "alpha",
+                "eval_type": "aaa_other",
+            },
+            {
+                "context": "c",
+                "question": "q",
+                "expected_answer": "beta",
+                "eval_type": "zzz_other",
+            },
+        ],
+    )
+    judge_scores = iter(["score: 3", "score: 3", "score: 4"])
+
+    async def _three_llm(messages: Any, **_kw: Any) -> str:
+        return "supercalifragilistic alpha"
+
+    async def _three_judge(messages: Any, **_kw: Any) -> str:
+        return next(judge_scores)
+
+    ticks_three = iter([1.0, 2.0])
+    monkeypatch.setattr(ragas_mod, "time", SimpleNamespace(monotonic=lambda: next(ticks_three)))
+    three_res = await run_ragas(genome, _three_llm, judge_llm_call=_three_judge)
+    assert dispatched == ["f", "r", "r"]
+    assert three_res.score == 0.3333
+    assert three_res.cost_usd == 0.0045
+    assert three_res.metadata["evidence"]["static_overlap_diagnostic_mean"] == 0.4667

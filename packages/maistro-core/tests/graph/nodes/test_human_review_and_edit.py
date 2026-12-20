@@ -8,7 +8,14 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from maistro.graph.nodes import NodeContext, get_node, list_kinds
+from maistro.graph.nodes.human_review_and_edit import (
+    HumanReviewAndEditNode,
+    ReviewAndEditIn,
+    ReviewAndEditOut,
+)
 
 
 def _ctx(**overrides: Any) -> NodeContext:
@@ -102,3 +109,22 @@ async def test_resume_with_timed_out_flag() -> None:
 
 def test_kind_is_registered() -> None:
     assert "human.review_and_edit" in set(list_kinds())
+
+
+@pytest.mark.asyncio
+async def test_human_review_and_edit_mutation_contracts() -> None:
+    # L41 (timeout_seconds default == 86_400), L51 (timed_out default False),
+    # L60 (cost_hint == 0.0), L62 (external_io is False)
+    inp = ReviewAndEditIn(document={"body": "doc"}, document_kind="contract", title="Review")
+    assert inp.timeout_seconds == 86_400
+    out_def = ReviewAndEditOut(verdict="approved")
+    assert out_def.timed_out is False
+    node = HumanReviewAndEditNode()
+    assert node.cost_hint == 0.0
+    assert node.external_io is False
+
+    # L79 (isinstance(verdict, str) and verdict.strip(): whitespace string must pause, NOT return ReviewAndEditOut!)
+    ctx = _ctx(node_id="n1")
+    ctx.metadata["hitl_answers"] = {"n1": {"verdict": "   "}}
+    res = await node.run({"document": {"x": 1}}, ctx)
+    assert res.status == "paused"

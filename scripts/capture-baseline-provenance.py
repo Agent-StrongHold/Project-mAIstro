@@ -9,20 +9,25 @@ never edited into shape:
 - `capture` runs each artifact's real derivation (the reachability walk, the
   model-egress scan, the golden-fixture binding), writes the produced bytes
   where the artifact is a generated ledger, and records the row the run
-  produced: the sha256 of the artifact bytes and `derived_from_commit` = the
-  derivation frontier, the last commit that touched the artifact's named
-  derivation inputs. `derived_from_commit` therefore answers "the commit this
-  artifact was last really derived against" and is recomputed from git
-  history, which is what makes a hand-edited pin detectable rather than
-  trusted.
+  produced: the sha256 of the artifact bytes and `inputs_sha256`, a content
+  digest of the artifact's declared derivation inputs in the working tree
+  (computed by the drift gate's own `inputs_digest`, so both tools agree on
+  one definition). Rows name no commit, so the inventory stays valid when a
+  merge queue squashes the capturing branch into a single new commit.
 - `verify` re-runs the same derivations and refuses when the committed
   artifact or its provenance row is not what a real capture produces: content
-  mismatch (the artifact bytes are not the derivation output), digest
-  mismatch, a `derived_from_commit` that is not the recomputed frontier, or
-  `derivation_paths` that differ from the declared inputs. This is the
-  hand-edit detection the drift gate (`check-stale-baselines.py`)
+  mismatch (the artifact bytes are not the derivation output), any drift-gate
+  failure (digest mismatch, derivation inputs changed since the capture), or
+  a row that differs in any field from the row a capture would write for this
+  tree, such as `derivation_paths` that differ from the declared inputs. This
+  is the hand-edit detection the drift gate (`check-stale-baselines.py`)
   deliberately does not attempt -- that gate is the cheap structural + drift
   check; this tool is the re-derivation that makes provenance self-proving.
+
+Neither mode reads commit history: both work in a checkout whose only commit
+is HEAD. A schema 1 inventory (rows naming `derived_from_commit`) is repaired
+by a full `--mode capture`; a capture limited by `--only` refuses it, because
+it would leave the other rows in the old shape.
 
 Derivation paths name the machinery that produces the artifact, not the whole
 tree a scan happens to read: tree-level drift of a generated ledger is owned
@@ -37,7 +42,6 @@ import argparse
 import hashlib
 import importlib.util
 import json
-import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -77,15 +81,6 @@ def _load(path: Path, name: str) -> ModuleType:
         del sys.modules[name]
         raise
     return module
-
-
-def git(root: Path, *args: str) -> str:
-    result = subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True, check=False
-    )
-    if result.returncode:
-        raise CaptureError(f"git {' '.join(args)}: {result.stderr.strip()}")
-    return result.stdout.strip()
 
 
 def _digest(path: Path) -> str:
@@ -235,7 +230,6 @@ SPECS: dict[str, ArtifactSpec] = {
         derivation_paths=(
             "scripts/check-model-egress.py",
             "scripts/check_direct_effects.py",
-            "quality/direct-effect-call-sites.json",
         ),
         verify_content=_verify_model_egress,
         rewrite=_capture_model_egress,
@@ -243,35 +237,42 @@ SPECS: dict[str, ArtifactSpec] = {
 }
 
 
-def _frontier(root: Path, paths: tuple[str, ...]) -> str:
-    """The last commit that touched the derivation inputs.
-
-    Computed from history rather than chosen by the caller, so the recorded
-    `derived_from_commit` is a fact about the tree rather than an assertion
-    that has to be trusted.
-    """
-    literal = [f":(literal){path}" for path in paths]
-    commit = git(root, "log", "-1", "--format=%H", "--", *literal)
-    if not commit:
-        raise CaptureError(
-            f"no commit ever touched {', '.join(paths)}: the derivation inputs have no history"
-        )
-    return commit
+def _gate() -> ModuleType:
+    return _load(DRIFT_GATE, "_capture_drift_gate")
 
 
-def _row(root: Path, spec: ArtifactSpec) -> dict[str, Any]:
+def _provenance(root: Path, spec: ArtifactSpec) -> dict[str, Any]:
+    """The row a capture writes for the artifact and its inputs as they are now."""
+    gate = _gate()
     artifact = root / spec.artifact
     if not artifact.is_file():
         raise CaptureError(f"{spec.artifact}: artifact missing")
+    try:
+        inputs = gate.inputs_digest(root, spec.derivation_paths)
+    except gate.BaselineError as exc:
+        raise CaptureError(f"{spec.artifact}: {exc}") from exc
+    return {
+        "artifact": spec.artifact,
+        "derivation_paths": list(spec.derivation_paths),
+        "inputs_sha256": inputs,
+        "sha256": _digest(artifact),
+    }
+
+
+def _row(root: Path, spec: ArtifactSpec) -> dict[str, Any]:
     failure = spec.verify_content(root)
     if failure is not None:
         raise CaptureError(f"{spec.artifact}: {failure}")
-    return {
-        "artifact": spec.artifact,
-        "derived_from_commit": _frontier(root, spec.derivation_paths),
-        "derivation_paths": list(spec.derivation_paths),
-        "sha256": _digest(artifact),
-    }
+    return _provenance(root, spec)
+
+
+def _require_current_schema(document: dict[str, Any], inventory: Path, remedy: str) -> None:
+    gate = _gate()
+    version = document.get("schema_version")
+    if type(version) is not int or version != gate.SCHEMA_VERSION:
+        raise CaptureError(
+            f"{inventory}: schema_version is {version!r}, not {gate.SCHEMA_VERSION}; {remedy}"
+        )
 
 
 def _load_inventory(path: Path) -> dict[str, Any]:
@@ -280,7 +281,7 @@ def _load_inventory(path: Path) -> dict[str, Any]:
         if not isinstance(document, dict) or set(document) - {"schema_version", "artifacts"}:
             raise CaptureError(f"{path}: not a stale-baseline inventory document")
         return document
-    return {"schema_version": 1, "artifacts": []}
+    return {"schema_version": _gate().SCHEMA_VERSION, "artifacts": []}
 
 
 def _write_inventory(path: Path, document: dict[str, Any]) -> None:
@@ -295,18 +296,27 @@ def capture(
     Fails closed: an artifact whose committed bytes are not its derivation
     output is refused rather than re-pinned over -- a moved artifact needs its
     derivation run and reviewed, not a fresh digest over moved bytes.
+
+    A run limited by `only` rewrites that artifact's row and keeps the other
+    registered rows as they are, so it refuses an inventory that is not
+    already at the current schema; a full run rewrites every row.
     """
-    specs = {only: specs[only]} if only is not None else specs
     document = _load_inventory(inventory)
+    if only is not None:
+        _require_current_schema(
+            document,
+            inventory,
+            f"run {_gate().CAPTURE_COMMAND} without --only to rewrite every row",
+        )
+    selected = {only: specs[only]} if only is not None else specs
     rows = {row.get("artifact"): row for row in document.get("artifacts", [])}
     captured: list[str] = []
-    for name, spec in specs.items():
+    for name, spec in selected.items():
         if spec.rewrite is not None:
             spec.rewrite(root)
-        row = _row(root, spec)
-        rows[name] = row
+        rows[name] = _row(root, spec)
         captured.append(name)
-    document["schema_version"] = 1
+    document["schema_version"] = _gate().SCHEMA_VERSION
     document["artifacts"] = [rows[key] for key in sorted(rows) if key in specs]
     _write_inventory(inventory, document)
     return captured
@@ -318,13 +328,16 @@ def verify(
     """Re-derive every registered artifact and refuse hand-shaped provenance.
 
     Beyond the drift gate's structural + staleness checks (reused, not
-    re-implemented), each row must match what a real capture produces right
-    now: the digest, the recomputed frontier, and the declared derivation
-    paths.
+    re-implemented), each row must equal the row a capture would write for
+    this tree, field by field: the artifact digest, the inputs digest, and the
+    declared derivation paths in their declared order.
     """
-    gate = _load(DRIFT_GATE, "_capture_drift_gate")
+    gate = _gate()
     specs = {only: specs[only]} if only is not None else specs
     document = json.loads(inventory.read_text(encoding="utf-8"))
+    if not isinstance(document, dict):
+        raise CaptureError(f"{inventory}: not a stale-baseline inventory document")
+    _require_current_schema(document, inventory, f"re-run {gate.CAPTURE_COMMAND}")
     rows = {
         row.get("artifact"): row for row in document.get("artifacts", []) if isinstance(row, dict)
     }
@@ -340,20 +353,21 @@ def verify(
         failure = spec.verify_content(root)
         if failure is not None:
             raise CaptureError(f"{name}: {failure}")
-        if row["derivation_paths"] != list(spec.derivation_paths):
-            raise CaptureError(
-                f"{name}: derivation_paths do not match the declared capture inputs "
-                f"{list(spec.derivation_paths)}"
-            )
-        frontier = _frontier(root, spec.derivation_paths)
-        if row["derived_from_commit"] != frontier:
-            raise CaptureError(
-                f"{name}: derived_from_commit {row['derived_from_commit'][:12]} is not the "
-                f"derivation frontier {frontier[:12]}; re-run capture-baseline-provenance.py "
-                "--mode capture"
-            )
+        _require_captured_row(name, row, _provenance(root, spec), gate.CAPTURE_COMMAND)
         verified.append(name)
     return verified
+
+
+def _require_captured_row(
+    name: str, row: dict[str, Any], expected: dict[str, Any], command: str
+) -> None:
+    for field, value in expected.items():
+        if row[field] != value:
+            declared = f" (declared capture inputs: {value})" if field == "derivation_paths" else ""
+            raise CaptureError(
+                f"{name}: {field} is not what a capture writes for this tree{declared}; "
+                f"re-run {command}"
+            )
 
 
 def main() -> int:

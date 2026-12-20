@@ -50,3 +50,19 @@ def test_primary_signals_cover_every_kind() -> None:
         assert kind.primary_signals  # non-empty tuple for each
     assert "spec_completion" in ImprovementKind.SPEC.primary_signals
     assert "spec_proposed" in ImprovementKind.BACKLOG.primary_signals
+
+
+def test_exact_priority_ladder_indices() -> None:
+    expected = [
+        (ImprovementKind.BUG_FIX, 0),
+        (ImprovementKind.NEW_TEST, 1),
+        (ImprovementKind.ASSERTION, 2),
+        (ImprovementKind.SPEC, 3),
+        (ImprovementKind.BACKLOG, 4),
+        (ImprovementKind.FEATURE, 5),
+        (ImprovementKind.EDGE_CASE, 6),
+        (ImprovementKind.REFACTOR, 7),
+        (ImprovementKind.PERF, 8),
+        (ImprovementKind.DOC, 9),
+    ]
+    assert [(k, k.priority) for k, _ in expected] == expected

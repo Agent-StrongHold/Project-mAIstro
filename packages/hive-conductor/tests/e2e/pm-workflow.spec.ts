@@ -469,7 +469,7 @@ test.describe("PM Workflow — Full UI Walkthrough", () => {
   test("12 — PM can navigate all key pages without errors", async ({ page }) => {
     await loginAsPM(page);
 
-    const pages = ["/chat", "/fleet", "/missions", "/agents", "/settings"];
+    const pages = ["/chat", "/fleet", "/backlog", "/agents", "/settings"];
     for (const p of pages) {
       await page.goto(p);
       await page.waitForTimeout(1000);

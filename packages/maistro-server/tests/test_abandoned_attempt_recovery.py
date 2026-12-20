@@ -12,19 +12,27 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from maistro.container import create_container
 from maistro.graph.durable_runs.attempt_executor import GRAPH_ATTEMPT_LEASE_TTL
+from maistro.observability.metrics import (
+    non_terminal_runs,
+    oldest_non_terminal_run_age_seconds,
+)
 from maistro.runs.chat_execution import ChatAttemptExecutor
-from maistro.runs.model import AttemptStatus, RunStatus
+from maistro.runs.lifecycle import reclaimed_attempt_error
+from maistro.runs.model import AttemptStatus, CancellationCause, RunStatus
 from maistro.tasks.execution import DEFAULT_TASK_LEASE_TTL
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 from maistro.types.config import AgentConfig
+from maistro_server import abandoned_attempt_recovery as cadence
 from maistro_server.abandoned_attempt_recovery import (
     evaluate_recovery_staleness,
+    evaluate_recovery_sweep_health,
     start_abandoned_attempt_recovery,
     stop_abandoned_attempt_recovery,
     tick_abandoned_attempt_recovery,
@@ -32,9 +40,11 @@ from maistro_server.abandoned_attempt_recovery import (
 
 
 def _reset_staleness_alarm() -> None:
-    import maistro_server.abandoned_attempt_recovery as cadence
-
     cadence._stale_alerting = False
+    cadence._started_monotonic = None
+    cadence._last_successful_sweep_monotonic = None
+    cadence._consecutive_sweep_failures = 0
+    cadence._no_sweep_alerting = False
 
 
 @pytest.fixture(autouse=True)
@@ -353,10 +363,6 @@ class TestTheStalenessAlarm:
     def test_silent_without_gauge_samples(self) -> None:
         """Before any tick has measured the store, the alarm must not speak:
         an unmeasured deployment is not a stuck one (#325's stale-signal rule)."""
-        from maistro.observability.metrics import (
-            non_terminal_runs,
-            oldest_non_terminal_run_age_seconds,
-        )
 
         oldest_non_terminal_run_age_seconds.remove()
         non_terminal_runs.remove()
@@ -365,10 +371,6 @@ class TestTheStalenessAlarm:
     async def test_fires_once_per_crossing_and_clears(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        from maistro.observability.metrics import (
-            non_terminal_runs,
-            oldest_non_terminal_run_age_seconds,
-        )
 
         oldest_non_terminal_run_age_seconds.set(1500.0)
         non_terminal_runs.set(3)
@@ -389,3 +391,180 @@ class TestTheStalenessAlarm:
         oldest_non_terminal_run_age_seconds.set(0.0)
         non_terminal_runs.set(0)
         _reset_staleness_alarm()
+
+    async def test_long_running_workload_is_distinguished_from_no_successful_sweep(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """#2677 AC-4: healthy sweeps with an aged Run warn staleness, not no-sweep."""
+
+        class HealthyContainer:
+            async def recover_abandoned_attempts(self, *, limit: int = 100) -> int:
+                return 0
+
+        await tick_abandoned_attempt_recovery(HealthyContainer())
+        oldest_non_terminal_run_age_seconds.set(1500.0)
+        non_terminal_runs.set(1)
+        with caplog.at_level("INFO", logger="maistro_server.abandoned_attempt_recovery"):
+            assert evaluate_recovery_staleness(threshold_s=1200.0) is True
+            assert evaluate_recovery_sweep_health(threshold_s=30.0) is False
+
+        stale = [r for r in caplog.records if "recovery_stale_non_terminal_run " in r.message]
+        assert len(stale) == 1
+        assert "sweep_health=healthy" in stale[0].message
+        assert not any("recovery_no_successful_sweep" in r.message for r in caplog.records)
+        oldest_non_terminal_run_age_seconds.set(0.0)
+        non_terminal_runs.set(0)
+
+    async def test_no_successful_sweep_alarms_even_without_gauge_sample_and_clears(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """#2677 AC-4: failing ticks / startup outage alarm even when age gauge has no sample."""
+        oldest_non_terminal_run_age_seconds.remove()
+        non_terminal_runs.remove()
+
+        # Startup before any tick or failure stays silent within threshold.
+        cadence._started_monotonic = 100.0
+        assert evaluate_recovery_staleness(threshold_s=0.0) is False
+        assert evaluate_recovery_sweep_health(threshold_s=30.0, now_monotonic=105.0) is False
+
+        # Passing threshold with zero successful sweeps fires the distinct alarm.
+        with caplog.at_level("INFO", logger="maistro_server.abandoned_attempt_recovery"):
+            assert evaluate_recovery_sweep_health(threshold_s=30.0, now_monotonic=135.0) is True
+            assert evaluate_recovery_sweep_health(threshold_s=30.0, now_monotonic=140.0) is True
+
+        fired = [r for r in caplog.records if "recovery_no_successful_sweep " in r.message]
+        assert len(fired) == 1, "edge-triggered: one warning per outage"
+        assert "has_ever_succeeded=false" in fired[0].message
+
+        # A failing tick also triggers/keeps the outage alarm active; a healthy sweep clears it.
+        class FailingContainer:
+            async def recover_abandoned_attempts(self, *, limit: int = 100) -> int:
+                raise RuntimeError("credential mismatch")
+
+        class HealthyContainer:
+            async def recover_abandoned_attempts(self, *, limit: int = 100) -> int:
+                return 0
+
+        await tick_abandoned_attempt_recovery(FailingContainer())
+        assert evaluate_recovery_sweep_health(threshold_s=30.0) is True
+
+        with caplog.at_level("INFO", logger="maistro_server.abandoned_attempt_recovery"):
+            await tick_abandoned_attempt_recovery(HealthyContainer())
+            assert evaluate_recovery_sweep_health(threshold_s=30.0) is False
+
+        cleared = [r for r in caplog.records if "recovery_no_successful_sweep_cleared" in r.message]
+        assert len(cleared) == 1
+
+
+async def _wait_until_sqlite_converged(
+    run_store: Any,
+    recorded: list[tuple[str, str, str, str]],
+    *,
+    timeout_s: float = 2.0,
+) -> None:
+    deadline = asyncio.get_running_loop().time() + timeout_s
+    while asyncio.get_running_loop().time() < deadline:
+        done = True
+        for run_id, node_run_id, attempt_id, _holder in recorded:
+            att = await run_store.get_attempt(attempt_id)
+            node = await run_store.get_node_run(node_run_id)
+            run = await run_store.get_run(run_id)
+            if (
+                att is None
+                or node is None
+                or run is None
+                or att.status is not AttemptStatus.CANCELLED
+                or node.status is not RunStatus.WAITING
+                or run.status is not RunStatus.WAITING
+            ):
+                done = False
+                break
+        if done:
+            return
+        await asyncio.sleep(0.01)
+
+
+class TestSqliteCrashLoopReclamation:
+    """#2677: durable SQLite-backed Attempts survive restart and are reclaimed by cadence."""
+
+    async def test_sqlite_backed_container_reclaims_expired_attempts_after_restart(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        db_url = f"sqlite:///{tmp_path / 'crash_loop.db'}"
+        ttl = timedelta(seconds=0.06)
+        actor = DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+
+        # Process 1: creates durable RUNNING Attempts on SQLite and dies mid-turn.
+        first = await create_container(AgentConfig(router_api_key="test-key", database_url=db_url))
+        try:
+
+            async def _dead(*_args: Any, **_kwargs: Any) -> Any:
+                raise ConnectionError("process 1 dying")
+
+            first.run_store.renew_lease = _dead  # type: ignore[method-assign]
+            chat_executor = ChatAttemptExecutor(first.run_store, lease_ttl=ttl)
+            recorded: list[tuple[str, str, str, str]] = []
+            workers: list[asyncio.Task[None]] = []
+            for _ in range(2):
+                run = await first.chat_admitter.admit(_MESSAGES, actor_principal_id=actor)
+                await first.run_store.transition_run(run.run_id, RunStatus.QUEUED)
+                await first.run_store.transition_run(run.run_id, RunStatus.RUNNING)
+                arrived = asyncio.Event()
+
+                async def _dispatch(arrived: asyncio.Event = arrived) -> dict[str, Any]:
+                    arrived.set()
+                    await asyncio.sleep(3600)
+                    raise AssertionError("never returns")  # pragma: no cover
+
+                async def _worker(run_id: str = run.run_id) -> None:
+                    with contextlib.suppress(BaseException):
+                        await chat_executor.execute(
+                            run_id=run_id,
+                            messages=_MESSAGES,
+                            dispatch=_dispatch,
+                        )
+
+                task = asyncio.create_task(_worker())
+                workers.append(task)
+                await arrived.wait()
+                node_run = (await first.run_store.list_node_runs(run.run_id))[0]
+                attempt = (await first.run_store.list_attempts(node_run.node_run_id))[0]
+                assert attempt.execution_lease is not None
+                recorded.append(
+                    (
+                        run.run_id,
+                        node_run.node_run_id,
+                        attempt.attempt_id,
+                        attempt.execution_lease.holder,
+                    )
+                )
+
+            await asyncio.sleep(0.14)  # wait past lease expiry
+            for task in workers:
+                task.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
+        finally:
+            await first.aclose()
+
+        # Process 2: fresh Container on the same SQLite DB schedules the cadence.
+        restarted = await create_container(
+            AgentConfig(router_api_key="test-key", database_url=db_url)
+        )
+        try:
+            monkeypatch.setattr(cadence, "_INTERVAL_S", 0.05)
+            assert start_abandoned_attempt_recovery(restarted) is True
+            await _wait_until_sqlite_converged(restarted.run_store, recorded)
+
+            for run_id, node_run_id, attempt_id, holder in recorded:
+                settled = await restarted.run_store.get_attempt(attempt_id)
+                assert settled is not None
+                assert settled.status is AttemptStatus.CANCELLED
+                assert settled.cancellation_cause is CancellationCause.RECOVERED
+                assert settled.error == reclaimed_attempt_error(holder)
+                node = await restarted.run_store.get_node_run(node_run_id)
+                assert node is not None and node.status is RunStatus.WAITING
+                run = await restarted.run_store.get_run(run_id)
+                assert run is not None and run.status is RunStatus.WAITING
+        finally:
+            await stop_abandoned_attempt_recovery()
+            await restarted.aclose()

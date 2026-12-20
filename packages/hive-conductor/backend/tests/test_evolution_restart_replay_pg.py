@@ -117,10 +117,17 @@ class _PgSpine:
 
 @pytest.fixture
 def compressed_leases(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The killed walker's Attempt lease is born expired, as a real restart meets."""
+    """Advance recovery's wall-clock read past the killed walker's Attempt TTL."""
     from maistro.graph.durable_runs import attempt_executor
 
-    monkeypatch.setattr(attempt_executor, "GRAPH_ATTEMPT_LEASE_TTL", timedelta(milliseconds=1))
+    class _PostTtlDatetime(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return (
+                datetime.now(tz) + attempt_executor.GRAPH_ATTEMPT_LEASE_TTL + timedelta(seconds=1)
+            )
+
+    monkeypatch.setattr(attempt_executor, "datetime", _PostTtlDatetime)
 
 
 @pytest.fixture
@@ -427,7 +434,14 @@ workspace, run_id = sys.argv[1], sys.argv[2]
 
 import maistro.graph.durable_runs.attempt_executor as attempt_executor
 
-attempt_executor.GRAPH_ATTEMPT_LEASE_TTL = timedelta(milliseconds=1)
+
+class _PostTtlDatetime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return datetime.now(tz) + attempt_executor.GRAPH_ATTEMPT_LEASE_TTL + timedelta(seconds=1)
+
+
+attempt_executor.datetime = _PostTtlDatetime
 
 import test_evolution_restart_replay_pg as pg  # noqa: E402  (inserts the tests dir)
 

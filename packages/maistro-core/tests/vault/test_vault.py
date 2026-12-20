@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+import maistro.vault as vault_mod
+
 
 @pytest.fixture()
 def tmp_vault_dir(tmp_path: Path) -> Path:
@@ -286,3 +288,137 @@ class TestVaultMutationPrefixRefresh:
         after = vault.credential_prefixes()
         assert len(after) > len(before)
         assert elapsed_ms < 100
+
+
+class TestVaultUnitMutationHardening:
+    """Offline unit coverage for parsing, serialization, init_vault, and subprocess seams."""
+
+    def test_parse_and_serialize_secrets_handle_comments_blanks_and_embedded_equals(self) -> None:
+        parsed = vault_mod._parse_secrets(
+            "\n# comment header\n\nSPACED = a = b = c\nCOMPACT=x=y=z\nBARE_ONLY\n"
+        )
+        assert parsed == {
+            "SPACED": "a = b = c",
+            "COMPACT": "x=y=z",
+            "BARE_ONLY": "BARE_ONLY",
+        }
+
+        assert vault_mod._serialize_secrets({}) == ""
+        same_val = "".join(list("same"))
+        serialized = vault_mod._serialize_secrets({"same": same_val, "aaa": "zzz", "zzz": "aaa"})
+        assert serialized == "same\naaa = zzz\nzzz = aaa\n"
+
+    def test_init_vault_paths_toolchain_checks_and_errors(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        existing_v = tmp_path / "v.age"
+        existing_k = tmp_path / "k.key"
+        existing_v.write_bytes(b"enc")
+        existing_k.write_text("# public key: age1pk\n")
+
+        # Both exist -> returns False without requiring age on PATH.
+        monkeypatch.setattr(shutil, "which", lambda _name: None)
+        assert vault_mod.init_vault(existing_v, existing_k) is False
+
+        # Missing either binary raises when vault or identity is absent.
+        missing_v = tmp_path / "missing.age"
+        monkeypatch.setattr(
+            shutil, "which", lambda name: "/bin/age-keygen" if name == "age-keygen" else None
+        )
+        with pytest.raises(vault_mod.VaultUnavailableError, match="not found on PATH"):
+            vault_mod.init_vault(missing_v, existing_k)
+
+        monkeypatch.setattr(shutil, "which", lambda name: "/bin/age" if name == "age" else None)
+        with pytest.raises(vault_mod.VaultUnavailableError, match="not found on PATH"):
+            vault_mod.init_vault(missing_v, existing_k)
+
+        # Full creation in nested nonexistent directory checks parents=True, capture_output=True, check=True.
+        monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
+        calls: list[tuple[list[str], dict[str, object]]] = []
+
+        def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            calls.append((cmd, kwargs))
+            assert kwargs.get("capture_output") is True
+            assert kwargs.get("check") is True
+            if cmd[0] == "age-keygen":
+                Path(cmd[2]).write_text("# public key: age1created\n")
+            elif cmd[0] == "age":
+                Path(cmd[4]).write_bytes(b"age-ciphertext")
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+        monkeypatch.setattr(vault_mod.subprocess, "run", fake_run)
+        nested_v = tmp_path / "a" / "b" / "secrets.age"
+        nested_k = tmp_path / "a" / "b" / "admin.key"
+        assert vault_mod.init_vault(nested_v, nested_k) is True
+        assert [c[0][0] for c in calls] == ["age-keygen", "age"]
+
+        # Parent already exists, only identity missing (vault exists) -> exist_ok=True and skips age encrypt.
+        calls.clear()
+        only_v = tmp_path / "only.age"
+        only_v.write_bytes(b"already")
+        new_k = tmp_path / "new.key"
+        assert vault_mod.init_vault(only_v, new_k) is True
+        assert [c[0][0] for c in calls] == ["age-keygen"]
+
+        # Only vault missing (identity exists) -> skips age-keygen and runs age encrypt.
+        calls.clear()
+        new_v = tmp_path / "new.age"
+        assert vault_mod.init_vault(new_v, new_k) is True
+        assert [c[0][0] for c in calls] == ["age"]
+
+        # age-keygen failure wraps CalledProcessError in VaultUnavailableError.
+        def fail_keygen(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            raise subprocess.CalledProcessError(1, cmd, stderr=b"keygen-broken")
+
+        monkeypatch.setattr(vault_mod.subprocess, "run", fail_keygen)
+        with pytest.raises(vault_mod.VaultUnavailableError, match="keygen-broken"):
+            vault_mod.init_vault(tmp_path / "err.age", tmp_path / "err.key")
+
+    def test_vault_load_and_write_subprocess_contracts_and_error_wrapping(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        v_file = tmp_path / "secrets.age"
+        k_file = tmp_path / "admin.key"
+        v_file.write_bytes(b"ciphertext")
+        k_file.write_text("# public key: age1pk\n")
+
+        # FileNotFoundError on decrypt raises VaultUnavailableError.
+        def raise_fnf(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            raise FileNotFoundError("age")
+
+        monkeypatch.setattr(vault_mod.subprocess, "run", raise_fnf)
+        with pytest.raises(vault_mod.VaultUnavailableError, match="age command not found"):
+            vault_mod.Vault(v_file, k_file).has("k")
+
+        # CalledProcessError on decrypt raises VaultUnavailableError.
+        def raise_cpe(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            raise subprocess.CalledProcessError(1, cmd, stderr=b"bad-decrypt")
+
+        monkeypatch.setattr(vault_mod.subprocess, "run", raise_cpe)
+        with pytest.raises(vault_mod.VaultUnavailableError, match="bad-decrypt"):
+            vault_mod.Vault(v_file, k_file).has("k")
+
+        # Happy decrypt + re-encrypt checks check=True and capture_output=True on both seams.
+        seen: list[tuple[list[str], dict[str, object]]] = []
+
+        def fake_rw(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            seen.append((cmd, kwargs))
+            assert kwargs.get("check") is True
+            assert kwargs.get("capture_output") is True
+            if "-d" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"k1 = v1\n", stderr=b"")
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+        monkeypatch.setattr(vault_mod.subprocess, "run", fake_rw)
+        vault = vault_mod.Vault(v_file, k_file)
+        assert vault.has("k1") is True
+        vault.add("k2", "v2")
+        assert len(seen) == 2
+
+        # CalledProcessError on _write raises RuntimeError with stderr text.
+        def fail_write(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            raise subprocess.CalledProcessError(1, cmd, stderr=b"reencrypt-boom")
+
+        monkeypatch.setattr(vault_mod.subprocess, "run", fail_write)
+        with pytest.raises(RuntimeError, match="reencrypt-boom"):
+            vault.add("k3", "v3")

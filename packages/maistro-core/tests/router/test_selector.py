@@ -171,3 +171,57 @@ def test_empty_models_dict_falls_back_and_raises_no_models_error():
     engine = _engine()
     with pytest.raises(NoModelsError):
         engine.select_with_usage(Intent(), {}, {}, _routing_config(), {})
+
+
+def test_fallback_quality_boundaries_tie_breaking_status_and_litellm_id():
+    engine = _engine()
+    intent = Intent(min_tier="frontier")
+
+    # quality == 0.0 must be selected (kills best_quality = -0.0 / not 1.0).
+    res_zero = engine.select_with_usage(
+        intent,
+        {"zero-q": ModelConfig(provider="p", tier="small", quality=0.0, litellm_id="")},
+        {"p": ProviderConfig(status="".join(["act", "ive"]))},
+        _routing_config(),
+        {},
+    )
+    assert res_zero.model_id == "zero-q"
+    assert res_zero.litellm_id == "zero-q"
+
+    # quality < -1.0 must NOT beat initial -1.0 sentinel (kills -1.0 -> -2.0).
+    with pytest.raises(NoModelsError):
+        engine.select_with_usage(
+            intent,
+            {"neg-q": ModelConfig(provider="p", tier="small", quality=-1.5)},
+            {"p": ProviderConfig(status="active")},
+            _routing_config(),
+            {},
+        )
+
+    # Equal quality preserves first active model (kills > -> >=), and status < "active"
+    # (e.g. "aaa") must not pass (kills == -> <=), and explicit litellm_id is preserved.
+    res_tie = engine.select_with_usage(
+        intent,
+        {
+            "bad-status": ModelConfig(provider="bad", tier="small", quality=0.99),
+            "first": ModelConfig(
+                provider="p", tier="small", quality=0.5, litellm_id="litellm/first"
+            ),
+            "second": ModelConfig(
+                provider="p", tier="small", quality=0.5, litellm_id="litellm/second"
+            ),
+        },
+        {
+            "bad": ProviderConfig(status="aaa"),
+            "p": ProviderConfig(status="active"),
+        },
+        _routing_config(),
+        {},
+    )
+    assert res_tie.model_id == "first"
+    assert res_tie.litellm_id == "litellm/first"
+
+
+def test_build_reason_with_empty_candidates_does_not_index_runner_up():
+    reason = RouterEngine._build_reason(object(), Intent(), [])
+    assert "runner_up" not in reason

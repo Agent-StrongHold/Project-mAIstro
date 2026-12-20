@@ -684,7 +684,9 @@ test("an unmount aborts the in-flight patch-feed request and stops both loops", 
   // SPA navigation unmounts the page while the fetch is in flight; the app's
   // own AbortController must reject the fetch as AbortError.
   await page.getByRole("link", { name: "Home" }).click();
-  await expect(page.getByRole("link", { name: "RSI" })).toBeVisible();
+  // #2862: RSI holds no rail row (ADR-120326-b51e decision 1) — a permanent
+  // rail entry is the shell-rendered signal instead.
+  await expect(page.getByRole("link", { name: "Settings", exact: true })).toBeVisible();
   await expect
     .poll(abortedReviews, "the in-flight reviews request was aborted on unmount")
     .toContainEqual({ url: expect.stringContaining("/reviews"), name: "AbortError" });
@@ -709,7 +711,13 @@ test("a slow patch-feed response never overlaps the next poll", async () => {
   ctl.reviewsDelayMs = 2_500;
   counts.reviews = 0;
   times.reviews.splice(0);
-  await page.getByRole("link", { name: "RSI" }).click();
+  // #2862: RSI holds no rail row — same-document router navigation replaces
+  // the retired rail click, so the arrival stays an SPA mount, not a reload.
+  await page.evaluate(() => {
+    window.history.pushState({}, "", "/rsi");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await page.waitForURL("**/rsi");
   await page.getByRole("button", { name: `completed ${RUN_ID} 2/5 promoted` }).click();
   await expect.poll(() => counts.reviews).toBe(1);
 

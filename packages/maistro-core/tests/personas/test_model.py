@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta, timezone
+
 import pytest
 from pydantic import ValidationError
 
@@ -129,3 +131,33 @@ def test_persona_defaults_are_explicit_future_object_configuration() -> None:
 def test_persona_rejects_blank_identity_and_surface_names(kwargs: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         Persona(**kwargs)
+
+
+def test_persona_model_mutation_contracts() -> None:
+    # L20 & L88: naive timestamps become UTC; non-UTC aware timestamps preserve their offset
+    naive = datetime(2026, 1, 2, 3, 4, 5)
+    p_naive = Persona(
+        id="p-naive",
+        workspace_id="ws-1",
+        name="Naive",
+        created_at=naive,
+        updated_at=naive,
+    )
+    assert p_naive.created_at.tzinfo is UTC
+    assert p_naive.updated_at.tzinfo is UTC
+
+    plus_two = timezone(timedelta(hours=2))
+    aware = datetime(2026, 1, 2, 3, 4, 5, tzinfo=plus_two)
+    p_aware = Persona(
+        id="p-aware",
+        workspace_id="ws-1",
+        name="Aware",
+        created_at=aware,
+        updated_at=aware,
+    )
+    assert p_aware.created_at.utcoffset() == timedelta(hours=2)
+    assert p_aware.updated_at.utcoffset() == timedelta(hours=2)
+
+    # L75 & L82: @classmethod validators callable directly on class
+    assert Persona._require_non_blank_identity("ok") == "ok"
+    assert Persona._require_non_blank_surfaces({"ui"}) == {"ui"}
