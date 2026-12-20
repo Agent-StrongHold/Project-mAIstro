@@ -138,7 +138,14 @@ class LuluFulfillmentProvider:
 
     @property
     def is_configured(self) -> bool:
-        return self._client is not None
+        # A SecretBackend-backed provider is configured when its credential
+        # references are wired, even before the invocation lazily resolves them.
+        # CommerceService checks this property before calling submit_order.
+        return self._client is not None or (
+            self._secret_backend is not None
+            and bool(self._secret_refs.get("client_key"))
+            and bool(self._secret_refs.get("client_secret"))
+        )
 
     def _require_client(self) -> LuluClient:
         if not self._client:

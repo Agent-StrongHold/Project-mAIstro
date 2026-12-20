@@ -1,25 +1,20 @@
 ## What I tried
-- Processed only #2864 at assigned clean head b2c3a95f7707; read dispatch snapshot and check-0..4.log without refreshing GitHub.
-- Read accepted ADR-032, ADR-081226-a66b, ADR-081226-6b46; inspected commerce service/provider/widget code, adjacent tests, inventory and CI workflow.
-- Ran all three exact-debt-ledger commands with CI argv and RATCHET_BASE_REV=b186f8b8f5846073278919dffdf5c220fbb86a3e, plus execution-lifecycle and merge-marker gates.
-- Ran root Ruff lint/format, commerce pytest and scoped inventory; independently probed secret-only public submission.
-- Added REPAIR-2864-JOB-0dc85df5.md and replaced this inherited conflicted retrospective; original text remains in starting-head history. No production, test or ledger edits.
+- Read issue #2864 from the supplied dispatch snapshot, ADR-032, ADR-081226-6b46, commerce production code, tests, inventory note, and check-0..4.log; did not re-fetch remote state.
+- Fixed lazy Lulu credential admission in `packages/commerce/src/commerce/providers/lulu/provider.py`: injected SecretBackend plus both required refs now counts as configured before async resolution. Updated the existing regression in `packages/commerce/tests/test_lulu_provider.py`.
+- Ran commerce pytest, root Ruff lint/format, exact Vulture, ratchet provenance, shipped-surface truth, suite inventory, and execution-lifecycle gate.
 
 ## What worked
-- Exact-debt steps PASS: provenance 60 consumers, shipped-surface truth complete, Vulture 1190 findings / 0 unclassified / commerce-unused-function 0. No ledger amendment justified.
-- Ruff lint and format PASS; commerce suite 128 passed; inventory confirms 128 unique tests, zero duplicates, matching existing +128 note.
-- Preflight refusal and local custom-format shell tests pass; they exercise production services with fake HTTP, not the live sandbox.
-- Named retrospective conflict-marker failure repaired by writing this required current report; no authority or gates bypassed.
+- `uv run pytest packages/commerce/tests -x -q`: 128 passed (one dependency deprecation warning).
+- `uv run ruff check .` and `uv run ruff format --check .`: pass; 8074 files formatted.
+- CI-exact Vulture: 1190 findings, 0 unclassified, `commerce-unused-function: 0`; provenance and shipped-surface gates pass. No ledger edit is warranted.
+- Scoped suite inventory: 128 unique identities, no duplicate evidence, baseline matches; test count did not change.
+- New behavior is asserted before `_ensure_client()` in the existing SecretBackend resolution test, covering the service's pre-invocation `is_configured` admission check.
 
 ## What didn't
-- Lifecycle gate exits 1: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
-- Initial merge-marker gate exits 1: `FAIL: conflict markers in tracked files` (ATTEMPT-RETRO.md).
-- First probe construction failed: `TypeError: ShippingAddress.__init__() missing 2 required positional arguments: 'name' and 'street1'`; corrected with valid address.
-- Corrected public service probe refuses before secret resolution: `[FULFILLMENT_PROVIDER_NOT_CONFIGURED] Fulfillment provider lulu not configured`; backend calls=0.
-- Widget tests prove metadata only; governed server-side action execution and actual BookMaker-to-Lulu sandbox DoD remain UNVERIFIED.
+- `uv run python scripts/check-execution-lifecycles.py` exits 1: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
+- Issue acceptance remains incomplete: widget actions are presentation metadata, not server-authorized Binding/Invocation calls (`packages/commerce/src/commerce/widgets/order_table.py:97-175`); live finalized BookMaker-to-Lulu sandbox fulfillment is not proven by the stubbed suite.
 
 ## What might work next
-- Authorized policy owner independently lands lifecycle approval on trusted develop; rerun unchanged gate against the resulting integration base.
-- Repair lazy credential admission through the existing provider/service seam; add public secret-only allow/refusal regression tests with inventory delta.
-- Wire widget actions through canonical authorized Binding/Invocation and prove allow/deny behavior, without a second authorization path.
-- Validate finalized BookMaker exports through the actual shell to an approved live Lulu sandbox; do not label stub HTTP evidence as live acceptance.
+- Have the authorized policy owner land OrderStatus lifecycle approval on trusted develop, then rerun the unchanged lifecycle gate.
+- Route widget actions through the canonical authorized Binding/Invocation path and add allow/deny behavior tests with an inventory delta.
+- Validate a real finalized BookMaker artifact through shell preflight and an approved Lulu sandbox; retain explicit secret-only admission/refusal coverage.

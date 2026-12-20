@@ -390,7 +390,9 @@ class TestSecretBackendCredentialResolution:
                 "client_secret": "k8s/commerce/lulu/client_secret",
             },
         )
-        assert provider.is_configured is False
+        # The service admission check must recognize wired refs before the
+        # invocation resolves secret material.
+        assert provider.is_configured is True
 
         client = await provider._ensure_client()
         assert provider.is_configured is True
