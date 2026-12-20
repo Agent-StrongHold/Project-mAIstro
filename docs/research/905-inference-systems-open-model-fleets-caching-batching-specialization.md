@@ -268,3 +268,23 @@ model/provider/infrastructure owners per the epic's exit contract; it can
 never authorize a second governed model path, because the seam rule is both
 the thing being tested and the boundary the result must respect. The epic is
 done when every leaf carries a documented disposition.
+
+**Direction leaf notes (slice #2979, `unleafed-directions-disposition`).**
+The five never-leafed candidate directions now carry their own disposition
+notes, each ending in **WATCH** with its INCUBATE/REJECT triggers and
+structural evidence at head `a2d6ae9cb1`:
+[E — speculative decoding](905-direction-e-speculative-decoding.md),
+[F — quantization trade-offs](905-direction-f-quantization-tradeoffs.md),
+[G — LoRA / domain specialization](905-direction-g-lora-domain-specialization.md),
+[I — provisioned-throughput saturation and admission](905-direction-i-throughput-saturation-admission.md),
+and [J — small-model routers / tool classifiers](905-direction-j-small-model-classifiers.md).
+Two corrections those notes record against this note's prose above: the
+gateway consumes `RateLimitCoordinator` on the 429 path (refuse-based, one
+scope — direction I is no longer "zero consumers"), and a header-grounded
+rate pacer is wired on the RSI/evolve research callable
+(`builders/responses_callable.py`), not on the governed path. Chain state:
+B is dispositioned in the #934 note and C/D in the #935 note; A and H remain
+owned by the fleet-matrix slice (#934's real-infrastructure run); full
+Record-section reconciliation is the closeout slice's job. Structural claims
+the five notes rest on are pinned by
+`packages/maistro-core/tests/research/test_m8f5_unleafed_directions_structure.py`.
