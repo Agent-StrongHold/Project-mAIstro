@@ -236,8 +236,7 @@ def test_effect_claim_revision_follows_the_chain_tip() -> None:
     assert directory.get_heads() == ["081"]
     assert directory.get_revision("081").down_revision == "080"
     assert (
-        Path(directory.get_revision("081").path).name
-        == "081_canvas_layered_page_conditioning.py"
+        Path(directory.get_revision("081").path).name == "081_canvas_layered_page_conditioning.py"
     )
     assert directory.get_revision("080").down_revision == "079"
     assert Path(directory.get_revision("080").path).name == "080_decision_preference_learning.py"
