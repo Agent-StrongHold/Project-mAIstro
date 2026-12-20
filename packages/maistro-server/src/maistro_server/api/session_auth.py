@@ -1,11 +1,19 @@
-"""Session-based auth routes: login, logout, whoami, elevate.
+"""Session-cookie auth for the Workshop BFF, backed by ``maistro.users``.
 
-Cookie-based session auth for the BFF UI layer. Complements maistro-server's
-existing API-key bearer auth (api/auth.py); the two are independent doors.
+This is the human login door. It complements maistro-server's bearer API-key
+auth (``api/auth.py``); it does not replace or reinterpret bearer credentials.
+Login and elevation verify the User's Argon2 credential through the canonical
+``UserStore``; ``whoami`` re-reads the User on every call so disabling an
+account revokes its live sessions instead of leaving a stale cookie usable.
+
+The opaque session record is still process-local. It carries the real
+``User.id`` and task-scoped grants; moving that record to a durable shared
+store is a separate multi-replica concern, not a reason to keep fake users.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -16,34 +24,38 @@ from pydantic import BaseModel, Field
 
 from maistro.config.settings import get_settings
 from maistro.security.auth_throttle import AuthLimits, AuthThrottle
+from maistro.users import InvalidCredentials, User, UserDisabled, UserStore
 
 logger = logging.getLogger("maistro.session_auth")
 
 router = APIRouter(tags=["session-auth"])
 
-# ---------------------------------------------------------------------------
-# Throttles
-# ---------------------------------------------------------------------------
-
 _LOGIN_THROTTLE = AuthThrottle(AuthLimits())
 _ELEVATE_THROTTLE = AuthThrottle(AuthLimits())
 
-# ---------------------------------------------------------------------------
-# Session helpers
-# ---------------------------------------------------------------------------
-
 _SESSION_TTL = timedelta(hours=24)
 _ELEVATION_TTL = timedelta(hours=4)
+_COOKIE_NAME = "maistro_session"
 
-# in-memory session store; replaced by PgSessionStore when a DB is configured.
+# Process-local opaque session records. The User identity they carry is
+# canonical and durable; this cookie-to-record map is the multi-replica
+# follow-up, not an identity source.
 _session_store: dict[str, dict[str, Any]] = {}
 
 
 def _client_key(request: Request) -> str:
-    fwd = request.headers.get("x-forwarded-for", "")
+    forwarded = request.headers.get("x-forwarded-for", "")
     return (
-        fwd.split(",")[0].strip() or (request.client.host if request.client else "unknown")
+        forwarded.split(",")[0].strip() or (request.client.host if request.client else "unknown")
     ) or "unknown"
+
+
+def _user_store(request: Request) -> UserStore:
+    container = getattr(request.app.state, "container", None)
+    store = getattr(container, "user_store", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="User store is not configured")
+    return store
 
 
 class _SessionData(BaseModel):
@@ -53,36 +65,9 @@ class _SessionData(BaseModel):
     permissions: list[str]
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     expires_at: datetime
-
-
-def _store_session(data: _SessionData, session_id: str) -> None:
-    _session_store[session_id] = data.model_dump(mode="json")
-
-
-def _load_session(session_id: str) -> dict[str, Any] | None:
-    rec = _session_store.get(session_id)
-    if rec is None:
-        return None
-    if datetime.now(UTC) >= datetime.fromisoformat(rec["expires_at"]):
-        _session_store.pop(session_id, None)
-        return None
-    return rec
-
-
-def _issue_cookie(session_id: str, response: Response) -> None:
-    response.set_cookie(
-        "maistro_session",
-        session_id,
-        httponly=True,
-        secure=not get_settings().debug,  # secure in prod, lax in debug
-        samesite="lax",
-        max_age=int(_SESSION_TTL.total_seconds()),
-        path="/",
-    )
-
-
-def _clear_cookie(response: Response) -> None:
-    response.delete_cookie("maistro_session", path="/")
+    #: task_id -> {permissions, expires_at}. A grant is usable only while its
+    #: task is open; the task lifecycle revokes it on terminalization.
+    grants: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
 class SessionUser(BaseModel):
@@ -92,114 +77,184 @@ class SessionUser(BaseModel):
     permissions: list[str]
 
 
-# ---------------------------------------------------------------------------
-# Routes
-# ---------------------------------------------------------------------------
+class LoginBody(BaseModel):
+    username: str = Field(min_length=1)
+    password: str = Field(min_length=1)
 
 
-@router.post("/login")
-def login(
-    body: dict[str, str],
-    request: Request,
-    response: Response,
-) -> dict[str, Any]:
-    """Authenticate with username + password; issue a session cookie."""
-    _LOGIN_THROTTLE.record_failure(client_key=_client_key(request), account="")
+class ElevateBody(BaseModel):
+    task_id: str = Field(min_length=1)
+    password: str = Field(min_length=1)
+    permissions: list[str] | None = None
 
-    username = body.get("username", "")
-    password = body.get("password", "")
 
-    if not username or not password:
-        _LOGIN_THROTTLE.record_failure(client_key=_client_key(request), account=username or "empty")
-        raise HTTPException(status_code=400, detail="username and password required")
+def _issue_cookie(session_id: str, response: Response) -> None:
+    response.set_cookie(
+        _COOKIE_NAME,
+        session_id,
+        httponly=True,
+        secure=not get_settings().debug,
+        samesite="lax",
+        max_age=int(_SESSION_TTL.total_seconds()),
+        path="/",
+    )
 
-    # TODO: real user store lookup. Dev stub for now.
-    if get_settings().require_auth:
-        raise HTTPException(status_code=501, detail="user store not wired")
 
-    _LOGIN_THROTTLE.record_success(client_key=_client_key(request), account=username)
+def _clear_cookie(response: Response) -> None:
+    response.delete_cookie(_COOKIE_NAME, path="/")
+
+
+def _new_session(user: User) -> tuple[str, _SessionData]:
     session_id = uuid.uuid4().hex
     now = datetime.now(UTC)
-    data = _SessionData(
-        user_id=f"user-{username}",
-        username=username,
-        role="member",
-        permissions=["read", "write"],
+    return session_id, _SessionData(
+        user_id=user.id,
+        username=user.username,
+        role=user.role,
+        permissions=list(user.permissions),
         created_at=now,
         expires_at=now + _SESSION_TTL,
     )
-    _store_session(data, session_id)
+
+
+def _load_session(session_id: str | None) -> _SessionData | None:
+    if not session_id:
+        return None
+    raw = _session_store.get(session_id)
+    if raw is None:
+        return None
+    data = _SessionData.model_validate(raw)
+    if datetime.now(UTC) >= data.expires_at:
+        _session_store.pop(session_id, None)
+        return None
+    return data
+
+
+def _save_session(session_id: str, data: _SessionData) -> None:
+    _session_store[session_id] = data.model_dump(mode="json")
+
+
+def _public_user(user: User) -> dict[str, Any]:
+    return SessionUser(
+        user_id=user.id,
+        username=user.username,
+        role=user.role,
+        permissions=list(user.permissions),
+    ).model_dump()
+
+
+async def _throttle(
+    throttle: AuthThrottle,
+    *,
+    client_key: str,
+    account: str,
+) -> None:
+    decision = throttle.check(client_key=client_key, account=account)
+    if not decision.allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many authentication attempts; retry later",
+            headers={"Retry-After": str(max(1, int(decision.delay_seconds)))},
+        )
+    if decision.delay_seconds > 0:
+        await asyncio.sleep(decision.delay_seconds)
+
+
+@router.post("/login")
+async def login(
+    body: LoginBody,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    """Verify the User's credential and issue an HttpOnly session cookie."""
+    store = _user_store(request)
+    client_key = _client_key(request)
+    await _throttle(_LOGIN_THROTTLE, client_key=client_key, account=body.username)
+    try:
+        user = await store.authenticate(body.username, body.password)
+    except InvalidCredentials as exc:
+        _LOGIN_THROTTLE.record_failure(client_key=client_key, account=body.username)
+        raise HTTPException(status_code=401, detail="Invalid credentials") from exc
+    except UserDisabled as exc:
+        _LOGIN_THROTTLE.record_failure(client_key=client_key, account=body.username)
+        raise HTTPException(status_code=403, detail="Account disabled") from exc
+
+    _LOGIN_THROTTLE.record_success(client_key=client_key, account=body.username)
+    session_id, data = _new_session(user)
+    _save_session(session_id, data)
     _issue_cookie(session_id, response)
-    logger.info("session_login user=%s session=%s", username, session_id[:8])
-    return {"authenticated": True, "user": SessionUser(**data.model_dump()).model_dump()}
+    logger.info("session_login user=%s session=%s", user.username, session_id[:8])
+    return {"authenticated": True, "user": _public_user(user)}
 
 
 @router.post("/logout")
-def logout(response: Response, hive_session: str | None = Cookie(None)) -> dict[str, Any]:
-    """Delete the session and clear the cookie."""
-    if hive_session:
-        _session_store.pop(hive_session, None)
+def logout(response: Response, maistro_session: str | None = Cookie(None)) -> dict[str, Any]:
+    """Drop the opaque session and clear its cookie."""
+    if maistro_session:
+        _session_store.pop(maistro_session, None)
     _clear_cookie(response)
     return {"logged_out": True}
 
 
 @router.get("/whoami")
-def whoami(
+async def whoami(
     response: Response,
-    hive_session: str | None = Cookie(None),
+    request: Request,
+    maistro_session: str | None = Cookie(None),
 ) -> dict[str, Any]:
-    """Return the current session user, or unauthenticated."""
+    """Return the current User, revalidated against the canonical store."""
     response.headers["Cache-Control"] = "no-store"
-    if not hive_session:
+    data = _load_session(maistro_session)
+    if data is None:
         return {"authenticated": False}
-    rec = _load_session(hive_session)
-    if rec is None:
+    user = await _user_store(request).get(data.user_id)
+    if user is None or not user.is_active:
+        _session_store.pop(maistro_session or "", None)
         return {"authenticated": False}
-    return {
-        "authenticated": True,
-        "user": {
-            "user_id": rec["user_id"],
-            "username": rec["username"],
-            "role": rec["role"],
-            "permissions": rec["permissions"],
-        },
-    }
-
-
-class ElevateBody(BaseModel):
-    task_id: str = Field(..., min_length=1)
-    permissions: list[str] | None = None
+    return {"authenticated": True, "user": _public_user(user)}
 
 
 @router.post("/elevate")
-def elevate(
+async def elevate(
     body: ElevateBody,
     request: Request,
-    response: Response,
-    hive_session: str | None = Cookie(None),
+    maistro_session: str | None = Cookie(None),
 ) -> dict[str, Any]:
-    """Re-authenticate with password; grant elevated permissions scoped to a task."""
-    _ELEVATE_THROTTLE.record_failure(client_key=_client_key(request), account="")
-
-    if not hive_session:
-        raise HTTPException(status_code=401, detail="No session")
-    rec = _load_session(hive_session)
-    if rec is None:
+    """Re-authenticate and record a task-scoped grant on the live session."""
+    store = _user_store(request)
+    data = _load_session(maistro_session)
+    if data is None:
         raise HTTPException(status_code=401, detail="Session expired or invalid")
 
-    requested = body.permissions or []
-    granted = [p for p in requested if p in rec["permissions"]]
-    if body.permissions and not granted:
+    client_key = _client_key(request)
+    await _throttle(_ELEVATE_THROTTLE, client_key=client_key, account=maistro_session or "")
+    try:
+        user = await store.authenticate(data.username, body.password)
+    except InvalidCredentials as exc:
+        _ELEVATE_THROTTLE.record_failure(client_key=client_key, account=maistro_session or "")
+        raise HTTPException(status_code=401, detail="Invalid password") from exc
+    except UserDisabled as exc:
+        _ELEVATE_THROTTLE.record_failure(client_key=client_key, account=maistro_session or "")
+        raise HTTPException(status_code=403, detail="Account disabled") from exc
+
+    requested = body.permissions if body.permissions is not None else list(user.permissions)
+    granted = [permission for permission in requested if permission in user.permissions]
+    if requested and not granted:
         raise HTTPException(
             status_code=403,
             detail="None of the requested permissions are assigned to your account",
         )
 
-    _ELEVATE_THROTTLE.record_success(client_key=_client_key(request), account=rec["username"])
-
+    now = datetime.now(UTC)
+    data.grants[body.task_id] = {
+        "permissions": granted,
+        "expires_at": (now + _ELEVATION_TTL).isoformat(),
+    }
+    _save_session(maistro_session or "", data)
+    _ELEVATE_THROTTLE.record_success(client_key=client_key, account=maistro_session or "")
     return {
         "elevated": True,
         "task_id": body.task_id,
         "permissions": granted,
-        "expires_at": (datetime.now(UTC) + _ELEVATION_TTL).isoformat(),
+        "expires_at": (now + _ELEVATION_TTL).isoformat(),
     }
