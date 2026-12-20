@@ -4,14 +4,23 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from maistro.graph.harness import HarnessAdapter, HarnessRequest
+from maistro.graph.harness import HarnessAdapter, HarnessHandle, HarnessRequest
 from maistro_evolve.tournament import GenomeBattle
 from maistro_evolve.types import DAGTopology, EvalWeights, NodeGenome, PipelineGenome
-from maistro_rsi.harness_adapter import RsiCycleHarnessAdapter, RsiCycleRunner
+from maistro_rsi import harness_adapter as harness_adapter_mod
+from maistro_rsi.harness_adapter import (
+    RsiCycleHarnessAdapter,
+    RsiCycleRunner,
+    _aggregate_results_to_harness_result,
+    _cancel,
+    _drain,
+    _InFlight,
+)
 from maistro_rsi.runner import RsiCycleResult
 from maistro_rsi.selfbranch import SelfBranchAttempt, SelfBranchResult
 
@@ -449,3 +458,133 @@ async def test_dispatch_rejects_a_genome_that_is_neither_dict_nor_pipeline_genom
         await adapter.dispatch(
             _request(baseline_genome=123, candidate_genome=_genome("b"), available_models=["m1"])
         )
+
+
+def _assert_harness_adapter_cancel_and_drain() -> None:
+    # L68 _cancel skips already-done tasks and cancels + attaches _drain to pending tasks
+    done_cancel_calls = 0
+
+    class _FakeTask:
+        def __init__(self, *, is_done: bool) -> None:
+            self._done = is_done
+            self.cancelled_called = False
+            self.callbacks: list[Any] = []
+
+        def done(self) -> bool:
+            return self._done
+
+        def cancel(self) -> bool:
+            nonlocal done_cancel_calls
+            if self._done:
+                done_cancel_calls += 1
+            self.cancelled_called = True
+            return True
+
+        def add_done_callback(self, cb: Any) -> None:
+            self.callbacks.append(cb)
+
+    t_done = _FakeTask(is_done=True)
+    _cancel(t_done)  # type: ignore[arg-type]
+    assert done_cancel_calls == 0 and not t_done.cancelled_called and not t_done.callbacks
+
+    t_pend = _FakeTask(is_done=False)
+    _cancel(t_pend)  # type: ignore[arg-type]
+    assert t_pend.cancelled_called and t_pend.callbacks == [_drain]
+
+    # L75 _drain calls task.exception() on non-cancelled task and skips it on cancelled task
+    exc_retrieved: list[bool] = []
+
+    class _DrainTask:
+        def __init__(self, *, is_cancelled: bool) -> None:
+            self._cancelled = is_cancelled
+
+        def cancelled(self) -> bool:
+            return self._cancelled
+
+        def exception(self) -> BaseException | None:
+            if self._cancelled:
+                raise asyncio.CancelledError()
+            exc_retrieved.append(True)
+            return RuntimeError("boom")
+
+    _drain(_DrainTask(is_cancelled=True))  # type: ignore[arg-type]
+    _drain(_DrainTask(is_cancelled=False))  # type: ignore[arg-type]
+    assert exc_retrieved == [True]
+
+
+async def test_harness_adapter_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    _assert_harness_adapter_cancel_and_drain()
+
+    # L120 _aggregate_results_to_harness_result exact len(results) + len(errors): 3 + 2 == 5 (distinct from all 9 other ops!)
+    agg = _aggregate_results_to_harness_result(
+        "h1", [_cycle_result(), _cycle_result(), _cycle_result()], ["e1", "e2"]
+    )
+    assert "cycles_completed=3/5 " in agg.output
+
+    # L165/L171/L184/L186 exact handle_id len==12, deadline = monotonic + timeout_seconds (not *),
+    # monotonic == deadline times out (kills < -> <=) AND cancels pending task (kills ZeroIterationForLoop)
+    clock = {"t": 100.0}
+    monkeypatch.setattr(harness_adapter_mod, "time", SimpleNamespace(monotonic=lambda: clock["t"]))
+
+    gate = asyncio.Event()
+
+    class _BlockingRunner:
+        async def run(self, baseline: Any, candidate: Any, models: Any) -> RsiCycleResult:
+            await gate.wait()
+            return _cycle_result()
+
+    adapter = RsiCycleHarnessAdapter(_BlockingRunner())
+    handle = await adapter.dispatch(
+        _request(
+            baseline_genome=_genome("a"),
+            candidate_genome=_genome("b"),
+            available_models=["m1"],
+            timeout_seconds=10,
+        )
+    )
+    assert len(handle.handle_id) == 12
+    pending_task = adapter._in_flight[handle.handle_id].tasks[0]
+    assert adapter._in_flight[handle.handle_id].deadline == pytest.approx(110.0)
+
+    # At exact deadline (110.0), poll must time out (not return None) and cancel the task
+    clock["t"] = 110.0
+    timed_out = await adapter.poll(handle)
+    assert timed_out is not None and timed_out.error == "timed out"
+    await asyncio.sleep(0)
+    assert pending_task.cancelled()
+
+    # L233 cancel() actually cancels every in-flight task (kills ZeroIterationForLoop)
+    handle2 = await adapter.dispatch(
+        _request(
+            baseline_genome=_genome("a"),
+            candidate_genome=_genome("b"),
+            available_models=["m1"],
+            timeout_seconds=60,
+        )
+    )
+    pending_task2 = adapter._in_flight[handle2.handle_id].tasks[0]
+    await adapter.cancel(handle2)
+    await asyncio.sleep(0)
+    assert pending_task2.cancelled()
+
+    # L218 poll() with task 0 cancelled and task 1 succeeded continues to collect task 1 (kills continue -> break)
+    ok_res = _cycle_result()
+    ev = asyncio.Event()
+
+    async def _stay_blocked() -> RsiCycleResult:
+        await ev.wait()
+        return ok_res
+
+    async def _finish_ok() -> RsiCycleResult:
+        return ok_res
+
+    t_c = asyncio.create_task(_stay_blocked())
+    t_c.cancel()
+    t_ok = asyncio.create_task(_finish_ok())
+    await asyncio.gather(t_c, t_ok, return_exceptions=True)
+
+    adapter._in_flight["mix"] = _InFlight(tasks=[t_c, t_ok], deadline=9999.0)
+    mix_res = await adapter.poll(HarnessHandle(handle_id="mix", harness_type="rsi_cycle"))
+    assert mix_res is not None
+    assert mix_res.metadata["errors"] == ["cancelled"]
+    assert mix_res.metadata["cycles_completed"] == 1

@@ -417,11 +417,11 @@ export default function Setup() {
   return (
     <>
       <a className="skip-link" href="#setup-content">Skip to setup content</a>
-      <main id="setup-content" tabIndex={-1} aria-label="Maistro Conductor setup" style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#e9e3d3", padding: 20 }}>
+      <main id="setup-content" tabIndex={-1} aria-label="mAIstro's Workshop setup" style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#e9e3d3", padding: 20 }}>
       <div style={{ width: "100%", maxWidth: 560, background: "var(--paper)", border: "2px solid var(--ink)", borderRadius: 8, overflow: "hidden" }}>
         <div style={{ padding: "16px 20px", borderBottom: "2px solid var(--ink)", background: "var(--honey-light)" }}>
           <div style={{ fontFamily: "var(--hand)", fontSize: 30, fontWeight: 700 }}>
-            🎼 Maistro Conductor
+            🎼 mAIstro&apos;s Workshop
           </div>
           <div style={{ fontFamily: "var(--hand)", fontSize: 14, color: "var(--pencil)", marginTop: 2 }}>
             First boot — configure your workspace before your agents can work
@@ -454,7 +454,7 @@ export default function Setup() {
               <div style={{ fontFamily: "var(--hand)", fontSize: 18, fontWeight: 600 }}>
                 Name your workspace
               </div>
-              <TextField label="Conductor name" value={conductorName} onChange={setConductorName} placeholder="Maistro Conductor" />
+              <TextField label="Workshop name" value={conductorName} onChange={setConductorName} placeholder="mAIstro's Workshop" />
               <div>
                 {/* One label for whichever control this branch renders, so the
                     field keeps its name when the models list arrives and the

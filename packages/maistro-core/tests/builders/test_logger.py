@@ -173,3 +173,39 @@ def test_clear_resets_actions_learning_events_and_xp_totals() -> None:
         "actions_by_builder": {},
         "xp_totals": {},
     }
+
+
+def test_logger_mutation_contracts() -> None:
+    # L25: BuilderAction default xp_earned == 0
+    direct = BuilderAction(
+        timestamp=datetime.now(UTC),
+        builder_name="alpha",
+        action_type="act",
+        description="d",
+    )
+    assert direct.xp_earned == 0
+
+    # L66: Add_BitOr / Add_BitXor — 10 + 10 == 20 (NOT 10 | 10 == 10 or 10 ^ 10 == 0!)
+    log = BuildersLogger()
+    log.log_builder_action("alpha", "a1", "x", xp_earned=10)
+    log.log_builder_action("alpha", "a2", "y", xp_earned=10)
+    assert log.get_xp_totals()["alpha"] == 20
+
+    # L109: builder_name == builder_name (kills Eq_GtE and Eq_Is!)
+    log.log_builder_action("zebra", "z1", "z", xp_earned=1)
+    non_interned_alpha = "".join(["alp", "ha"])
+    alpha_actions = log.get_actions(builder_name=non_interned_alpha)
+    assert len(alpha_actions) == 2
+    assert all(a.builder_name == "alpha" for a in alpha_actions)
+
+    # L104 / L119: default limit == 100 (kills 99 and 101!)
+    big_log = BuildersLogger()
+    for i in range(105):
+        big_log.log_builder_action("frank", f"act-{i}", "d")
+        big_log.log_learning_promotion(f"lrn-{i}", "coder", "frank", "r", 0.5)
+    assert len(big_log.get_actions()) == 100
+    assert len(big_log.get_learning_events()) == 100
+
+    # L124: e.timestamp > since (strict >; exact equal timestamp must be EXCLUDED!)
+    exact_ts = big_log.get_learning_events()[-1].timestamp
+    assert big_log.get_learning_events(since=exact_ts) == []

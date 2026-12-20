@@ -14,9 +14,11 @@ Covers the four seams the issue names:
 
 from __future__ import annotations
 
+import inspect
 from datetime import UTC, datetime
 
 import pytest
+from pydantic import ValidationError
 
 from maistro_evolve.archive import (
     CandidateArchive,
@@ -25,7 +27,9 @@ from maistro_evolve.archive import (
     OperatorKind,
     ProvenanceIncomplete,
     RetentionGate,
+    RetentionOutcome,
     RetentionPolicy,
+    RetentionReport,
     apply_objective,
     complete_provenance,
     evaluation_run_ids,
@@ -773,3 +777,173 @@ async def test_run_cycle_without_archive_unchanged() -> None:
     config = EvolutionConfig(target_benchmarks=["b1"], cull_pct=0.5, population_size=2)
     evolved = await cycle.run_cycle(population, llm_call=None, config=config)
     assert "weak" not in {g.id for g in evolved.list_all()}
+
+
+def test_archive_mutation_contracts() -> None:
+    """Pin lengths, pydantic bounds, kw-only signatures, provenance folding, BFS lineage, and retention gate."""
+    kw = inspect.Parameter.KEYWORD_ONLY
+    assert inspect.signature(stamp_provenance).parameters["parents"].kind is kw
+    assert inspect.signature(CandidateArchive.branch).parameters["objective"].kind is kw
+    assert inspect.signature(proven_scenario_scores).parameters["objective"].kind is kw
+
+    # L93: decision_id hex[:12]
+    gd = GovernanceDecision(rationale="r", decided_by="ops", new_objective="obj-new")
+    assert len(gd.decision_id) == 12
+
+    # L112, L113: RetentionPolicy defaults and ge/le bounds
+    rp = RetentionPolicy()
+    assert rp.sample_size == 5
+    assert RetentionPolicy(sample_size=1).sample_size == 1
+    with pytest.raises(ValidationError):
+        RetentionPolicy(sample_size=0)
+    with pytest.raises(ValidationError):
+        RetentionPolicy(regression_tolerance=-0.01)
+    with pytest.raises(ValidationError):
+        RetentionPolicy(regression_tolerance=1.01)
+
+    # L130, L134, L138, L151, L153: RetentionReport default blocked=False, summary() formatting & non-interned statuses
+    empty_rep = RetentionReport(policy_mode="replay", objective="obj")
+    assert empty_rep.blocked is False
+    assert "not_evaluated=" not in empty_rep.summary()
+
+    rep = RetentionReport(
+        policy_mode="replay",
+        objective="obj",
+        scenarios=[
+            RetentionOutcome(
+                scenario="s_pass", status="pass", historical_score=0.8, candidate_score=0.9
+            ),
+            RetentionOutcome(
+                scenario="s_reg", status="regressed", historical_score=0.9, candidate_score=0.5
+            ),
+            RetentionOutcome(scenario="s_miss", status="not_evaluated", historical_score=0.7),
+        ],
+        blocked=True,
+    )
+    # Non-interned status strings kill `is` on L134/L138/L151
+    rep.scenarios[1].status = "".join(["reg", "ressed"])  # type: ignore[assignment]
+    rep.scenarios[2].status = "".join(["not_", "evaluated"])  # type: ignore[assignment]
+    assert rep.regressed == ["s_reg"]
+    assert rep.not_evaluated == ["s_miss"]
+    summary = rep.summary()
+    assert "regressed s_reg:" in summary
+    assert "regressed s_pass:" not in summary
+    assert "regressed s_miss:" not in summary
+    assert "not_evaluated=s_miss" in summary
+
+    # L198, L233, L260: prompt_version[:12], stamp_provenance with Enum vs str, evaluation_run_ids with None provenance
+    g_raw = _stamped("raw123456789").model_copy(
+        update={
+            "provenance": None,
+            "harness_params": {"evaluation_runs": [{"run_id": "run-h1"}]},
+        }
+    )
+    assert len(prompt_version(g_raw)) == 12
+    assert evaluation_run_ids(g_raw) == ["run-h1"]
+
+    g_str_op = g_raw.model_copy(deep=True)
+    stamp_provenance(g_str_op, parents=[], operator="custom_op")
+    assert g_str_op.provenance is not None and g_str_op.provenance.operator == "custom_op"
+
+    g_enum_op = g_raw.model_copy(deep=True)
+    stamp_provenance(g_enum_op, parents=[], operator=OperatorKind.ARCHIVE_BRANCH)
+    assert g_enum_op.provenance is not None and g_enum_op.provenance.operator == "archive_branch"
+
+    # L359, L364, L390: record with provenance=None, provenance folding when run_ids != vs ==, entries_for non-interned
+    arc = CandidateArchive()
+    e_none = arc.record(g_raw, "created")
+    assert len(e_none.record_id) == 16
+    assert e_none.candidate.provenance is None
+
+    g_fold = _stamped("cand_b", scores={"s1": 0.5})
+    assert g_fold.provenance is not None
+    g_fold.provenance.evaluation_run_ids = ["r2"]
+    g_fold.harness_params = {"evaluation_runs": [{"run_id": "r1"}]}  # ["r2", "r1"] > ["r2"]
+    e_fold = arc.record(g_fold, "created")
+    assert e_fold.candidate.provenance is not None
+    assert e_fold.candidate.provenance.evaluation_run_ids == ["r2", "r1"]
+
+    # Case where run_ids < provenance.evaluation_run_ids impossible when extending, test equal & different order/length
+    g_same = _stamped("cand_a", scores={"s1": 0.5})
+    assert g_same.provenance is not None
+    g_same.provenance.evaluation_run_ids = ["r1"]
+    g_same.harness_params = {"evaluation_runs": [{"run_id": "r1"}]}
+    e_same = arc.record(g_same, "created")
+    assert e_same.candidate.provenance is not None
+    assert e_same.candidate.provenance.evaluation_run_ids == ["r1"]
+    # Also record cand_c so entries_for("cand_b") distinguishes == from >= and `is`
+    arc.record(_stamped("cand_c", scores={"s1": 0.5}), "created")
+    assert [e.candidate.id for e in arc.entries_for("".join(["cand", "_b"]))] == ["cand_b"]
+
+    # L437, L438, L439, L440, L444: branch deep-copy, id[:12], name[:6], generation + 1 (1+1=2 vs 1|1=1, 1^1=0), is_active=False
+    src_g = _stamped("src123456789", scores={"s1": 0.8})
+    src_g.generation = 1
+    src_g.is_active = True
+    arc.record(src_g, "promoted")
+    child = arc.branch("src123456789")
+    assert len(child.id) == 12
+    assert child.name == "branch-src123"
+    assert child.generation == 2
+    assert child.is_active is False
+    child.topology.nodes[0].system_prompt = "MUTATED"
+    latest_src = arc.get("src123456789")
+    assert latest_src is not None and latest_src.topology.nodes[0].system_prompt != "MUTATED"
+
+    # L495, L497, L503: resolve_lineage BFS order pop(0), visited continue (not break), missing parent continue (not break)
+    pop = PopulationStore()
+    lin_arc = CandidateArchive()
+    gp_a = _stamped("gp_a")
+    gp_b = _stamped("gp_b")
+    p_a = _stamped("p_a")
+    p_a.parent_a_id = "missing_parent"
+    p_a.parent_b_id = "gp_a"
+    p_b = _stamped("p_b")
+    p_b.parent_a_id = "gp_a"
+    p_b.parent_b_id = "gp_b"
+    leaf = _stamped("leaf")
+    leaf.parent_a_id = "p_a"
+    leaf.parent_b_id = "p_b"
+    for g in (gp_a, gp_b, p_a, p_b, leaf):
+        pop.add(g)
+    chain = resolve_lineage(pop, lin_arc, "leaf")
+    assert [g.id for g in chain] == ["leaf", "p_a", "p_b", "gp_a", "gp_b"]
+
+    # L531: select_scenarios with sample mode (< size, == size, > size) & non-interned replay mode
+    sample_gate = RetentionGate(RetentionPolicy(mode="sample", sample_size=2))
+    assert sample_gate.select_scenarios({"a": 1.0}) == ["a"]
+    assert len(sample_gate.select_scenarios({"a": 1.0, "b": 1.0, "c": 1.0})) == 2
+    replay_policy = RetentionPolicy(mode="replay", sample_size=1)
+    replay_policy.mode = "".join(["rep", "lay"])  # type: ignore[assignment]
+    assert RetentionGate(replay_policy).select_scenarios({"a": 1.0, "b": 1.0, "c": 1.0}) == [
+        "a",
+        "b",
+        "c",
+    ]
+
+    # L602: governance_overrides with new_objective < historical_objective AND equal non-interned string
+    rep_lt = RetentionReport(
+        policy_mode="replay",
+        objective="bbb",
+        governance=GovernanceDecision(rationale="r", decided_by="u", new_objective="aaa"),
+    )
+    assert sample_gate.governance_overrides(rep_lt, "bbb") is True
+    rep_eq = RetentionReport(
+        policy_mode="replay",
+        objective="bbb",
+        governance=GovernanceDecision(
+            rationale="r", decided_by="u", new_objective="".join(["b", "bb"])
+        ),
+    )
+    assert sample_gate.governance_overrides(rep_eq, "bbb") is False
+
+    # L637, L640: proven_scenario_scores with objective <, == (non-interned), > and second genome having LOWER score
+    ps_pop = PopulationStore()
+    ps_arc = CandidateArchive()
+    ga = _stamped("ga", objective="obj_a", scores={"s1": 0.99})
+    gb1 = _stamped("gb1", objective="obj_b", scores={"s1": 0.8})
+    gb2 = _stamped("gb2", objective="obj_b", scores={"s1": 0.3})
+    gc = _stamped("gc", objective="obj_c", scores={"s1": 0.95})
+    for g in (ga, gb1, gb2, gc):
+        ps_pop.add(g)
+    scores = proven_scenario_scores(ps_pop, ps_arc, objective="".join(["obj", "_b"]))
+    assert scores == {"s1": 0.8}

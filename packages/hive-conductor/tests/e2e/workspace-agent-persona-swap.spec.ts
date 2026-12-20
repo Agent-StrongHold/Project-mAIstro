@@ -96,14 +96,15 @@ test.describe("Workspace Agent persona swap (#2277)", () => {
     });
     await page.goto("/home", { waitUntil: "domcontentloaded" });
 
+    await page.getByTestId("workspace-switcher-btn").click();
     await page.getByRole("button", { name: "Agent persona", exact: true }).click();
-    const panel = page.getByRole("region", { name: "Workspace Agent persona" });
+    const panel = page.getByRole("region", { name: "Workshop Agent persona" });
     await expect(panel).toBeVisible();
 
     // The Agent row loaded: its stable id is shown truthfully...
     await expect(panel.getByText(AGENT_ID)).toBeVisible();
     // ...the select is NOT disabled by the failed options read...
-    const select = panel.getByRole("combobox", { name: "Workspace Agent persona template" });
+    const select = panel.getByRole("combobox", { name: "Workshop Agent persona template" });
     await expect(select).toBeEnabled();
     // ...the current persona is the one honest option there is...
     await expect(select.locator("option")).toHaveText(["program_manager"]);
@@ -141,9 +142,10 @@ test.describe("Workspace Agent persona swap (#2277)", () => {
     });
     await page.goto("/home", { waitUntil: "domcontentloaded" });
 
+    await page.getByTestId("workspace-switcher-btn").click();
     await page.getByRole("button", { name: "Agent persona", exact: true }).click();
-    const panel = page.getByRole("region", { name: "Workspace Agent persona" });
-    const select = panel.getByRole("combobox", { name: "Workspace Agent persona template" });
+    const panel = page.getByRole("region", { name: "Workshop Agent persona" });
+    const select = panel.getByRole("combobox", { name: "Workshop Agent persona template" });
     await expect(select).toBeEnabled();
     await select.selectOption("ideation");
     await panel.getByRole("button", { name: "Save", exact: true }).click();
@@ -151,7 +153,7 @@ test.describe("Workspace Agent persona swap (#2277)", () => {
     // The one write door got the picked persona...
     expect(puts).toEqual([{ persona_template_id: "ideation" }]);
     // ...the UI confirmed on the same durable row and closed the panel.
-    await expect(page.getByText("Workspace Agent persona updated")).toBeVisible();
+    await expect(page.getByText("Workshop Agent persona updated")).toBeVisible();
     await expect(panel).not.toBeVisible();
   });
 
@@ -161,13 +163,14 @@ test.describe("Workspace Agent persona swap (#2277)", () => {
     ]);
     await page.goto("/home", { waitUntil: "domcontentloaded" });
 
+    await page.getByTestId("workspace-switcher-btn").click();
     await page.getByRole("button", { name: "Agent persona", exact: true }).click();
-    const panel = page.getByRole("region", { name: "Workspace Agent persona" });
+    const panel = page.getByRole("region", { name: "Workshop Agent persona" });
     await expect(panel).toBeVisible();
     await expect(panel.getByText(AGENT_ID)).toBeVisible();
     // Fail closed, honestly: the select and Save are dead, and the panel says
     // why instead of rendering a control that silently does nothing.
-    await expect(panel.getByRole("combobox", { name: "Workspace Agent persona template" })).toBeDisabled();
+    await expect(panel.getByRole("combobox", { name: "Workshop Agent persona template" })).toBeDisabled();
     await expect(panel.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
     await expect(panel.getByRole("status")).toContainText(/Only a Workspace owner can swap/i);
   });

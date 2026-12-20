@@ -263,3 +263,68 @@ def test_expansion_call_is_async_driven_not_block(monkeypatch: pytest.MonkeyPatc
     asyncio.set_event_loop(None)
     _expander().expand("q")
     assert len(gateway.calls) == 1
+
+
+def test_expander_defaults_kwonly_and_choice_selection(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(TypeError):
+        OpenAICompatExpander("http://llm.test/v1", "m")  # type: ignore[misc]
+
+    ten_terms = [f"term_{i}" for i in range(10)]
+    payload = {
+        "choices": [
+            {"message": {"content": str(ten_terms).replace("'", '"')}},
+            {"message": {"content": '["wrong_second_choice"]'}},
+        ]
+    }
+    gateway = _install(monkeypatch, payload)
+    expander = OpenAICompatExpander(base_url="http://llm.test/v1", model="test-model")
+    terms = expander.expand("q")
+    assert terms == [f"term_{i}" for i in range(8)]
+    assert gateway.calls[0][2].timeout_s == 15.0
+
+
+def test_expander_skips_leading_non_string_and_keeps_later_terms(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install(monkeypatch, _completion('[42, "kept_after_int"]'))
+    assert _expander().expand("q") == ["kept_after_int"]
+
+
+def test_expander_fenced_extraction_picks_first_array_and_handles_trailing_chars(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fenced = 'prefix [not-json] ```json\n["first"]\n```\n```json\n["second"]\n```'
+    _install(monkeypatch, _completion(fenced))
+    assert _expander().expand("q") == ["first"]
+
+    # Leading space puts `[` at index 1 (kills `start == 1`), trailing `X` kills `end + 2` / `end << 1`.
+    _install(monkeypatch, _completion(' ["exact"]X'))
+    assert _expander().expand("q") == ["exact"]
+
+
+def test_expander_json_array_boundary_and_truncation_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # `]` before `[` has start=3, end=1 (kills end<start mutations and `or -> and`).
+    _install(monkeypatch, _completion("x]y[z"))
+    with pytest.raises(ExpansionError, match="no JSON array"):
+        _expander().expand("q")
+
+    # Only `]` present: start=-1, end=7 (kills start == -2 / start < -1 / `and`).
+    _install(monkeypatch, _completion("no_open]"))
+    with pytest.raises(ExpansionError, match="no JSON array"):
+        _expander().expand("q")
+
+    # Invalid JSON WITH closing bracket actually hits json.loads -> JSONDecodeError handler.
+    _install(monkeypatch, _completion("[not valid json]"))
+    with pytest.raises(ExpansionError, match="invalid JSON"):
+        _expander().expand("q")
+
+    # Long non-array content is truncated to exact 200 chars in error message.
+    long_content = "a" * 250
+    _install(monkeypatch, _completion(long_content))
+    with pytest.raises(ExpansionError) as exc_info:
+        _expander().expand("q")
+    msg = str(exc_info.value)
+    assert repr("a" * 200) in msg
+    assert "a" * 201 not in msg

@@ -301,7 +301,7 @@ test("setup step navigation and hardware choices are buttons", async () => {
   // button is a no-op, so fill it first. The gateway-discovery gate from the
   // session helper applies here too: when no gateway answers, the wizard adds
   // an explicit "availability is UNVERIFIED" acknowledgement checkbox.
-  await page.getByLabel("Conductor name").fill("Keyboard Test Hive");
+  await page.getByLabel("Workshop name").fill("Keyboard Test Hive");
   const unverifiedAck = page.getByTestId("unverified-ack").getByRole("checkbox");
   const ackVisible = await unverifiedAck
     .waitFor({ state: "visible", timeout: 10000 })

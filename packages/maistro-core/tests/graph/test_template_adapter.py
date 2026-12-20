@@ -111,3 +111,19 @@ def test_a_snapshot_falls_back_to_its_id_for_a_name() -> None:
     template = snapshot_to_template(unnamed, workspace_id="w1")
 
     assert template.name == "sample"
+
+
+def test_template_adapter_mutation_contracts() -> None:
+    # L112 enumerate(..., start=1): generated edge_id starts at "edge-1" (not edge-0 or edge-2)
+    tpl = snapshot_to_template(dict(_SNAPSHOT), workspace_id="w1")
+    assert tpl.edges[0].edge_id == "edge-1"
+
+    # L67 & L124 Mul_Div: workspace_id is keyword-only on both snapshot_to_template and descriptor_to_template
+    with pytest.raises(TypeError):
+        snapshot_to_template(dict(_SNAPSHOT), "w1")  # type: ignore[misc]
+    registry = DagRegistry()
+    registry.register(dict(_SNAPSHOT))
+    descriptor = registry.get("sample")
+    assert descriptor is not None
+    with pytest.raises(TypeError):
+        descriptor_to_template(descriptor, "w1")  # type: ignore[misc]

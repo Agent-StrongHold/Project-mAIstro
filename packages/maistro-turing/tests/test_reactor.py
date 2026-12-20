@@ -57,6 +57,15 @@ def test_interval_trigger_idempotent() -> None:
     t1 = r.register_interval_trigger("x", timedelta(seconds=1), lambda: None)
     t2 = r.register_interval_trigger("x", timedelta(seconds=1), lambda: None, idempotent=True)
     assert t1 is t2
+    # Default idempotent=False replaces an existing trigger
+    t3 = r.register_interval_trigger("x", timedelta(seconds=2), lambda: None)
+    assert t3 is not t1
+    assert r.triggers["x"] is t3
+    # idempotent=True on a brand-new name registers cleanly without KeyError
+    t_new = r.register_interval_trigger(
+        "brand_new", timedelta(seconds=3), lambda: None, idempotent=True
+    )
+    assert r.triggers["brand_new"] is t_new
 
 
 def test_unregister_trigger() -> None:

@@ -22,19 +22,25 @@ sample tests, run conformance and certification against it — is the gate
 from __future__ import annotations
 
 import ast
+import inspect
 import json
 import sys
 import tomllib
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
 
 from maistro_ext_sdk import contract_version, validate_extension_dir
+from maistro_ext_sdk import scaffold as scaffold_mod
 from maistro_ext_sdk.cli import main
 from maistro_ext_sdk.scaffold import (
     SCAFFOLD_FAMILIES,
     SDK_PACKAGE_PIN,
     ScaffoldError,
+    _FamilyTemplate,
+    _manifest_dict,
+    _validate_free_text,
     scaffold_extension,
 )
 
@@ -335,3 +341,54 @@ class TestCliNewCommand:
         assert main(["validate", str(target)]) == 0
         payload = json.loads(capsys.readouterr().out)
         assert payload["entrypoint"] == "acme_widget.plugin:PLUGIN"
+
+
+def test_scaffold_mutation_contracts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exact contracts for template dataclass, signatures, bounds, contract cap, indent, and TOML guard."""
+    tpl = _FamilyTemplate(
+        family="".join(["t", "o", "o", "l"]), object_name="PLUGIN", kind="tool", blurb="b"
+    )
+    with pytest.raises(FrozenInstanceError):
+        tpl.family = "other"  # type: ignore[misc]
+    assert "def greet(" in tpl.entrypoint_source(ext_id="acme.t", version="0.1.0", package="acme_t")
+
+    tpl_z = _FamilyTemplate(family="zzz", object_name="PLUGIN", kind="zzz", blurb="b")
+    assert "def greet(" not in tpl_z.entrypoint_source(
+        ext_id="acme.z", version="0.1.0", package="acme_z"
+    )
+
+    kw = inspect.Parameter.KEYWORD_ONLY
+    assert inspect.signature(_FamilyTemplate.entrypoint_source).parameters["ext_id"].kind is kw
+    assert inspect.signature(_validate_free_text).parameters["max_length"].kind is kw
+
+    # Exact max_length boundary accepted (L248 > vs >=)
+    assert _validate_free_text("title", "a" * 5, max_length=5) == "a" * 5
+
+    # Contract major + 1 vs << 1 using major=2 (2+1=3 != 2<<1=4) (L281)
+    monkeypatch.setattr(scaffold_mod, "EXTENSION_CONTRACT_VERSION", "2.0.0")
+    m = _manifest_dict(
+        ext_id="acme.w",
+        publisher="acme",
+        version="0.1.0",
+        title="W",
+        description="Desc",
+        family="tool",
+    )
+    assert m["contract"] == ">=2.0.0,<3.0.0"
+    monkeypatch.undo()
+
+    # Exact 2-space indent in written extension.json (L542)
+    out = tmp_path / "indented"
+    scaffold_extension(name="widget", publisher="acme", out_dir=out)
+    raw_manifest = (out / "extension.json").read_text(encoding="utf-8")
+    assert '\n  "id": "acme.widget"' in raw_manifest
+    assert '\n   "id":' not in raw_manifest
+
+    # L573: tomllib.TOMLDecodeError wrapped into ScaffoldError
+    monkeypatch.setattr(
+        scaffold_mod.tomllib,
+        "loads",
+        lambda _s: (_ for _ in ()).throw(tomllib.TOMLDecodeError("bad toml")),
+    )
+    with pytest.raises(ScaffoldError):
+        scaffold_extension(name="widget2", publisher="acme", out_dir=tmp_path / "bad_toml")

@@ -5,11 +5,15 @@ never a passing number."""
 
 from __future__ import annotations
 
+import json
+from types import SimpleNamespace
 from typing import Any
+
+import pytest
 
 from maistro.security.warden.detector import Warden
 from maistro_rsi.harvest_boundary import HarvestCorrelation, WardenHarvestBoundary
-from maistro_rsi.regression_judge import judge_regression_verdict
+from maistro_rsi.regression_judge import _MAX_DIFF_CHARS, judge_regression_verdict
 
 
 def _stub(content: str):
@@ -175,3 +179,69 @@ def test_hostile_diff_is_refused_before_the_model_and_audited_with_campaign() ->
     assert records[0]["workspace_id"] == "ws-1"
     assert records[0]["campaign_id"] == "camp-1"
     assert records[0]["source_repository"] == "https://github.com/org/repo.git"
+
+
+def test_regression_judge_mutation_contracts() -> None:
+    # L44 _MAX_DIFF_CHARS == 8000 exact boundary
+    assert _MAX_DIFF_CHARS == 8000
+
+    # L92 Mul_Div: warden_boundary is keyword-only
+    with pytest.raises(TypeError):
+        judge_regression_verdict("diff", "x.py", _stub('{"score": 0.9}'), None)  # type: ignore[misc]
+
+    # L131 max_tokens=400, L137 str vs non-str content, L156 max(0.0, ...), L159 rationale[:500]
+    seen_kwargs: list[dict[str, object]] = []
+
+    def spy_call(messages, **kwargs):
+        seen_kwargs.append(kwargs)
+        return {"content": json.dumps({"score": -0.5, "rationale": "r" * 505})}
+
+    v_neg = judge_regression_verdict("x" * 8000, "x.py", spy_call)
+    assert seen_kwargs == [{"max_tokens": 400}]
+    assert v_neg.score == 0.0
+    assert len(v_neg.rationale) == 500
+    assert v_neg.rationale == "r" * 500
+
+    # L137 non-str content (e.g. int 123) -> str(123) -> json.loads -> non-dict -> unparsable_reply
+    v_nonstr = judge_regression_verdict("diff", "x.py", lambda _m, **_kw: {"content": 123})
+    assert v_nonstr.status == "unavailable" and v_nonstr.cause == "unparsable_reply"
+
+    # L149 except json.JSONDecodeError -> unparsable_reply (must contain {...} to pass regex!)
+    v_badjson = judge_regression_verdict("diff", "x.py", _stub("{not: valid}"))
+    assert v_badjson.status == "unavailable" and v_badjson.cause == "unparsable_reply"
+
+    # L121 allow_thread=True & L123 admission.outcome == "blocked" (Eq_Is, Eq_GtE, Eq_LtE)
+    seen_allow_thread: list[bool] = []
+
+    class _FakeBoundary:
+        def __init__(self, outcome: str) -> None:
+            self._outcome = outcome
+
+        def scan_sync(self, payload, *, allow_thread: bool = False):
+            seen_allow_thread.append(allow_thread)
+            return SimpleNamespace(admitted=False, outcome=self._outcome, reasons=("r",))
+
+    v_blk = judge_regression_verdict(
+        "diff",
+        "x.py",
+        _stub("{}"),
+        warden_boundary=_FakeBoundary("".join(["blo", "cked"])),  # type: ignore[arg-type]
+    )
+    assert v_blk.cause == "warden_blocked"
+    assert seen_allow_thread == [True]
+
+    # outcome < "blocked" ("aaa") and outcome > "blocked" ("zzz") must map to "warden_unavailable"
+    v_lt = judge_regression_verdict(
+        "diff",
+        "x.py",
+        _stub("{}"),
+        warden_boundary=_FakeBoundary("aaa_err"),  # type: ignore[arg-type]
+    )
+    assert v_lt.cause == "warden_unavailable"
+    v_gt = judge_regression_verdict(
+        "diff",
+        "x.py",
+        _stub("{}"),
+        warden_boundary=_FakeBoundary("zzz_err"),  # type: ignore[arg-type]
+    )
+    assert v_gt.cause == "warden_unavailable"

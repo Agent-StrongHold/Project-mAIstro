@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import inspect
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from maistro.auth.resources import (
+    AuthorizationDecision,
     AuthorizationResolver,
     MembershipStatus,
     ProjectMembership,
@@ -373,3 +377,90 @@ def test_duplicate_membership_for_same_project_is_rejected(
             project_path=("root",),
             project_memberships=memberships,
         )
+
+
+def test_frozen_slotted_kwonly_reasons_and_overlay_filter_ordering(
+    resolver: AuthorizationResolver,
+) -> None:
+    wm = WorkspaceMembership(
+        workspace_id="".join(["ws-", "mid"]),
+        principal_id="".join(["user-", "mid"]),
+        grants=frozenset({"run:read"}),
+    )
+    pm = ProjectMembership(
+        workspace_id="ws-mid",
+        project_id="root",
+        principal_id="user-mid",
+        grants=frozenset({"run:write"}),
+    )
+    rs = ResourceScope(workspace_id="".join(["ws-", "mid"]), kind=ResourceScopeKind.WORKSPACE)
+    ad = AuthorizationDecision(
+        allowed=True,
+        permission="run:read",
+        effective_permissions=frozenset({"run:read"}),
+        denied_permissions=frozenset(),
+        reason="allowed",
+    )
+
+    for obj, attr, val in (
+        (wm, "workspace_id", "x"),
+        (pm, "project_id", "x"),
+        (rs, "workspace_id", "x"),
+        (ad, "allowed", False),
+    ):
+        assert not hasattr(obj, "__dict__")
+        with pytest.raises(FrozenInstanceError):
+            setattr(obj, attr, val)
+
+    assert (
+        inspect.signature(AuthorizationResolver.resolve).parameters["permission"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(AuthorizationResolver.can_view_resource).parameters["scope"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # Reason strings on allow vs deny
+    allowed_dec = resolver.resolve(permission="run:read", workspace_membership=wm)
+    assert allowed_dec.allowed is True
+    assert allowed_dec.reason == "allowed"
+    denied_dec = resolver.resolve(permission="run:delete", workspace_membership=wm)
+    assert denied_dec.allowed is False
+    assert denied_dec.reason == "permission not granted or explicitly denied"
+
+    # can_view_resource: non-interned matching workspace_id allowed (kills != -> is not),
+    # and workspace_membership.workspace_id > scope.workspace_id refused (kills != -> <)
+    assert resolver.can_view_resource(scope=rs, workspace_membership=wm) is True
+    lower_ws_scope = ResourceScope(workspace_id="ws-aaa", kind=ResourceScopeKind.WORKSPACE)
+    assert resolver.can_view_resource(scope=lower_ws_scope, workspace_membership=wm) is False
+
+    # _overlays_for_path: foreign ws (< ws-mid) and foreign principal (< user-mid) BEFORE a
+    # matching non-interned membership are skipped with continue (not break)
+    dec = resolver.resolve(
+        permission="run:write",
+        workspace_membership=wm,
+        project_path=("root",),
+        project_memberships=(
+            ProjectMembership(
+                workspace_id="aa-other-ws",
+                project_id="root",
+                principal_id="user-mid",
+                denies=frozenset({"run:write"}),
+            ),
+            ProjectMembership(
+                workspace_id="ws-mid",
+                project_id="root",
+                principal_id="aa-other-user",
+                denies=frozenset({"run:write"}),
+            ),
+            ProjectMembership(
+                workspace_id="".join(["ws-", "mid"]),
+                project_id="root",
+                principal_id="".join(["user-", "mid"]),
+                grants=frozenset({"run:write"}),
+            ),
+        ),
+    )
+    assert dec.allowed is True
+    assert dec.reason == "allowed"

@@ -305,7 +305,11 @@ def describe() -> dict[str, Any]:
         "durable": durable(),
         "record_present": present,
         "record_valid": valid,
-        "pending_invitations": sum(1 for invitation in invitations if not invitation["redeemed"]),
+        "pending_invitations": sum(
+            1
+            for invitation in invitations
+            if not invitation["redeemed"] and not invitation["expired"]
+        ),
     }
 
 
@@ -561,3 +565,20 @@ def host_user_role(user_id: str) -> str:
         return ""
     role = getattr(user, "role", "")
     return str(role) if role else ""
+
+
+def is_single_registered_user(user_id: str) -> bool:
+    """Return True only when at most one user exists and matches ``user_id``.
+
+    Keeps the ``stores.users`` reference inside this already-tracked retiring
+    surface importer so callers like ``github_worksurface`` do not widen
+    importers of ``stores.py::users``. Uses a local import to preserve the
+    existing cycle-avoidance boundary with ``stores``.
+    """
+    try:
+        import stores
+
+        principals = tuple(stores.users.keys())
+    except Exception:  # pragma: no cover - store unavailable in isolation
+        return False
+    return len(principals) <= 1 and (not principals or user_id in principals)

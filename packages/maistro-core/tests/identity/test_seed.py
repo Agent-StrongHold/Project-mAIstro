@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 bip_utils = pytest.importorskip("bip_utils")
 Base58Decoder = bip_utils.Base58Decoder
 
 from maistro.identity import PATHS, ConductorSeed  # noqa: E402
+from maistro.identity._crypto import (  # noqa: E402
+    CURVE_ED25519,
+    CURVE_SECP256K1,
+    DerivedKey,
+    _curve_for_path,
+)
 
 
 def test_generate_24_words() -> None:
@@ -284,3 +292,33 @@ def test_lost_seed_recovery_identical_keys_at_every_path() -> None:
         after = recovered.derive_named(name)
         assert before.public_key == after.public_key, f"{name} differs after recovery"
         assert before.path == after.path
+
+
+def test_curve_path_boundaries_frozen_derived_key_staticmethods_and_byte_zeroing() -> None:
+    # _curve_for_path exact length (>= 3) and component boundaries
+    assert _curve_for_path("m/44'/0'") == CURVE_SECP256K1
+    assert _curve_for_path("m/44'/0'/0'") == CURVE_SECP256K1
+    assert _curve_for_path("m/44'") == CURVE_ED25519
+    assert _curve_for_path("a/44'/0'") == CURVE_ED25519
+    assert _curve_for_path("z/44'/0'") == CURVE_ED25519
+    assert _curve_for_path("m/10'/0'") == CURVE_ED25519
+    assert _curve_for_path("m/99'/0'") == CURVE_ED25519
+
+    # DerivedKey is frozen
+    dk = DerivedKey(path="m/0'", public_key=b"\x00" * 32)
+    with pytest.raises(FrozenInstanceError):
+        dk.path = "m/1'"  # type: ignore[misc]
+
+    # @staticmethod preserved on generate() and from_mnemonic() when invoked via an instance
+    seed = ConductorSeed.generate()
+    words = seed.mnemonic_words()
+    generated_via_inst = seed.generate()
+    assert len(generated_via_inst.mnemonic_words()) == 24
+    restored_via_inst = seed.from_mnemonic(words)
+    assert restored_via_inst.mnemonic_words() == words
+
+    # zero() overwrites every byte of the underlying bytearray with 0 (not 1 or untouched)
+    buf = seed._mnemonic
+    assert buf is not None and any(b != 0 for b in buf)
+    seed.zero()
+    assert all(b == 0 for b in buf)

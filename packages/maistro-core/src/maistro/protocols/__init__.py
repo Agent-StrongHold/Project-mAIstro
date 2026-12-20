@@ -48,6 +48,14 @@ from maistro.protocols.spec import SpecStore, SpecVerifier
 from maistro.protocols.strikes import StrikeTracker
 from maistro.protocols.tools import ToolExecutor, ToolPlugin, ToolRegistry
 from maistro.protocols.tracing import Span, Trace, TracingBackend
+from maistro.protocols.workshop import (
+    CompositionRuntime,
+    WidgetRegistry,
+    WorkspaceExporter,
+    WorkspaceImporter,
+    WorkspaceLayoutStore,
+    WorkspaceTemplateStore,
+)
 
 __all__ = [
     "AgentStore",
@@ -57,6 +65,7 @@ __all__ = [
     "AuthProvider",
     "CodeStructureIndex",
     "CoinLedger",
+    "CompositionRuntime",
     "ConductorFeeLedger",
     "ConductorFeeSchedule",
     "CredentialNotApplicable",
@@ -100,5 +109,10 @@ __all__ = [
     "Trace",
     "TracingBackend",
     "ViolationStore",
+    "WidgetRegistry",
+    "WorkspaceExporter",
+    "WorkspaceImporter",
+    "WorkspaceLayoutStore",
+    "WorkspaceTemplateStore",
     "price_with_outbound_fee",
 ]

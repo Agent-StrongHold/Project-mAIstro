@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import inspect
+from dataclasses import FrozenInstanceError, dataclass
 from typing import Any
 
 import pytest
@@ -17,9 +18,14 @@ from maistro.skills.import_pipeline import (
     ImportSource,
     InMemoryPolicyAttachmentStore,
     PolicyAttachment,
+    PolicyAttachmentStore,
     SkillImportReport,
     SkillImportRequest,
     SkillImportVerdict,
+    _blocked,
+    _fetch_and_bound,
+    _fetch_content,
+    _improve_and_rescan,
     import_skill,
     verify_skill_payload,
 )
@@ -549,3 +555,161 @@ def test_policy_attachment_keeps_the_first_binding_for_the_same_body() -> None:
     assert changed is not None
     assert changed.content_hash == "g" * 64
     assert changed.provenance == "third"
+
+
+@pytest.mark.asyncio
+async def test_import_pipeline_mutation_contracts(
+    env: _Env, caplog: pytest.LogCaptureFixture
+) -> None:
+    # L53/L63/L76/L86 frozen=True on all 4 dataclasses
+    req = SkillImportRequest(source=ImportSource.PASTE, importer=IMPORTER, raw=VALID_SKILL_MD)
+    with pytest.raises(FrozenInstanceError):
+        req.raw = "x"  # type: ignore[misc]
+    rep = SkillImportReport(
+        blocked=False,
+        scan_issues=(),
+        fixes_applied=(),
+        unfixable_issues=(),
+        content_hash="h",
+        source=ImportSource.PASTE,
+        source_ref=None,
+    )
+    with pytest.raises(FrozenInstanceError):
+        rep.blocked = True  # type: ignore[misc]
+    verd = SkillImportVerdict(outcome="blocked", skill=None, trust_tier=None, report=rep)
+    with pytest.raises(FrozenInstanceError):
+        verd.outcome = "registered"  # type: ignore[misc]
+    att = PolicyAttachment(skill_name="s", content_hash="h" * 64, provenance="p")
+    with pytest.raises(FrozenInstanceError):
+        att.provenance = "q"  # type: ignore[misc]
+
+    # L101 @runtime_checkable on PolicyAttachmentStore
+    store = InMemoryPolicyAttachmentStore()
+    assert isinstance(store, PolicyAttachmentStore)
+
+    # L120 (== vs is and <=): non-interned equal hash keeps first; strictly larger hash replaces
+    h_a = "a" * 64
+    h_b = "b" * 64
+    store.attach(PolicyAttachment(skill_name="s1", content_hash=h_a, provenance="first"))
+    store.attach(
+        PolicyAttachment(
+            skill_name="s1", content_hash="".join(["a" * 32, "a" * 32]), provenance="dup"
+        )
+    )
+    assert store.get("s1") is not None and store.get("s1").provenance == "first"  # type: ignore[union-attr]
+    store.attach(PolicyAttachment(skill_name="s1", content_hash=h_b, provenance="replaced"))
+    assert store.get("s1") is not None and store.get("s1").provenance == "replaced"  # type: ignore[union-attr]
+
+    # L137/L235/L310/L422 keyword-only params (*, vs /,)
+    assert (
+        inspect.signature(_blocked).parameters["scan_issues"].kind is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(_improve_and_rescan).parameters["scan_issues"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(import_skill).parameters["registry"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(verify_skill_payload).parameters["policy_store"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # L181/L196 (and vs or), L190 (except Exception), L192 (status != 200 vs > and <), L213 (or vs and), L217 (> vs >=)
+    content, err = await _fetch_content(
+        SkillImportRequest(source=ImportSource.URL, importer=IMPORTER, url=None, raw="sneaky"),
+        None,
+    )
+    assert content is None and err is not None and "no content" in err
+    content_p, err_p = await _fetch_content(
+        SkillImportRequest(
+            source=ImportSource.PASTE, importer=IMPORTER, url="https://example.com", raw=None
+        ),
+        None,
+    )
+    assert content_p is None and err_p is not None and "no content" in err_p
+
+    class _BoomHTTP:
+        async def get(self, url: str) -> HTTPResponse:
+            raise RuntimeError("network-down")
+
+    c_boom, e_boom = await _fetch_content(
+        SkillImportRequest(
+            source=ImportSource.URL, importer=IMPORTER, url="https://example.com/s.md"
+        ),
+        _BoomHTTP(),
+    )
+    assert c_boom is None and e_boom is not None and "network-down" in e_boom
+
+    for code in (199, 201):
+
+        class _CodeHTTP:
+            def __init__(self, sc: int) -> None:
+                self._sc = sc
+
+            async def get(self, url: str) -> HTTPResponse:
+                return HTTPResponse(status_code=self._sc, text=VALID_SKILL_MD)
+
+        c_sc, e_sc = await _fetch_content(
+            SkillImportRequest(
+                source=ImportSource.URL, importer=IMPORTER, url="https://example.com/s.md"
+            ),
+            _CodeHTTP(code),
+        )
+        assert c_sc is None and e_sc is not None and str(code) in e_sc
+
+    _, v_err = await _fetch_and_bound(
+        SkillImportRequest(
+            source=ImportSource.URL, importer=IMPORTER, url="https://example.com/s.md"
+        ),
+        None,
+        None,
+    )
+    assert v_err is not None
+    assert v_err.report.unfixable_issues == ("No HTTP client available for URL import",)
+
+    exact_body = "x" * MAX_SKILL_BODY_LENGTH
+    c_exact, v_exact = await _fetch_and_bound(
+        SkillImportRequest(source=ImportSource.PASTE, importer=IMPORTER, raw=exact_body),
+        None,
+        None,
+    )
+    assert c_exact == exact_body and v_exact is None
+
+    # L388 canary.start_canary(skill.name, old_version=0, new_version=1)
+    canary_calls: list[tuple[str, int, int]] = []
+
+    class _SpyCanary:
+        def start_canary(self, name: str, *, old_version: int, new_version: int) -> None:
+            canary_calls.append((name, old_version, new_version))
+
+    reg_verdict = await import_skill(
+        SkillImportRequest(source=ImportSource.PASTE, importer=IMPORTER, raw=VALID_SKILL_MD),
+        registry=env.registry,
+        policy_store=env.policy_store,
+        canary=_SpyCanary(),  # type: ignore[arg-type]
+    )
+    assert reg_verdict.outcome == "registered"
+    assert canary_calls == [("my_skill", 0, 1)]
+
+    # L446 if trust is not None: debug-logs when present, safe no-op when trust is None
+    caplog.set_level("DEBUG", logger="maistro.skills.import_pipeline")
+    caplog.clear()
+    allowed_t, _ = verify_skill_payload(
+        "my_skill", VALID_SKILL_MD, policy_store=env.policy_store, registry=env.registry
+    )
+    assert allowed_t is True
+    assert "Skill trust metadata for 'my_skill'" in caplog.text
+
+    class _NullTrustRegistry:
+        def trust_metadata(self, name: str) -> None:
+            return None
+
+    caplog.clear()
+    allowed_n, _ = verify_skill_payload(
+        "my_skill", VALID_SKILL_MD, policy_store=env.policy_store, registry=_NullTrustRegistry()
+    )
+    assert allowed_n is True
+    assert "Skill trust metadata" not in caplog.text

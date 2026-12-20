@@ -18,10 +18,11 @@ env vars — following the `_make_app` pattern in tests/api/test_auth.py.
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 
 from maistro.config.settings import get_settings
@@ -32,8 +33,9 @@ from maistro.observability.metrics import (
 )
 from maistro.tasks.http_contract import DELEGATION_HEADER, sign_delegation_context
 from maistro_server.api import auth as auth_module
+from maistro_server.api import rate_limit as rate_limit_mod
 from maistro_server.api.auth import build_auth_providers
-from maistro_server.api.rate_limit import RateLimitMiddleware
+from maistro_server.api.rate_limit import RateLimitMiddleware, _match_route_template
 
 
 def _make_app() -> FastAPI:
@@ -790,3 +792,97 @@ class TestSessionCookieIdentityKeying:
         # The anonymous bucket stayed fresh: recognized credentials never
         # drew from it.
         assert cookie_carol.get("/thing").status_code == 200
+
+
+class TestRateLimitExactContracts:
+    def test_scheme_whitespace_and_delegation_service_principal_exact_match(
+        self, tight_limits: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        configure_api_keys(monkeypatch, "conductor:rl-key")
+        monkeypatch.setenv("TASK_DELEGATION_KEY", "delegation-key")
+        client = TestClient(_make_app())
+
+        # Exhaust principal:conductor bucket
+        assert client.get("/thing", headers={"Authorization": "Bearer rl-key"}).status_code == 200
+        assert client.get("/thing", headers={"Authorization": "Bearer rl-key"}).status_code == 200
+        assert client.get("/thing", headers={"Authorization": "Bearer rl-key"}).status_code == 429
+
+        # Non-bearer schemes both lexicographically > "bearer" and < "bearer" + empty token fall back to ip:
+        assert client.get("/thing", headers={"Authorization": "Custom rl-key"}).status_code == 200
+        assert client.get("/thing", headers={"Authorization": "Basic rl-key"}).status_code == 200
+        assert client.get("/thing", headers={"Authorization": "Bearer   "}).status_code == 429
+
+        # Delegation with mismatched service_principal (< "conductor" and > "conductor") stays on conductor's exhausted bucket
+        for other_svc in ("aaa-svc", "zzz-svc"):
+            env = sign_delegation_context(
+                service_principal=other_svc,
+                originating_principal="alice",
+                key="delegation-key",
+            )
+            assert (
+                client.get(
+                    "/thing",
+                    headers={"Authorization": "Bearer rl-key", DELEGATION_HEADER: env},
+                ).status_code
+                == 429
+            )
+
+    def test_exact_monotonic_duration_499_outcome_and_match_error_fallback(
+        self, tight_limits: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        app = FastAPI()
+
+        @app.get("/exact-dur")
+        def exact_dur() -> dict[str, str]:
+            return {"ok": "1"}
+
+        @app.get("/client-closed")
+        def client_closed() -> Response:
+            return Response(status_code=499)
+
+        app.add_middleware(RateLimitMiddleware)
+        client = TestClient(app)
+
+        # 499 // 100 == 4 ("4xx"), whereas 499 // 99 == 5 ("5xx")
+        assert client.get("/client-closed").status_code == 499
+        outcomes_499 = {
+            s["labels"]["outcome"]
+            for s in maistro_request_duration_seconds.collect()
+            if s["labels"]["route"] == "/client-closed"
+        }
+        assert "4xx" in outcomes_499
+        assert "5xx" not in outcomes_499
+
+        # Exact duration = end - start (12.0 - 5.0 = 7.0; distinguishes -, +, *, /, //, %)
+        def _sum_for(route: str, outcome: str) -> float:
+            return sum(
+                s["sum"]
+                for s in maistro_request_duration_seconds.collect()
+                if s["labels"] == {"route": route, "outcome": outcome}
+            )
+
+        before_200 = _sum_for("/exact-dur", "2xx")
+        ticks_200 = iter([5.0, 12.0])
+        monkeypatch.setattr(
+            rate_limit_mod, "time", SimpleNamespace(monotonic=lambda: next(ticks_200))
+        )
+        assert client.get("/exact-dur").status_code == 200
+        assert _sum_for("/exact-dur", "2xx") - before_200 == pytest.approx(7.0)
+
+        # Next call trips 429 (client-closed + exact-dur = 2 calls in pre-auth ip bucket)
+        before_429 = _sum_for("/exact-dur", "4xx")
+        ticks_429 = iter([5.0, 12.0])
+        monkeypatch.setattr(
+            rate_limit_mod, "time", SimpleNamespace(monotonic=lambda: next(ticks_429))
+        )
+        assert client.get("/exact-dur").status_code == 429
+        assert _sum_for("/exact-dur", "4xx") - before_429 == pytest.approx(7.0)
+
+        # _match_route_template catches unexpected errors and returns "unrouted"
+        class _BrokenApp:
+            @property
+            def routes(self) -> list[object]:
+                raise RuntimeError("broken route table")
+
+        broken_req = SimpleNamespace(app=_BrokenApp(), scope={})
+        assert _match_route_template(broken_req) == "unrouted"  # type: ignore[arg-type]

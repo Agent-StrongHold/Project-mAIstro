@@ -311,6 +311,15 @@
       "rationale": "Security bag: Bandit, Semgrep, gitleaks, Trivy/Grype container scans, SBOM and signing on PRs, merge-queue candidates, maintained-branch pushes and a daily schedule."
     },
     {
+      "id": "soak-multi-replica",
+      "file": ".github/workflows/soak-multi-replica.yml",
+      "disposition": "MANUAL_DIAGNOSTIC",
+      "triggers": [
+        "workflow_dispatch"
+      ],
+      "rationale": "On-demand #860/#89 multi-replica load, concurrency, and failover soak driver (scripts/soak-multi-replica.py): exercises >= 2 maistro-server replicas behind nginx, probes exactly-once admission and per-replica rate limiting, restarts a replica mid-load, and emits Schema-1 soak-evidence.json bound to RC artifact digests for scripts/promote_release.py — deliberate release evidence, not a per-PR gate."
+    },
+    {
       "id": "soak-pressure",
       "file": ".github/workflows/soak-pressure.yml",
       "disposition": "MANUAL_DIAGNOSTIC",

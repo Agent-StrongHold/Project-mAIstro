@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+import maistro_evolve.benchmarks.gaia as gaia_mod
 from maistro_evolve.benchmarks.gaia import (
     _exact_match_score,
     _judge_answer,
@@ -219,3 +222,76 @@ class TestRunGaia:
         assert result.samples_evaluated == 15
         assert result.score == 0.0
         assert result.cost_usd == 0.0
+
+    async def test_gaia_mutation_contracts(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # L40 OrWithAnd: empty response with non-empty expected must be 0.0
+        assert _exact_match_score("", "au") == 0.0
+        # L48: numeric inequalities (< and >) must return 0.0 (kills Eq_GtE, Eq_LtE, Eq_IsNot, NumberReplacer)
+        assert _exact_match_score("1.0", "2.0") == 0.0
+        assert _exact_match_score("2.0", "1.0") == 0.0
+
+        # L80-83: judge_answer forwards exact temperature=0.0, max_tokens=10, timeout=15.0
+        seen_judge_kwargs: list[dict[str, Any]] = []
+        seen_timeouts: list[float | None] = []
+        orig_wait_for = asyncio.wait_for
+
+        async def spying_wait_for(coro: Any, timeout: float | None = None) -> Any:
+            seen_timeouts.append(timeout)
+            return await orig_wait_for(coro, timeout=timeout)
+
+        monkeypatch.setattr(gaia_mod.asyncio, "wait_for", spying_wait_for)
+
+        async def judge_spy(messages: list[dict[str, Any]], **kwargs: Any) -> str:
+            seen_judge_kwargs.append(kwargs)
+            return "10"
+
+        assert await _judge_answer("Q?", "r", "e", judge_spy) == 1.0
+        assert seen_judge_kwargs == [{"temperature": 0.0, "max_tokens": 10}]
+        assert seen_timeouts[-1] == 15.0
+
+        # L143-146: run_gaia defaults (temperature=0.1, max_tokens=256, timeout=30.0) when model_config empty
+        monkeypatch.setattr(gaia_mod, "build_model_config", lambda _g: {})
+        genome = make_genome()
+
+        # L167: empty sample list -> evaluated=0 must not ZeroDivisionError (kills max(evaluated, 0))
+        monkeypatch.setattr(gaia_mod, "GAIA_SAMPLES", [])
+        empty_res = await run_gaia(genome, judge_spy)
+        assert empty_res.score == 0.0
+        assert empty_res.samples_evaluated == 0
+
+        # L167: single sample -> score 1.0 (kills max(evaluated, 2) -> 0.5)
+        solver_kwargs: list[dict[str, Any]] = []
+        seen_timeouts.clear()
+
+        async def solver_spy(messages: list[dict[str, Any]], **kwargs: Any) -> str:
+            solver_kwargs.append(kwargs)
+            return "42"
+
+        monkeypatch.setattr(gaia_mod, "GAIA_SAMPLES", [{"question": "Q1", "answer": "42"}])
+        one_res = await run_gaia(genome, solver_spy)
+        assert one_res.score == 1.0
+        assert solver_kwargs == [{"temperature": 0.1, "max_tokens": 256}]
+        assert seen_timeouts == [30.0]
+
+        # L168, L172, L174: 3 samples (1 exact, 2 fail -> 1/3 = 0.3333) + deterministic monotonic delta 101.23456 -> 101.235 (kills % start too!)
+        ticks = iter([100.0, 201.23456])
+        monkeypatch.setattr(gaia_mod, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+        monkeypatch.setattr(
+            gaia_mod,
+            "GAIA_SAMPLES",
+            [
+                {"question": "Q1", "answer": "42"},
+                {"question": "Q2", "answer": "99"},
+                {"question": "Q3", "answer": "77"},
+            ],
+        )
+
+        async def partial_solver(messages: list[dict[str, Any]], **kwargs: Any) -> str:
+            return "42" if "Q1" in messages[-1]["content"] else "wrong"
+
+        async def zero_judge(messages: list[dict[str, Any]], **kwargs: Any) -> str:
+            return "0"
+
+        three_res = await run_gaia(genome, partial_solver, judge_llm_call=zero_judge)
+        assert three_res.score == 0.3333
+        assert three_res.duration_seconds == 101.235

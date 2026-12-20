@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import inspect
 import time
+from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
 pytest.importorskip("bip_utils")
 pytest.importorskip("nacl")
 
+from bip_utils import Base58Encoder
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import maistro.identity.lifecycle as lifecycle_module
 from maistro.identity import ConductorSeed
 from maistro.identity.lifecycle import (
+    RECOVERY_GRACE_TTL_SECONDS,
     CapabilityToken,
     CapabilityTokenError,
     IdentityAlreadyExistsError,
@@ -32,6 +35,7 @@ from maistro.identity.lifecycle import (
     create_agent_identity,
     did_key_from_public_key,
     issue_capability_token,
+    normalize_recovery_seed,
     offboard_agent,
     public_key_from_did_key,
     recover_agent_identity,
@@ -463,3 +467,99 @@ def test_in_memory_secret_store_rejects_unknown_handle() -> None:
     store = InMemorySecretStore()
     with pytest.raises(IdentityLifecycleError):
         store.decrypt(b"nope")
+
+
+async def test_lifecycle_mutation_contracts(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Constants, frozen AgentIdentity, 16-byte secret handle
+    assert RECOVERY_GRACE_TTL_SECONDS == 86400
+    assert len(env.secrets.encrypt(b"secret")) == 16
+    ident = await env.create("agent-frozen", seed=b"\x11" * 32)
+    with pytest.raises(FrozenInstanceError):
+        ident.did = "other"  # type: ignore[misc]
+
+    # Keyword-only API boundaries
+    assert inspect.signature(create_agent_identity).parameters["identity_store"].kind is (
+        inspect.Parameter.KEYWORD_ONLY
+    )
+    assert inspect.signature(verify_capability_token).parameters["token_store"].kind is (
+        inspect.Parameter.KEYWORD_ONLY
+    )
+    assert inspect.signature(recover_agent_identity).parameters["identity_store"].kind is (
+        inspect.Parameter.KEYWORD_ONLY
+    )
+    assert inspect.signature(offboard_agent).parameters["identity_store"].kind is (
+        inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # InMemoryTokenStore.get_by_issuer exact match (<, ==, > and non-interned str)
+    tok_store = InMemoryTokenStore()
+    for iss in ("did:key:zaaa", "did:key:zmid", "did:key:zzzz"):
+        await tok_store.save(CapabilityToken(iss=iss, sub="s", cap="read", exp=9999999999))
+    mid_fresh = "did:key:zmid".encode("ascii").decode("ascii")
+    got = await tok_store.get_by_issuer(mid_fresh)
+    assert [t.iss for t in got] == ["did:key:zmid"]
+
+    # did_key_from_public_key & normalize_recovery_seed exact 32-byte length (< and >)
+    for bad_len in (31, 33):
+        with pytest.raises(ValueError, match="32 bytes"):
+            did_key_from_public_key(b"\x00" * bad_len)
+        with pytest.raises(InvalidRecoverySeedError, match="32 bytes"):
+            normalize_recovery_seed(b"\x00" * bad_len)
+
+    # public_key_from_did_key prefix (< and > 0xed01) and decoded length (< and > 34)
+    for bad_payload in (
+        b"\x00\x01" + b"\x00" * 32,  # prefix < 0xed01, len 34
+        b"\xff\x01" + b"\x00" * 32,  # prefix > 0xed01, len 34
+        b"\xed\x01" + b"\x00" * 31,  # valid prefix, len 33 < 34
+        b"\xed\x01" + b"\x00" * 33,  # valid prefix, len 35 > 34
+    ):
+        bad_did = f"did:key:z{Base58Encoder.Encode(bad_payload)}"
+        with pytest.raises(ValueError, match="Ed25519"):
+            public_key_from_did_key(bad_did)
+
+    # issue_capability_token default ttl=3600, exact addition (+ vs | ^ *), ttl=1 ok, ttl=-1 fails
+    monkeypatch.setattr(lifecycle_module.time, "time", lambda: 1000.0)
+    tok_default = await issue_capability_token(
+        "agent-frozen",
+        "target",
+        "read",
+        identity_store=env.identities,
+        token_store=env.tokens,
+        secret_store=env.secrets,
+    )
+    assert tok_default.exp == 4600
+
+    tok_one = await issue_capability_token(
+        "agent-frozen",
+        "target",
+        "read",
+        ttl_seconds=1,
+        identity_store=env.identities,
+        token_store=env.tokens,
+        secret_store=env.secrets,
+    )
+    assert tok_one.exp == 1001
+
+    with pytest.raises(CapabilityTokenError, match="positive"):
+        await issue_capability_token(
+            "agent-frozen",
+            "target",
+            "read",
+            ttl_seconds=-1,
+            identity_store=env.identities,
+            token_store=env.tokens,
+            secret_store=env.secrets,
+        )
+
+    # recover_agent_identity detects stored DID mismatch (< and > recovered DID)
+    for tampered_did in ("did:key:z000", "did:key:zzzz"):
+        tampered = replace(ident, agent_id=f"tampered-{tampered_did}", did=tampered_did)
+        await env.identities.save(tampered)
+        with pytest.raises(IdentityLifecycleError, match="Recovered DID mismatch"):
+            await recover_agent_identity(
+                tampered.agent_id,
+                b"\x11" * 32,
+                identity_store=env.identities,
+                token_store=env.tokens,
+                secret_store=env.secrets,
+            )

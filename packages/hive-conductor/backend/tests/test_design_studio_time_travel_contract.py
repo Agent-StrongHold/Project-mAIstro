@@ -32,8 +32,8 @@ from pathlib import Path
 
 _PACKAGES = Path(__file__).resolve().parents[3]
 _FRONTEND_SRC = _PACKAGES / "hive-conductor/frontend/src"
-_HOST_MODULE = _FRONTEND_SRC / "lib/designLoopHost.ts"
-_HOST_PAGE = _FRONTEND_SRC / "pages/DesignStudio.tsx"
+_HOST_MODULE = _FRONTEND_SRC / "packages/canvas/lib/designLoopHost.ts"
+_HOST_PAGE = _FRONTEND_SRC / "packages/canvas/DesignStudio.tsx"
 
 _STORAGE_RE = re.compile(r"\b(?:localStorage|sessionStorage|indexedDB)\b")
 _API_CALL_RE = re.compile(r"""api(Get|Post|Put|Patch|Delete)<[^>]*>\(\s*[`'"]([^`'"]+)""")
