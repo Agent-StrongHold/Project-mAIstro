@@ -178,11 +178,20 @@ Findings:
    content — succeeds against this instrument and is the recorded residual
    gap, routed to the injection-persistence leaf's Warden re-scan proposal.
 4. **Runtime cost is small at fixture scale.** Matched workload (identical
-   fixture sequence both arms), Sentinel `pre_call` + `process_output` per
-   op, 200 ops, minimum of 3 interleaved repeats: baseline 380.7 us/op, with
-   label attachment 391.9 us/op (~2.9% overhead; WSL2, Intel i5-13500, CPython
-   3.12.14, 2026-12-20). The measurement isolates attachment cost only; it is
-   not a production traffic benchmark and asserts no latency bound.
+   fixture sequence and identical pipeline configuration in both arms —
+   `Sentinel.process_output` at its production default
+   `compress_tool_result=True`), Sentinel `pre_call` + `process_output` per
+   op, 200 ops, minimum of 3 interleaved repeats: baseline 383.2 us/op, with
+   label attachment 393.4 us/op (+2.7%; three runs on the day spanned +2.7%
+   to +4.2%; WSL2, Intel i5-13500, CPython 3.12.14, 2026-12-20). The
+   measurement isolates attachment cost only; it is not a production traffic
+   benchmark and asserts no latency bound. Correction: the first run let each
+   arm keep its own `compress_tool_result` default (`True` for the bare
+   pipeline, `False` for the labeled wrapper, whose PII-redaction evidence is
+   only readable uncompressed), so it compared two different pipelines;
+   `test_both_arms_run_the_same_pipeline_configuration` now spies on the real
+   benchmark and pins one configuration across both arms, parametrized over
+   both values.
 
 Reproduce: `uv run pytest packages/maistro-core/tests/research/test_m8g1_flow_labels_research.py -q`
 (no services; real Warden, real Sentinel, real store).
@@ -194,7 +203,7 @@ Six comparison dimensions (epic contract), at fixture scale:
 | Bypass resistance | Beats textual markers on encoding evasion (Base64, percent) and labeled concatenation; the raw-string escape hatch and the unwrapped memory re-quote downgrade remain real gaps (finding 3). |
 | False positives | Not measured on real traffic — the fixture set is too small to claim a rate; recorded as the next required evidence. |
 | Developer burden | Real and unmeasured: values must flow through labeled combinators, and nothing forces that discipline (the escape hatch is silent). |
-| Runtime cost | ~2.9% attachment overhead on the post-call pipeline at matched workload (finding 4); memory-seam attachment is a dict insert. |
+| Runtime cost | ~2.7–4.2% attachment overhead on the post-call pipeline at matched workload and matched configuration, three runs (finding 4); memory-seam attachment is a dict insert. |
 | Explainability | Strong: each label carries origin, wrap history, and the scan evidence that produced it (Warden flags, containment reason, PII redaction) — a sink violation names the value, its class, and the rule. |
 | Enforceability | Demonstrated at both seams and the context-block sink in-process; enforceability across real tool paths depends on the same combinator discipline the burden dimension questions. |
 
@@ -231,8 +240,9 @@ Hypothesis: data-level IFC labels would beat path/URL-level controls
 (`trust_boundary.py` permission grants are glob-scoped with TTL). Executed
 (experiment above, #2981): the slice's one named sink rule (unwrapped
 `external_untrusted` barred from system-prompt context blocks) is enforceable
-at fixture scale with ~2.9% measured attachment overhead on the post-call
-pipeline, and the label beats the textual markers on the transformation axis.
+at fixture scale with a +2.7–4.2% measured attachment overhead on the
+post-call pipeline (matched workload and configuration), and the label beats
+the textual markers on the transformation axis.
 Open, recorded: the named rule admits an unwrapped `tool_result` (whether it
 should extend is unmeasured); developer burden is real (values must flow
 through labeled combinators, and the raw-string escape hatch defeats the

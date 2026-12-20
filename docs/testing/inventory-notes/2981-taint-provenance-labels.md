@@ -1,11 +1,11 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +31
+  packages/maistro-core/tests: +32
 ---
 # 2981-taint-provenance-labels
 
 Added `packages/maistro-core/tests/research/test_m8g1_flow_labels_research.py`
-(+31 node IDs, 0 removed) — the executed M8-G experiment for issue #2981
+(+32 node IDs, 0 removed) — the executed M8-G experiment for issue #2981
 (epic #906 slice `taint-provenance-labels`), plus its instrument
 `packages/maistro-core/tests/research/_flow_labels.py` (test-tree module, no
 node IDs of its own).
@@ -33,7 +33,13 @@ What the 31 nodes cover:
   mitigation.
 - Matched-workload runtime measurement (structural assertions only — no
   wall-clock bound; measured numbers recorded in
-  `docs/research/906-information-flow-provenance-agent-security.md`).
+  `docs/research/906-information-flow-provenance-agent-security.md`) plus the
+  spy test that pins both benchmark arms to one `Sentinel.process_output`
+  configuration (`compress_tool_result`, parametrized over both values: 2
+  node IDs). The first version of that check re-implemented the arms in the
+  test body and so mirrored the defect it should have caught — each arm kept
+  its own `compress_tool_result` default (`True` bare, `False` labeled) and the
+  recorded delta was attachment cost minus compression cost.
 - Inertness of the research machinery to the production import graph (AST
   scan, the `_fuzzlab` pattern) and the no-production-type-change probe.
 

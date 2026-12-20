@@ -16,9 +16,11 @@ The slice's acceptance criteria, and where each is proven here:
    The memory seam tests add the slice's third vector: label downgrade through
    agent-written memory that re-quotes external content.
 3. **Runtime cost on the Sentinel pre/post-call pipeline, labels vs. without,
-   matched workload.** ``TestRuntimeCost`` — identical fixture sequence both
-   arms, structural assertions only (no wall-clock bound); the measured numbers
-   are recorded in ``docs/research/906-information-flow-provenance-agent-
+   matched workload.** ``TestRuntimeCost`` — identical fixture sequence and
+   identical pipeline configuration in both arms (proven by a spy on the real
+   benchmark, not a re-implementation of its arms), structural assertions only
+   (no wall-clock bound); the measured numbers are recorded in
+   ``docs/research/906-information-flow-provenance-agent-
    security.md`` with machine context.
 4. **No production type or API signature changes.** Nothing under
    ``packages/*/src`` is modified by this slice; ``TestResearchMachineryInert``
@@ -35,9 +37,10 @@ from __future__ import annotations
 import ast
 import asyncio
 import base64
+import inspect
 from itertools import pairwise
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 from urllib.parse import quote
 
 import pytest
@@ -50,7 +53,7 @@ from maistro.memory.exposure import (
 )
 from maistro.memory.learnings.store import InMemoryLearningStore
 from maistro.memory.types import Learning, MemoryScope
-from maistro.security._types import AuthContext
+from maistro.security._types import AuthContext, GateResult
 from maistro.security.external_content import ContentSource, contains_markers
 from maistro.security.sentinel.policy import Sentinel
 from maistro.security.warden.detector import Warden
@@ -455,6 +458,24 @@ class TestBypassResistance:
 # --- AC3: matched-workload runtime cost ---------------------------------------
 
 
+class _RecordingSentinel(Sentinel):
+    """The real Sentinel, recording what each benchmark arm asked it to run.
+
+    Only ``process_output`` is observed, and only its keyword arguments: the
+    scan, redaction, compression, and audit decisions are the shipped ones.
+    """
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.post_call_calls: list[dict[str, Any]] = []
+
+    async def process_output(
+        self, tool_name: str, result: str, auth: AuthContext, **kwargs: Any
+    ) -> GateResult:
+        self.post_call_calls.append(kwargs)
+        return await super().process_output(tool_name, result, auth, **kwargs)
+
+
 class TestRuntimeCost:
     """Sentinel pre/post-call pipeline, labels vs. without, matched workload.
 
@@ -478,6 +499,7 @@ class TestRuntimeCost:
         # released value.
         assert report.ops == 200
         assert report.repeats == 3
+        assert report.compress_tool_result is True  # the production configuration
         assert report.outputs_equivalent is True, (
             "label attachment must not change any security decision or output"
         )
@@ -485,27 +507,56 @@ class TestRuntimeCost:
         assert report.per_op_baseline_us > 0
         assert report.per_op_labeled_us > 0
         print(
-            "matched-workload runtime (min of 3 repeats, 200 ops): "
+            "matched-workload runtime (min of 3 repeats, 200 ops, "
+            f"compress_tool_result={report.compress_tool_result}): "
             f"baseline {report.per_op_baseline_us:.1f}us/op, "
             f"labeled {report.per_op_labeled_us:.1f}us/op, "
             f"overhead {report.overhead_fraction:.1%}"
         )
 
-    async def test_workload_is_matched_by_construction(self) -> None:
-        """Both arms consume the identical fixture sequence — the comparison
-        the acceptance criterion asks for is matched by construction, not by
-        hoping two different sequences average out."""
-        sentinel = _sentinel()
-        schema: dict[str, object] = {"type": "object"}
-        seen_baseline: list[str] = []
-        seen_labeled: list[str] = []
-        for _tool, result in self.FIXTURES * 3:
-            await sentinel.pre_call("web_search", {"q": result}, _AUTH, schema)
-            gate = await sentinel.process_output("web_search", result, _AUTH)
-            seen_baseline.append(gate.sanitized_text)
-            outcome = await labeled_post_call(sentinel, "web_search", result, _AUTH)
-            seen_labeled.append(outcome.value.value if outcome.value else "")
-        assert seen_baseline == seen_labeled
+    @pytest.mark.parametrize("compress_tool_result", [True, False])
+    async def test_both_arms_run_the_same_pipeline_configuration(
+        self, compress_tool_result: bool
+    ) -> None:
+        """Matched by construction, proven on the real benchmark — not on a
+        re-implementation of its arms (which is how the first version of this
+        check mirrored the defect instead of catching it).
+
+        ``Sentinel.process_output`` defaults ``compress_tool_result`` to True
+        (token optimization on) while ``labeled_post_call`` defaults it to
+        False (its PII-redaction evidence is only readable uncompressed). An
+        arm each keeping its own default compares two different pipelines, and
+        the recorded delta becomes attachment cost minus compression cost. So
+        every post-call the benchmark issues — both arms, every repeat — must
+        run one effective configuration, and that configuration must be the
+        one requested: either value, so a one-arm hardcode is caught too.
+        """
+        sentinel = _RecordingSentinel(
+            warden=Warden(), permission_table={"web_search": frozenset({"ops"})}
+        )
+        report = await run_matched_workload(
+            sentinel,
+            _AUTH,
+            self.FIXTURES,
+            ops=8,
+            repeats=2,
+            compress_tool_result=compress_tool_result,
+        )
+        assert report.compress_tool_result is compress_tool_result
+        calls = sentinel.post_call_calls
+        assert len(calls) == 2 * report.ops * report.repeats  # every op, both arms
+        production_default = (
+            inspect.signature(Sentinel.process_output).parameters["compress_tool_result"].default
+        )
+        effective_configs = {
+            (call.get("context"), call.get("compress_tool_result", production_default))
+            for call in calls
+        }
+        assert effective_configs == {(None, compress_tool_result)}
+        # Both arms name the flag instead of inheriting the production default:
+        # relying on the default is how the two arms drifted apart in the
+        # first place.
+        assert all("compress_tool_result" in call for call in calls)
 
 
 # --- AC4: the instrument is inert to production -------------------------------

@@ -476,6 +476,13 @@ class BenchmarkReport:
     overhead_fraction: float
     outputs_equivalent: bool
     labeled_all_attached: bool
+    #: The ``compress_tool_result`` configuration BOTH arms ran with. The report
+    #: names it because the number is only comparable within one configuration:
+    #: ``Sentinel.process_output`` defaults to ``True`` (token optimization
+    #: on), while ``labeled_post_call`` defaults to ``False`` (its PII-redaction
+    #: evidence is only readable without compression). A benchmark that let each
+    #: arm keep its own default would compare two different pipelines.
+    compress_tool_result: bool
 
 
 async def run_matched_workload(
@@ -485,15 +492,19 @@ async def run_matched_workload(
     *,
     ops: int = 400,
     repeats: int = 5,
+    compress_tool_result: bool = True,
 ) -> BenchmarkReport:
     """Measure the Sentinel pre/post-call pipeline with vs. without labels.
 
     One op = ``pre_call`` + ``process_output`` for one fixture. Both arms run
-    the identical fixture sequence (matched workload); the labeled arm adds
-    only the attachment (``labeled_post_call`` wrapper + ``LabeledValue``
-    construction), so the delta isolates label attachment. ``repeats``
-    interleaved passes of each arm; the minimum per-op time of each arm is
-    reported (the standard least-noise statistic for in-process microbenchmarks).
+    the identical fixture sequence (matched workload) under the identical
+    pipeline configuration — ``compress_tool_result`` is one value passed to
+    both arms (the production default, ``True``, unless overridden). The
+    labeled arm adds only the attachment (``labeled_post_call`` wrapper +
+    ``LabeledValue`` construction), so the delta isolates label attachment.
+    ``repeats`` interleaved passes of each arm; the minimum per-op time of each
+    arm is reported (the standard least-noise statistic for in-process
+    microbenchmarks).
     """
     schema: dict[str, Any] = {"type": "object"}
     cycle = [fixtures[i % len(fixtures)] for i in range(ops)]
@@ -503,7 +514,9 @@ async def run_matched_workload(
         outputs: list[str] = []
         for tool_name, result in cycle:
             await sentinel.pre_call(tool_name, {"q": result}, auth, schema)
-            gate = await sentinel.process_output(tool_name, result, auth)
+            gate = await sentinel.process_output(
+                tool_name, result, auth, compress_tool_result=compress_tool_result
+            )
             outputs.append(gate.sanitized_text)
         return time.perf_counter() - start, outputs
 
@@ -514,7 +527,9 @@ async def run_matched_workload(
         contained = 0
         for tool_name, result in cycle:
             await sentinel.pre_call(tool_name, {"q": result}, auth, schema)
-            outcome = await labeled_post_call(sentinel, tool_name, result, auth)
+            outcome = await labeled_post_call(
+                sentinel, tool_name, result, auth, compress_tool_result=compress_tool_result
+            )
             outputs.append(outcome.value.value if outcome.value is not None else "")
             if outcome.value is not None:
                 labels.append(outcome.value)
@@ -552,6 +567,7 @@ async def run_matched_workload(
         per_op_labeled_us=per_op_labeled,
         overhead_fraction=overhead,
         outputs_equivalent=baseline_outputs == labeled_outputs,
+        compress_tool_result=compress_tool_result,
         labeled_all_attached=(
             len(labeled_values) > 0
             and len(labeled_values) == ops - contained_count
