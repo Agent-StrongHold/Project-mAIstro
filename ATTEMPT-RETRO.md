@@ -1,22 +1,23 @@
-# Attempt retrospective — lane L2966 (issue #2966, slice m8-emerging-directions-disposition)
+# Attempt retrospective — lane L2981 (issue #2981, epic #906 slice taint-provenance-labels)
 
 ## What I tried
-- Parsed `dispatch-context.json` (job 65eed714...): issue body, parent epic #878, prior retro. Prior attempt (ba7beb7e...) died on a provider 429 before any work — started fresh.
-- Recovered the retired slice ledger (`docs/planning/epic-878-slices.json`, removed in 72cb96dd27/#3092) from git history to fix the slice's scope prose.
-- Assessed all seven family notes (906–912): 906/907/912 already carried per-direction terminal dispositions; 908/909/911 had only epic-level WATCH; 910 had leaves "to be opened".
-- Added per-direction disposition tables to 908 (A–H), 909 (A–I), 911 (A–H), per-leaf table to 910 (7 leaves) — each WATCH with reason + next required evidence, grounded in the note's own recorded seams/probes; rewrote each epic-level Disposition paragraph to reference the table.
-- Updated `docs/research/README.md` index labels (908/909 → `WATCH (per direction)`, 910 → `WATCH (per leaf)`, 911 → `WATCH (per family)`).
-- Added `tests/test_m8_emerging_direction_dispositions.py` (15 cases: per-note candidate/disposition cross-checks, README index-label pins, README summary-count check) + inventory note `docs/testing/inventory-notes/2966-m8-emerging-directions-dispositions.md` (+15, recorded via `check-suite-inventory.py --update`).
+- Arrived to a mid-merge worktree: develop sync (MERGE_HEAD eebe672ba4, #3186) conflicted only on `ATTEMPT-RETRO.md` (ours = L2981 retro, theirs = L2966 retro). Resolved in place keeping ours, committed the merge as e569f72afb; `git merge-tree origin/develop HEAD` is clean; `quality/*.json` byte-identical to develop.
+- Recovered the slice's four ACs from the retired ledger (`6f5b71c11b^:docs/planning/epic-906-slices.md`, S1) — the issue body carries none.
+- Independently re-verified every AC (no prior verifier ever produced findings: three verify jobs died on provider 429/400, one repair on quota; this job dir has no check-*.log, consistent with the prior retro).
+- Found and repaired one real AC3 defect: `run_matched_workload` let each arm keep its own `Sentinel.process_output` default (`compress_tool_result=True` bare vs `False` via `labeled_post_call`), so the arms ran different pipelines and the delta was attachment cost minus compression cost. Fix in `tests/research/_flow_labels.py` (one flag threaded to both arms, recorded on `BenchmarkReport`); replaced the re-implementing test with a spy on the real benchmark (parametrized x2); re-measured; corrected research note 906; inventory note +31 -> +32. Commit ac89e74896.
+- Cross-checked the merged-in #3186 test (`tests/test_m8_emerging_direction_dispositions.py`) against this branch's WATCH -> INCUBATE flips in note 906: 15/15 pass; README label `WATCH (per candidate)` stays the family-level convention (epic #906 remains WATCH until slice S8).
 
 ## What worked
-- All validation green: `pytest tests/test_m8_emerging_direction_dispositions.py` 15/15; `check-suite-inventory.py --suite tests/` ok (7632); `check-doc-links.py` 0 broken; `ruff check .` / `ruff format --check .` clean; `tests/test_branch_policy.py` 12/12.
-- Regression value proven: the new test run against HEAD's docs fails 8/15 (the four undispositioned notes + stale index labels); a 910 row-deletion mutation is caught loudly.
+- Battery on the repaired tree: `ruff check .` / `ruff format --check .` clean; research 104 passed; learnings+security 1928 passed/26 skipped; `check-suite-inventory.py --suite packages/maistro-core/tests` and `--suite tests/` ok; `check-doc-links.py` 0 broken; `check-test-duplicates.py` ok; vulture at CI's exact args 1256 -> 1256 (no ledger amendment warranted).
+- Mutation proof: reverting the baseline arm to its default makes the spy test fail with `{(None, False), (None, True)} == {(None, False)}` (plus the explicit-flag assertion on the True case) — the exact defect shape.
+- Measurement reproduced at the matched production configuration: 383.2 -> 393.4 us/op (+2.7%); three runs spanned +2.7..+4.2% (same WSL2/i5-13500/CPython 3.12.14 machine and day as the original record).
 
 ## What didn't
-- No `check-*.log` files exist in the job directory (prompt's verifier claim unverifiable; recorded, not guessed).
-- First 910 disposition table had a 3-column separator under a 2-column header — caught by self-audit and fixed before commit.
+- The prior "matched by construction" test re-implemented both arms in the test body and inherited the same default asymmetry, so it passed while the benchmark was mismatched; `outputs_equivalent` also held because compression is a no-op on the tiny fixtures.
+- `check-suite-inventory.py --update` without `--suite` still fails on unrelated suites' env collection errors; scoped `--suite packages/maistro-core/tests` worked (as the prior retro recorded).
+- Could not confirm PR #3189's `mergeable` state on GitHub (no mutations; the prior round hit a gh rate limit) — local `merge-tree` is the evidence.
 
 ## What might work next
-- Slice 6 (`m8-milestone-reconciliation-closeout`) can now consume per-direction dispositions for M8-G..M8-M directly from the notes' tables.
-- Supervisor may open GitHub leaf issues for 910's seven leaves; the note's Record section says opening leaves remains future work, so no doc change needed first.
-- #905 (M8-F, still `WATCH (epic)`) belongs to slice 3 (`m8-routing-inference-closeout`), deliberately untouched here.
+- Supervisor: move PR #3189's head to ac89e74896 (or later) so the resolved merge lands; the branch merges clean onto origin/develop eebe672ba4.
+- Next slice evidence is unchanged: false-positive and developer-burden measurement on real tool paths; the unwrapped re-quote downgrade stays the recorded gap for Slice 3.
+- If the benchmark is re-run for the note, keep `compress_tool_result=True` (production default) and record the configuration — the report now carries it.
