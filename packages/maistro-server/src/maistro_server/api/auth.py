@@ -525,7 +525,10 @@ async def verify_api_key(
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
     if principal is not None:
-        return principal
+        # OIDC-issued identities are canonicalized the same way: the User
+        # row carries the issuer's subject id, so sessions, preferences and
+        # ownership all reference the same durable identity.
+        return await _canonicalize_principal(request, principal)
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
