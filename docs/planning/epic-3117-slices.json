@@ -1,0 +1,27 @@
+[
+  {
+    "slug": "descriptor-contract-normalization",
+    "title": "Descriptor contract: normalize and validate data-only operation artifacts",
+    "p": "P0"
+  },
+  {
+    "slug": "signed-activation-host-policy",
+    "title": "Activation: signed artifacts, host policy and resource scope",
+    "p": "P0"
+  },
+  {
+    "slug": "governed-http-execution-binding",
+    "title": "Execution: bind one generic HTTP operation through governed extension execution",
+    "p": "P1"
+  },
+  {
+    "slug": "unified-discovery-revocation",
+    "title": "Discovery: unify declarative operations, skills and executable adapters",
+    "p": "P1"
+  },
+  {
+    "slug": "evidence-linking-owner-reconciliation",
+    "title": "Evidence and closure: revision, entrypoints, tests, exclusions and owner reconciliation",
+    "p": "P2"
+  }
+]
