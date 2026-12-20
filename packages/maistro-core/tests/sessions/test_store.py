@@ -145,6 +145,7 @@ class TestAppendMessages:
         await store.append_messages(
             "s1",
             [
+                # pi-lens-ignore: reportArgumentType
                 {"role": "user", "content": 123},
                 {"role": "user", "content": "ok"},
             ],

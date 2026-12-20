@@ -167,6 +167,7 @@ class _NullSpan:
     def __enter__(self) -> _NullSpan:
         return self
 
+    # pi-lens-ignore: exit-signature-check
     def __exit__(self, *_args: Any) -> None:
         return None
 
