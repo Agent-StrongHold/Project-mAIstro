@@ -43,9 +43,31 @@ One service owns every transition. The contract, in order:
    - ``remove`` runs the host's owned-resource janitor *before* any
      transition (a janitor failure leaves the record untouched), then makes
      the record ``REMOVED`` — terminal for authority, preserved as evidence.
+     It is refused, naming every one of them, while saved definitions (other
+     extensions whose manifest declares a dependency this version satisfies)
+     or active Run bindings still require the record (#3140).
+
+   The pinned-Run upgrade model (#3140, ADR-121926-b398) rides on the same
+   machine without a second authority:
+
+   - ``preview_upgrade`` shows the permission and schema deltas of a candidate
+     against the active version from manifest bytes alone, before staging.
+   - ``bind_run`` binds a Run's admission to the active record — verified
+     package digest, contract version and a derived binding identity — and
+     ``resolve_run`` returns exactly that selection on resume, while the
+     version is ACTIVE or SUPERSEDED. An upgrade therefore switches only
+     *new* admissions; a paused Run is never silently upgraded, and a Run
+     that is already bound is returned its existing binding, never a second
+     one (no fresh idempotency key).
+   - ``revoke`` is emergency revocation: the one transition that overrides
+     every pin — it voids the Run bindings holding the version, clears the
+     operator pin, and is never refused by dependents. A revoked version is
+     terminal for authority; a binding to it is a stale handle that
+     ``resolve_run`` rejects.
 
    A version displaced by a newer activation becomes ``SUPERSEDED``: out of
-   service, but rollback-eligible with its original grant frozen.
+   service, but rollback-eligible with its original grant frozen — and still
+   resolvable by the Runs bound to it.
 
 Extension modules: :mod:`maistro.extensions.policy` (organization/Workspace
 policy, pinning and audit, #971) and :mod:`maistro.extensions.tenancy`
@@ -76,7 +98,11 @@ from maistro.extensions.attribution import (
     log_fields_suffix,
 )
 from maistro.extensions.authority import AuthorityBaseline, compute_authority_delta
-from maistro.extensions.compatibility import CompatibilityPolicy, evaluate_compatibility
+from maistro.extensions.compatibility import (
+    CompatibilityPolicy,
+    evaluate_compatibility,
+    range_satisfied,
+)
 from maistro.extensions.effective_authority import (
     ExtensionAuthorityInputs,
     compute_effective_authority,
@@ -93,24 +119,31 @@ from maistro.extensions.store import ExtensionStore
 from maistro.extensions.tenancy import ScopeBoundExtensionState, TenantScopedExtensionState
 from maistro.extensions.trust import TrustPolicy, evaluate_trust
 from maistro.extensions.types import (
+    LIVE_STATES,
     REMOVABLE_STATES,
     TERMINAL_STATES,
     TRANSITIONS,
     ArtifactMismatch,
+    ExtensionDependents,
     ExtensionInstallRecord,
     ExtensionLifecycleError,
     ExtensionManifest,
     ExtensionPackage,
     ExtensionPinned,
+    ExtensionRevoked,
     ExtensionScope,
     ExtensionState,
     ExtensionTransition,
     InspectionConflict,
     InvalidTransition,
+    RemovalBlocked,
     RollbackRefused,
+    RunExtensionBinding,
     TrustClaim,
     UnknownInstall,
+    binding_identity,
 )
+from maistro.extensions.upgrade import UpgradePreview, preview_upgrade
 
 logger = logging.getLogger(__name__)
 
@@ -336,6 +369,26 @@ class ExtensionInstallService:
         if extension_id not in installed:
             raise UnknownInstall(f"no active extension {extension_id!r} in {scope.describe}")
         return self._runtime.bind(scope, extension_id)
+
+    async def preview_upgrade(
+        self, *, scope: ExtensionScope, package: ExtensionPackage
+    ) -> UpgradePreview:
+        """Preview a candidate's permission and schema deltas before staging.
+
+        Derived from the manifest bytes alone, exactly as inspection will
+        see them: the payload is verified against the manifest's own artifact
+        claim first, so the preview describes the bytes that would be
+        inspected and never a manifest whose artifact does not exist. The
+        permission delta is the authority owner's, against the scope's
+        currently active grant — the same baseline ``inspect`` uses — so a
+        preview that says "nothing new" is a staging that will not ask for
+        broader rights. Nothing is recorded and no code runs.
+        """
+        manifest = inspect_manifest(package.manifest_bytes)
+        verify_package_payload(manifest, package.payload)
+        active = await self._store.active_record(scope, manifest.extension_id)
+        current = active if active is not None and active.state is ExtensionState.ACTIVE else None
+        return preview_upgrade(current, manifest, pre_approved=self._pre_approved)
 
     def _policy_decision(
         self, scope: ExtensionScope, manifest: ExtensionManifest, *, actor: str
@@ -840,6 +893,15 @@ class ExtensionInstallService:
         retry = await self._active_retry_guard(record, payload_digest, install_id)
         if retry is not None:
             return retry
+
+        if record.state is ExtensionState.REVOKED:
+            # Revocation is terminal for authority: no entry point revives a
+            # revoked version, and the refusal says what the way forward is.
+            raise InvalidTransition(
+                f"{why} {install_id} refused: {record.extension_id} {record.version} "
+                "is REVOKED; revocation overrides every pin and is terminal — a "
+                "fixed version requires a fresh inspect and explicit authorization"
+            )
 
         sources = _ACTIVATION_SOURCES[why]
         if record.state not in sources:
@@ -1364,6 +1426,14 @@ class ExtensionInstallService:
         target = await self._require(to_install_id, scope)
         if target.extension_id != extension_id:
             raise UnknownInstall(f"install {to_install_id} is not a record of {extension_id!r}")
+        if target.state is ExtensionState.REVOKED:
+            # A revoked version is never a rollback destination: the operator
+            # must select a known compatible version instead.
+            raise InvalidTransition(
+                f"rollback target {to_install_id} is REVOKED; revocation overrides every "
+                f"pin and is terminal — roll back to a known compatible version of "
+                f"{extension_id!r} (one in {ExtensionState.SUPERSEDED}) or install a fixed one"
+            )
         if target.state is not ExtensionState.SUPERSEDED:
             raise InvalidTransition(
                 f"rollback target {to_install_id} is {target.state}; only a "
@@ -1382,7 +1452,11 @@ class ExtensionInstallService:
     ) -> ExtensionInstallRecord:
         """Uninstall one record: terminal for authority, preserved as evidence.
 
-        The janitor runs before any transition — a purge failure aborts the
+        Refused — with the exact list — while saved definitions or active
+        Runs still require the record (#3140): other extensions' live records
+        whose manifest declares a dependency this version satisfies, and Run
+        bindings still holding it. The refusal touches nothing. Otherwise
+        the janitor runs before any transition — a purge failure aborts the
         removal with the record untouched — and what it cleaned is recorded
         on the trail. The record itself, its manifest snapshot, digest,
         frozen grant, trust evidence and full transition history remain
@@ -1407,6 +1481,15 @@ class ExtensionInstallService:
                     "pre-decision or in-flight states are denied, abandoned or "
                     "completed through their own paths, not removed"
                 )
+            blocking = await self.dependents(install_id, scope=scope)
+            if not blocking.empty:
+                raise RemovalBlocked(
+                    f"removal of {record.extension_id} {record.version} refused: "
+                    f"{len(blocking.saved) + len(blocking.active_runs)} dependent(s) "
+                    f"require it ({blocking.describe()}); remove or revoke the "
+                    "dependent extensions, or let the bound Runs finish, first",
+                    dependents=blocking,
+                )
             cleaner = janitor or self._janitor
             purged = await cleaner.purge(record)
             detail = ", ".join(purged) if purged else "owned resources retained (default policy)"
@@ -1422,6 +1505,304 @@ class ExtensionInstallService:
             if pointed is not None and pointed.install_id == record.install_id:
                 await self._store.clear_active(scope, record.extension_id)
             return updated
+
+    # -- pinned Runs: admissions, resolution, revocation, dependents (#3140) --
+
+    async def dependents(self, install_id: str, *, scope: ExtensionScope) -> ExtensionDependents:
+        """Exactly which saved definitions and active Runs require a record.
+
+        Saved definitions are the *other* extensions' live records in the
+        scope (``LIVE_STATES`` — a revoked or denied dependent holds nothing
+        and requires nothing) whose immutable manifest declares a dependency
+        on this extension that this record's version satisfies, under the
+        compatibility gate's own range grammar. Active Runs are the live
+        bindings to this exact record. Pure read; nothing is recorded.
+        """
+        record = await self._require(install_id, scope)
+        saved = [
+            other
+            for other in await self._store.records_in_scope(scope)
+            if other.extension_id != record.extension_id
+            and other.state in LIVE_STATES
+            and any(
+                dependency.extension_id == record.extension_id
+                and range_satisfied(dependency.range_spec, record.version)
+                for dependency in other.manifest.dependencies
+            )
+        ]
+        saved.sort(key=lambda other: (other.extension_id, other.version, other.install_id))
+        active_runs = tuple(
+            binding
+            for binding in await self._store.bindings_for_record(
+                scope, record.extension_id, record.install_id
+            )
+            if binding.live
+        )
+        return ExtensionDependents(
+            install_id=record.install_id,
+            extension_id=record.extension_id,
+            version=record.version,
+            saved=tuple(saved),
+            active_runs=active_runs,
+        )
+
+    async def bind_run(
+        self,
+        scope: ExtensionScope,
+        extension_id: str,
+        *,
+        run_id: str,
+        actor: str,
+    ) -> RunExtensionBinding:
+        """Bind one Run's admission to the extension's active version.
+
+        This is the new-admission switch point: a Run binds, before first
+        use, to the record that is ``ACTIVE`` at admission — its verified
+        package digest, contract version and a binding identity derived from
+        (scope, extension, run, install) — and that selection is what the
+        Run keeps on resume. A Run that is already bound gets its existing
+        binding back unchanged, never a second one; a binding voided by
+        revocation is a stale handle and is refused, never silently re-bound
+        (release it explicitly and admit again to move the Run). Nothing
+        active means nothing to bind to. The decision lands on the record's
+        trail like every other lifecycle decision.
+        """
+        if not actor.strip():
+            raise ValueError("actor is required: every transition needs an accountable actor")
+        if not run_id.strip():
+            raise ValueError("run_id is required: a binding names the Run it holds")
+        async with self._extension_lock(scope, extension_id):
+            existing = await self._store.get_binding(scope, extension_id, run_id)
+            if existing is not None:
+                if existing.voided:
+                    raise ExtensionRevoked(
+                        f"run {run_id} is bound to {extension_id} {existing.version} "
+                        f"(install {existing.install_id}), which is REVOKED; the binding is "
+                        "void — release it and admit again under the active version"
+                    )
+                return existing
+            record = await self._store.active_record(scope, extension_id)
+            if record is None or record.state is not ExtensionState.ACTIVE:
+                raise UnknownInstall(f"no active extension {extension_id!r} in {scope.describe}")
+            decision = self._policy_decision(scope, record.manifest, actor=actor)
+            if decision is not None and not decision.allowed:
+                raise ExtensionPolicyViolation(
+                    f"extension policy refuses binding run {run_id} to {extension_id} "
+                    f"{record.version} in {scope.describe}: {decision.explanation}"
+                )
+            now = self._clock()
+            binding = RunExtensionBinding(
+                org_id=scope.org_id,
+                workspace_id=scope.workspace_id,
+                extension_id=extension_id,
+                run_id=run_id,
+                install_id=record.install_id,
+                version=record.version,
+                artifact_sha256=record.artifact_sha256 or record.manifest.artifact_sha256,
+                contract_version=record.manifest.api_version,
+                binding_id=binding_identity(scope, extension_id, run_id, record.install_id),
+                bound_at=now,
+            )
+            await self._store.save_binding(binding)
+            await self._append_binding_event(
+                record,
+                actor=actor,
+                reason=(
+                    f"run {run_id} bound to {extension_id} {record.version} "
+                    f"(install {record.install_id}, binding {binding.binding_id[:12]}…): "
+                    "admission selected the active version"
+                ),
+                now=now,
+            )
+            return binding
+
+    async def resolve_run(
+        self,
+        scope: ExtensionScope,
+        extension_id: str,
+        *,
+        run_id: str,
+        actor: str | None = None,
+    ) -> RunExtensionBinding:
+        """The selection a Run must use on resume — its admission binding.
+
+        Returned unchanged while the bound version is ``ACTIVE`` or
+        ``SUPERSEDED``: an upgrade that moved new admissions to a newer
+        version never moves a paused Run. Every resolution is a fresh
+        security check — the record's manifest snapshot must still hash to
+        its anchored digest, and the current organization/Workspace policy
+        must still admit the bound version (the decision is on the policy
+        audit trail, actor ``run:<id>`` unless the caller names one). A
+        binding voided by revocation, or one whose version is ``REVOKED``,
+        is a stale handle: :class:`ExtensionRevoked`. A suspended
+        (``DISABLED``) version resolves nothing until it is resumed — the
+        binding is kept, so the same Run continues on the same selection
+        afterwards. A released binding resolves nothing: the Run no longer
+        holds a version.
+        """
+        binding = await self._store.get_binding(scope, extension_id, run_id)
+        if binding is None or binding.released_at is not None:
+            raise UnknownInstall(
+                f"run {run_id} is not bound to {extension_id!r} in {scope.describe}"
+            )
+        record = await self._require(binding.install_id, scope)
+        if binding.voided or record.state is ExtensionState.REVOKED:
+            raise ExtensionRevoked(
+                f"run {run_id} holds a stale handle: {extension_id} {binding.version} "
+                f"(install {binding.install_id}) is REVOKED; revocation overrides every pin"
+            )
+        if record.state is ExtensionState.DISABLED:
+            raise InvalidTransition(
+                f"run {run_id} is bound to {extension_id} {record.version}, which is "
+                f"{ExtensionState.DISABLED}; resume the extension to continue on this "
+                "binding"
+            )
+        if record.state not in (ExtensionState.ACTIVE, ExtensionState.SUPERSEDED):
+            raise InvalidTransition(
+                f"run {run_id} is bound to {extension_id} {record.version} in state "
+                f"{record.state}; a binding resolves only an ACTIVE or SUPERSEDED version"
+            )
+        assert_snapshot_intact(record.manifest)
+        decision = self._policy_decision(scope, record.manifest, actor=actor or f"run:{run_id}")
+        if decision is not None and not decision.allowed:
+            raise ExtensionPolicyViolation(
+                f"extension policy refuses run {run_id} resuming on {extension_id} "
+                f"{record.version} in {scope.describe}: {decision.explanation}"
+            )
+        return binding
+
+    async def release_run(
+        self,
+        scope: ExtensionScope,
+        extension_id: str,
+        *,
+        run_id: str,
+        actor: str,
+        reason: str,
+    ) -> RunExtensionBinding | None:
+        """Release a finished Run's binding so it no longer blocks uninstall.
+
+        The binding row stays as evidence, marked released; it stops counting
+        as an active dependent and stops resolving. Releasing an unbound Run
+        is ``None``; releasing twice is idempotent.
+        """
+        if not actor.strip():
+            raise ValueError("actor is required: every transition needs an accountable actor")
+        if not reason.strip():
+            raise ValueError(
+                "reason is required: releasing a Run binding without a recorded reason "
+                "is not auditable"
+            )
+        async with self._extension_lock(scope, extension_id):
+            binding = await self._store.get_binding(scope, extension_id, run_id)
+            if binding is None or binding.released_at is not None:
+                return binding
+            now = self._clock()
+            released = replace(binding, released_at=now)
+            await self._store.save_binding(released)
+            record = await self._require(binding.install_id, scope)
+            await self._append_binding_event(
+                record,
+                actor=actor,
+                reason=(
+                    f"run {run_id} released {extension_id} {binding.version} "
+                    f"(install {binding.install_id}): {reason}"
+                ),
+                now=now,
+            )
+            return released
+
+    async def revoke(
+        self,
+        install_id: str,
+        *,
+        actor: str,
+        scope: ExtensionScope,
+        reason: str,
+    ) -> ExtensionInstallRecord:
+        """Emergency revocation: terminal for authority, overriding every pin.
+
+        Unlike removal, revocation is never refused by dependents — that is
+        the point of an emergency. It voids every live Run binding holding
+        the version (each stale handle is refused on resolution from now
+        on), clears the operator pin on the record, clears the active
+        pointer if the version was active, and records all of it on the
+        trail: who, why, which pins were overridden. A revoked version can
+        be neither resumed, rolled back to, nor re-activated; a fixed one
+        needs a fresh inspect → authorize → install. The record and its
+        evidence stay queryable, and an eventual ``remove`` still runs the
+        janitor. Revoking an already revoked record is an idempotent no-op;
+        records that never held authority, or are already removed, are
+        refused.
+        """
+        if not actor.strip():
+            raise ValueError("actor is required: every transition needs an accountable actor")
+        if not reason.strip():
+            raise ValueError(
+                "reason is required: a revocation without a recorded reason is not auditable"
+            )
+        record = await self._require(install_id, scope)
+        async with self._extension_lock(scope, record.extension_id):
+            record = await self._require(install_id, scope)
+            if record.state is ExtensionState.REVOKED:
+                return record
+            if record.state not in REMOVABLE_STATES:
+                raise InvalidTransition(
+                    f"install {install_id} is {record.state}; only a record that holds "
+                    "or held authority can be revoked — pre-decision records are denied "
+                    "or abandoned through their own paths"
+                )
+            now = self._clock()
+            held = [
+                binding
+                for binding in await self._store.bindings_for_record(
+                    scope, record.extension_id, record.install_id
+                )
+                if binding.live
+            ]
+            for binding in held:
+                await self._store.save_binding(replace(binding, voided_at=now))
+            overridden = []
+            if record.pinned:
+                overridden.append("operator pin overridden")
+            if held:
+                overridden.append(
+                    f"{len(held)} run binding(s) overridden: "
+                    + ", ".join(binding.run_id for binding in held)
+                )
+            detail = f"; {'; '.join(overridden)}" if overridden else ""
+            updated = await self._transition(
+                record,
+                ExtensionState.REVOKED,
+                actor=actor,
+                reason=f"revoked: {reason}{detail}",
+                now=now,
+                mutate=lambda r: replace(r, pinned=False, pinned_by=None, pinned_at=None),
+            )
+            pointed = await self._store.active_record(scope, record.extension_id)
+            if pointed is not None and pointed.install_id == record.install_id:
+                await self._store.clear_active(scope, record.extension_id)
+            return updated
+
+    async def _append_binding_event(
+        self, record: ExtensionInstallRecord, *, actor: str, reason: str, now: datetime
+    ) -> None:
+        """Land a Run-binding decision on the record's trail (no state edge)."""
+        await self._store.append_transition(
+            ExtensionTransition(
+                seq=await self._store.next_seq(),
+                at=now,
+                install_id=record.install_id,
+                org_id=record.org_id,
+                workspace_id=record.workspace_id,
+                extension_id=record.extension_id,
+                version=record.version,
+                actor=actor,
+                from_state=record.state,
+                to_state=record.state,
+                reason=reason,
+            )
+        )
 
     async def _suspended_record(
         self, scope: ExtensionScope, extension_id: str

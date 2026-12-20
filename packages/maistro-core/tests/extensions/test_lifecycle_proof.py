@@ -438,9 +438,16 @@ class TestPostInstallHistoryTruth:
         await proof.run()
         denied = await proof.store.records_in_state(ExtensionState.DENIED)
         assert denied, "the denied broader upgrade must be in history"
-        active = await proof.store.records_in_state(ExtensionState.ACTIVE)
-        assert active, "the authorized versions stay active and queryable"
-        for record in (*denied, *active):
+        # The disable-rollback-remove stage ends by retiring every record that
+        # held authority (#3140: the greeter is removed so the notary it
+        # requires can be uninstalled), so the authorized versions are
+        # queryable in REMOVED — with the trail that took them there — and
+        # nothing is left ACTIVE.
+        assert await proof.store.records_in_state(ExtensionState.ACTIVE) == []
+        authorized = await proof.store.records_in_state(ExtensionState.REMOVED)
+        assert authorized, "the authorized versions stay queryable after removal"
+        assert all(record.authorized_by for record in authorized)
+        for record in (*denied, *authorized):
             trail = await proof.store.transitions_for(record.install_id)
             assert trail, f"every record keeps its audit trail ({record.install_id})"
             assert trail[-1].to_state is record.state

@@ -22,12 +22,14 @@ def _parse_semver(version: str) -> tuple[int, int, int] | None:
     return int(match.group(1)), int(match.group(2)), int(match.group(3))
 
 
-def _range_satisfied(range_spec: str, installed_version: str) -> bool:
+def range_satisfied(range_spec: str, installed_version: str) -> bool:
     """Whether ``installed_version`` satisfies the declared dependency range.
 
     Supported range grammar: an exact semver, ``^X.Y.Z`` (same major, at or
     above the floor), or ``*``. Anything else is unsatisfiable — an unknown
-    range must fail closed, not match leniently.
+    range must fail closed, not match leniently. Public because the uninstall
+    dependent inventory (#3140) must answer the same question the
+    compatibility gate asks, from the same grammar.
     """
     installed = _parse_semver(installed_version)
     if installed is None:
@@ -106,7 +108,7 @@ def evaluate_compatibility(
                 f"missing dependency: {dependency.extension_id} "
                 f"(range {dependency.range_spec}) is not active in this scope"
             )
-        elif not _range_satisfied(dependency.range_spec, installed_version):
+        elif not range_satisfied(dependency.range_spec, installed_version):
             failures.append(
                 f"dependency conflict: {dependency.extension_id} is active at "
                 f"{installed_version}, which does not satisfy {dependency.range_spec}"

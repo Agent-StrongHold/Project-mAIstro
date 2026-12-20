@@ -956,6 +956,239 @@ class TestPostInstallLifecycleHttp:
         assert still.json()["state"] == "awaiting_authorization"
 
 
+V3_PAYLOAD = b"extension-payload-v3"
+
+
+def _dependent_manifest(
+    *, extension_id: str, version: str, payload: bytes, requires: tuple[str, str] | None = None
+) -> str:
+    document = json.loads(
+        _manifest_text(extension_id=extension_id, version=version, payload=payload)
+    )
+    if requires is not None:
+        document["dependencies"] = [{"id": requires[0], "range": requires[1]}]
+    return json.dumps(document)
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.scope("integration")
+class TestPinnedRunUpgradeRoutes:
+    """#3140 over the real router: revoke, dependents-aware uninstall, preview."""
+
+    def test_revoke_overrides_the_pin_and_is_audited(self, harness) -> None:
+        h, workspaces, _loader = harness
+        _own_workspace(workspaces, "operator-1", "ws-1")
+        _login(h.client.app, "operator-1")  # type: ignore[attr-defined]
+        active = _activated(h, version="1.4.0", permissions=("network.http",), payload=PAYLOAD)
+        pinned = h.client.post(
+            f"/extensions/installations/{active['install_id']}/pin",
+            json={"org_id": "org-1", "workspace_id": "ws-1", "reason": "freeze"},
+        )
+        assert pinned.json()["pinned"] is True
+
+        revoked = h.client.post(
+            f"/extensions/installations/{active['install_id']}/revoke",
+            json={"org_id": "org-1", "workspace_id": "ws-1", "reason": "CVE in 1.4.0"},
+        )
+
+        assert revoked.status_code == 200, revoked.text
+        body = revoked.json()
+        assert body["state"] == "revoked"
+        assert body["pinned"] is False and body["pinned_by"] is None
+        gone = h.client.get(
+            "/extensions/active",
+            params={"org_id": "org-1", "workspace_id": "ws-1", "extension_id": "acme.chart_tools"},
+        )
+        assert gone.status_code == 404
+        trail = h.client.get(
+            f"/extensions/installations/{active['install_id']}/transitions",
+            params={"org_id": "org-1", "workspace_id": "ws-1"},
+        ).json()
+        assert trail[-1]["to_state"] == "revoked" and trail[-1]["actor"] == "operator-1"
+        assert "CVE in 1.4.0" in trail[-1]["reason"]
+        assert "operator pin overridden" in trail[-1]["reason"]
+        # A revoked version is revived by no route, and re-revoking is a no-op.
+        resumed = h.client.post(
+            f"/extensions/installations/{active['install_id']}/resume",
+            json={
+                "org_id": "org-1",
+                "workspace_id": "ws-1",
+                "reason": "try",
+                "payload_b64": _payload_b64(),
+            },
+        )
+        assert resumed.status_code == 409 and "REVOKED" in resumed.json()["detail"]
+        again = h.client.post(
+            f"/extensions/installations/{active['install_id']}/revoke",
+            json={"org_id": "org-1", "workspace_id": "ws-1", "reason": "again"},
+        )
+        assert again.status_code == 200
+        assert len(
+            h.client.get(
+                f"/extensions/installations/{active['install_id']}/transitions",
+                params={"org_id": "org-1", "workspace_id": "ws-1"},
+            ).json()
+        ) == len(trail)
+        foreign = h.client.post(
+            f"/extensions/installations/{active['install_id']}/revoke",
+            json={"org_id": "org-2", "workspace_id": "ws-1", "reason": "probe"},
+        )
+        assert foreign.status_code == 404
+
+    def test_uninstall_is_refused_with_the_exact_dependents(self, harness) -> None:
+        h, workspaces, _loader = harness
+        _own_workspace(workspaces, "operator-1", "ws-1")
+        _login(h.client.app, "operator-1")  # type: ignore[attr-defined]
+        # A library and an application whose saved manifest requires it.
+        inspected = h.client.post(
+            "/extensions/inspections",
+            json={
+                "org_id": "org-1",
+                "workspace_id": "ws-1",
+                "manifest_text": _dependent_manifest(
+                    extension_id="acme.lib", version="1.0.0", payload=PAYLOAD
+                ),
+                "payload_b64": _payload_b64(),
+                "trust": {
+                    "publisher_id": "acme",
+                    "signature_present": True,
+                    "signer_key_id": "key-1",
+                },
+            },
+        )
+        assert inspected.status_code == 201, inspected.text
+        lib = inspected.json()
+        assert h.authorize(lib["install_id"]).status_code == 200
+        assert h.install(lib["install_id"]).status_code == 200
+        app = h.client.post(
+            "/extensions/inspections",
+            json={
+                "org_id": "org-1",
+                "workspace_id": "ws-1",
+                "manifest_text": _dependent_manifest(
+                    extension_id="acme.reports",
+                    version="2.0.0",
+                    payload=OTHER_PAYLOAD,
+                    requires=("acme.lib", "^1.0.0"),
+                ),
+                "payload_b64": _payload_b64(OTHER_PAYLOAD),
+                "trust": {
+                    "publisher_id": "acme",
+                    "signature_present": True,
+                    "signer_key_id": "key-1",
+                },
+            },
+        )
+        assert app.status_code == 201, app.text
+        app_record = app.json()
+        assert h.authorize(app_record["install_id"]).status_code == 200
+        assert (
+            h.install(app_record["install_id"], payload_b64=_payload_b64(OTHER_PAYLOAD)).status_code
+            == 200
+        )
+
+        refused = h.client.post(
+            f"/extensions/installations/{lib['install_id']}/remove",
+            json={"org_id": "org-1", "workspace_id": "ws-1", "reason": "cleanup"},
+        )
+
+        assert refused.status_code == 409, refused.text
+        detail = refused.json()["detail"]
+        assert "1 dependent(s)" in detail
+        assert (
+            f"acme.reports 2.0.0 (install {app_record['install_id']}) requires acme.lib ^1.0.0"
+            in detail
+        )
+        still = h.client.get(
+            f"/extensions/installations/{lib['install_id']}",
+            params={"org_id": "org-1", "workspace_id": "ws-1"},
+        )
+        assert still.json()["state"] == "active"
+        # Acting on the list: retire the dependent, then the uninstall goes through.
+        retired = h.client.post(
+            f"/extensions/installations/{app_record['install_id']}/remove",
+            json={"org_id": "org-1", "workspace_id": "ws-1", "reason": "retire"},
+        )
+        assert retired.status_code == 200 and retired.json()["state"] == "removed"
+        removed = h.client.post(
+            f"/extensions/installations/{lib['install_id']}/remove",
+            json={"org_id": "org-1", "workspace_id": "ws-1", "reason": "cleanup"},
+        )
+        assert removed.status_code == 200, removed.text
+        assert removed.json()["state"] == "removed"
+
+    def test_upgrade_preview_reports_permission_and_schema_deltas(self, harness) -> None:
+        h, workspaces, loader = harness
+        _own_workspace(workspaces, "owner-1", "ws-1")
+        _login(h.client.app, "owner-1")  # type: ignore[attr-defined]
+        _activated(h, version="1.0.0", permissions=("network.http",), payload=PAYLOAD)
+        calls_before = len(loader.calls)
+        candidate = json.loads(
+            _manifest_text(
+                version="2.0.0",
+                permissions=("network.http", "storage.workspace"),
+                payload=V3_PAYLOAD,
+            )
+        )
+        candidate["entry_points"][0]["attribute"] = "run"
+        candidate["dependencies"] = [{"id": "acme.lib", "range": "^1.0.0"}]
+
+        preview = h.client.post(
+            "/extensions/upgrade-preview",
+            json={
+                "org_id": "org-1",
+                "workspace_id": "ws-1",
+                "manifest_text": json.dumps(candidate),
+                "payload_b64": _payload_b64(V3_PAYLOAD),
+            },
+        )
+
+        assert preview.status_code == 200, preview.text
+        body = preview.json()
+        assert body["current_version"] == "1.0.0" and body["candidate_version"] == "2.0.0"
+        assert body["new_permissions"] == ["storage.workspace"]
+        assert body["retained_permissions"] == ["network.http"]
+        assert body["requires_authorization"] is True
+        assert body["schema"]["entry_points_retargeted"] == ["main"]
+        assert body["schema"]["dependencies_added"] == [
+            {"extension_id": "acme.lib", "range_spec": "^1.0.0"}
+        ]
+        assert body["schema"]["artifact_changed"] is True
+        assert "1.0.0 -> 2.0.0" in body["summary"]
+        assert len(loader.calls) == calls_before  # a preview runs nothing
+        # The preview describes only bytes that would be inspected: a payload
+        # that is not the manifest's artifact is refused.
+        mismatched = h.client.post(
+            "/extensions/upgrade-preview",
+            json={
+                "org_id": "org-1",
+                "workspace_id": "ws-1",
+                "manifest_text": json.dumps(candidate),
+                "payload_b64": _payload_b64(),
+            },
+        )
+        assert mismatched.status_code == 422
+        assert "artifact digest mismatch" in mismatched.json()["detail"]
+        # Workspace authority is required, like every other scoped write.
+        import asyncio
+
+        async def add_member() -> None:
+            await workspaces.set_membership("ws-1", user_id="plain", role=WorkspaceRole.MEMBER)
+
+        asyncio.run(add_member())
+        _login(h.client.app, "plain")  # type: ignore[attr-defined]
+        forbidden = h.client.post(
+            "/extensions/upgrade-preview",
+            json={
+                "org_id": "org-1",
+                "workspace_id": "ws-1",
+                "manifest_text": json.dumps(candidate),
+                "payload_b64": _payload_b64(V3_PAYLOAD),
+            },
+        )
+        assert forbidden.status_code == 403
+
+
 @pytest.mark.contract("behavioral")
 @pytest.mark.scope("integration")
 class TestPublicSurfaceDeclaration:

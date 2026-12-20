@@ -17,6 +17,11 @@ Two stores share this module, one per layer of the M9-B epic:
   transition trail. The in-memory implementation keeps full history for the
   process lifetime, explicitly not a restart-surviving store; a PostgreSQL
   backend can arrive behind the same protocol without touching the machine.
+
+  The activation store also carries the Run bindings of the pinned-Run
+  upgrade model (#3140): one row per ``(scope, extension, run)`` recording
+  the version, verified package digest and binding identity a Run selected at
+  admission, marked in place when the Run releases it or revocation voids it.
 """
 
 from __future__ import annotations
@@ -38,6 +43,7 @@ from maistro.extensions.types import (
     PackageIdentity,
     PublisherIdentity,
     PublisherKeyConflict,
+    RunExtensionBinding,
     TrustEvidence,
     UnknownPublisher,
     identity_key,
@@ -396,6 +402,29 @@ class ExtensionStore(Protocol):
         """Every record of one extension in the scope, any state."""
         ...
 
+    async def save_binding(self, binding: RunExtensionBinding) -> None:
+        """Persist one Run's admission-time binding (#3140).
+
+        Keyed by ``(scope, extension_id, run_id)``: a second save under the
+        same key replaces the row (release and revocation mark the existing
+        binding in place), so one admission is never two bindings.
+        """
+        ...
+
+    async def get_binding(
+        self, scope: ExtensionScope, extension_id: str, run_id: str
+    ) -> RunExtensionBinding | None:
+        """The binding of one Run for one extension in the scope, or ``None``."""
+        ...
+
+    async def bindings_for_record(
+        self, scope: ExtensionScope, extension_id: str, install_id: str
+    ) -> list[RunExtensionBinding]:
+        """Every binding (live, released or voided) pointing at one record,
+        oldest first — the dependent-Run inventory revocation and uninstall
+        read."""
+        ...
+
     async def append_transition(self, transition: ExtensionTransition) -> None: ...
 
     async def transitions_for(self, install_id: str) -> tuple[ExtensionTransition, ...]: ...
@@ -410,6 +439,7 @@ class InMemoryExtensionStore:
         self._records: dict[str, ExtensionInstallRecord] = {}
         self._active: dict[tuple[str, str, str], str] = {}
         self._transitions: list[ExtensionTransition] = []
+        self._bindings: dict[tuple[str, str, str, str], RunExtensionBinding] = {}
         self._seq = 0
 
     async def save_record(self, record: ExtensionInstallRecord) -> None:
@@ -499,6 +529,28 @@ class InMemoryExtensionStore:
             and record.workspace_id == scope.workspace_id
             and record.extension_id == extension_id
         ]
+
+    async def save_binding(self, binding: RunExtensionBinding) -> None:
+        key = (binding.org_id, binding.workspace_id, binding.extension_id, binding.run_id)
+        self._bindings[key] = binding
+
+    async def get_binding(
+        self, scope: ExtensionScope, extension_id: str, run_id: str
+    ) -> RunExtensionBinding | None:
+        return self._bindings.get((scope.org_id, scope.workspace_id, extension_id, run_id))
+
+    async def bindings_for_record(
+        self, scope: ExtensionScope, extension_id: str, install_id: str
+    ) -> list[RunExtensionBinding]:
+        matches = [
+            binding
+            for binding in self._bindings.values()
+            if binding.org_id == scope.org_id
+            and binding.workspace_id == scope.workspace_id
+            and binding.extension_id == extension_id
+            and binding.install_id == install_id
+        ]
+        return sorted(matches, key=lambda binding: (binding.bound_at, binding.run_id))
 
     async def append_transition(self, transition: ExtensionTransition) -> None:
         self._transitions.append(transition)

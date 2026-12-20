@@ -34,7 +34,11 @@ version and truthfully narrows authority back (and cannot smuggle broader
 frozen authority), and removal is terminal for authority while preserving
 the record, its grant, digests, and full audited trail as historical
 evidence — including the removal of the record that *is* the active
-pointer, which leaves the scope with no runtime authority at all.
+pointer, which leaves the scope with no runtime authority at all. Removal
+is refused, naming the exact dependent, while a live extension's manifest
+still requires the version (#3140): the greeter blocks uninstall of the
+notary it declares, and only after the greeter is itself removed does the
+running notary's removal go through.
 
 What "no source-tree modification / editable-install bypass" means here,
 mechanically:
@@ -116,6 +120,7 @@ from maistro.extensions import (
     ExtensionScope,
     InvalidTransition,
     LoadedExtension,
+    RemovalBlocked,
     RollbackRefused,
     UnknownInstall,
     resolve_lock,
@@ -1636,10 +1641,12 @@ class LifecycleProof:
         handler is refused again); a rollback that would smuggle broader
         frozen authority back is refused; removal is terminal for authority
         yet preserves the record, its grant, digests, and full trail as
-        historical evidence — first for the already-superseded 2.0.0 record,
-        then for the record that *is* the active pointer, proving the
-        production active-pointer cleanup path leaves no runtime authority
-        behind.
+        historical evidence — first for the already-superseded 2.0.0 record
+        (removable: no live manifest's range admits it), then for the record
+        that *is* the active pointer, proving the production active-pointer
+        cleanup path leaves no runtime authority at all — and only after the
+        greeter that requires 1.1.0 is itself removed, because the first
+        attempt is refused with that exact dependent named (#3140).
         """
         stage = self._stage("disable-rollback-remove")
         active = await self.service.active(self.scope, "acme.notary")
@@ -1809,7 +1816,48 @@ class LifecycleProof:
         # *is* the active pointer (the rollback re-activated 1.1.0), not
         # merely an already-inactive historical record — this is the branch
         # of production remove() that clears the scope's active pointer.
+        # #3140: while the greeter's saved manifest still declares
+        # ``acme.notary ^1.0.0`` and 1.1.0 satisfies it, that removal is
+        # refused with the exact dependent named; 2.0.0 above was removable
+        # precisely because the greeter's range does not admit it.
         running = await self.service.active(self.scope, "acme.notary")
+        greeter_active = await self.service.active(self.scope, "acme.greeter")
+        assert greeter_active is not None, "the greeter must still be active to block the notary"
+        greeter_record = await self.service.get(greeter_active.install_id, scope=self.scope)
+        blocked = None
+        try:
+            await self.service.remove(
+                rolled_back.install_id,
+                actor=OPERATOR,
+                scope=self.scope,
+                reason="uninstall the running version under a live dependent",
+            )
+        except RemovalBlocked as exc:
+            blocked = exc
+        untouched = await self.service.get(rolled_back.install_id, scope=self.scope)
+        stage.check(
+            "remove-refused-while-a-saved-definition-requires-the-version",
+            blocked is not None
+            and greeter_record.state is ExtensionState.ACTIVE
+            and [record.install_id for record in blocked.dependents.saved]
+            == [greeter_active.install_id]
+            and blocked.dependents.active_runs == ()
+            and "acme.greeter 1.0.0" in str(blocked)
+            and "requires acme.notary ^1.0.0" in str(blocked)
+            and untouched.state is ExtensionState.ACTIVE
+            and (await self.service.active(self.scope, "acme.notary")).install_id
+            == rolled_back.install_id,
+            "uninstall of a version a live extension's manifest still "
+            "requires is refused before anything is touched, and the refusal "
+            "names exactly that dependent (id, version, install, range) — an "
+            "operator acts on a list, not a count",
+        )
+        removed_greeter = await self.service.remove(
+            greeter_active.install_id,
+            actor=OPERATOR,
+            scope=self.scope,
+            reason="retire the dependent so the notary can be uninstalled",
+        )
         removed_active = await self.service.remove(
             rolled_back.install_id,
             actor=OPERATOR,
@@ -1831,6 +1879,13 @@ class LifecycleProof:
             "no active notary version at all, and the trail records one "
             "audited ACTIVE→REMOVED event — removal is terminal even when "
             "the record being removed is the one currently running",
+        )
+        stage.check(
+            "remove-proceeds-once-the-dependent-is-gone",
+            removed_greeter.state is ExtensionState.REMOVED
+            and (await self.service.dependents(rolled_back.install_id, scope=self.scope)).empty,
+            "with the dependent extension removed, the same removal that was "
+            "refused a moment ago finds no dependents and succeeds",
         )
         stage.evidence["post_install"] = {
             "disabled_then_resumed": {
