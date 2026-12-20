@@ -314,6 +314,16 @@ class ExtensionState(StrEnum):
     ``INSTALLING``. ``REMOVED`` uninstalls: terminal for the record's
     authority, but the record and its trail stay queryable — removal is
     evidence-preserving by design.
+
+    ``REVOKED`` (#3140, ADR-121926-b398) is emergency revocation: terminal
+    for execution authority, and the one lifecycle outcome that overrides
+    every pin — the operator pin on the record and the Run bindings holding
+    the version in place for active Runs. A revoked record is never
+    resumable or rollback-eligible, and a Run holding a binding to it is
+    refused on resolution rather than silently re-bound to another version.
+    The record and its trail stay queryable; eventual ``REMOVED`` still
+    runs the host janitor, so owned resources are cleaned without the
+    emergency having to wait on it.
     """
 
     INSPECTING = "inspecting"
@@ -324,6 +334,7 @@ class ExtensionState(StrEnum):
     DISABLED = "disabled"
     SUPERSEDED = "superseded"
     REMOVED = "removed"
+    REVOKED = "revoked"
     DENIED = "denied"
     REJECTED = "rejected"
     ABANDONED = "abandoned"
@@ -350,19 +361,41 @@ TRANSITIONS: dict[ExtensionState, frozenset[ExtensionState]] = {
     # An authorized install may be withdrawn before it ever runs; a failed
     # activation is retried with the same bound artifact (re-entering
     # INSTALLING is the recovery path, not a new authority grant) or removed.
-    ExtensionState.AUTHORIZED: frozenset({ExtensionState.INSTALLING, ExtensionState.REMOVED}),
-    ExtensionState.INSTALLING: frozenset({ExtensionState.ACTIVE, ExtensionState.FAILED}),
-    ExtensionState.FAILED: frozenset({ExtensionState.INSTALLING, ExtensionState.REMOVED}),
+    # REVOKED is reachable from every live state (#3140): emergency
+    # revocation is the one move that overrides pins, so no live state is
+    # protected from it. INSTALLING is included for crash honesty — the
+    # extension lock serializes revoke against a running activation, so the
+    # edge is only ever taken for a record a restart left mid-activation.
+    ExtensionState.AUTHORIZED: frozenset(
+        {ExtensionState.INSTALLING, ExtensionState.REMOVED, ExtensionState.REVOKED}
+    ),
+    ExtensionState.INSTALLING: frozenset(
+        {ExtensionState.ACTIVE, ExtensionState.FAILED, ExtensionState.REVOKED}
+    ),
+    ExtensionState.FAILED: frozenset(
+        {ExtensionState.INSTALLING, ExtensionState.REMOVED, ExtensionState.REVOKED}
+    ),
     # The post-install lifecycle. DISABLED suspends new use immediately;
     # SUPERSEDED retires a replaced version while keeping it rollback-eligible;
     # both come back only through INSTALLING (loader seam) or leave via
-    # REMOVED. REMOVED is terminal.
+    # REMOVED. REMOVED is terminal. REVOKED is terminal for authority and
+    # leaves only through the eventual, janitor-running REMOVED.
     ExtensionState.ACTIVE: frozenset(
-        {ExtensionState.DISABLED, ExtensionState.SUPERSEDED, ExtensionState.REMOVED}
+        {
+            ExtensionState.DISABLED,
+            ExtensionState.SUPERSEDED,
+            ExtensionState.REMOVED,
+            ExtensionState.REVOKED,
+        }
     ),
-    ExtensionState.DISABLED: frozenset({ExtensionState.INSTALLING, ExtensionState.REMOVED}),
-    ExtensionState.SUPERSEDED: frozenset({ExtensionState.INSTALLING, ExtensionState.REMOVED}),
+    ExtensionState.DISABLED: frozenset(
+        {ExtensionState.INSTALLING, ExtensionState.REMOVED, ExtensionState.REVOKED}
+    ),
+    ExtensionState.SUPERSEDED: frozenset(
+        {ExtensionState.INSTALLING, ExtensionState.REMOVED, ExtensionState.REVOKED}
+    ),
     ExtensionState.REMOVED: frozenset(),
+    ExtensionState.REVOKED: frozenset({ExtensionState.REMOVED}),
     ExtensionState.DENIED: frozenset(),
     ExtensionState.REJECTED: frozenset(),
     ExtensionState.ABANDONED: frozenset(),
@@ -371,21 +404,25 @@ TRANSITIONS: dict[ExtensionState, frozenset[ExtensionState]] = {
 #: States that can never reach ``ACTIVE`` without a brand-new inspection.
 #: ``REMOVED`` belongs here: an uninstalled record's authorization does not
 #: survive removal, so reuse requires a fresh inspect → authorize → install
-#: cycle. ``DISABLED`` and ``SUPERSEDED`` deliberately do *not* belong —
-#: resume and rollback are governed returns of already-authorized versions.
+#: cycle. ``REVOKED`` belongs here for the same reason, more strongly — a
+#: revoked version's authority is void, never suspended. ``DISABLED`` and
+#: ``SUPERSEDED`` deliberately do *not* belong — resume and rollback are
+#: governed returns of already-authorized versions.
 TERMINAL_STATES: frozenset[ExtensionState] = frozenset(
     {
         ExtensionState.DENIED,
         ExtensionState.REJECTED,
         ExtensionState.ABANDONED,
         ExtensionState.REMOVED,
+        ExtensionState.REVOKED,
     }
 )
 
 #: States a live (not yet removed, not decided-against) install record can sit
 #: in. ``remove`` operates on exactly these; the terminal refusal states and
 #: the pre-decision states have their own exits (deny/abandon) and never held
-#: anything to uninstall.
+#: anything to uninstall. ``REVOKED`` is removable so an eventual uninstall
+#: can run the janitor after the emergency.
 REMOVABLE_STATES: frozenset[ExtensionState] = frozenset(
     {
         ExtensionState.AUTHORIZED,
@@ -393,8 +430,15 @@ REMOVABLE_STATES: frozenset[ExtensionState] = frozenset(
         ExtensionState.ACTIVE,
         ExtensionState.DISABLED,
         ExtensionState.SUPERSEDED,
+        ExtensionState.REVOKED,
     }
 )
+
+#: The states in which a record still *holds* authority — the ones that count
+#: as a live dependent when another extension's version is being uninstalled,
+#: and the only states a Run binding can resolve. ``REVOKED`` is removable but
+#: holds nothing: a revoked dependent no longer requires anything.
+LIVE_STATES: frozenset[ExtensionState] = frozenset(REMOVABLE_STATES) - {ExtensionState.REVOKED}
 
 
 class ExtensionLifecycleError(Exception):
@@ -458,6 +502,30 @@ class RollbackRefused(ExtensionLifecycleError):
     active version is left exactly as it was: rollback either succeeds with
     proven-compatible state or fails before corrupting it.
     """
+
+
+class ExtensionRevoked(ExtensionLifecycleError):
+    """A Run binding names a version that has been revoked (#3140).
+
+    Revocation overrides every pin, so a binding to a revoked version is a
+    stale handle: resolving it is refused, never silently re-bound to another
+    version. The Run owner decides what happens next — fail, or explicitly
+    release the binding and admit again under the current active version.
+    """
+
+
+class RemovalBlocked(ExtensionLifecycleError):
+    """Uninstall refused: saved definitions or active Runs still require the
+    record (#3140, SPEC-121926-0ee9 AC-4).
+
+    Carries the exact dependents on :attr:`dependents` so an operator can act
+    on each one — remove or revoke the dependent extension, or let the bound
+    Runs finish — before retrying. The record is untouched.
+    """
+
+    def __init__(self, message: str, *, dependents: ExtensionDependents) -> None:
+        super().__init__(message)
+        self.dependents = dependents
 
 
 @dataclass(frozen=True)
@@ -673,3 +741,118 @@ class ExtensionTransition:
     from_state: ExtensionState
     to_state: ExtensionState
     reason: str
+
+
+# --------------------------------------------------------------------------
+# Pinned Runs: admission-time bindings, dependents (#3140, ADR-121926-b398)
+# --------------------------------------------------------------------------
+
+
+def binding_identity(scope: ExtensionScope, extension_id: str, run_id: str, install_id: str) -> str:
+    """The scoped binding identity of one Run's selection of one version.
+
+    Derived, not minted: the same admission (scope, extension, run, install)
+    always names the same identity, so a resumed Run re-derives the key its
+    completed writes already carry instead of receiving a fresh one — the
+    mechanism behind "never mint a new idempotency key to bypass an unknown
+    outcome". Version-tagged and newline-delimited like the install payload
+    so fields cannot run together and an old binding can never alias a new
+    format.
+    """
+    return sha256_hex(
+        "\n".join(
+            (
+                "maistro-extension-binding:v1",
+                scope.org_id,
+                scope.workspace_id,
+                extension_id,
+                run_id,
+                install_id,
+            )
+        ).encode()
+    )
+
+
+@dataclass(frozen=True)
+class RunExtensionBinding:
+    """One Run's admission-time selection of one extension version.
+
+    Bound before first use and preserved on resume: the Run keeps resolving
+    exactly this package digest, contract version and binding identity while
+    the version is ACTIVE or SUPERSEDED, so an upgrade switches only *new*
+    admissions. ``voided_at`` is set by emergency revocation, the one event
+    that overrides the pin; ``released_at`` by the Run owner once the Run no
+    longer needs the version (completion, cancellation), which is what stops
+    it counting as an active dependent at uninstall time.
+    """
+
+    org_id: str
+    workspace_id: str
+    extension_id: str
+    run_id: str
+    install_id: str
+    version: str
+    #: The verified package digest the Run must keep using.
+    artifact_sha256: str
+    #: The manifest's declared contract (``api_version``).
+    contract_version: str
+    #: The scoped binding identity — see :func:`binding_identity`.
+    binding_id: str
+    bound_at: datetime
+    released_at: datetime | None = None
+    voided_at: datetime | None = None
+
+    @property
+    def scope(self) -> ExtensionScope:
+        return ExtensionScope(org_id=self.org_id, workspace_id=self.workspace_id)
+
+    @property
+    def live(self) -> bool:
+        """Still holding the version: neither released nor voided."""
+        return self.released_at is None and self.voided_at is None
+
+    @property
+    def voided(self) -> bool:
+        return self.voided_at is not None
+
+
+@dataclass(frozen=True)
+class ExtensionDependents:
+    """Exactly which saved definitions and active Runs require a record.
+
+    ``saved`` holds the live install records of *other* extensions whose
+    immutable manifest declares a dependency on this extension that this
+    record's version satisfies; ``active_runs`` holds the live Run bindings
+    to this exact record. :meth:`describe` renders the list an operator acts
+    on — one entry per dependent, nothing elided, nothing aggregated.
+    """
+
+    install_id: str
+    extension_id: str
+    version: str
+    saved: tuple[ExtensionInstallRecord, ...] = ()
+    active_runs: tuple[RunExtensionBinding, ...] = ()
+
+    @property
+    def empty(self) -> bool:
+        return not self.saved and not self.active_runs
+
+    def _requiring_range(self, dependent: ExtensionInstallRecord) -> str:
+        for dependency in dependent.manifest.dependencies:
+            if dependency.extension_id == self.extension_id:
+                return dependency.range_spec
+        return "*"  # unreachable: a record is only listed when a range matched
+
+    def describe(self) -> str:
+        """Every dependent, named exactly, in a stable order."""
+        lines = [
+            f"{record.extension_id} {record.version} (install {record.install_id}) "
+            f"requires {self.extension_id} {self._requiring_range(record)}"
+            for record in self.saved
+        ]
+        lines.extend(
+            f"run {binding.run_id} is bound to {self.extension_id} {self.version} "
+            f"(install {binding.install_id})"
+            for binding in self.active_runs
+        )
+        return "; ".join(lines)

@@ -65,11 +65,13 @@ from maistro.extensions.types import (
     ExtensionLifecycleError,
     ExtensionPackage,
     ExtensionPinned,
+    ExtensionRevoked,
     ExtensionScope,
     ExtensionTransition,
     InspectionConflict,
     InvalidTransition,
     ManifestRejected,
+    RemovalBlocked,
     RollbackRefused,
     TrustClaim,
     UnknownInstall,
@@ -256,6 +258,63 @@ class RollbackBody(ResumeBody):
 
     extension_id: str = Field(min_length=1)
     to_install_id: str | None = None
+
+
+class UpgradePreviewBody(ScopeBody):
+    """A candidate to preview against the scope's active version (#3140)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    manifest_text: str = Field(min_length=1)
+    payload_b64: str = Field(min_length=1)
+
+
+class EntryPointsDeltaView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    added: tuple[str, ...]
+    removed: tuple[str, ...]
+    changed: tuple[str, ...]
+
+
+class AuthorityDeltaView(BaseModel):
+    """The authority owner's delta, verbatim: what an authorization decides."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    new: tuple[str, ...]
+    retained: tuple[str, ...]
+    dropped: tuple[str, ...]
+
+
+class SchemaDeltaView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_version: tuple[str, str] | None
+    entry_points: EntryPointsDeltaView
+    dependencies_added: tuple[dict[str, str], ...]
+    dependencies_removed: tuple[dict[str, str], ...]
+    widgets_added: tuple[str, ...]
+    widgets_removed: tuple[str, ...]
+    views_added: tuple[str, ...]
+    views_removed: tuple[str, ...]
+    artifact_changed: bool
+
+
+class UpgradePreviewView(BaseModel):
+    """What staging this candidate would change, from manifest bytes alone."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    extension_id: str
+    current_version: str | None
+    candidate_version: str
+    current_source_sha256: str | None
+    candidate_source_sha256: str
+    permissions: AuthorityDeltaView
+    requires_authorization: bool
+    schema_delta: SchemaDeltaView
+    summary: str
 
 
 class ManifestView(BaseModel):
@@ -487,6 +546,14 @@ def _http_error(exc: Exception) -> HTTPException:
     if isinstance(exc, (ExtensionPinned, RollbackRefused)):
         # The current state is safe and untouched; the operator must decide
         # (lift the pin, re-authorize) before the requested move can happen.
+        return HTTPException(status.HTTP_409_CONFLICT, detail=str(exc))
+    if isinstance(exc, RemovalBlocked):
+        # Uninstall refused with the exact dependents in the detail: saved
+        # definitions and active Runs, one entry each, nothing aggregated.
+        return HTTPException(status.HTTP_409_CONFLICT, detail=str(exc))
+    if isinstance(exc, ExtensionRevoked):
+        # A stale handle: the version was revoked and revocation overrides
+        # every pin; the caller must re-admit under the active version.
         return HTTPException(status.HTTP_409_CONFLICT, detail=str(exc))
     return HTTPException(
         status.HTTP_409_CONFLICT,
@@ -738,7 +805,9 @@ async def remove_extension(
     """Uninstall one record: terminal for authority, preserved as evidence.
 
     The historical record — manifest snapshot, digest, grant, trust evidence
-    and full transition trail — remains queryable after removal.
+    and full transition trail — remains queryable after removal. Refused
+    with 409 while saved definitions or active Runs still require the version;
+    the detail lists every dependent exactly (#3140).
     """
     scope = ExtensionScope(org_id=body.org_id, workspace_id=body.workspace_id)
     await _require_scope_authority(scope, auth)
@@ -749,6 +818,93 @@ async def remove_extension(
     except ExtensionLifecycleError as exc:
         raise _http_error(exc) from exc
     return _record_view(record)
+
+
+@router.post("/installations/{install_id}/revoke", response_model=InstallRecordView)
+async def revoke_extension(
+    install_id: str,
+    body: ReasonBody,
+    auth: RequireAuth,
+    service: Annotated[ExtensionInstallService, Depends(get_extension_service)],
+) -> InstallRecordView:
+    """Emergency revocation: terminal for authority, overriding every pin.
+
+    Voids the Run bindings holding the version, clears the operator pin and
+    the active pointer, and records who revoked what and why on the trail.
+    Never refused by dependents — that is the point of an emergency. A
+    revoked version can be resumed, rolled back to or re-activated by no
+    route; a fixed one needs a fresh inspect → authorize → install (#3140).
+    """
+    scope = ExtensionScope(org_id=body.org_id, workspace_id=body.workspace_id)
+    await _require_scope_authority(scope, auth)
+    try:
+        record = await service.revoke(
+            install_id, actor=_actor(auth), scope=scope, reason=body.reason
+        )
+    except ExtensionLifecycleError as exc:
+        raise _http_error(exc) from exc
+    return _record_view(record)
+
+
+@router.post("/upgrade-preview", response_model=UpgradePreviewView)
+async def preview_extension_upgrade(
+    body: UpgradePreviewBody,
+    auth: RequireAuth,
+    service: Annotated[ExtensionInstallService, Depends(get_extension_service)],
+) -> UpgradePreviewView:
+    """Preview a candidate's permission and schema deltas before staging.
+
+    Derived from the manifest bytes alone — the payload must digest to the
+    manifest's own artifact claim, or the preview is refused — against the
+    scope's active version. Records nothing, runs nothing, imports nothing.
+    """
+    scope = ExtensionScope(org_id=body.org_id, workspace_id=body.workspace_id)
+    await _require_scope_authority(scope, auth)
+    try:
+        preview = await service.preview_upgrade(
+            scope=scope,
+            package=ExtensionPackage(
+                manifest_bytes=body.manifest_text.encode("utf-8"),
+                payload=_decode_payload(body.payload_b64),
+            ),
+        )
+    except ExtensionLifecycleError as exc:
+        raise _http_error(exc) from exc
+    return UpgradePreviewView(
+        extension_id=preview.extension_id,
+        current_version=preview.current_version,
+        candidate_version=preview.candidate_version,
+        current_source_sha256=preview.current_source_sha256,
+        candidate_source_sha256=preview.candidate_source_sha256,
+        permissions=AuthorityDeltaView(
+            new=preview.permissions.new,
+            retained=preview.permissions.retained,
+            dropped=preview.permissions.dropped,
+        ),
+        requires_authorization=preview.requires_authorization,
+        schema_delta=SchemaDeltaView(
+            api_version=preview.schema.api_version,
+            entry_points=EntryPointsDeltaView(
+                added=preview.schema.entry_points.added,
+                removed=preview.schema.entry_points.removed,
+                changed=preview.schema.entry_points.changed,
+            ),
+            dependencies_added=[
+                {"extension_id": dep.extension_id, "range_spec": dep.range_spec}
+                for dep in preview.schema.dependencies_added
+            ],
+            dependencies_removed=[
+                {"extension_id": dep.extension_id, "range_spec": dep.range_spec}
+                for dep in preview.schema.dependencies_removed
+            ],
+            widgets_added=preview.schema.widgets_added,
+            widgets_removed=preview.schema.widgets_removed,
+            views_added=preview.schema.views_added,
+            views_removed=preview.schema.views_removed,
+            artifact_changed=preview.schema.artifact_changed,
+        ),
+        summary=preview.describe(),
+    )
 
 
 @router.get(
@@ -1483,8 +1639,10 @@ __all__ = [
     "inspect_workspace_extension_policy",
     "install_extension",
     "pin_extension_version",
+    "preview_extension_upgrade",
     "remove_extension",
     "resume_extension",
+    "revoke_extension",
     "rollback_extension",
     "router",
     "set_extension_configuration",

@@ -79,6 +79,7 @@ from maistro.extensions.quarantine import (
     InFlightDisposition,
 )
 from maistro.extensions.resolution import LockState
+from maistro.extensions.service import ExtensionInstallService
 from maistro.extensions.sqlite_health_store import SqliteExtensionHealthStore
 from maistro.extensions.sqlite_store import SqliteExtensionInstallStore
 from maistro.extensions.store import (
@@ -735,6 +736,17 @@ _VULTURE_WHITELIST = (
     ScopeBoundExtensionState.checkpoint_load,
     ScopeBoundExtensionState.checkpoint_names,
     TenantScopedExtensionState.clear_scope,
+    # Pinned-Run admissions (#3140, ADR-121926-b398). ``bind_run`` is the
+    # new-admission switch point and ``release_run`` the Run owner's release
+    # once a Run finishes; their production caller is the canonical Run
+    # admission path (runs/admission.py), which binds before first use and
+    # releases on completion. Until that wiring lands, the in-tree callers
+    # are the pinned-Run suites
+    # (packages/maistro-core/tests/extensions/test_pinned_run_upgrades.py);
+    # ``resolve_run`` is reached from the same seam. Same
+    # contract-ships-first posture as the store seams above.
+    ExtensionInstallService.bind_run,
+    ExtensionInstallService.release_run,
     # Pre-publication extension certification (M9-H3, #975). The
     # `maistro extensions certify` / `verify-certification` commands are
     # typer-dispatched like the lock commands above: their production caller

@@ -2930,8 +2930,28 @@
       "handler": "remove_extension",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "uninstalls the record (terminal for authority) while preserving every historical record and transition as queryable evidence; owned-resource cleanup runs before the transition (#954)",
+      "reason": "uninstalls the record (terminal for authority) while preserving every historical record and transition as queryable evidence; owned-resource cleanup runs before the transition (#954); refused with the exact dependents while saved definitions or active Run bindings still require the version (#3140)",
       "effect_owner": "extension install store + owned-resource janitor + transition audit trail"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
+      "method": "POST",
+      "route": "/installations/{install_id}/revoke",
+      "handler": "revoke_extension",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "emergency revocation (#3140): moves the record to the terminal REVOKED state, overriding every pin by voiding the Run bindings holding the version and clearing the operator pin and active pointer, with actor and reason on the audited trail; never refused by dependents",
+      "effect_owner": "extension install store + Run binding rows + transition audit trail"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
+      "method": "POST",
+      "route": "/upgrade-preview",
+      "handler": "preview_extension_upgrade",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "computes the permission and schema deltas of a candidate manifest against the scope's active version from bytes alone (#3140); it is a POST only because the manifest travels in the body — nothing is recorded, imported or executed",
+      "effect_owner": "none (pure read over manifest bytes and the active install record)"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/projects.py",
