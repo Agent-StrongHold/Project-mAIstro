@@ -1,18 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MessageCircle, X } from "lucide-react";
+import { AGENT_PROMPT_EVENT } from "../lib/addonLibrary";
 import { ApiError, apiGet, apiPost, fallbackMessage } from "../lib/api";
 import { randomId } from "../lib/ids";
 import type { Message } from "../lib/chatUi";
-import type { ChatSessionDetail, ChatSessionSummary, ChatStreamFrame } from "../lib/chatSessions";
+import type {
+  ChatSessionDetail,
+  ChatSessionKind,
+  ChatSessionSummary,
+  ChatStreamFrame,
+} from "../lib/chatSessions";
 import {
   fetchModelsCatalog,
   openChatStream,
   sessionsListPath,
 } from "../lib/chatSessions";
+import { regionTitle } from "../lib/composition";
+import { fetchDecisionStaging, type DecisionStagingSnapshot } from "../lib/decisionRouting";
+import { DecisionStagingBadge } from "./DecisionStagingBadge";
+import { isFrameForActiveContext, shouldSubmitComposerKey } from "../lib/dictation";
 import { useWorkspaces } from "../context/WorkspaceContext";
+import { useWorksurfaceContext } from "../lib/worksurfaceState";
 
 /**
- * Persistent Workspace Agent shell surface (#2549, Slice B).
+ * Persistent Workshop Agent shell surface (#2549, Slice B).
  *
  * One conversation-first agent dock mounted ONCE in AppShell, so it renders on
  * every page (Home, Chat, Goals, Attention, Approvals, Design Studio, DAG
@@ -41,9 +52,22 @@ import { useWorkspaces } from "../context/WorkspaceContext";
  * dead toggle whose `aria-expanded` claims a surface that never renders.
  */
 
-// Dedicated durable session title so the dock's transcript is identifiable in
-// the same session store the Chat page lists.
-const DOCK_SESSION_TITLE = "Workspace Agent";
+// The dock's transcript is identified by the server-side session `kind`, set
+// once at creation — never by title, which any user-created session can share.
+// The title is display only, so the Chat page list still names the transcript.
+const DOCK_SESSION_KIND: ChatSessionKind = "workspace_agent";
+const DOCK_SESSION_TITLE = "Workshop Agent";
+
+function transcriptTurns(detail: ChatSessionDetail): Message[] {
+  return detail.messages
+    .filter((m) => m.role === "user" || m.role === "assistant")
+    .map((m) => ({
+      id: m.id,
+      role: m.role as Message["role"],
+      content: m.content,
+      timestamp: m.timestamp ? new Date(m.timestamp) : new Date(),
+    }));
+}
 
 // Keep the request payload bounded — mirrors Chat.tsx's HISTORY_LIMIT.
 const HISTORY_LIMIT = 20;
@@ -57,11 +81,24 @@ function generateId() {
 /** The conversation half. Remounted per active Workspace (`key=` below), so a
  * Workspace switch is an unmount — no effect-body reset, and any in-flight
  * stream aborts in cleanup. */
-function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
+function WorkspaceAgentConversation({
+  workspaceId,
+  initialPrompt,
+  onPromptConsumed,
+}: {
+  workspaceId: string;
+  initialPrompt?: string | null;
+  onPromptConsumed?: () => void;
+}) {
+  const { active: worksurface } = useWorksurfaceContext();
   const [model, setModel] = useState("");
+  const [modelsLoaded, setModelsLoaded] = useState(false);
+  const [staging, setStaging] = useState<DecisionStagingSnapshot | null>(null);
   const [session, setSession] = useState<ChatSessionSummary | null>(null);
   const [turns, setTurns] = useState<Message[]>([]);
   const [input, setInput] = useState("");
+  const [pinnedText, setPinnedText] = useState("");
+  const invalidPin = pinnedText.length > 4096 || (pinnedText !== "" && !pinnedText.trim());
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -70,12 +107,19 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
   const abortRef = useRef<AbortController | null>(null);
   const epochRef = useRef(0);
   const sendInFlightRef = useRef(false);
+  const composingRef = useRef(false);
+  const worksurfaceRef = useRef(worksurface);
+  useEffect(() => {
+    worksurfaceRef.current = worksurface;
+  }, [worksurface]);
 
   // Model catalog: first entry, same resolution as the Chat page.
   useEffect(() => {
+    let cancelled = false;
     fetchModelsCatalog()
       .then((res) => res.json())
       .then((data) => {
+        if (cancelled) return;
         const arr = Array.isArray(data) ? data : data.models || data.data || [];
         const list = arr
           .map((m: { id?: string; name?: string } | string) =>
@@ -84,8 +128,29 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
           .filter(Boolean);
         if (list.length > 0) setModel(list[0]);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setModelsLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchDecisionStaging(workspaceId)
+      .then((snap) => {
+        if (cancelled) return;
+        setStaging(snap);
+      })
+      .catch(() => {
+        if (!cancelled) setStaging(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceId]);
 
   useEffect(() => {
     // Unmount (or Workspace switch via remount) kills any in-flight stream.
@@ -105,23 +170,14 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
           sessionsListPath(workspaceId),
         );
         if (cancelled || epochRef.current !== generation) return;
-        const existing = list.find((s) => s.title === DOCK_SESSION_TITLE);
+        const existing = list.find((s) => s.kind === DOCK_SESSION_KIND);
         if (existing) {
           // Hydrate the transcript from durable truth.
           const detail = await apiGet<ChatSessionDetail>(
             `/v1/chat/sessions/${encodeURIComponent(existing.id)}`,
           );
           if (cancelled || epochRef.current !== generation) return;
-          setTurns(
-            detail.messages
-              .filter((m) => m.role === "user" || m.role === "assistant")
-              .map((m) => ({
-                id: m.id,
-                role: m.role as Message["role"],
-                content: m.content,
-                timestamp: m.timestamp ? new Date(m.timestamp) : new Date(),
-              })),
-          );
+          setTurns(transcriptTurns(detail));
           // Publish session and hydrated turns together (#review: the composer
           // must not enable against the initial empty `turns` array — a send
           // here would omit all conversation history, and the later
@@ -131,13 +187,18 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
           const created = await apiPost<ChatSessionDetail>("/v1/chat/sessions", {
             title: DOCK_SESSION_TITLE,
             workspace_id: workspaceId,
+            kind: DOCK_SESSION_KIND,
           });
           if (cancelled || epochRef.current !== generation) return;
+          // The server may adopt this user's pre-`kind` dock transcript here
+          // (one-time migration), so hydrate whatever history it returns.
+          setTurns(transcriptTurns(created));
           setSession({
             id: created.id,
             user_id: created.user_id,
             workspace_id: created.workspace_id,
             title: created.title,
+            kind: created.kind,
             message_count: created.messages.length,
             updated_at: created.updated_at,
           });
@@ -147,7 +208,7 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
         if (cancelled || epochRef.current !== generation) return;
         setSession(null);
         setTurns([]);
-        setLoadError(e instanceof ApiError ? e.message : "Couldn't open the Workspace Agent.");
+        setLoadError(e instanceof ApiError ? e.message : "Couldn't open the Workshop Agent.");
       }
     })();
     return () => {
@@ -163,7 +224,7 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
     async (text: string) => {
       const trimmed = text.trim();
       if (
-        !trimmed ||
+        !trimmed || invalidPin ||
         busy ||
         sendInFlightRef.current ||
         !session ||
@@ -212,18 +273,46 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
         );
       };
 
+      const activeWs = worksurfaceRef.current;
+      const scopedWs = activeWs && activeWs.workspaceId === workspaceId ? activeWs : null;
+      const originProject = scopedWs?.projectId ?? null;
+      const originView = scopedWs?.viewId ?? null;
+      const requestId = `dock-${generateId().slice(0, 12)}`;
+      const selectedRegion = scopedWs
+        ? scopedWs.regions.find((r) => scopedWs.selectedInstanceIds.includes(r.id))
+        : undefined;
+
       try {
         const res = await openChatStream(
           {
             model,
             messages: outbound,
+            ...(pinnedText ? { pinned_text: pinnedText } : {}),
             workspace_id: workspaceId,
             session_id: sessionId,
+            project_id: originProject ?? undefined,
+            view_id: originView ?? undefined,
+            request_id: requestId,
             turn_id: generateId(),
+            worksurface_context: scopedWs
+              ? {
+                  workspace_id: workspaceId,
+                  project_id: scopedWs.projectId,
+                  view_id: scopedWs.viewId,
+                  layout_revision: scopedWs.layoutRevision,
+                  selection_ref: selectedRegion?.id,
+                  selection_label: selectedRegion ? regionTitle(selectedRegion) : undefined,
+                  request_id: requestId,
+                  input_mode: "text",
+                }
+              : undefined,
           },
           abort.signal,
         );
-        if (!res.ok || !res.body) throw new Error(fallbackMessage(res.status));
+        if (!res.ok || !res.body) {
+          if (res.status === 409 && pinnedText) throw new Error('This brief interview cannot use pinned context. Remove the pin to continue the interview.');
+          throw new Error(fallbackMessage(res.status));
+        }
 
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
@@ -245,6 +334,26 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
             try {
               evt = JSON.parse(payload) as ChatStreamFrame;
             } catch {
+              continue;
+            }
+            const cur = worksurfaceRef.current;
+            if (
+              originProject &&
+              !isFrameForActiveContext(
+                evt.context,
+                {
+                  workspaceId,
+                  projectId: cur?.projectId ?? null,
+                  viewId: cur?.viewId ?? null,
+                },
+                {
+                  workspaceId,
+                  projectId: originProject,
+                  viewId: originView,
+                },
+              )
+            ) {
+              // Late frame from an earlier Project/view — do not bind to new view (#2809 AC3).
               continue;
             }
             if (evt.type === "status") {
@@ -280,6 +389,7 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
               });
             } else if (evt.type === "done") {
               gotContent = true;
+              setPinnedText("");
               patchAssistant((m) => ({
                 ...m,
                 status: undefined,
@@ -313,21 +423,35 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
         if (epochRef.current === epoch) setBusy(false);
       }
     },
-    [busy, model, session, turns, workspaceId],
+    [busy, invalidPin, model, pinnedText, session, turns, workspaceId],
   );
 
   const canCompose = Boolean(session && model && !loadError);
+
+  useEffect(() => {
+    if (!initialPrompt) return;
+    const timer = window.setTimeout(() => {
+      if (canCompose && !busy) {
+        onPromptConsumed?.();
+        void send(initialPrompt);
+      } else if (session && modelsLoaded && !model) {
+        setInput(initialPrompt);
+        onPromptConsumed?.();
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [initialPrompt, canCompose, busy, session, modelsLoaded, model, send, onPromptConsumed]);
 
   return (
     <div
       className="agent-dock-conversation"
       role="complementary"
-      aria-label="Workspace Agent"
+      aria-label="Workshop Agent"
       data-testid="workspace-agent-dock"
     >
       {!loadError && !session && (
         <div className="agent-dock-status" role="status" style={{ padding: "10px 12px" }}>
-          Opening the Workspace Agent…
+          Opening the Workshop Agent…
         </div>
       )}
       {loadError && (
@@ -337,10 +461,28 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
       )}
       {session && (
         <>
-          <div className="agent-dock-messages" role="log" aria-live="polite" aria-label="Workspace Agent messages">
+          {staging && <DecisionStagingBadge staging={staging} />}
+          {worksurface && worksurface.workspaceId === workspaceId && (
+            <div className="agent-dock-context-bar" data-testid="agent-dock-worksurface-context">
+              <span>
+                Context: {worksurface.projectName} &#8250; {worksurface.viewTitle} &#183; rev{" "}
+                {worksurface.layoutRevision}
+              </span>
+              {worksurface.selectedInstanceIds.length > 0 && (
+                <button
+                  type="button"
+                  className="worksurface-chip-clear"
+                  onClick={worksurface.onClearSelection}
+                >
+                  Clear focus
+                </button>
+              )}
+            </div>
+          )}
+          <div className="agent-dock-messages" role="log" aria-live="polite" aria-label="Workshop Agent messages">
             {turns.length === 0 && (
               <div className="agent-dock-empty" role="status">
-                Ask your Workspace Agent anything — workspace ops, workflows, runs, approvals.
+                Ask your Workshop Agent anything — workspace ops, workflows, runs, approvals.
               </div>
             )}
             {turns.map((turn) => (
@@ -362,12 +504,31 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
                 {turn.content && (
                   <div className="agent-dock-bubble" style={{ whiteSpace: "pre-wrap" }}>
                     {turn.content}
+                    <button type="button" disabled={busy} onClick={() => {
+                      const selection = window.getSelection();
+                      const excerpt = selection?.toString();
+                      setPinnedText(excerpt && turn.content.includes(excerpt) ? excerpt : turn.content);
+                    }}>Pin passage for next request</button>
                   </div>
                 )}
               </div>
             ))}
             <div ref={listEndRef} />
           </div>
+          <details>
+            <summary>{pinnedText ? 'Pinned by you · next request' : 'Pin text to the next request'}</summary>
+            <label htmlFor="agent-dock-pinned-passage">Required passage (up to 4,096 characters)
+              <textarea
+                id="agent-dock-pinned-passage"
+                aria-label="Required passage (up to 4,096 characters)"
+                value={pinnedText}
+                disabled={busy}
+                onChange={e => setPinnedText(e.target.value)}
+              />
+            </label>
+            {invalidPin && <p role="alert">Enter a nonblank passage of at most 4,096 characters. Nothing will be truncated.</p>}
+            <button type="button" disabled={busy || !pinnedText} onClick={() => setPinnedText('')}>Remove pin</button>
+          </details>
           <form
             className="agent-dock-composer"
             onSubmit={(e) => {
@@ -380,11 +541,17 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
               rows={1}
               value={input}
               disabled={!canCompose || busy}
-              placeholder={canCompose ? "Message your Workspace Agent…" : "Workspace Agent unavailable"}
-              aria-label="Message the Workspace Agent"
+              placeholder={canCompose ? "Message your Workshop Agent…" : "Workshop Agent unavailable"}
+              aria-label="Message the Workshop Agent"
               onChange={(e) => setInput(e.target.value)}
+              onCompositionStart={() => {
+                composingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                composingRef.current = false;
+              }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (shouldSubmitComposerKey(e, composingRef.current)) {
                   e.preventDefault();
                   void send(input);
                 }
@@ -393,8 +560,8 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
             <button
               type="submit"
               className="agent-dock-send"
-              disabled={!canCompose || busy || !input.trim()}
-              aria-label="Send to Workspace Agent"
+              disabled={!canCompose || busy || invalidPin || !input.trim()}
+              aria-label="Send to Workshop Agent"
             >
               →
             </button>
@@ -408,7 +575,24 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
 export function WorkspaceAgentDock() {
   const { activeWorkspaceId } = useWorkspaces();
   const [open, setOpen] = useState(false);
+  const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const onPrompt = (event: Event) => {
+      const detail = (event as CustomEvent<{ prompt?: string }>).detail;
+      const text = typeof detail?.prompt === "string" ? detail.prompt.trim() : "";
+      if (text) setPendingPrompt(text);
+      setOpen(true);
+      setTimeout(() => {
+        document
+          .querySelector<HTMLTextAreaElement>(".agent-dock-composer textarea")
+          ?.focus();
+      }, 0);
+    };
+    window.addEventListener(AGENT_PROMPT_EVENT, onPrompt);
+    return () => window.removeEventListener(AGENT_PROMPT_EVENT, onPrompt);
+  }, []);
 
   // Keyboard journeys: Escape closes the panel and restores focus to the
   // launcher; the launcher toggles with Enter/Space natively (real <button>).
@@ -425,6 +609,8 @@ export function WorkspaceAgentDock() {
     launcherRef.current?.focus();
   }, []);
 
+  const clearPendingPrompt = useCallback(() => setPendingPrompt(null), []);
+
   return (
     <div className="agent-dock" data-testid="workspace-agent-dock-root" onKeyDown={onKeyDown}>
       {open && (
@@ -435,16 +621,21 @@ export function WorkspaceAgentDock() {
         // switch and the in-flight stream aborts in cleanup.
         <WorkspaceAgentDockPanel onClose={close}>
           {activeWorkspaceId ? (
-            <WorkspaceAgentConversation key={activeWorkspaceId} workspaceId={activeWorkspaceId} />
+            <WorkspaceAgentConversation
+              key={activeWorkspaceId}
+              workspaceId={activeWorkspaceId}
+              initialPrompt={pendingPrompt}
+              onPromptConsumed={clearPendingPrompt}
+            />
           ) : (
             <div
               className="agent-dock-conversation"
               role="complementary"
-              aria-label="Workspace Agent"
+              aria-label="Workshop Agent"
               data-testid="workspace-agent-dock"
             >
               <div className="agent-dock-empty" role="status">
-                No workspace selected — the Workspace Agent works inside your active Workspace.
+                No workspace selected — the Workshop Agent works inside your active Workspace.
                 Create or select a Workspace, then ask here.
               </div>
             </div>
@@ -469,7 +660,7 @@ export function WorkspaceAgentDock() {
             }, 0);
           }
         }}
-        title="Workspace Agent"
+        title="Workshop Agent"
       >
         <MessageCircle size={16} strokeWidth={1.5} aria-hidden />
         <span>Agent</span>
@@ -490,13 +681,13 @@ function WorkspaceAgentDockPanel({
       <div className="agent-dock-header">
         <span className="agent-dock-title">
           <MessageCircle size={14} strokeWidth={1.5} aria-hidden />
-          Workspace Agent
+          Workshop Agent
         </span>
         <button
           type="button"
           className="agent-dock-close"
           onClick={onClose}
-          aria-label="Close Workspace Agent"
+          aria-label="Close Workshop Agent"
         >
           <X size={14} aria-hidden />
         </button>

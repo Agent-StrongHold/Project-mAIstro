@@ -10,6 +10,9 @@ resulting practice signal can never enter external-evaluation scoring
 from __future__ import annotations
 
 import hashlib
+import inspect
+import json
+from dataclasses import FrozenInstanceError
 
 import pytest
 
@@ -28,6 +31,7 @@ from maistro_evolve.curriculum import (
     Curriculum,
     CurriculumItem,
     GateOutcome,
+    _run_check,
     content_digest,
     generate_curriculum,
     validate_challenge,
@@ -563,3 +567,168 @@ class TestProvenanceRetention:
         for item in curriculum.items:
             assert item.generator_version == "batch-proposer/2"
             assert item.run_refs == ("run:batch-1",)
+
+
+def _fixed_verify(answer: str) -> bool:
+    return answer.strip() == "4"
+
+
+class TestCurriculumExactContracts:
+    @pytest.mark.asyncio
+    async def test_frozen_types_kwonly_signatures_and_non_interned_lookups(self) -> None:
+        for fn, param in (
+            (validate_challenge, "solver"),
+            (_run_check, "expect"),
+            (Curriculum.submit, "solver"),
+            (generate_curriculum, "solver"),
+        ):
+            assert inspect.signature(fn).parameters[param].kind is inspect.Parameter.KEYWORD_ONLY
+
+        draft = ChallengeDraft(
+            statement="What is 2+2?",
+            acceptance="Exact 4",
+            verify=_fixed_verify,
+            reference_solution="4",
+        )
+        with pytest.raises(FrozenInstanceError):
+            draft.statement = "mutated"  # type: ignore[misc]
+
+        outcome = GateOutcome(gate=GATE_WELL_FORMED, executed=True, passed=True)
+        with pytest.raises(FrozenInstanceError):
+            outcome.passed = False  # type: ignore[misc]
+
+        # More outcomes than len(GATES) must NOT be admitted (`==` vs `>=`).
+        extra_outcomes = tuple(
+            GateOutcome(gate=g, executed=True, passed=True) for g in (*GATES, "extra_gate")
+        )
+        overfull = AdmissionDecision(draft=draft, outcomes=extra_outcomes)
+        assert overfull.admitted is False
+        with pytest.raises(FrozenInstanceError):
+            overfull.outcomes = ()  # type: ignore[misc]
+
+        # Non-interned gate string still resolves via `==` (not `is`).
+        non_interned_gate = "".join(["well_", "formed"])
+        assert overfull.outcome(non_interned_gate) == overfull.outcomes[0]
+
+        decision = await validate_challenge(draft, solver=lambda _d: "4", baseline_answer="0")
+        item = CurriculumItem(id="it-1", draft=draft, validation=decision)
+        with pytest.raises(FrozenInstanceError):
+            item.id = "mutated"  # type: ignore[misc]
+
+    @pytest.mark.asyncio
+    async def test_refusal_outcomes_explicitly_set_passed_false_and_detail(self) -> None:
+        # Non-string acceptance hits `not isinstance(draft.acceptance, str)` without crashing on `.strip()`.
+        bad_acc = ChallengeDraft(
+            statement="Valid statement",
+            acceptance=123,  # type: ignore[arg-type]
+            verify=_fixed_verify,
+            reference_solution="4",
+        )
+        dec_acc = await validate_challenge(bad_acc, solver=lambda _d: "4", baseline_answer="0")
+        wf = dec_acc.outcome(GATE_WELL_FORMED)
+        assert wf is not None and wf.passed is False
+
+        # Missing reference_solution -> passed is False (L232).
+        no_ref = ChallengeDraft(
+            statement="Q", acceptance="A", verify=_fixed_verify, reference_solution=None
+        )
+        dec_no_ref = await validate_challenge(no_ref, solver=lambda _d: "4", baseline_answer="0")
+        ref_out = dec_no_ref.outcome(GATE_REFERENCE_SOLVES)
+        assert ref_out is not None and ref_out.executed is False and ref_out.passed is False
+
+        # Missing baseline_answer -> passed is False (L267).
+        valid = ChallengeDraft(
+            statement="Q", acceptance="A", verify=_fixed_verify, reference_solution="4"
+        )
+        dec_no_base = await validate_challenge(valid, solver=lambda _d: "4", baseline_answer=None)
+        base_out = dec_no_base.outcome(GATE_BASELINE_FAILS)
+        assert base_out is not None and base_out.executed is False and base_out.passed is False
+
+        # Solver returning non-string -> passed is False (L293).
+        dec_bad_solver = await validate_challenge(valid, solver=lambda _d: 42, baseline_answer="0")  # type: ignore[arg-type,return-value]
+        sol_out = dec_bad_solver.outcome(GATE_SOLVER_SOLVES)
+        assert sol_out is not None and sol_out.executed is False and sol_out.passed is False
+
+        # Verifier raising -> passed is False (L325).
+        def _boom(_ans: str) -> bool:
+            raise RuntimeError("boom")
+
+        boom_draft = ChallengeDraft(
+            statement="Q", acceptance="A", verify=_boom, reference_solution="4"
+        )
+        dec_boom = await validate_challenge(boom_draft, solver=lambda _d: "4", baseline_answer="0")
+        boom_out = dec_boom.outcome(GATE_REFERENCE_SOLVES)
+        assert boom_out is not None and boom_out.executed is False and boom_out.passed is False
+
+        # Failing check (verdict=False, expect=True) populates exact failure_detail (kills L332 `<` / `<=`).
+        wrong_ref = ChallengeDraft(
+            statement="Q", acceptance="A", verify=_fixed_verify, reference_solution="999"
+        )
+        dec_wrong = await validate_challenge(wrong_ref, solver=lambda _d: "4", baseline_answer="0")
+        wrong_out = dec_wrong.outcome(GATE_REFERENCE_SOLVES)
+        assert wrong_out is not None and wrong_out.passed is False
+        assert wrong_out.detail == "reference solution does not satisfy the verifier"
+
+    @pytest.mark.asyncio
+    async def test_content_digest_unicode_sort_keys_post_init_and_default_rounds(self) -> None:
+        draft = ChallengeDraft(
+            statement="Calculer café 2+2",
+            acceptance="Exact 4",
+            verify=_fixed_verify,
+            reference_solution="4",
+            proposer="proposer-a",
+        )
+        expected_payload = json.dumps(
+            {
+                "statement": draft.statement,
+                "acceptance": draft.acceptance,
+                "reference_solution": draft.reference_solution,
+                "proposer": draft.proposer,
+                "checker": f"{_fixed_verify.__module__}.{_fixed_verify.__qualname__}",
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+        expected_hash = "sha256:" + hashlib.sha256(expected_payload.encode("utf-8")).hexdigest()
+        assert content_digest(draft) == expected_hash
+
+        decision = await validate_challenge(draft, solver=lambda _d: "4", baseline_answer="0")
+        # Distinct equal ChallengeDraft, non-interned provenance, and non-interned content_hash all pass.
+        draft_copy = ChallengeDraft(
+            statement="Calculer café 2+2",
+            acceptance="Exact 4",
+            verify=_fixed_verify,
+            reference_solution="4",
+            proposer="proposer-a",
+        )
+        assert draft_copy == draft and draft_copy is not draft
+        non_interned_prov = "".join(["self-", "generated"])
+        non_interned_hash = "".join([expected_hash[:10], expected_hash[10:]])
+        item = CurriculumItem(
+            id="ok",
+            draft=draft_copy,
+            validation=decision,
+            provenance=non_interned_prov,
+            content_hash=non_interned_hash,
+        )
+        assert item.content_hash == expected_hash
+
+        # Lexicographically GREATER provenance and content_hash must still raise (`!=` vs `<` / `<=`).
+        with pytest.raises(ValueError, match="provenance"):
+            CurriculumItem(id="bad-p", draft=draft, validation=decision, provenance="zzz_invalid")
+        with pytest.raises(ValueError, match="content_hash"):
+            CurriculumItem(
+                id="bad-h", draft=draft, validation=decision, content_hash="zzz_tampered"
+            )
+
+        # generate_curriculum defaults to exact rounds=1 (kills rounds=2 and rounds=0).
+        calls = 0
+
+        def _propose() -> ChallengeDraft:
+            nonlocal calls
+            calls += 1
+            return draft
+
+        curr = await generate_curriculum(_propose, solver=lambda _d: "4", baseline_answer="0")
+        assert calls == 1
+        assert len(curr.items) == 1

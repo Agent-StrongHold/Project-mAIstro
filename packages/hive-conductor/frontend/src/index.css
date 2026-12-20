@@ -57,106 +57,17 @@ button, [role="button"], input, select, textarea {
 a { color: var(--accent); }
 
 .app-shell {
-  display: grid;
-  grid-template-columns: 48px 1fr;
-  min-height: 100vh;
-  /* A whisper of color at the top-left keeps the shell from reading as flat
-     white without ever competing with content -- it's a wash, not a card. */
-  background:
-    radial-gradient(ellipse 1100px 700px at 12% -8%, rgba(37, 99, 235, 0.05), transparent 60%),
-    var(--paper);
-}
-
-.icon-sidebar {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  padding-top: 12px;
-  gap: 2px;
-  border-right: 1px solid var(--rule);
-  background: var(--paper);
-}
-
-.icon-sidebar::before {
-  content: '';
-  display: none;
-}
-
-.nav-icon {
-  width: 36px;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 15px;
-  font-family: var(--mono);
-  color: var(--pencil);
-  background: transparent;
-  border-radius: 5px;
-  border: 1px solid transparent;
-  cursor: pointer;
-  text-decoration: none;
-  transition: all 0.15s;
-}
-
-.nav-icon:hover {
-  color: var(--ink);
-  border-color: var(--honey);
-  background: var(--honey-light);
-}
-
-.nav-icon.active {
-  color: #fff;
-  background: var(--accent-gradient);
-  border: 1px solid transparent;
-  border-radius: 8px;
-  box-shadow: var(--shadow-accent);
-}
-
-/* Label next to each icon — hidden by default (compact sidebar). Shown only
-   when the viewport is wide enough that we can afford to expand the rail. */
-.nav-icon-label {
-  display: none;
-}
-
-/* Expanded sidebar mode: viewport >= 1200px gets icons + labels on a wider
-   rail so the user can read where they're going instead of guessing icons. */
-@media (min-width: 1200px) {
-  .app-shell {
-    grid-template-columns: 168px 1fr;
-  }
-  .icon-sidebar {
-    align-items: stretch;
-    padding: 8px 6px;
-  }
-  .icon-sidebar::before {
-    align-self: center;
-  }
-  .nav-icon {
-    width: auto;
-    height: auto;
-    justify-content: flex-start;
-    padding: 7px 10px;
-    gap: 8px;
-    /* Lose the diamond clip on active so the label remains readable. */
-    clip-path: none !important;
-  }
-  .nav-icon.active {
-    clip-path: none;
-  }
-  .nav-icon-label {
-    display: inline;
-    font-family: var(--sans);
-    font-size: 12px;
-    font-weight: 500;
-    letter-spacing: -0.01em;
-  }
+  min-height: 100vh;
+  background: var(--bloom, var(--paper));
 }
 
 .main-content {
-  padding: 14px 18px;
-  overflow: auto;
-  min-height: 100vh;
+  flex: 1;
+  padding: 20px 28px 36px;
+  overflow-x: clip;
+  min-height: 0;
   position: relative;
 }
 
@@ -518,15 +429,9 @@ a { color: var(--accent); }
 }
 
 @media (max-width: 900px) {
-  .hamburger { display: flex; }
   .drawer { display: flex; }
   .drawer-overlay { display: block; }
-  .app-shell {
-    grid-template-columns: 1fr;
-    grid-template-rows: 1fr;
-  }
-  .icon-sidebar { display: none; }
-  .main-content { padding: 10px 12px; padding-top: 44px; }
+  .main-content { padding: 14px 14px 28px; }
   .grid-2 { grid-template-columns: 1fr; }
   .page-sidebar { min-width: 0; max-width: 100%; width: 100%; }
 }
@@ -569,6 +474,10 @@ a { color: var(--accent); }
    Sources are typed, never colour-only: the tag says it. */
 .brief-panel { margin: 16px 24px 0; padding: 12px 16px; font-size: var(--text-xs); border-radius: var(--radius-md); background: var(--well); border: 1px solid var(--hair); }
 .brief-panel-head { display: flex; justify-content: space-between; gap: 8px; font-weight: 700; margin-bottom: 6px; }
+.brief-panel-lede { margin: 0 0 8px; font-weight: 400; color: var(--meta); line-height: 1.4; }
+.brief-panel-progress { height: 4px; border-radius: 2px; background: var(--hair); margin-bottom: 8px; overflow: hidden; }
+.brief-panel-progress-fill { height: 100%; background: var(--accent); border-radius: 2px; transition: width 0.2s var(--ease); }
+.brief-panel-written { margin-bottom: 6px; }
 .brief-panel-meta { font-family: var(--mono); font-weight: 500; color: var(--meta); }
 .brief-row { display: grid; grid-template-columns: 72px 1fr auto; gap: 8px; padding: 3px 0; align-items: baseline; border-top: 1px solid var(--hair); }
 .brief-row-label { color: var(--meta); }
@@ -720,35 +629,86 @@ input, select, textarea {
   border-bottom: 1px solid var(--rule);
 }
 
-/* M3-B7 (#97): degraded-mode banner. Rendered by DegradedBanner at the top
-   of the app shell whenever /health reports degraded_services; styled as a
-   caution strip so it reads as "operational, with losses", not a crash. */
+/* Calm, dismissible 1-line operating-state strip (#97). */
 .degraded-banner {
-  border: 1px solid var(--danger);
-  border-left-width: 4px;
-  border-radius: 6px;
-  padding: 8px 12px;
-  margin-bottom: 12px;
-  background: color-mix(in srgb, var(--danger) 8%, transparent);
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--ink);
+  max-width: var(--container-max, 1280px);
+  margin: 0 auto 14px;
+  border: 1px solid var(--hair, var(--rule));
+  border-radius: 12px;
+  padding: 7px 12px;
+  background: var(--glass-2, var(--surface));
+  backdrop-filter: blur(var(--blur, 14px));
+  font-family: var(--font-body, var(--sans));
+  font-size: 13px;
+  color: var(--fg-2, var(--ink));
 }
-.degraded-banner-title {
-  font-weight: 700;
-  color: var(--danger);
-  margin-bottom: 4px;
+.degraded-banner-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
-.degraded-banner ul {
-  margin: 0;
-  padding-left: 18px;
+.degraded-banner-icon {
+  color: var(--warn);
+  flex-shrink: 0;
+}
+.degraded-banner-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.degraded-banner-sep {
+  opacity: 0.5;
 }
 .degraded-banner code {
-  font-family: var(--mono);
-  font-weight: 700;
+  font-family: var(--font-mono, var(--mono));
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--well, var(--paper));
+  color: var(--fg, var(--ink));
 }
 .degraded-banner-reason {
-  opacity: 0.85;
+  color: var(--muted, var(--pencil));
+}
+.degraded-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.degraded-banner-link {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+}
+.degraded-banner-link:hover {
+  text-decoration: underline;
+}
+.degraded-banner-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px !important;
+  height: 26px;
+  width: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted, var(--pencil));
+  cursor: pointer;
+}
+.degraded-banner-dismiss:hover {
+  background: var(--hair, var(--rule));
+  color: var(--fg, var(--ink));
 }
 .workspace-tabs-wrap {
   display: flex;

@@ -12,6 +12,9 @@ export type AttemptEvidence = {
   status: string;
   runtime_id: string;
   executor_id: string;
+  started_at?: number | null;
+  finished_at?: number | null;
+  result?: unknown;
   error: string | null;
   cancellation_cause: string | null;
 };
@@ -21,6 +24,9 @@ export type NodeRunEvidence = {
   node_id: string;
   ordinal: number;
   status: string;
+  started_at?: number | null;
+  finished_at?: number | null;
+  result?: unknown;
   error: string | null;
   attempts: AttemptEvidence[];
 };

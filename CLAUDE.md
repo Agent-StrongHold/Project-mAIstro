@@ -11,7 +11,7 @@ container refuses at startup rather than failing later.
 
 ## Architecture
 
-Consolidation **monorepo** (single git repo, `uv` workspace) with 9 Python packages + the hive-conductor app. It is *not* just a library: it **contains** the **Workspaces** product (`packages/hive-conductor` — replacing the legacy Conductor page tree for v1.0) and the canvas ability (`maistro-canvas`), and exposes `maistro-core` for downstream products to import. (Was historically split across sibling repos.)
+Consolidation **monorepo** (single git repo, `uv` workspace) with 11 Python packages + the hive-conductor app. It is *not* just a library: it **contains** the **Workspaces** product (`packages/hive-conductor` — replacing the legacy Conductor page tree for v1.0) and the canvas ability (`maistro-canvas`), and exposes `maistro-core` for downstream products to import. (Was historically split across sibling repos.)
 
 ```
 packages/
@@ -23,6 +23,8 @@ packages/
 ├── maistro-registry/  # ADR/spec registry CLI — walk, validate, lint, link-check for docs
 ├── maistro-rsi/       # Recursive self-improvement: autorun loop, quarantine gate, sandbox
 ├── maistro-design/    # Open Design integration (renderer registry, SSE ingest)
+├── maistro-ext-sdk/   # Extension SDK: manifest schema, packaging helpers
+├── maistro-ext-harness/ # Governed extension install/certification harness CLI
 ├── hive-conductor/    # Agent Conductor app (FastAPI backend + React frontend)
 └── maistro-bootstrap/ # Bootstrap installer and planner
 ```
@@ -154,7 +156,8 @@ uv run ruff format --check .
 uv run mypy packages/maistro-core/src packages/maistro-server/src \
   packages/maistro-turing/src packages/maistro-canvas/src \
   packages/maistro-bootstrap/src packages/maistro-registry/src \
-  packages/maistro-evolve/src packages/maistro-rsi/src packages/maistro-design/src
+  packages/maistro-evolve/src packages/maistro-rsi/src packages/maistro-design/src \
+  packages/maistro-ext-sdk/src packages/maistro-ext-harness/src
 # CI workflows: ci.yml (lint+type+core tests), quality.yml (full ruleset+coverage),
 # security.yml, mutation.yml, registry.yml, cage-guard.yml, formal-conformance{,-nightly}.yml
 
@@ -278,6 +281,10 @@ maistro-engine/
 │   ├── maistro-rsi/             # Recursive self-improvement: autorun loop, quarantine gate, sandbox
 │   │
 │   ├── maistro-design/          # Open Design integration (renderer registry, SSE ingest)
+│   │
+│   ├── maistro-ext-sdk/         # Extension SDK (manifest schema, packaging helpers)
+│   │
+│   ├── maistro-ext-harness/     # Extension install/certification harness CLI
 │   │
 │   ├── maistro-bootstrap/       # Bootstrap installer and planner
 │   │

@@ -12,7 +12,9 @@ refusal-behaviour tests never skip, because they are the guarantee.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
+from dataclasses import FrozenInstanceError
 from datetime import date
 
 import pytest
@@ -178,3 +180,44 @@ class TestMetadata:
         assert meta["generated_from"] == "deadbeef"
         assert meta["filters"]["max_src_files"] == 5
         assert meta["counts"]["admitted"] == 1
+
+
+def test_repo_history_mutation_contracts(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # L103 RepoTask frozen=True
+    task = RepoTask(
+        task_id="t1",
+        repo_state="abc",
+        commit_date="2026-07-01T00:00:00+00:00",
+        issue_text="fix",
+        failing_tests=("test_a",),
+        test_patch="",
+        gold_patch="",
+    )
+    with pytest.raises(FrozenInstanceError):
+        task.task_id = "t2"  # type: ignore[misc]
+
+    # L174 load_repo_tasks keyword-only cutoff
+    assert (
+        inspect.signature(load_repo_tasks).parameters["cutoff"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # L136 available(): non-interned "PENDING_FIRST_GENERATION" -> False (kills is);
+    # value > "PENDING_FIRST_GENERATION" ("zzz...") -> True (kills >=)
+    path = tmp_path / "repo_history_tasks.json"
+    path.write_text('{"tasks": []}', encoding="utf-8")
+    monkeypatch.setattr(repo_history, "_CORPUS", path)
+
+    pending_dyn = "".join(["PENDING_", "FIRST_GENERATION"])
+    monkeypatch.setattr(repo_history, "_CORPUS_SHA256", pending_dyn)
+    ok_pend, _ = repo_history.available()
+    assert ok_pend is False
+
+    monkeypatch.setattr(repo_history, "_CORPUS_SHA256", "z" * 64)
+    ok_gt, _ = repo_history.available()
+    assert ok_gt is True
+
+    # L193 actual != _CORPUS_SHA256 when actual < _CORPUS_SHA256 (pinned="f"*64 -> kills != -> >)
+    monkeypatch.setattr(repo_history, "_CORPUS_SHA256", "f" * 64)
+    with pytest.raises(RepoHistoryUnavailableError, match="does not match its pinned checksum"):
+        load_repo_tasks(cutoff=date(2026, 1, 1))

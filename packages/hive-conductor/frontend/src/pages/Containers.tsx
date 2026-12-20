@@ -69,7 +69,6 @@ export default function Containers() {
         <PageHeader
           title="Containers"
           subtitle={`${running} running · ${containers.length} total — Docker services powering your system${canControl ? "" : " · admin role required for controls"}`}
-          helpHref="/docs#containers"
           actions={<button className="btn" style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => void load()}>refresh</button>}
         />
           <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8 }}>

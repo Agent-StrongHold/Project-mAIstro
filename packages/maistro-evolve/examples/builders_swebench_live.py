@@ -3,7 +3,7 @@
 
 Real pieces, no mocks:
 - maistro_evolve.EvolutionCycle (eval -> battles -> fitness -> cull -> breed -> reflect)
-- maistro_bootstrap builders TurnRunner + LocalWorktreeSandbox (ephemeral git worktree)
+- maistro.builders TurnRunner + LocalWorktreeSandbox (ephemeral git worktree)
 - LLM = `claude` CLI (claude-haiku-4-5) making real tool decisions
 - Scoring = real pytest runs against handwritten tests per SWE-bench sample
 
@@ -33,9 +33,9 @@ sys.path[:0] = [
     str(ROOT / "packages/maistro-bootstrap/src"),
 ]
 
-from maistro_bootstrap.builders.agent_loop import AgentLoopConfig, TurnRunner  # noqa: E402
-from maistro_bootstrap.builders.sandbox import LocalWorktreeSandbox  # noqa: E402
-from maistro_bootstrap.builders.session import BuilderSession  # noqa: E402
+from maistro.builders.agent_loop import AgentLoopConfig, TurnRunner  # noqa: E402
+from maistro.builders.sandbox import LocalWorktreeSandbox  # noqa: E402
+from maistro.builders.session import BuilderSession  # noqa: E402
 from maistro_evolve.benchmarks.datasets import SWEBENCH_SAMPLES  # noqa: E402
 from maistro_evolve.cycle import EvolutionConfig, EvolutionCycle  # noqa: E402
 from maistro_evolve.harness import EvalHarness  # noqa: E402

@@ -3,6 +3,8 @@ coordinator-1..5."""
 
 from __future__ import annotations
 
+import inspect
+
 import pytest
 
 from maistro_rsi.coordinator import (
@@ -12,6 +14,7 @@ from maistro_rsi.coordinator import (
     report_from_cycle_result,
 )
 from maistro_rsi.htr import HypothesisEvidence, HypothesisTree, NodeStatus
+from maistro_rsi.intervention import ObjectiveParked
 
 
 def _report(*, tests_passed=True, won=2, battles=2, improved=True, insight=None) -> ExecutionReport:
@@ -174,3 +177,60 @@ class TestCycleResultBridge:
             assert "maistro_rsi.selfbranch" not in sys.modules
         finally:
             sys.modules.update(saved)
+
+
+@pytest.mark.asyncio
+async def test_coordinator_mutation_contracts() -> None:
+    # L105 keyword-only policy param (*, vs /,)
+    assert (
+        inspect.signature(HtrCoordinator.__init__).parameters["policy"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    class _Cfg:
+        stall_threshold = 1
+
+    class _Tracker:
+        consecutive_non_improving = 1
+
+    class _StubPolicy:
+        def __init__(self, *, should_stall: bool, park: bool = False) -> None:
+            self.config = _Cfg()
+            self.tracker = _Tracker()
+            self._should_stall = should_stall
+            self._park = park
+            self.intervene_calls = 0
+
+        def observe_post_intervention_cycle(self, tree: HypothesisTree, improved: bool) -> None:
+            return None
+
+        def observe(self, improved: bool) -> bool:
+            return self._should_stall
+
+        async def intervene(self, tree: HypothesisTree, node_id: str) -> object:
+            self.intervene_calls += 1
+            if self._park:
+                raise ObjectiveParked("parked-now", interventions=())
+            return f"int-{node_id}"
+
+    async def _exec(_ctx: HtrContext) -> ExecutionReport:
+        return _report(improved=False)
+
+    # L160 if self._policy.observe(...): False does NOT intervene, True DOES intervene
+    t_no = HypothesisTree("h0")
+    p_no = _StubPolicy(should_stall=False)
+    res_no = await HtrCoordinator(t_no, _exec, policy=p_no).run(1, lambda _c: "next")  # type: ignore[arg-type]
+    assert p_no.intervene_calls == 0 and res_no.interventions == []
+
+    t_yes = HypothesisTree("h0")
+    p_yes = _StubPolicy(should_stall=True)
+    res_yes = await HtrCoordinator(t_yes, _exec, policy=p_yes).run(1, lambda _c: "next")  # type: ignore[arg-type]
+    assert p_yes.intervene_calls == 1 and len(res_yes.interventions) == 1
+
+    # L170 except ObjectiveParked as exc: attaches executed steps before re-raising
+    t_park = HypothesisTree("h0")
+    root_id = t_park.pending()[0].id
+    p_park = _StubPolicy(should_stall=True, park=True)
+    with pytest.raises(ObjectiveParked) as exc_info:
+        await HtrCoordinator(t_park, _exec, policy=p_park).run(1, lambda _c: "next")  # type: ignore[arg-type]
+    assert exc_info.value.steps == (root_id,)

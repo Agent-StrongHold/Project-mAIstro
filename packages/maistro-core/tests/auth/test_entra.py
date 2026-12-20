@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
 from typing import Any
 
 import httpx
@@ -152,3 +153,32 @@ def test_email_or_upn_changes_do_not_participate_in_entra_identity_key() -> None
 
     assert first == second
     assert first.subject == f"{TENANT}:{OBJECT}"
+
+
+@pytest.mark.asyncio
+async def test_entra_mutation_hardening_boundaries() -> None:
+    # Frozen EntraIdentityKey
+    key = EntraIdentityKey(tenant_id=TENANT, object_id=OBJECT)
+    with pytest.raises(FrozenInstanceError):
+        key.tenant_id = OTHER_TENANT  # type: ignore[misc]
+
+    # Non-string truthy claims (int and bytes) fail closed with OAuthTokenValidationError,
+    # not TypeError (UUID(b"...") raises TypeError if the isinstance(value, str) guard is bypassed).
+    with pytest.raises(OAuthTokenValidationError, match="valid tid claim"):
+        EntraIdentityKey.from_claims({"tid": 12345, "oid": OBJECT})
+    with pytest.raises(OAuthTokenValidationError, match="valid tid claim"):
+        EntraIdentityKey.from_claims({"tid": TENANT.encode("ascii"), "oid": OBJECT})
+
+    # EntraIdTokenVerifier.__init__ is keyword-only
+    with pytest.raises(TypeError):
+        EntraIdTokenVerifier(TENANT)  # type: ignore[misc]
+
+    # Lexicographically smaller foreign tenant ("1111..." < "aaaa...") is also rejected
+    verifier = EntraIdTokenVerifier(
+        tenant_id=OTHER_TENANT,
+        delegate=StubVerifier({"sub": "x", "tid": TENANT, "oid": OBJECT}),
+    )
+    config = build_entra_provider_config(tenant_id=OTHER_TENANT, client_id=CLIENT)
+    async with httpx.AsyncClient() as http:
+        with pytest.raises(OAuthTokenValidationError, match="tenant is not admitted"):
+            await verifier.verify("verified-upstream", config, http, "nonce")

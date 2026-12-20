@@ -491,6 +491,17 @@ jobs:
           # steps above migrated. Same contract: under MAISTRO_REQUIRE_PG_LEGS
           # a missing DSN is a red job, not a silent skip.
           uv run pytest packages/hive-conductor/backend/tests/test_schedule_projection_authority.py -v --tb=short
+      # #2677 + #2678: real PostgreSQL 17/18 proof of durable Attempt
+      # reclamation after process death (SIGKILL) and bounded lease-lapse
+      # execution fencing under a blocked renewal + competing reclaim.
+      # MAISTRO_REQUIRE_PG_LEGS turns a missing DSN or asyncpg into a hard
+      # failure rather than a silent skip.
+      - name: Abandoned Attempt reclamation and lease-lapse fencing on real PostgreSQL
+        env:
+          MAISTRO_REQUIRE_PG_LEGS: "1"
+        run: |
+          uv run pytest packages/maistro-server/tests/test_abandoned_attempt_recovery_postgres.py \
+            packages/maistro-core/tests/runs/test_lease_lapse_postgres.py -v --tb=short
 
   object-storage:
     needs: workflow-lint
@@ -850,17 +861,19 @@ jobs:
       # the kata live suites below it are the next consumers.
       #
       # The bootstrap workspace member ships in the root `bootstrap` extra,
-      # not the default dependency set — a bare `uv run` here syncs without
-      # it and the proof dies on ModuleNotFoundError before reaching the
-      # selector (observed on CI: run 44029080504, jobs 133856475787 and
-      # 133845373917). `--extra bootstrap` pins the env this step needs.
+      # not the default dependency set. While the adapter was a bootstrap
+      # module, a bare `uv run` here synced without it and the proof died on
+      # ModuleNotFoundError before reaching the selector (observed on CI: run
+      # 44029080504, jobs 133856475787 and 133845373917). The adapter now
+      # lives in core (`maistro.builders.container_sandbox`); the extra is
+      # kept so that move leaves this job's environment unchanged.
       - name: No VM backend means the builders adapter refuses (fail-closed proof)
         run: |
           uv run --extra bootstrap python - <<'PY'
           import tempfile
           from pathlib import Path
           from maistro.sandbox import NoSuitableBackendError
-          from maistro_bootstrap.builders.container_sandbox import ContainerBuilderSandbox
+          from maistro.builders.container_sandbox import ContainerBuilderSandbox
           try:
               ContainerBuilderSandbox(Path(tempfile.mkdtemp())).__enter__()
           except NoSuitableBackendError:
@@ -1801,6 +1814,8 @@ jobs:
           node-version: "24"
       - name: Integration scope judges the newest check attempt
         run: node --test tests/ci/integration-scope.test.cjs
+      - name: core.shell boundary gate tests (#2862)
+        run: node --test tests/ci/shell-boundary.test.cjs
       # The check-name contract #162 pins branch protection against. It lives
       # in this job because it is a check about workflow shape, next to the
       # other one — and because a rename is only caught if the gate runs on the

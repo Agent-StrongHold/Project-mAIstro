@@ -159,8 +159,8 @@ def project(
         provider_message_id=str(result.get("provider_message_id") or ""),
         error=redact_error(invocation.error),
         invocation_id=invocation.invocation_id,
-        attempt_id=invocation.attempt_id,
-        effect_scope=invocation.effect_scope or invocation.node_run_id,
+        attempt_id=invocation.attempt_id or "",
+        effect_scope=invocation.effect_scope or invocation.node_run_id or "",
         recorded_at=invocation.finished_at.timestamp()
         if invocation.finished_at is not None
         else invocation.created_at.timestamp(),

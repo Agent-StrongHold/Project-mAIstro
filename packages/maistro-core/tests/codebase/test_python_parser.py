@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from maistro.codebase.python_parser import parse_python_module
+import pytest
+
+from maistro.codebase.python_parser import _is_protocol_base, parse_python_module
 
 
 def test_parses_plain_import() -> None:
@@ -85,3 +87,25 @@ def test_syntax_error_yields_parse_error_without_raising() -> None:
     assert mod.parse_error != ""
     assert mod.imports == ()
     assert mod.classes == ()
+
+
+def test_python_parser_mutation_contracts() -> None:
+    # L28: ast.Subscript base (Generic[T]) -> base is "Generic", is_protocol is False
+    # Also "Generic" <= "Protocol" kills L34 Eq_LtE!
+    mod = parse_python_module(
+        "from typing import Generic, TypeVar\nT = TypeVar('T')\nclass Box(Generic[T]):\n    pass\n",
+        module_path="m",
+        file_path="m.py",
+    )
+    box = next(c for c in mod.classes if c.name == "Box")
+    assert box.bases == ("Generic",)
+    assert box.is_protocol is False
+
+    # L34 Eq_Is: non-interned "Protocol" string still matches == "Protocol"
+    non_interned_proto = "".join(["Pro", "tocol"])
+    assert _is_protocol_base(non_interned_proto) is True
+    assert _is_protocol_base("Generic") is False
+
+    # L37: *, -> /, (passing module_path and file_path positionally must raise TypeError)
+    with pytest.raises(TypeError):
+        parse_python_module("x = 1\n", "m", "m.py")  # type: ignore[misc]

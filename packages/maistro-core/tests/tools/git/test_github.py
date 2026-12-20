@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import inspect
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+import maistro.tools.git.github as github_mod
 from maistro.tools.git.github import (
     _MAX_ISSUE_BODY,
     _MAX_PR_BODY,
@@ -250,3 +253,58 @@ class TestListIssues:
         assert len(result) == 2
         assert result[0]["number"] == 1
         assert result[1]["number"] == 2
+
+    @pytest.mark.asyncio
+    async def test_github_constants_defaults_negative_codes_continue_and_200_char_truncation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert _MAX_PR_BODY == 4000
+        assert _MAX_REVIEW_BODY == 1000
+        assert _MAX_ISSUE_BODY == 1000
+        assert inspect.signature(_run_gh).parameters["timeout"].default == 30
+        assert inspect.signature(list_issues).parameters["limit"].default == 10
+
+        # Missing additions/deletions default to 0, and non-dict review uses continue (not break)
+        proj = _project_pr(
+            {
+                "files": [{"path": "x.py"}],
+                "reviews": [
+                    "bad-entry",
+                    {"author": {"login": "alice"}, "state": "APPROVED", "body": "ok"},
+                ],
+            }
+        )
+        assert proj["changed_files"] == [{"path": "x.py", "additions": 0, "deletions": 0}]
+        assert proj["reviews"] == [{"author": "alice", "state": "APPROVED", "body": "ok"}]
+
+        # Negative exit code (-1) and positive non-zero (1) are treated as failure even with valid JSON
+        with patch(
+            "maistro.tools.git.github._run_gh", new=AsyncMock(return_value=(-1, '[{"number": 1}]'))
+        ):
+            assert (await create_pr("o/r", "b", "t", "body"))["success"] is False
+            assert await get_pr("o/r", 1) == {"error": '[{"number": 1}]'}
+            assert await list_issues("o/r") == []
+        with patch(
+            "maistro.tools.git.github._run_gh", new=AsyncMock(return_value=(1, '[{"number": 1}]'))
+        ):
+            assert await list_issues("o/r") == []
+
+        # Exact 200-char truncation in return errors and logger.warning calls
+        logged: list[dict[str, Any]] = []
+        monkeypatch.setattr(
+            github_mod.logger, "warning", lambda event, **kw: logged.append({"event": event, **kw})
+        )
+        long_bad = "X" * 250
+        with patch("maistro.tools.git.github._run_gh", new=AsyncMock(return_value=(0, long_bad))):
+            pr_err = await get_pr("o/r", 7)
+            assert pr_err["error"] == f"Invalid JSON from gh: {'X' * 200}"
+            assert logged[-1]["output"] == "X" * 200
+
+            await list_issues("o/r")
+            assert logged[-1]["output"] == "X" * 200
+
+        long_list = "[" + ",".join(["1"] * 130) + "]"
+        assert len(long_list) > 205
+        with patch("maistro.tools.git.github._run_gh", new=AsyncMock(return_value=(0, long_list))):
+            shape_err = await get_pr("o/r", 8)
+            assert shape_err["error"] == f"Unexpected gh output shape: {long_list[:200]}"

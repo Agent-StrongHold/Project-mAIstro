@@ -82,8 +82,39 @@ class TestPrecedenceOrder:
 
         verdict = await engine.check(_decision())
 
+        assert verdict.ok is False
         assert verdict.conflict_layer == Authority.PRIOR_POLICY
         assert verdict.conflict_ref == "PRIOR-1"
+
+    @pytest.mark.asyncio
+    async def test_conformance_mutation_contracts(self) -> None:
+        # L28: keyword-only constructor parameters
+        with pytest.raises(TypeError):
+            ConformanceEngine(())  # type: ignore[misc]
+
+        # L46 (irrelevant invariant first -> continue, not break)
+        # L52 (passing invariant second -> continue, not break)
+        irrelevant = Invariant(
+            id="INV-OTHER",
+            authority_ref="ADR-0",
+            action="delete",
+            scope="*",
+            checker=lambda c: False,
+        )
+        passing = Invariant(
+            id="INV-PASS", authority_ref="ADR-1", action="deploy", scope="*", checker=lambda c: True
+        )
+        failing = Invariant(
+            id="INV-FAIL",
+            authority_ref="ADR-2",
+            action="deploy",
+            scope="*",
+            checker=lambda c: False,
+        )
+        engine = ConformanceEngine(adr_invariants=(irrelevant, passing, failing))
+        verdict = await engine.check(_decision())
+        assert verdict.ok is False
+        assert verdict.conflict_ref == "ADR-2"
 
     @pytest.mark.asyncio
     async def test_clean_candidate_passes(self) -> None:

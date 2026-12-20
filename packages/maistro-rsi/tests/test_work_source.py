@@ -8,7 +8,11 @@ item's scope, and never closes an item without evidence.
 
 from __future__ import annotations
 
+import inspect
+from dataclasses import FrozenInstanceError
+
 import pytest
+import structlog.testing
 
 from maistro.backlog.agent_surface import AgentBacklogSurface, AgentSurfaceError
 from maistro.backlog.model import BacklogItemStatus
@@ -285,3 +289,79 @@ def test_objective_instruction_is_deterministic():
     assert objective_instruction(item("T", "D")) == "T\n\nD"
     assert objective_instruction(item("T", "  ")) == "T"
     assert objective_instruction(item("T", "D")) == objective_instruction(item("T", "D"))
+
+
+@pytest.mark.asyncio
+async def test_work_source_mutation_contracts() -> None:
+    # 9x keyword-only parameter contracts
+    for method, param in (
+        (RsiWorkSource.__init__, "history"),
+        (RsiWorkSource.next_objective, "actor"),
+        (RsiWorkSource.record_claim, "run_id"),
+        (RsiWorkSource.record_cycle_evidence, "run_id"),
+        (RsiWorkSource.record_discovered_work, "child_item_ids"),
+        (RsiWorkSource.propose_discovered_work, "actor"),
+        (RsiWorkSource.release, "actor"),
+        (RsiWorkSource.close, "actor"),
+        (RsiWorkSource._record_optional, "note"),
+    ):
+        assert inspect.signature(method).parameters[param].kind is inspect.Parameter.KEYWORD_ONLY
+
+    # L72 SourcedObjective frozen=True
+    store = InMemoryBacklogStore()
+    await _seed(store, "eng-mut-1", "Task 1")
+    await _seed(store, "eng-mut-2", "Task 2")
+    source = _source(store)  # unwired history so _record_optional logs notes
+    s1 = await source.next_objective(actor="rsi-campaign", workspace_id=WS)
+    assert s1 is not None
+    with pytest.raises(FrozenInstanceError):
+        s1.item_id = "other"  # type: ignore[misc]
+
+    # L173 record_claim note with run_id and without run_id
+    with structlog.testing.capture_logs() as cap_claim:
+        await source.record_claim(s1, run_id="run-99")
+        await source.record_claim(s1, run_id=None)
+    notes = [
+        e.get("note") for e in cap_claim if e.get("event") == "rsi_work_source_history_unwired"
+    ]
+    assert notes == ["claim taken for canonical Run run-99", "claim taken"]
+
+    # L284/L286 release with reason vs empty reason
+    with structlog.testing.capture_logs() as cap_rel_with:
+        await source.release(s1, actor="rsi-campaign", reason="paused")
+    assert any(
+        e.get("event") == "rsi_work_source_history_unwired"
+        and e.get("note") == "claim released: paused"
+        for e in cap_rel_with
+    )
+    assert any(e.get("event") == "rsi_work_source_released" for e in cap_rel_with)
+
+    s1_again = await source.next_objective(actor="rsi-campaign", workspace_id=WS)
+    assert s1_again is not None
+    with structlog.testing.capture_logs() as cap_rel_no:
+        await source.release(s1_again, actor="rsi-campaign", reason="")
+    assert any(
+        e.get("event") == "rsi_work_source_history_unwired" and e.get("note") == "claim released"
+        for e in cap_rel_no
+    )
+    assert not any(e.get("event") == "rsi_work_source_released" for e in cap_rel_no)
+
+    # L323 close with empty closure_summary uses default non-empty summary
+    s2 = await source.next_objective(actor="rsi-campaign", workspace_id=WS)
+    assert s2 is not None
+    seen_summaries: list[str] = []
+    orig_close = source._surface.close
+
+    async def _spy_close(*args: object, **kwargs: object) -> object:
+        seen_summaries.append(str(kwargs.get("closure_summary", "")))
+        return await orig_close(*args, **kwargs)  # type: ignore[arg-type]
+
+    source._surface.close = _spy_close  # type: ignore[method-assign]
+    await source.close(
+        s2,
+        actor="rsi-campaign",
+        evidence_refs=("ev-1",),
+        run_id="run-1",
+        closure_summary="",
+    )
+    assert len(seen_summaries) == 1 and "closed by" in seen_summaries[0]

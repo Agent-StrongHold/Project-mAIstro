@@ -13,6 +13,8 @@ import asyncio
 import pytest
 
 from maistro.graph.concurrency import (
+    DEFAULT_LIVE_RESERVED,
+    DEFAULT_MAX_CONCURRENT_LLM_CALLS,
     configure_graph_concurrency,
     get_graph_gate,
     llm_call_permit,
@@ -130,3 +132,29 @@ class TestDefaults:
         stats = get_graph_gate().stats()
         for lane in ("live", "background"):
             assert stats[f"{lane}_reserved"] > 0 or stats["shared_free"] > 0
+
+    def test_default_constants_and_exact_lane_floor_clamping(self):
+        assert DEFAULT_MAX_CONCURRENT_LLM_CALLS == 32
+        assert DEFAULT_LIVE_RESERVED == 4
+
+        # total=5, live_reserved=2 -> shareable=4, live=2, background=min(1, 2)=1, shared_free=2
+        configure_graph_concurrency(max_concurrent_llm_calls=5, live_reserved=2)
+        s5 = get_graph_gate().stats()
+        assert s5["live_reserved"] == 2
+        assert s5["background_reserved"] == 1
+        assert s5["shared_free"] == 2
+
+        # total=3, live_reserved=2 -> shareable=2, live=2, shareable-live=0 -> background=0
+        # Kills shareable - live -> +, &, |, <<, * (all > 0) and shareable - 1 -> - 2 / >> 1
+        configure_graph_concurrency(max_concurrent_llm_calls=3, live_reserved=2)
+        s3 = get_graph_gate().stats()
+        assert s3["live_reserved"] == 2
+        assert s3["background_reserved"] == 0
+        assert s3["shared_free"] == 1
+
+        # total=4, live_reserved=2 -> shareable=3, live=2, 3-2=1 vs 3>>2=0 -> background=1
+        configure_graph_concurrency(max_concurrent_llm_calls=4, live_reserved=2)
+        s4 = get_graph_gate().stats()
+        assert s4["live_reserved"] == 2
+        assert s4["background_reserved"] == 1
+        assert s4["shared_free"] == 1

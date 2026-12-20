@@ -10,7 +10,7 @@ import { expect, test, type Page } from "@playwright/test";
 async function gotoWorkspaceStep(page: Page) {
   await mockBaseline(page);
   await page.goto("/");
-  await expect(page.getByText("🎼 Maistro Conductor")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText("🎼 mAIstro's Workshop")).toBeVisible({ timeout: 10000 });
 }
 
 function mockModels(page: Page, respond: () => { status: number; body: string } | null) {
@@ -50,7 +50,7 @@ async function mockBaseline(page: Page) {
       user_password: { key: "user_password", label: "Daily user password", default: null, required: true },
       hardware_preset: { key: "hardware_preset", label: "Hardware preset", default: "auto", required: false },
       optional_modules: { key: "optional_modules", label: "Optional modules", default: ["crypto_identity"], required: false },
-      conductor_name: { key: "conductor_name", label: "Conductor name", default: "Maistro Conductor", required: false },
+      conductor_name: { key: "conductor_name", label: "Conductor name", default: "mAIstro's Workshop", required: false },
       default_model: { key: "default_model", label: "Router model", default: null, required: false },
     };
     return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ kind: "first_run_questions", questions }) });
@@ -67,7 +67,7 @@ test.describe("Setup wizard — gateway model discovery", () => {
 
     // The wizard seeds the conductor-name default from the served declaration
     // (#443/#2671): the orchestra copy, not the retired branding.
-    await expect(page.locator('input[placeholder="Maistro Conductor"]')).toHaveValue("Maistro Conductor");
+    await expect(page.locator("input[placeholder='mAIstro's Workshop']")).toHaveValue("mAIstro's Workshop");
 
     const status = page.getByTestId("model-discovery-status");
     await expect(status).toContainText("2 models discovered from the gateway");
@@ -75,7 +75,7 @@ test.describe("Setup wizard — gateway model discovery", () => {
     await expect(page.locator("#setup-router-model")).toHaveValue(/gw-(alpha|beta)/);
     // …so no unverified acknowledgement is required and next is enabled.
     await expect(page.getByTestId("unverified-ack")).toHaveCount(0);
-    await page.locator('input[placeholder="Maistro Conductor"]').fill("Test Workspace");
+    await page.locator("input[placeholder='mAIstro's Workshop']").fill("Test Workspace");
     await expect(page.locator("button", { hasText: "next" })).toBeEnabled();
   });
 
@@ -90,7 +90,7 @@ test.describe("Setup wizard — gateway model discovery", () => {
     await expect(page.locator("#setup-router-model")).not.toBeEmpty();
     // …but never as verified state: retry is offered and next stays locked.
     await expect(page.getByTestId("model-retry")).toBeVisible();
-    await page.locator('input[placeholder="Maistro Conductor"]').fill("Test Workspace");
+    await page.locator("input[placeholder='mAIstro's Workshop']").fill("Test Workspace");
     await expect(page.locator("button", { hasText: "next" })).toBeDisabled();
 
     await page.getByTestId("unverified-ack").getByRole("checkbox").check();
@@ -146,7 +146,7 @@ test.describe("Setup wizard — gateway model discovery", () => {
 
     await page.getByTestId("model-manual-toggle").click();
     await expect(page.getByTestId("model-discovery-status")).toContainText("UNVERIFIED");
-    await page.locator('input[placeholder="Maistro Conductor"]').fill("Test Workspace");
+    await page.locator("input[placeholder='mAIstro's Workshop']").fill("Test Workspace");
     await expect(page.locator("button", { hasText: "next" })).toBeDisabled();
 
     await page.getByTestId("unverified-ack").getByRole("checkbox").check();
@@ -174,7 +174,7 @@ test.describe("Setup wizard — gateway model discovery", () => {
     // curated suggestions and from a discovered catalog.
     await expect(page.getByTestId("model-cached-default")).toContainText("stored-default");
     await expect(page.getByTestId("model-retry")).toBeVisible();
-    await page.locator('input[placeholder="Maistro Conductor"]').fill("Test Workspace");
+    await page.locator("input[placeholder='mAIstro's Workshop']").fill("Test Workspace");
     await expect(page.locator("button", { hasText: "next" })).toBeDisabled();
     await page.getByTestId("unverified-ack").getByRole("checkbox").check();
     await expect(page.locator("button", { hasText: "next" })).toBeEnabled();
@@ -190,7 +190,7 @@ test.describe("Setup wizard — gateway model discovery", () => {
     await mockModels(page, () => ({ status: 401, body: JSON.stringify({ detail: "Not authenticated" }) }));
     await gotoWorkspaceStep(page);
 
-    await page.locator('input[placeholder="Maistro Conductor"]').fill("Test Workspace");
+    await page.locator("input[placeholder='mAIstro's Workshop']").fill("Test Workspace");
     await page.getByTestId("unverified-ack").getByRole("checkbox").check();
     await page.locator("button", { hasText: "next" }).click();
     // Hardware step: no presets are served by the bare dev server, so next

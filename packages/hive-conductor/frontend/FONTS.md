@@ -10,7 +10,7 @@ the only third-party origins in the Content-Security-Policy.
 |---|---|---|---|---|
 | Bricolage Grotesque Variable | 5.3.0 | `@fontsource-variable/bricolage-grotesque` (with its `opsz.css` axis) | SIL OFL 1.1 | `--font-display` and `--font-body` of the Workspace design system (`themes/workspace-bridge.css` binds the token to this face); `--sans` and `--hand` resolve to it |
 | JetBrains Mono Variable | 5.3.0 | `@fontsource-variable/jetbrains-mono` | SIL OFL 1.1 | `--font-mono`, the machine register only (ids, seq numbers, budgets); `--mono` resolves to it |
-| Inter Variable | 5.3.0 | `@fontsource-variable/inter` | SIL OFL 1.1 | The inline stacks still on Dashboard, KnowledgeBase and DeckBuilder; leaves with them |
+| Inter Variable | 5.3.0 | `@fontsource-variable/inter` | SIL OFL 1.1 | Legacy inline stacks (Dashboard, KnowledgeBase, DeckBuilder) are retired/migrated (#2274); still imported in `main.tsx` until `offline-assets.spec.ts` drops it |
 
 **Caveat is not shipped.** It was in the Google Fonts request and no rule in
 this tree ever referenced it — four weights fetched on every page load for

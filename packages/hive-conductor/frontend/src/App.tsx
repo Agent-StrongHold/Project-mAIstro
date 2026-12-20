@@ -7,12 +7,16 @@ import { ElevationProvider } from "./components/Elevation";
 import { PermissionBoundary } from "./components/Authorization";
 import { AuthorizationProvider } from "./context/AuthorizationContext";
 import { ProjectProvider } from "./context/ProjectContext";
+import { WorksurfaceProvider } from "./context/WorksurfaceContext";
 import { Onboarding } from "./components/Onboarding";
 import { ToastProvider } from "./components/shared";
 import { claimUiState } from "./lib/uiState";
 // #1420: the startup probes' explicit instrumentation (see lib/rum.ts).
 import { instrumentedGet } from "./lib/rum";
 import { WorkspaceProvider } from "./context/WorkspaceContext";
+import { AppShellSkeleton } from "./components/AppShellSkeleton";
+import { PackageMountGate } from "./components/RequiresPackage";
+import { contributions, type PackageContribution, type PackageRoute } from "./packageRegistry";
 import Login from "./pages/Login";
 import Setup from "./pages/Setup";
 
@@ -31,21 +35,15 @@ const CLI = lazy(() => import("./pages/CLI"));
 const Containers = lazy(() => import("./pages/Containers"));
 const DagBuilder = lazy(() => import("./pages/DagBuilder"));
 const DagRuns = lazy(() => import("./pages/DagRuns"));
-const DesignStudio = lazy(() => import("./pages/DesignStudio"));
-const DeckBuilder = lazy(() => import("./pages/DeckBuilder"));
-const Docs = lazy(() => import("./pages/Docs"));
 const Goals = lazy(() => import("./pages/Goals"));
 const Home = lazy(() => import("./pages/Home"));
 const RSI = lazy(() => import("./pages/RSI"));
 const Memory = lazy(() => import("./pages/Memory"));
-const Missions = lazy(() => import("./pages/Missions"));
 const Quotas = lazy(() => import("./pages/Quotas"));
 const Schedules = lazy(() => import("./pages/Schedules"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Profile = lazy(() => import("./pages/Profile"));
 const Credentials = lazy(() => import("./pages/Credentials"));
-const WorkItems = lazy(() => import("./pages/WorkItems"));
-const KnowledgeBase = lazy(() => import("./pages/KnowledgeBase"));
 // #2553: the canonical Project host — deep links /w/:workspaceId/p/:projectId
 // resolve against the canonical Project store or refuse.
 const ProjectHost = lazy(() => import("./pages/ProjectHost"));
@@ -63,25 +61,28 @@ type UserInfo = {
 const UserCtx = createContext<UserInfo | null>(null);
 export const useUser = () => useContext(UserCtx);
 
-/** Application chrome, painted before the setup/whoami round trip resolves
- * (#1408): the same sidebar-plus-content grid the real shell uses, standing
- * in for what is about to render rather than a sentence on a blank screen.
- * Nothing here is interactive -- it carries no nav labels or real counts,
- * so it never claims to be data the fetch hasn't answered yet. */
-function AppShellSkeleton() {
+// #2862: package-contributed surfaces (Design Studio, Deck Builder, canvas UI)
+// render from src/packageRegistry.ts, never from shell-owned page imports.
+// Each route mounts the package only when the host's optional-router report
+// says every required router is up; otherwise the honest "requires package"
+// state renders instead of the page.
+function PackageRouteElement({
+  contribution,
+  route,
+}: {
+  contribution: PackageContribution;
+  route: PackageRoute;
+}) {
   return (
-    <div className="app-shell" aria-busy="true" aria-label="Loading Maistro Conductor">
-      <div className="icon-sidebar">
-        {Array.from({ length: 6 }, (_, i) => (
-          <div key={i} className="skeleton-nav-icon" />
-        ))}
-      </div>
-      <main className="main-content">
-        <div className="skeleton-block" style={{ width: "40%", height: 22, marginBottom: 18 }} />
-        <div className="skeleton-block" style={{ width: "100%", height: 120, marginBottom: 12 }} />
-        <div className="skeleton-block" style={{ width: "70%", height: 16 }} />
-      </main>
-    </div>
+    <PackageMountGate
+      packageId={contribution.id}
+      packageLabel={contribution.label}
+      requiresRouters={contribution.requires_routers}
+    >
+      <Suspense fallback={<AppShellSkeleton />}>
+        <route.component />
+      </Suspense>
+    </PackageMountGate>
   );
 }
 
@@ -163,8 +164,10 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
               Workspace, so it mounts inside the Workspace context and is
               never a second Workspace selector. */}
           <ProjectProvider>
-            <OnboardingGate />
-            {children}
+            <WorksurfaceProvider>
+              <OnboardingGate />
+              {children}
+            </WorksurfaceProvider>
           </ProjectProvider>
         </WorkspaceProvider>
       </AuthorizationProvider>
@@ -204,7 +207,9 @@ function AppRoutes() {
                   {/* #1049: Attention is the Workspace orchestration inbox
                       (read-only projection). Home links default here. */}
                   <Route path="attention" element={<Attention />} />
-                  <Route path="missions" element={<Missions />} />
+                  {/* #2274 / #82: Missions + WorkItems merged into canonical
+                      Backlog; old URLs redirect without reviving deleted modules. */}
+                  <Route path="missions" element={<Navigate to="/backlog" replace />} />
                   <Route path="backlog" element={<Backlog />} />
                   {/* #2278 / Parity P-1: approvals projection over the same
                       /v1/capabilities/approvals and /v1/hitl/* doors as CLI. */}
@@ -222,13 +227,10 @@ function AppRoutes() {
                   <Route path="skills" element={<Navigate to="/capabilities" replace />} />
                   <Route path="mcp" element={<Navigate to="/capabilities" replace />} />
                   <Route path="topology" element={<Navigate to="/capabilities" replace />} />
-                  <Route path="work-items" element={<WorkItems />} />
-                  <Route path="knowledge" element={<KnowledgeBase />} />
-                  {/* #311 M0 containment lifted: the M2 Deck sanitizer
-                      (lib/deckSanitizer.ts, #752/#873) now sanitizes every
-                      render sink, so the keyboard-complete Deck editor (#769)
-                      is reachable at /decks and from Design Studio. */}
-                  <Route path="decks" element={<DeckBuilder />} />
+                  <Route path="work-items" element={<Navigate to="/backlog" replace />} />
+                  {/* #2274 / #776 / #1047: KnowledgeBase ("Inner Temple") deleted;
+                      old /knowledge URL redirects to canonical Profile. */}
+                  <Route path="knowledge" element={<Navigate to="/profile" replace />} />
                   {/* #1049 MERGE: MessageBoard + OptimizationInbox fold into
                       Attention. Old URLs redirect so bookmarks do not revive
                       the deleted modules. */}
@@ -238,17 +240,26 @@ function AppRoutes() {
                   <Route path="quotas" element={<Quotas />} />
                   <Route path="audit" element={<AuditLog />} />
                   <Route path="cli" element={<CLI />} />
-                  {/* #95: Design Studio is the product, so its deep link is the
-                      product's name. Capability APIs keep their /v1/canvas and
-                      /v1/design namespaces; the UI route namespace is product
-                      identity and does not borrow the Canvas tool's name. The
-                      implementation-era /cli/canvas path survives only as a
-                      compatibility redirect, asserted by
-                      design-studio-truthfulness.spec.ts. */}
-                  <Route path="design-studio" element={<DesignStudio />} />
+                  {/* #2862: package-contributed routes resolve through the
+                      registry, not shell-owned page imports. Design Studio
+                      and Deck Builder belong to the canvas package (its lib
+                      owns the deck sanitizer boundary, #752/#873); when its
+                      routers are not mounted, the shell renders the honest
+                      "requires package" state instead of the page. The Route
+                      elements are produced inline — a component child of
+                      <Routes> is rejected by react-router. */}
+                  {contributions.flatMap((contribution) =>
+                    contribution.routes.map((route) => (
+                      <Route
+                        key={`${contribution.id}:${route.path}`}
+                        path={route.path}
+                        element={<PackageRouteElement contribution={contribution} route={route} />}
+                      />
+                    )),
+                  )}
                   <Route path="cli/canvas" element={<Navigate to="/design-studio" replace />} />
                   <Route path="containers" element={<Containers />} />
-                  <Route path="docs" element={<Docs />} />
+                  {/* #2274: legacy SPA Docs.tsx retired; FastAPI serves /docs API reference. */}
                   {/* #2275 / conductor-411: Evolution is HIDE for v1.0 — no
                       shipped route, no stub claiming availability. The page
                       module stays in-tree for v1.2 restore (#51). Direct
