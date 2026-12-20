@@ -1601,6 +1601,30 @@
       "notes": "Append-only operator decisions (enable/disable/quarantine/release) with actor and reason (M9-I3); the newest row per extension is the durable state that makes quarantines and disables survive restarts. Kept forever on purpose: 'who held this extension, when, and why' is audit evidence the health views and exports surface, and rewriting it would defeat the hold's provenance."
     },
     {
+      "table": "extension_catalog_snapshots",
+      "backends": [
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/extensions/sqlite_catalog_store.py",
+      "data_class": "security_evidence",
+      "retention": "indefinite_by_decision",
+      "deletion_path": null,
+      "issue": "#3022",
+      "notes": "Append-only published catalog snapshot revisions per organization (#979 private seam, #3022 durability): each row freezes one digest-anchored snapshot (entries plus inspected manifest raw bytes) and the payload hashes to its snapshot_sha256 column, so a row edited in place is refused at read time. The newest revision is the current offer; earlier revisions are the audit trail of what was offered for discovery, which the public-catalog slice requires to stay answerable after the offer changes. No UPDATE, no DELETE; kept forever on purpose."
+    },
+    {
+      "table": "extension_public_catalog_snapshots",
+      "backends": [
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/extensions/sqlite_catalog_store.py",
+      "data_class": "security_evidence",
+      "retention": "indefinite_by_decision",
+      "deletion_path": null,
+      "issue": "#3022",
+      "notes": "Append-only curated public catalog publications (#3022): the document text is stored verbatim and re-parsed (digest/signature chain re-run) on read, so a tampered row fails closed instead of serving a snapshot nobody published. The revision history is the auditable provenance of which public snapshot digests were published and when; discovery provenance on opted-in orgs names the digest. No UPDATE, no DELETE; kept forever on purpose."
+    },
+    {
       "table": "usage_event_aggregates",
       "backends": [
         "sqlite"

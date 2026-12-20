@@ -194,6 +194,10 @@ class OrgPolicyBody(BaseModel):
     denied_extensions: list[str] = Field(default_factory=list)
     approved_publishers: list[str] | None = None
     pins: dict[str, ExtensionPinBody] = Field(default_factory=dict)
+    #: Explicit org opt-in to the curated public catalog seam (#3022).
+    #: Defaults to False — an org that has not opted in is served none of the
+    #: public snapshot. Discovery only: opting in grants no trust input.
+    public_catalog_opt_in: bool = False
 
 
 class WorkspacePolicyBody(BaseModel):
@@ -335,6 +339,7 @@ class OrgPolicyView(BaseModel):
     denied_extensions: list[str]
     approved_publishers: list[str] | None
     pins: dict[str, PinView]
+    public_catalog_opt_in: bool
 
 
 class WorkspacePolicyView(BaseModel):
@@ -823,6 +828,7 @@ def _org_view(policy: OrgExtensionPolicy) -> OrgPolicyView:
             extension_id: PinView(publisher_id=pin.publisher_id, version=pin.version)
             for extension_id, pin in sorted(policy.pins.items())
         },
+        public_catalog_opt_in=policy.public_catalog_opt_in,
     )
 
 
@@ -904,6 +910,7 @@ async def set_organization_extension_policy(
             )
             for extension_id, pin in body.pins.items()
         },
+        public_catalog_opt_in=body.public_catalog_opt_in,
     )
     try:
         await engine.set_org_policy(policy, actor=_actor(auth))

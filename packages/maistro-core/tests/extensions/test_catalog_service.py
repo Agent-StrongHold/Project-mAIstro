@@ -460,17 +460,23 @@ def test_service_surface_offers_no_runtime_authority():
     """The catalog can read metadata but cannot grant execution authority.
 
     The install lifecycle (#953) is the canonical host authority; the catalog
-    service exposes no install, activate, or load capability at all.
+    service exposes no install, activate, or load capability at all. The
+    public-catalog seam (#3022) adds publication and the snapshot audit read
+    only — discovery-side writes and reads, still no execution authority:
+    publishing a snapshot never installs anything, and an opted-in org's
+    discovery unlock grants no trust input.
     """
     service_methods = {name for name, member in vars(CatalogService).items() if callable(member)}
     assert service_methods == {
         "__init__",
         "get_catalog",
         "set_catalog",
+        "publish_public_catalog",
+        "public_catalog",
         "list_extensions",
         "get_extension_versions",
         "get_extension_version",
-        "_with_manifests",
+        "_effective_pairs",
     }
     assert not any("install" in name or "activat" in name for name in service_methods)
 

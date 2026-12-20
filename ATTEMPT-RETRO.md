@@ -1,22 +1,58 @@
-# Attempt retrospective — lane L2966 (issue #2966, slice m8-emerging-directions-disposition)
+# ATTEMPT RETRO — lane L3022 (issue #3022, slice `public-catalog-support` of epic #939)
 
 ## What I tried
-- Parsed `dispatch-context.json` (job 65eed714...): issue body, parent epic #878, prior retro. Prior attempt (ba7beb7e...) died on a provider 429 before any work — started fresh.
-- Recovered the retired slice ledger (`docs/planning/epic-878-slices.json`, removed in 72cb96dd27/#3092) from git history to fix the slice's scope prose.
-- Assessed all seven family notes (906–912): 906/907/912 already carried per-direction terminal dispositions; 908/909/911 had only epic-level WATCH; 910 had leaves "to be opened".
-- Added per-direction disposition tables to 908 (A–H), 909 (A–I), 911 (A–H), per-leaf table to 910 (7 leaves) — each WATCH with reason + next required evidence, grounded in the note's own recorded seams/probes; rewrote each epic-level Disposition paragraph to reference the table.
-- Updated `docs/research/README.md` index labels (908/909 → `WATCH (per direction)`, 910 → `WATCH (per leaf)`, 911 → `WATCH (per family)`).
-- Added `tests/test_m8_emerging_direction_dispositions.py` (15 cases: per-note candidate/disposition cross-checks, README index-label pins, README summary-count check) + inventory note `docs/testing/inventory-notes/2966-m8-emerging-directions-dispositions.md` (+15, recorded via `check-suite-inventory.py --update`).
+- Parsed `dispatch-context.json`; recovered the retired slice scope from git history
+  (`git show 7e88b7380a:docs/planning/epic-939-slices.md`, slice 3, five ACs). Prior attempt
+  (job fde97c12...) died on a groq 413/TPM error before any work — started fresh.
+- Grounded the seam in current code: `CatalogService`/`InMemoryCatalogStore`
+  (catalog_service.py), `catalog_json.py` (signed, snapshot-digested document format, reused
+  verbatim), `policy.py` org layer, container wiring (`_wire_extension_health_store` posture),
+  sqlite store conventions (sqlite_store.py/sqlite_health_store.py), `RegistryProvenance`
+  derivation at resolution.py:1157.
+- Implemented: new `extensions/public_catalog.py` (protocol + in-memory store +
+  `PublicCatalogNotConfigured`), new `extensions/sqlite_catalog_store.py` (durable twin, both
+  seams, append-only revisions, fail-closed re-parse/re-hash on read), `CatalogService` gains
+  `publish_public_catalog`/`public_catalog` + opt-in-aware merged discovery (`_effective_pairs`,
+  private seed wins), `OrgExtensionPolicy.public_catalog_opt_in` (+ audit summary), container
+  wiring (`_wire_catalog_store`, `_public_catalog_opt_in` from the policy engine), server
+  policy body/view/route, `__init__` exports, `_vulture_whitelist.py` entries for the
+  contract-ships-first surface, two `durable-table-retention.json` rows.
+- Tests: new `test_public_catalog_seam.py` (26 collected, parametrized over both store legs),
+  +4 container wiring cases, +1 policy-API round-trip case; reconciled the pinned
+  `CatalogService` method-surface mutation test; inventory note
+  `docs/testing/inventory-notes/3022-optional-public-catalog-seam.md` (+30 core / +1 server,
+  recorded via `check-suite-inventory.py --update`).
+- Validation: full extensions suite 1394 passed/9 skipped; maistro-server suite 910 passed/20
+  skipped; `ruff check .` + `format --check .` clean; mypy core+server (only 6 pre-existing
+  base errors, reproduced by stash-diff); vulture base-vs-candidate scan diff = no new debt;
+  radon ratchet 0 new/regressed; xenon clean on all touched modules; interrogate floors pass;
+  durable-table gate ok (145); doc-links 0 broken; backlog-consistency OK; branch policy 12/12;
+  gate self-checks (suite-inventory/durable-table/vulture/route-contracts) 201 passed; lifecycle
+  proof harness `PROVED: 13/13 stages, 62/62 checks`.
 
 ## What worked
-- All validation green: `pytest tests/test_m8_emerging_direction_dispositions.py` 15/15; `check-suite-inventory.py --suite tests/` ok (7632); `check-doc-links.py` 0 broken; `ruff check .` / `ruff format --check .` clean; `tests/test_branch_policy.py` 12/12.
-- Regression value proven: the new test run against HEAD's docs fails 8/15 (the four undispositioned notes + stale index labels); a 910 row-deletion mutation is caught loudly.
+- Reusing `catalog_json.parse_catalog_json` as the publication gate: tamper tests (digest
+  mismatch, re-digest, attacker-signed splice) all fail closed with zero seam-specific crypto.
+- Parametrizing the seam suite over both store legs caught a real asymmetry early; the
+  memory/sqlite legs share every rule except restart/history (durable-only, by contract).
+- The append-only-revision + re-hash/re-parse-on-read design makes "tampered durable row fails
+  closed at read" testable with plain SQL tampering.
 
 ## What didn't
-- No `check-*.log` files exist in the job directory (prompt's verifier claim unverifiable; recorded, not guessed).
-- First 910 disposition table had a 3-column separator under a 2-column header — caught by self-audit and fixed before commit.
+- Two of my first tests encoded a wrong premise: editing only entry metadata and re-digesting
+  yields a coherent document by the parser's documented internal-consistency contract
+  (trust lives with the registered publisher at install time). Rewrote the case as the
+  attacker-signed-splice refusal, which is the real authenticity boundary.
+- My first `edit` batch left a dead `_with_manifests` (vulture caught it) and broke an edit's
+  uniqueness twice; fixed by exact-context edits.
 
 ## What might work next
-- Slice 6 (`m8-milestone-reconciliation-closeout`) can now consume per-direction dispositions for M8-G..M8-M directly from the notes' tables.
-- Supervisor may open GitHub leaf issues for 910's seven leaves; the note's Record section says opening leaves remains future work, so no doc change needed first.
-- #905 (M8-F, still `WATCH (epic)`) belongs to slice 3 (`m8-routing-inference-closeout`), deliberately untouched here.
+- Slice 4 (`registry-admin-surface`) adds the governed HTTP publish/rotate surface over this
+  seam; the whitelisted `publish_public_catalog`/`public_catalog`/history methods are its
+  callers-to-be (comment in `_vulture_whitelist.py` documents this).
+- Slice 5 (`lifecycle-reproof-closeout`) extends `docs/extensions/lifecycle-proof.md` and the
+  proof script to the new seams; the `distribution` stage still says "no public seam yet"
+  (deliberately untouched — that doc is slice 5's deliverable).
+- Org policy durability (opt-in surviving restart without re-assertion) is existing engine
+  posture (in-memory), not this slice's scope; if a future slice makes the policy layer
+  durable, the catalog seam needs no change.

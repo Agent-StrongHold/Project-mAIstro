@@ -102,6 +102,13 @@ class OrgExtensionPolicy:
     ``allowed_extensions=None`` means default-allow (the deny-list alone
     governs); a set means default-deny outside it. The same ``None``-vs-set
     duality applies to ``approved_publishers``.
+
+    ``public_catalog_opt_in`` is the organization's explicit opt-in to the
+    optional curated public catalog seam (#3022): ``False`` — the default,
+    including for orgs with no policy record — serves none of the public
+    snapshot, and opting in grants discovery only, never trust (the curated
+    signing key gets no second knob; install-time trust still evaluates
+    ``TrustPolicy.allowed_signer_keys`` and the registered publisher keys).
     """
 
     org_id: str
@@ -109,6 +116,7 @@ class OrgExtensionPolicy:
     denied_extensions: frozenset[str] = frozenset()
     approved_publishers: frozenset[str] | None = None
     pins: Mapping[str, ExtensionPin] = field(default_factory=dict)
+    public_catalog_opt_in: bool = False
 
 
 @dataclass(frozen=True)
@@ -764,7 +772,8 @@ def _summarize_org_policy(policy: OrgExtensionPolicy) -> str:
     return (
         f"allow={names(policy.allowed_extensions)}; "
         f"deny={names(policy.denied_extensions)}; "
-        f"publishers={names(policy.approved_publishers)}; pins: {pins}"
+        f"publishers={names(policy.approved_publishers)}; pins: {pins}; "
+        f"public_catalog={'opted-in' if policy.public_catalog_opt_in else 'not-opted-in'}"
     )
 
 
