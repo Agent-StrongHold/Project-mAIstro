@@ -25,6 +25,7 @@ trip does not drift.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from maistro.protocols.workshop import CompositionRuntime, WidgetRegistry, WorkspaceTemplateStore
@@ -37,6 +38,53 @@ from maistro.workshop.model import (
 )
 
 _ALLOWED_DOCUMENT_KEYS = frozenset({"schema_version", "template"})
+MAX_DOCUMENT_BYTES = 2**20
+MAX_DOCUMENT_DEPTH = 64
+
+
+def _check_document_bounds(document: bytes) -> None:
+    if len(document) > MAX_DOCUMENT_BYTES:
+        raise TemplateRejected("template document too large")
+    # Bound nesting before invoking the recursive JSON decoder. Structural bytes
+    # inside strings (including escaped quotes/backslashes) are not containers.
+    depth = 0
+    container_delta = {91: 1, 123: 1, 93: -1, 125: -1}  # [ { ] }
+    in_string = False
+    escaped = False
+    for byte in document:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif byte == 92:  # backslash
+                escaped = True
+            elif byte == 34:  # quote
+                in_string = False
+        elif byte == 34:
+            in_string = True
+        else:
+            depth += container_delta.get(byte, 0)
+            if depth > MAX_DOCUMENT_DEPTH:
+                raise TemplateRejected("template document too deep")
+
+
+def _unique_document_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise TemplateRejected(f"duplicate template document key: {key!r}")
+        result[key] = value
+    return result
+
+
+def _reject_constant(value: str) -> Any:
+    raise TemplateRejected(f"non-finite JSON number: {value}")
+
+
+def _finite_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise TemplateRejected(f"non-finite JSON number: {value}")
+    return number
 
 
 class WorkspaceTemplateImporter:
@@ -90,9 +138,15 @@ class WorkspaceTemplateImporter:
 
 def parse_template_document(document: bytes) -> WorkspaceTemplate:
     """Decode and validate canonical template bytes into the typed model."""
+    _check_document_bounds(document)
     try:
-        parsed: Any = json.loads(document.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        parsed: Any = json.loads(
+            document.decode("utf-8"),
+            object_pairs_hook=_unique_document_keys,
+            parse_constant=_reject_constant,
+            parse_float=_finite_float,
+        )
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise TemplateRejected(f"not valid UTF-8 JSON: {exc}") from exc
     if not isinstance(parsed, dict):
         raise TemplateRejected("top-level template document must be an object")
@@ -102,7 +156,7 @@ def parse_template_document(document: bytes) -> WorkspaceTemplate:
     if "schema_version" not in parsed or "template" not in parsed:
         raise TemplateRejected("template document requires schema_version and template")
     schema_version = parsed["schema_version"]
-    if isinstance(schema_version, bool) or schema_version != SCHEMA_VERSION:
+    if type(schema_version) is not int or schema_version != SCHEMA_VERSION:
         raise TemplateRejected(f"unsupported template schema_version: {schema_version!r}")
     try:
         return WorkspaceTemplate.model_validate(parsed["template"])
@@ -118,7 +172,9 @@ def canonical_document_bytes(template: WorkspaceTemplate) -> bytes:
     by equality rather than by re-parse.
     """
     document = {"schema_version": SCHEMA_VERSION, "template": template.model_dump()}
-    return json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False).encode(
+        "utf-8"
+    )
 
 
 __all__ = [
