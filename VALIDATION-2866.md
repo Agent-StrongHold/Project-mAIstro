@@ -1,5 +1,39 @@
 # Issue #2866 validation checkpoint
 
+## Assigned-head acceptance audit — job 7670d9a6a41945b7a76f33eec0b6e12e
+
+Scope frozen to issue #2866 at `a441d7c36e3f1eec30abb32bd2cb27e24269ce0d`, assigned base `0857318467063b6aff2433620cc0b0e6d7afc84a` (resolved locally). Initial tree clean. No driver `check-*.log` files were present. No GitHub mutations, ref updates, merges or quality-ledger edits performed. This section supersedes earlier external-only readiness claims: the supplied issue body now includes the 2026-12-19 specialist reconciliation.
+
+### Newly executed evidence
+
+- `uv run pytest packages/hive-conductor/backend/tests/test_workspace_patterns.py packages/hive-conductor/backend/tests/test_module_registry.py -x -q`: **103 passed**, 4.96s. Tests use isolated in-memory template/layout state, not two PostgreSQL-backed nodes.
+- `uv run ruff check .`: all checks passed. `uv run ruff format --check .`: 8042 files already formatted. `git diff --check`: clean.
+- Relevant CI gates run through `uv run python`: `scripts/check-suite-inventory.py` matches all 21 suites (41692 unique identities; backend 5604), `scripts/check-api-route-contracts.py` passes (366 handlers, zero canned), `scripts/check-route-permissions.py` passes (43 declared prefixes, none new).
+- Direct production-service probe importing shipped BookMaker: `UnknownPackage: pattern 'workshop.bookmaker' requires package 'canvas.studio', which is not registered`.
+- Fault injection: used the existing `_document()` over real registered modules, a unique `CompositionScope(host='home', workspace_id='ws-atomic-probe')`, and an `InMemoryGraphTemplateStore` subclass whose `put()` raises `RuntimeError('injected template persistence outage')`. Called the real `import_pattern(..., graph_templates=UnavailableTemplates())`, then read the canonical layout and import records. Result: `before_revision=0, after_revision=1, leaked_regions=['studio.board', 'studio.note'], records=0`. The probe snapshots/restores stores using the adjacent test's isolation fixture. This is a successful reproduction of a defect, not a passing atomicity criterion.
+
+### Acceptance matrix (current captured issue)
+
+| Criterion | Executed evidence / limit |
+| --- | --- |
+| Original versioned JSON, package/version/widget rejection | Focused schema and registry tests pass; `PatternDocument` and real registry validation govern this slice. |
+| Original import/layout/export byte-stability | Focused service and mounted HTTP round-trip tests pass for shipped core modules. Existing Workspace required; worksurface tabs are not materialized (service lines 59–68). Not proof of full Project snapshot portability. |
+| BookMaker five steps and POC seed | Data/graph/seed tests pass. Real BookMaker import refuses missing `canvas.studio`; execution of the five approvals remains **UNVERIFIED**. |
+| Shell tokens/geometry, dictation consent, canonical-state visual regression | **UNVERIFIED**; no browser/visual/consent validation executed. |
+| Expanded canonical JSON/equivalent safe YAML, migrations, encoding-independent digest, nested surfaces, provider requirements, asset manifest/lock | **UNVERIFIED / incomplete**: route accepts `pattern: dict` and exports JSON only (`routes/patterns.py:62–75,151`); service schema fields are limited to identity/modules/worksurfaces/layout/graph/seed (`workspace_patterns.py:472–485`). Embedded seed YAML is not a YAML document importer. |
+| Reusable template vs authorized snapshot; secure preview, asset checksums/remapping, no automatic execution or unsafe tags | **UNVERIFIED / incomplete**. Existing membership/invalid-document HTTP tests pass, but are not proof of preview, asset authorization or snapshot semantics. No execution is added by this lane. |
+| Atomic import, retry idempotence and nested revision/pin stability | **FAILED** atomicity: layout persists at service line 858 before template persistence at 875 and record write at 898. Injected template failure leaves partial composition. Happy-path re-import tests do not prove failure recovery or nested revisions. |
+| Two clean PG-backed nodes with different local Bindings; equivalent YAML/JSON and digest | **UNVERIFIED**; no two-node, PostgreSQL, restart or Binding-portability proof executed. |
+| BookMaker real Canvas/Agent/HITL durable artifact/PDF, separate node, provider denial/asset denial/version/restart scenarios | **UNVERIFIED**, blocked at actual BookMaker import. Existing incompatible-package test is not the integrated scenario. |
+| Optional source export distinct; no Factory dependency | No source exporter or Factory dependency added. Native portability itself remains **UNVERIFIED**. |
+| DoD: import → finalized PDF → lossless export/re-import, no BookMaker-specific shell code | **UNVERIFIED** end-to-end. Data-only BookMaker implementation does not establish runtime completion. |
+
+### Reconciliation and next repair
+
+Read accepted ADR-081226-69ee, ADR-081226-9944 and ADR-120326-b51e. Keep Workspace-wide GraphTemplates, Project-scoped mutable composition and canonical `Goal → Graph → Run → NodeRun → Attempt`; do not build a second importer/executor/authorization authority to evade missing dependencies. The core `maistro/workshop` paths cited by the new issue text are absent at this assigned head; canonical integration requires an explicit follow-up, not claiming that interface exists here.
+
+The next repair must put layout, template and provenance writes under the existing durable transaction boundary with late-failure and retry tests. Merely changing their order moves the partial-write defect; ad-hoc compensation does not prove crash atomicity. Then address the expanded canonical-format/preview/export requirements and obtain owning package/shell implementations for integrated proof. No test additions/removals/renames this round, so existing +34/+4 inventory notes remain unchanged. Verdict: **NEEDS-REPAIR**, not external-only BLOCKED and not merge-ready.
+
 ## Round 25 — verifier+writer re-validation at head 8b2df4dcab (job b4ddec0ba2be4adeb8a62b814411df57)
 
 - Frozen scope: issue #2866 only; dispatched head 8b2df4dcab (clean tree, round 24's docs commit; code state exactly rounds 23–24's verified state), assigned develop base b186f8b8f5846073278919dffdf5c220fbb86a3e. Job dir supplied **no `check-*.log` files** (18th consecutive round; job dir contains only dispatch-context-receipt.json, dispatch-context.json, events.jsonl, manifest.json, prompt.txt, state.json) → battery executed fresh first-hand; no prior claim adopted without re-proof.
