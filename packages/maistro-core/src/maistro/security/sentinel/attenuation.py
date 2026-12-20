@@ -73,10 +73,10 @@ _UNKNOWN_ENVELOPE_REASON = (
 )
 
 
-def _escalation_reason(escalated: frozenset[str]) -> str:
+def _escalation_reason(escalated_actions: frozenset[str]) -> str:
     return (
         "capability attenuation refused escalation: the delegated envelope "
-        "exceeds the delegating agent's own actions: " + ", ".join(sorted(escalated))
+        "exceeds the delegating agent's own actions: " + ", ".join(sorted(escalated_actions))
     )
 
 
@@ -124,9 +124,9 @@ class AttenuatingDelegationAuthority:
         caller = self._caller_actions(request)
         if caller is None:
             return DelegationDecision(False, reason=_UNKNOWN_ENVELOPE_REASON)
-        escalated = decision.effective_actions - caller
-        if escalated:
-            return DelegationDecision(False, reason=_escalation_reason(escalated))
+        escalated_actions = decision.effective_actions - caller
+        if escalated_actions:
+            return DelegationDecision(False, reason=_escalation_reason(escalated_actions))
         # Within the caller's envelope: the inner decision travels unchanged —
         # same grant_ref, expiry, and provenance, so the audit record still
         # names the host grant the delegation rests on.
