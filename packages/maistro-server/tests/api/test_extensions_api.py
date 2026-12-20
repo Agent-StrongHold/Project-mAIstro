@@ -1152,15 +1152,15 @@ class TestPinnedRunUpgradeRoutes:
             "dropped": [],
         }
         assert body["requires_authorization"] is True
-        assert body["schema"]["entry_points"] == {
+        assert body["schema_delta"]["entry_points"] == {
             "added": [],
             "removed": [],
             "changed": ["main"],
         }
-        assert body["schema"]["dependencies_added"] == [
+        assert body["schema_delta"]["dependencies_added"] == [
             {"extension_id": "acme.lib", "range_spec": "^1.0.0"}
         ]
-        assert body["schema"]["artifact_changed"] is True
+        assert body["schema_delta"]["artifact_changed"] is True
         assert "1.0.0 -> 2.0.0" in body["summary"]
         assert len(loader.calls) == calls_before  # a preview runs nothing
         # The preview describes only bytes that would be inspected: a payload

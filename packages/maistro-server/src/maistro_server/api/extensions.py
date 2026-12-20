@@ -313,7 +313,7 @@ class UpgradePreviewView(BaseModel):
     candidate_source_sha256: str
     permissions: AuthorityDeltaView
     requires_authorization: bool
-    schema: SchemaDeltaView
+    schema_delta: SchemaDeltaView
     summary: str
 
 
@@ -882,7 +882,7 @@ async def preview_extension_upgrade(
             dropped=preview.permissions.dropped,
         ),
         requires_authorization=preview.requires_authorization,
-        schema=SchemaDeltaView(
+        schema_delta=SchemaDeltaView(
             api_version=preview.schema.api_version,
             entry_points=EntryPointsDeltaView(
                 added=preview.schema.entry_points.added,
