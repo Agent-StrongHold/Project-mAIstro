@@ -33,6 +33,17 @@ def resolve_owner_id(owner_id: str | None) -> str:
     return owner_id or ""
 
 
+def owner_key(owner_id: str | None, workspace_id: str | None) -> tuple[str, str]:
+    """The (owner, workspace) pair every session read and write is bound to.
+
+    Owner decision 2026-12-20: a session belongs to a principal *in a
+    Workspace*, so switching Workspaces never leaks a conversation across the
+    boundary and the same principal has distinct histories per Workspace. Both
+    halves are normalized through :func:`resolve_owner_id` so ``None`` and
+    ``""`` are one anonymous value, not two keys that almost match.
+    """
+    return (resolve_owner_id(owner_id), resolve_owner_id(workspace_id))
+
 
 def reject_blank_turn_id(turn_id: str | None) -> None:
     """A turn identity is either absent or a name; ``""`` is neither.
@@ -46,4 +57,4 @@ def reject_blank_turn_id(turn_id: str | None) -> None:
         raise ValueError("turn_id must be a non-empty string, or None")
 
 
-__all__ = ["SessionNotOwned", "reject_blank_turn_id", "resolve_owner_id"]
+__all__ = ["SessionNotOwned", "owner_key", "reject_blank_turn_id", "resolve_owner_id"]

@@ -964,6 +964,11 @@ class Container:
                 # Attempt under the same Run appends nothing rather than
                 # writing the user's message again (#327, ADR-083026-5fab).
                 turn_id=run.run_id,
+                # The Run also names the Workspace, which is the other half
+                # of the session's owner binding (2026-12-20): a session
+                # belongs to a principal *in a Workspace*, so history never
+                # leaks across the Workspace boundary.
+                workspace_id=run.workspace_id,
             )
             return dispatched
 

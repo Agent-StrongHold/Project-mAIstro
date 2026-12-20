@@ -299,6 +299,7 @@ class Agent:
         status_callback: Any = None,
         classified_task_type: str = "",
         turn_id: str | None = None,
+        workspace_id: str | None = None,
         goal_id: str | None = None,
         run_id: str | None = None,
         invocation_id: str | None = None,
@@ -340,6 +341,7 @@ class Agent:
                 status_callback=status_callback,
                 classified_task_type=classified_task_type,
                 turn_id=turn_id,
+                workspace_id=workspace_id,
                 goal_id=goal_id,
                 run_id=run_id,
                 invocation_id=invocation_id,
@@ -389,6 +391,7 @@ class Agent:
         status_callback: Any,
         classified_task_type: str,
         turn_id: str | None,
+        workspace_id: str | None,
         goal_id: str | None,
         run_id: str | None,
         invocation_id: str | None,
@@ -400,7 +403,9 @@ class Agent:
         # turns are part of the bounded analysis context: an override split
         # across individually-benign turns of one session is refused here,
         # before it reaches the strategy or any provider call.
-        messages, session_history_count = await self._inject_session_history(messages, session_id)
+        messages, session_history_count = await self._inject_session_history(
+            messages, session_id, auth=auth, workspace_id=workspace_id
+        )
         messages, blocked_response = await self._prepare_user_input(messages, trace)
         if blocked_response is not None:
             return blocked_response
@@ -461,6 +466,7 @@ class Agent:
                 depth=_delegation_depth,
                 trace=trace,
                 turn_id=turn_id,
+                workspace_id=workspace_id,
                 goal_id=goal_id,
                 run_id=run_id,
                 invocation_id=invocation_id,
@@ -495,6 +501,7 @@ class Agent:
             user_text=user_text,
             model=model,
             session_id=session_id,
+            workspace_id=workspace_id,
             org_id=org_id,
             team_id=team_id,
             tool_had_failures=tool_had_failures,
@@ -523,12 +530,26 @@ class Agent:
         self,
         messages: list[dict[str, Any]],
         session_id: str | None,
+        *,
+        auth: Any = None,
+        workspace_id: str | None = None,
     ) -> tuple[list[dict[str, Any]], int]:
         """Prepend prior session history to ``messages`` (after a leading system
-        message, if present). Returns ``(messages, history_count)``."""
+        message, if present). Returns ``(messages, history_count)``.
+
+        The read is scoped to the authenticated principal in the Run's Workspace.
+        A ``session_id`` the caller did not create reads as empty — the same
+        answer a nonexistent id gets, so this seam is never an existence
+        oracle and a client-supplied id cannot pull another principal's
+        retained conversation into the caller's turn.
+        """
         if not (session_id and self._session_store):
             return messages, 0
-        history = await self._session_store.get_history(session_id)
+        history = await self._session_store.get_history(
+            session_id,
+            owner_id=getattr(auth, "user_id", "") or "",
+            workspace_id=workspace_id or "",
+        )
         if not history:
             return messages, 0
         if messages and messages[0].get("role") == "system":
@@ -587,10 +608,11 @@ class Agent:
         user_text: str,
         model: str,
         session_id: str | None,
-        org_id: str,
-        team_id: str,
-        tool_had_failures: bool,
-        injected_learning_ids: list[int],
+        workspace_id: str | None = None,
+        org_id: str = "",
+        team_id: str = "",
+        tool_had_failures: bool = False,
+        injected_learning_ids: list[int] | None = None,
         turn_id: str | None = None,
     ) -> None:
         """Persist session history, the outcome record, and learning feedback.
@@ -607,7 +629,16 @@ class Agent:
             if user_text:
                 save_msgs.append({"role": "user", "content": user_text})
             save_msgs.append({"role": "assistant", "content": result.response})
-            await self._session_store.append_messages(session_id, save_msgs, turn_id)
+            await self._session_store.append_messages(
+                session_id,
+                save_msgs,
+                turn_id,
+                # Bound to the authenticated principal in the Run's Workspace.
+                # A session first written under another pair is refused
+                # (SessionNotOwned) rather than appended to.
+                owner_id=getattr(auth, "user_id", "") or "",
+                workspace_id=workspace_id or "",
+            )
 
         if self._outcome_store:
             await self._record_outcome(
@@ -1358,6 +1389,7 @@ class Agent:
         classified_task_type: str,
         depth: int,
         turn_id: str | None,
+        workspace_id: str | None,
         goal_id: str | None,
         run_id: str | None,
         invocation_id: str | None,
@@ -1437,6 +1469,10 @@ class Agent:
             # own -- so the identity has to reach it, or a retried delegated
             # turn is the one that duplicates (#327).
             turn_id=turn_id,
+            # The delegate persists the turn, so it must also carry the
+            # Workspace half of the session's owner binding — a sub-agent
+            # writing under a different pair would be refused as a stranger.
+            workspace_id=workspace_id,
             goal_id=goal_id,
             run_id=run_id,
             invocation_id=invocation_id,

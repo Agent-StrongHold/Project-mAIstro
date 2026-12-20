@@ -451,9 +451,10 @@ class RCAExtractor(Protocol):
 class SessionStore(Protocol):
     """Conversation history storage, owned by the principal that created it.
 
-    Every method takes an optional keyword ``owner_id`` — the authenticated
-    principal's ``user_id`` (empty for an anonymous caller). A session is bound
-    to its owner on first write and never re-bound: reads filter on the owner
+    Every method takes optional keywords ``owner_id`` and ``workspace_id`` —
+    the authenticated principal's ``user_id`` and the Workspace the turn runs
+    in (empty for an anonymous caller / no Workspace). A session is bound to
+    that pair on first write and never re-bound: reads filter on the owner
     so a foreign session id answers exactly like a missing one (the read is
     never an existence oracle), and a later append under a different owner is
     refused with ``SessionNotOwned`` rather than silently attaching a
@@ -469,6 +470,7 @@ class SessionStore(Protocol):
         ttl_seconds: int | None = None,
         *,
         owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> list[dict[str, str]]:
         """Retrieve conversation history, pruning expired messages.
 
@@ -483,6 +485,7 @@ class SessionStore(Protocol):
         ttl_seconds: int | None = None,
         *,
         owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> list[dict[str, str]]:
         """Return every retained message, oldest first.
 
@@ -500,6 +503,7 @@ class SessionStore(Protocol):
         turn_id: str | None = None,
         *,
         owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> None:
         """Append messages to session history, at most once per turn identity.
 
@@ -509,15 +513,19 @@ class SessionStore(Protocol):
         raised. Omitting it leaves the append unchanged, which is what every
         caller that does not know it is retrying should do.
 
-        ``owner_id`` binds the session on its first write. A subsequent append
-        naming a different owner raises ``SessionNotOwned``: the session
-        already belongs to someone, and a client-supplied id must not become a
-        way to write into their history either.
+        ``owner_id``/``workspace_id`` bind the session on its first write. A
+        subsequent append naming a different pair raises ``SessionNotOwned``:
+        the session already belongs to someone, and a client-supplied id must
+        not become a way to write into their history either.
         """
         ...
 
     async def produced_runs(
-        self, session_id: str, *, owner_id: str | None = None
+        self,
+        session_id: str,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> list[str]:
         """The canonical Runs that produced this session's turns, oldest first.
 
@@ -529,9 +537,13 @@ class SessionStore(Protocol):
         ...
 
     async def delete_session(
-        self, session_id: str, *, owner_id: str | None = None
+        self,
+        session_id: str,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> None:
-        """Delete a session. With ``owner_id``, a foreign session is a no-op
+        """Delete a session. With the owner pair, a foreign session is a no-op
         (the caller learns nothing about whether it exists)."""
         ...
 

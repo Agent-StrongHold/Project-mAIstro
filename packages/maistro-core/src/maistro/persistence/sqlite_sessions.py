@@ -12,7 +12,7 @@ from maistro.observability.metrics import (
     retention_health_probe_due,
     sqlite_table_sample,
 )
-from maistro.sessions.turns import reject_blank_turn_id
+from maistro.sessions.turns import SessionNotOwned, owner_key, reject_blank_turn_id
 from maistro.sqlite_schema import serialized_schema_upgrade
 
 if TYPE_CHECKING:
@@ -44,6 +44,25 @@ CREATE TABLE IF NOT EXISTS session_turns (
 )
 """
 
+#: The owner binding (2026-12-20): one row per session, written on its first
+#: append and never rewritten. Twin of the PostgreSQL ``session_owners`` table
+#: and migration ``081_session_owners``.
+_OWNERS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS session_owners (
+    session_id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    bound_at REAL NOT NULL
+)
+"""
+
+#: The parameterised prefix every owner-scoped read shares: ``?1`` session,
+#: ``?2`` cutoff, ``?3..?5`` the binding row the caller must match.
+_OWNED_READ_SQL = """SELECT role, content FROM sessions
+   WHERE session_id = ? AND timestamp > ?
+     AND EXISTS (SELECT 1 FROM session_owners o
+                 WHERE o.session_id = ? AND o.owner_id = ? AND o.workspace_id = ?)"""
+
 #: Migration 028's columns, for a database file created before it (#748).
 #: `CREATE TABLE IF NOT EXISTS` leaves an existing table exactly as it was, so
 #: without these an older homelab file would keep a three-column table and every
@@ -74,6 +93,7 @@ class SqliteSessionStore:
         async with serialized_schema_upgrade(self._conn):
             await self._conn.execute(_SCHEMA)
             await self._conn.execute(_TURNS_SCHEMA)
+            await self._conn.execute(_OWNERS_SCHEMA)
             cursor = await self._conn.execute("PRAGMA table_info(session_turns)")
             existing = {row[1] for row in await cursor.fetchall()}
             for column in _TURN_PROVENANCE_COLUMNS:
@@ -94,18 +114,23 @@ class SqliteSessionStore:
         session_id: str,
         max_messages: int | None = None,
         ttl_seconds: int | None = None,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> list[dict[str, str]]:
-        """Retrieve conversation history, pruning expired messages."""
+        """Retrieve conversation history, pruning expired messages.
+
+        Scoped to the caller's ``(owner, workspace)`` pair through the binding
+        row; a session the caller did not create reads as empty."""
         max_msg = max_messages or self._max_messages
         # `or` here would swallow an explicit 0; see purge_expired below.
         ttl = self._ttl_seconds if ttl_seconds is None else ttl_seconds
         cutoff = time.time() - ttl
+        owner, workspace = owner_key(owner_id, workspace_id)
 
         cursor = await self._conn.execute(
-            """SELECT role, content FROM sessions
-               WHERE session_id = ? AND timestamp > ?
-               ORDER BY seq DESC LIMIT ?""",
-            (session_id, cutoff, max_msg),
+            _OWNED_READ_SQL + " ORDER BY seq DESC LIMIT ?",
+            (session_id, cutoff, session_id, owner, workspace, max_msg),
         )
         rows = list(reversed(list(await cursor.fetchall())))
         return [{"role": r[0], "content": r[1]} for r in rows]
@@ -114,6 +139,9 @@ class SqliteSessionStore:
         self,
         session_id: str,
         ttl_seconds: int | None = None,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> list[dict[str, str]]:
         """Return every retained message, oldest first.
 
@@ -123,12 +151,11 @@ class SqliteSessionStore:
         """
         ttl = self._ttl_seconds if ttl_seconds is None else ttl_seconds
         cutoff = time.time() - ttl
+        owner, workspace = owner_key(owner_id, workspace_id)
 
         cursor = await self._conn.execute(
-            """SELECT role, content FROM sessions
-               WHERE session_id = ? AND timestamp > ?
-               ORDER BY seq""",
-            (session_id, cutoff),
+            _OWNED_READ_SQL + " ORDER BY seq",
+            (session_id, cutoff, session_id, owner, workspace),
         )
         rows = list(await cursor.fetchall())
         return [{"role": r[0], "content": r[1]} for r in rows]
@@ -138,8 +165,16 @@ class SqliteSessionStore:
         session_id: str,
         messages: list[dict[str, str]],
         turn_id: str | None = None,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
     ) -> None:
         """Append one complete message batch atomically, at most once.
+
+        Ownership is bound on the first append and refused on a later append
+        under a different ``(owner, workspace)`` pair (``SessionNotOwned``),
+        inside the same ``BEGIN IMMEDIATE`` transaction as the messages, so
+        binding and first write are atomic.
 
         The twin of `PgSessionStore.append_messages`, holding the same two
         properties by the means SQLite offers. `BEGIN IMMEDIATE` takes the
@@ -149,9 +184,11 @@ class SqliteSessionStore:
         exactly the meaning it has there (ADR-083026-5fab).
         """
         reject_blank_turn_id(turn_id)
+        owner, workspace = owner_key(owner_id, workspace_id)
         async with self._write_lock:
             await self._conn.execute("BEGIN IMMEDIATE")
             try:
+                await self._bind_owner(session_id, owner, workspace)
                 if turn_id is not None:
                     cursor = await self._conn.execute(
                         "SELECT 1 FROM session_turns WHERE session_id = ? AND turn_id = ?",
@@ -201,24 +238,53 @@ class SqliteSessionStore:
         # expired windows inline on every check.
         await self.purge_expired()
 
-    async def produced_runs(self, session_id: str) -> list[str]:
+    async def produced_runs(
+        self,
+        session_id: str,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
+    ) -> list[str]:
         """The canonical Runs that produced this session's turns, oldest first.
 
         The session-to-Run direction, which until ADR-083026-56ee existed only
         as a coincidence of one call site passing a Run id as an opaque turn
         identity. Distinct, and never blank: a turn appended with no execution
-        in scope contributes nothing rather than an empty name.
+        in scope contributes nothing rather than an empty name. Scoped to the
+        owner pair: a foreign session has no runs the caller may see.
         """
+        owner, workspace = owner_key(owner_id, workspace_id)
         cursor = await self._conn.execute(
-            "SELECT run_id FROM session_turns "
-            "WHERE session_id = ? AND run_id IS NOT NULL "
-            "GROUP BY run_id ORDER BY MIN(timestamp)",
-            (session_id,),
+            "SELECT t.run_id FROM session_turns t "
+            "WHERE t.session_id = ? AND t.run_id IS NOT NULL AND EXISTS ("
+            "SELECT 1 FROM session_owners o WHERE o.session_id = t.session_id "
+            "AND o.owner_id = ? AND o.workspace_id = ?) "
+            "GROUP BY t.run_id ORDER BY MIN(t.timestamp)",
+            (session_id, owner, workspace),
         )
         return [str(row[0]) for row in await cursor.fetchall()]
 
-    async def delete_session(self, session_id: str) -> None:
-        """Delete a session."""
+    async def delete_session(
+        self,
+        session_id: str,
+        *,
+        owner_id: str | None = None,
+        workspace_id: str | None = None,
+    ) -> None:
+        """Delete a session.
+
+        Scoped to the owner pair: a foreign session is a no-op (nothing is
+        deleted and the caller learns nothing about whether it existed).
+        """
+        owner, workspace = owner_key(owner_id, workspace_id)
+        cursor = await self._conn.execute(
+            "SELECT 1 FROM session_owners WHERE session_id = ? AND owner_id = ? "
+            "AND workspace_id = ?",
+            (session_id, owner, workspace),
+        )
+        if await cursor.fetchone() is None:
+            return
+        await self._conn.execute("DELETE FROM session_owners WHERE session_id = ?", (session_id,))
         await self._conn.execute(
             "DELETE FROM sessions WHERE session_id = ?",
             (session_id,),
@@ -230,6 +296,26 @@ class SqliteSessionStore:
             (session_id,),
         )
         await self._conn.commit()
+
+    async def _bind_owner(self, session_id: str, owner: str, workspace: str) -> None:
+        """Bind a session to its first writer, or refuse a foreign write.
+
+        Called inside the ``BEGIN IMMEDIATE`` transaction, so the insert-or-
+        keep and the re-read are one critical section. ``INSERT OR IGNORE``
+        keeps the original binding authoritative.
+        """
+        await self._conn.execute(
+            "INSERT OR IGNORE INTO session_owners (session_id, owner_id, workspace_id, bound_at) "
+            "VALUES (?, ?, ?, ?)",
+            (session_id, owner, workspace, time.time()),
+        )
+        cursor = await self._conn.execute(
+            "SELECT owner_id, workspace_id FROM session_owners WHERE session_id = ?",
+            (session_id,),
+        )
+        bound = await cursor.fetchone()
+        if bound is not None and (bound[0], bound[1]) != (owner, workspace):
+            raise SessionNotOwned(session_id, owner)
 
     async def purge_expired(self, ttl_seconds: int | None = None) -> int:
         """Delete messages older than the TTL. Returns the number removed.

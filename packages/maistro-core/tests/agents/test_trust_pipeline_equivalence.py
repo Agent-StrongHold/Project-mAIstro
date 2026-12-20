@@ -169,7 +169,10 @@ async def test_tool_result_reenters_context_governed_identically(
     assert not response.blocked
     assert _FINAL_GOVERNED in response.content
     assert "jane.doe@example.com" not in response.content
-    history = await session_store.get_history("s1")
+    # Read as the bound owner (the authenticated principal): sessions are
+    # owned since 2026-12-20, so an owner-less read of a named-owner session
+    # is correctly empty.
+    history = await session_store.get_history("s1", owner_id=_AUTH.user_id)
     assert history[-1]["role"] == "assistant"
     assert history[-1]["content"] == response.content
 
