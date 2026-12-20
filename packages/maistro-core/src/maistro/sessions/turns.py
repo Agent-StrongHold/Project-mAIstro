@@ -8,6 +8,32 @@ twin nobody can rely on.
 from __future__ import annotations
 
 
+class SessionNotOwned(Exception):
+    """A write named a session that already belongs to a different owner.
+
+    Raised by ``append_messages`` when the session was first written under one
+    ``owner_id`` and a later append arrives under another. The session is not
+    re-bound and nothing is written: a client-supplied session id must never
+    become a way to write into someone else's history.
+    """
+
+    def __init__(self, session_id: str, owner_id: str) -> None:
+        super().__init__(f"session {session_id!r} is owned by another principal")
+        self.session_id = session_id
+        self.owner_id = owner_id
+
+
+def resolve_owner_id(owner_id: str | None) -> str:
+    """The owner key a store persists and filters on.
+
+    ``None`` and ``""`` both mean "no authenticated principal" and persist as
+    ``""`` — one anonymous owner, not two — so an anonymous session is readable
+    by the anonymous caller that created it and by nobody with an identity.
+    """
+    return owner_id or ""
+
+
+
 def reject_blank_turn_id(turn_id: str | None) -> None:
     """A turn identity is either absent or a name; ``""`` is neither.
 
@@ -20,4 +46,4 @@ def reject_blank_turn_id(turn_id: str | None) -> None:
         raise ValueError("turn_id must be a non-empty string, or None")
 
 
-__all__ = ["reject_blank_turn_id"]
+__all__ = ["SessionNotOwned", "reject_blank_turn_id", "resolve_owner_id"]
