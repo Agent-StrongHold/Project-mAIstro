@@ -200,7 +200,7 @@ def _shipped_strategy(name: str, monkeypatch: pytest.MonkeyPatch) -> Any:
     return BuildersLearningStrategy()
 
 
-class _BoundaryRecordingWarden:
+class _BoundaryRecordingWarden(Warden):
     """Delegate to the real detector; remember which boundaries were judged.
 
     A stub could make "same sequence" pass vacuously, so every scan runs the
@@ -210,12 +210,12 @@ class _BoundaryRecordingWarden:
     """
 
     def __init__(self) -> None:
-        self._real = Warden()
+        super().__init__()
         self.surfaces: list[str] = []
 
-    async def scan(self, text: str, surface: str, **kwargs: Any) -> Any:
-        self.surfaces.append(surface)
-        return await self._real.scan(text, surface, **kwargs)
+    async def scan(self, content: str, boundary: str, **kwargs: Any) -> Any:
+        self.surfaces.append(boundary)
+        return await super().scan(content, boundary, **kwargs)
 
 
 def _sweep_agent(

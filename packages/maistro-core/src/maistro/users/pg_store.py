@@ -89,8 +89,12 @@ async def ensure_user_schema(pool: asyncpg.Pool) -> None:
     transaction ends, including by crash.
     """
     async with pool.acquire() as conn, conn.transaction():
-        await conn.execute("SELECT pg_advisory_xact_lock($1)", _SCHEMA_LOCK_KEY)
-        await conn.execute(_PG_SCHEMA)
+        await conn.execute(
+            "SELECT pg_advisory_xact_lock($1)", _SCHEMA_LOCK_KEY
+        )  # pi-lens-ignore: python-sql-injection -- static SQL; key bound as $1
+        await conn.execute(
+            _PG_SCHEMA
+        )  # pi-lens-ignore: python-sql-injection -- static schema constant; no interpolation
 
 
 def _unique_violation() -> type[Exception]:
@@ -144,7 +148,7 @@ class PgUserStore(UserStore):
         )
         async with self._pool.acquire() as conn:
             try:
-                await conn.execute(
+                await conn.execute(  # pi-lens-ignore: python-sql-injection -- static INSERT; every value is bound
                     """INSERT INTO canonical_users (id, username_key, status, created_at, payload)
                        VALUES ($1, $2, $3, $4, $5::text::jsonb)""",
                     user.id,
@@ -239,7 +243,7 @@ class PgUserStore(UserStore):
         )
         # The one unguarded write: set_status is how a non-active User comes back.
         async with self._pool.acquire() as conn:
-            await conn.execute(
+            await conn.execute(  # pi-lens-ignore: python-sql-injection -- static UPDATE; every value is bound
                 """UPDATE canonical_users
                    SET status = $2, payload = $3::text::jsonb
                    WHERE id = $1""",
@@ -251,7 +255,9 @@ class PgUserStore(UserStore):
 
     async def delete(self, user_id: str) -> None:
         async with self._pool.acquire() as conn:
-            rowcount = await conn.execute("DELETE FROM canonical_users WHERE id = $1", user_id)
+            rowcount = await conn.execute(
+                "DELETE FROM canonical_users WHERE id = $1", user_id
+            )  # pi-lens-ignore: python-sql-injection -- id bound as $1
         if rowcount.split()[-1] == "0":
             raise UserNotFound(user_id)
 
@@ -281,7 +287,7 @@ class PgUserStore(UserStore):
         """
         updated = user.model_copy(update={"updated_at": _utcnow()})
         async with self._pool.acquire() as conn:
-            rowcount = await conn.execute(
+            rowcount = await conn.execute(  # pi-lens-ignore: python-sql-injection -- static UPDATE; every value is bound
                 """UPDATE canonical_users
                    SET status = $2, payload = $3::text::jsonb
                    WHERE id = $1 AND status = 'active'""",

@@ -67,6 +67,7 @@ class _SqliteBackend:
 
     async def store(self) -> ProposalStore:
         import aiosqlite
+
         from maistro.graph.sqlite_proposals import SqliteProposalStore
 
         conn = await aiosqlite.connect(self._path)

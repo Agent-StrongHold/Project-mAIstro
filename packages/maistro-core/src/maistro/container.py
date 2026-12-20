@@ -1047,7 +1047,9 @@ class Container:
             return await dispatch()
 
         try:
-            return await executor.execute(run.run_id, messages, _tracked)
+            return await executor.execute(
+                run.run_id, messages, _tracked
+            )  # pi-lens-ignore: python-sql-injection -- Python executor, not SQL
         except ChatDispatchUnrecorded:
             raise
         except Exception as exc:
@@ -2145,7 +2147,9 @@ class Container:
         if not executable_by_consumer(run):
             return None, None
         try:
-            return await executor.execute(run), None
+            return await executor.execute(
+                run
+            ), None  # pi-lens-ignore: python-sql-injection -- Python executor, not SQL
         except ConsumerClaimLost:
             # Another tick won the atomic Run + NodeRun + Attempt claim — a
             # skip, not an attempt: this tick touched no state.

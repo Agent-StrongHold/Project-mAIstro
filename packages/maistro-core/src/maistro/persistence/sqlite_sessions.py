@@ -13,7 +13,7 @@ from maistro.observability.metrics import (
     sqlite_table_sample,
 )
 from maistro.sessions.turns import SessionNotOwned, owner_key, reject_blank_turn_id
-from maistro.sqlite_schema import serialized_schema_upgrade
+from maistro.sqlite_schema import execute_schema_script, serialized_schema_upgrade
 
 if TYPE_CHECKING:
     import aiosqlite
@@ -62,13 +62,14 @@ _OWNED_READ_SQL = """SELECT role, content FROM sessions
    WHERE session_id = ? AND timestamp > ?
      AND EXISTS (SELECT 1 FROM session_owners o
                  WHERE o.session_id = ? AND o.owner_id = ? AND o.workspace_id = ?)"""
+_OWNED_HISTORY_SQL = _OWNED_READ_SQL + " ORDER BY seq DESC LIMIT ?"
+_OWNED_TRANSCRIPT_SQL = _OWNED_READ_SQL + " ORDER BY seq"
 
 #: Migration 028's columns, for a database file created before it (#748).
 #: `CREATE TABLE IF NOT EXISTS` leaves an existing table exactly as it was, so
 #: without these an older homelab file would keep a three-column table and every
 #: append would fail on the insert -- the failure mode #710 hit on the same
 #: shape of change.
-_TURN_PROVENANCE_COLUMNS = ("run_id", "node_run_id", "attempt_id")
 
 
 class SqliteSessionStore:
@@ -91,14 +92,17 @@ class SqliteSessionStore:
     async def ensure_schema(self) -> None:
         """Create the sessions table if it doesn't exist."""
         async with serialized_schema_upgrade(self._conn):
-            await self._conn.execute(_SCHEMA)
-            await self._conn.execute(_TURNS_SCHEMA)
-            await self._conn.execute(_OWNERS_SCHEMA)
+            await execute_schema_script(self._conn, _SCHEMA)
+            await execute_schema_script(self._conn, _TURNS_SCHEMA)
+            await execute_schema_script(self._conn, _OWNERS_SCHEMA)
             cursor = await self._conn.execute("PRAGMA table_info(session_turns)")
             existing = {row[1] for row in await cursor.fetchall()}
-            for column in _TURN_PROVENANCE_COLUMNS:
-                if column not in existing:
-                    await self._conn.execute(f"ALTER TABLE session_turns ADD COLUMN {column} TEXT")
+            if "run_id" not in existing:
+                await self._conn.execute("ALTER TABLE session_turns ADD COLUMN run_id TEXT")
+            if "node_run_id" not in existing:
+                await self._conn.execute("ALTER TABLE session_turns ADD COLUMN node_run_id TEXT")
+            if "attempt_id" not in existing:
+                await self._conn.execute("ALTER TABLE session_turns ADD COLUMN attempt_id TEXT")
             # Without this, the TTL purge is a full table scan on every append —
             # which is how a retention sweep turns into a reason to disable the
             # retention sweep.
@@ -129,7 +133,7 @@ class SqliteSessionStore:
         owner, workspace = owner_key(owner_id, workspace_id)
 
         cursor = await self._conn.execute(
-            _OWNED_READ_SQL + " ORDER BY seq DESC LIMIT ?",
+            _OWNED_HISTORY_SQL,
             (session_id, cutoff, session_id, owner, workspace, max_msg),
         )
         rows = list(reversed(list(await cursor.fetchall())))
@@ -154,7 +158,7 @@ class SqliteSessionStore:
         owner, workspace = owner_key(owner_id, workspace_id)
 
         cursor = await self._conn.execute(
-            _OWNED_READ_SQL + " ORDER BY seq",
+            _OWNED_TRANSCRIPT_SQL,
             (session_id, cutoff, session_id, owner, workspace),
         )
         rows = list(await cursor.fetchall())
