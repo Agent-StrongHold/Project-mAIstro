@@ -1,0 +1,27 @@
+[
+  {
+    "slug": "pi4-pm-reads-into-packages",
+    "title": "Move Jira and Airtable reads and saved queries into packages (reconciles #3131)",
+    "p": "P2"
+  },
+  {
+    "slug": "pi4-vendor-nodes-generic-waits",
+    "title": "Migrate saved vendor nodes to generic actions and durable waits (reconciles #3132)",
+    "p": "P2"
+  },
+  {
+    "slug": "pi4-chat-tool-census-and-migration",
+    "title": "Classify and migrate remaining chat tool families without vendor dispatch (reconciles #3133)",
+    "p": "P2"
+  },
+  {
+    "slug": "pi4-order-intent-print-fulfillment",
+    "title": "Carry stable order intent through print submission and recovery (reconciles #3143)",
+    "p": "P1"
+  },
+  {
+    "slug": "pi4-parity-evidence-and-closeout",
+    "title": "Prove cross-surface parity and reconcile epic closeout evidence",
+    "p": "P3"
+  }
+]
