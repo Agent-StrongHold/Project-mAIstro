@@ -26,6 +26,13 @@ activation invariant is owned by ``packages/maistro-rsi/tests/test_non_productio
 identity, execution-lifecycle names and provider egress stay with the #990 suite
 (``test_no_second_design_product.py``); this file owns only the *scoring* boundary.
 
+The two guard tests below are marked as the proving evidence for the spec criteria that
+wait on this map: ``SPEC-093026-7a90/AC-9`` (Evolve/RSI consumer map; exactly one loop)
+and ``SPEC-092926-7a02/AC-4`` (no second authority). The consumer *read* half of AC-9 —
+Evolve/RSI may read eval records as history — is inherited from the canonical read
+surface and proven by ``packages/maistro-core/tests/runs/test_run_lineage.py``; this
+suite proves the forbid halves.
+
 The scans are static (AST imports/definitions) and deliberately shallow — tripwires
 against the second-loop shapes reappearing, not style lint. The negative-control test
 builds each forbidden shape in ``tmp_path`` so a green run proves a real scan, not a
@@ -390,6 +397,8 @@ def _forbidden_score_fields(files: list[Path]) -> list[str]:
 
 
 @pytest.mark.contract("boundary")
+@pytest.mark.ac("SPEC-093026-7a90/AC-9")
+@pytest.mark.ac("SPEC-092926-7a02/AC-4")
 def test_design_loop_does_not_import_rsi_or_evolve() -> None:
     """Design Studio/in-Run loop must not import ``maistro_rsi`` or ``maistro_evolve``.
 
@@ -415,6 +424,8 @@ def test_design_loop_does_not_import_rsi_or_evolve() -> None:
 
 
 @pytest.mark.contract("boundary")
+@pytest.mark.ac("SPEC-093026-7a90/AC-9")
+@pytest.mark.ac("SPEC-092926-7a02/AC-4")
 def test_evolve_and_rsi_do_not_reach_the_design_rubric_domain() -> None:
     """No Evolve/RSI fitness function imports the design domain or Rubric vocabulary.
 
