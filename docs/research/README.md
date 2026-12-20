@@ -119,6 +119,11 @@ Every child research epic/leaf defines:
 | [934 — heterogeneous local + cloud fleet benchmark](934-heterogeneous-fleet-benchmark.md) | M8-F1 | leaf [#934](https://github.com/Agent-StrongHold/Project-mAIstro/issues/934), epic #905 | WATCH |
 | [935 — cross-Agent batching, prefix/KV reuse, semantic caching](935-cross-agent-batching-kv-reuse.md) | M8-F2 | leaf [#935](https://github.com/Agent-StrongHold/Project-mAIstro/issues/935), epic #905 | WATCH |
 | [2121 — opportunistic GPU-rental arbitrage, capability-aware fleet routing](2121-gpu-rental-arbitrage.md) | M8-F3 | leaf [#2121](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2121), epic #905 | WATCH (no-go this round) |
+| [905 direction E — speculative decoding/inference](905-direction-e-speculative-decoding.md) | M8-F5 | slice [#2979](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2979), epic #905 | WATCH |
+| [905 direction F — quantization trade-offs for agent/tool use](905-direction-f-quantization-tradeoffs.md) | M8-F5 | slice [#2979](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2979), epic #905 | WATCH |
+| [905 direction G — LoRA / domain-specialized models](905-direction-g-lora-domain-specialization.md) | M8-F5 | slice [#2979](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2979), epic #905 | WATCH |
+| [905 direction I — provisioned-throughput saturation and admission](905-direction-i-throughput-saturation-admission.md) | M8-F5 | slice [#2979](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2979), epic #905 | WATCH |
+| [905 direction J — small-model routers / tool classifiers](905-direction-j-small-model-classifiers.md) | M8-F5 | slice [#2979](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2979), epic #905 | WATCH |
 | [897 — Lean/Leanstral + Rust/Aeneas correctness kernel](897-lean-leanstral-rust-aeneas-correctness-kernel.md) | M8-A | leaf [#897](https://github.com/Agent-StrongHold/Project-mAIstro/issues/897), epic #880 | WATCH |
 | [893 — stateful generated API workflows](893-stateful-api-workflows.md) | M8-A | leaf [#893](https://github.com/Agent-StrongHold/Project-mAIstro/issues/893), epic #880 | GRADUATE (this seam, this scope) |
 
