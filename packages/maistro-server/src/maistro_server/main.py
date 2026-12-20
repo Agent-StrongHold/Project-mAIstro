@@ -57,6 +57,7 @@ from maistro_server.api import (
     catalog,
     chat_completions,
     extensions,
+    goals,
     health,
     interactions,
     metrics,
@@ -786,6 +787,9 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id=settings.workspace_id,
     )
     workspaces.configure_workspace_store(container.workspace_store)
+    # Goals ride the Container's authorized seam (goal_reader), so the route
+    # and every other in-process caller share one store and one authorizer.
+    goals.configure_goal_store(container.goal_reader)
     # External interaction gateway: scoped non-member access (#2719).
     #
     # The store here is the reference in-memory implementation, and that is the
@@ -909,6 +913,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         runs.configure_run_boundary(None)
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
+        goals.configure_goal_store(None)
         # External interaction gateway cleanup (#2719)
         interactions.configure_gateway(None)
 
@@ -1126,6 +1131,10 @@ _ = (
     adoption.post_decision,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
+# Workspace Goals, mounted under the same /v1/workspaces prefix so the
+# route-permissions ledger row stays authoritative (no new prefix). The
+# router declares /{workspace_id}/goals itself.
+app.include_router(goals.router, prefix="/v1/workspaces")
 # Governed extension install lifecycle (#953): inspect → authorize → install.
 # Every route is authenticated; Workspace-scoped writes require ADMINISTER.
 app.include_router(extensions.router, prefix=API_V1_PREFIX)
