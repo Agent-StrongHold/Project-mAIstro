@@ -1,0 +1,7 @@
+[
+  {"slug": "m8-closeout-ledger-reconciliation", "title": "Reconcile the research README disposition ledger with family closeout outcomes", "p": "P2"},
+  {"slug": "m8-graduate-routing-reconciliation", "title": "Make GRADUATE production-adoption routing explicit per leaf", "p": "P2"},
+  {"slug": "m8-open-disposition-limits-statement", "title": "State INCUBATE/WATCH/REJECT limits and guardrail-4 defect routing truthfully", "p": "P3"},
+  {"slug": "m8-closeout-contract-verification", "title": "Verify milestone exit criteria and the 8-point contract against evidence", "p": "P3"},
+  {"slug": "m8-milestone-closeout-summary", "title": "Produce the milestone closeout summary for initiative #879", "p": "P3"}
+]
