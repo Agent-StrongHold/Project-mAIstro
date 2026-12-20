@@ -1,22 +1,28 @@
 ## What I tried
-- Frozen scope: issue #2866 at assigned head a441d7c36e, assigned base 0857318467063b6aff2433620cc0b0e6d7afc84a (resolved). Initial tree clean; no salvage patch needed. No network/ref/GitHub mutations.
-- Read git log/diff, repository instructions, prior retrospective, supplied dispatch context, accepted ADR-081226-69ee/9944 and ADR-120326-b51e, existing service/routes/tests and +34/+4 inventory notes.
-- Changed only VALIDATION-2866.md and ATTEMPT-RETRO.md. No tests added/removed/renamed; inventory notes unchanged.
-- Instead of another unchanged full-battery cycle, audited the expanded 2026-12-19 acceptance criteria and fault-injected template persistence through the real importer.
+- Froze #2866 at 77099433db58; backed up seven incoming modified files to ../incoming-2866.patch before edits. No remote calls, ref changes, subagents or GitHub mutations.
+- Read instructions, captured issue body, prior audit, accepted ADR-081226-69ee/9944 and ADR-120326-b51e, importer/routes, State/JsonStore persistence and adjacent tests.
+- Salvaged the paired composition/provenance transaction, template-first retry path and typed HTTP failures. Corrected claims: template filing is separate and timeouts have unknown outcomes.
+- Consolidated core put_raw onto its batch primitive; added authenticated SQLite-fault/retry HTTP proof to inherited tests. Added +8 backend/+5 core inventory note and REPAIR-2866-NOTES.md acceptance matrix.
+- Ran targeted backend/core tests, root ruff checks, suite/API/permissions/durable/vulture/stale/provenance gates and an in-process regression-strength probe.
+
 ## What worked
-- Focused validation: `uv run pytest packages/hive-conductor/backend/tests/test_workspace_patterns.py packages/hive-conductor/backend/tests/test_module_registry.py -x -q`: 103 passed in 4.96s.
-- `uv run ruff check .` passed; `uv run ruff format --check .`: 8042 files already formatted; `git diff --check` clean.
-- `uv run python scripts/check-suite-inventory.py`: 21 suites match, 41692 unique identities. API-route-contracts: 366 handlers, zero canned. Route-permissions: 43 declared, none new.
-- A store subclass raising from put() demonstrated a real late-failure defect: production import saves composition before filing the template. Existing isolation fixture restored probe stores afterward.
-- VALIDATION-2866.md now maps every original and expanded criterion to actual executed evidence or explicit UNVERIFIED status; earlier external-only claims are superseded.
+- Final backend battery: 282 passed; complete core tests/state suite: 125 passed. Commands and package paths are recorded in REPAIR-2866-NOTES.md.
+- SQLite triggers abort the second statement after the layout write: both composition and record roll back. HTTP failure preserves the full prior layout; retry uses template v1 and exports canonical bytes.
+- Replacing batch with independent writes in a temporary pytest plugin makes the rollback test fail: revision 1 leaks. No source changes for this probe.
+- Root ruff check/format and diff check pass. Inventory: 21 suites match, 43569 unique identities. API: 411 handlers, zero canned; permissions: 43 declared.
+- Vulture final 1256 -> 1256; 143 durable tables; stale-baseline/provenance checks pass. No ledger/grant edits.
+
 ## What didn't
-- No driver `check-*.log` files supplied; no driver results adopted.
-- Actual BookMaker import: "UnknownPackage: pattern 'workshop.bookmaker' requires package 'canvas.studio', which is not registered".
-- Fault injection: "injected template persistence outage" then "before_revision=0, after_revision=1, leaked_regions=['studio.board', 'studio.note'], records=0". Atomic import criterion fails at workspace_patterns.py:858/875/898.
-- Existing green tests do not establish YAML/native snapshots, secure preview/assets, atomic recovery, nested revisions, two PostgreSQL nodes, different local Bindings, restart scenarios, real Canvas/HITL/PDF, visual/consent behavior. These remain incomplete or UNVERIFIED.
-- Canonical core maistro/workshop paths cited in expanded issue text are absent at this head. No unsafe substitute importer, alternate authority or pretend transaction was introduced.
+- No driver check-*.log files supplied; none adopted.
+- Initial HTTP test assumed region order: "AssertionError: assert 'studio.board' == 'user.own'". Locate by stable ID instead.
+- Successful import changes pinned geometry: "{'position': 1} != {'position': 0}". UNRESOLVED; rollback preserves the whole prior layout, but successful installation does not prove pin-position stability.
+- Vulture initially: "unused method 'put_raw_many' (60% confidence)"; backend-only call is outside its scan. Single-row core writes now share the same batch implementation instead of duplicating SQL.
+- Core consolidation initially: "AttributeError: '_CommitFailingConnection' object has no attribute 'executemany'". Use execute per row within ONE transaction; adjacent commit-failure tests now pass unchanged.
+- Full install atomicity remains incomplete: a later fault leaves an unreferenced template; successful re-import increments revision. SQLite reopening is not a full process restart.
+- BookMaker still refuses missing "canvas.studio". YAML/snapshot/preview/assets, two PG nodes/different Bindings, provider/asset denial, real Canvas/HITL/PDF and visual/consent proof remain UNVERIFIED.
+
 ## What might work next
-- Repair atomic import under the existing durable transaction boundary; add template-write and record-write failure, retry and restart tests plus inventory delta. Reordering independent writes merely moves the defect; compensation alone does not prove crash atomicity.
-- Implement expanded format/preview/snapshot portability in the canonical importer and verify on two clean PG-backed nodes with different approved Bindings.
-- Obtain owning module/shell implementations, then prove BookMaker import, five approvals, durable PDF, lossless separate-node re-import and canonical-state visual/consent behavior.
-- Checked 1 issue; done 0 full implementations; skipped 0; errors 1 reproduced atomicity defect. Verdict NEEDS-REPAIR. Do not rerun the same unchanged battery as a substitute for repair.
+- Integrate canonical template installation with the durable import boundary; prove late failures and unknown acknowledgments without a competing authority or ad-hoc compensation.
+- Resolve successful-import pin geometry/revision stability, then implement canonical YAML/JSON normalization, preview and authorized snapshot portability.
+- Obtain owning module/shell/PDF implementations and run two clean PG-backed nodes through real BookMaker approvals/PDF/export/re-import, denials and restart scenarios.
+- Checked 1 issue, delivered 1 bounded partial repair, completed 0 full issues, skipped 0. Verdict NEEDS-REPAIR; do not repeat unchanged verification as a substitute for remaining implementation.

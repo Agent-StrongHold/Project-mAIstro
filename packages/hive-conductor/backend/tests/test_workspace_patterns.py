@@ -19,6 +19,10 @@ The contract under test is the one the issue makes non-negotiable:
   before the canonical bytes are emitted, so `import → export` and
   `export → import → export` are byte-stable, and drift refuses instead of
   shipping a document the import would not reproduce;
+- composition and provenance share ONE SQLite transaction on the real State
+  writer: genuine statement faults on either row roll back both, and fresh
+  stores reopening the database agree. Template filing remains separate;
+  a retry reuses an unreferenced template left by a later failure;
 - BookMaker ships as the first built-in pattern document, with the POC's
   StoryTemplate YAML verbatim as its seed data, and honestly refuses to
   import until the canvas/catalog/commerce packages (#2865/#2863/#2864)
@@ -29,6 +33,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -40,12 +45,15 @@ from services.workspace_patterns import (
     IncompatibleHostVersion,
     PatternCompositionRefused,
     PatternDocument,
+    PatternInstallFailed,
     PatternRecordNotFound,
     PatternSchemaRejected,
     PatternStateDrift,
     UnknownPackage,
     UnknownWidget,
 )
+
+from maistro.graph.templates import InMemoryGraphTemplateStore
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -60,8 +68,6 @@ def _clean_stores():
         layout_store.pop(key, None)
     for key in list(record_store.keys()):
         record_store.pop(key, None)
-    from maistro.graph.templates import InMemoryGraphTemplateStore
-
     optimizer_candidates.set_template_store(InMemoryGraphTemplateStore())
     yield
     optimizer_candidates.set_template_store(None)
@@ -610,6 +616,270 @@ def test_pattern_records_survive_a_json_round_trip_with_sorted_keys() -> None:
     assert _canonical(document) == _canonical(dict(reversed(list(shuffled.items()))))
 
 
+# --- paired composition/provenance transaction (#2866) -------------------------
+
+
+def _abort_writes_to(db_path: Path, store_name: str) -> None:
+    """A real SQLite fault *inside* the writer's transaction.
+
+    Every insert or update of a ``store_name`` row aborts from here on — the
+    shape of a constraint, a trigger or a full disk — after any earlier
+    statement of the same transaction has already run. Not a mock: the
+    writer thread sees the genuine ``sqlite3`` error, rolls back, and
+    re-raises it to the acknowledged caller.
+    """
+    assert re.fullmatch(r"[a-z_]+", store_name)  # trigger DDL takes no bound parameters
+    raw = sqlite3.connect(db_path)
+    try:
+        for verb in ("INSERT", "UPDATE"):
+            raw.execute(
+                f"CREATE TRIGGER abort_{store_name}_{verb.lower()} "
+                f"BEFORE {verb} ON kv_store WHEN NEW.store_name = '{store_name}' "
+                f"BEGIN SELECT RAISE(ABORT, 'injected {store_name} outage'); END"
+            )
+        raw.commit()
+    finally:
+        raw.close()
+
+
+def _drop_faults(db_path: Path, store_name: str) -> None:
+    raw = sqlite3.connect(db_path)
+    try:
+        for verb in ("insert", "update"):
+            raw.execute(f"DROP TRIGGER IF EXISTS abort_{store_name}_{verb}")
+        raw.commit()
+    finally:
+        raw.close()
+
+
+def _restarted_stores(db_path: Path) -> tuple[Any, Any]:
+    """What a process that reopens the database after a crash would hold.
+
+    Fresh ``JsonStore``s over a fresh reader on the same file, loaded the way
+    ``initialize_stores`` loads them at boot — neither the writer nor any
+    in-memory dict of the process that ran the import is consulted.
+    """
+    from services.model_store import JsonStore
+
+    from maistro.state import PersistedStore, State
+
+    reopened = PersistedStore(State(db_path=str(db_path)))
+    layouts = JsonStore(home_layouts.STORE_NAME, reopened)
+    records = JsonStore(workspace_patterns.STORE_NAME, reopened)
+    layouts.initialize()
+    records.initialize()
+    return layouts, records
+
+
+@pytest.fixture
+def sqlite_backed_stores(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Bind the two service-owned stores to one real SQLite ``State``.
+
+    The deployment shape ``configure_persistence`` produces: one backend
+    behind every registered ``JsonStore``, so the import's composition row
+    and record row share one durable transaction.
+    """
+    from services.model_store import JsonStore
+
+    from maistro.state import PersistedStore, State
+
+    db = tmp_path / "patterns-state.db"
+    state = State(db_path=str(db))
+    persisted = PersistedStore(state)
+    persisted.initialize()
+    layouts = JsonStore(home_layouts.STORE_NAME, persisted)
+    records = JsonStore(workspace_patterns.STORE_NAME, persisted)
+    layouts.initialize()
+    records.initialize()
+    monkeypatch.setattr(home_layouts, "_store", lambda: layouts)
+    monkeypatch.setattr(workspace_patterns, "_records", lambda: records)
+    yield persisted, db
+    state.close()
+
+
+async def test_template_failure_installs_nothing_and_names_it() -> None:
+    """The reproduced defect: the template store failing *after* the
+    composition was saved left the pattern's regions behind with no record
+    to own them. The template is now filed first, so its failure leaves the
+    composition at its prior revision, files no record, and refuses with a
+    typed error that says nothing was installed and why."""
+
+    class UnavailableTemplates(InMemoryGraphTemplateStore):
+        async def put(self, template: Any) -> Any:
+            raise RuntimeError("injected template persistence outage")
+
+    scope = CompositionScope(host="home", workspace_id="ws-atomic")
+    templates = UnavailableTemplates()
+    optimizer_candidates.set_template_store(templates)
+    with pytest.raises(
+        PatternInstallFailed,
+        match=re.escape(
+            "template write failed or was not acknowledged: injected template persistence outage"
+        ),
+    ):
+        await workspace_patterns.import_pattern(
+            _document(), workspace_id="ws-atomic", actor="tester"
+        )
+    assert home_layouts.load_scope(scope).revision == 0
+    assert home_layouts.load_scope(scope).layout.regions == []
+    assert workspace_patterns.list_records() == []
+    assert await templates.versions("ws-atomic:test.studio.graph") == []
+
+    # A retry against a healthy store lands everything, once.
+    optimizer_candidates.set_template_store(InMemoryGraphTemplateStore())
+    receipt = await workspace_patterns.import_pattern(
+        _document(), workspace_id="ws-atomic", actor="tester"
+    )
+    assert receipt.layout_revision == 1
+    assert receipt.template_version == 1
+    assert await workspace_patterns.export_pattern(receipt.record_id) == _canonical(_document())
+
+
+async def test_record_failure_rolls_the_composition_back_in_one_transaction(
+    sqlite_backed_stores: tuple[Any, Path],
+) -> None:
+    """A real SQLite fault on the record row — after the layout row's
+    statement has already run inside the same transaction — leaves neither
+    row durable: not in the live stores, not in what a restarted process
+    would load. The complete template filed before the fault is the only
+    leftover, and the retry reuses it rather than filing a second version."""
+    persisted, db = sqlite_backed_stores
+    scope = CompositionScope(host="home", workspace_id="ws-atomic")
+    record_id = workspace_patterns.record_key("test.studio", "1.0.0", scope.durable_key())
+    _abort_writes_to(db, workspace_patterns.STORE_NAME)
+
+    with pytest.raises(PatternInstallFailed, match="injected workspace_patterns outage"):
+        await workspace_patterns.import_pattern(
+            _document(), workspace_id="ws-atomic", actor="tester"
+        )
+
+    assert persisted.get_raw(home_layouts.STORE_NAME, scope.durable_key()) is None
+    assert persisted.get_raw(workspace_patterns.STORE_NAME, record_id) is None
+    assert home_layouts.load_scope(scope).revision == 0
+    assert workspace_patterns.list_records() == []
+    restarted_layouts, restarted_records = _restarted_stores(db)
+    assert list(restarted_layouts.keys()) == []
+    assert list(restarted_records.keys()) == []
+    templates = optimizer_candidates.template_store()
+    assert await templates.versions("ws-atomic:test.studio.graph") == [1]
+
+    _drop_faults(db, workspace_patterns.STORE_NAME)
+    receipt = await workspace_patterns.import_pattern(
+        _document(), workspace_id="ws-atomic", actor="tester"
+    )
+    assert receipt.layout_revision == 1  # the failed attempt consumed no revision
+    assert receipt.template_version == 1  # and no second template version
+    assert await templates.versions("ws-atomic:test.studio.graph") == [1]
+    record = workspace_patterns.get_record(receipt.record_id)
+    assert record["layout_revision"] == 1
+    assert (
+        json.loads(persisted.get_raw(home_layouts.STORE_NAME, scope.durable_key()))["revision"] == 1
+    )
+    assert await workspace_patterns.export_pattern(receipt.record_id) == _canonical(_document())
+
+
+async def test_layout_failure_leaves_no_record_behind(
+    sqlite_backed_stores: tuple[Any, Path],
+) -> None:
+    """The other direction of the same transaction: a composition row that
+    cannot be written takes the record that would cite it down with it."""
+    persisted, db = sqlite_backed_stores
+    scope = CompositionScope(host="home", workspace_id="ws-atomic")
+    record_id = workspace_patterns.record_key("test.studio", "1.0.0", scope.durable_key())
+    _abort_writes_to(db, home_layouts.STORE_NAME)
+    with pytest.raises(PatternInstallFailed, match="injected home_layouts outage"):
+        await workspace_patterns.import_pattern(
+            _document(), workspace_id="ws-atomic", actor="tester"
+        )
+    assert persisted.get_raw(home_layouts.STORE_NAME, scope.durable_key()) is None
+    assert persisted.get_raw(workspace_patterns.STORE_NAME, record_id) is None
+    assert workspace_patterns.list_records() == []
+
+
+async def test_a_restart_after_a_landed_import_sees_both_rows_and_exports(
+    sqlite_backed_stores: tuple[Any, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other half of crash atomicity: once the import has landed, a
+    process that reopens the database loads the composition at exactly the
+    revision the record cites, and export verifies against that reloaded
+    durable state — the restart scenario in miniature, on the SQLite-backed
+    stores the import actually writes."""
+    _, db = sqlite_backed_stores
+    scope = CompositionScope(host="home", workspace_id="ws-atomic")
+    receipt = await workspace_patterns.import_pattern(
+        _document(), workspace_id="ws-atomic", actor="tester"
+    )
+
+    layouts, records = _restarted_stores(db)
+    assert list(records.keys()) == [receipt.record_id]
+    assert records[receipt.record_id]["layout_revision"] == receipt.layout_revision
+    assert layouts[scope.durable_key()]["revision"] == receipt.layout_revision
+    monkeypatch.setattr(home_layouts, "_store", lambda: layouts)
+    monkeypatch.setattr(workspace_patterns, "_records", lambda: records)
+    assert await workspace_patterns.export_pattern(receipt.record_id) == _canonical(_document())
+
+
+async def test_refusals_that_cost_nothing_file_no_template(
+    sqlite_backed_stores: tuple[Any, Path],
+) -> None:
+    """Every pure refusal runs before the first durable write, so a refused
+    import leaves no template version behind for a later import to trip on."""
+    _persisted, _db = sqlite_backed_stores
+    home_layouts.save_composition(
+        CompositionScope(host="home", workspace_id="ws-atomic"),
+        HomeLayout(regions=[HomeRegion(id="studio.board", kind="note", pinned=True)]),
+    )
+    templates = InMemoryGraphTemplateStore()
+    with pytest.raises(PatternCompositionRefused, match=re.escape("studio.board")):
+        await workspace_patterns.import_pattern(
+            _document(),
+            workspace_id="ws-atomic",
+            actor="tester",
+            graph_templates=templates,
+        )
+    assert await templates.versions("ws-atomic:test.studio.graph") == []
+    assert workspace_patterns.list_records() == []
+
+
+def test_put_together_refuses_stores_that_cannot_share_one_transaction(
+    tmp_path: Path,
+) -> None:
+    """One transaction needs one backend: a store with a backend and one
+    without cannot be written together, and a backend without the multi-row
+    primitive cannot either — both refuse before any dict is touched."""
+    from services.model_store import JsonStore, put_together
+
+    from maistro.state import PersistedStore, State
+
+    state = State(db_path=str(tmp_path / "a.db"))
+    backed = PersistedStore(state)
+    backed.initialize()
+    try:
+        a = JsonStore("put_together_a", backed)
+        b = JsonStore("put_together_b")
+        with pytest.raises(RuntimeError, match="share one persistence backend"):
+            put_together([(a, "k", {"x": 1}), (b, "k", {"x": 1})])
+        assert "k" not in a and "k" not in b
+
+        uncapable = JsonStore("put_together_c", object())  # a backend with no put_raw_many
+        with pytest.raises(RuntimeError, match="cannot perform multi-row transactions"):
+            put_together([(uncapable, "k", {"x": 1})])
+        assert "k" not in uncapable
+    finally:
+        state.close()
+
+
+def test_put_together_without_a_backend_sets_every_dict() -> None:
+    """An in-memory deployment (#333) has no transaction to hold; the rows
+    still land together in order, so the service's one write path serves it."""
+    from services.model_store import JsonStore, put_together
+
+    a, b = JsonStore("put_together_plain_a"), JsonStore("put_together_plain_b")
+    put_together([(a, "k", {"x": 1}), (b, "k", {"y": 2})])
+    assert a["k"] == {"x": 1}
+    assert b["k"] == {"y": 2}
+
+
 # --- the HTTP doors (#2866): import/export under /v1/workspaces ----------------
 
 
@@ -719,6 +989,51 @@ def test_pattern_import_route_installs_and_export_round_trips_over_http(admin: A
     )
     assert r2.status_code == 200
     assert r2.json()["record_id"] == receipt["record_id"]
+
+
+def test_pattern_import_route_reports_transaction_failure_and_allows_retry(
+    admin: Any, sqlite_backed_stores: tuple[Any, Path]
+) -> None:
+    """An authenticated import reaches a genuine second-row SQLite fault.
+
+    Refusal preserves the existing user layout, creates no provenance, and
+    a healthy retry succeeds through the same HTTP route.
+    """
+    persisted, db = sqlite_backed_stores
+    ws = _create_workspace(admin)
+    scope = CompositionScope(host="home", workspace_id=ws)
+    home_layouts.save_composition(
+        scope, HomeLayout(regions=[HomeRegion(id="user.own", kind="note", pinned=True)])
+    )
+    before = home_layouts.load_scope(scope).model_dump(mode="json")
+    _abort_writes_to(db, workspace_patterns.STORE_NAME)
+    response = admin.post(f"/v1/workspaces/{ws}/patterns/import", json={"pattern": _document()})
+    assert response.status_code == 422, response.text
+    assert "injected workspace_patterns outage" in response.json()["detail"]
+    assert home_layouts.load_scope(scope).model_dump(mode="json") == before
+    layouts, records = _restarted_stores(db)
+    assert layouts[scope.durable_key()] == before
+    assert list(records.keys()) == []
+    assert admin.get(f"/v1/workspaces/{ws}/patterns").json() == []
+
+    _drop_faults(db, workspace_patterns.STORE_NAME)
+    retried = admin.post(f"/v1/workspaces/{ws}/patterns/import", json={"pattern": _document()})
+    assert retried.status_code == 200, retried.text
+    receipt = retried.json()
+    assert receipt["layout_revision"] == before["revision"] + 1
+    assert receipt["template_version"] == 1
+    own = next(r for r in home_layouts.load_scope(scope).layout.regions if r.id == "user.own")
+    assert own.pinned
+    assert own.kind == before["layout"]["regions"][0]["kind"]
+    # A successful full-layout save normalizes positions; this transaction
+    # test does not claim pin geometry remains stable across installation.
+    assert (
+        json.loads(persisted.get_raw(home_layouts.STORE_NAME, scope.durable_key()))["revision"]
+        == receipt["layout_revision"]
+    )
+    exported = admin.get(f"/v1/workspaces/{ws}/patterns/{receipt['record_id']}/export")
+    assert exported.status_code == 200
+    assert exported.content == _canonical(_document())
 
 
 def test_pattern_import_route_carries_the_service_refusal_verbatim(admin: Any) -> None:

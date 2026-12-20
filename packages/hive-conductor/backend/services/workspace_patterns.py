@@ -38,6 +38,14 @@ What this module owns, and what it deliberately does not:
   no execution here. Node types come from the canonical node-type vocabulary
   (``maistro.graph.node_types``), HITL gates are nodes of type ``human``, and
   the durable executor owns every gate's pause/answer lifecycle (#244/#737).
+- **Composition and provenance commit together.** Schema, package, widget,
+  region-clash and composition-bound checks precede template filing. The
+  template is filed first, idempotently by content; the composition and its
+  import record then share ONE SQLite transaction on the State writer
+  (``model_store.put_together``). A statement failure rolls back both rows.
+  This is not a transaction with the template store: a later refusal can
+  leave an unreferenced template version, which retry reuses. A timed-out
+  acknowledgment has an unknown outcome, not a guarantee of rollback.
 - **Export is a verified round-trip, not a wish.** Export re-reads the
   durable layout, the stored template and the seed, verifies each still
   matches what the import recorded, and only then emits the canonical bytes
@@ -135,6 +143,15 @@ class UnknownWidget(PatternError):
 
 class PatternCompositionRefused(PatternError):
     """The layout store or module registry refused the pattern's composition."""
+
+
+class PatternInstallFailed(PatternError):
+    """An install write failed or could not be acknowledged.
+
+    Composition and provenance share a transaction, but template filing is
+    separate. A filed template may remain after failure; a timeout does not
+    establish whether the transaction committed.
+    """
 
 
 class PatternRecordNotFound(PatternError):
@@ -776,6 +793,80 @@ async def _file_template(template: Any, store: Any) -> int:
     return version
 
 
+async def _file_pattern_template(
+    document: PatternDocument, *, workspace_id: str, store: Any
+) -> tuple[str | None, int | None, int]:
+    """Durable write 1 of 2: the graph template, filed before any SQLite row.
+
+    First because it is content-addressed and idempotent — a template store
+    failure here leaves nothing installed, and a retry re-files identical
+    content as a no-op (``_file_template``). Template stores key by
+    (id, version) and the content hash excludes workspace_id, so the id is
+    namespaced to keep identical patterns in different Workspaces from
+    reusing the first Workspace's template row. Returns ``(template_id,
+    version, hitl_gates)``; a pattern without a graph files nothing.
+    """
+    if document.graph is None:
+        return None, None, 0
+    template_id = f"{workspace_id}:{document.identity.pattern_id}.graph"
+    template, hitl_gates = _build_template(
+        document, workspace_id=workspace_id, template_id=template_id
+    )
+    try:
+        version = await _file_template(template, store)
+    except Exception as exc:
+        # Do not infer rollback from a failed acknowledgment: the template
+        # backend may have committed before its response was lost.
+        raise PatternInstallFailed(
+            f"the graph template write failed or was not acknowledged: {exc}"
+        ) from exc
+    return template_id, version, hitl_gates
+
+
+def _import_record(
+    document: PatternDocument,
+    *,
+    workspace_id: str,
+    project_id: str | None,
+    actor: str,
+    scope: Any,
+    adaptive_slots: int,
+    template_id: str | None,
+    template_version: int | None,
+    hitl_gates: int,
+    written: Any,
+) -> list[tuple[Any, str, dict[str, Any]]]:
+    """Durable write 2 of 2, companion half: the import record for ``written``.
+
+    Called by the layout store with the record about to be committed so the
+    provenance cites the exact revision landing in the same transaction — the
+    layout row and this row commit together or not at all.
+    """
+    record_id = record_key(
+        document.identity.pattern_id, document.identity.version, scope.durable_key()
+    )
+    record = {
+        "record_id": record_id,
+        "pattern_id": document.identity.pattern_id,
+        "pattern_version": document.identity.version,
+        "title": document.identity.title,
+        "workspace_id": workspace_id,
+        "project_id": project_id,
+        "scope_key": scope.durable_key(),
+        "imported_by": actor,
+        "layout_revision": written.revision,
+        "layout_region_ids": sorted(default.region_id for default in document.layout_defaults),
+        "adaptive_slots": adaptive_slots,
+        "template_id": template_id,
+        "template_version": template_version,
+        "hitl_gates": hitl_gates,
+        "seed_keys": sorted(document.seed),
+        "imported_at": _now_iso(),
+        "document": json.loads(document.model_dump_json()),
+    }
+    return [(_records(), record_id, record)]
+
+
 async def import_pattern(
     document: PatternDocument | dict[str, Any],
     *,
@@ -795,6 +886,11 @@ async def import_pattern(
     canonical ``GraphTemplate`` in the host's template store. The seed data
     rides the import record until the catalog package's ProductTemplate store
     (#2863) exists to own it.
+
+    The template is filed first (idempotent by content), then composition and
+    provenance share one durable transaction. A template-write failure does
+    not change the composition. A later refusal can leave an unreferenced
+    template; a persistence timeout has an unknown commit outcome.
     """
     from services import home_layouts, module_registry, optimizer_candidates
     from services.home_layouts import CompositionScope, HomeLayout
@@ -854,48 +950,37 @@ async def import_pattern(
             f"the pattern's regions and adaptive slots exceed the composition bound "
             f"({home_layouts.MAX_REGIONS})"
         )
+
+    template_id, template_version, hitl_gates = await _file_pattern_template(
+        parsed, workspace_id=workspace_id, store=store
+    )
+
+    # Durable write 2 of 2 — the composition and its import record in ONE
+    # transaction on the State writer: either both rows land or neither does.
+    record_id = record_key(parsed.identity.pattern_id, parsed.identity.version, scope.durable_key())
     try:
-        record_layout = home_layouts.save_composition(scope, HomeLayout(regions=regions))
+        record_layout = home_layouts.save_composition(
+            scope,
+            HomeLayout(regions=regions),
+            _companion_puts=lambda written: _import_record(
+                parsed,
+                workspace_id=workspace_id,
+                project_id=project_id,
+                actor=actor,
+                scope=scope,
+                adaptive_slots=adaptive_slots,
+                template_id=template_id,
+                template_version=template_version,
+                hitl_gates=hitl_gates,
+                written=written,
+            ),
+        )
     except home_layouts.LayoutError as exc:
         raise PatternCompositionRefused(f"the composition was refused: {exc}") from exc
     except home_layouts.LayoutPersistenceError as exc:
-        raise PatternCompositionRefused(f"the composition did not persist: {exc}") from exc
-
-    template_id: str | None = None
-    template_version: int | None = None
-    hitl_gates = 0
-    if parsed.graph is not None:
-        # Template stores key by (id, version), and the content hash excludes
-        # workspace_id. Namespace the id so identical patterns in different
-        # Workspaces cannot reuse the first Workspace's template row.
-        template_id = f"{workspace_id}:{parsed.identity.pattern_id}.graph"
-        template, hitl_gates = _build_template(
-            parsed, workspace_id=workspace_id, template_id=template_id
-        )
-        template_version = await _file_template(template, store)
-
-    canonical_document = json.loads(parsed.model_dump_json())
-    record_id = record_key(parsed.identity.pattern_id, parsed.identity.version, scope.durable_key())
-    record = {
-        "record_id": record_id,
-        "pattern_id": parsed.identity.pattern_id,
-        "pattern_version": parsed.identity.version,
-        "title": parsed.identity.title,
-        "workspace_id": workspace_id,
-        "project_id": project_id,
-        "scope_key": scope.durable_key(),
-        "imported_by": actor,
-        "layout_revision": record_layout.revision,
-        "layout_region_ids": sorted(default.region_id for default in parsed.layout_defaults),
-        "adaptive_slots": adaptive_slots,
-        "template_id": template_id,
-        "template_version": template_version,
-        "hitl_gates": hitl_gates,
-        "seed_keys": sorted(parsed.seed),
-        "imported_at": _now_iso(),
-        "document": canonical_document,
-    }
-    _records()[record_id] = record
+        raise PatternInstallFailed(
+            f"the composition and record transaction failed or was not acknowledged: {exc}"
+        ) from exc
 
     return PatternImportReceipt(
         record_id=record_id,

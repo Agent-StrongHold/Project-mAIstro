@@ -84,6 +84,9 @@ async def import_pattern(
     packages, incompatible host versions, unknown widget ids, a graph that is
     not a well-formed DAG over the canonical node types, a composition the
     layout store refuses — answered 422 with the service's reason verbatim.
+    An install write failure answers the same way with the store's reason.
+    This does not imply rollback of a separately filed template or of a
+    transaction whose acknowledgment timed out.
     """
     user_id = await _require_writer(request, workspace_id)
     try:
@@ -100,6 +103,7 @@ async def import_pattern(
         workspace_patterns.UnknownWidget,
         workspace_patterns.PatternSchemaRejected,
         workspace_patterns.PatternCompositionRefused,
+        workspace_patterns.PatternInstallFailed,
     ) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     logger.info(

@@ -10,7 +10,15 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from collections.abc import Callable, ItemsView, Iterator, KeysView, MutableMapping, ValuesView
+from collections.abc import (
+    Callable,
+    ItemsView,
+    Iterator,
+    KeysView,
+    MutableMapping,
+    Sequence,
+    ValuesView,
+)
 from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel
@@ -345,3 +353,33 @@ class JsonStore:
             self.pop(key, None)
             removed += 1
         return removed
+
+
+def put_together(rows: Sequence[tuple[JsonStore, str, Any]]) -> None:
+    """Commit related JSON rows in one backend transaction.
+
+    All stores must share a backend (or all be in-memory). The backend must
+    support ``put_raw_many``; never fall back to independent durable writes.
+    Serialize every value before submitting, then update caches only after
+    acknowledgment, following ``JsonStore.__setitem__``. A statement failure
+    rolls back the durable batch. A timeout can still commit later, leaving
+    caches stale until refreshed; this helper does not solve that existing
+    State acknowledgment limitation. Cache updates themselves are sequential,
+    not a cross-store reader lock. In-memory deployments simply set the rows.
+    """
+    if not rows:
+        return
+    backends = {id(store._persisted) for store, _key, _value in rows}
+    if len(backends) != 1:
+        raise RuntimeError("put_together needs stores that share one persistence backend (or none)")
+    documents = [
+        (store._store_name, key, json.dumps(value, default=str)) for store, key, value in rows
+    ]
+    backend = rows[0][0]._persisted
+    if backend is not None:
+        if not callable(getattr(backend, "put_raw_many", None)):
+            raise RuntimeError("configured persistence cannot perform multi-row transactions")
+        with writing(FAMILY_MODEL_JSON_STORES):
+            backend.put_raw_many(documents)
+    for (store, key, value), (_name, _key, _document) in zip(rows, documents, strict=True):
+        store._data[key] = value
