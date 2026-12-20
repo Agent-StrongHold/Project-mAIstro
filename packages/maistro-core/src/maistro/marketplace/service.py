@@ -522,7 +522,7 @@ class MarketplaceService:
         self._require_open(escrow, attestation)
 
         await self.lightning.refund_sats(escrow.payment_hash)
-        strike = await self._record_strike(escrow, reason)
+        strike = await self._record_strike(escrow, reason, disputed=True)
         escrow = escrow.refund(disputed=True)
         attestation = attestation.reject(customer_lightning_key, f"Disputed: {reason}")
         await self.escrow_store.update(escrow)
@@ -642,7 +642,9 @@ class MarketplaceService:
             record = record.with_bench_score(score)
         await self.reputation_store.upsert(record)
 
-    async def _record_strike(self, escrow: EscrowAgreement, reason: str) -> StrikeRecord:
+    async def _record_strike(
+        self, escrow: EscrowAgreement, reason: str, *, disputed: bool = False
+    ) -> StrikeRecord:
         strike = StrikeRecord(
             maistro_lightning_key=escrow.maistro_lightning_key,
             customer_lightning_key=escrow.customer_lightning_key,
@@ -654,7 +656,13 @@ class MarketplaceService:
         record = await self.reputation_store.get(escrow.maistro_lightning_key) or ReputationRecord(
             lightning_key=escrow.maistro_lightning_key
         )
-        await self.reputation_store.upsert(record.record_rejection())
+        # A dispute ends in a refund like a rejection (v1 has no arbitration), so it
+        # counts toward the refund rate; it is additionally a dispute lost — the one
+        # field on the credit rating that only this path can write.
+        record = record.record_rejection()
+        if disputed:
+            record = record.record_dispute_lost()
+        await self.reputation_store.upsert(record)
         return strike
 
 

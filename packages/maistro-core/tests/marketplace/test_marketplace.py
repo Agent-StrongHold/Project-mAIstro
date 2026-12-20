@@ -520,6 +520,34 @@ async def test_dispute_delivery_refunds_and_records_strike() -> None:
     assert (await rig.service.get_bounty(escrow.bounty_id)).status == BountyStatus.DISPUTED
 
 
+async def test_dispute_records_a_dispute_lost_while_a_plain_rejection_does_not() -> None:
+    """v1 has no arbitration, so a dispute is a dispute lost on the payment graph.
+
+    Both a rejection and a dispute refund the escrow and strike the maistro, so both
+    count toward the refund rate; only the dispute increments ``disputes_lost``. A
+    maistro that loses every dispute must not show ``disputes_lost == 0`` — the
+    reputation record is the customer's credit rating, and that field is dead unless
+    the service writes it.
+    """
+    rig = _rig(delegated=_FULL_CAP)
+    _, rejected_escrow = await rig.accept(await rig.list())
+    _, disputed_escrow = await rig.accept(await rig.list())
+    rejected, _ = await rig.service.verify_delivery(
+        (await rig.deliver(rejected_escrow)).id, _CUSTOMER, is_valid=False, notes="Not as described"
+    )
+    _, _, strike = await rig.service.dispute_delivery(
+        (await rig.deliver(disputed_escrow)).id, _CUSTOMER, "Not to spec"
+    )
+    assert rejected.is_valid is False and strike.reason == "Not to spec"
+    assert rig.lightning.own(_CUSTOMER) == 1_000_000  # both escrows returned in full
+
+    reputation = await rig.service.get_reputation(_MAISTRO)
+    assert reputation is not None
+    assert reputation.completed_jobs == 0
+    assert reputation.rejected_deliveries == 2 and reputation.refund_rate == 1.0
+    assert reputation.disputes_lost == 1
+
+
 async def test_only_the_customer_can_dispute() -> None:
     rig = _rig(delegated=_FULL_CAP)
     _, escrow = await rig.accept(await rig.list())

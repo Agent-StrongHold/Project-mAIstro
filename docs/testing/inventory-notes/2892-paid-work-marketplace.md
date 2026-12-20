@@ -1,11 +1,11 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +36
+  packages/maistro-core/tests: +37
 ---
 
 # #2892 paid-work marketplace
 
-Adds `packages/maistro-core/tests/marketplace/test_marketplace.py` (36 nodes) for the
+Adds `packages/maistro-core/tests/marketplace/test_marketplace.py` (37 nodes) for the
 paid-work marketplace (#2892). develop carries no marketplace tests, so the suite grows by
 the whole file; the escrow-ledger conformance copy the first attempt added under
 `tests/agents/` is not carried forward (the engine ships no second money ledger,
@@ -23,7 +23,10 @@ customer buys labor, not authority:
   and the structural guard `..._has_no_capability_injection_parameter` (the first attempt let
   the acceptor supply its own capabilities).
 - **AC3** rejected delivery returns escrow and records a strike: `..._refunds_escrow_and_records_strike`,
-  `test_dispute_delivery_refunds_and_records_strike`.
+  `test_dispute_delivery_refunds_and_records_strike`; the reputation half of the dispute
+  path is pinned by `test_dispute_records_a_dispute_lost_while_a_plain_rejection_does_not`
+  (both outcomes refund and count toward the refund rate; only the dispute writes
+  `disputes_lost` — the field was dead in the service until this round).
 - **AC4** bench score from the Lightning key: `test_bench_score_resolvable_from_lightning_key`.
 
 ## Verification boundary (fresh writer check)
@@ -332,3 +335,40 @@ Fresh battery at merged head `5f8906af46` (CI-exact argv):
   blocker remains exactly the develop-side 46-identity grant (two-merge rule).
   AC1–AC4 remain library-seam-verified only, end-to-end UNVERIFIED pending the
   #2888/#2890/#2891 adapter composition.
+
+## Repair round — job 11eb46f2532c4235affa05f0f63c8a83 (develop sync a2d6ae9cb11 + one behavioural fix)
+
+- `git fetch origin develop`: origin/develop `a2d6ae9cb11` (unchanged since dispatch);
+  merged it (41 commits incl. #2923/#3088/#3107/#3155). Conflicts: `ATTEMPT-RETRO.md`
+  (kept this lane's), `quality/stale-baseline-inventory.json` (took develop's side —
+  #3090 dropped `derived_from_commit`; the branch never edited a ledger). `quality/` is
+  byte-identical to develop after the merge; `scripts/check-reachability.py` kept the
+  branch's marketplace classification.
+- **Fix (evidence-based, found by reading the service, not a scanner):**
+  `dispute_delivery` never wrote `disputes_lost` — `ReputationRecord.record_dispute_lost`
+  existed but no service path called it, so a maistro losing every dispute showed
+  `disputes_lost == 0` on its credit rating. `_record_strike` now takes `disputed=True`
+  from the dispute path and applies `record_dispute_lost()` after `record_rejection()`
+  (both outcomes refund, so both count toward the refund rate; only the dispute is a
+  dispute lost). New test `test_dispute_records_a_dispute_lost_while_a_plain_rejection_does_not`
+  runs both paths and pins the difference; it **failed at `assert 0 == 1` on the unfixed
+  tree** and passes after the fix. Delta +36 → +37.
+- Battery at the merged tree (CI-exact argv, `RATCHET_BASE_REV=origin/develop`): pytest
+  marketplace 37 + commercial-boundary 5 = 42 passed; `ruff check .` / `format --check .`
+  (5073 files) exit 0; `mypy --strict packages/maistro-core/src` clean (991 files);
+  suite inventory ok (21 suites, +37 absorbed); ratchet provenance (59 consumers),
+  shipped-surface `--require-clean`, reachability (1693 modules / 78 unreachable —
+  develop's count), dispositions (29 groups), backlog consistency → all exit 0;
+  maistro-core wheel builds and imports bare from a clean venv (76 checks).
+- Both #2884 gates went red on the merge (`reachability-baseline.json: derivation inputs
+  changed since the capture (scripts/check-reachability.py)`) because the branch's
+  classified `check-reachability.py` now sits beside develop's re-captured baseline.
+  Repaired by the gate's own prescribed path, `capture-baseline-provenance.py --mode
+  capture`: exactly one field rewritten (`inputs_sha256` of the reachability row; the
+  artifact's `sha256` is unchanged — the walk already matches). Both gates exit 0 after.
+- Vulture, CI-exact: exit 1, **1256 → 1301, +45** (24 pydantic, 6 dataclass, **13**
+  core-public-api-surface — `record_dispute_lost` is now read in src — 2 protocol port).
+  Still unauthorized by the trusted base: `origin/develop:quality/ratchet-authorizations.json`
+  has zero marketplace rows; `ratchet_provenance.load_authorizations` reads grants from
+  the merge-base by design, so no branch-side edit can pass it. AC1–AC4 remain
+  library-seam-verified only (dependencies #2888/#2890/#2891 still open at dispatch).
