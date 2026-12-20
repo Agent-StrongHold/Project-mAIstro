@@ -85,3 +85,16 @@ async def test_alias_keys_empty_mapping_is_identity() -> None:
     assert out.success
     dumped = out.output.model_dump()
     assert dumped == {"a": 1, "b": 2}
+
+
+async def test_alias_keys_metadata_and_missing_drop_unmapped_default() -> None:
+    node = get_node("transform.alias_keys")()
+    assert node.cost_hint == 0.0
+    assert node.external_io is False
+
+    class _RawInputs:
+        def model_dump(self) -> dict[str, object]:
+            return {"mapping": {"x": "y"}, "y": 1, "keep": 2}
+
+    out = await node._execute(_RawInputs(), _ctx())  # type: ignore[arg-type]
+    assert out.model_dump() == {"x": 1, "keep": 2}

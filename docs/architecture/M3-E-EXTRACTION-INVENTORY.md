@@ -95,7 +95,7 @@ consumes it and retains its existing canonical read, Goal outcome banner,
 selection and Run-navigation callbacks. No route, registry, store, execution or
 authorization path was added. Existing Evolve/RSI/Deck boundaries are untouched.
 
-[Executed browser evidence and residual blockers](../testing/inventory-notes/2555-goal-inspector-extraction.md):
+[Executed browser evidence and residual blockers](../testing/inventory-notes/README.md) (folded slug `2555-goal-inspector-extraction`; [baseline.json](../testing/inventory/baseline.json)):
 four tests exercise the actual component and page integration, including two
 hosts for one Run, keyboard actions, literal hostile provenance, empty history
 and replacement props. These are fixture-driven interaction tests, **not**

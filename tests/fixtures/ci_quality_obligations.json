@@ -166,7 +166,7 @@
       "steps": [
         {
           "name": "xenon (per-function \u2264 B; per-module \u2264 B; project avg \u2264 A \u2014 ratchet)",
-          "sha256": "c6b892f03bf7b18c9c3727b995bfce4e31e1b060a8be9ce00402d5fa876c9003"
+          "sha256": "4b6b3272e78ae509400185be0ce7082cfbdc86f426b2d111763dccc531a8b0d4"
         }
       ]
     },
@@ -562,11 +562,11 @@
   "coverage_jobs": {
     "coverage-unit": "2b98491631bbef0e37be46d51ea9ad2986df8ad00a798c8042f31269112e9693",
     "coverage-archive": "b9df156b38335ecd8cd894c499bd25e02d6358611aec55f011745fff0fdc4fcb",
-    "coverage-postgres": "c861d896488e0e46979db897351902ccf908f5edd671120de8e19e2c1f4a49f8",
+    "coverage-postgres": "2605ed69b7e03b03a1e13159a962c54e52a30be1500753af01266d3299232bd3",
     "coverage-services": "6e0fc8236fefd6e7b4370e9aced7e30814f899266b2882abbbda297e886abd14",
     "coverage-registry-ext": "72ae9b36b4faaca1f6487d61da34ccc2d1974e8476da7b819ddc50dd03c7ad2e",
     "coverage-hive": "bb46657cd454c0a853f7040854716f6cab7bc975431e8a1a2a2b5c883b341e77",
-    "coverage-scripts": "70f3b2dedc985bfcd63c197ce5c343b07fd7440c153120dbe9b51179d58d6f8c",
+    "coverage-scripts": "2ac7753455077bc3aa825e74e09ecc318d81fc461a107dded30af8d9fcb4d7ae",
     "coverage-gate": "4f6ef17dfdb9aa7266d3eab80b700bf4789e1156b797d14e2fd24f93b01746a1"
   }
 }

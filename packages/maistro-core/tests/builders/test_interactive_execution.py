@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
+from maistro.builders.agent_loop import AgentLoopConfig, TurnRunner
 from maistro.builders.interactive import (
     BuildersExecutionSpine,
     CanonicalInteractiveTurnExecutor,
     resolve_local_operator_principal,
 )
+from maistro.builders.named_ops import NamedOp, named_ops_from_metadata
+from maistro.builders.session import BuilderSession
 from maistro.graph.durable_runs import (
     CanonicalDurableRunStore,
     InMemoryGraphContinuationStore,
@@ -92,6 +95,84 @@ async def test_react_turn_is_admitted_as_one_canonical_run_and_physical_attempt(
     attempts = await runs.list_attempts(node_runs[0].node_run_id)
     assert len(attempts) == 1
     assert attempts[0].status is AttemptStatus.COMPLETED
+
+
+def _attempt_result_metadata(result: object | None) -> dict[str, Any]:
+    if result is None:
+        return {}
+    if isinstance(result, dict):
+        meta = result.get("metadata")
+        return dict(meta) if isinstance(meta, dict) else {}
+    meta = getattr(result, "metadata", None)
+    return dict(meta) if isinstance(meta, dict) else {}
+
+
+class _FakeSession:
+    sandbox = None
+
+    def add_assistant(self, content: str) -> None:
+        del content
+
+
+class _ToolThenDoneLLM:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def __call__(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        tools: Any = None,
+        max_tokens: Any = None,
+    ) -> dict[str, Any]:
+        del messages, tools, max_tokens
+        self.calls += 1
+        if self.calls == 1:
+            return {
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "tu-1",
+                        "name": "no_such_tool",
+                        "input": {"probe": True},
+                    }
+                ],
+                "stop_reason": "tool_use",
+            }
+        return {"content": "done", "stop_reason": "end_turn"}
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.asyncio
+async def test_canonical_interactive_turn_persists_named_ops_on_attempt() -> None:
+    """Named-op journal evidence rides NodeResult.metadata on the physical Attempt."""
+    executor, runs = await _executor()
+    runner = TurnRunner(
+        session=cast(BuilderSession, _FakeSession()),
+        config=AgentLoopConfig(max_turns=5, model="test"),
+    )
+    runner.set_llm(_ToolThenDoneLLM())
+
+    result = await executor.execute(
+        session_id="session-ops",
+        repo="/tmp/repo",
+        prompt="run one tool",
+        messages=[{"role": "user", "content": "run one tool"}],
+        runner=runner,
+    )
+
+    assert result.status is RunStatus.COMPLETED
+    node_runs = await runs.list_node_runs(result.run_id)
+    attempts = await runs.list_attempts(node_runs[0].node_run_id)
+    attempt = attempts[0]
+    events = named_ops_from_metadata(_attempt_result_metadata(attempt.result))
+    assert events
+    assert all(event.get("attempt_id") == attempt.attempt_id for event in events)
+    ops = [event.get("op") for event in events]
+    intent_index = ops.index(NamedOp.TOOL_INTENT_LOG.value)
+    execute_index = ops.index(NamedOp.TOOL_EXECUTE.value)
+    assert intent_index < execute_index
+    assert events[intent_index]["monotonic_ns"] <= events[execute_index]["monotonic_ns"]
 
 
 @pytest.mark.contract("behavioral")

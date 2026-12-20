@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
@@ -107,3 +108,40 @@ async def test_every_valid_category_is_recognized_as_first_word(category: str) -
     client = _StubLLMClient(_resp(category))
     result = await llm_classify("anything", client)
     assert result == category
+
+
+async def test_first_choice_and_first_word_precedence_over_later_categories() -> None:
+    multi_choice = _StubLLMClient(
+        {
+            "choices": [
+                {"message": {"content": "code"}},
+                {"message": {"content": "chat"}},
+            ]
+        }
+    )
+    assert await llm_classify("x", multi_choice) == "code"
+
+    assert await llm_classify("x", _StubLLMClient(_resp("code chat"))) == "code"
+    assert await llm_classify("x", _StubLLMClient(_resp("chat code"))) == "chat"
+
+
+async def test_none_content_returns_none_without_logging_exception(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = _StubLLMClient({"choices": [{"message": {"content": None}}]})
+    with caplog.at_level(logging.DEBUG, logger="maistro.classifier.llm_fallback"):
+        assert await llm_classify("hello", client) is None
+    assert caplog.records == []
+
+
+async def test_exception_debug_log_truncates_at_60_chars_with_exc_info(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = _StubLLMClient(exc=RuntimeError("boom"))
+    text = ("a" * 59) + "B" + "C" + ("d" * 20)
+    with caplog.at_level(logging.DEBUG, logger="maistro.classifier.llm_fallback"):
+        assert await llm_classify(text, client) is None
+    assert len(caplog.records) == 1
+    assert caplog.records[0].args == (text[:60],)
+    assert isinstance(caplog.records[0].exc_info, tuple)
+    assert caplog.records[0].exc_info[0] is RuntimeError

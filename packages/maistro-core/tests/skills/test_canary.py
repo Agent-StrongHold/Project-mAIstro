@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from maistro.skills.canary import CanaryDeployment, CanaryManager, CanaryStage
 
 
@@ -273,3 +275,105 @@ class TestCheckPromotionBoundaryMatrix:
             "maistro.skills.canary.time.time", lambda: deployment.stage_started_at + 20.0
         )
         assert manager.check_promotion_or_rollback("s") == "rollback"
+
+
+class TestCanaryMutationContracts:
+    """Exact defaults, boundary inequalities, log percentages, and rollback pruning."""
+
+    def test_defaults_and_unknown_stage_traffic(self) -> None:
+        d = CanaryDeployment(skill_name="s")
+        assert d.old_version == 0
+        assert d.new_version == 0
+        unknown = CanaryDeployment(skill_name="s", stage="unknown")  # type: ignore[arg-type]
+        assert unknown.traffic_pct == 0.0
+
+        mgr = CanaryManager()
+        assert mgr._error_threshold == 0.1
+        assert mgr._min_requests == 20
+        assert mgr._stage_duration == 300.0
+
+    def test_should_use_new_version_strictly_less_than_traffic_pct(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        mgr = CanaryManager()
+        mgr.start_canary("s", 1, 2)
+        monkeypatch.setattr("maistro.skills.canary.random.random", lambda: 0.05)
+        assert mgr.should_use_new_version("s") is False
+
+    def test_log_percentages_start_advance_rollback_and_list_active_rounding(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        caplog.set_level("INFO", logger="maistro.skills.canary")
+        mgr = CanaryManager(
+            error_threshold=0.25, min_requests_per_stage=4, stage_duration_secs=50.0
+        )
+        dep = mgr.start_canary("s", 1, 2)
+        assert "at 5% traffic" in caplog.text
+
+        # Exact error_rate == error_threshold (0.25), total_requests > min_requests (5 > 4),
+        # and now % stage_started_at (210 % 100 = 10 < 50) != now - stage_started_at (110 >= 50)
+        dep.stage_started_at = 100.0
+        for ok in (True, True, True, False, True):
+            mgr.record_result("s", success=ok)
+        # Set error_rate to exact 0.25 via 4 requests, 1 error on a second check below
+        monkeypatch.setattr("maistro.skills.canary.time.time", lambda: 210.0)
+        caplog.clear()
+        assert mgr.check_promotion_or_rollback("s") == "advance"
+        assert "(25%)" in caplog.text
+
+        # Exact boundary error_rate == error_threshold (1/4 == 0.25) advances
+        dep.stage_started_at = 100.0
+        for ok in (True, True, True, False):
+            mgr.record_result("s", success=ok)
+        assert mgr.check_promotion_or_rollback("s") == "advance"
+
+        # list_active at FULL (1.0 * 100 == 100, not 101) and round(1/3, 4) == 0.3333
+        dep.stage = CanaryStage.FULL
+        dep.total_requests = 3
+        dep.errors = 1
+        active = mgr.list_active()
+        assert active[0]["traffic_pct"] == 100
+        assert active[0]["error_rate"] == 0.3333
+
+        # Rollback with total_requests > min_requests (5 > 4) logs exact error_rate percentage
+        dep.total_requests = 5
+        dep.errors = 2
+        caplog.clear()
+        assert mgr.check_promotion_or_rollback("s") == "rollback"
+        assert "error_rate=40.00%" in caplog.text
+
+    def test_rollback_history_pruning_boundary_and_default_limit(self) -> None:
+        mgr = CanaryManager(error_threshold=0.1, min_requests_per_stage=1, stage_duration_secs=1.0)
+
+        # 150 + 1 = 151 (not != 200 pruning)
+        mgr._rollbacks = [{"i": i} for i in range(150)]
+        mgr.start_canary("s1", 1, 2)
+        mgr.record_result("s1", success=False)
+        assert mgr.check_promotion_or_rollback("s1") == "rollback"
+        assert len(mgr._rollbacks) == 151
+
+        # 199 + 1 = 200 (must NOT prune at exact 200)
+        mgr._rollbacks = [{"i": i} for i in range(199)]
+        mgr.start_canary("s2", 1, 2)
+        mgr.record_result("s2", success=False)
+        assert mgr.check_promotion_or_rollback("s2") == "rollback"
+        assert len(mgr._rollbacks) == 200
+
+        # 200 + 1 = 201 (> 200 prunes to 100)
+        mgr.start_canary("s3", 1, 2)
+        mgr.record_result("s3", success=False)
+        assert mgr.check_promotion_or_rollback("s3") == "rollback"
+        assert len(mgr._rollbacks) == 100
+
+        # Default limit == 20 (not 19 or 21)
+        assert len(mgr.list_rollbacks()) == 20
+
+        # Exact-identity error_rate == error_threshold must still advance (<=, not `is not`)
+        mgr_zero = CanaryManager(
+            error_threshold=0.0,
+            min_requests_per_stage=0,
+            stage_duration_secs=0.0,
+        )
+        dep = mgr_zero.start_canary("s_zero", 1, 2)
+        mgr_zero._error_threshold = dep.error_rate  # exact float object returned by property
+        assert mgr_zero.check_promotion_or_rollback("s_zero") == "advance"

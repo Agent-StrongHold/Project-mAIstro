@@ -66,3 +66,19 @@ async def test_reason_missing_choices_key_returns_empty_content() -> None:
 
     assert result.response == ""
     assert result.done is True
+
+
+async def test_reason_selects_first_choice_when_multiple_present() -> None:
+    class _MultiChoicesProvider:
+        async def complete(self, messages: list[dict[str, Any]], model: str) -> dict[str, Any]:
+            return {
+                "choices": [
+                    {"message": {"content": "first-choice"}},
+                    {"message": {"content": "second-choice"}},
+                ]
+            }
+
+    result = await PlanExecuteStrategy().reason(
+        [{"role": "user", "content": "x"}], "m", _MultiChoicesProvider()
+    )
+    assert result.response == "first-choice"

@@ -9,7 +9,12 @@ silence, and never hydrate another Workspace's records into a graph.
 
 from __future__ import annotations
 
+import inspect
+import logging
+from types import SimpleNamespace
 from typing import Any
+
+import pytest
 
 from maistro.graph import Graph, Node
 from maistro.memory.episodic.store import InMemoryEpisodicStore
@@ -24,8 +29,12 @@ from maistro.memory.working_graph.types import (
     WorkingMemoryHealth,
 )
 from maistro.memory.working_graph.wiring import (
+    _CONTEXT_HOPS,
+    _QUERY_LIMIT,
+    MAX_PROJECTS_PER_HYDRATION,
     WorkspaceProjectMemorySource,
     WorkspaceRunStoreProvenanceSource,
+    _provenance_record,
     build_workspace_working_memory,
     render_working_memory_block,
     working_memory_context_message,
@@ -297,3 +306,179 @@ def test_renderer_names_health_and_limits_entries() -> None:
     assert 'health="unavailable"' in down
     assert "backend missing" in down
     assert "system of record" in down
+
+
+async def _assert_working_graph_provenance_renderer_and_hydrate(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # L197 & L201: _provenance_record with plain string status + non-empty persona_id
+    fake_run = SimpleNamespace(
+        run_id="run-1",
+        workspace_id="ws-1",
+        status="custom_status",
+        provenance={"goal_id": "goal-1"},
+        graph=SimpleNamespace(graph_id="graph-1"),
+        project_id="proj-1",
+        persona_id="persona-7",
+        parent_run_id="parent-1",
+    )
+    rec = _provenance_record(fake_run)  # type: ignore[arg-type]
+    assert rec.status == "custom_status"
+    assert rec.persona_id == "persona-7"
+
+    # L254, L258, L261: renderer omits em-dash on empty content, excludes workspace_id from refs,
+    # emits empty-notice ONLY when no nodes AND no degraded_reason
+    empty_content_node = WorkingGraphNode(
+        node_id="memory:m-empty",
+        kind=NodeKind.MEMORY,
+        label="empty",
+        content="",
+        workspace_id="ws",
+        ref=CanonicalRef(workspace_id="ws", memory_id="m-empty"),
+    )
+    rendered_one = render_working_memory_block(
+        GraphContext(workspace_id="ws", query="q", nodes=[empty_content_node])
+    )
+    assert " — " not in rendered_one
+    assert "workspace_id=" not in rendered_one
+    assert "memory_id=m-empty" in rendered_one
+    assert "No working-memory records matched this turn." not in rendered_one
+
+    rendered_empty = render_working_memory_block(
+        GraphContext(workspace_id="ws", query="q", nodes=[], degraded_reason="")
+    )
+    assert "No working-memory records matched this turn." in rendered_empty
+
+    # L283, L285, L297, L301: latest user message selected (non-interned, ignoring role > "user"),
+    # hydrate failure caught and logged with exc_info, context called with exact limit=8, hops=1
+    calls: list[tuple[str, str, int, int]] = []
+
+    class _FailingGraph:
+        async def hydrate(self) -> None:
+            raise RuntimeError("hydrate boom")
+
+    class _FakeManager:
+        async def graph(self, _ws: str) -> _FailingGraph:
+            return _FailingGraph()
+
+        async def context(self, ws: str, query: str, *, limit: int, hops: int) -> GraphContext:
+            calls.append((ws, query, limit, hops))
+            return GraphContext(workspace_id=ws, query=query, nodes=[])
+
+    user_role = "".join(["us", "er"])
+    with caplog.at_level(logging.WARNING, logger="maistro.memory.working_graph.wiring"):
+        msg = await working_memory_context_message(
+            _FakeManager(),  # type: ignore[arg-type]
+            "ws-1",
+            [
+                {"role": "user", "content": "older"},
+                {"role": user_role, "content": "latest"},
+                {"role": "zeta", "content": "not-user"},
+            ],
+        )
+    assert msg is not None
+    assert calls == [("ws-1", "latest", 8, 1)]
+    assert any(r.exc_info is not None and r.exc_info[0] is RuntimeError for r in caplog.records)
+
+
+async def test_working_graph_wiring_mutation_contracts(caplog: pytest.LogCaptureFixture) -> None:
+    """Exact contracts for constants, signatures, BFS/limit breaks, provenance, renderer, and hydrate fallback."""
+    assert MAX_PROJECTS_PER_HYDRATION == 32
+    assert _QUERY_LIMIT == 8
+    assert _CONTEXT_HOPS == 1
+
+    kw = inspect.Parameter.KEYWORD_ONLY
+    assert (
+        inspect.signature(WorkspaceProjectMemorySource.__init__).parameters["episodic"].kind is kw
+    )
+    assert inspect.signature(WorkspaceProjectMemorySource.collect).parameters["limit"].kind is kw
+    assert (
+        inspect.signature(WorkspaceRunStoreProvenanceSource.__init__).parameters["runs"].kind is kw
+    )
+    assert (
+        inspect.signature(WorkspaceRunStoreProvenanceSource.recent_runs).parameters["limit"].kind
+        is kw
+    )
+    assert (
+        inspect.signature(build_workspace_working_memory).parameters["max_active_graphs"].default
+        == 64
+    )
+
+    # L141, L142, L145, L146: BFS pop(0) order vs DFS pop(-1), max_projects cap & break, max_projects=0
+    class _FakeProj:
+        def __init__(self, project_id: str) -> None:
+            self.project_id = project_id
+
+    class _FakeProjectStore:
+        def __init__(self, tree: dict[str, list[str]]) -> None:
+            self.tree = tree
+            self.listed: list[str] = []
+
+        async def root_for_workspace(self, _ws: str) -> _FakeProj:
+            return _FakeProj("root")
+
+        async def list_children(self, pid: str) -> list[_FakeProj]:
+            self.listed.append(pid)
+            return [_FakeProj(c) for c in self.tree.get(pid, [])]
+
+    bfs_store = _FakeProjectStore({"root": ["c1", "c2"], "c1": ["g1"], "c2": ["g2"]})
+    bfs_src = WorkspaceProjectMemorySource(
+        episodic=InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED),
+        projects=bfs_store,  # type: ignore[arg-type]
+        max_projects=4,
+    )
+    assert await bfs_src._workspace_project_ids("ws") == ["root", "c1", "c2", "g1"]
+    assert bfs_store.listed == ["root", "c1"]
+
+    cap_store = _FakeProjectStore({"root": ["c1", "c2", "c3"], "c1": ["g1"]})
+    cap_src = WorkspaceProjectMemorySource(
+        episodic=InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED),
+        projects=cap_store,  # type: ignore[arg-type]
+        max_projects=3,
+    )
+    assert await cap_src._workspace_project_ids("ws") == ["root", "c1", "c2"]
+    assert cap_store.listed == ["root"]
+
+    zero_store = _FakeProjectStore({"root": ["c1"]})
+    zero_src = WorkspaceProjectMemorySource(
+        episodic=InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED),
+        projects=zero_store,  # type: ignore[arg-type]
+        max_projects=0,
+    )
+    assert await zero_src._workspace_project_ids("ws") == ["root"]
+    assert zero_store.listed == []
+
+    # L145 is: max_projects=257 (> small-int cache) stops at exact 257
+    big_store = _FakeProjectStore({"root": [f"c{i}" for i in range(260)]})
+    big_src = WorkspaceProjectMemorySource(
+        episodic=InMemoryEpisodicStore(exposure_mode=MemoryExposureMode.AGENT_MANAGED),
+        projects=big_store,  # type: ignore[arg-type]
+        max_projects=257,
+    )
+    assert len(await big_src._workspace_project_ids("ws")) == 257
+
+    # L117 & L118: collect breaks as soon as len(merged.nodes) >= limit (exact AND greater)
+    class _CountingEpisodic(InMemoryEpisodicStore):
+        def __init__(self) -> None:
+            super().__init__(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
+            self.queried_projects: list[str] = []
+
+        async def list_by_scope(self, *args: Any, **kwargs: Any) -> list[Any]:
+            pid = str(kwargs.get("project_id", ""))
+            self.queried_projects.append(pid)
+            return await super().list_by_scope(*args, **kwargs)
+
+    for limit_val in (2, 3, 4):
+        ep = _CountingEpisodic()
+        for i in range(3):
+            await ep.store(make_memory(f"mem-{i}", f"body-{i}", project_id="root"))
+        await ep.store(make_memory("mem-c1", "body-c1", project_id="c1"))
+        pstore = _FakeProjectStore({"root": ["c1", "c2"]})
+        src = WorkspaceProjectMemorySource(
+            episodic=ep,
+            projects=pstore,  # type: ignore[arg-type]
+        )
+        snap = await src.collect("ws", limit=limit_val)
+        assert len(snap.nodes) == limit_val
+        assert ep.queried_projects == ["root"]
+    await _assert_working_graph_provenance_renderer_and_hydrate(caplog)

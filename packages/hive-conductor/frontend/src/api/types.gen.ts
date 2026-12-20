@@ -1088,6 +1088,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/chat/turns/{turn_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Chat Turn Status
+         * @description Check one client turn/request ID's server status before retrying (#2809 AC2).
+         *
+         *     Scoped strictly to the authenticated actor: unknown or foreign turn IDs
+         *     return 404 (no existence oracle).
+         */
+        get: operations["get_chat_turn_status_v1_chat_turns__turn_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/chat/workflows/run": {
         parameters: {
             query?: never;
@@ -1615,6 +1638,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dag-runs/{run_id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Run Evidence
+         * @description Export a lock-free read-only evidence bundle for one visible Run (Slice 1C).
+         *
+         *     Authorized strictly via ``visible_run_detail`` at the caller's canonical
+         *     Workspace boundary (404 outside membership, 503 if canonical ``RunStore``
+         *     is unavailable). Never acquires write locks or coerces missing cost to 0.0.
+         */
+        get: operations["get_run_evidence_v1_dag_runs__run_id__evidence_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/dag-runs/{run_id}/feedback": {
         parameters: {
             query?: never;
@@ -1630,6 +1677,32 @@ export interface paths {
          *     aggregates across all nodes in the run.
          */
         post: operations["submit_run_feedback_v1_dag_runs__run_id__feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dag-runs/{run_id}/hunks/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Run Hunks
+         * @description Apply human-confirmed diff hunks to an authorized Run worktree (Seam 4).
+         *
+         *     Strictly scoped via ``visible_run_detail`` (404 outside Workspace boundary)
+         *     and canonical Workspace role check (403 for read-only viewer role). Requires
+         *     explicit ``confirmed=True`` and accepts ``worktree_root`` only when it names
+         *     a server-authorized worktree for this Run before calling
+         *     ``maistro.builders.hunk_apply.apply_selected_hunks``.
+         */
+        post: operations["apply_run_hunks_v1_dag_runs__run_id__hunks_apply_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3471,6 +3544,46 @@ export interface paths {
          *     (Codex, #699).
          */
         patch: operations["patch_profile_v1_profile_patch"];
+        trace?: never;
+    };
+    "/v1/profile/decision-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Decision Preferences
+         * @description Inspect the caller's learned routing preference head (SPEC-121626-d7f3).
+         */
+        get: operations["get_decision_preferences_v1_profile_decision_preferences_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/profile/decision-preferences/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Decision Preferences
+         * @description Clear the caller's learned routing preferences, and nobody else's.
+         */
+        post: operations["reset_decision_preferences_v1_profile_decision_preferences_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/program/brief": {
@@ -5523,6 +5636,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/decision/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Decision Feedback */
+        post: operations["post_decision_feedback_v1_workspaces__workspace_id__decision_feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/decision/staging": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Decision Staging
+         * @description What the agent has staged, or `available: false` when it has no model to stage.
+         *
+         *     Candidates are the models the configured gateway really serves, discovered
+         *     the same way `GET /v1/settings/models` does (AGENTS.md: dynamic discovery,
+         *     no static list). Only a live catalog counts: discovery's stored-default
+         *     substitute is not a gateway answer, so a failed, unconfigured or empty
+         *     discovery is reported as unavailable instead of staging a guess.
+         */
+        get: operations["get_decision_staging_v1_workspaces__workspace_id__decision_staging_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/discovery/config": {
         parameters: {
             query?: never;
@@ -6566,6 +6722,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/place": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Place Project View Adaptive
+         * @description Governed 'bring it here' adaptive placement for one worksurface view (#2809).
+         *
+         *     Routes through `#2806`'s `compose_adaptive_scope` under `_save_lock`,
+         *     respects Lock protection and dirty-input boundaries, prefers an already
+         *     open matching panel, refuses silent eviction when both adaptive slots are
+         *     full, and returns a surgical undo token with provenance.
+         */
+        post: operations["place_project_view_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_views__view_id__adaptive_place_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Project View Adaptive
+         * @description Surgically undo a still-matching adaptive placement without reverting external work (#2809).
+         */
+        post: operations["undo_project_view_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_views__view_id__adaptive_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/views/{view_id}/close": {
         parameters: {
             query?: never;
@@ -6942,6 +7143,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Subscribe Workspace Runs
+         * @description Unified CodeSaber-class SSE stream of canonical Workshop run/gate events.
+         */
+        get: operations["subscribe_workspace_runs_v1_workspaces__workspace_id__stream_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/tool-bindings": {
         parameters: {
             query?: never;
@@ -6952,6 +7173,70 @@ export interface paths {
         get?: never;
         /** Update Tool Bindings */
         put: operations["update_tool_bindings_v1_workspaces__workspace_id__tool_bindings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/workshop/auto-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workshop Auto Actions
+         * @description List opt-in Workshop automatic action rules and recent bounded receipts.
+         */
+        get: operations["get_workshop_auto_actions_v1_workspaces__workspace_id__workshop_auto_actions_get"];
+        /**
+         * Put Workshop Auto Actions
+         * @description Configure opt-in board automatic actions for one Workspace.
+         */
+        put: operations["put_workshop_auto_actions_v1_workspaces__workspace_id__workshop_auto_actions_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/workshop/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Workshop Event
+         * @description Emit a Workshop Event Bus trigger (checking Sentinel gates & admission holds first).
+         */
+        post: operations["post_workshop_event_v1_workspaces__workspace_id__workshop_events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/workshop/library-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workshop Library Status
+         * @description Read-only ModelPack trust tiers, PackRefinery shadow agreement, and activation proof.
+         */
+        get: operations["get_workshop_library_status_v1_workspaces__workspace_id__workshop_library_status_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -7246,6 +7531,41 @@ export interface components {
              * @enum {string}
              */
             role: "user" | "assistant" | "system" | "tool";
+        };
+        /** ApplyHunksRequest */
+        ApplyHunksRequest: {
+            /**
+             * Confirmed
+             * @default false
+             */
+            confirmed: boolean;
+            /** Decisions */
+            decisions?: {
+                [key: string]: "accept" | "reject" | "edit" | "accepted" | "rejected" | "edited";
+            };
+            /** File Header */
+            file_header: string;
+            /** Hunks */
+            hunks: components["schemas"]["HunkSpecBody"][];
+            /** Worktree Root */
+            worktree_root?: string | null;
+        };
+        /** ApplyHunksResponse */
+        ApplyHunksResponse: {
+            /** Applied */
+            applied: boolean;
+            /** Applied Indices */
+            applied_indices: number[];
+            /** Decisions */
+            decisions: {
+                [key: string]: string;
+            };
+            /** Edited Indices */
+            edited_indices: number[];
+            /** Rejected Indices */
+            rejected_indices: number[];
+            /** Run Id */
+            run_id: string;
         };
         /** ApproveServerBody */
         ApproveServerBody: {
@@ -7725,6 +8045,8 @@ export interface components {
             }[];
             /** Model */
             model?: string | null;
+            /** Pinned Text */
+            pinned_text?: string | null;
             /**
              * Stream
              * @default false
@@ -8359,6 +8681,38 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * DecisionFamily
+         * @enum {string}
+         */
+        DecisionFamily: "coordinator_tier" | "delegation_model" | "noul";
+        /** DecisionFeedbackBody */
+        DecisionFeedbackBody: {
+            /** @default coordinator_tier */
+            family: components["schemas"]["DecisionFamily"];
+            /** Features */
+            features?: number[] | null;
+            /**
+             * Kind
+             * @default override
+             * @enum {string}
+             */
+            kind: "override" | "pin" | "not_this" | "silent_approval";
+            /** Option Id */
+            option_id: string;
+            /**
+             * Propensity
+             * @default 1
+             */
+            propensity: number;
+            /**
+             * Reward
+             * @description Defaults to -1.0 for not_this and 1.0 for every other kind. A not_this reward must be negative.
+             */
+            reward?: number | null;
+            /** Session Id */
+            session_id: string;
+        };
         /** DefaultWorkspaceResponse */
         DefaultWorkspaceResponse: {
             /** Persona Template Id */
@@ -8612,6 +8966,49 @@ export interface components {
             permissions?: string[];
             /** Task Id */
             task_id: string;
+        };
+        /** EmitWorkshopEventBody */
+        EmitWorkshopEventBody: {
+            /** Approval Record */
+            approval_record?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Autonomy Mode
+             * @default human-review-required
+             */
+            autonomy_mode: string;
+            /** Branch */
+            branch?: string | null;
+            /** Closed Issue Numbers */
+            closed_issue_numbers?: number[];
+            /** Declared Dependencies */
+            declared_dependencies?: number[];
+            /** Declared Surfaces */
+            declared_surfaces?: string[];
+            /** Effect Class */
+            effect_class?: string | null;
+            /** Grant Digest */
+            grant_digest?: string | null;
+            /** Issue Number */
+            issue_number?: number | null;
+            /** Item Id */
+            item_id?: string | null;
+            /** Open Prs */
+            open_prs?: {
+                [key: string]: unknown;
+            }[];
+            /** Run Id */
+            run_id?: string | null;
+            /** Source Column */
+            source_column?: string | null;
+            /** Target Column */
+            target_column?: string | null;
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "backlog_status_changed" | "gate_resolved" | "run_paused";
         };
         /**
          * EvidenceItem
@@ -9013,6 +9410,13 @@ export interface components {
             note?: string | null;
             /** Reviewer Id */
             reviewer_id: string;
+        };
+        /** HunkSpecBody */
+        HunkSpecBody: {
+            /** Index */
+            index: number;
+            /** Text */
+            text: string;
         };
         /** InterviewAnswerBody */
         InterviewAnswerBody: {
@@ -9549,6 +9953,50 @@ export interface components {
             tagline: string;
         };
         /**
+         * PlaceAdaptiveBody
+         * @description Governed 'bring it here' adaptive placement request (#2809).
+         *
+         *     Every module, representation, config and binding is validated against the
+         *     hosted module registry; arbitrary URLs and client-supplied operations have
+         *     nowhere to land.
+         */
+        PlaceAdaptiveBody: {
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
+            /** Dirtyregionids */
+            dirtyRegionIds?: string[];
+            /** Expectedrevision */
+            expectedRevision?: number | null;
+            /**
+             * Forcenewslot
+             * @default false
+             */
+            forceNewSlot: boolean;
+            /** Idempotencykey */
+            idempotencyKey?: string | null;
+            /** Module */
+            module: string;
+            /** Reason */
+            reason?: string | null;
+            /** Replaceregionid */
+            replaceRegionId?: string | null;
+            /** Representation */
+            representation?: string | null;
+            /** Requestid */
+            requestId?: string | null;
+            /** Resourceid */
+            resourceId?: string | null;
+            /**
+             * Resourcetype
+             * @default none
+             */
+            resourceType: string;
+            /** Runid */
+            runId?: string | null;
+        };
+        /**
          * PriorityOverrideBody
          * @description Personal Eisenhower quadrant override (#2807). Default scope is item-only.
          */
@@ -9701,6 +10149,11 @@ export interface components {
              * @default 3
              */
             max_actions: number;
+        };
+        /** PutAutoActionsBody */
+        PutAutoActionsBody: {
+            /** Auto Actions */
+            auto_actions?: components["schemas"]["WorkshopAutoAction"][];
         };
         /** PutEntryBody */
         PutEntryBody: {
@@ -10344,6 +10797,20 @@ export interface components {
          * @enum {string}
          */
         TrustTier: "t0" | "t1" | "t2" | "t3" | "skull";
+        /**
+         * UndoAdaptiveBody
+         * @description Surgical undo of one still-matching adaptive placement (#2809).
+         */
+        UndoAdaptiveBody: {
+            /** Dirtyregionids */
+            dirtyRegionIds?: string[];
+            /** Expectedrevision */
+            expectedRevision?: number | null;
+            /** Idempotencykey */
+            idempotencyKey?: string | null;
+            /** Undotoken */
+            undoToken: string;
+        };
         /** UpdateAgentBody */
         UpdateAgentBody: {
             /** Capabilities */
@@ -10572,6 +11039,45 @@ export interface components {
             title: string;
             /** Type */
             type: string;
+        };
+        /**
+         * WorkshopAutoAction
+         * @description Declarative opt-in rule binding a Workshop event to a governed action.
+         */
+        WorkshopAutoAction: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "spawn_builders_dag" | "salvage_worktree" | "wake_workspace_agent";
+            /**
+             * Dag Template
+             * @default builders-verify-and-revise
+             */
+            dag_template: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /** Pack Id */
+            pack_id?: string | null;
+            /** Rule Id */
+            rule_id: string;
+            /** Source Column */
+            source_column?: string | null;
+            /** Target Column */
+            target_column?: string | null;
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "backlog_status_changed" | "gate_resolved" | "run_paused";
         };
         /**
          * Workspace
@@ -12794,6 +13300,39 @@ export interface operations {
             };
         };
     };
+    get_chat_turn_status_v1_chat_turns__turn_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     run_workflow_v1_chat_workflows_run_post: {
         parameters: {
             query?: never;
@@ -13678,6 +14217,39 @@ export interface operations {
             };
         };
     };
+    get_run_evidence_v1_dag_runs__run_id__evidence_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     submit_run_feedback_v1_dag_runs__run_id__feedback_post: {
         parameters: {
             query?: never;
@@ -13702,6 +14274,41 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_run_hunks_v1_dag_runs__run_id__hunks_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyHunksRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApplyHunksResponse"];
                 };
             };
             /** @description Validation Error */
@@ -16841,6 +17448,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_decision_preferences_v1_profile_decision_preferences_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    reset_decision_preferences_v1_profile_decision_preferences_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -20677,6 +21328,76 @@ export interface operations {
             };
         };
     };
+    post_decision_feedback_v1_workspaces__workspace_id__decision_feedback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionFeedbackBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_decision_staging_v1_workspaces__workspace_id__decision_staging_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_discovery_config_v1_workspaces__workspace_id__discovery_config_get: {
         parameters: {
             query?: never;
@@ -22787,6 +23508,84 @@ export interface operations {
             };
         };
     };
+    place_project_view_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_views__view_id__adaptive_place_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+                view_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaceAdaptiveBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_project_view_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_views__view_id__adaptive_undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+                view_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndoAdaptiveBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     close_project_worksurface_view_v1_workspaces__workspace_id__projects__project_id__composition_views__view_id__close_post: {
         parameters: {
             query?: never;
@@ -23545,6 +24344,42 @@ export interface operations {
             };
         };
     };
+    subscribe_workspace_runs_v1_workspaces__workspace_id__stream_get: {
+        parameters: {
+            query?: {
+                /** @description Emit initial snapshot + events and close */
+                once?: boolean;
+                /** @description Poll interval in milliseconds for live stream updates */
+                poll_interval_ms?: number;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_tool_bindings_v1_workspaces__workspace_id__tool_bindings_put: {
         parameters: {
             query?: never;
@@ -23567,6 +24402,146 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Workspace"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workshop_auto_actions_v1_workspaces__workspace_id__workshop_auto_actions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_workshop_auto_actions_v1_workspaces__workspace_id__workshop_auto_actions_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutAutoActionsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_workshop_event_v1_workspaces__workspace_id__workshop_events_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmitWorkshopEventBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workshop_library_status_v1_workspaces__workspace_id__workshop_library_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

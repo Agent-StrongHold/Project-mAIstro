@@ -35,6 +35,7 @@ from routes import (
     dag_runs,
     dags,
     dashboard_layout,
+    decision_routing,
     discovery,
     eval_judge,
     feedback,
@@ -67,6 +68,7 @@ from routes import (
     voice,
     widgets,
     work_items,
+    workshop_stream,
     workspace_projects,
     workspaces,
     ws,
@@ -437,6 +439,11 @@ def create_app() -> FastAPI:
     # router declares the rest of the path itself.
     app.include_router(workspace_projects.router)
     app.include_router(attention.router, prefix="/v1/workspaces")
+    # Unified CodeSaber-class Workshop run stream (Slice 1C / ADR-121626-c306):
+    # mounted under the already-declared /v1/workspaces prefix with strict
+    # canonical membership authorization (404 outside membership).
+    app.include_router(workshop_stream.router, prefix="/v1/workspaces")
+    app.include_router(decision_routing.router, prefix="/v1/workspaces")
     # Interaction management (#2722 A9): the same /v1/workspaces prefix as
     # Attention, so no new route-permissions prefix is introduced. Reads are
     # the HITL walk's authorization; the only mutation here is an idempotent
@@ -465,6 +472,7 @@ def create_app() -> FastAPI:
     app.include_router(containers.router, prefix="/v1/containers")
     app.include_router(memory.router, prefix="/v1/memory")
     app.include_router(profile.router, prefix="/v1/profile")
+    app.include_router(decision_routing.profile_router, prefix="/v1/profile")
     app.include_router(settings_r.router, prefix="/v1/settings")
     app.include_router(capabilities.router, prefix="/v1/capabilities")
     app.include_router(harness.router, prefix="/v1/harness")

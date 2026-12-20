@@ -33,9 +33,12 @@ non-ML.
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import json
 import os
 import re
+import stat
 import tempfile
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
@@ -464,41 +467,102 @@ def _under_authorized_export_root(export_str: str) -> bool:
     )
 
 
-def _require_inside_export(dest_str: str, export_str: str) -> str:
-    """Refuse a leaf that escaped ``export_str`` (symlink race / traversal)."""
-    if dest_str != export_str and not dest_str.startswith(export_str + os.sep):
-        raise ValueError("patch must remain inside the export directory")
-    return dest_str
+_ESCAPED_EXPORT = "patch must remain inside the export directory"
+_LINKED_EXPORT = "export directory must be reached through real directories, not links"
+_UNNORMALIZED_EXPORT = "export directory must be a normalized path with no . or .. parts"
+
+
+def _open_export_dir(root: str, export_str: str) -> int:
+    """Open ``export_str`` by walking down from ``root`` without following links.
+
+    Each directory below the authorized root is created if missing and opened
+    with ``O_NOFOLLOW`` relative to its parent's descriptor, so a component
+    swapped for a link after ``export_str`` was resolved is refused rather
+    than followed. Everything after this goes through the returned descriptor
+    and never walks the path again (the discipline ``maistro.sandbox.paths``
+    uses for sandbox file transfer).
+    """
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    directory = getattr(os, "O_DIRECTORY", 0)
+    if not nofollow or not directory:
+        raise OSError("descriptor-relative no-follow file access is unavailable")
+    os.makedirs(root, exist_ok=True)
+    fd = os.open(root, os.O_RDONLY | directory)
+    try:
+        for part in export_str[len(root) :].split(os.sep):
+            if not part:
+                continue
+            if part in (os.curdir, os.pardir):
+                raise ValueError(_UNNORMALIZED_EXPORT)
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(part, dir_fd=fd)
+            try:
+                next_fd = os.open(part, os.O_RDONLY | directory | nofollow, dir_fd=fd)
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise ValueError(_LINKED_EXPORT) from exc
+                raise
+            os.close(fd)
+            fd = next_fd
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _numbered_export_of(name: str, safe_stem: str) -> bool:
+    """Whether ``name`` is this stem's export: exactly ``NNNN-approved-<stem>.patch``
+    (written here) or ``NNNN-<stem>.patch`` (the loop's checkpoint export)."""
+    for suffix in (f"-approved-{safe_stem}.patch", f"-{safe_stem}.patch"):
+        number = name[: -len(suffix)]
+        if name.endswith(suffix) and number.isascii() and number.isdigit():
+            return True
+    return False
+
+
+def _place_patch(dir_fd: int, export_str: str, safe_stem: str, patch_text: str) -> Path:
+    """Reuse or create the stem's patch inside the pinned export directory.
+
+    An existing export must be a regular file, never a link or directory. A new
+    one is resolved and checked with ``startswith(export_str + os.sep)`` (the
+    sanitizer shape CodeQL ``py/path-injection`` recognises) and must be exactly
+    the planned direct child; it is then created relative to ``dir_fd`` with
+    ``O_EXCL | O_NOFOLLOW``, so neither a link planted at the leaf nor a parent
+    swapped after the check can redirect the write.
+    """
+    with os.scandir(dir_fd) as entries:
+        patches = sorted(
+            e.name for e in entries if e.name.endswith(".patch") and not e.name.startswith(".")
+        )
+    existing = [name for name in patches if _numbered_export_of(name, safe_stem)]
+    if existing:
+        found = os.stat(existing[0], dir_fd=dir_fd, follow_symlinks=False)
+        if not stat.S_ISREG(found.st_mode):
+            raise ValueError(_ESCAPED_EXPORT)
+        return Path(export_str) / existing[0]
+    leaf = f"{len(patches) + 1:04d}-approved-{safe_stem}.patch"
+    dest_str = os.path.realpath(os.path.join(export_str, leaf))
+    if not dest_str.startswith(export_str + os.sep):
+        raise ValueError(_ESCAPED_EXPORT)
+    if dest_str != os.path.join(export_str, leaf):
+        raise ValueError(_ESCAPED_EXPORT)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    fd = os.open(os.path.basename(dest_str), flags, 0o666, dir_fd=dir_fd)
+    with os.fdopen(fd, "w", encoding="utf-8") as patch_file:
+        patch_file.write(patch_text)
+    return Path(dest_str)
 
 
 def _write_export_patch(export_str: str, stem: str, patch_text: str) -> Path:
-    """Create or reuse the stem's patch file under an authorized export root.
-
-    Every sink (``makedirs`` / ``glob`` / ``open``) sits in a
-    ``startswith``-dominated branch so CodeQL ``py/path-injection`` clears.
-    """
+    """Create or reuse the stem's patch file under an authorized export root."""
     for root in _authorized_export_roots():
         if export_str != root and not export_str.startswith(root + os.sep):
             continue
-        os.makedirs(export_str, exist_ok=True)
-        safe_stem = stem[:8]
-        existing = [
-            p
-            for p in sorted(Path(export_str).glob("*.patch"))
-            if p.name.endswith(f"{safe_stem}.patch")
-        ]
-        if existing:
-            dest_str = _require_inside_export(os.path.realpath(str(existing[0])), export_str)
-            return Path(dest_str)
-        next_n = len(sorted(Path(export_str).glob("*.patch"))) + 1
-        dest_str = _require_inside_export(
-            os.path.realpath(os.path.join(export_str, f"{next_n:04d}-approved-{safe_stem}.patch")),
-            export_str,
-        )
-        # Exclusive creation refuses a link/file planted after the check.
-        with open(dest_str, "x", encoding="utf-8") as patch_file:
-            patch_file.write(patch_text)
-        return Path(dest_str)
+        dir_fd = _open_export_dir(root, export_str)
+        try:
+            return _place_patch(dir_fd, export_str, stem[:8], patch_text)
+        finally:
+            os.close(dir_fd)
     raise ValueError(
         "export directory must be under an authorized export root "
         "(platform temp, RSI_WORK_ROOT, or RSI_EXPORT_ROOTS)"
@@ -510,14 +574,17 @@ def _export_patch(export_dir: Path, stem: str, patch_text: str) -> Path:
     Idempotent: a resumed-then-approved patch is exported once, named for its
     first exit.
 
-    Stem is allowlisted (CodeQL clears taint on ``fullmatch``). The export
-    directory itself must sit under an authorized root before any write —
-    ``Path.resolve`` / ``is_relative_to`` alone are not modeled as a
-    path-injection sanitizer.
+    The stem is allowlisted to one filename-safe component, and the export
+    directory itself must sit under an authorized root before any write.
     """
     if not _SAFE_PATCH_STEM.fullmatch(stem or ""):
         raise ValueError("patch stem must be a non-empty filename component")
-    export_str = os.path.realpath(str(export_dir))
+    if export_dir.name in ("", os.curdir, os.pardir):
+        raise ValueError("export directory must be a named directory")
+    # Resolve only the parent. The export directory's own name is then opened
+    # without following a link, so a link planted in its place is refused
+    # instead of redirecting the export somewhere else.
+    export_str = os.path.join(os.path.realpath(str(export_dir.parent)), export_dir.name)
     if not _under_authorized_export_root(export_str):
         raise ValueError(
             "export directory must be under an authorized export root "

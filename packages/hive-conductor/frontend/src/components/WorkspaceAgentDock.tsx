@@ -15,7 +15,12 @@ import {
   openChatStream,
   sessionsListPath,
 } from "../lib/chatSessions";
+import { regionTitle } from "../lib/composition";
+import { fetchDecisionStaging, type DecisionStagingSnapshot } from "../lib/decisionRouting";
+import { DecisionStagingBadge } from "./DecisionStagingBadge";
+import { isFrameForActiveContext, shouldSubmitComposerKey } from "../lib/dictation";
 import { useWorkspaces } from "../context/WorkspaceContext";
+import { useWorksurfaceContext } from "../lib/worksurfaceState";
 
 /**
  * Persistent Workshop Agent shell surface (#2549, Slice B).
@@ -85,11 +90,15 @@ function WorkspaceAgentConversation({
   initialPrompt?: string | null;
   onPromptConsumed?: () => void;
 }) {
+  const { active: worksurface } = useWorksurfaceContext();
   const [model, setModel] = useState("");
   const [modelsLoaded, setModelsLoaded] = useState(false);
+  const [staging, setStaging] = useState<DecisionStagingSnapshot | null>(null);
   const [session, setSession] = useState<ChatSessionSummary | null>(null);
   const [turns, setTurns] = useState<Message[]>([]);
   const [input, setInput] = useState("");
+  const [pinnedText, setPinnedText] = useState("");
+  const invalidPin = pinnedText.length > 4096 || (pinnedText !== "" && !pinnedText.trim());
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -98,6 +107,11 @@ function WorkspaceAgentConversation({
   const abortRef = useRef<AbortController | null>(null);
   const epochRef = useRef(0);
   const sendInFlightRef = useRef(false);
+  const composingRef = useRef(false);
+  const worksurfaceRef = useRef(worksurface);
+  useEffect(() => {
+    worksurfaceRef.current = worksurface;
+  }, [worksurface]);
 
   // Model catalog: first entry, same resolution as the Chat page.
   useEffect(() => {
@@ -122,6 +136,21 @@ function WorkspaceAgentConversation({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchDecisionStaging(workspaceId)
+      .then((snap) => {
+        if (cancelled) return;
+        setStaging(snap);
+      })
+      .catch(() => {
+        if (!cancelled) setStaging(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceId]);
 
   useEffect(() => {
     // Unmount (or Workspace switch via remount) kills any in-flight stream.
@@ -195,7 +224,7 @@ function WorkspaceAgentConversation({
     async (text: string) => {
       const trimmed = text.trim();
       if (
-        !trimmed ||
+        !trimmed || invalidPin ||
         busy ||
         sendInFlightRef.current ||
         !session ||
@@ -244,18 +273,46 @@ function WorkspaceAgentConversation({
         );
       };
 
+      const activeWs = worksurfaceRef.current;
+      const scopedWs = activeWs && activeWs.workspaceId === workspaceId ? activeWs : null;
+      const originProject = scopedWs?.projectId ?? null;
+      const originView = scopedWs?.viewId ?? null;
+      const requestId = `dock-${generateId().slice(0, 12)}`;
+      const selectedRegion = scopedWs
+        ? scopedWs.regions.find((r) => scopedWs.selectedInstanceIds.includes(r.id))
+        : undefined;
+
       try {
         const res = await openChatStream(
           {
             model,
             messages: outbound,
+            ...(pinnedText ? { pinned_text: pinnedText } : {}),
             workspace_id: workspaceId,
             session_id: sessionId,
+            project_id: originProject ?? undefined,
+            view_id: originView ?? undefined,
+            request_id: requestId,
             turn_id: generateId(),
+            worksurface_context: scopedWs
+              ? {
+                  workspace_id: workspaceId,
+                  project_id: scopedWs.projectId,
+                  view_id: scopedWs.viewId,
+                  layout_revision: scopedWs.layoutRevision,
+                  selection_ref: selectedRegion?.id,
+                  selection_label: selectedRegion ? regionTitle(selectedRegion) : undefined,
+                  request_id: requestId,
+                  input_mode: "text",
+                }
+              : undefined,
           },
           abort.signal,
         );
-        if (!res.ok || !res.body) throw new Error(fallbackMessage(res.status));
+        if (!res.ok || !res.body) {
+          if (res.status === 409 && pinnedText) throw new Error('This brief interview cannot use pinned context. Remove the pin to continue the interview.');
+          throw new Error(fallbackMessage(res.status));
+        }
 
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
@@ -277,6 +334,26 @@ function WorkspaceAgentConversation({
             try {
               evt = JSON.parse(payload) as ChatStreamFrame;
             } catch {
+              continue;
+            }
+            const cur = worksurfaceRef.current;
+            if (
+              originProject &&
+              !isFrameForActiveContext(
+                evt.context,
+                {
+                  workspaceId,
+                  projectId: cur?.projectId ?? null,
+                  viewId: cur?.viewId ?? null,
+                },
+                {
+                  workspaceId,
+                  projectId: originProject,
+                  viewId: originView,
+                },
+              )
+            ) {
+              // Late frame from an earlier Project/view — do not bind to new view (#2809 AC3).
               continue;
             }
             if (evt.type === "status") {
@@ -312,6 +389,7 @@ function WorkspaceAgentConversation({
               });
             } else if (evt.type === "done") {
               gotContent = true;
+              setPinnedText("");
               patchAssistant((m) => ({
                 ...m,
                 status: undefined,
@@ -345,7 +423,7 @@ function WorkspaceAgentConversation({
         if (epochRef.current === epoch) setBusy(false);
       }
     },
-    [busy, model, session, turns, workspaceId],
+    [busy, invalidPin, model, pinnedText, session, turns, workspaceId],
   );
 
   const canCompose = Boolean(session && model && !loadError);
@@ -383,6 +461,24 @@ function WorkspaceAgentConversation({
       )}
       {session && (
         <>
+          {staging && <DecisionStagingBadge staging={staging} />}
+          {worksurface && worksurface.workspaceId === workspaceId && (
+            <div className="agent-dock-context-bar" data-testid="agent-dock-worksurface-context">
+              <span>
+                Context: {worksurface.projectName} &#8250; {worksurface.viewTitle} &#183; rev{" "}
+                {worksurface.layoutRevision}
+              </span>
+              {worksurface.selectedInstanceIds.length > 0 && (
+                <button
+                  type="button"
+                  className="worksurface-chip-clear"
+                  onClick={worksurface.onClearSelection}
+                >
+                  Clear focus
+                </button>
+              )}
+            </div>
+          )}
           <div className="agent-dock-messages" role="log" aria-live="polite" aria-label="Workshop Agent messages">
             {turns.length === 0 && (
               <div className="agent-dock-empty" role="status">
@@ -408,12 +504,31 @@ function WorkspaceAgentConversation({
                 {turn.content && (
                   <div className="agent-dock-bubble" style={{ whiteSpace: "pre-wrap" }}>
                     {turn.content}
+                    <button type="button" disabled={busy} onClick={() => {
+                      const selection = window.getSelection();
+                      const excerpt = selection?.toString();
+                      setPinnedText(excerpt && turn.content.includes(excerpt) ? excerpt : turn.content);
+                    }}>Pin passage for next request</button>
                   </div>
                 )}
               </div>
             ))}
             <div ref={listEndRef} />
           </div>
+          <details>
+            <summary>{pinnedText ? 'Pinned by you · next request' : 'Pin text to the next request'}</summary>
+            <label htmlFor="agent-dock-pinned-passage">Required passage (up to 4,096 characters)
+              <textarea
+                id="agent-dock-pinned-passage"
+                aria-label="Required passage (up to 4,096 characters)"
+                value={pinnedText}
+                disabled={busy}
+                onChange={e => setPinnedText(e.target.value)}
+              />
+            </label>
+            {invalidPin && <p role="alert">Enter a nonblank passage of at most 4,096 characters. Nothing will be truncated.</p>}
+            <button type="button" disabled={busy || !pinnedText} onClick={() => setPinnedText('')}>Remove pin</button>
+          </details>
           <form
             className="agent-dock-composer"
             onSubmit={(e) => {
@@ -429,8 +544,14 @@ function WorkspaceAgentConversation({
               placeholder={canCompose ? "Message your Workshop Agent…" : "Workshop Agent unavailable"}
               aria-label="Message the Workshop Agent"
               onChange={(e) => setInput(e.target.value)}
+              onCompositionStart={() => {
+                composingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                composingRef.current = false;
+              }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (shouldSubmitComposerKey(e, composingRef.current)) {
                   e.preventDefault();
                   void send(input);
                 }
@@ -439,7 +560,7 @@ function WorkspaceAgentConversation({
             <button
               type="submit"
               className="agent-dock-send"
-              disabled={!canCompose || busy || !input.trim()}
+              disabled={!canCompose || busy || invalidPin || !input.trim()}
               aria-label="Send to Workshop Agent"
             >
               →

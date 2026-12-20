@@ -138,7 +138,9 @@ def test_metrics_auth_provider_loads_scraper_from_canonical_registry(
     monkeypatch.delenv("SERVICE_KEYS_FILE", raising=False)
     metrics_api._metrics_auth_provider.cache_clear()
     try:
+        assert metrics_api._metrics_auth_provider.cache_info().maxsize == 1
         provider = metrics_api._metrics_auth_provider()
+        assert metrics_api._metrics_auth_provider() is provider
 
         # Starlette lowercases header names, and the provider reads the
         # lowercase form — mirror the production dict(request.headers) shape.

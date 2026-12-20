@@ -651,3 +651,243 @@ class TestGuessNodeKind:
     )
     def test_guesses_correct_kind(self, node_id: str, expected: NodeKind) -> None:
         assert guess_node_kind(node_id) == expected
+
+
+def test_self_model_types_exact_boundary_contracts() -> None:
+    """Pin inclusive endpoints, ordinal bounds, and value equality across all self-model value types."""
+    now = _now()
+
+    # PersonalityFacet: inclusive 1.0..5.0, reverse-order trait mismatch, non-interned equal trait
+    assert (
+        PersonalityFacet(
+            node_id="f1",
+            self_id="s",
+            trait=Trait.OPENNESS,
+            facet_id="creativity",
+            score=1.0,
+            last_revised_at=now,
+        ).score
+        == 1.0
+    )
+    assert (
+        PersonalityFacet(
+            node_id="f2",
+            self_id="s",
+            trait=Trait.OPENNESS,
+            facet_id="creativity",
+            score=5.0,
+            last_revised_at=now,
+        ).score
+        == 5.0
+    )
+    assert (
+        PersonalityFacet(
+            node_id="f3",
+            self_id="s",
+            trait="".join(["open", "ness"]),  # type: ignore[arg-type]
+            facet_id="creativity",
+            score=3.0,
+            last_revised_at=now,
+        ).facet_id
+        == "creativity"
+    )
+    with pytest.raises(ValueError, match="does not belong to trait"):
+        PersonalityFacet(
+            node_id="f4",
+            self_id="s",
+            trait=Trait.AGREEABLENESS,
+            facet_id="creativity",
+            score=3.0,
+            last_revised_at=now,
+        )
+
+    # PersonalityItem: inclusive 1, interior 2, upper bound 200
+    for n in (1, 2, 200):
+        assert (
+            PersonalityItem(
+                node_id="i",
+                self_id="s",
+                item_number=n,
+                prompt_text="p",
+                keyed_facet="creativity",
+                reverse_scored=False,
+            ).item_number
+            == n
+        )
+
+    # PersonalityAnswer: every valid answer 1..5
+    for ans in (1, 2, 3, 4, 5):
+        assert (
+            PersonalityAnswer(
+                node_id="a",
+                self_id="s",
+                item_id="i",
+                revision_id=None,
+                answer_1_5=ans,
+                justification_text="ok",
+                asked_at=now,
+            ).answer_1_5
+            == ans
+        )
+
+    # PersonalityRevision: 21 items (> 20) rejected
+    with pytest.raises(ValueError, match="exactly 20 items"):
+        PersonalityRevision(
+            node_id="r",
+            self_id="s",
+            revision_id="rev",
+            ran_at=now,
+            sampled_item_ids=[f"i-{i}" for i in range(21)],
+            deltas_by_facet={},
+        )
+
+    # Passion: inclusive 0.0, 1.0, rank=0
+    assert (
+        Passion(
+            node_id="p0", self_id="s", text="t", strength=0.0, rank=0, first_noticed_at=now
+        ).rank
+        == 0
+    )
+    assert (
+        Passion(
+            node_id="p1", self_id="s", text="t", strength=1.0, rank=0, first_noticed_at=now
+        ).strength
+        == 1.0
+    )
+
+    # Preference: inclusive 0.0, 1.0
+    assert (
+        Preference(
+            node_id="pr0",
+            self_id="s",
+            kind=PreferenceKind.LIKE,
+            target="x",
+            strength=0.0,
+            rationale="r",
+        ).strength
+        == 0.0
+    )
+    assert (
+        Preference(
+            node_id="pr1",
+            self_id="s",
+            kind=PreferenceKind.LIKE,
+            target="x",
+            strength=1.0,
+            rationale="r",
+        ).strength
+        == 1.0
+    )
+
+    # Skill: inclusive 0.0, 1.0
+    assert (
+        Skill(
+            node_id="sk0",
+            self_id="s",
+            name="n",
+            kind=SkillKind.CODING,
+            stored_level=0.0,
+            last_practiced_at=now,
+        ).stored_level
+        == 0.0
+    )
+    assert (
+        Skill(
+            node_id="sk1",
+            self_id="s",
+            name="n",
+            kind=SkillKind.CODING,
+            stored_level=1.0,
+            last_practiced_at=now,
+        ).stored_level
+        == 1.0
+    )
+
+    # SelfTodo: exact 500-char text accepted; non-interned "completed" without outcome rejected
+    assert (
+        len(SelfTodo(node_id="td", self_id="s", text="x" * 500, motivated_by_node_id="m").text)
+        == 500
+    )
+    with pytest.raises(ValueError, match="completed todo requires"):
+        SelfTodo(
+            node_id="td2",
+            self_id="s",
+            text="t",
+            motivated_by_node_id="m",
+            status="".join(["comp", "leted"]),  # type: ignore[arg-type]
+        )
+
+    # SelfTodoRevision: revision_num=2 accepted
+    assert (
+        SelfTodoRevision(
+            node_id="tr",
+            self_id="s",
+            todo_id="td",
+            revision_num=2,
+            text_before="a",
+            text_after="b",
+            revised_at=now,
+        ).revision_num
+        == 2
+    )
+
+    # Mood: inclusive endpoints valence [-1.0, 1.0], arousal [0.0, 1.0], focus [0.0, 1.0]
+    m_lo = Mood(self_id="s", valence=-1.0, arousal=0.0, focus=0.0, last_tick_at=now)
+    assert (m_lo.valence, m_lo.arousal, m_lo.focus) == (-1.0, 0.0, 0.0)
+    m_hi = Mood(self_id="s", valence=1.0, arousal=1.0, focus=1.0, last_tick_at=now)
+    assert (m_hi.valence, m_hi.arousal, m_hi.focus) == (1.0, 1.0, 1.0)
+
+    # ActivationContributor: inclusive weight [-1.0, 1.0], non-interned self-target rejected, non-interned retrieval origin
+    assert (
+        ActivationContributor(
+            node_id="c0",
+            self_id="s",
+            target_node_id="t",
+            target_kind=NodeKind.SKILL,
+            source_id="src",
+            source_kind="rule",
+            weight=-1.0,
+            origin=ContributorOrigin.RULE,
+            rationale="r",
+        ).weight
+        == -1.0
+    )
+    assert (
+        ActivationContributor(
+            node_id="c1",
+            self_id="s",
+            target_node_id="t",
+            target_kind=NodeKind.SKILL,
+            source_id="src",
+            source_kind="rule",
+            weight=1.0,
+            origin=ContributorOrigin.RULE,
+            rationale="r",
+        ).weight
+        == 1.0
+    )
+    with pytest.raises(ValueError, match="cannot target itself"):
+        ActivationContributor(
+            node_id="c2",
+            self_id="s",
+            target_node_id="".join(["same", "-node"]),
+            target_kind=NodeKind.SKILL,
+            source_id="".join(["same", "-node"]),
+            source_kind="rule",
+            weight=0.5,
+            origin=ContributorOrigin.RULE,
+            rationale="r",
+        )
+    with pytest.raises(ValueError, match="retrieval contributors"):
+        ActivationContributor(
+            node_id="c3",
+            self_id="s",
+            target_node_id="t",
+            target_kind=NodeKind.SKILL,
+            source_id="src",
+            source_kind="retrieval",
+            weight=0.5,
+            origin="".join(["ret", "rieval"]),  # type: ignore[arg-type]
+            rationale="r",
+            expires_at=None,
+        )

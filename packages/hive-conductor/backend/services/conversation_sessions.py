@@ -64,6 +64,8 @@ class ConversationSessionRecord(BaseModel):
     # admission, so a switch mid-stream cannot retroactively reattribute the
     # in-flight turn to the Project just left.
     project_id: str | None = None
+    # The active nested worksurface view (#2809), when verified for this owner.
+    view_id: str | None = None
     title: str
     # What the session is for (`models.schemas.ChatSessionKind`). Defaulted so
     # rows written before the field load as ordinary chats; the Workspace
@@ -309,22 +311,38 @@ async def set_project_scope(
     session_id: str,
     workspace_id: str,
     project_id: str,
+    view_id: str | None = None,
 ) -> bool:
-    """Record the session's current Project scope (#2556), authorized, or False.
+    """Record the session's current Project (and optional worksurface view) scope, or False.
 
     Fail closed: a Project the caller cannot see — unknown, foreign, or in
     another Workspace — leaves the prior scope untouched and returns False,
     exactly the refusal the composition routes give, so chat can never attach
     a session to a Project the session's owner cannot compose.
     """
-    from services import project_composition
+    from services import project_composition, worksurface_views
 
     record = require_owned(user_id, session_id, workspace_id=workspace_id)
     try:
         await project_composition.authorize_composition(user_id, workspace_id, project_id)
     except project_composition.ProjectCompositionDenied:
         return False
-    record = record.model_copy(update={"project_id": project_id, "updated_at": _now()})
+    verified_view: str | None = None
+    if isinstance(view_id, str) and view_id.strip():
+        try:
+            worksurface_views.ensure_view_exists(
+                workspace_id, project_id, view_id.strip(), owner_id=user_id
+            )
+            verified_view = view_id.strip()
+        except worksurface_views.ViewNotFoundError:
+            verified_view = None
+    record = record.model_copy(
+        update={
+            "project_id": project_id,
+            "view_id": verified_view,
+            "updated_at": _now(),
+        }
+    )
     _write(record)
     return True
 

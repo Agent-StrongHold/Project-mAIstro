@@ -3,12 +3,16 @@ htr-1..7."""
 
 from __future__ import annotations
 
+import inspect
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from maistro_rsi.htr import (
     HypothesisEvidence,
     HypothesisTree,
     NodeStatus,
+    _distill,
 )
 
 
@@ -290,3 +294,116 @@ class TestTreePersistence:
         data["root_id"] = "not-a-node"
         with pytest.raises(ValueError, match="root_id"):
             HypothesisTree.from_dict(data)
+
+
+def test_htr_mutation_contracts() -> None:
+    # L56 HypothesisEvidence frozen=True & L71 battles < 0 (not -1) raises "cannot be negative"
+    ev = _evidence(tests_passed=True, won=1, battles=2, improved=False)
+    with pytest.raises(FrozenInstanceError):
+        ev.battles = 5  # type: ignore[misc]
+    with pytest.raises(ValueError, match="cannot be negative"):
+        HypothesisEvidence(tests_passed=True, benchmarks_won=0, battles=-1, improved=False)
+
+    # L187/L188/L192/L194/L200/L228/L310/L347-L349 fresh tree order=0, depth=0, id len=12, kw-only, select_seed on OPEN root, exact summary
+    assert (
+        inspect.signature(HypothesisTree._new_node).parameters["parent_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(HypothesisTree.record).parameters["diff"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    tree = HypothesisTree("root")
+    root = tree.nodes[tree.root_id]
+    assert root.order == 0
+    assert root.depth == 0
+    assert len(root.id) == 12
+    assert tree.select_seed().id == root.id
+    assert tree.summary() == {"open": 1, "explored": 0, "abandoned": 0, "total": 1}
+
+    # L249 negative net_gain (< 0, != 0) marks node ABANDONED
+    c_neg = tree.expand(root.id, "neg-gain")
+    assert c_neg.order == 1
+    tree.record(c_neg.id, _evidence(tests_passed=True, won=1, battles=4, improved=False))
+    assert tree.nodes[c_neg.id].status is NodeStatus.ABANDONED
+
+    # L381 from_dict with odd max(order)==1 restores _order = 2 (kills | 1 == 1 and ^ 1 == 0)
+    restored = HypothesisTree.from_dict(tree.to_dict())
+    after_odd = restored.expand(restored.root_id, "after-odd")
+    assert after_odd.order == 2
+
+    # L270/L272 pending() priority:
+    # - root (parent_id=None, parent_score=0.0) with order=10 beats ch_zero (parent.score=0.0, order=1) ONLY if parent_score==0.0 (kills -1.0),
+    #   and loses to ch_pos (parent.score=0.5, order=2) ONLY if parent_score==0.0 (kills 1.0).
+    # - ch_none (parent.score=None -> 0.0, order=12) beats root (order=10) ONLY if or 0.0 (kills or -1.0),
+    #   and loses to ch_pos (parent.score=0.5, order=2) ONLY if or 0.0 (kills or 1.0).
+    t_pri = HypothesisTree("root-open")
+    p_pos = t_pri.expand(t_pri.root_id, "p-pos")
+    p_zero = t_pri.expand(t_pri.root_id, "p-zero")
+    p_none = t_pri.expand(t_pri.root_id, "p-none")
+    t_pri.nodes[p_pos.id].status = NodeStatus.EXPLORED
+    t_pri.nodes[p_pos.id].evidence = _evidence(
+        tests_passed=True, won=2, battles=4, improved=True
+    )  # score=0.5
+    t_pri.nodes[p_zero.id].status = NodeStatus.EXPLORED
+    t_pri.nodes[p_zero.id].evidence = _evidence(
+        tests_passed=False, won=0, battles=4, improved=False
+    )  # score=0.0
+    t_pri.nodes[p_none.id].status = NodeStatus.EXPLORED
+    t_pri.nodes[p_none.id].evidence = None
+    ch_zero = t_pri.expand(p_zero.id, "ch-zero")
+    ch_pos = t_pri.expand(p_pos.id, "ch-pos")
+    ch_none = t_pri.expand(p_none.id, "ch-none")
+    # Set explicit orders so root (10) sits between ch_none (12) and ch_zero (1)
+    ch_zero.order = 1
+    ch_pos.order = 2
+    t_pri.nodes[t_pri.root_id].order = 10
+    ch_none.order = 12
+    pend_ids = [n.id for n in t_pri.pending()]
+    assert pend_ids == [ch_pos.id, ch_none.id, t_pri.root_id, ch_zero.id]
+
+    # L289/L308 expandable_seeds & select_seed: descending score (1.0 > 0.5 > 0.0/None) & select_seed returns [0]
+    t_seed = HypothesisTree("root-seed")
+    t_seed.nodes[t_seed.root_id].status = NodeStatus.EXPLORED
+    t_seed.nodes[t_seed.root_id].evidence = None  # score=None -> 0.0
+    s_mid = t_seed.expand(t_seed.root_id, "s-mid")
+    s_hi = t_seed.expand(t_seed.root_id, "s-hi")
+    t_seed.nodes[s_mid.id].status = NodeStatus.EXPLORED
+    t_seed.nodes[s_mid.id].evidence = _evidence(
+        tests_passed=True, won=2, battles=4, improved=True
+    )  # score=0.5
+    t_seed.nodes[s_hi.id].status = NodeStatus.EXPLORED
+    t_seed.nodes[s_hi.id].evidence = _evidence(
+        tests_passed=True, won=4, battles=4, improved=True
+    )  # score=1.0
+    assert [n.id for n in t_seed.expandable_seeds()] == [s_hi.id, s_mid.id, t_seed.root_id]
+    assert t_seed.select_seed().id == s_hi.id
+
+    # L298 best_node(): 0.5 beats 0.0 (kills or 1.0), and tie on same score & depth picks lower order
+    # Put higher order (2) BEFORE lower order (1) in dict iteration order to kill `-n.order -> not n.order`
+    t_best = HypothesisTree("root-best")
+    b1 = t_best.expand(t_best.root_id, "b1")
+    b2 = t_best.expand(t_best.root_id, "b2")
+    b1.order = 2
+    b2.order = 1
+    t_best.record(b1.id, _evidence(tests_passed=True, won=3, battles=4, improved=True))
+    t_best.record(b2.id, _evidence(tests_passed=True, won=3, battles=4, improved=True))
+    assert t_best.best_node() is not None and t_best.best_node().id == b2.id
+
+    t_best2 = HypothesisTree("root-best2")
+    bn_zero = t_best2.expand(t_best2.root_id, "bn-zero")
+    bn_mid = t_best2.expand(t_best2.root_id, "bn-mid")
+    bn_zero.evidence = _evidence(tests_passed=False, won=0, battles=4, improved=False)  # score=0.0
+    bn_mid.evidence = _evidence(tests_passed=True, won=2, battles=4, improved=True)  # score=0.5
+    assert t_best2.best_node() is not None and t_best2.best_node().id == bn_mid.id
+
+    # L390/L394 _distill branches
+    assert "improved the agent" in _distill(
+        "h", _evidence(tests_passed=True, won=2, battles=2, improved=True)
+    )
+    assert "broke the test suite" in _distill(
+        "h", _evidence(tests_passed=False, won=0, battles=2, improved=False)
+    )
+    assert "kept tests green" in _distill(
+        "h", _evidence(tests_passed=True, won=1, battles=2, improved=False)
+    )

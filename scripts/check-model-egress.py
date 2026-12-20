@@ -98,6 +98,11 @@ CANDIDATE_MIGRATIONS: dict[str, str] = {
     # packages/maistro-core/tests/test_model_egress_container_composition.py
     # (#1083).
     "maistro.capabilities.providers.llm_gateway": "maistro.graph.nodes.llm_summarize",
+    # Reviewed moves #3 & #4 (ADR-121526-610a): Builders runtime consolidated
+    # from maistro-bootstrap into maistro-core verbatim; both predecessors are
+    # deleted and pruned from quality/model-egress.json.
+    "maistro.builders.model_selector": "maistro_bootstrap.builders.model_selector",
+    "maistro.builders.responses_callable": "maistro_bootstrap.builders.responses_callable",
 }
 
 # The terminal model Provider boundary #56 built: the one implementation

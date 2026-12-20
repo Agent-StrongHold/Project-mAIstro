@@ -85,6 +85,13 @@ _ADMIN_CHAT_BLOCKED = ("/v1/chat/",)
 _PROTECTED_OPS = authorization.PROTECTED_OPS
 
 
+def _public_pre_setup_route(method: str, path: str) -> bool:
+    """Routes that must work before first-run provisioning (#287)."""
+    if method != "GET":
+        return False
+    return path == "/v1/settings/models" or _matches_public_prefix(path, "/v1/install/")
+
+
 def _matches_public_prefix(path: str, prefix: str) -> bool:
     """True if path is exactly prefix, or prefix followed by '/'.
 
@@ -184,17 +191,18 @@ class AuthMiddleware(BaseHTTPMiddleware):
         ):
             return await call_next(request)
 
-        # The install wizard and setup wizard APIs are only useful before
-        # first-run provisioning, when no account exists yet to authenticate
-        # with (#313). Public pre-setup; normal auth applies once setup goes
-        # terminal (same one-shot boundary as /v1/setup/complete's 409
-        # guard). The status and preset reads the SPA needs on both sides of
-        # that line stay public via _PUBLIC_EXACT, and _setup_complete fails
-        # closed, so an unreadable setup state requires auth.
+        # The install wizard, setup wizard, and pre-setup model catalog APIs
+        # are only public inside the pre-setup window (#287, #313): the wizard
+        # runs when no account exists yet to authenticate with, and normal auth
+        # applies once setup goes terminal (same one-shot boundary as
+        # /v1/setup/complete's 409 guard). The status and preset reads the SPA
+        # needs on both sides of that line stay public via _PUBLIC_EXACT, and
+        # _setup_complete fails closed, so an unreadable setup state requires
+        # auth.
         if (
             any(_matches_public_prefix(path, p) for p in _PRE_SETUP_PUBLIC_PREFIXES)
-            and not self._setup_complete()
-        ):
+            or _public_pre_setup_route(request.method, path)
+        ) and not self._setup_complete():
             return await call_next(request)
 
         if request.method == "OPTIONS":

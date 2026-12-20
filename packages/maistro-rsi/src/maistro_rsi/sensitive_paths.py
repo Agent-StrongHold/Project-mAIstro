@@ -57,8 +57,8 @@ SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     "maistro_evolve/",
     # The builders agent the loop drives: it runs candidate code, and it owns
     # the sandbox selection that decides where that code runs.
-    "maistro_bootstrap/builders/",
-    "maistro_bootstrap/repo_root.py",
+    "packages/maistro-core/src/maistro/builders/",
+    "maistro/builders/",
     # --- their own tests ----------------------------------------------------
     # A candidate that edits the classifier *and* the tests pinning it in one
     # diff authorizes itself. Protecting the code without its tests leaves that

@@ -8,9 +8,25 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
+
+import maistro.privilege as priv_mod
+from maistro.privilege import (
+    ElevationDeniedError,
+    ElevationGrant,
+    ElevationRequest,
+    GrantKeyMismatchError,
+    InsufficientUsersError,
+    PrivilegeGuard,
+    UserInfo,
+    UsersStore,
+    UsersTamperError,
+    _Policy,
+    _sign,
+)
 
 _TRUSTED_SIGNING_KEY = "host-owned-users-integrity-key"
 
@@ -44,7 +60,6 @@ class TestUsersToml:
     """AC: users.toml authenticity depends on an external trust root."""
 
     def test_load_valid_users_toml(self, tmp_path: Path) -> None:
-        from maistro.privilege import UsersStore
 
         store = UsersStore(data_dir=str(tmp_path), trusted_signing_key=_TRUSTED_SIGNING_KEY)
         store.initialize(
@@ -68,7 +83,7 @@ class TestUsersToml:
         ``admin=eve/attacker-controlled-key``; the external trust root must
         reject it.
         """
-        from maistro.privilege import UsersStore, UsersTamperError, _verify
+        from maistro.privilege import _verify
 
         attacker_key = "attacker-controlled-key"
         forged_content = """[[users]]
@@ -100,7 +115,7 @@ permissions = "*"
         construction the audit reproduced and the pre-fix verifier accepted
         (loading an entirely attacker-authored file, first admin included).
         """
-        from maistro.privilege import UsersStore, UsersTamperError, _verify
+        from maistro.privilege import _verify
 
         attacker_key = "attacker-controlled-key"
         forged_content = """[[users]]
@@ -137,7 +152,6 @@ permissions = "*"
         current root), aborting the migration before anything is written, and
         after a completed migration only the new external root is authoritative.
         """
-        from maistro.privilege import UsersStore, UsersTamperError
 
         store = UsersStore(data_dir=str(tmp_path), trusted_signing_key=_TRUSTED_SIGNING_KEY)
         store.initialize("alice", "pk_admin", "lilly", "pk_lilly")
@@ -189,7 +203,7 @@ permissions = "*"
         outright, and the deprecated store exposes no file-triggerable
         migration entry point at all.
         """
-        from maistro.privilege import UsersStore, UsersTamperError, _verify
+        from maistro.privilege import _verify
 
         store = UsersStore(data_dir=str(tmp_path), trusted_signing_key=_TRUSTED_SIGNING_KEY)
         store.initialize("alice", "pk_admin", "bob", "pk_user")
@@ -233,7 +247,6 @@ permissions = "*"
         The documented procedure therefore derives the roster shape from the
         authenticated artifact via ``users()`` before re-signing.
         """
-        from maistro.privilege import InsufficientUsersError, UsersStore, UsersTamperError
 
         store = UsersStore(
             data_dir=str(tmp_path),
@@ -292,7 +305,6 @@ permissions = "*"
         assert "host-owned-users-integrity-key-v2" not in on_disk
 
     def test_unsigned_single_line_fails_closed(self, tmp_path: Path) -> None:
-        from maistro.privilege import UsersStore, UsersTamperError
 
         (tmp_path / "users.toml").write_text('[[users]] name = "eve"')
 
@@ -300,7 +312,7 @@ permissions = "*"
             UsersStore(data_dir=str(tmp_path), trusted_signing_key=_TRUSTED_SIGNING_KEY)
 
     def test_empty_external_trust_root_is_rejected(self, tmp_path: Path) -> None:
-        from maistro.privilege import UsersStore, UsersTrustRootError
+        from maistro.privilege import UsersTrustRootError
 
         with pytest.raises(UsersTrustRootError, match="external"):
             UsersStore(data_dir=str(tmp_path), trusted_signing_key="")
@@ -310,7 +322,6 @@ class TestMandatoryTwoUsers:
     """AC: Setup wizard cannot complete with fewer than two users."""
 
     def test_refuses_single_user_init(self, tmp_path: Path) -> None:
-        from maistro.privilege import InsufficientUsersError, UsersStore
 
         store = UsersStore(data_dir=str(tmp_path), trusted_signing_key=_TRUSTED_SIGNING_KEY)
         with pytest.raises(InsufficientUsersError):
@@ -320,7 +331,6 @@ class TestMandatoryTwoUsers:
             )
 
     def test_no_single_user_env_override(self, tmp_path: Path) -> None:
-        from maistro.privilege import InsufficientUsersError, UsersStore
 
         store = UsersStore(
             data_dir=str(tmp_path),
@@ -338,7 +348,6 @@ class TestElevationFlow:
     """AC: User proposes -> admin signs -> operation proceeds; under 30s."""
 
     def test_elevation_grant_and_use(self, tmp_path: Path) -> None:
-        from maistro.privilege import ElevationRequest, PrivilegeGuard
 
         guard = PrivilegeGuard(data_dir=str(tmp_path))
         guard.initialize(
@@ -358,7 +367,6 @@ class TestElevationFlow:
         assert grant.scope == "shell:execute"
 
     def test_elevation_rejected_by_wrong_admin(self, tmp_path: Path) -> None:
-        from maistro.privilege import ElevationDeniedError, ElevationRequest, PrivilegeGuard
 
         guard = PrivilegeGuard(data_dir=str(tmp_path))
         guard.initialize(
@@ -380,7 +388,6 @@ class TestTimeBoxedDelegation:
     """AC: Admin grants 15-min scope; auto-revokes at expiry."""
 
     def test_delegation_expires(self, tmp_path: Path) -> None:
-        from maistro.privilege import ElevationRequest, PrivilegeGuard
 
         guard = PrivilegeGuard(data_dir=str(tmp_path))
         guard.initialize(
@@ -408,7 +415,6 @@ class TestAdminKeyRotation:
     """AC: Admin key rotation invalidates all active elevation grants."""
 
     def test_rotation_revokes_all_grants(self, tmp_path: Path) -> None:
-        from maistro.privilege import ElevationRequest, PrivilegeGuard
 
         guard = PrivilegeGuard(data_dir=str(tmp_path))
         guard.initialize(
@@ -438,7 +444,6 @@ class TestPolicyVCs:
     """AC: Admin signs standing policy; auditable + revocable."""
 
     def test_create_and_check_policy(self, tmp_path: Path) -> None:
-        from maistro.privilege import PrivilegeGuard
 
         guard = PrivilegeGuard(data_dir=str(tmp_path))
         guard.initialize(
@@ -460,7 +465,6 @@ class TestPolicyVCs:
         )
 
     def test_revoke_policy(self, tmp_path: Path) -> None:
-        from maistro.privilege import PrivilegeGuard
 
         guard = PrivilegeGuard(data_dir=str(tmp_path))
         guard.initialize(
@@ -487,7 +491,6 @@ class TestAuditLog:
     """AC: Audit log records every elevation as signed VC."""
 
     def test_elevation_grant_recorded(self, tmp_path: Path) -> None:
-        from maistro.privilege import ElevationRequest, PrivilegeGuard
 
         guard = PrivilegeGuard(data_dir=str(tmp_path))
         guard.initialize(
@@ -515,7 +518,6 @@ class TestAdminOnlyTools:
     """AC: Admin-only tools reject user-keyed envelopes."""
 
     def test_user_cannot_access_admin_tool(self, tmp_path: Path) -> None:
-        from maistro.privilege import PrivilegeGuard
 
         guard = PrivilegeGuard(data_dir=str(tmp_path))
         guard.initialize(
@@ -527,7 +529,6 @@ class TestAdminOnlyTools:
         assert not guard.can_perform("pk_user", "admin:settings:write")
 
     def test_heartbeat_runs_as_user(self, tmp_path: Path) -> None:
-        from maistro.privilege import PrivilegeGuard
 
         guard = PrivilegeGuard(data_dir=str(tmp_path))
         guard.initialize(
@@ -557,7 +558,6 @@ class TestAdminKeyConstantTimeCompare:
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("unit")
     def test_elevation_grant_repr_hides_admin_key(self, tmp_path: Path) -> None:
-        from maistro.privilege import ElevationRequest, PrivilegeGuard
 
         guard = PrivilegeGuard(data_dir=str(tmp_path))
         guard.initialize(
@@ -582,7 +582,6 @@ class TestAdminKeyConstantTimeCompare:
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("unit")
     def test_policy_repr_hides_admin_key(self, tmp_path: Path) -> None:
-        from maistro.privilege import PrivilegeGuard
 
         guard = PrivilegeGuard(data_dir=str(tmp_path))
         guard.initialize(
@@ -607,7 +606,6 @@ class TestAdminKeyConstantTimeCompare:
     @pytest.mark.contract("behavioral")
     @pytest.mark.scope("unit")
     def test_wrong_admin_key_still_denied_after_constant_time_swap(self, tmp_path: Path) -> None:
-        from maistro.privilege import ElevationDeniedError, ElevationRequest, PrivilegeGuard
 
         guard = PrivilegeGuard(data_dir=str(tmp_path))
         guard.initialize(
@@ -653,3 +651,269 @@ class TestAdminKeyConstantTimeCompare:
             user_public_key="pk_user",
             action="file:read:/data/report.csv",
         )
+
+
+class TestPrivilegeMutationHardening:
+    def test_user_info_is_frozen_and_users_store_edge_cases(self, tmp_path: Path) -> None:
+
+        from maistro.privilege import (
+            InsufficientUsersError,
+            UsersStore,
+            UsersTamperError,
+        )
+
+        info = UserInfo("alice", "pk_a", "admin")
+        with pytest.raises(FrozenInstanceError):
+            info.name = "mallory"  # type: ignore[misc]
+
+        # Non-existent data_dir is created on initialize; partial user args fail closed.
+        nested = tmp_path / "nested" / "store"
+        store = UsersStore(data_dir=nested, trusted_signing_key=_TRUSTED_SIGNING_KEY)
+        with pytest.raises(InsufficientUsersError):
+            store.initialize("alice", "pk_a", user_name="bob", user_public_key=None)
+        with pytest.raises(InsufficientUsersError):
+            store.initialize("alice", "pk_a", user_name=None, user_public_key="pk_b")
+        store.initialize("alice", "pk_a", "bob", "pk_b")
+        assert (nested / "users.toml").is_file()
+        assert store.admin() == UserInfo("alice", "pk_a", "admin")
+        assert store.user_by_public_key("pk_b") == UserInfo("bob", "pk_b", "user")
+
+        # Missing signature prefix on multi-line file fails closed.
+        bad_sig_dir = tmp_path / "bad_sig"
+        bad_sig_dir.mkdir()
+        (bad_sig_dir / "users.toml").write_text('not-a-sig\n[[users]]\nname = "a"\n')
+        with pytest.raises(UsersTamperError, match="Missing signature"):
+            UsersStore(data_dir=bad_sig_dir, trusted_signing_key=_TRUSTED_SIGNING_KEY)
+
+        # Signed file with no admin user raises RuntimeError on admin().
+        no_admin_dir = tmp_path / "no_admin"
+        no_admin_dir.mkdir()
+        body = '[[users]]\nname = "bob"\npublic_key = "pk_b"\nrole = "user"\n'
+        sig = _sign(body, _TRUSTED_SIGNING_KEY)
+        (no_admin_dir / "users.toml").write_text(f"# sig: {sig}\n{body}")
+        no_admin_store = UsersStore(data_dir=no_admin_dir, trusted_signing_key=_TRUSTED_SIGNING_KEY)
+        with pytest.raises(RuntimeError, match="No admin user found"):
+            no_admin_store.admin()
+
+    def test_elevation_grant_ttl_boundaries_revocation_and_audit_copy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        now = 1000.0
+        monkeypatch.setattr(priv_mod.time, "monotonic", lambda: now)
+
+        guard = PrivilegeGuard(data_dir=str(tmp_path))
+        guard.initialize("pk_admin", "pk_user")
+
+        req = ElevationRequest(user_public_key="pk_user", scope="shell:exec", justification="diag")
+        tok1 = guard.propose_elevation(req)
+        tok2 = guard.propose_elevation(req)
+        assert len(tok1) == 16
+        assert tok1 != tok2
+
+        grant = guard.admin_sign_elevation(tok1, admin_key="pk_admin")
+        assert grant.ttl_seconds == 900.0
+        assert grant._admin_key_version == 0
+        assert grant.is_valid is True
+        assert grant.expiry_reason == ""
+        grant.validate()
+
+        # Token is single-use; unknown/reused token denied.
+        with pytest.raises(ElevationDeniedError, match="Unknown or expired"):
+            guard.admin_sign_elevation(tok1, admin_key="pk_admin")
+        with pytest.raises(ElevationDeniedError, match="Unknown or expired"):
+            guard.admin_sign_elevation("nonexistent", admin_key="pk_admin")
+
+        # Audit entry carries exact fields and audit_log() returns a defensive copy.
+        entries = guard.audit_log()
+        assert len(entries) == 1
+        assert entries[0]["user_public_key"] == "pk_user"
+        assert entries[0]["justification"] == "diag"
+        assert entries[0]["signature"] == _sign("shell:exec:pk_user", "pk_admin")
+        entries.clear()
+        assert len(guard.audit_log()) == 1
+
+        # Exact TTL boundary (elapsed == ttl_seconds) is still valid; > ttl_seconds expires.
+        now = 1900.0
+        assert grant.is_valid is True
+        assert grant.expiry_reason == ""
+        grant.validate()
+
+        now = 1900.001
+        assert grant.is_valid is False
+        assert grant.expiry_reason == "expired"
+        with pytest.raises(GrantKeyMismatchError, match="grant expired"):
+            grant.validate()
+
+        # Rotation increments key version by 1 and revokes both grants and policies.
+        now = 2000.0
+        grant2 = guard.admin_sign_elevation(tok2, admin_key="pk_admin", ttl_seconds=60.0)
+        pol_a = guard.create_policy("pk_admin", "pk_user", "file:read:/a/*", "read a")
+        pol_b = guard.create_policy("pk_admin", "pk_user", "file:read:/b/*", "read b")
+        assert len(pol_a) == 16 and pol_a != pol_b
+        assert guard.policy_allows(pol_a, "pk_user", "file:read:/a/1") is True
+        assert guard.policy_allows(pol_a, "pk_other", "file:read:/a/1") is False
+        assert guard.policy_allows(pol_a, "pk_user", "file:write:/a/1") is False
+        assert guard.policy_allows("unknown", "pk_user", "file:read:/a/1") is False
+
+        # Revoking one policy does not revoke the other.
+        guard.revoke_policy(pol_a, admin_key="pk_admin")
+        assert guard.policy_allows(pol_a, "pk_user", "file:read:/a/1") is False
+        assert guard.policy_allows(pol_b, "pk_user", "file:read:/b/1") is True
+
+        # Admin key rotation revokes remaining grants & policies and bumps version by 1.
+        guard.rotate_admin_key("pk_admin", "pk_admin_v2")
+        assert grant2.is_valid is False
+        assert grant2.expiry_reason == "revoked"
+        with pytest.raises(GrantKeyMismatchError, match="grant revoked"):
+            grant2.validate()
+        assert guard.policy_allows(pol_b, "pk_user", "file:read:/b/1") is False
+
+        tok3 = guard.propose_elevation(req)
+        grant3 = guard.admin_sign_elevation(tok3, admin_key="pk_admin_v2")
+        assert grant3._admin_key_version == 1
+
+    def test_every_admin_tool_is_blocked_for_user_and_allowed_for_non_admin_action(
+        self, tmp_path: Path
+    ) -> None:
+
+        guard = PrivilegeGuard(data_dir=str(tmp_path))
+        guard.initialize("pk_admin", "pk_user")
+        for tool in (
+            "admin:settings:write",
+            "admin:users:manage",
+            "admin:keys:rotate",
+            "admin:audit:read",
+            "admin:plugins:install",
+        ):
+            assert guard.can_perform("pk_admin", tool) is True
+            assert guard.can_perform("pk_user", tool) is False
+        assert guard.can_perform("pk_user", "chat:send") is True
+
+    def test_dataclass_defaults_ttl_sub_zero_and_modulo_separation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        grant_default = ElevationGrant(
+            scope="s",
+            user_public_key="u",
+            admin_key="a",
+            created_at=100.0,
+            ttl_seconds=10.0,
+        )
+        assert grant_default._admin_key_version == 0
+        pol_default = _Policy("p1", "a", "u", "s", "d")
+        assert pol_default.admin_key_version == 0
+
+        now = 100.0
+        monkeypatch.setattr(priv_mod.time, "monotonic", lambda: now)
+
+        # ttl_seconds in (0, 1) must be valid (kills `<= 0` -> `<= 1`).
+        g_half = ElevationGrant("s", "u", "a", created_at=100.0, ttl_seconds=0.5)
+        assert g_half.is_valid is True
+        assert g_half.expiry_reason == ""
+        g_half.validate()
+
+        # ttl_seconds == 0 with elapsed == 0 must be expired (kills `<= 0` -> `< 0`).
+        g_zero = ElevationGrant("s", "u", "a", created_at=100.0, ttl_seconds=0.0)
+        assert g_zero.is_valid is False
+        assert g_zero.expiry_reason == "expired"
+        with pytest.raises(GrantKeyMismatchError, match="grant expired"):
+            g_zero.validate()
+
+        # ttl_seconds == -0.5 with created_at > now (elapsed == -1.0 <= -0.5) still expired
+        # (kills `<= 0` -> `== 0` and `<= -1`).
+        g_neg = ElevationGrant("s", "u", "a", created_at=101.0, ttl_seconds=-0.5)
+        assert g_neg.is_valid is False
+        assert g_neg.expiry_reason == "expired"
+        with pytest.raises(GrantKeyMismatchError, match="grant expired"):
+            g_neg.validate()
+
+        # Separate `now - created_at` from `now % created_at`:
+        # 210 - 100 = 110 > 50 (expired), whereas 210 % 100 = 10 <= 50 (would look valid).
+        now = 210.0
+        g_mod = ElevationGrant("s", "u", "a", created_at=100.0, ttl_seconds=50.0)
+        assert g_mod.is_valid is False
+        assert g_mod.expiry_reason == "expired"
+        with pytest.raises(GrantKeyMismatchError, match="grant expired"):
+            g_mod.validate()
+
+    def test_users_store_load_caching_and_parser_boundaries(self, tmp_path: Path) -> None:
+        # After initialize(), _loaded=True prevents re-reading disk on subsequent calls.
+        d1 = tmp_path / "cached_init"
+        s1 = UsersStore(data_dir=d1, trusted_signing_key=_TRUSTED_SIGNING_KEY)
+        s1.initialize("alice", "pk_z_admin", "bob", "pk_a_user")
+        (d1 / "users.toml").write_text("tampered")
+        assert s1.admin().name == "alice"
+
+        # After __init__ loads an existing file, _loaded=True also caches in memory.
+        d2 = tmp_path / "cached_load"
+        UsersStore(data_dir=d2, trusted_signing_key=_TRUSTED_SIGNING_KEY).initialize(
+            "alice", "pk_z_admin", "bob", "pk_a_user"
+        )
+        s2 = UsersStore(data_dir=d2, trusted_signing_key=_TRUSTED_SIGNING_KEY)
+        (d2 / "users.toml").write_text("tampered")
+        assert s2.admin().name == "alice"
+        # First entry has public_key="pk_z_admin" > "pk_a_user": kills `==` -> `>=`.
+        assert s2.user_by_public_key("pk_a_user").name == "bob"
+
+        # Blank line inside a block kills `== "[[users]]"` -> `<` / `<=`;
+        # '=' inside base64 public_key kills `split("=", 1)` -> `split("=", 2)`;
+        # role "a_guest" (< "admin") before admin kills `u.role == "admin"` -> `<= "admin"`.
+        d3 = tmp_path / "parse_edges"
+        d3.mkdir()
+        body = (
+            "[[users]]\n"
+            'name = "guest"\n'
+            "\n"
+            'public_key = "pk_guest==1"\n'
+            'role = "a_guest"\n'
+            "[[users]]\n"
+            'name = "chief"\n'
+            'public_key = "pk_chief==2"\n'
+            'role = "admin"\n'
+        )
+        sig = _sign(body, _TRUSTED_SIGNING_KEY)
+        (d3 / "users.toml").write_text(f"# sig: {sig}\n{body}")
+        s3 = UsersStore(data_dir=d3, trusted_signing_key=_TRUSTED_SIGNING_KEY)
+        assert s3.admin() == UserInfo("chief", "pk_chief==2", "admin")
+        assert s3.user_by_public_key("pk_guest==1") == UserInfo("guest", "pk_guest==1", "a_guest")
+
+    def test_guard_init_state_entropy_size_and_policy_value_equality(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sizes: list[int] = []
+        real_urandom = priv_mod.os.urandom
+
+        def spy_urandom(n: int) -> bytes:
+            sizes.append(n)
+            return real_urandom(n)
+
+        monkeypatch.setattr(priv_mod.os, "urandom", spy_urandom)
+
+        user_key = "pk-user-1"
+        guard = PrivilegeGuard(data_dir=str(tmp_path))
+        assert guard._admin_key_version == 0
+        assert guard._initialized is False
+        guard.initialize("pk_admin", user_key)
+        assert guard._initialized is True
+
+        req = ElevationRequest(user_key, "shell:exec", "why")
+        guard.propose_elevation(req)
+        pol_id = guard.create_policy("pk_admin", user_key, "file:read:/x/*", "desc")
+        assert sizes == [32, 32]
+
+        # Non-interned equal strings kill `==` -> `is`; lexicographically larger user key
+        # kills `p.user_public_key == user_public_key` -> `<=`.
+        pol_copy = "".join(list(pol_id))
+        user_copy = "".join(list(user_key))
+        assert id(pol_copy) != id(pol_id)
+        assert id(user_copy) != id(user_key)
+        assert guard.policy_allows(pol_copy, user_copy, "file:read:/x/1") is True
+        assert guard.policy_allows(pol_copy, "pk-zzz-9", "file:read:/x/1") is False
+        # Lexicographically smaller policy_id kills `p.policy_id == policy_id` -> `>=`.
+        assert guard.policy_allows("0000000000000000", user_copy, "file:read:/x/1") is False
+        # Revoking a lexicographically larger non-existent policy_id kills `==` -> `<=`.
+        guard.revoke_policy("zzzzzzzzzzzzzzzz", admin_key="pk_admin")
+        assert guard.policy_allows(pol_copy, user_copy, "file:read:/x/1") is True
+
+        guard.revoke_policy(pol_copy, admin_key="pk_admin")
+        assert guard.policy_allows(pol_copy, user_copy, "file:read:/x/1") is False

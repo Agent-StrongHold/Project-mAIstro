@@ -106,6 +106,35 @@ def test_non_member_cannot_see_or_edit_a_workspace_item(admin_client, authed_cli
     assert r.status_code == 404
 
 
+def test_status_patch_on_an_unreadable_item_is_404_and_moves_nothing(
+    admin_client, authed_client
+) -> None:
+    """A status move reads the prior column first; a refused read must not become a write."""
+    from services.workshop_events import default_workshop_event_bus
+
+    ws = _create_workspace(admin_client)
+    item = _create_item(admin_client, workspace_id=ws)
+
+    # Non-member: the prior-status read is refused, and so is the move.
+    r = authed_client.patch(
+        f"/v1/backlog/{item['id']}",
+        json={"expected_version": 1, "changes": {"status": "in_progress"}},
+    )
+    assert r.status_code == 404
+    # The missing-id answer is identical, so a status move is not an oracle either.
+    r = authed_client.patch(
+        "/v1/backlog/no-such-id",
+        json={"expected_version": 1, "changes": {"status": "in_progress"}},
+    )
+    assert r.status_code == 404
+
+    stored = admin_client.get(f"/v1/backlog/{item['id']}").json()["item"]
+    assert stored["status"] == item["status"]
+    assert stored["version"] == 1
+    # No Workshop event announces a move that never happened.
+    assert default_workshop_event_bus.list_receipts(ws) == []
+
+
 def test_viewer_member_can_read_but_not_edit(admin_client, authed_client) -> None:
     ws = _create_workspace(admin_client)
     _add_member(admin_client, ws, "user", "viewer")
@@ -507,6 +536,46 @@ def test_operator_controls_pin_pause_archive(admin_client) -> None:
     restored = admin_client.post(f"/v1/backlog/{item_id}/restore", json={"expected_version": 6})
     assert restored.status_code == 200 and restored.json()["archived"] is False
     assert [row["id"] for row in admin_client.get("/v1/backlog").json()["items"]] == [item_id]
+
+
+def test_pausing_or_archiving_a_workspace_item_emits_run_paused_to_the_workshop_bus(
+    admin_client,
+) -> None:
+    from services.workshop_events import default_workshop_event_bus
+
+    ws = _create_workspace(admin_client)
+    item_id = _create_item(admin_client, workspace_id=ws)["id"]
+
+    def _run_paused_receipts() -> list:
+        return [
+            receipt
+            for receipt in default_workshop_event_bus.list_receipts(ws)
+            if receipt.trigger == "run_paused"
+        ]
+
+    # Pinning is an operator control too, but it stops nothing.
+    pinned = admin_client.post(f"/v1/backlog/{item_id}/pin", json={"expected_version": 1})
+    assert pinned.status_code == 200
+    assert _run_paused_receipts() == []
+
+    paused = admin_client.post(
+        f"/v1/backlog/{item_id}/pause", json={"expected_version": 2, "reason": "waiting for #98"}
+    )
+    assert paused.status_code == 200 and paused.json()["paused"] is True
+    receipts = _run_paused_receipts()
+    assert len(receipts) == 1
+    assert receipts[0].workspace_id == ws
+    assert receipts[0].item_id == item_id
+    assert receipts[0].actor == "admin"
+    assert receipts[0].action_taken == "none"
+
+    # Clearing the flag is not a pause; setting the other stopping flag is.
+    resumed = admin_client.post(f"/v1/backlog/{item_id}/resume", json={"expected_version": 3})
+    assert resumed.status_code == 200
+    assert len(_run_paused_receipts()) == 1
+    archived = admin_client.post(f"/v1/backlog/{item_id}/archive", json={"expected_version": 4})
+    assert archived.status_code == 200 and archived.json()["archived"] is True
+    assert [receipt.item_id for receipt in _run_paused_receipts()] == [item_id, item_id]
 
 
 def test_archived_item_refuses_plain_edits_until_restored(admin_client) -> None:
