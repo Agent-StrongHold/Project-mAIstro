@@ -98,7 +98,7 @@ The lane remains **BLOCKED** — the re-admission condition
 (`--require-admissible` exit 0) still fails because A5 (#2707) and A9 (#2722)
 are unmerged upstream (both owning issues open, PRs #2747/#2738 open in the
 dispatch snapshot). The blocker is external to this lane: A10 is
-certification-only per [the slice plan](../planning/epic-2703-slices.md), so
+certification-only per [the slice plan](https://github.com/Agent-StrongHold/Project-mAIstro/issues/3069), so
 implementing A5/A9 here would violate the slice plan and single-issue scope.
 This round changed no lane code; it synced the landed A6 slice, re-executed the
 full battery, updated the ledger's waiting rows to the narrowed blocker, and

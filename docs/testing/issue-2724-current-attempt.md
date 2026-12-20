@@ -7665,7 +7665,7 @@ must not be carried forward as the current finding.
 Repeated attempts stalled on incomplete composition, not a reason to discard
 existing work or implement other slices within A10. This round's independently
 solvable change is the prerequisite sync and focused post-merge verification.
-[Slice 7](../planning/epic-2703-slices.md#slice-7--external-interaction-certification-p2)
+[Slice 7](https://github.com/Agent-StrongHold/Project-mAIstro/issues/3069)
 explicitly grants A10 no new feature scope. No new diagnostic tests assert that
 insecure behavior is correct. No test additions/removals beyond the merged
 base; its inventory notes are preserved. No ledger, grant, gate or workflow
@@ -8170,7 +8170,7 @@ not a detector artifact.
 
 Referenced ADRs all resolve (`docs/adr/ADR-081426-1f7c`, `ADR-082826-d9f5`,
 `ADR-083026-6c72`, `ADR-090726-9a4e`, `ADR-120326-b51e`) and
-[the slice plan](../planning/epic-2703-slices.md) still scopes A10 as
+[the slice plan](https://github.com/Agent-StrongHold/Project-mAIstro/issues/3069) still scopes A10 as
  certification-only, dependent on all nine slices ("A10 needs all nine").
 No tests were added or removed, so no inventory delta is needed. No ledger,
 grant or workflow edit was made.
@@ -8263,7 +8263,7 @@ certification. Skips, xfails and deselections provide no positive evidence.
 
 Accepted ADRs 081426-1f7c, 082826-d9f5, 083026-6c72, 090726-9a4e and
 120326-b51e were read in full. Reconciliation: A10 is certification-only per
-[the slice plan](../planning/epic-2703-slices.md#slice-7--external-interaction-certification-p2),
+[the slice plan](https://github.com/Agent-StrongHold/Project-mAIstro/issues/3069),
 not permission to implement A1–A9 or widen member authorization. This handoff
 changes documentation only: no competing scheduler, store, settlement, event or
 authorization authority; `Goal -> Graph -> Run -> NodeRun -> Attempt` unchanged.
@@ -8433,7 +8433,7 @@ listed below were produced by this worker, not inherited verification. Repeated
 attempts were blocked on unavailable production prerequisites, not a defect that
 can be repaired by restarting A10 or implementing A1–A9 inside its exit gate.
 The slice plan explicitly gives A10 **no new feature scope**
-([slice 7](../planning/epic-2703-slices.md#slice-7--external-interaction-certification-p2)).
+([slice 7](https://github.com/Agent-StrongHold/Project-mAIstro/issues/3069)).
 No actual scoped code defect was established this round; no scanner, tests or
 gates were weakened to manufacture readiness.
 

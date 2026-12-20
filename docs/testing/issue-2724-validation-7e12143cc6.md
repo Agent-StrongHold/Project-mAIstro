@@ -6,7 +6,7 @@ The previous round (5f9a201bc5) ended BLOCKED with the re-admission condition
 "re-admit only at a candidate with `check-external-interaction-certification.py
 --require-admissible` exit 0". This round was dispatched to resolve that block.
 The block is external, not a sync conflict or a lane defect: A10 is
-certification-only per [the slice plan](../planning/epic-2703-slices.md), and all
+certification-only per [the slice plan](https://github.com/Agent-StrongHold/Project-mAIstro/issues/3069), and all
 nine owning issues (#2705, #2706, #2707, #2712, #2713, #2719, #2720, #2721,
 #2722) were still open in the dispatch snapshot captured
 2026-12-08T14:41:22Z — the same snapshot also carries zero merged prerequisite
