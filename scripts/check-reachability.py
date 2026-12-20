@@ -127,6 +127,27 @@ _EXCLUDED_PACKAGE_PYTHON = frozenset(
         # universe honest without expanding the reachability ratchet baseline.
         "packages/maistro-core/src/maistro/quota/entitlements.py",
         "packages/maistro-core/src/maistro/quota/sqlite_entitlements.py",
+        # Paid-work marketplace identity/evidence layer (#2892, M3-F): bounties,
+        # escrow agreements, delivery attestations, reputation and strikes as
+        # canonical records over declared money and verification seams
+        # (`LightningClient`, `PhantomVerifier`, `ConsolidationFeePolicy`,
+        # `CapabilityResolver`, `BenchScoreResolver`). ADR-120826-2711 puts the
+        # concrete adapters with the one commercial ledger, not in this repo —
+        # an earlier in-repo EscrowLedger was removed exactly for that (the
+        # boundary fitness gate would read it as a second money ledger) — so no
+        # import path from a process entry point can exist here yet. The
+        # runtime consumers are the separately reviewed epic #2889 slices it
+        # depends on (Lightning node #2888, BIP-322 delegation #2890, demand-
+        # side settle ledger #2891) plus the commercial composition that binds
+        # the adapters; until one lands, nothing in-repo imports it from an
+        # entry point. Classified per the #1893/#2625/#2718 inactive-contract-
+        # leaf precedent (its closest siblings are the referral and entitlement
+        # leaves above); classification keeps the source universe honest
+        # without expanding the reachability ratchet baseline (the #41/#1852
+        # pruning precedent applies when the first runtime consumer lands).
+        "packages/maistro-core/src/maistro/marketplace/__init__.py",
+        "packages/maistro-core/src/maistro/marketplace/models.py",
+        "packages/maistro-core/src/maistro/marketplace/service.py",
         # Developer utilities.
         "packages/hive-conductor/run_hill_climb.py",
         "packages/maistro-evolve/examples/builders_swebench_live.py",

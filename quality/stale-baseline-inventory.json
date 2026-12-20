@@ -15,7 +15,7 @@
       "derivation_paths": [
         "scripts/check-reachability.py"
       ],
-      "inputs_sha256": "f9d268e526f17df8e7b626f6e2b4a6edcbf7691a5a8cc99066ff9a5de1ca5086",
+      "inputs_sha256": "49a7329e9d92215cc463c5536c7f4c211386cc27de4fd7c6f7265f3dccaa924f",
       "sha256": "635e0f365ca9697f038c561f57669e1cba758a15f3bf3df30da97d24dc987fb9"
     },
     {

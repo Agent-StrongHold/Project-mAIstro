@@ -1,21 +1,25 @@
-# Attempt retrospective — lane L3115 (epic #3115 decomposition)
+# ATTEMPT-RETRO — #2892 paid-work marketplace lane (L2892): develop sync + first behavioural repair
 
 ## What I tried
-- Inspected job dir `/home/dev/maistro/jobs/773b50dc6c01400b99f3a65ad64ae641`: no `check-*.log` files exist (prior attempt died on a gemini provider 400 before any checks; prior `result.json` shows `checks: []`).
-- Parsed `dispatch-context.json` (37 sources): epic #3115 body/ACs, sub-issues #3123/#3124/#3125, refs #3114/#62/#53/#459/#3113.
-- Grounded every slice in code at head 0857318467: `canonical_store.py` (list_hitl_due 1271-1311, `_CANDIDATE_PAGES` L86, `TERMINAL_SETTLE_QUIET_PERIOD` L82, generic diagnostic 770-775, `terminal_recovery_event` 813-822), `fair_scan.py`, `continuation.py`, `recovery.py`, `attempt_executor.py`, ADR-081226-7248, shipped reachability in `hive-conductor/backend/routes/hitl.py:728`.
-- Wrote the two contracted deliverables only: `docs/planning/epic-3115-slices.md` + `docs/planning/epic-3115-slices.json` (5 slices; existing #3123/#3124/#3125 mapped as reconciles-with owners, plus evidence and closeout slices for epic ACs 2 and 3). No product code touched.
-- Validation: JSON contract check (5 items, exact `{"slug","title","p"}` keys, kebab slugs, P0-P3), line-anchor grep verification, `uv run python scripts/check-doc-links.py` (900 md files, 0 broken links).
+- Snapshot: one item — issue #2892 at `auto-2892-2892-paid-work-marketplace-customers-pay`, start `4f89c67911` (clean). Prior job `cbf93a16` died at model dispatch (402 OpenRouter credits) before doing anything; the 4 "no-artifact" cycles are provider deaths, not wrong work.
+- One `git fetch origin develop`: origin/develop `a2d6ae9cb11` (= dispatch base). Merged its 41 commits (#2923/#3088/#3107/#3155). Conflicts: `ATTEMPT-RETRO.md` (kept ours), `quality/stale-baseline-inventory.json` (took develop's — #3090 dropped `derived_from_commit`; branch never edited a ledger: `git log origin/develop..HEAD -- quality/vulture-baseline.json quality/ratchet-authorizations.json` is empty). Merge `b8154b81d5`.
+- Read the gate rather than the retro: `scripts/ratchet_provenance.py::load_authorizations` (line 600) reads grants from the merge-base by design ("a new grant does not take effect in the change that introduces it"). The vulture blocker is structural; no in-branch path exists. Not re-attempted.
+- Read all 1874 lines of `maistro/marketplace/{models,service}.py` + tests looking for evidence-based defects instead of re-running the same battery.
+- **Found and fixed one**: `dispute_delivery` never wrote `disputes_lost` (`record_dispute_lost` had zero callers in src — one of the 14 "unused" identities). Test written first: `test_dispute_records_a_dispute_lost_while_a_plain_rejection_does_not` → failed `assert 0 == 1` on the unfixed tree; fix in `_record_strike(..., disputed=True)`; 37/37 pass. Inventory delta +36→+37, round log appended. Commit `48eac8245c`.
+- Both #2884 gates went red on the merge (branch's classified `check-reachability.py` beside develop's re-captured baseline). Repaired via the gate's own prescribed `capture-baseline-provenance.py --mode capture`: one field (`inputs_sha256`), artifact `sha256` unchanged.
+- Battery at `48eac8245c`, CI-exact argv, `RATCHET_BASE_REV=origin/develop`; logs copied to the job dir as `check-*.log`.
 
 ## What worked
-- One-shot context extraction from the cached dispatch JSON made zero GitHub API calls necessary.
-- The head already contains partial fixes (`_CANDIDATE_PAGES`, quiet period, fair_scan), so slices are framed as proof-first, matching each sub-issue's "required skipped cases cannot establish completion" language.
-- `check-doc-links.py` passed both before and after citation fixes.
+- pytest marketplace 37 + commercial-boundary 5 = **42 passed**; the six AC-mapped tests pass by name (`check-pytest-marketplace.log`).
+- `ruff check .` / `format --check .` exit 0 (5073 files); `mypy --strict packages/maistro-core/src` clean (991 files).
+- suite inventory ok (21 suites, +37 absorbed); ratchet provenance (59 consumers); shipped-surface `--require-clean`; reachability 1693/78; dispositions 29 groups; backlog; stale-baselines + provenance verify (post-capture) → all exit 0.
+- maistro-core wheel imports bare from a clean venv (76 checks, `maistro.marketplace` on `CORE_PUBLIC_SURFACE`, auto-merged with develop's `decisions`/`workshop`).
+- Ledger discipline: `git diff --numstat origin/develop HEAD -- quality/` = exactly 1 row (provenance re-capture); grant files byte-identical to develop.
 
 ## What didn't
-- The prompt's "check-*.log files" do not exist for this lane — nothing to reproduce; recorded instead of guessing scanner findings.
-- Issue line refs point at develop `0c2de7f5`; two of my first-pass citations were off by ~12 lines and were corrected against the head file.
+- Vulture, CI-exact: exit 1 — "New Vulture debt is not authorized by the trusted base. Running --update in this branch cannot authorize it; land a reviewed grant first." Now **1256 → 1301 (+45)**: 24 pydantic, 6 dataclass, 13 core-public-api (was 14; `record_dispute_lost` is read in src now), 2 protocol port. `origin/develop:quality/ratchet-authorizations.json` has zero marketplace rows; deps #2888/#2890/#2891 still open, so no process entry point can compose `create_marketplace_service` yet. AC1–AC4 stay library-seam-verified (fakes), end-to-end UNVERIFIED.
 
 ## What might work next
-- Supervisor: seed the 5 JSON slices into the backlog, then reconcile each against its existing GitHub owner (#3123/#3124/#3125) per `epic-3115-slices.md` §2 to avoid duplicate issues.
-- Implementation lanes: start with slice 1 (`epic-3115-fair-deadline-progress`) and slice 2 in parallel; reuse `fair_scan.py` and #459's PG harness rather than new fixtures.
+- Owner: land a `chore(quality): authorize the marketplace landing (grant-first, #2892)` PR on develop with the 45 identities (precedent: #3088/#3093/#2922 grant-first PRs). Then this branch runs `--update` once and the gate goes green.
+- Next worker: more evidence-based reads of `service.py` beat re-running the battery. Candidates I noted but did not change (scope/trust-boundary): `settle_to_user` has no caller-identity check (anyone can force consolidation); a no-capability bounty is acceptable under any `owner_user_id` because `get_capabilities` returns `[]` for both "delegated nothing" and "not your maistro" — the #2890 resolver must make that distinction.
+- Do not: in-branch `--update`, delete public surface, add a second money ledger, or wire a fake adapter at a process entry point.
