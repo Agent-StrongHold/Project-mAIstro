@@ -549,6 +549,18 @@ def test_the_shipped_migration_map_is_the_one_reviewed_move(gate) -> None:
     }
 
 
+# The full-derivation cost below is the census's wall-clock, not a
+# characterization artifact: 20.5s under the coverage producer's
+# `--source=scripts` tracing on a load-6 workstation (measured 2026-12-20),
+# which leaves under 1.5x margin against the producer's 30s pytest-timeout
+# default -- and a loaded runner already turned that margin into an
+# intermittent red: the coverage gate failed on run 49560343539 (job
+# 152598031750, "Timeout (>30.0s) from pytest-timeout" on this test,
+# starving the downstream coverage-gate job) while ci.yml's no-tracer `test`
+# job passed the same commit. Same pattern as
+# tests/test_capture_baseline_provenance.py and
+# tests/test_credential_authority.py::test_reachable_credential_surfaces_...
+@pytest.mark.timeout(120)
 def test_the_shipped_inventory_matches_the_shipped_code(
     gate, real_repository_ratchet_base: None
 ) -> None:
