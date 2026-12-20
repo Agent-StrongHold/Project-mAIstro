@@ -17,10 +17,16 @@ Deliberate boundaries:
   the authored Goals and the memberships stay attributable. Nothing is
   cascaded away on deactivation — the point of ``disabled`` is that
   reactivation does not resurrect a stranger.
-- **Preferences are a JSON document on the row**, not a second table: they
-  are read with the user on every request and written whole, the same shape
-  the Workshop layout records use. Schema is the frontend's concern; the store
-  guarantees only that it is a mapping and round-trips.
+- **Settings, not learned preferences.** ``settings`` holds the things a
+  person explicitly chooses — theme, default Workspace, notification
+  defaults — as one document read with the user on every request. The
+  *learned* decision preferences (per-``DecisionFamily`` Linear-TS heads
+  trained from corrections, ``maistro.decisions``) are a different thing with
+  their own lifecycle — a versioned posterior plus an append-only feedback
+  log, refit on a cadence — and live in ``decision_preference_heads`` keyed on
+  this record's ``id``. Conflating the two would put a trained model's
+  concurrency and refit rules on a settings document, or hide a person's
+  explicit choices inside a posterior. ``settings`` is the former only.
 - ``username`` is unique case-insensitively (``normalize_username``): two
   accounts differing only in case would otherwise be indistinguishable at
   the login door, which is an account-takeover shape, not a convenience.
@@ -80,9 +86,11 @@ class User(BaseModel):
     #: not here.
     role: str = "member"
     status: UserStatus = UserStatus.ACTIVE
-    #: Arbitrary per-user preferences (UI theme, home layout hints, defaults).
-    #: A mapping; schema belongs to the consumer.
-    preferences: dict[str, Any] = Field(default_factory=dict)
+    #: Explicit, person-chosen settings (UI theme, default Workspace, notification
+    #: defaults). A mapping; schema belongs to the consumer. NOT the learned
+    #: decision preferences — those are versioned TS heads in
+    #: ``decision_preference_heads`` keyed on this record's ``id``.
+    settings: dict[str, Any] = Field(default_factory=dict)
     #: Argon2 hash for the local password door. Never serialized by
     #: ``public()``; only the store's credential methods read it.
     password_hash: str | None = Field(default=None, repr=False)

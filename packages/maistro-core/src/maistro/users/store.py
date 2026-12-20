@@ -55,7 +55,7 @@ class UserStore(Protocol):
         display_name: str = "",
         email: str | None = None,
         role: str = "member",
-        preferences: dict[str, Any] | None = None,
+        settings: dict[str, Any] | None = None,
         user_id: str | None = None,
     ) -> User:
         """Create an active User. ``password`` is hashed before it is stored;
@@ -96,8 +96,8 @@ class UserStore(Protocol):
         """Replace the credential. Refuses a non-active User."""
         ...
 
-    async def update_preferences(self, user_id: str, preferences: dict[str, Any]) -> User:
-        """Replace the preferences document whole. Refuses a non-active User."""
+    async def update_settings(self, user_id: str, settings: dict[str, Any]) -> User:
+        """Replace the settings document whole. Refuses a non-active User."""
         ...
 
     async def update_profile(
@@ -138,7 +138,7 @@ class InMemoryUserStore:
         display_name: str = "",
         email: str | None = None,
         role: str = "member",
-        preferences: dict[str, Any] | None = None,
+        settings: dict[str, Any] | None = None,
         user_id: str | None = None,
     ) -> User:
         user = User(
@@ -147,7 +147,7 @@ class InMemoryUserStore:
             display_name=display_name,
             email=email,
             role=role,
-            preferences=dict(preferences or {}),
+            settings=dict(settings or {}),
             password_hash=hash_password(password) if password is not None else None,
         )
         async with self._lock:
@@ -180,16 +180,20 @@ class InMemoryUserStore:
         if not user.is_active:
             raise UserDisabled(user.id, user.status)
         if needs_rehash(user.password_hash or ""):
-            return await self._replace(user.model_copy(update={"password_hash": hash_password(password)}))
+            return await self._replace(
+                user.model_copy(update={"password_hash": hash_password(password)})
+            )
         return user
 
     async def set_password(self, user_id: str, password: str) -> User:
         user = self._require_active(user_id)
-        return await self._replace(user.model_copy(update={"password_hash": hash_password(password)}))
+        return await self._replace(
+            user.model_copy(update={"password_hash": hash_password(password)})
+        )
 
-    async def update_preferences(self, user_id: str, preferences: dict[str, Any]) -> User:
+    async def update_settings(self, user_id: str, settings: dict[str, Any]) -> User:
         user = self._require_active(user_id)
-        return await self._replace(user.model_copy(update={"preferences": dict(preferences)}))
+        return await self._replace(user.model_copy(update={"settings": dict(settings)}))
 
     async def update_profile(
         self,
