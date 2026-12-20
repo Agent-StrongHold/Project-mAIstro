@@ -491,17 +491,19 @@ def test_free_router_mutation_contracts(
 
     # L96/L103/L106 resolve_concrete_free_model: max_tokens=1, ValueError caught, non-str & > preset
     monkeypatch.setenv("OPENROUTER_API_KEY", "or-key")
-    captured_payloads: list[dict[str, object]] = []
+    captured_requests: list[object] = []
 
-    def _post_ok(url: str, *, json: dict[str, object], headers: dict[str, str], timeout: float):
-        captured_payloads.append(dict(json))
-        return _FakeResp(200, {"model": "openrouter/z-model:free"})
+    def _chat_ok(provider: object, request: object, *, endpoint: object) -> dict[str, object]:
+        captured_requests.append(request)
+        return {"model": "openrouter/z-model:free"}
 
-    monkeypatch.setattr(fr, "_post", _post_ok)
+    # The merged resolver delegates the model POST to execute_model_chat through
+    # fr._run_model_chat; the old raw-HTTP _post seam no longer serves this path.
+    monkeypatch.setattr(fr, "_run_model_chat", _chat_ok)
     assert (
         fr.resolve_concrete_free_model() == "openrouter/z-model:free"
     )  # > "openrouter/free" kills L106 >=
-    assert captured_payloads[-1]["max_tokens"] == 1
+    assert captured_requests[-1].max_tokens == 1
 
     class _BadJsonResp:
         def raise_for_status(self) -> None:
@@ -510,9 +512,12 @@ def test_free_router_mutation_contracts(
         def json(self) -> object:
             raise ValueError("bad json")
 
-    monkeypatch.setattr(fr, "_post", lambda *a, **kw: _BadJsonResp())
+    def _chat_boom(*args: object, **kwargs: object) -> object:
+        raise ValueError("bad json")
+
+    monkeypatch.setattr(fr, "_run_model_chat", _chat_boom)
     assert fr.resolve_concrete_free_model() is None  # kills L103 ValueError
-    monkeypatch.setattr(fr, "_post", lambda *a, **kw: _FakeResp(200, {"model": 123}))
+    monkeypatch.setattr(fr, "_run_model_chat", lambda *a, **kw: {"model": 123})
     assert fr.resolve_concrete_free_model() is None  # kills L106 or->and (123 is truthy non-str!)
 
     # L124/L126 _discover_openrouter_credential ValueError + empty payload fallback to []

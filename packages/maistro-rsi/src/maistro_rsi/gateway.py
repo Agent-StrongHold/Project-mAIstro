@@ -132,7 +132,7 @@ def make_gateway_llm_call(
         details_raw = usage.get("completion_tokens_details")
         details = details_raw if isinstance(details_raw, dict) else {}
         reasoning = int(details.get("reasoning_tokens") or 0)
-        completion = int(details.get("completion_tokens") or 0)
+        completion = int(usage.get("completion_tokens") or 0)
         if reasoning and not content.strip():
             await logger.awarning(
                 "gateway_output_starved_by_reasoning",
