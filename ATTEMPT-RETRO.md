@@ -1,26 +1,23 @@
 # Attempt retrospective — lane L2981 (issue #2981, epic #906 slice taint-provenance-labels)
 
 ## What I tried
-- Recovered the slice scope from git history (`docs/planning/epic-906-slices.{json,md}` at 6f5b71c11b, retired by #3092) because the ledger file is gone from the tree; grounded the slice's four ACs in current-head seams: `Sentinel.process_output` (`security/sentinel/policy.py`, renamed from the plan's `_post_call_pipeline`), `InMemoryLearningStore.store` (`memory/learnings/store.py`), `wrap_external_content` (`security/external_content.py`).
-- Wrote the research instrument `packages/maistro-core/tests/research/_flow_labels.py` (lattice + meet, seam adapters, sink-policy oracle, bypass fixtures, matched-workload benchmark) and 31 tests in `test_m8g1_flow_labels_research.py`, following the `_fuzzlab` test-tree-only precedent including its AST inertness guard.
-- Updated `docs/research/906-information-flow-provenance-agent-security.md`: two leaf dispositions WATCH -> INCUBATE with executed evidence, six-dimension table, reproducible procedure.
-- Recorded the +31 inventory delta via `scripts/check-suite-inventory.py --update --note 2981-taint-provenance-labels --suite packages/maistro-core/tests` and wrote the note prose.
-- Validation: `ruff check .` / `format --check .` clean; `check-doc-links.py` 0 broken; suite inventory ok; targeted pytest green (research 103, learnings 330, security 1596 passed/28 skipped).
+- Arrived to a mid-merge worktree: develop sync (MERGE_HEAD eebe672ba4, #3186) conflicted only on `ATTEMPT-RETRO.md` (ours = L2981 retro, theirs = L2966 retro). Resolved in place keeping ours, committed the merge as e569f72afb; `git merge-tree origin/develop HEAD` is clean; `quality/*.json` byte-identical to develop.
+- Recovered the slice's four ACs from the retired ledger (`6f5b71c11b^:docs/planning/epic-906-slices.md`, S1) — the issue body carries none.
+- Independently re-verified every AC (no prior verifier ever produced findings: three verify jobs died on provider 429/400, one repair on quota; this job dir has no check-*.log, consistent with the prior retro).
+- Found and repaired one real AC3 defect: `run_matched_workload` let each arm keep its own `Sentinel.process_output` default (`compress_tool_result=True` bare vs `False` via `labeled_post_call`), so the arms ran different pipelines and the delta was attachment cost minus compression cost. Fix in `tests/research/_flow_labels.py` (one flag threaded to both arms, recorded on `BenchmarkReport`); replaced the re-implementing test with a spy on the real benchmark (parametrized x2); re-measured; corrected research note 906; inventory note +31 -> +32. Commit ac89e74896.
+- Cross-checked the merged-in #3186 test (`tests/test_m8_emerging_direction_dispositions.py`) against this branch's WATCH -> INCUBATE flips in note 906: 15/15 pass; README label `WATCH (per candidate)` stays the family-level convention (epic #906 remains WATCH until slice S8).
 
 ## What worked
-- The seams accept label attachment with zero production changes; all 31 tests pass in the plain uv env with no services (AC1).
-- The matched-workload measurement (380.7 -> 391.9 us/op, ~2.9%) reproduces across runs and is recorded in the note with machine context (AC3).
-- The bypass tests genuinely discriminate: `contains_markers` is False after one Base64 transform while the label survives — verified against the real production functions, not fakes.
+- Battery on the repaired tree: `ruff check .` / `ruff format --check .` clean; research 104 passed; learnings+security 1928 passed/26 skipped; `check-suite-inventory.py --suite packages/maistro-core/tests` and `--suite tests/` ok; `check-doc-links.py` 0 broken; `check-test-duplicates.py` ok; vulture at CI's exact args 1256 -> 1256 (no ledger amendment warranted).
+- Mutation proof: reverting the baseline arm to its default makes the spy test fail with `{(None, False), (None, True)} == {(None, False)}` (plus the explicit-flag assertion on the True case) — the exact defect shape.
+- Measurement reproduced at the matched production configuration: 383.2 -> 393.4 us/op (+2.7%); three runs spanned +2.7..+4.2% (same WSL2/i5-13500/CPython 3.12.14 machine and day as the original record).
 
 ## What didn't
-- `check-suite-inventory.py --update` without `--suite` collects every recipe and fails on 10 pre-existing environment collection errors (other suites need PYTHONPATH/bare-python env); scoped `--suite packages/maistro-core/tests` works.
-- First lattice test encoded the meet law with inverted operand naming; first `ACTOR_LABEL_FLOOR` keyed by enum-name strings but indexed by `actor.value` ("agent" != "AGENT") — both caught by the tests themselves before any false confidence.
-- Memory dedup collapsed two fixture learnings (same tool + trigger keys); fixed with distinct trigger keys, not by weakening the store.
+- The prior "matched by construction" test re-implemented both arms in the test body and inherited the same default asymmetry, so it passed while the benchmark was mismatched; `outputs_equivalent` also held because compression is a no-op on the tiny fixtures.
+- `check-suite-inventory.py --update` without `--suite` still fails on unrelated suites' env collection errors; scoped `--suite packages/maistro-core/tests` worked (as the prior retro recorded).
+- Could not confirm PR #3189's `mergeable` state on GitHub (no mutations; the prior round hit a gh rate limit) — local `merge-tree` is the evidence.
 
 ## What might work next
-- Slices 3/4 (#906) can reuse `LabeledLearningStore`/`check_system_context_block` for the injection-persistence corpus and trust-aware assembly; the note records the unwrapped-re-quote gap as their entry point.
-- False-positive/developer-burden evidence on real tool paths is the recorded next requirement before any GRADUATE; nothing in this slice blocks it.
-- Supervisor note: prior lane retro's "check-*.log" claim re-verified here — no such files exist for this job; nothing was reproduced from them.
-
-## Commit
-- 670e50f4e5 on `auto-2981-2981-per-value-information-flow-labels-at` (base a2d6ae9cb1); tree clean; no push, no GitHub mutation.
+- Supervisor: move PR #3189's head to ac89e74896 (or later) so the resolved merge lands; the branch merges clean onto origin/develop eebe672ba4.
+- Next slice evidence is unchanged: false-positive and developer-burden measurement on real tool paths; the unwrapped re-quote downgrade stays the recorded gap for Slice 3.
+- If the benchmark is re-run for the note, keep `compress_tool_result=True` (production default) and record the configuration — the report now carries it.
