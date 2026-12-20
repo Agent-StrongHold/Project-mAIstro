@@ -30,7 +30,8 @@ const EXECUTABLE_SINK_PATTERNS: ReadonlyArray<readonly [string, RegExp]> = [
 ];
 
 const frontendSrc = path.resolve(__dirname, "..", "..", "frontend", "src");
-const sharedRendererRelative = path.join("lib", "visualArtifactRenderer.tsx");
+// #2862: the shared renderer ships as a canvas package contribution.
+const sharedRendererRelative = path.join("packages", "canvas", "lib", "visualArtifactRenderer.tsx");
 
 function listSourceFiles(dir: string): string[] {
   const found: string[] = [];
@@ -100,9 +101,9 @@ test("the sink scan recognizes every sink form it claims to, and no benign read"
 
 test("every HTML/SVG-capable Design Studio surface consumes the shared renderer", () => {
   for (const relative of [
-    path.join("pages", "DeckBuilder.tsx"),
-    path.join("pages", "DesignStudio.tsx"),
-    path.join("pages", "FixedPageArtifactEditor.tsx"),
+    path.join("packages", "canvas", "DeckBuilder.tsx"),
+    path.join("packages", "canvas", "DesignStudio.tsx"),
+    path.join("packages", "canvas", "FixedPageArtifactEditor.tsx"),
   ]) {
     const source = readFileSync(path.join(frontendSrc, relative), "utf8");
     expect(

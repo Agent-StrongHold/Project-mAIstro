@@ -32,6 +32,7 @@ class TestSecureId:
 class TestSecureUrlsafe:
     def test_produces_urlsafe_string(self) -> None:
         result = secure_urlsafe()
+        assert len(result) == 43  # 32 bytes base64url-encoded without padding
         assert re.match(r"^[A-Za-z0-9_-]+$", result)
 
 
@@ -40,6 +41,10 @@ class TestSecureInt:
         for _ in range(100):
             val = secure_int(0, 10)
             assert 0 <= val < 10
+
+    def test_nonzero_lower_bound_exact_interval(self) -> None:
+        draws = {secure_int(5, 8) for _ in range(120)}
+        assert draws == {5, 6, 7}
 
     def test_distribution(self) -> None:
         """Values should spread across the range (not stuck at one value)."""

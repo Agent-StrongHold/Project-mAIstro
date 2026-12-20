@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib
+import inspect
 import subprocess
 from pathlib import Path
 
@@ -11,6 +13,8 @@ from maistro.orchestrator.waves.fan_in import fan_in
 from maistro.orchestrator.waves.fan_out import MAX_PARALLEL_CEILING, validate_fan_out_width
 from maistro.orchestrator.waves.types import WaveHandle, WaveSpec
 from maistro.tools.git.shadow import _GIT_ENV, create_shadow_workspace
+
+fan_in_mod = importlib.import_module("maistro.orchestrator.waves.fan_in")
 
 
 def _wave_spec(wave_id: str) -> WaveSpec:
@@ -147,3 +151,61 @@ class TestFanIn:
 
         assert result.merged_sha == base_sha
         assert result.failed_waves == waves
+
+    def test_fan_in_kwonly_git_check_status_bounds_neg_rc_and_blank_conflict_line(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert (
+            inspect.signature(fan_in).parameters["base_branch"].kind
+            is inspect.Parameter.KEYWORD_ONLY
+        )
+
+        workspace = create_shadow_workspace(tmp_path, "task5")
+        workspace_ref = workspace.workspace_ref
+        _rename_base_branch(workspace_ref, "main")
+
+        # _git defaults to check=True (kills check=False)
+        with pytest.raises(subprocess.CalledProcessError):
+            fan_in_mod._git(["rev-parse", "--verify", "refs/heads/no-such-ref"], cwd=workspace_ref)
+
+        # Non-interned "succeeded" is merged; status > "succeeded" ("zzz") goes to failed_waves
+        sha1 = _make_wave_branch(workspace_ref, "main", "w1", {"ok.txt": "yes"})
+        waves = (
+            WaveHandle(
+                wave_id="w1",
+                branch="w1",
+                status="".join(["suc", "ceeded"]),  # type: ignore[arg-type]
+                head_sha=sha1,
+            ),
+            WaveHandle(
+                wave_id="w2",
+                branch="w2",
+                status="zzz_failed",  # type: ignore[arg-type]
+                head_sha=None,
+            ),
+        )
+        res = fan_in(workspace, base_branch="main", fan_in_branch="fan-in5", waves=waves)
+        assert (workspace_ref / "ok.txt").exists()
+        assert [w.wave_id for w in res.failed_waves] == ["w2"]
+
+        # Negative merge returncode (-1) is NOT treated as success (kills == 0 -> <= 0),
+        # and leading blank line in diff output uses continue (not break)
+        real_git = fan_in_mod._git
+
+        def _fake_git(args: list[str], cwd: Path, *, check: bool = True):
+            if args and args[0] == "merge" and "--abort" not in args:
+                return subprocess.CompletedProcess(args, -1, stdout="", stderr="killed")
+            if args and args[0] == "diff":
+                return subprocess.CompletedProcess(args, 0, stdout="\nconflict.py\n", stderr="")
+            if args and args[0] == "merge" and "--abort" in args:
+                return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+            return real_git(args, cwd, check=check)
+
+        monkeypatch.setattr(fan_in_mod, "_git", _fake_git)
+        res_neg = fan_in(
+            workspace,
+            base_branch="main",
+            fan_in_branch="fan-in6",
+            waves=(WaveHandle(wave_id="w1", branch="w1", status="succeeded", head_sha=sha1),),
+        )
+        assert [c.path for c in res_neg.conflicts] == ["conflict.py"]

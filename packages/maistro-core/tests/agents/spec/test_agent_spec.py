@@ -273,3 +273,25 @@ def test_agent_id_default_factory_uses_uuid4_hex(monkeypatch) -> None:
     monkeypatch.setattr(uuid, "uuid4", lambda: fixed)
     spec = _spec()
     assert spec.agent_id == "agent-12345678"
+
+
+def test_agent_output_duration_and_mark_error_kwonly(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L150 (* 1000 exact, kills * 1001 and + 1000)
+    t0 = datetime(2026, 1, 1, 0, 0, 0, tzinfo=UTC)
+    t1 = t0 + timedelta(seconds=2)
+
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return t1
+
+    monkeypatch.setattr("maistro.agents.spec.agent_spec.datetime", _FixedDatetime)
+    out = AgentOutput(
+        agent_id="a1", task_id="t1", subtask_id="s1", role=AgentRole.CODER, started_at=t0
+    )
+    out.mark_complete()
+    assert out.duration_ms == 2000.0
+
+    # L156 (keyword-only *, on mark_error)
+    with pytest.raises(TypeError):
+        out.mark_error("boom", ErrorType.TIMEOUT, "why")  # type: ignore[misc]

@@ -245,3 +245,28 @@ class TestTheModuleNeedsNothingInstalled:
 
         assert completed.returncode == 0, completed.stderr
         assert completed.stdout.strip() == "code,gemini/flash"
+
+
+def test_model_identifiers_mutation_contracts(capsys: pytest.CaptureFixture[str]) -> None:
+    # L64 MAX_IDENTIFIER_LENGTH == 128 exact boundary
+    assert MAX_IDENTIFIER_LENGTH == 128
+    assert validate_identifier("a" * 128) == "a" * 128
+    with pytest.raises(InvalidModelIdentifier):
+        validate_identifier("a" * 129)
+
+    # L67 MAX_ROSTER_SIZE == 32 exact boundary
+    assert MAX_ROSTER_SIZE == 32
+    ok_32 = ",".join(f"m{i}" for i in range(32))
+    assert len(parse_roster(ok_32)) == 32
+    bad_33 = ",".join(f"m{i}" for i in range(33))
+    with pytest.raises(InvalidModelIdentifier):
+        parse_roster(bad_33)
+
+    # L147 --roster required=True
+    with pytest.raises(SystemExit) as exc_info:
+        main([])
+    assert exc_info.value.code == 2
+
+    # L157 count(",") >= 1 (kills == 1) & L159 count(",") + 1 (kills << 1 since 2+1=3 != 2<<1=4)
+    assert main(["--roster", "a,b,c", "--single"]) == 1
+    assert "expected one model identifier, got 3" in capsys.readouterr().err

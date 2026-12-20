@@ -10,6 +10,7 @@ provider's capacity, so they are not a safe default to read from.
 from __future__ import annotations
 
 import httpx
+import pytest
 
 from maistro.quota.ambient import (
     LLM_PROVIDER_HEADER_PREFIX,
@@ -162,3 +163,10 @@ class TestLiteLLMOwnBudgetHeaderParser:
         """Matches LiteLLM's own documented gap: these headers are dropped on
         streaming responses -- an absent header must be a no-op, not a crash."""
         assert LiteLLMOwnBudgetHeaderParser().parse("team-a", _response({})) == []
+
+
+def test_via_litellm_is_keyword_only_for_sambanova_and_mistral() -> None:
+    with pytest.raises(TypeError):
+        SambaNovaHeaderParser(False)  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        MistralHeaderParser(False)  # type: ignore[misc]

@@ -879,7 +879,6 @@ export default function Attention() {
       <PageHeader
         title="Attention"
         subtitle="What needs you in this Workspace — ranked from HITL pauses, failed Runs, agent messages, and optimizer suggestions. Answers stay on each source's canonical door."
-        helpHref="/docs#workspaces"
       />
 
       {!workspacesReady || loading ? (

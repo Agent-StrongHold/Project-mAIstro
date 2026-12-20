@@ -2,13 +2,25 @@
 
 from __future__ import annotations
 
+import argparse
 import subprocess
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from maistro_rsi.cli import build_parser, main, normalize_litellm_env
+from maistro_rsi import cli as rsi_cli
+from maistro_rsi.cli import (
+    _build_config,
+    _default_genome,
+    _print_summary,
+    _resolve_models,
+    _run,
+    build_parser,
+    main,
+    normalize_litellm_env,
+)
 
 _ALL_LITELLM_VARS = (
     "LITELLM_BASE_URL",
@@ -370,3 +382,183 @@ class TestTestArgv:
             _test_argv('["python", ""]')
 
         assert excinfo.value.code == 2
+
+
+async def test_rsi_cli_mutation_contracts(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # L59 normalize_litellm_env: first set alias wins (kills break -> continue)
+    for var in _ALL_LITELLM_VARS:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("LITELLM_BASE_URL", "http://first:4000/v1")
+    monkeypatch.setenv("LITELLM_URL", "http://second:4000")
+    monkeypatch.setenv("LITELLM_MASTER_KEY", "sk-first")
+    base_url, api_key = normalize_litellm_env()
+    assert base_url == "http://first:4000"
+    assert api_key == "sk-first"
+
+    # L93/L94/L96/L101/L102/L103 _default_genome exact field defaults
+    g = _default_genome("gid", "gname")
+    n = g.topology.nodes[0]
+    assert n.temperature == 0.3
+    assert n.max_tokens == 4096
+    assert n.max_tool_rounds == 5
+    assert g.topology.max_cycles == 3
+    assert g.topology.beam_width == 1
+    assert g.topology.use_scout is False
+
+    # L113/L116/L117/L119 required subcommand & required flags on `run`
+    parser = build_parser()
+    for bad_argv in (
+        [],
+        ["run", "--goal", "g", "--test-command", "pytest"],
+        ["run", "--repo-url", "https://r", "--test-command", "pytest"],
+        ["run", "--repo-url", "https://r", "--goal", "g"],
+    ):
+        with pytest.raises(SystemExit) as exc:
+            parser.parse_args(bad_argv)
+        assert exc.value.code == 2
+
+    # L182/L183 _resolve_models exception handling: allow_stub_llm=True -> []; False -> None
+    async def _fail_discover() -> list[str]:
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(rsi_cli, "discover_models", _fail_discover)
+    args_stub = parser.parse_args(
+        [
+            "run",
+            "--repo-url",
+            "https://r",
+            "--goal",
+            "g",
+            "--test-command",
+            "pytest",
+            "--allow-stub-llm",
+        ]
+    )
+    assert await _resolve_models(args_stub) == []
+    args_nostub = parser.parse_args(
+        ["run", "--repo-url", "https://r", "--goal", "g", "--test-command", "pytest"]
+    )
+    assert await _resolve_models(args_nostub) is None
+
+    # L198 _build_config sets benchmarks only when args.benchmarks is provided
+    args_bench = parser.parse_args(
+        [
+            "run",
+            "--repo-url",
+            "https://r",
+            "--goal",
+            "g",
+            "--test-command",
+            "pytest",
+            "--benchmark",
+            "bfcl",
+        ]
+    )
+    assert _build_config(args_bench).benchmarks == ["bfcl"]
+    assert _build_config(args_nostub).benchmarks != []
+
+    # L212/L214 _print_summary prints pr_url and error iff truthy
+    _print_summary(
+        {
+            "run_id": "r1",
+            "model_used": "m",
+            "tests_passed": True,
+            "benchmarks_won": 1,
+            "benchmarks_total": 1,
+            "improved": True,
+            "pr_url": "https://pr/1",
+            "error": "oops",
+        },
+        as_json=False,
+    )
+    out_with = capsys.readouterr().out
+    assert "pr_url:" in out_with and "error:" in out_with
+
+    _print_summary(
+        {
+            "run_id": "r2",
+            "model_used": "m",
+            "tests_passed": True,
+            "benchmarks_won": 0,
+            "benchmarks_total": 0,
+            "improved": False,
+            "pr_url": None,
+            "error": None,
+        },
+        as_json=False,
+    )
+    out_without = capsys.readouterr().out
+    assert "pr_url:" not in out_without and "error:" not in out_without
+
+    # L220/L231 _run rejects partial LiteLLM env BEFORE _resolve_models (kills `and -> or`)
+    # and returns 2 when models is None
+    orig_resolve = rsi_cli._resolve_models
+    resolve_calls: list[int] = []
+
+    async def _ok_models_probe(_args: object) -> list[str]:
+        resolve_calls.append(1)
+        return ["m1"]
+
+    monkeypatch.setattr(rsi_cli, "_resolve_models", _ok_models_probe)
+    monkeypatch.setattr(rsi_cli, "normalize_litellm_env", lambda: ("http://only-url", None))
+    assert await _run(args_nostub) == 2
+    assert resolve_calls == []
+    monkeypatch.setattr(rsi_cli, "normalize_litellm_env", lambda: (None, "sk-only-key"))
+    assert await _run(args_nostub) == 2
+    assert resolve_calls == []
+
+    monkeypatch.setattr(rsi_cli, "_resolve_models", orig_resolve)
+    monkeypatch.setattr(rsi_cli, "normalize_litellm_env", lambda: ("http://ok", "sk-ok"))
+    assert await _run(args_nostub) == 2  # discover_models failed -> models is None -> returns 2
+
+    # L282 _run returns 1 (not 0 or 2) when tests_passed is False
+    async def _ok_models(_args: object) -> list[str]:
+        return ["m1"]
+
+    class _FailCycle:
+        def __init__(self, *a: object, **k: object) -> None:
+            pass
+
+        async def run(self, baseline: object, candidate: object, models: object) -> object:
+            return SimpleNamespace(
+                run_id="r-fail",
+                model_used="m1",
+                branch_result=SimpleNamespace(tests_passed=False, pr_url=None, error="boom"),
+                benchmarks_won=0,
+                battles=[],
+                improved=False,
+            )
+
+    monkeypatch.setattr(rsi_cli, "_resolve_models", _ok_models)
+    monkeypatch.setattr(rsi_cli, "RsiCycle", _FailCycle)
+    assert await _run(args_nostub) == 1
+
+
+def test_rsi_cli_main_command_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L292 main() checks args.command == "run" with non-interned "run", and rejects < "run" ("aaa") and > "run" ("zzz")
+    ran_cmds: list[str] = []
+
+    async def _fake_run(a: argparse.Namespace) -> int:
+        ran_cmds.append(str(a.command))
+        return 0
+
+    monkeypatch.setattr(rsi_cli, "_run", _fake_run)
+    monkeypatch.setattr(rsi_cli, "configure_logging", lambda: None)
+    fake_parser = argparse.ArgumentParser()
+    monkeypatch.setattr(rsi_cli, "build_parser", lambda: fake_parser)
+
+    monkeypatch.setattr(
+        fake_parser, "parse_args", lambda _argv: argparse.Namespace(command="".join(["r", "un"]))
+    )
+    assert main([]) == 0
+    assert ran_cmds == ["run"]
+
+    for bad_cmd in ("aaa", "zzz"):
+        monkeypatch.setattr(
+            fake_parser, "parse_args", lambda _argv, _c=bad_cmd: argparse.Namespace(command=_c)
+        )
+        with pytest.raises(SystemExit) as exc_cmd:
+            main([])
+        assert exc_cmd.value.code == 2

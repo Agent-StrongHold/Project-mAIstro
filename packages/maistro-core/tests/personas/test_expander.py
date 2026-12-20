@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
 from pathlib import Path
+
+import pytest
 
 from maistro.agents.recipes import RecipeRegistry
 from maistro.agents.spec.agent_spec import AgentRole
@@ -92,3 +95,34 @@ def test_workspace_kind_expands_spawns_like_author_creator() -> None:
         "pm_fleet.program_manager",
     ]
     assert expanded.agents[1].recipe.tools == ["poll_jira", "escalate_issue"]
+
+
+def test_expander_mutation_contracts() -> None:
+    # L30, L38, L51 @dataclass(frozen=True) on HardGateSpec, ExpandedAgent, ExpandedPersona
+    expanded = expand_persona(load_template(PERSONA_YAML))
+    with pytest.raises(FrozenInstanceError):
+        expanded.soul_prompt = "x"  # type: ignore[misc]
+    with pytest.raises(FrozenInstanceError):
+        expanded.agents[0].soul_prompt = "x"  # type: ignore[misc]
+    gate = expanded.agents[0].hard_gates[0]
+    with pytest.raises(FrozenInstanceError):
+        gate.criterion = "x"  # type: ignore[misc]
+
+    # L65, L67, L69 voice archetype / audience / tone presence vs absence
+    base_tpl = load_template(PERSONA_YAML)
+    empty_voice = base_tpl.voice.model_copy(update={"archetype": "", "audience": "", "tone": ""})
+    empty_prompt = expand_persona(base_tpl.model_copy(update={"voice": empty_voice})).soul_prompt
+    assert "You are " not in empty_prompt
+    assert "Your audience:" not in empty_prompt
+    assert "Tone:" not in empty_prompt
+    full_voice = base_tpl.voice.model_copy(
+        update={"archetype": "guide", "audience": "devs", "tone": "calm"}
+    )
+    full_prompt = expand_persona(base_tpl.model_copy(update={"voice": full_voice})).soul_prompt
+    assert "You are guide." in full_prompt
+    assert "Your audience: devs." in full_prompt
+    assert "Tone: calm." in full_prompt
+
+    # L115 template.kind == "department" with non-interned string on a template that HAS spawns!
+    non_interned_dept = base_tpl.model_copy(update={"kind": "".join(["depart", "ment"])})
+    assert base_tpl.spawns and expand_persona(non_interned_dept).agents == []

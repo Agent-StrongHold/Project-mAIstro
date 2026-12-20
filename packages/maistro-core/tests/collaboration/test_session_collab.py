@@ -9,6 +9,7 @@ import pytest
 
 from maistro.collaboration import (
     Action,
+    CollabEvent,
     LastOwnerError,
     PermissionDenied,
     PresenceState,
@@ -263,3 +264,90 @@ async def test_subscriber_queue_is_bounded():
     with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
         await task
     await sub.aclose()
+
+
+async def test_session_collab_mutation_contracts():
+    # L48 (*, keyword-only) & L49-52 default parameters
+    with pytest.raises(TypeError):
+        SessionCollaboration(60.0)  # type: ignore[misc]
+    default_collab = SessionCollaboration()
+    assert default_collab._idle_after == 60.0
+    assert default_collab._away_after == 300.0
+    assert default_collab._history_limit == 512
+    assert default_collab._subscriber_queue_limit == 256
+
+    # L195 (*, keyword-only after_seq and default after_seq=0)
+    await default_collab.create("s0", owner="alice")
+    with pytest.raises(TypeError):
+        default_collab.history("s0", "alice", 0)  # type: ignore[misc]
+    default_collab._history["s0"].appendleft(
+        CollabEvent(session_id="s0", kind="zero", actor="alice", seq=0, ts=0.0, data={})
+    )
+    # Default after_seq=0 excludes seq=0 (kills after_seq=-1)
+    assert all(e.seq > 0 for e in default_collab.history("s0", "alice"))
+
+    # L260 (seq starts at 1, increments by +1: 1 -> 2 -> 3, kills 0->1, +1->+2, +->|)
+    clock = _Clock()
+    clock.t = 100.0
+    collab = SessionCollaboration(idle_after=60.0, away_after=300.0, clock=clock)
+    await collab.create("s", owner="alice")
+    await collab.share("s", actor="alice", target="bob", role=Role.EDITOR)
+    await collab.share("s", actor="alice", target="carol", role=Role.VIEWER)
+    seqs = [e.seq for e in collab.history("s", "alice")]
+    assert seqs == [1, 2, 3]
+    # L200 (e.seq > after_seq: kills != and is not by checking seq=1 excluded for after_seq=2)
+    assert [e.seq for e in collab.history("s", "alice", after_seq=2)] == [3]
+
+    # L88, L101, L116, L235: Role comparisons (editor < owner < viewer)
+    # Sole owner re-shared / set_role as OWNER must succeed (kills or role is not Role.OWNER)
+    await collab.share("s", actor="alice", target="alice", role=Role.OWNER)
+    await collab.set_role("s", actor="alice", target="alice", role=Role.OWNER)
+    # Sole owner demoted to EDITOR (< OWNER) and VIEWER (> OWNER) must both fail
+    with pytest.raises(LastOwnerError):
+        await collab.share("s", actor="alice", target="alice", role=Role.EDITOR)
+    with pytest.raises(LastOwnerError):
+        await collab.share("s", actor="alice", target="alice", role=Role.VIEWER)
+    with pytest.raises(LastOwnerError):
+        await collab.set_role("s", actor="alice", target="alice", role=Role.EDITOR)
+    with pytest.raises(LastOwnerError):
+        await collab.set_role("s", actor="alice", target="alice", role=Role.VIEWER)
+    # Re-sharing / set_role / revoking VIEWER (> OWNER) and EDITOR (< OWNER) with sole owner present
+    await collab.share("s", actor="alice", target="carol", role=Role.EDITOR)
+    await collab.share("s", actor="alice", target="carol", role=Role.VIEWER)
+    await collab.set_role("s", actor="alice", target="carol", role=Role.EDITOR)
+    await collab.set_role("s", actor="alice", target="carol", role=Role.VIEWER)
+    await collab.revoke("s", actor="alice", target="carol")
+    await collab.revoke("s", actor="alice", target="bob")
+    assert collab.role_of("s", "alice") is Role.OWNER
+
+    # L236 (_guard_last_owner user_id == target: kills >=, <=, is)
+    collab._guard_last_owner("s", "000_before_alice")
+    collab._guard_last_owner("s", "zzz_after_alice")
+    non_interned_alice = "".join(["al", "ice"])
+    with pytest.raises(LastOwnerError):
+        collab._guard_last_owner("s", non_interned_alice)
+
+    # L171 (- vs %), L172 (age >= away_after exact), L174 (age >= idle_after exact)
+    clock.t = 100.0
+    await collab.join("s", "alice")
+    clock.t = 160.0  # exact idle_after=60.0 (kills >= -> >)
+    assert collab.presence("s")[0].state is PresenceState.IDLE
+    clock.t = 250.0  # 250-100=150 (IDLE) vs 250%100=50 (ACTIVE) (kills Sub_Mod)
+    assert collab.presence("s")[0].state is PresenceState.IDLE
+    clock.t = 400.0  # exact away_after=300.0 (kills >= -> >)
+    assert collab.presence("s")[0].state is PresenceState.AWAY
+
+    # L224 (item is None or not can: kills or -> and) & L240 (_close_subscribers sends _CLOSE)
+    agen = collab.subscribe("s", "alice")
+    collected: list[CollabEvent] = []
+
+    async def _drain() -> None:
+        async for ev in agen:
+            collected.append(ev)
+
+    task = asyncio.ensure_future(_drain())
+    await asyncio.sleep(0)
+    # Alice STILL has VIEW; closing subscribers must end stream via _CLOSE sentinel alone
+    collab._close_subscribers("s", "alice")
+    await asyncio.wait_for(task, timeout=1.0)
+    assert collected == []

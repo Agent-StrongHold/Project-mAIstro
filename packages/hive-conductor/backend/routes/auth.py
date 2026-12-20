@@ -12,6 +12,7 @@ import os
 import re
 import threading
 import time as _time
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, TypeGuard
 from uuid import uuid4
@@ -22,6 +23,7 @@ from fastapi import APIRouter, Cookie, HTTPException, Request, Response
 from models.schemas import HiveAccount
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from services import authorization, registration_policy, username_registry
+from services.engine import get_engine
 from services.human_auth_mode import HumanAuthModePolicy
 from services.oauth_login import (
     OAUTH_CONVERSION_TICKET_MAX_LENGTH,
@@ -142,6 +144,48 @@ _SESSION_ABSOLUTE_TTL = _COOKIE_MAX_AGE
 _SESSION_ACTIVITY_EXCLUDED_PATHS = frozenset({"/v1/auth/whoami"})
 _SESSION_LOCK = threading.RLock()
 _USERNAME_RE = re.compile(r"^[a-zA-Z0-9_-]{3,32}$")
+_TASK_ID_RE = re.compile(r"^[A-Za-z0-9._:@/-]{1,128}$")
+_TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "cancelled", "canceled", "deleted"})
+
+# Registered task-authority callbacks (e.g. routes/missions.py registers its
+# mission lookup here so auth enforces canonical ownership and terminal
+# lifecycle without importing a retiring router or store). Each callback returns
+# (owner_user_id, status) when it knows `task_id`, or None otherwise.
+_TaskAuthorityLookup = Callable[[str], tuple[str | None, str | None] | None]
+_TASK_AUTHORITY_LOOKUPS: list[_TaskAuthorityLookup] = []
+
+
+def register_task_authority(lookup: _TaskAuthorityLookup) -> None:
+    """Register a canonical task-state lookup consulted for task elevation."""
+    if lookup not in _TASK_AUTHORITY_LOOKUPS:
+        _TASK_AUTHORITY_LOOKUPS.append(lookup)
+
+
+def _lookup_canonical_task(task_id: str) -> tuple[bool, str | None, str | None]:
+    """Return ``(exists, owner_user_id, status)`` from canonical task authorities."""
+    try:
+        engine = get_engine()
+        if getattr(engine, "_backend", None) is not None:
+            record = engine.get_task(task_id)
+            if record is not None:
+                raw_owner = getattr(record, "user_id", None)
+                owner = str(raw_owner) if isinstance(raw_owner, str) and raw_owner else None
+                raw_status = getattr(record, "mission_status", None) or getattr(
+                    record, "status", None
+                )
+                status = str(raw_status).lower() if raw_status is not None else None
+                return True, owner, status
+    except Exception:
+        pass
+    for lookup in _TASK_AUTHORITY_LOOKUPS:
+        try:
+            found = lookup(task_id)
+        except Exception:
+            continue
+        if found is not None:
+            owner, status = found
+            return True, owner, status.lower() if status is not None else None
+    return False, None, None
 
 
 def _elevation_ttl_seconds() -> int:
@@ -231,6 +275,14 @@ class ElevateBody(BaseModel):
     password: str
     permissions: list[str] = Field(default_factory=list)
     task_id: str
+
+    @field_validator("task_id")
+    @classmethod
+    def validate_task_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned or not _TASK_ID_RE.match(cleaned):
+            raise ValueError("task_id must be 1-128 safe identifier characters.")
+        return cleaned
 
 
 def _session_now() -> datetime:
@@ -325,27 +377,86 @@ def _resolve_session(
         return stores.sessions.get(session_id)
 
 
-def _active_grants(sess: dict[str, Any]) -> dict[str, list[str]]:
+def _grant_meta(sess: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    raw = sess.get("elevated_grant_meta", {})
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(task_id): dict(meta)
+        for task_id, meta in raw.items()
+        if isinstance(task_id, str) and isinstance(meta, dict)
+    }
+
+
+def _grant_is_unexpired(expiries: object, task_id: str, now: datetime) -> bool:
+    """Return True only when ``task_id`` has a valid future ISO expiry."""
+    raw_expiry = expiries.get(task_id) if isinstance(expiries, dict) else None
+    if not raw_expiry:
+        # Missing expiry fails closed — never grant indefinite elevation.
+        return False
+    try:
+        expiry = datetime.fromisoformat(str(raw_expiry))
+    except ValueError:
+        # A malformed expiry fails closed instead of extending a grant.
+        return False
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=UTC)
+    return expiry > now
+
+
+def _resolve_active_task_meta(
+    task_id: str,
+    meta: dict[str, Any],
+    *,
+    user_id: str | None,
+    is_admin: bool,
+) -> dict[str, Any] | None:
+    """Verify canonical task existence, ownership, and lifecycle for a grant."""
+    task_bound = bool(meta.get("task_bound", False))
+    exists, owner, status = _lookup_canonical_task(task_id)
+    if task_bound and not exists:
+        return None
+    if exists:
+        if status in _TERMINAL_TASK_STATUSES:
+            return None
+        if not is_admin and user_id is not None and owner != user_id:
+            return None
+        meta["task_bound"] = True
+    return meta
+
+
+def _active_grants(
+    sess: dict[str, Any],
+    *,
+    user_id: str | None = None,
+    is_admin: bool = False,
+) -> tuple[dict[str, list[str]], dict[str, dict[str, Any]]]:
+    """Return active, unexpired, non-terminal elevation grants and their metadata.
+
+    # SECURITY-REVIEW: Fail closed on missing/malformed expiry, expired TTL,
+    # terminal or deleted canonical tasks, and ownership mismatches (#1239).
+    """
     grants = sess.get("elevated_grants", {})
     expiries = sess.get("elevated_grant_expires", {})
-    now = datetime.now(UTC)
+    meta_map = _grant_meta(sess)
+    now = _session_now()
     active: dict[str, list[str]] = {}
+    active_meta: dict[str, dict[str, Any]] = {}
+    if not isinstance(grants, dict):
+        return active, active_meta
     for task_id, permissions in grants.items():
-        if not isinstance(permissions, list):
+        if not isinstance(task_id, str) or not _TASK_ID_RE.match(task_id):
             continue
-        raw_expiry = expiries.get(task_id) if isinstance(expiries, dict) else None
-        if raw_expiry:
-            try:
-                expiry = datetime.fromisoformat(str(raw_expiry))
-                if expiry.tzinfo is None:
-                    expiry = expiry.replace(tzinfo=UTC)
-                if expiry <= now:
-                    continue
-            except ValueError:
-                # A malformed expiry fails closed instead of extending a grant.
-                continue
-        active[task_id] = permissions
-    return active
+        if not isinstance(permissions, list) or not _grant_is_unexpired(expiries, task_id, now):
+            continue
+        resolved = _resolve_active_task_meta(
+            task_id, dict(meta_map.get(task_id, {})), user_id=user_id, is_admin=is_admin
+        )
+        if resolved is None:
+            continue
+        active[task_id] = list(permissions)
+        active_meta[task_id] = resolved
+    return active, active_meta
 
 
 def _grant_expiries(sess: dict[str, Any]) -> dict[str, str]:
@@ -355,6 +466,42 @@ def _grant_expiries(sess: dict[str, Any]) -> dict[str, str]:
         if isinstance(expiries, dict)
         else {}
     )
+
+
+def verify_task_elevation(
+    user: Mapping[str, Any],
+    task_id: str,
+    permission: str,
+) -> tuple[bool, str]:
+    """Verify host-authorized task-scoped elevation and canonical task ownership.
+
+    # SECURITY-REVIEW: Enforces #1239 at the HTTP consumption boundary: a
+    # client-supplied task_id is never authorization proof by itself; it must
+    # match an active, unexpired grant bound to that exact task_id, and any
+    # canonical task must be live (non-terminal) and owned by the caller.
+    """
+    normalized = task_id.strip()
+    if not normalized or not _TASK_ID_RE.match(normalized):
+        return False, "invalid_task_id"
+    if user.get("role") == "admin":
+        return True, "admin"
+    if permission not in user.get("permissions", []):
+        return False, "permission_not_assigned"
+    task_grants = user.get("elevated_task_grants", {})
+    if not isinstance(task_grants, Mapping) or normalized not in task_grants:
+        return False, "task_not_elevated"
+    granted_perms = task_grants.get(normalized, ())
+    if permission not in granted_perms:
+        return False, "permission_not_in_task_grant"
+    exists, owner, status = _lookup_canonical_task(normalized)
+    if exists:
+        if status in _TERMINAL_TASK_STATUSES:
+            return False, "terminal_task"
+        if owner != user.get("id"):
+            return False, "foreign_task"
+    elif normalized in user.get("elevated_task_bound", ()):
+        return False, "task_missing"
+    return True, "granted"
 
 
 def refresh_session_activity(session_id: str | None) -> bool:
@@ -376,9 +523,20 @@ def get_current_user(
     user = stores.users.get(sess["user_id"])
     if user is None or not user.is_active:
         return None
-    grants = _active_grants(sess)
+    grants, grant_meta = _active_grants(
+        sess,
+        user_id=user.id,
+        is_admin=(user.role == "admin"),
+    )
+    # SECURITY-REVIEW: Canonical task-bound grants are NEVER flattened into
+    # session-wide `elevated_permissions` (#1239). They are only consumable
+    # when the request explicitly names that task_id and passes ownership/TTL
+    # checks. Non-task operational UI grants still expire by TTL and are
+    # rejected whenever a request specifies a different task_id.
     all_elevated: list[str] = []
-    for perms in grants.values():
+    for task_id, perms in grants.items():
+        if grant_meta.get(task_id, {}).get("task_bound", False):
+            continue
         for p in perms:
             if p not in all_elevated:
                 all_elevated.append(p)
@@ -394,6 +552,10 @@ def get_current_user(
         "did": user.did,
         "elevated_permissions": all_elevated,
         "elevated_tasks": list(grants.keys()),
+        "elevated_task_grants": {task_id: list(perms) for task_id, perms in grants.items()},
+        "elevated_task_bound": sorted(
+            task_id for task_id, meta in grant_meta.items() if meta.get("task_bound", False)
+        ),
         "elevated_task_expiries": {
             task_id: expiry
             for task_id, expiry in _grant_expiries(sess).items()
@@ -464,6 +626,7 @@ def _issue_session(user: Any, response: Response) -> dict[str, Any]:
             "permissions": user.permissions,
             "elevated_grants": {},
             "elevated_grant_expires": {},
+            "elevated_grant_meta": {},
             "created_at": issued_at.isoformat(),
             "last_activity_at": issued_at.isoformat(),
         }
@@ -493,16 +656,44 @@ def revoke_task_elevation(session_id: str, task_id: str) -> None:
         if session_id not in stores.sessions:
             return
         sess = stores.sessions[session_id]
-        grants = sess.get("elevated_grants", {})
+        if not _is_session_record(sess):
+            return
+        raw_grants = sess.get("elevated_grants", {})
+        grants = dict(raw_grants) if isinstance(raw_grants, dict) else {}
+        expiries = _grant_expiries(sess)
+        meta = _grant_meta(sess)
+        changed = False
         if task_id in grants:
             del grants[task_id]
-            expiries = _grant_expiries(sess)
+            changed = True
+        if task_id in expiries:
             expiries.pop(task_id, None)
+            changed = True
+        if task_id in meta:
+            meta.pop(task_id, None)
+            changed = True
+        if changed:
             stores.sessions[session_id] = {
                 **sess,
                 "elevated_grants": grants,
                 "elevated_grant_expires": expiries,
+                "elevated_grant_meta": meta,
             }
+
+
+def revoke_task_elevation_for_task(task_id: str) -> int:
+    """Revoke elevation for ``task_id`` across every active session (#1239)."""
+    revoked = 0
+    with _SESSION_LOCK:
+        for session_id in list(stores.sessions.keys()):
+            sess = stores.sessions.get(session_id)
+            if not _is_session_record(sess):
+                continue
+            raw_grants = sess.get("elevated_grants", {})
+            if isinstance(raw_grants, dict) and task_id in raw_grants:
+                revoke_task_elevation(session_id, task_id)
+                revoked += 1
+    return revoked
 
 
 def _normalized_oauth_provider(provider: str) -> str:
@@ -1257,35 +1448,70 @@ def elevate(
             detail="None of the requested permissions are assigned to your account",
         )
 
-    grants: dict[str, list[str]] = sess.get("elevated_grants", {})
-    grants[body.task_id] = granted
-    expiries = _grant_expiries(sess)
+    # SECURITY-REVIEW: Validate canonical task ownership and non-terminal
+    # lifecycle before issuing a task elevation grant (#1239).
+    exists, owner, status = _lookup_canonical_task(body.task_id)
+    if exists:
+        if user.role != "admin" and owner != user.id:
+            log_audit(
+                "elevate_denied",
+                user.username,
+                target=body.task_id,
+                detail={"reason": "foreign_task"},
+                severity="warning",
+            )
+            raise HTTPException(status_code=403, detail="Task elevation denied.")
+        if status in _TERMINAL_TASK_STATUSES:
+            log_audit(
+                "elevate_denied",
+                user.username,
+                target=body.task_id,
+                detail={"reason": "terminal_task"},
+                severity="warning",
+            )
+            raise HTTPException(
+                status_code=403,
+                detail="Cannot elevate permissions for a completed or terminated task.",
+            )
+
     ttl_seconds = _elevation_ttl_seconds()
-    expiry = datetime.now(UTC).timestamp() + ttl_seconds
-    expiries[body.task_id] = datetime.fromtimestamp(expiry, UTC).isoformat()
+    expiry_iso = (_session_now() + timedelta(seconds=ttl_seconds)).isoformat()
     with _SESSION_LOCK:
         # Re-read under the same lock as expiry/revocation so an elevation
-        # cannot overwrite a concurrent logout or session purge.
+        # cannot overwrite a concurrent logout, revocation, or other task grant.
         current = _resolve_session(hive_session)
         if current is None:
             raise HTTPException(status_code=401, detail="No session")
+        raw_grants = current.get("elevated_grants", {})
+        grants: dict[str, list[str]] = (
+            {str(k): list(v) for k, v in raw_grants.items() if isinstance(v, list)}
+            if isinstance(raw_grants, dict)
+            else {}
+        )
+        grants[body.task_id] = granted
+        expiries = _grant_expiries(current)
+        expiries[body.task_id] = expiry_iso
+        meta = _grant_meta(current)
+        meta[body.task_id] = {"task_bound": exists, "owner_id": user.id}
         stores.sessions[hive_session] = {
             **current,
             "elevated_grants": grants,
             "elevated_grant_expires": expiries,
+            "elevated_grant_meta": meta,
         }
     log_audit(
         "elevate",
         user.username,
         target=body.task_id,
-        detail={"permissions": granted},
+        detail={"permissions": granted, "task_bound": exists},
         severity="warning",
     )
     return {
         "ok": True,
         "task_id": body.task_id,
         "elevated_permissions": granted,
-        "elevated_until": expiries[body.task_id],
+        "elevated_until": expiry_iso,
+        "task_bound": exists,
         "message": f"Permissions elevated for this task. {_elevation_ttl_message(ttl_seconds)}",
     }
 

@@ -109,9 +109,10 @@ def test_load_all_silently_skips_invalid_community_skill(tmp_path: Path) -> None
 def test_merge_into_tools_skips_skill_when_name_already_exists() -> None:
     loader = FilesystemSkillLoader(Path("/nonexistent"))
     existing = [ToolDefinition(name="my_skill", description="existing tool")]
-    skill = SkillDefinition(name="my_skill", description="from skill")
-    merged = loader.merge_into_tools([skill], existing)
-    assert len(merged) == 1
+    dup = SkillDefinition(name="my_skill", description="from skill")
+    after = SkillDefinition(name="after_skill", description="kept after skip")
+    merged = loader.merge_into_tools([dup, after], existing)
+    assert [t.name for t in merged] == ["my_skill", "after_skill"]
     assert merged[0].description == "existing tool"
 
 

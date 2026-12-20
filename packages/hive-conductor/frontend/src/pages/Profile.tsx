@@ -21,7 +21,12 @@ import {
   summarizeMemoriesFromContext,
 } from "../lib/profile";
 import type { ProfileUser } from "../lib/profile";
-import { claimUiState, clearUiState, storedUiState } from "../lib/uiState";
+import {
+  claimUiState,
+  clearUiState,
+  notifyLandingUiStateChanged,
+  storedUiState,
+} from "../lib/uiState";
 
 export default function Profile() {
   const [user, setUser] = useState<ProfileUser | null>(null);
@@ -33,6 +38,9 @@ export default function Profile() {
   const [landingBusy, setLandingBusy] = useState(false);
   const [restore, setRestore] = useState(DEFAULT_RESTORE_VALUE);
   const [restoreBusy, setRestoreBusy] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [profileDurable, setProfileDurable] = useState(true);
   const toast = useToast();
   const [stored, setStored] = useState(() => storedUiState());
 
@@ -45,10 +53,14 @@ export default function Profile() {
 
     loadProfile()
       .then((p) => {
+        setLoadError(null);
+        setProfileDurable(p?.durable !== false);
         setLanding(resolveLandingPath(p.preferences?.[LANDING_PREF_KEY]));
         setRestore(resolveRestoreAggressiveness(p.preferences?.[RESTORE_PREF_KEY]));
       })
-      .catch(() => {});
+      .catch(() => {
+        setLoadError("Could not load your saved profile. Showing defaults until the server is reachable.");
+      });
 
     (async () => {
       try {
@@ -93,6 +105,22 @@ export default function Profile() {
         </div>
       </div>
 
+      {loadError && (
+        <div role="alert" className="card" style={{ marginBottom: 12, borderLeft: "3px solid var(--danger)", color: "var(--danger)", fontFamily: "var(--mono)", fontSize: 12 }}>
+          {loadError}
+        </div>
+      )}
+      {saveError && (
+        <div role="alert" className="card" style={{ marginBottom: 12, borderLeft: "3px solid var(--danger)", color: "var(--danger)", fontFamily: "var(--mono)", fontSize: 12 }}>
+          {saveError}
+        </div>
+      )}
+      {!profileDurable && (
+        <div role="status" className="card" style={{ marginBottom: 12, borderLeft: "3px solid var(--warn)", color: "var(--warn)", fontFamily: "var(--mono)", fontSize: 12 }}>
+          Profile storage is in-memory on this deployment and will not persist across restarts.
+        </div>
+      )}
+
       <div className="card" style={{ marginBottom: 12 }} data-testid="workspace-default-landing">
         <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)", marginBottom: 8 }}>
           WORKSPACE DEFAULT LANDING
@@ -112,15 +140,18 @@ export default function Profile() {
               const prev = landing;
               setLanding(next);
               setLandingBusy(true);
+              setSaveError(null);
               try {
                 // PATCH one field — same path as chat profile_set; avoids
                 // PUT replacing the whole preferences document.
                 await apiPatch("/v1/profile", { field: LANDING_PREF_KEY, value: next });
+                notifyLandingUiStateChanged();
                 toast(`Default landing set to ${LANDING_OPTIONS.find((o) => o.path === next)?.label ?? next}`, "ok");
               } catch {
                 // Roll back the optimistic value so the select shows the last
                 // saved preference; re-selecting the same option re-fires onChange.
                 setLanding(prev);
+                setSaveError("Couldn't save default landing. Try again when the server is reachable.");
                 toast("Couldn't save default landing", "error");
               } finally {
                 setLandingBusy(false);
@@ -156,6 +187,7 @@ export default function Profile() {
               const prev = restore;
               setRestore(next);
               setRestoreBusy(true);
+              setSaveError(null);
               try {
                 await apiPatch("/v1/profile", { field: RESTORE_PREF_KEY, value: next });
                 toast(`Restore aggressiveness set to ${restoreLabel(next)}`, "ok");
@@ -163,6 +195,7 @@ export default function Profile() {
                 // Roll back the optimistic value so the select shows the last
                 // saved preference; re-selecting the same option re-fires onChange.
                 setRestore(prev);
+                setSaveError("Couldn't save restore aggressiveness. Try again when the server is reachable.");
                 toast("Couldn't save restore aggressiveness", "error");
               } finally {
                 setRestoreBusy(false);

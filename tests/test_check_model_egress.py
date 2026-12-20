@@ -454,6 +454,13 @@ def test_the_report_flag_writes_machine_readable_evidence(
     assert payload["counts"][gate.REACHABLE_ESCAPE] == 1
 
 
+# Also drives the shipped tree: `discover_sites()` re-scans every production
+# module. Measured at ~6s untraced but ~18.5s with the coverage producer's
+# --source=scripts tracing — a 1.6x margin against the 30s default, the exact
+# class that reded on slower runners for test_check_reachability.py::180 and
+# test_capture_baseline_provenance.py::180. The assertions are untouched —
+# this widens only the latency bound.
+@pytest.mark.timeout(180)
 def test_discover_sites_surfaces_reachability_classes_from_the_shipped_tree(
     gate,
 ) -> None:
@@ -546,21 +553,21 @@ def test_the_shipped_migration_map_is_the_one_reviewed_move(gate) -> None:
         # Reviewed move #2 (m1/56): llm_summarize retired onto the governed
         # gateway — operator-approved migration, predecessor pruned (#56).
         "maistro.capabilities.providers.llm_gateway": "maistro.graph.nodes.llm_summarize",
+        # Reviewed moves #3 & #4 (ADR-121526-610a): Builders runtime moved
+        # verbatim from maistro-bootstrap into maistro-core; predecessors pruned.
+        "maistro.builders.model_selector": "maistro_bootstrap.builders.model_selector",
+        "maistro.builders.responses_callable": "maistro_bootstrap.builders.responses_callable",
     }
 
 
-# The full-derivation cost below is the census's wall-clock, not a
-# characterization artifact: 20.5s under the coverage producer's
-# `--source=scripts` tracing on a load-6 workstation (measured 2026-12-20),
-# which leaves under 1.5x margin against the producer's 30s pytest-timeout
-# default -- and a loaded runner already turned that margin into an
-# intermittent red: the coverage gate failed on run 49560343539 (job
-# 152598031750, "Timeout (>30.0s) from pytest-timeout" on this test,
-# starving the downstream coverage-gate job) while ci.yml's no-tracer `test`
-# job passed the same commit. Same pattern as
-# tests/test_capture_baseline_provenance.py and
-# tests/test_credential_authority.py::test_reachable_credential_surfaces_...
-@pytest.mark.timeout(120)
+# This one drives the real repository: the gate re-scans every production
+# module for provider egress. Measured at ~13s untraced but >30s with the
+# coverage producer's --source=scripts tracing (the same leg this file runs
+# in), and the 2026-12-15 local full-tree reproduction timed out at exactly
+# that cap — same shape as test_check_reachability.py::180 and
+# test_capture_baseline_provenance.py::180. The assertions are untouched —
+# this widens only the latency bound.
+@pytest.mark.timeout(180)
 def test_the_shipped_inventory_matches_the_shipped_code(
     gate, real_repository_ratchet_base: None
 ) -> None:

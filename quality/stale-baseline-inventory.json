@@ -1,32 +1,31 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "artifacts": [
     {
       "artifact": "quality/model-egress.json",
-      "derived_from_commit": "981a804a59c3cf071d91ed2cef5ea11b95b88735",
       "derivation_paths": [
         "scripts/check-model-egress.py",
-        "scripts/check_direct_effects.py",
-        "quality/direct-effect-call-sites.json"
+        "scripts/check_direct_effects.py"
       ],
-      "sha256": "d9a989547ba60e19dfc136340889ae2923905e70bd9e0921f835805a8c45f22c"
+      "inputs_sha256": "9a2d7d605f8fadd9351308bca9726f7c0a61d1902d143c2e6f7b21b52ee435ef",
+      "sha256": "80921e63f39ff82be6a5e4caaaa45c0b1517fe00dcd914fca6a4e277b6a2b811"
     },
     {
       "artifact": "quality/reachability-baseline.json",
-      "derived_from_commit": "78980f73d2a63f2bd4b21f215347b9d85516c19e",
       "derivation_paths": [
         "scripts/check-reachability.py"
       ],
-      "sha256": "a7d4c3c8609a63ae69ec29372953d4b38da354676615a7164cc1d78c66dcbb03"
+      "inputs_sha256": "f9d268e526f17df8e7b626f6e2b4a6edcbf7691a5a8cc99066ff9a5de1ca5086",
+      "sha256": "635e0f365ca9697f038c561f57669e1cba758a15f3bf3df30da97d24dc987fb9"
     },
     {
       "artifact": "tests/golden_baselines/manifest.json",
-      "derived_from_commit": "48ec42542176395a2168695179f819eaa4c966b2",
       "derivation_paths": [
         "tests/cross_product_parity/capture_builders.py",
         "tests/cross_product_parity/capture_schedule_inspection.py",
         "tests/golden_baselines/fixtures/v2"
       ],
+      "inputs_sha256": "969568ce7112d656b5076b2b4d6f117b59c9c7be45e15a13132ee4865705fd94",
       "sha256": "8ee1b1a57c85caf7d3e476548b2a4c2c8aadecc6a3ac4901fcb09245766fb665"
     }
   ]

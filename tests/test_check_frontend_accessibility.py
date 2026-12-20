@@ -85,7 +85,9 @@ def test_reviewed_html_sink_is_the_only_allowed_boundary(
 ) -> None:
     """The #768 sanitizer boundary is exempt; any second sink fails, named."""
     frontend = _write_valid_frontend(tmp_path)
-    (frontend / "src/lib/visualArtifactRenderer.tsx").write_text(
+    # #2862: the reviewed boundary lives under the canvas package contribution.
+    (frontend / "src/packages/canvas/lib").mkdir(parents=True)
+    (frontend / "src/packages/canvas/lib/visualArtifactRenderer.tsx").write_text(
         "<div dangerouslySetInnerHTML={{ __html: sanitized }} />\n"
     )
     monkeypatch.setattr(_gate, "ROOT", tmp_path)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 
 import pytest
@@ -167,3 +168,66 @@ class TestTaskLifecycleManager:
         assert status["queue_size"] == 1
         assert status["queue_by_priority"]["P0"] == 1
         assert status["worker_status"]["max_workers"] == 4
+
+
+class TestLifecycleExactContracts:
+    @pytest.mark.asyncio
+    async def test_queue_fifo_and_explicit_priority_preempts_higher_tier(self) -> None:
+        queue = TaskQueue()
+        await queue.enqueue({"name": "p0-first"}, priority="P0")
+        await queue.enqueue({"name": "p0-second"}, priority="P0")
+        await queue.enqueue({"name": "p3-first"}, priority="P3")
+        await queue.enqueue({"name": "p3-second"}, priority="P3")
+
+        # Explicit priority P3 preempts P0 and preserves FIFO order (kills L59 AddNot & L60 pop(-1))
+        chosen = await queue.dequeue(priority="P3")
+        assert chosen is not None and chosen["name"] == "p3-first"
+
+        # Priority-order dequeue preserves FIFO within P0 (kills L64 pop(-1))
+        first_p0 = await queue.dequeue()
+        assert first_p0 is not None and first_p0["name"] == "p0-first"
+
+    @pytest.mark.asyncio
+    async def test_worker_pool_capacity_above_max_status_math_and_exact_retries(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Active count strictly > max_workers still rejects (kills >= -> == / is)
+        pool = WorkerPool(WorkerConfig(max_workers=5, max_retries=3, retry_delay_seconds=7))
+        await pool.submit("t1", {"name": "t1"})
+        await pool.submit("t2", {"name": "t2"})
+        # 5 - 2 = 3 distinguishes -, +, |, ^, <<, >>
+        assert pool.get_status()["available_workers"] == 3
+
+        small = WorkerPool(WorkerConfig(max_workers=1))
+        small._active_tasks["a"] = {}
+        small._active_tasks["b"] = {}
+        with pytest.raises(RuntimeError, match="capacity"):
+            await small.submit("c", {})
+
+        # Exact retry count (3 attempts for max_retries=3), 0.1s task sleep, and 2 retry sleeps of 7s
+        sleep_args: list[float] = []
+        wait_calls = 0
+
+        async def _fake_sleep(delay: float) -> None:
+            sleep_args.append(delay)
+
+        async def _fake_wait_for(coro: object, *, timeout: float) -> None:
+            nonlocal wait_calls
+            wait_calls += 1
+            await coro  # type: ignore[misc]
+            raise TimeoutError
+
+        monkeypatch.setattr(asyncio, "sleep", _fake_sleep)
+        monkeypatch.setattr(asyncio, "wait_for", _fake_wait_for)
+
+        task_data: dict[str, object] = {"name": "flaky"}
+        await pool._execute_task("t-flaky", task_data)
+        assert wait_calls == 3
+        assert sleep_args == [0.1, 7, 0.1, 7, 0.1]
+        assert task_data["status"] == TaskStatus.FAILED
+
+        # max_retries=0 runs zero attempts (kills range(1, max_retries + 1) -> + 2)
+        zero_pool = WorkerPool(WorkerConfig(max_retries=0))
+        wait_calls = 0
+        await zero_pool._execute_task("t-zero", {"name": "zero"})
+        assert wait_calls == 0

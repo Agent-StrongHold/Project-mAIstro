@@ -28,7 +28,10 @@ synthetic app.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from types import SimpleNamespace
+from typing import Any
 
+import middleware.auth as auth_middleware
 import pytest
 from fastapi.testclient import TestClient
 from main import app
@@ -36,12 +39,18 @@ from middleware.auth import (
     _PUBLIC_EXACT,
     _PUBLIC_PREFIXES,
     _PUBLIC_PREFIXES_LOOSE,
+    AuthMiddleware,
+    _is_public_oauth_route,
     _matches_public_prefix,
+    _public_pre_setup_route,
+    _session_id,
+    origin_allowed,
 )
 from services.authorization import (
     _per_member_presentation_carveout,
     required_permission,
 )
+from starlette.responses import JSONResponse
 
 
 def _login(username: str = "testuser", password: str = "testpass") -> TestClient:
@@ -94,6 +103,9 @@ def temp_route() -> Iterator[object]:
             return {"reached": True}
 
         app.add_api_route(path, _handler, methods=list(methods))
+        # Ensure synthetic routes precede any SPA catch-all route when frontend/dist exists.
+        route = app.router.routes.pop()
+        app.router.routes.insert(0, route)
         added.append(path)
 
     yield _add
@@ -613,3 +625,127 @@ class TestSetupPreSetupWindow:
         assert "/v1/setup/" not in _PUBLIC_PREFIXES
         assert "/v1/setup/status" in _PUBLIC_EXACT
         assert "/v1/setup/presets" in _PUBLIC_EXACT
+
+
+class TestAuthMiddlewareMutationHardening:
+    def test_pre_setup_oauth_session_id_and_origin_helpers(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # _public_pre_setup_route: GET only (including non-interned), exact path or /v1/install/
+        non_interned_get = "".join(["G", "ET"])
+        assert id(non_interned_get) != id("GET")
+        assert _public_pre_setup_route(non_interned_get, "/v1/settings/models") is True
+        assert _public_pre_setup_route("DELETE", "/v1/settings/models") is False
+        assert _public_pre_setup_route("POST", "/v1/settings/models") is False
+        assert _public_pre_setup_route("GET", "/v1/settings/z") is False
+
+        # _is_public_oauth_route: exact method per route, valid provider name, configured provider
+        fake_settings = SimpleNamespace(
+            oauth_providers={"github": {}, "bad..name": {}},
+            cors_origins=["https://allowed.example"],
+        )
+        monkeypatch.setattr(auth_middleware, "get_settings", lambda: fake_settings)
+        assert _is_public_oauth_route("GET", "/v1/auth/oauth/github/start") is True
+        assert _is_public_oauth_route("POST", "/v1/auth/oauth/github/convert") is True
+        assert _is_public_oauth_route("DELETE", "/v1/auth/oauth/github/start") is False
+        assert _is_public_oauth_route("POST", "/v1/auth/oauth/github/start") is False
+        assert _is_public_oauth_route("GET", "/v1/auth/oauth/bad..name/start") is False
+
+        # _session_id strips exact 7-char "Bearer " prefix
+        assert _session_id({}, "Bearer tok123") == "tok123"
+
+        # origin_allowed: explicit allowlist, wildcard, same-origin host equality, and rejection
+        assert origin_allowed("https://allowed.example", "other.local") is True
+        assert origin_allowed("https://denied.example", "other.local") is False
+        assert origin_allowed("https://same.local", "same.local") is True
+        assert origin_allowed("https://z.local", "a.local") is False
+        assert origin_allowed("https://same.local", None) is False
+
+        wildcard_settings = SimpleNamespace(oauth_providers={}, cors_origins=["*"])
+        monkeypatch.setattr(auth_middleware, "get_settings", lambda: wildcard_settings)
+        assert origin_allowed("https://anything.example", "other.local") is True
+
+    @pytest.mark.asyncio
+    async def test_persona_feedback_guard_voice_prefix_refresh_and_eligibility(
+        self, monkeypatch: pytest.MonkeyPatch, temp_route
+    ) -> None:
+        temp_route(
+            "/v1/workspaces/persona-templates/pm/feedback",
+            methods=("GET", "POST", "DELETE"),
+        )
+        temp_route("/v1/other/feedback", methods=("GET",))
+        temp_route("/v1/voice/ping", methods=("GET",))
+
+        user_client = _user_client("mut-feedback-1", perms=[])
+        assert user_client.get("/v1/workspaces/persona-templates/pm/feedback").status_code == 403
+        assert user_client.post("/v1/workspaces/persona-templates/pm/feedback").status_code == 200
+        assert user_client.delete("/v1/workspaces/persona-templates/pm/feedback").status_code == 200
+        assert user_client.get("/v1/other/feedback").status_code == 200
+
+        # Non-interned "GET" method still triggers the persona-wide feedback 403 guard
+        mw = AuthMiddleware(app)
+        non_interned_get = "".join(["G", "ET"])
+        assert id(non_interned_get) != id("GET")
+        fake_req: Any = SimpleNamespace(
+            method=non_interned_get,
+            url=SimpleNamespace(path="/v1/workspaces/persona-templates/pm/feedback"),
+            headers={},
+            cookies={},
+            state=SimpleNamespace(),
+        )
+        monkeypatch.setattr(
+            mw,
+            "_get_user",
+            lambda _r: {"id": "u1", "username": "u1", "role": "user", "permissions": []},
+        )
+
+        async def _next(_r: Any) -> Any:
+            return JSONResponse(status_code=200, content={"ok": True})
+
+        resp = await mw.dispatch(fake_req, _next)
+        assert resp.status_code == 403
+
+        # _get_user keyword-only & default refresh_activity=False
+        mw_raw = AuthMiddleware(app)
+        seen_refresh: list[bool] = []
+        real_resolve = auth_middleware.resolve_principal
+
+        def _spy_resolve(_cookies: Any, _auth: Any, *, refresh_activity: bool = False) -> Any:
+            seen_refresh.append(refresh_activity)
+            return None
+
+        monkeypatch.setattr(auth_middleware, "resolve_principal", _spy_resolve)
+        with pytest.raises(TypeError):
+            mw_raw._get_user(fake_req, False)  # type: ignore[misc]
+        mw_raw._get_user(fake_req)
+        assert seen_refresh == [False]
+        monkeypatch.setattr(auth_middleware, "resolve_principal", real_resolve)
+
+        # _is_eligible_activity rejects HEAD even on non-excluded paths
+        head_req: Any = SimpleNamespace(method="HEAD", url=SimpleNamespace(path="/v1/tasks"))
+        assert mw._is_eligible_activity(head_req) is False
+
+        # Activity refresh failure returns exact 401 for session-backed requests
+        monkeypatch.setattr(
+            auth_middleware.auth_routes, "refresh_session_activity", lambda _s: False
+        )
+        assert user_client.get("/v1/tasks").status_code == 401
+
+        # Voice device credential works ONLY on /v1/voice/* and skips session refresh
+        monkeypatch.setattr(
+            auth_middleware.voice_identity,
+            "principal_for",
+            lambda auth: (
+                {"id": "voice-u", "username": "voice-u", "role": "user", "permissions": []}
+                if auth == "Bearer voice-key"
+                else None
+            ),
+        )
+        anon = TestClient(app)
+        assert (
+            anon.get("/v1/voice/ping", headers={"Authorization": "Bearer voice-key"}).status_code
+            == 200
+        )
+        assert (
+            anon.get("/v1/tasks", headers={"Authorization": "Bearer voice-key"}).status_code == 401
+        )
