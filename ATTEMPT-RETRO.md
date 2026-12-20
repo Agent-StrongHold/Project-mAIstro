@@ -1,23 +1,30 @@
-# ATTEMPT-RETRO — #2830 CI-gate repair (job 8218abcb)
+# ATTEMPT-RETRO — #2830 Codex-P1 repair round (job ea5984db, salvage of uncommitted work)
 
 ## What I tried
-- Reproduced the CI `test` failure exactly: fresh venv (`/tmp/hc-ci-venv`) + only `packages/hive-conductor/backend/requirements.txt` (fastmcp absent, as CI's system-python step) → same 16 `FAILED` hive-conductor `test_rsi_*` tests as CI run 49063517886.
-- Traced the import chain: `routes/rsi.py:396` → `maistro_rsi/__init__.py:84` (new this branch) → `pack_proposal.py:76` (new) → `selfbranch.py:23` (pre-existing, byte-identical on develop) → `maistro.tools.git.server` → `fastmcp`.
-- Fix 1: made the selfbranch import lazy inside `produce_pack_proposal` (pack_proposal.py), with a comment documenting the requirements.txt env contract; mirrors the existing precedent in `__main__.py`.
-- Reproduced the CI `lint-and-type-check` failure: CI's exact mypy command → 2 errors at `pack_proposal.py:347` (`InvocationUsage | None` narrowing lost across comprehensions).
-- Fix 2: restructured `_compute_cost_per_decision` to pair `(inv, cost)` inside one comprehension (identical semantics), so mypy sees the narrowed `float`.
-- Validated: full hive backend suite in the CI-like env (5426 passed, 123 skipped, ~9.5 min), CI-exact mypy (0 issues in 1214 files), ruff check/format, vulture CI-exact args (exit 0, 1196/1196 ledger match), model-egress gate (exit 0), suite inventory (`ok: 1938`), maistro-rsi suites (141 passed).
+- Backed up the uncommitted salvage (`git diff > jobs/…/salvage/incoming-2830-uncommitted.patch`): a partial fix for Codex P1 `pack_proposal.py:749` (line endings in the diff applier) and `:1615` (recovery clobbering newer commits).
+- Reproduced both on HEAD's code with HEAD's module loaded side-by-side: `ValueError: diff context does not match base manifest` for pretty-printed manifests and for a `\ No newline` diff.
+- Probed the salvage's applier: wrong on git-style "base lacks final newline -> candidate gains one" (dropped the `\n`); ruff F841/E741×2/C901; would not format.
+- Reworked `pack_proposal.py`: `_line_ending`/`_dominant_eol`/`_context_matches`/`_terminate_final_line`/`_hunk_index`; non-final hunk lines normalize to the base's dominant EOL; final line: marker wins, else own terminator kept (git semantics), else inherit the base line's ending; `@@ -0,0` insertion at top accepted.
+- Reworked recovery: `_live_sha256`, `_committed_candidate_owner` (journal = ownership registry), `_settle_interrupted_entry` under the per-target lock, newest-first undo, `RecoveryReport.skipped_foreign_targets`, `recovery_skipped` audit outcome; CLI prints the new field.
+- Reconciled the salvage's "commit landed -> leave candidate bytes" with the module contract ("recovery cleanly rolls back"): a landed commit is rolled back so journal stage, audit outcome and live target agree.
+- Made the test helper `_diff_between` emit `git diff`'s `\ No newline at end of file` markers (the canonical producer is `git diff`; no in-repo difflib producer exists).
+- Tests: +15 node IDs (11 applier, 4 recovery). Inventory note delta 32 -> 47.
 
 ## What worked
-- The CI-like venv repro: exact failure parity (same 16 tests), then exact fix proof — no guessing from log excerpts.
-- Attributing the new import edge precisely: `selfbranch.py` and `routes/rsi.py` are unchanged vs develop; only `__init__.py:84`/`pack_proposal.py:76` are new, so the regression is squarely this branch's and the fix stays in-branch.
-- Develop sync was already resolved (branch 0 behind origin/develop d1564fe1e2; merge 003a461e4c) — no conflict work needed this round.
+- Regression proof: HEAD file swapped in (saved copy + trap-restore) -> `15 failed, 30 deselected`; restored -> `45 passed`. (PYTHONPATH shadowing does NOT work here: pyproject `pythonpath` wins — the first "15 passed" was a false proof.)
+- `uv run pytest packages/maistro-rsi/tests -q` -> `1949 passed, 4 skipped` (before the +15 were added; test file alone 45 passed after).
+- CI-exact mypy (10 src dirs) -> `Success: no issues found in 1214 source files`.
+- `scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` -> exit 0, `1196 reviewed identities -> 1196 findings` (no ledger amendment needed).
+- `ruff check .` / `ruff format --check .` -> clean (7959 files). `check-model-egress.py` -> exit 0 (46 direct-effect sites dispositioned). `check-suite-inventory.py` -> exit 0, `ok packages/maistro-rsi/tests: 1953`.
 
 ## What didn't
-- Running mypy on a single package (`mypy packages/maistro-rsi/src` alone) reports 153 pre-existing `import-untyped` noise errors — cross-package imports resolve differently without the sibling src dirs on the command line; only CI's exact full command is meaningful.
-- The owner walkthrough of `recover-proposals` + promotion gate with a real operator-recorded activation contract file remains outstanding (3/3 retros concur); it needs the owner and cannot be manufactured locally. Issue's "Evidence required" line stays partially unmet on that axis only.
+- Salvage as found: `ruff check` -> `C901 _apply_hunks_to_lines is too complex (13 > 10)`, `F841 last_hunk`, `E741 l`; `git-candidate-gains-final-newline` probe gave `'line1\nline2\nline3'` (candidate ends with `\n`).
+- Salvage's recovery fix did not cover Codex's named scenario (B applied after A interrupted): live sha matched neither A's candidate nor pre_apply -> still restored A's backup over B.
+- `mergeable_state: dirty` on PR #2842 (dispatch capture): develop moved to 767380463 while the branch last synced d1564fe1e2. Not merged this round (time budget) — no conflict resolution attempted.
+- Owner walkthrough with a real operator-recorded activation contract file remains outstanding (4th retro in a row); not manufacturable locally.
 
 ## What might work next
-- Enqueue PR #2842 for merge-queue re-evaluation; both named CI gates are fixed with local proof (test, lint-and-type-check); all other check-runs were already success at d5dd4cf8e4.
-- Owner walkthrough with a real operator-recorded activation contract file (the durable AC-evidence gap).
-- Consider a follow-up: add `fastmcp` absent-import regression proof to hive CI docs or a guard test that `import maistro_rsi` never pulls `maistro.tools.*` at import time.
+- Develop sync: `git fetch origin && git merge origin/develop` in this worktree, resolve in place, re-run the gates above (especially vulture + inventory: `quality/*.json` merge cleanly while losing rows — compare row counts vs `origin/develop` after).
+- Re-enqueue PR #2842; `test` and `lint-and-type-check` were green locally at f3b4e8fcb3 and the only merge-queue blocker recorded was a `gh` rate limit (HTTP 403), not a check failure.
+- Owner walkthrough for the "Evidence required" line; then a follow-up guard test that `import maistro_rsi` never pulls `maistro.tools.*` at import time (fastmcp).
+- Residual: an operator hand-edit (no journal entry) made between an interruption and recovery is indistinguishable from corruption and is still restored from backup (pinned by `test_recovers_corrupted_target_and_new_target_partial_writes`); an mtime guard would change that pinned semantics.

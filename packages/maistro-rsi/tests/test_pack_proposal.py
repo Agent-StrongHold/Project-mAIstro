@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 import difflib
+import hashlib
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -35,6 +36,7 @@ from maistro_rsi.pack_proposal import (
     ActivationContractError,
     AuditStage,
     FusionJudgeVerdict,
+    PackProposal,
     PackProposalTransaction,
     PackTier,
     ProposalAuditTrail,
@@ -44,6 +46,7 @@ from maistro_rsi.pack_proposal import (
     RefineryThresholds,
     SandboxedTestEvidence,
     StaleTargetError,
+    TierPromotionDecision,
     analyze_invocation_telemetry,
     eval_evidence_from_summary,
     produce_pack_proposal,
@@ -111,6 +114,14 @@ def _pack_bytes(
     return json.dumps(document, sort_keys=True).encode("utf-8")
 
 
+def _pretty_pack_bytes(**kwargs: Any) -> bytes:
+    """Same manifest as :func:`_pack_bytes` but pretty-printed with newlines."""
+    return (
+        json.dumps(json.loads(_pack_bytes(**kwargs).decode("utf-8")), indent=2, sort_keys=True)
+        + "\n"
+    ).encode("utf-8")
+
+
 def _sample_diff(target_file: str = "packs/acme.ops_pack.json") -> str:
     return (
         f"diff --git a/{target_file} b/{target_file}\n"
@@ -122,23 +133,36 @@ def _sample_diff(target_file: str = "packs/acme.ops_pack.json") -> str:
     )
 
 
+_NO_FINAL_NEWLINE_MARKER = "\\ No newline at end of file"
+
+
 def _diff_between(base: bytes, cand: bytes, target_file: str = "packs/acme.ops_pack.json") -> str:
-    """Build a single-file unified diff that truly transforms base into cand."""
+    """Build a single-file unified diff that truly transforms base into cand.
+
+    Emits the shape ``git diff`` (the canonical producer) emits, including its
+    ``\\ No newline at end of file`` markers: after the last ``-`` line when the
+    base ends unterminated, and after the last line when the candidate does.
+    """
     if base == cand:
         return ""
-    body = (
-        "\n".join(
-            difflib.unified_diff(
-                base.decode("utf-8").splitlines(),
-                cand.decode("utf-8").splitlines(),
-                fromfile=f"a/{target_file}",
-                tofile=f"b/{target_file}",
-                lineterm="",
-            )
+    base_text = base.decode("utf-8")
+    cand_text = cand.decode("utf-8")
+    body = list(
+        difflib.unified_diff(
+            base_text.splitlines(),
+            cand_text.splitlines(),
+            fromfile=f"a/{target_file}",
+            tofile=f"b/{target_file}",
+            lineterm="",
         )
-        + "\n"
     )
-    return f"diff --git a/{target_file} b/{target_file}\n" + body
+    if cand_text.endswith("\n") and not base_text.endswith("\n"):
+        last_removed = max((i for i, line in enumerate(body) if line.startswith("-")), default=None)
+        if last_removed is not None:
+            body.insert(last_removed + 1, _NO_FINAL_NEWLINE_MARKER)
+    elif not cand_text.endswith("\n"):
+        body.append(_NO_FINAL_NEWLINE_MARKER)
+    return f"diff --git a/{target_file} b/{target_file}\n" + "\n".join(body) + "\n"
 
 
 def _write_contract_file(
@@ -341,6 +365,98 @@ class TestNoRawModelHttpOrBuildersLoop:
             telemetry_id="tel-3",
         )
         assert same.base_pack_digest == same.candidate_pack_digest
+
+    def test_pretty_printed_manifest_diff_preserves_line_endings(self) -> None:
+        """Newline-terminated pretty-printed manifests accept valid diffs (P1 review fix).
+
+        Regression: ``diff.splitlines()`` stripped hunk endings while the base kept
+        them (``keepends=True``), so every multi-line, newline-terminated manifest
+        raised ``ValueError: diff context does not match base manifest``.
+        """
+        base = _pretty_pack_bytes(version="1.0.0")
+        cand = _pretty_pack_bytes(version="1.1.0")
+        assert b"\n" in base  # multi-line, newline-terminated fixture
+        proposal = produce_pack_proposal(
+            base_manifest_raw=base,
+            candidate_manifest_raw=cand,
+            diff=_diff_between(base, cand),
+            lane=Lane.BACKGROUND,
+            run_id="run-eol",
+            telemetry_id="tel-eol",
+        )
+        # The diff was applied to the base and reproduced the exact candidate bytes.
+        assert proposal.candidate_pack_digest == hashlib.sha256(cand).hexdigest()
+
+    @pytest.mark.parametrize(
+        ("base", "cand", "diff"),
+        [
+            pytest.param(
+                "line1\nline2\nline3",
+                "line1\nline2 changed\nline3",
+                "@@ -1,3 +1,3 @@\n line1\n-line2\n+line2 changed\n line3\n"
+                "\\ No newline at end of file\n",
+                id="git-marker-both-lack-final-newline",
+            ),
+            pytest.param(
+                "line1\nline2\n",
+                "line1\nline2",
+                "@@ -1,2 +1,2 @@\n line1\n-line2\n+line2\n\\ No newline at end of file\n",
+                id="git-candidate-loses-final-newline",
+            ),
+            pytest.param(
+                "line1\nline2",
+                "line1\nline2\nline3\n",
+                "@@ -1,2 +1,3 @@\n line1\n-line2\n\\ No newline at end of file\n+line2\n+line3\n",
+                id="git-candidate-gains-final-newline",
+            ),
+            pytest.param(
+                "a\r\nb\r\n",
+                "a\r\nB\r\n",
+                "@@ -1,2 +1,2 @@\n a\r\n-b\r\n+B\r\n",
+                id="crlf-manifest",
+            ),
+            pytest.param(
+                "a\nb\nc\nd\ne\nf\n",
+                "A\nb\nc\nd\nE\nf\n",
+                "@@ -1,3 +1,3 @@\n-a\n+A\n b\n c\n@@ -4,3 +4,3 @@\n d\n-e\n+E\n f\n",
+                id="multi-hunk",
+            ),
+            pytest.param(
+                "",
+                '{\n  "version": "1.0.0"\n}\n',
+                '@@ -0,0 +1,3 @@\n+{\n+  "version": "1.0.0"\n+}\n',
+                id="git-insertion-before-first-line",
+            ),
+            pytest.param(
+                "a\nb\n",
+                "# header\na\nb\n",
+                "@@ -0,0 +1,1 @@\n+# header\n",
+                id="git-prepend-line",
+            ),
+        ],
+    )
+    def test_apply_unified_diff_round_trips_line_endings(
+        self, base: str, cand: str, diff: str
+    ) -> None:
+        from maistro_rsi.pack_proposal import _apply_unified_diff
+
+        assert _apply_unified_diff(base, diff) == cand
+
+    @pytest.mark.parametrize(
+        ("base", "cand"),
+        [
+            pytest.param("line1\nline2", "line1\nline2 changed", id="lineterm-empty-both-no-eol"),
+            pytest.param("line1\nline2\n", "line1\nline2 changed\n", id="lineterm-empty-eol"),
+            pytest.param("a\r\nb\r\n", "a\r\nB\r\n", id="lineterm-empty-crlf"),
+        ],
+    )
+    def test_bare_final_diff_line_inherits_base_ending(self, base: str, cand: str) -> None:
+        """``lineterm=""`` output joined with newlines cannot express the ending; inherit the base's."""
+        from maistro_rsi.pack_proposal import _apply_unified_diff
+
+        diff = "\n".join(difflib.unified_diff(base.splitlines(), cand.splitlines(), lineterm=""))
+        assert not diff.endswith("\n")
+        assert _apply_unified_diff(base, diff) == cand
 
 
 class TestPromotionContractAndEvalRefusals:
@@ -902,6 +1018,249 @@ class TestMidRunCrashRecovery:
         report = recover_interrupted_proposals(state_dir, target_dir)
         assert report.recovered_proposal_ids == ()
         assert applied_path.read_bytes() == cand
+
+
+class TestRecoveryDoesNotClobberNewerCommits:
+    """Codex P1 (pack_proposal.py:1615): recovery of an interrupted proposal must
+    not replace a later transaction's committed bytes (nor an operator's) with
+    its own stale backup, and its journal/audit record must tell the truth."""
+
+    @staticmethod
+    async def _promoted(
+        proposal: PackProposal, contract_file: Path, eval_id: str
+    ) -> TierPromotionDecision:
+        eval_ev = ProposalEvalEvidence(
+            eval_id=eval_id,
+            proposal_id=proposal.proposal_id,
+            candidate_pack_digest=proposal.candidate_pack_digest,
+            diff_sha256=proposal.diff_sha256,
+            evaluation_run_ids=(f"run-{eval_id}",),
+            evaluator_versions={"rubric:ops": "1.0"},
+            passed=True,
+        )
+        validation = await validate_pack_proposal(
+            proposal, eval_evidence=eval_ev, tests=_passing_tests(), warden=Warden()
+        )
+        return promote_pack_proposal(
+            proposal,
+            validation=validation,
+            contract_file=contract_file,
+            approval=_human_approval(),
+            current_version=1,
+            current_content_hash=proposal.base_pack_digest,
+            target_tier=PackTier.ACTIVE,
+        )
+
+    @staticmethod
+    def _write_journal(state_dir: Path, entry: ProposalJournalEntry) -> None:
+        (state_dir / "journal").mkdir(parents=True, exist_ok=True)
+        (state_dir / "backups").mkdir(parents=True, exist_ok=True)
+        (state_dir / "journal" / f"{entry.proposal_id}.json").write_text(
+            json.dumps(entry.to_dict()), encoding="utf-8"
+        )
+
+    @staticmethod
+    def _journal_stage(state_dir: Path, proposal_id: str) -> str:
+        return str(
+            json.loads((state_dir / "journal" / f"{proposal_id}.json").read_text(encoding="utf-8"))[
+                "stage"
+            ]
+        )
+
+    @pytest.mark.asyncio
+    async def test_recovering_interrupted_a_leaves_later_applied_b_intact(
+        self, tmp_path: Path
+    ) -> None:
+        contract_file = _write_contract_file(tmp_path)
+        state_dir = tmp_path / "state"
+        target_dir = tmp_path / "packs"
+        target_dir.mkdir()
+        audit_path = tmp_path / "audit.jsonl"
+        trail = ProposalAuditTrail(audit_path)
+        base = _pack_bytes(version="1.0.0", persona_purpose="baseline")
+        live = target_dir / "acme.ops_pack.pack.json"
+        live.write_bytes(base)
+
+        def _proposal(purpose: str, run_id: str) -> tuple[PackProposal, bytes]:
+            cand = _pack_bytes(version="1.1.0", persona_purpose=purpose)
+            return (
+                produce_pack_proposal(
+                    base_manifest_raw=base,
+                    candidate_manifest_raw=cand,
+                    diff=_diff_between(base, cand),
+                    lane=Lane.BACKGROUND,
+                    run_id=run_id,
+                    telemetry_id=f"tel-{run_id}",
+                ),
+                cand,
+            )
+
+        proposal_a, _ = _proposal("candidate-a", "run-a")
+        proposal_b, cand_b = _proposal("candidate-b", "run-b")
+        decision_a = await self._promoted(proposal_a, contract_file, "eval-a")
+        decision_b = await self._promoted(proposal_b, contract_file, "eval-b")
+
+        def _kill(stage_dir: Path) -> None:
+            raise KeyboardInterrupt("SIGKILL simulated mid-run")
+
+        # A is killed during staging: journal + backup + staging remain, target = base.
+        with pytest.raises(KeyboardInterrupt):
+            PackProposalTransaction(state_dir, target_dir).apply(
+                proposal_a, decision_a, on_stage_complete=_kill
+            )
+        assert live.read_bytes() == base
+        # B then applies successfully against the same base.
+        PackProposalTransaction(state_dir, target_dir).apply(proposal_b, decision_b)
+        assert live.read_bytes() == cand_b
+
+        report = recover_interrupted_proposals(state_dir, target_dir, audit_trail=trail)
+        assert live.read_bytes() == cand_b  # B's committed bytes survive A's recovery
+        assert report.skipped_foreign_targets == ("acme.ops_pack.pack.json",)
+        assert report.recovered_proposal_ids == ()
+        assert report.restored_targets == ()
+        # A stays interrupted (journal, backup, staging intact) so the next pass retries.
+        assert (
+            self._journal_stage(state_dir, proposal_a.proposal_id) == ProposalStage.APPLYING.value
+        )
+        assert (state_dir / "backups" / f"{proposal_a.proposal_id}.bak").exists()
+        assert (state_dir / "staging" / proposal_a.proposal_id).exists()
+        outcomes = [
+            json.loads(line)["payload"]["outcome"]
+            for line in audit_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        assert "recovery_skipped" in outcomes
+        assert "rolled_back" not in outcomes
+
+        # Once the live target no longer belongs to B, the next pass recovers A cleanly.
+        live.write_bytes(base)
+        second = recover_interrupted_proposals(state_dir, target_dir, audit_trail=trail)
+        assert second.recovered_proposal_ids == (proposal_a.proposal_id,)
+        assert second.skipped_foreign_targets == ()
+        assert live.read_bytes() == base
+        assert self._journal_stage(state_dir, proposal_a.proposal_id) == (
+            ProposalStage.RECOVERED_ROLLED_BACK.value
+        )
+        assert recover_interrupted_proposals(state_dir, target_dir).recovered_proposal_ids == ()
+
+    def test_commit_that_landed_before_kill_is_rolled_back_truthfully(self, tmp_path: Path) -> None:
+        """Kill after the atomic target write but before the APPLIED journal write."""
+        state_dir = tmp_path / "state"
+        target_dir = tmp_path / "packs"
+        target_dir.mkdir()
+        base = _pack_bytes(version="1.0.0")
+        cand = _pack_bytes(version="1.1.0")
+        live = target_dir / "acme.ops_pack.pack.json"
+        live.write_bytes(cand)  # the commit landed
+        (state_dir / "backups").mkdir(parents=True)
+        (state_dir / "backups" / "prop-a.bak").write_bytes(base)
+        self._write_journal(
+            state_dir,
+            ProposalJournalEntry(
+                proposal_id="prop-a",
+                pack_id="acme.ops_pack",
+                target_filename="acme.ops_pack.pack.json",
+                stage=ProposalStage.COMMITTING,
+                pre_apply_exists=True,
+                pre_apply_sha256=hashlib.sha256(base).hexdigest(),
+                candidate_sha256=hashlib.sha256(cand).hexdigest(),
+                updated_at="2026-12-20T00:00:00+00:00",
+            ),
+        )
+
+        report = recover_interrupted_proposals(state_dir, target_dir)
+        assert report.restored_targets == ("acme.ops_pack.pack.json",)
+        assert report.skipped_foreign_targets == ()
+        assert live.read_bytes() == base  # journal says rolled back; target agrees
+        assert self._journal_stage(state_dir, "prop-a") == ProposalStage.RECOVERED_ROLLED_BACK.value
+
+    def test_chained_interruptions_roll_back_newest_first(self, tmp_path: Path) -> None:
+        """A's commit landed, B applied on top of it and also died mid-commit: undo B, then A."""
+        state_dir = tmp_path / "state"
+        target_dir = tmp_path / "packs"
+        target_dir.mkdir()
+        base = _pack_bytes(version="1.0.0")
+        cand_a = _pack_bytes(version="1.1.0", persona_purpose="a")
+        cand_b = _pack_bytes(version="1.1.0", persona_purpose="b")
+        live = target_dir / "acme.ops_pack.pack.json"
+        live.write_bytes(cand_b)
+        (state_dir / "backups").mkdir(parents=True)
+        (state_dir / "backups" / "prop-a.bak").write_bytes(base)
+        (state_dir / "backups" / "prop-b.bak").write_bytes(cand_a)
+        self._write_journal(
+            state_dir,
+            ProposalJournalEntry(
+                proposal_id="prop-a",
+                pack_id="acme.ops_pack",
+                target_filename="acme.ops_pack.pack.json",
+                stage=ProposalStage.COMMITTING,
+                pre_apply_exists=True,
+                pre_apply_sha256=hashlib.sha256(base).hexdigest(),
+                candidate_sha256=hashlib.sha256(cand_a).hexdigest(),
+                updated_at="2026-12-20T00:00:00+00:00",
+            ),
+        )
+        self._write_journal(
+            state_dir,
+            ProposalJournalEntry(
+                proposal_id="prop-b",
+                pack_id="acme.ops_pack",
+                target_filename="acme.ops_pack.pack.json",
+                stage=ProposalStage.COMMITTING,
+                pre_apply_exists=True,
+                pre_apply_sha256=hashlib.sha256(cand_a).hexdigest(),
+                candidate_sha256=hashlib.sha256(cand_b).hexdigest(),
+                updated_at="2026-12-20T00:01:00+00:00",
+            ),
+        )
+
+        report = recover_interrupted_proposals(state_dir, target_dir)
+        assert report.skipped_foreign_targets == ()
+        assert report.recovered_proposal_ids == ("prop-b", "prop-a")
+        assert report.restored_targets == ("acme.ops_pack.pack.json",) * 2
+        assert live.read_bytes() == base  # the true pre-apply state of the whole chain
+
+    def test_new_pack_first_install_is_not_deleted_under_another_owner(
+        self, tmp_path: Path
+    ) -> None:
+        """An interrupted first install must not delete a target another transaction committed."""
+        state_dir = tmp_path / "state"
+        target_dir = tmp_path / "packs"
+        target_dir.mkdir()
+        committed = _pack_bytes(pack_id="acme.new_pack", version="1.0.0")
+        live = target_dir / "acme.new_pack.pack.json"
+        live.write_bytes(committed)
+        self._write_journal(
+            state_dir,
+            ProposalJournalEntry(
+                proposal_id="prop-new-interrupted",
+                pack_id="acme.new_pack",
+                target_filename="acme.new_pack.pack.json",
+                stage=ProposalStage.COMMITTING,
+                pre_apply_exists=False,
+                pre_apply_sha256=None,
+                candidate_sha256="e" * 64,
+                updated_at="2026-12-20T00:00:00+00:00",
+            ),
+        )
+        self._write_journal(
+            state_dir,
+            ProposalJournalEntry(
+                proposal_id="prop-new-owner",
+                pack_id="acme.new_pack",
+                target_filename="acme.new_pack.pack.json",
+                stage=ProposalStage.APPLIED,
+                pre_apply_exists=False,
+                pre_apply_sha256=None,
+                candidate_sha256=hashlib.sha256(committed).hexdigest(),
+                updated_at="2026-12-20T00:02:00+00:00",
+            ),
+        )
+
+        report = recover_interrupted_proposals(state_dir, target_dir)
+        assert report.skipped_foreign_targets == ("acme.new_pack.pack.json",)
+        assert report.recovered_proposal_ids == ()
+        assert live.read_bytes() == committed
 
 
 # ---------------------------------------------------------------------------

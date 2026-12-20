@@ -746,7 +746,7 @@ def _iter_diff_body(diff: str) -> Iterator[str]:
     line that is neither a known header nor a hunk header.
     """
     in_headers = True
-    for raw_line in diff.splitlines():
+    for raw_line in diff.splitlines(keepends=True):
         if not in_headers:
             yield raw_line
             continue
@@ -759,11 +759,21 @@ def _iter_diff_body(diff: str) -> Iterator[str]:
             raise ValueError("malformed diff: no @@ hunk header")
 
 
-def _parse_unified_diff_hunks(diff: str) -> list[tuple[int, list[str], list[str]]]:
-    """Parse a single-file unified diff into ``(start, before, after)`` hunks."""
+def _parse_unified_diff_hunks(
+    diff: str,
+) -> tuple[list[tuple[int, list[str], list[str]]], bool]:
+    """Parse a single-file unified diff into ``(hunks, no_final_newline)``.
+
+    Hunk content lines keep their line endings so they compare consistently
+    with the ``keepends=True`` lines of the base manifest in
+    ``_apply_hunks_to_lines``. ``no_final_newline`` is True when a
+    ``\\ No newline at end of file`` marker terminates the diff.
+    """
     hunks: list[tuple[int, list[str], list[str]]] = []
     current: tuple[int, list[str], list[str]] | None = None
+    no_final_newline = False
     for raw_line in _iter_diff_body(diff):
+        no_final_newline = False
         hunk_match = _UNIFIED_HUNK_RE.match(raw_line)
         if hunk_match:
             current = (int(hunk_match.group(1)), [], [])
@@ -771,32 +781,130 @@ def _parse_unified_diff_hunks(diff: str) -> list[tuple[int, list[str], list[str]
             continue
         assert current is not None  # _iter_diff_body yields the first hunk header first
         tag, rest = raw_line[:1], raw_line[1:]
-        if tag == " " or raw_line == "":
+        if tag == " " or raw_line in ("", "\n", "\r\n"):
             current[1].append(rest)
             current[2].append(rest)
         elif tag == "-":
             current[1].append(rest)
         elif tag == "+":
             current[2].append(rest)
-        elif tag != "\\":  # "\\ No newline at end of file" is ignored
+        elif tag == "\\":  # "\\ No newline at end of file"
+            no_final_newline = True
+        else:
             raise ValueError(f"malformed diff line: {raw_line!r}")
     if not hunks:
         raise ValueError("malformed diff: no hunks")
-    return hunks
+    return hunks, no_final_newline
 
 
-def _apply_hunks_to_lines(lines: list[str], hunks: list[tuple[int, list[str], list[str]]]) -> str:
-    """Apply parsed hunks to ``lines``, raising on overlap or context mismatch."""
+def _strip_eol(line: str) -> str:
+    """Return ``line`` without its trailing ``\\r\\n``/``\\n``, if any."""
+    return line.rstrip("\r\n")
+
+
+def _line_ending(line: str) -> str:
+    """Return ``"\\r\\n"``, ``"\\n"`` or ``""`` — the terminator ``line`` carries."""
+    if line.endswith("\r\n"):
+        return "\r\n"
+    return "\n" if line.endswith("\n") else ""
+
+
+def _dominant_eol(lines: Sequence[str]) -> str:
+    """Return the terminator of the first terminated line in ``lines`` (``\\n`` default)."""
+    for line in lines:
+        if line.endswith("\r\n"):
+            return "\r\n"
+        if line.endswith("\n"):
+            break
+    return "\n"
+
+
+def _context_matches(lines: Sequence[str], idx: int, before: Sequence[str]) -> bool:
+    """Compare the base lines under a hunk with its ``before`` lines, ignoring endings.
+
+    Both sides keep their line endings, so diffs generated with or without
+    newline terminators apply equally to ``keepends=True`` base lines.
+    """
+    return [_strip_eol(line) for line in lines[idx : idx + len(before)]] == [
+        _strip_eol(line) for line in before
+    ]
+
+
+def _terminate_final_line(
+    emitted: str,
+    lines: Sequence[str],
+    *,
+    idx: int,
+    before: Sequence[str],
+    no_final_newline: bool,
+    default_eol: str,
+) -> str:
+    """Terminate the last emitted line of the last hunk.
+
+    A ``\\ No newline at end of file`` marker wins. Otherwise a diff line that
+    carries its own terminator (``git diff`` — the canonical producer — and
+    ``difflib`` with ``lineterm="\\n"``) keeps it, so a candidate that gains or
+    loses a final newline round-trips. Only a bare final line (``lineterm=""``
+    output joined with newlines, which cannot express the ending) inherits the
+    ending of the base line the hunk lands on.
+    """
+    if no_final_newline:
+        return _strip_eol(emitted)
+    if _line_ending(emitted):
+        return emitted
+    anchor = idx + len(before) - 1
+    inherited = _line_ending(lines[anchor]) if 0 <= anchor < len(lines) else default_eol
+    return _strip_eol(emitted) + inherited
+
+
+def _hunk_index(start: int, before: Sequence[str]) -> int:
+    """Return the 0-based base index a hunk lands on.
+
+    ``@@ -0,0 +1,N @@`` is an insertion before the first line; such a hunk
+    cannot remove lines.
+    """
+    if start == 0:
+        if before:
+            raise ValueError("malformed diff: hunk starting at line 0 cannot remove lines")
+        return 0
+    return start - 1
+
+
+def _apply_hunks_to_lines(
+    lines: list[str], hunks: list[tuple[int, list[str], list[str]]], *, no_final_newline: bool
+) -> str:
+    """Apply parsed hunks to ``lines``, raising on overlap or context mismatch.
+
+    Both the base lines and the hunk content keep their line endings
+    (``keepends=True`` on both sides). Non-final hunk lines are re-terminated
+    with the base manifest's dominant line ending (``"\\n".join``-style diffs
+    carry join artifacts, not content endings); the final line follows
+    :func:`_terminate_final_line`.
+    """
+    default_eol = _dominant_eol(lines)
     out: list[str] = []
     pos = 0
-    for start, before, after in hunks:
-        idx = start - 1
+    for hunk_idx, (start, before, after) in enumerate(hunks):
+        idx = _hunk_index(start, before)
         if idx < pos:
             raise ValueError("overlapping diff hunks")
         out.extend(lines[pos:idx])
-        if lines[idx : idx + len(before)] != before:
+        if not _context_matches(lines, idx, before):
             raise ValueError("diff context does not match base manifest")
-        out.extend(after)
+        is_last_hunk = hunk_idx == len(hunks) - 1
+        for line_idx, emitted in enumerate(after):
+            if is_last_hunk and line_idx == len(after) - 1:
+                emitted = _terminate_final_line(
+                    emitted,
+                    lines,
+                    idx=idx,
+                    before=before,
+                    no_final_newline=no_final_newline,
+                    default_eol=default_eol,
+                )
+            else:
+                emitted = _strip_eol(emitted) + default_eol
+            out.append(emitted)
         pos = idx + len(before)
     out.extend(lines[pos:])
     return "".join(out)
@@ -809,8 +917,8 @@ def _apply_unified_diff(base_text: str, diff: str) -> str:
     match ``base_text`` (fail-closed: never silently produces a wrong file).
     """
     lines = base_text.splitlines(keepends=True)
-    hunks = _parse_unified_diff_hunks(diff)
-    return _apply_hunks_to_lines(lines, hunks)
+    hunks, no_final_newline = _parse_unified_diff_hunks(diff)
+    return _apply_hunks_to_lines(lines, hunks, no_final_newline=no_final_newline)
 
 
 def _verify_diff_describes_candidate(
@@ -1438,6 +1546,10 @@ class RecoveryReport:
     recovered_proposal_ids: tuple[str, ...]
     cleaned_staging_dirs: tuple[str, ...]
     restored_targets: tuple[str, ...]
+    #: Targets left untouched because the live bytes belong to another journal
+    #: entry (a later proposal's committed candidate); those proposals stay
+    #: interrupted and are retried on the next recovery pass.
+    skipped_foreign_targets: tuple[str, ...] = ()
 
 
 class PackProposalTransaction:
@@ -1598,27 +1710,145 @@ class PackProposalTransaction:
         return target_path
 
 
+def _live_sha256(target_path: Path) -> str | None:
+    """Digest of ``target_path`` as observed on disk, or ``None`` when absent."""
+    return _sha256_bytes(target_path.read_bytes()) if target_path.exists() else None
+
+
 def _restore_target_from_entry(
     entry: ProposalJournalEntry,
     *,
     target_dir: Path,
     backup_path: Path,
+    live_sha: str | None,
 ) -> bool:
-    """Ensure ``target_dir / entry.target_filename`` matches pre-apply state."""
+    """Ensure ``target_dir / entry.target_filename`` matches pre-apply state.
+
+    ``live_sha`` is the digest observed under the per-target lock. A target
+    carrying this proposal's own candidate bytes means the commit landed before
+    the kill; it is rolled back like any other interrupted stage so the journal
+    stage, the audit trail and the live target agree. Returns True only when
+    bytes were actually restored or removed.
+    """
     target_path = target_dir / entry.target_filename
     if entry.pre_apply_exists:
-        needs_restore = (
-            not target_path.exists()
-            or _sha256_bytes(target_path.read_bytes()) != entry.pre_apply_sha256
-        )
-        if needs_restore and backup_path.exists():
+        if live_sha == entry.pre_apply_sha256:
+            return False
+        if backup_path.exists():
             _atomic_write_bytes(target_path, backup_path.read_bytes())
             return True
         return False
-    if target_path.exists():
+    if live_sha is not None:
         target_path.unlink()
         return True
     return False
+
+
+def _load_journal_entries(journal_dir: Path) -> list[tuple[Path, ProposalJournalEntry]]:
+    """Return every ``(journal_file, entry)`` pair under ``journal_dir``."""
+    entries: list[tuple[Path, ProposalJournalEntry]] = []
+    for journal_file in sorted(journal_dir.glob("*.json")):
+        entries.append(
+            (
+                journal_file,
+                ProposalJournalEntry.from_dict(
+                    json.loads(journal_file.read_text(encoding="utf-8"))
+                ),
+            )
+        )
+    return entries
+
+
+def _committed_candidate_owner(
+    entries: Sequence[tuple[Path, ProposalJournalEntry]],
+    entry: ProposalJournalEntry,
+    live_sha: str | None,
+) -> str | None:
+    """Return the proposal id whose journal owns the live ``entry.target_filename``.
+
+    The journal records every transaction's ``candidate_sha256``; a live target
+    matching another entry's candidate (any stage — a landed commit of an
+    interrupted one is that entry's to roll back) is not ``entry``'s to touch.
+    """
+    if live_sha is None:
+        return None
+    for _, other in entries:
+        if (
+            other.proposal_id != entry.proposal_id
+            and other.target_filename == entry.target_filename
+            and other.candidate_sha256 == live_sha
+        ):
+            return other.proposal_id
+    return None
+
+
+def _settle_interrupted_entry(
+    journal_file: Path,
+    entry: ProposalJournalEntry,
+    *,
+    journal_entries: Sequence[tuple[Path, ProposalJournalEntry]],
+    state_path: Path,
+    target_path: Path,
+    audit_trail: ProposalAuditTrail | None,
+) -> tuple[bool, bool, str | None]:
+    """Settle one interrupted journal entry under its per-target lock.
+
+    Returns ``(restored, staging_cleaned, foreign_owner)``. ``foreign_owner``
+    is the proposal id owning the live target when it is another
+    transaction's committed bytes: then nothing is restored, deleted or
+    marked — the entry stays interrupted so the next pass retries once that
+    transaction settles — and the skip is recorded in the audit trail.
+    """
+    backup_path = state_path / "backups" / f"{entry.proposal_id}.bak"
+    # Coordinate with concurrent applications on the same target so recovery
+    # cannot clobber an in-flight or just-committed apply.
+    with PackProposalTransaction(state_path, target_path)._target_lock(entry.target_filename):
+        live_sha = _live_sha256(target_path / entry.target_filename)
+        owner = _committed_candidate_owner(journal_entries, entry, live_sha)
+        if owner is None:
+            restored = _restore_target_from_entry(
+                entry, target_dir=target_path, backup_path=backup_path, live_sha=live_sha
+            )
+    if owner is not None:
+        if audit_trail is not None:
+            audit_trail.record_decision(
+                proposal_id=entry.proposal_id,
+                eval_id=None,
+                outcome="recovery_skipped",
+                target_tier=PackTier.CANDIDATE.value,
+                reason=(
+                    f"live target {entry.target_filename!r} carries committed bytes "
+                    f"of transaction {owner!r}; left untouched"
+                ),
+            )
+        return False, False, owner
+
+    stage_path = state_path / "staging" / entry.proposal_id
+    staging_cleaned = stage_path.exists()
+    if staging_cleaned:
+        shutil.rmtree(stage_path, ignore_errors=True)
+    backup_path.unlink(missing_ok=True)
+
+    rolled_back = ProposalJournalEntry(
+        **{
+            **entry.to_dict(),
+            "stage": ProposalStage.RECOVERED_ROLLED_BACK,
+            "updated_at": _now_iso(),
+        }
+    )
+    _atomic_write_text(
+        journal_file,
+        json.dumps(rolled_back.to_dict(), indent=2, sort_keys=True) + "\n",
+    )
+    if audit_trail is not None:
+        audit_trail.record_decision(
+            proposal_id=entry.proposal_id,
+            eval_id=None,
+            outcome="rolled_back",
+            target_tier=PackTier.CANDIDATE.value,
+            reason=f"recovered_from_interrupted_stage:{entry.stage.value}",
+        )
+    return restored, staging_cleaned, None
 
 
 def recover_interrupted_proposals(
@@ -1631,49 +1861,36 @@ def recover_interrupted_proposals(
     state_path = Path(state_dir)
     target_path = Path(target_dir)
     journal_dir = state_path / "journal"
-    staging_dir = state_path / "staging"
-    backup_dir = state_path / "backups"
 
     recovered: list[str] = []
     cleaned_staging: list[str] = []
     restored_targets: list[str] = []
+    skipped_foreign: list[str] = []
 
     if journal_dir.exists():
-        for journal_file in sorted(journal_dir.glob("*.json")):
-            entry = ProposalJournalEntry.from_dict(
-                json.loads(journal_file.read_text(encoding="utf-8"))
-            )
-            if entry.stage not in _INTERRUPTED_STAGES:
-                continue
-            backup_path = backup_dir / f"{entry.proposal_id}.bak"
-            if _restore_target_from_entry(entry, target_dir=target_path, backup_path=backup_path):
-                restored_targets.append(entry.target_filename)
-            stage_path = staging_dir / entry.proposal_id
-            if stage_path.exists():
-                shutil.rmtree(stage_path, ignore_errors=True)
-                cleaned_staging.append(entry.proposal_id)
-            backup_path.unlink(missing_ok=True)
-
-            rolled_back = ProposalJournalEntry(
-                **{
-                    **entry.to_dict(),
-                    "stage": ProposalStage.RECOVERED_ROLLED_BACK,
-                    "updated_at": _now_iso(),
-                }
-            )
-            _atomic_write_text(
+        journal_entries = _load_journal_entries(journal_dir)
+        interrupted = [(f, e) for f, e in journal_entries if e.stage in _INTERRUPTED_STAGES]
+        # Undo newest first so chained interruptions (B applied on top of A's
+        # landed commit) roll back in reverse order and every target ends at
+        # the true pre-apply state.
+        interrupted.sort(key=lambda item: (item[1].updated_at, item[1].proposal_id), reverse=True)
+        for journal_file, entry in interrupted:
+            restored, staging_cleaned, owner = _settle_interrupted_entry(
                 journal_file,
-                json.dumps(rolled_back.to_dict(), indent=2, sort_keys=True) + "\n",
+                entry,
+                journal_entries=journal_entries,
+                state_path=state_path,
+                target_path=target_path,
+                audit_trail=audit_trail,
             )
+            if owner is not None:
+                skipped_foreign.append(entry.target_filename)
+                continue
             recovered.append(entry.proposal_id)
-            if audit_trail is not None:
-                audit_trail.record_decision(
-                    proposal_id=entry.proposal_id,
-                    eval_id=None,
-                    outcome="rolled_back",
-                    target_tier=PackTier.CANDIDATE.value,
-                    reason=f"recovered_from_interrupted_stage:{entry.stage.value}",
-                )
+            if restored:
+                restored_targets.append(entry.target_filename)
+            if staging_cleaned:
+                cleaned_staging.append(entry.proposal_id)
 
     # Clean up any stray temp files in target_dir left by a mid-write kill.
     if target_path.exists():
@@ -1684,4 +1901,5 @@ def recover_interrupted_proposals(
         recovered_proposal_ids=tuple(recovered),
         cleaned_staging_dirs=tuple(cleaned_staging),
         restored_targets=tuple(restored_targets),
+        skipped_foreign_targets=tuple(skipped_foreign),
     )

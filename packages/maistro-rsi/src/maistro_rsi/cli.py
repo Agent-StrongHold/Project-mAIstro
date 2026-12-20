@@ -244,6 +244,7 @@ def _print_recovery_report(report: RecoveryReport, as_json: bool) -> None:
         "recovered_proposal_ids": list(report.recovered_proposal_ids),
         "cleaned_staging_dirs": list(report.cleaned_staging_dirs),
         "restored_targets": list(report.restored_targets),
+        "skipped_foreign_targets": list(report.skipped_foreign_targets),
     }
     if as_json:
         print(json.dumps(payload))
@@ -251,6 +252,7 @@ def _print_recovery_report(report: RecoveryReport, as_json: bool) -> None:
     print(f"recovered_proposal_ids: {payload['recovered_proposal_ids']}")
     print(f"cleaned_staging_dirs:   {payload['cleaned_staging_dirs']}")
     print(f"restored_targets:       {payload['restored_targets']}")
+    print(f"skipped_foreign_targets: {payload['skipped_foreign_targets']}")
 
 
 async def _run(args: argparse.Namespace) -> int:

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-rsi/tests: +32
+  packages/maistro-rsi/tests: +47
 ---
 
 # 2830: RSI rework — candidate pack proposals, governed egress, and crash-safe recovery
@@ -31,3 +31,25 @@ Implements issue #2830 (`[M3-E][Factory] RSI rework: a proposal is a candidate p
   - `TestStaleTargetGuard` (2): a live target diverging from the proposal's base digest is refused and left untouched; two concurrent applies serialize per target (first wins, second hits the stale guard).
 - `packages/maistro-rsi/tests/test_free_router.py` (+1): `test_resolve_degrades_on_provider_error_and_works_inside_running_loop`.
 - `packages/maistro-rsi/tests/test_gateway.py` (+1): `test_reasoning_token_split_and_starvation_branches`.
+
+## Codex review repair round at f3b4e8fcb3 (+15 node IDs, delta 32 -> 47)
+
+Addresses the two Codex P1 findings still open on `pack_proposal.py`: `:749` (unified
+ diffs rejected on newline-terminated manifests) and `:1615` (recovery of an
+interrupted proposal overwrote a later transaction's committed bytes).
+
+- `_diff_between` (test helper) now emits the `git diff` shape faithfully, including
+  `\ No newline at end of file` markers, so fixtures match the canonical producer.
+- `TestNoRawModelHttpOrBuildersLoop` (+11): `test_pretty_printed_manifest_diff_preserves_line_endings`
+  (end-to-end through `produce_pack_proposal`, asserts the applied diff reproduced the exact
+  candidate bytes); `test_apply_unified_diff_round_trips_line_endings` (7 params: git marker on both
+  sides, candidate losing/gaining a final newline, CRLF manifest, multi-hunk, `@@ -0,0`
+  insertion before the first line); `test_bare_final_diff_line_inherits_base_ending` (3 params:
+  `lineterm=""` diffs whose final line carries no terminator inherit the base's ending).
+  All 11 fail on the pre-repair applier with `ValueError: diff context does not match base manifest`.
+- `TestRecoveryDoesNotClobberNewerCommits` (+4): A interrupted during staging, B applied on the
+  same base, recovery of A leaves B's bytes intact and reports `skipped_foreign_targets` with a
+  `recovery_skipped` audit record (A retried on the next pass); a commit that landed before the
+  kill is rolled back so journal/audit/target agree; chained interruptions undo newest-first to the
+  true pre-apply state; an interrupted first install does not delete a target another transaction
+  committed. All 4 fail on the pre-repair recovery (B's bytes overwritten / field absent).
