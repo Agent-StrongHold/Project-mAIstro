@@ -19,7 +19,7 @@ from fastapi import Request
 from routes import auth as auth_routes
 from routes import setup as setup_routes
 from routes.audit import log_audit
-from services import authorization, voice_identity
+from services import authorization
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import JSONResponse, Response
 
@@ -291,13 +291,6 @@ class AuthMiddleware(BaseHTTPMiddleware):
             request.state.session_id = session_id
             return user
         request.state.session_id = None
-        # Scoped to the voice prefix on purpose. Resolving the device
-        # credential for every path would make one key a second way into the
-        # whole API; here it opens the surface it was issued for and nothing
-        # else, and a caller holding it still gets that account's own
-        # authorization for everything downstream.
-        if _matches_public_prefix(request.url.path, _VOICE_PREFIX):
-            return voice_identity.principal_for(authorization)
         return None
 
     def _is_eligible_activity(self, request: Request) -> bool:
