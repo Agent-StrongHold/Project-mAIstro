@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from datetime import UTC, datetime
 
@@ -38,13 +39,17 @@ from maistro.providers.types import ModelMetadata
 from maistro.quota.tracker import InMemoryQuotaTracker
 from maistro_rsi.campaign import (
     ArmPolicy,
+    ArmResumeState,
     CampaignCeilings,
     CampaignReport,
+    CampaignResumeSnapshot,
     ObjectivePool,
     ensure_bounded,
     ensure_unique_objectives,
     gateway_model_call,
+    read_resume_snapshot,
     run_campaign,
+    write_resume_snapshot,
 )
 from maistro_rsi.cli import normalize_litellm_env
 
@@ -99,6 +104,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--report", default=None, help="Write the campaign report JSON here (default: stdout)"
     )
     parser.add_argument("--run-id", default=None, help="Campaign run id (default: generated)")
+    parser.add_argument(
+        "--state-file",
+        default=None,
+        help=(
+            "Campaign resume ledger: a previous process's measured counters are "
+            "restored before dispatch and the cumulative counters written back "
+            "afterwards, so a restarted or lease-lost campaign halts at the same "
+            "cumulative ceilings instead of re-funding the pool from zero"
+        ),
+    )
     parser.add_argument("--json", action="store_true", help="Print a machine-readable JSON summary")
     return parser
 
@@ -210,22 +225,54 @@ async def _run_campaign(args: argparse.Namespace) -> int:
 
     pricing_table = _load_pricing(args.pricing) if args.pricing else {}
     run_id = args.run_id or f"campaign-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}"
+
+    # Restart/lease-loss contract: when a state file is requested and one
+    # already exists, its measured counters pre-charge this run's budgets so
+    # the cumulative ceilings keep enforcing; a corrupt ledger is refused —
+    # restored spend is evidence, never silently dropped.
+    resume: list[ArmResumeState] = []
+    if args.state_file and os.path.exists(args.state_file):
+        try:
+            resume = list(read_resume_snapshot(args.state_file).arms)
+        except (OSError, ValueError) as exc:
+            print(f"error: invalid campaign resume state: {exc}", file=sys.stderr)
+            return 2
+    resume_out: dict[str, ArmResumeState] | None = {} if args.state_file else None
+
     # The shipped composition dispatches against a quota ledger: every
     # completed Invocation is charged exactly once (identity-keyed) through
     # the canonical recorder, so a real CLI run exercises the same accounting
     # guarantee the library seam promises — dispatching with no ledger at all
     # would leave the campaign's calls charged nowhere.
-    report = await run_campaign(
-        run_id=run_id,
-        pool=pool,
-        arms=arms,
-        ceilings=ceilings,
-        make_model_call=lambda arm: gateway_model_call(arm.model, timeout=args.timeout),
-        pricing=lambda arm: pricing_table.get(arm.model),
-        quota_tracker=InMemoryQuotaTracker(),
-        workspace_id="rsi-campaign",
-        project_id=run_id,
-    )
+    try:
+        report = await run_campaign(
+            run_id=run_id,
+            pool=pool,
+            arms=arms,
+            ceilings=ceilings,
+            make_model_call=lambda arm: gateway_model_call(arm.model, timeout=args.timeout),
+            pricing=lambda arm: pricing_table.get(arm.model),
+            quota_tracker=InMemoryQuotaTracker(),
+            workspace_id="rsi-campaign",
+            project_id=run_id,
+            resume=resume or None,
+            resume_out=resume_out,
+        )
+    except ValueError as exc:
+        # Includes the resume-ledger refusals (unknown/duplicate arm ids):
+        # a ledger naming arms this campaign does not run is a configuration
+        # error, not a half-run.
+        print(f"error: invalid campaign configuration: {exc}", file=sys.stderr)
+        return 2
+
+    if args.state_file and resume_out is not None:
+        try:
+            write_resume_snapshot(
+                args.state_file, CampaignResumeSnapshot(arms=tuple(resume_out.values()))
+            )
+        except OSError as exc:
+            print(f"error: could not write the campaign resume state: {exc}", file=sys.stderr)
+            return 2
 
     payload = report.to_json()
     if args.report:
