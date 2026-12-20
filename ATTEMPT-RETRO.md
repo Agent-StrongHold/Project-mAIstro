@@ -1,22 +1,62 @@
-# Attempt retrospective — lane L2966 (issue #2966, slice m8-emerging-directions-disposition)
+# ATTEMPT-RETRO — lane L2940, issue #2940 (M4-B slice 4: Gauntlet-gated promoter wiring)
 
 ## What I tried
-- Parsed `dispatch-context.json` (job 65eed714...): issue body, parent epic #878, prior retro. Prior attempt (ba7beb7e...) died on a provider 429 before any work — started fresh.
-- Recovered the retired slice ledger (`docs/planning/epic-878-slices.json`, removed in 72cb96dd27/#3092) from git history to fix the slice's scope prose.
-- Assessed all seven family notes (906–912): 906/907/912 already carried per-direction terminal dispositions; 908/909/911 had only epic-level WATCH; 910 had leaves "to be opened".
-- Added per-direction disposition tables to 908 (A–H), 909 (A–I), 911 (A–H), per-leaf table to 910 (7 leaves) — each WATCH with reason + next required evidence, grounded in the note's own recorded seams/probes; rewrote each epic-level Disposition paragraph to reference the table.
-- Updated `docs/research/README.md` index labels (908/909 → `WATCH (per direction)`, 910 → `WATCH (per leaf)`, 911 → `WATCH (per family)`).
-- Added `tests/test_m8_emerging_direction_dispositions.py` (15 cases: per-note candidate/disposition cross-checks, README index-label pins, README summary-count check) + inventory note `docs/testing/inventory-notes/2966-m8-emerging-directions-dispositions.md` (+15, recorded via `check-suite-inventory.py --update`).
+- Worktree clean at `0857318467` (ancestor of develop); fast-forwarded to the stated base
+  `eebe672ba4` first. All 4 prior attempts died on provider quota before touching the tree.
+- Found the never-merged PR #2803 (`pr/2803`, commits `8eb9ea6fc6`, `3704280e99`) that
+  implemented this exact slice on an older develop; cherry-picked both onto develop as
+  `af9762f8e3` and `b95b5d9a7e` (original author preserved), resolving only
+  `ATTEMPT-RETRO.md` / inventory-note conflicts.
+- Did NOT carry #2803's ledger commit (`8bb6672b33`): no ledger edits in an implementation
+  round. `git diff --numstat origin/develop -- quality/` is empty.
+- Touched: `container.py` (`_wire_learning_promoter`, `learning_evaluator` param,
+  `Container.learning_promoter`), `types/config.py` (explicit `LearningsConfig` knobs),
+  `memory/learnings/promoter.py` (Actor.SYSTEM promotion + fault containment),
+  `agents/base.py` (contained turn-path passes), `protocols/memory.py` +
+  `learnings/embeddings.py` + `learnings/durable_hybrid.py` (forward `actor`/`authority`),
+  hive `adapters/maistro_core.py` (reads `container.learning_promoter`),
+  `_vulture_whitelist.py` (stale "never instantiated in src" comment corrected),
+  tests (`test_promoter_container_wiring.py` new, `test_base.py` +5, `test_durable_hybrid.py`
+  extended, 3 hive stub-container tests), inventory note rewritten with this round's evidence.
+- Isolated PG 18 pgvector container `maistro-pg2940` (127.0.0.1:5441), `alembic upgrade head`
+  (→ 080), PG legs run via `MAISTRO_TEST_PG_DSN`.
 
 ## What worked
-- All validation green: `pytest tests/test_m8_emerging_direction_dispositions.py` 15/15; `check-suite-inventory.py --suite tests/` ok (7632); `check-doc-links.py` 0 broken; `ruff check .` / `ruff format --check .` clean; `tests/test_branch_policy.py` 12/12.
-- Regression value proven: the new test run against HEAD's docs fails 8/15 (the four undispositioned notes + stale index labels); a 910 row-deletion mutation is caught loudly.
+- Focused suites with PG DSN: learnings + agents + all `test_container_*.py` + model-egress
+  composition → 1672 passed; wiring file 9/9 incl. PostgreSQL leg; 40 hive-conductor adapter
+  modules → 958 passed / 37 skipped.
+- Mutation kills: (A) a second `promote_learning` caller module → only-door pin fails;
+  (B) Gauntlet-less promoter on the no-evaluator path → `test_without_evaluator_no_promoter_is_constructed`
+  fails; (C) `authority=Actor.AGENT` swap → SYSTEM_MANAGED turn promotion test fails. Each
+  reverted exactly (tree clean afterwards).
+- CI-argument gates vs `RATCHET_BASE_REV=origin/develop`, all EXIT 0: ruff check/format,
+  `mypy --strict packages/maistro-core/src` (988 files, after `uv sync --extra bootstrap`),
+  radon-baseline 122→122, wiring-reads, agent-store-writes, owned-store-access,
+  promotion-surface, shipped-surface-truth, model-egress, reachability-dispositions,
+  stale-baselines (`--inventory quality/stale-baseline-inventory.json`), doc-links,
+  suite-inventory (`+14` accepted), diff-coverage (all measured changed files ≥90%/80%).
 
 ## What didn't
-- No `check-*.log` files exist in the job directory (prompt's verifier claim unverifiable; recorded, not guessed).
-- First 910 disposition table had a 3-column separator under a 2-column header — caught by self-audit and fixed before commit.
+- Three ledger ratchets EXIT 1, one root cause (debt fixed by the wiring), left for the
+  exact-debt-ledger CI-repair round:
+  - `check-vulture-baseline.py`: "Fixed debt must be pruned from the candidate ledger." →
+    `config/settings.py::unused variable 'promotion_threshold'`,
+    `types/config.py::unused variable 'promotion_threshold'`,
+    `memory/learnings/promoter.py::unused class 'LearningPromoter'`.
+  - `check-reachability.py` / `check-ratchet-provenance.py` /
+    `capture-baseline-provenance.py --mode verify`: "3 module(s) newly REACHABLE — drop them
+    from the baseline": `maistro.memory.learnings.approval`, `maistro.memory.learnings.promoter`,
+    `maistro.memory.mutations` (78→75 unreachable of 1693).
+- `xenon` is not installed by `uv sync --locked --extra dev`; used radon-baseline (EXIT 0)
+  as the CC proxy — new/changed functions are all A-ranked (`_wire_learning_promoter` A(2)).
 
 ## What might work next
-- Slice 6 (`m8-milestone-reconciliation-closeout`) can now consume per-direction dispositions for M8-G..M8-M directly from the notes' tables.
-- Supervisor may open GitHub leaf issues for 910's seven leaves; the note's Record section says opening leaves remains future work, so no doc change needed first.
-- #905 (M8-F, still `WATCH (epic)`) belongs to slice 3 (`m8-routing-inference-closeout`), deliberately untouched here.
+- CI-repair round (exact-debt-ledger): prune the 3 vulture rows; re-derive
+  `quality/reachability-baseline.json` via `uv run python scripts/capture-baseline-provenance.py
+  --mode capture` (never hand-edit `_generated_from`); prune the same 3 modules from the
+  `memory-advanced-retrieval` group in `quality/reachability-dispositions.json` and reword its
+  "unreachable-by-construction" rationale. Then re-run the three gates + `--mode verify`.
+- Optional: a production `LearningEvaluator` (slice 3, #2939) is what actually arms the door in
+  a deployment; until hive `_construct_runtime` supplies one, `container.learning_promoter`
+  stays `None` (no evaluator, no door) — verify that is the intended M4-B sequencing.
+- Container `maistro-pg2940` (port 5441) is still running; remove when no longer needed.

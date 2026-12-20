@@ -484,12 +484,13 @@ _VULTURE_WHITELIST = (
     # variable above rather than a class-object reference, which would not
     # typecheck.
     latest_by_dimension,
-    # The Gauntlet seam (M4-B2, #118): IndependentTrialsGauntlet and
-    # ChainedGauntlet are constructed by the embedding host (or tests) and
-    # injected into LearningPromoter(gauntlet=...); no scanned call site in
-    # `packages/*/src` instantiates them, the same intentionally-external
-    # posture as CampaignSelector above. TrialSpec's type vocabulary lives on
-    # TrialResult, which the evaluator protocol returns.
+    # The Gauntlet seam (M4-B2, #118). Since M4-B slice 4 (#2940) the shipped
+    # composition constructs both — `container._wire_learning_promoter` arms
+    # `ChainedGauntlet(IndependentTrialsGauntlet(...), OutcomeEvidenceGauntlet)`
+    # when a learning evaluator is supplied — so the names are live; the
+    # entry stays for the library callers that inject them directly into
+    # `LearningPromoter(gauntlet=...)` without the container. TrialSpec's type
+    # vocabulary lives on TrialResult, which the evaluator protocol returns.
     IndependentTrialsGauntlet,
     ChainedGauntlet,
     # Learning promotion approval gate (ported from Stronghold). The promoter's

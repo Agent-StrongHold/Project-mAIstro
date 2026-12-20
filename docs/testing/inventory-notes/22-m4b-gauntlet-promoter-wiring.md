@@ -57,29 +57,33 @@ principal would silently move who promotes.
   `create_agents` via a direct attribute read (required by the wiring-reads
   ratchet #1084 — a `getattr` default would make the field unread); the
   stub-container tests were updated to carry `learning_promoter=None`.
-- The full suites were executed locally: `packages/maistro-core/tests`
-  (19413 passed / 1420 skipped / 9 xfailed) and
-  `packages/hive-conductor/backend/tests` (5298 passed / 121 skipped), both
-  exit 0; the PostgreSQL parametrization ran against the migrated PG 18
-  container (`MAISTRO_TEST_PG_DSN`, alembic head `076`).
-- Independent verification re-run on this head: full maistro-core suite
-  19417 passed / 1416 skipped / 9 xfailed (4 tests that skipped without the
-  local service stack ran here — every suite exit 0, no failure either way),
-  hive-conductor backend 5298 passed / 121 skipped; the PostgreSQL wiring
-  parametrization and the sqlite/pg learning-lifecycle persistence suites
-  re-passed against the same migrated PG 18 container. The stale
-  `memory-advanced-retrieval` dispositions (approval/promoter/mutations) were
-  pruned so `scripts/check-ratchet-provenance.py` passes at EXIT 0 alongside
-  the vulture (CI args, 1196→1193), shipped-surface, radon, xenon (124 =
-  baseline), mypy --strict, pyright (22 ≤ 23) and suite-inventory gates.
-- Coverage-gate + develop-sync repair round (merged `origin/develop` `7375160644`,
-  epic-878 decomposition): reproduced the CI `Coverage gate (publish-set floor +
-  diff coverage)` failure locally via `scripts/check-diff-coverage.py`
-  (`promoter.py` was at 33.3% / 58.3% of 12 changed lines because the
-  exception-containment paths in `_promote_validated` and `_write_anti_pattern`
-  were uncovered), fixed the Codex P2 finding in `_wire_learning_promoter`
-  (`OutcomeEvidenceGauntlet(min_confidence=promotion.promotion_min_confidence)`),
-  and added 3 nodes (+11 -> +14) covering configured confidence enforcement,
-  promotion write-fault containment, and anti-pattern sink write-back + fault
-  containment. All 8 measured changed files now reach 100% lines / 100% branch
-  arcs under `scripts/check-diff-coverage.py --base origin/develop`.
+- Verification on the #2940 port (develop base `eebe672ba4`, this branch's
+  commits; prior-round claims below were not carried over as evidence):
+  focused suites with a real migrated PG 18 (`MAISTRO_TEST_PG_DSN`, alembic
+  head `080`) — `tests/memory/learnings` + `tests/agents` + every
+  `tests/test_container_*.py` + `test_model_egress_container_composition.py`
+  1672 passed; the 40 hive-conductor backend modules that construct the
+  adapter 958 passed / 37 skipped; the wiring file alone 9/9 including the
+  PostgreSQL leg. Mutation checks killed: a second `promote_learning` caller
+  module fails the only-door pin; a Gauntlet-less promoter on the no-evaluator
+  path fails `test_without_evaluator_no_promoter_is_constructed`; the
+  SYSTEM->AGENT principal swap fails the SYSTEM_MANAGED turn promotion test.
+  Gates with CI arguments against `RATCHET_BASE_REV=origin/develop`: ruff
+  check/format, `mypy --strict packages/maistro-core/src` (988 files clean),
+  radon-baseline (122 -> 122), wiring-reads, agent-store-writes,
+  owned-store-access, promotion-surface, shipped-surface-truth, model-egress,
+  reachability-dispositions, stale-baselines, doc-links, suite-inventory
+  (`+14` accepted) and diff-coverage (every measured changed file >= 90%
+  lines / 80% arcs, focused suites) all EXIT 0. Three ledger ratchets fail
+  *because the debt was fixed* and are deferred to the exact-debt-ledger
+  CI-repair round (no ledger edits in an implementation round):
+  `check-vulture-baseline.py` asks to prune
+  `config/settings.py::unused variable 'promotion_threshold'`,
+  `types/config.py::unused variable 'promotion_threshold'` and
+  `memory/learnings/promoter.py::unused class 'LearningPromoter'`;
+  `check-reachability.py` / `check-reachability-provenance.py` /
+  `capture-baseline-provenance.py --mode verify` ask to drop
+  `maistro.memory.learnings.approval`, `maistro.memory.learnings.promoter`
+  and `maistro.memory.mutations` from `quality/reachability-baseline.json`
+  (78 -> 75 unreachable of 1693) and the matching
+  `memory-advanced-retrieval` disposition rows.
