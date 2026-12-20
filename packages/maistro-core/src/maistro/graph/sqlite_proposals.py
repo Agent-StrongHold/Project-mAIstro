@@ -155,11 +155,19 @@ class SqliteProposalStore(ProposalStore):
 
     async def get(self, proposal_id: str) -> Proposal | None:
         async with self._lock:
-            cursor = await self._conn.execute(
-                "SELECT payload FROM canonical_graph_proposals WHERE proposal_id = ?",
-                (proposal_id,),
-            )
-            row = await cursor.fetchone()
+            return await self._read_one(proposal_id)
+
+    async def _read_one(self, proposal_id: str) -> Proposal | None:
+        """Read one row without taking the operation lock.
+
+        Used by ``_guarded`` while it already holds the lock: re-reading after
+        a zero rowcount must not try to acquire the same non-reentrant lock.
+        """
+        cursor = await self._conn.execute(
+            "SELECT payload FROM canonical_graph_proposals WHERE proposal_id = ?",
+            (proposal_id,),
+        )
+        row = await cursor.fetchone()
         return None if row is None else model_of_json(Proposal, row[0])
 
     async def list_for_graph(
@@ -257,7 +265,7 @@ class SqliteProposalStore(ProposalStore):
             cursor = await self._conn.execute(sql, (json_of(updated), proposal_id))
             await self._conn.commit()
             if cursor.rowcount == 0:
-                fresh = await self.get(proposal_id)
+                fresh = await self._read_one(proposal_id)
                 if fresh is None:
                     raise ProposalNotFound(proposal_id)
                 if not fresh.may_transition_to(updated.status):
