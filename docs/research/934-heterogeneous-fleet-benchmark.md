@@ -232,6 +232,117 @@ dispositioned), `scripts/check-ratchet-provenance.py`,
 `scripts/check-doc-links.py`, and `scripts/check-reachability.py` all exit 0
 at this merge head.
 
+## Real-infrastructure attempt (slice `fleet-benchmark-real-infrastructure`, #2976)
+
+This section records the slice's attempt to execute the procedure above on
+real capacity, per its dispatch contract. It is written in two stages with
+git-timestamped commits between them: the protocol and rubric below were
+**pinned before any measured result was collected**, then the run was
+executed and the outcomes recorded in the subsection that follows. Nothing in
+this section changes the disposition's authority boundary: measurements are
+recorded evidence, not adoption.
+
+### Hosted capacity: unreachable (executed probes)
+
+The lane's environment exposes exactly one model gateway: a LiteLLM proxy on
+`127.0.0.1:4000` (the stack's configured `LITELLM_URL`). Executed probes,
+2026-12-20:
+
+- every upstream provider credential in the proxy's environment is empty
+  (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+  `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `DEEPINFRA_API_KEY`,
+  `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `GROQ_API_KEY`, `COHERE_API_KEY`,
+  `CEREBRAS_API_KEY`, `NVIDIA_API_KEY`, `XAI_API_KEY`, `SAMBANOVA_API_KEY`,
+  `DEEPSEEK_API_KEY`, `COMMANDCODE_API_KEY` — all unset); the proxy itself
+  is reachable and advertises a model fleet (`/v1/models` returns entries
+  for gemini, anthropic, openai, openrouter, zai, qwen, commandcode);
+- four real minimal completions across four providers all failed at the
+  upstream auth step: `gemini/gemini-2.5-flash` → `Missing Gemini API key`;
+  `anthropic/claude-3-5-haiku-20241022` → `Missing Anthropic API Key`;
+  `openai/gpt-4o` → `You didn't provide an API key`;
+  `openrouter/openai/gpt-4o-mini` → `No cookie auth credentials found`.
+
+No hosted inference occurred, and none was authorized: hosted calls are a
+spending action no research note can authorize (the #2121 AC3 honesty rule,
+applied verbatim). The **hosted half of the fleet comparison is therefore
+not measured** in this round, and no hosted number anywhere in this note may
+be read as observed.
+
+### Local capacity: real endpoint (recorded before results)
+
+What the lane environment does have is real local capacity: an idle NVIDIA
+GeForce RTX 3070 (8 192 MiB, driver 610.88 / CUDA UMD 13.3 via WSL) and a
+llama.cpp CUDA build of llama.cpp (`/home/dev/build/llama.cpp/build-cuda/bin/llama-server`)
+plus locally present open-weight GGUF weights. This is exactly the slice's
+sanctioned shape — "Ollama or equivalent behind the OpenAI-compat seam":
+`llama-server` serves the OpenAI-compatible `/v1/chat/completions` surface,
+the same seam the gateway fronts for hosted providers.
+
+**Real local fleet entries (one GPU, served one at a time):**
+
+| alias | weights | file size | tier analog |
+|---|---|---:|---|
+| `local-qwen3-0.6b` | `Qwen3-0.6B-Q8_0.gguf` | 639 MB | `local-llama` (fast) |
+| `local-gemma-4-e2b` | `gemma-4-E2B-it-Q5_K_M.gguf` | 3 356 MB | `local-qwen-14b` (balanced) |
+
+Server flags (both): `-c 16384 -ngl 99 --host 127.0.0.1 --port 8901`.
+
+**Corpus:** the bench's own deterministic generator — `make_corpus(
+"fleet-bench-v1", k)` from `scripts/bench_fleet_routing.py`, first `k = 8`
+task rows per class (48 tasks per model; the same seed the frozen baseline
+used, so rows are exactly identified and reproducible from the committed
+code). Task descriptors are rendered into class-appropriate prompts padded
+with deterministic filler to the descriptor's `context_tokens` target; the
+endpoint's tokenizer reports the achieved `prompt_tokens` per request, which
+is what the record cites (target vs achieved is recorded). Requested
+`max_tokens` = the descriptor's `expected_output_tokens`; `temperature = 0`;
+Qwen3 thinking mode disabled via `chat_template_kwargs.enable_thinking=false`
+so the fast tier is measured as a fast tier.
+
+**Pre-registered rubric (pinned before the run):**
+
+- `capacity_refusal` — the endpoint refuses the request as over-context
+  (served window 16 384 < prompt + `max_tokens`). Counted per class; this is
+  the real-capacity analog of the bench's `max_tokens` arithmetic.
+- `delivered` — HTTP 200, `finish_reason ∈ {stop, length}`, non-empty final
+  content (reasoning stripped). Everything else is `failed`.
+- `in_budget` — delivered **and** total request latency ≤ the descriptor's
+  `latency_budget_ms` (the corpus's own SLO; no tolerance added).
+- quality floor (classification only, exact-match): each rendered
+  classification prompt carries a question whose single-token answer is
+  derivable from the prompt itself (pinned generator, three deterministic
+  forms: parity of a stated integer, which-of-two stated integers is larger,
+  yes/no keyword presence). Scored by exact string match on the stripped
+  content. A 0.6–2B sanity floor, not a judge; no quality number beyond this
+  rubric is claimed.
+
+**Hardware/memory collection procedure** (the `maistro.capabilities.slots.infra`
+probe surface requires a host-health API deployment (`HOST_HEALTH_URL`/
+`HOST_HEALTH_TOKEN`) that no environment in this lane provides — verified
+absent in the running stack's configuration — so the procedure below is the
+recorded stand-in an operator executes at the host, using the same
+gpu/storage/sections the `HostHealthMonitor.snapshot()` normalization
+expects):
+
+1. idle snapshot: `nvidia-smi --query-gpu=memory.used,utilization.gpu
+   --format=csv,noheader` before model load;
+2. loaded snapshot: same query after server startup, plus the server log's
+   model/KV allocation lines;
+3. under-load utilization: same query sampled after the last request of each
+   class batch;
+4. server counters: `GET /metrics` (llama.cpp Prometheus export) — prompt
+   tokens processed, tokens predicted, KV-cache usage;
+5. process RSS from `/proc/<pid>/status`.
+
+**Outage injection** (the procedure's step 3): stop the local server mid-run
+and confirm the endpoint refuses (connection refused), then restart — the
+real analog of the registry availability seam. Hosted credential revocation
+is not injectable without hosted credentials (nothing to revoke).
+
+### Results (filled after the pinned run)
+
+_TBD — recorded in the same slice, second commit._
+
 ## Threats to validity
 
 - The outcome model is authored, not observed: tier comfort zones, the
