@@ -1,0 +1,32 @@
+[
+  {
+    "slug": "chat-dispatch-negative-evidence",
+    "title": "Deliver #3126's acceptance with entrypoint-level evidence for unknown, removed, denied, memory-only, approved-workflow and aliased Jira chat tools",
+    "p": "P0"
+  },
+  {
+    "slug": "dispatch-registry-agreement",
+    "title": "Make catalog, handler registry, policy table and scope lists agree; no dispatch on unknown names",
+    "p": "P1"
+  },
+  {
+    "slug": "pm-polling-surface-parity",
+    "title": "Compare graph, chat and widget Jira/Airtable request mappings; record the #1195 exception separately; make chat fail closed without a site",
+    "p": "P1"
+  },
+  {
+    "slug": "canvas-launcher-disposition",
+    "title": "Deliver #3127's acceptance: decide and prove the standalone Canvas server.js support status; govern or retire the four /api/llm routes",
+    "p": "P1"
+  },
+  {
+    "slug": "forge-command-inventory",
+    "title": "Inventory and correlate the GitHub forge commands (github_* MCP tools, worksurface reads) to Binding/Invocation with explicit dispositions",
+    "p": "P2"
+  },
+  {
+    "slug": "effect-evidence-record",
+    "title": "Assemble the revision-bound effect evidence record, execute cancel/lost-response reconciliation with #3115, and reconcile owners for epic closure",
+    "p": "P1"
+  }
+]
