@@ -152,7 +152,7 @@ through `Capability → Provider → Binding → Invocation` — never pack
 identities and never product identities (extends the #990
 no-second-design-product contract).
 
-<!-- ac-state: decision-unproven SPEC-093026-7a90 - open-cohort repositioning amended by #1616: this amendment edits the packs contract prose only; the pack admission gate itself stays proven by AC-11 (packages/maistro-design/tests/test_packs.py), while the loop-runtime criteria AC-1..AC-10 remain declared unproven pending the #791-#796 wiring this spec deliberately does not own -->
+<!-- ac-state: decision-unproven SPEC-093026-7a90 - open-cohort repositioning amended by #1616: this amendment edits the packs contract prose only; the pack admission gate itself stays proven by AC-11 (packages/maistro-design/tests/test_packs.py), while the loop-runtime criteria AC-1..AC-8 and AC-10 remain declared unproven pending the #791-#796 wiring this spec deliberately does not own (AC-9 is proven by the #796 consumer-map contract tests) -->
 
 **Extension rule (M7-A15, #1614).** A new pack is allowed when it can declare,
 in-repo, without a new package identity: a stable pack id, a default Rubric
@@ -249,7 +249,7 @@ criterion, per `check-ac-state.py --mandate`).
 - **AC-8** (behavioral): refine lineage is recoverable: earlier scored Attempt
   → Rubric version → `goal_revision` → later Attempt; later Goal revisions do
   not rewrite historical evidence.
-<!-- ac-state: unproven AC-9 - proven by #796 (Evolve/RSI consumer map; forbid a second loop) -->
+<!-- ac-state: proven AC-9 - verified in packages/maistro-core/tests/fitness/test_m7_a7_eval_consumer_map.py (forbid halves: the Design Studio loop imports neither Evolve nor RSI as the critic, and consumers invent no design-quality score outside Run eval records + M4 candidate evaluation); the read half — Evolve/RSI may read eval records as history — is the canonical lineage surface, proven in packages/maistro-core/tests/runs/test_run_lineage.py. Ownership unchanged: #21 keeps promotion, #552 keeps RSI (issue #2961 slice eval-consumer-map-closeout) -->
 - **AC-9** (behavioral + cross-service): Evolve/RSI can read eval records and
   cannot write them from inside a Run; exactly one refinement loop exists.
 <!-- ac-state: unproven AC-10 - proven by #795 (one public proof Run in shipped Design Studio) -->

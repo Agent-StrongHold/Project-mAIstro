@@ -104,9 +104,15 @@ contracts, not ontology kinds.
   ontology kind, #774 CreativeBrief); this spec pins the distinction only -->
 - **AC-4** (no second authority): Evolve/RSI (#796) and the M4 promotion
   loop (#21) consume eval-on-Run evidence; neither evaluates inside the Run.
-  Evidence: lands with #796's mapping.
-  <!-- ac-state: unproven AC-4 - the consumer mapping is #796's deliverable;
-  no in-Run evaluator exists to forbid yet -->
+  Evidence: #796's mapping landed — the consumer-map contract tests prove the
+  loop imports neither Evolve nor RSI and that no design-quality score is
+  stored outside Run eval records + M4 candidate evaluation
+  (packages/maistro-core/tests/fitness/test_m7_a7_eval_consumer_map.py).
+  <!-- ac-state: proven AC-4 - verified in
+  packages/maistro-core/tests/fitness/test_m7_a7_eval_consumer_map.py
+  (test_design_loop_does_not_import_rsi_or_evolve,
+  test_evolve_and_rsi_do_not_reach_the_design_rubric_domain); the in-Run
+  evaluator exists and is the Rubric eval scored on the Run -->
 
 Wave gates B and C (eval-on-Run visibility, restart-safe fences, shared Run
 identity across packs, public proof lineage) are the *wave issues'* acceptance
