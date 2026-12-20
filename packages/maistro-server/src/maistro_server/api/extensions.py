@@ -269,13 +269,29 @@ class UpgradePreviewBody(ScopeBody):
     payload_b64: str = Field(min_length=1)
 
 
+class EntryPointsDeltaView(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    added: tuple[str, ...]
+    removed: tuple[str, ...]
+    changed: tuple[str, ...]
+
+
+class AuthorityDeltaView(BaseModel):
+    """The authority owner's delta, verbatim: what an authorization decides."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    new: tuple[str, ...]
+    retained: tuple[str, ...]
+    dropped: tuple[str, ...]
+
+
 class SchemaDeltaView(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     api_version: tuple[str, str] | None
-    entry_points_added: tuple[str, ...]
-    entry_points_removed: tuple[str, ...]
-    entry_points_retargeted: tuple[str, ...]
+    entry_points: EntryPointsDeltaView
     dependencies_added: tuple[dict[str, str], ...]
     dependencies_removed: tuple[dict[str, str], ...]
     widgets_added: tuple[str, ...]
@@ -295,9 +311,7 @@ class UpgradePreviewView(BaseModel):
     candidate_version: str
     current_source_sha256: str | None
     candidate_source_sha256: str
-    new_permissions: tuple[str, ...]
-    retained_permissions: tuple[str, ...]
-    dropped_permissions: tuple[str, ...]
+    permissions: AuthorityDeltaView
     requires_authorization: bool
     schema: SchemaDeltaView
     summary: str
@@ -862,15 +876,19 @@ async def preview_extension_upgrade(
         candidate_version=preview.candidate_version,
         current_source_sha256=preview.current_source_sha256,
         candidate_source_sha256=preview.candidate_source_sha256,
-        new_permissions=preview.permissions.new,
-        retained_permissions=preview.permissions.retained,
-        dropped_permissions=preview.permissions.dropped,
+        permissions=AuthorityDeltaView(
+            new=preview.permissions.new,
+            retained=preview.permissions.retained,
+            dropped=preview.permissions.dropped,
+        ),
         requires_authorization=preview.requires_authorization,
         schema=SchemaDeltaView(
             api_version=preview.schema.api_version,
-            entry_points_added=preview.schema.entry_points.added,
-            entry_points_removed=preview.schema.entry_points.removed,
-            entry_points_retargeted=preview.schema.entry_points.changed,
+            entry_points=EntryPointsDeltaView(
+                added=preview.schema.entry_points.added,
+                removed=preview.schema.entry_points.removed,
+                changed=preview.schema.entry_points.changed,
+            ),
             dependencies_added=[
                 {"extension_id": dep.extension_id, "range_spec": dep.range_spec}
                 for dep in preview.schema.dependencies_added

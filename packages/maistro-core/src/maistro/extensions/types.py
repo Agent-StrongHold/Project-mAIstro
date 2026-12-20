@@ -816,10 +816,6 @@ class RunExtensionBinding:
         return self.voided_at is not None
 
 
-def _binding_sort_key(binding: RunExtensionBinding) -> tuple[datetime, str]:
-    return (binding.bound_at, binding.run_id)
-
-
 @dataclass(frozen=True)
 class ExtensionDependents:
     """Exactly which saved definitions and active Runs require a record.

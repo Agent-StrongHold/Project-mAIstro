@@ -1146,10 +1146,17 @@ class TestPinnedRunUpgradeRoutes:
         assert preview.status_code == 200, preview.text
         body = preview.json()
         assert body["current_version"] == "1.0.0" and body["candidate_version"] == "2.0.0"
-        assert body["new_permissions"] == ["storage.workspace"]
-        assert body["retained_permissions"] == ["network.http"]
+        assert body["permissions"] == {
+            "new": ["storage.workspace"],
+            "retained": ["network.http"],
+            "dropped": [],
+        }
         assert body["requires_authorization"] is True
-        assert body["schema"]["entry_points_retargeted"] == ["main"]
+        assert body["schema"]["entry_points"] == {
+            "added": [],
+            "removed": [],
+            "changed": ["main"],
+        }
         assert body["schema"]["dependencies_added"] == [
             {"extension_id": "acme.lib", "range_spec": "^1.0.0"}
         ]

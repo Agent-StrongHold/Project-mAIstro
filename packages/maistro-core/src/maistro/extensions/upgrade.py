@@ -49,18 +49,18 @@ class SchemaDelta:
     @property
     def changed(self) -> bool:
         """Whether any part of the declared schema moves."""
-        return bool(
-            self.api_version is not None
-            or self.entry_points.added
-            or self.entry_points.removed
-            or self.entry_points.changed
-            or self.dependencies_added
-            or self.dependencies_removed
-            or self.widgets_added
-            or self.widgets_removed
-            or self.views_added
-            or self.views_removed
-            or self.artifact_changed
+        return any(
+            (
+                self.api_version is not None,
+                self.entry_points != EntryPointsDelta(),
+                bool(self.dependencies_added),
+                bool(self.dependencies_removed),
+                bool(self.widgets_added),
+                bool(self.widgets_removed),
+                bool(self.views_added),
+                bool(self.views_removed),
+                self.artifact_changed,
+            )
         )
 
     def describe(self) -> str:

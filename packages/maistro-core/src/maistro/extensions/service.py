@@ -152,6 +152,28 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def _drop_pin(record: ExtensionInstallRecord) -> ExtensionInstallRecord:
+    """Clear the operator pin on a record leaving live service (#954/#3140).
+
+    Removal clears it with the record; revocation overrides it — either way no
+    ghost pin outlives the version it held.
+    """
+    return replace(record, pinned=False, pinned_by=None, pinned_at=None)
+
+
+def _overridden_pins_detail(record: ExtensionInstallRecord, held: list[RunExtensionBinding]) -> str:
+    """The trail suffix naming every pin a revocation overrode."""
+    overridden: list[str] = []
+    if record.pinned:
+        overridden.append("operator pin overridden")
+    if held:
+        overridden.append(
+            f"{len(held)} run binding(s) overridden: "
+            + ", ".join(binding.run_id for binding in held)
+        )
+    return f"; {'; '.join(overridden)}" if overridden else ""
+
+
 class ExtensionPolicyViolation(ExtensionLifecycleError):
     """Extension policy refused an activation; nothing was activated.
 
@@ -1499,11 +1521,9 @@ class ExtensionInstallService:
                 actor=actor,
                 reason=f"removed: {reason}; owned resources: {detail}",
                 now=self._clock(),
-                mutate=lambda r: replace(r, pinned=False, pinned_by=None, pinned_at=None),
+                mutate=_drop_pin,
             )
-            pointed = await self._store.active_record(scope, record.extension_id)
-            if pointed is not None and pointed.install_id == record.install_id:
-                await self._store.clear_active(scope, record.extension_id)
+            await self._clear_pointer_if_active(scope, record.extension_id, record.install_id)
             return updated
 
     # -- pinned Runs: admissions, resolution, revocation, dependents (#3140) --
@@ -1753,36 +1773,45 @@ class ExtensionInstallService:
                     "or abandoned through their own paths"
                 )
             now = self._clock()
-            held = [
-                binding
-                for binding in await self._store.bindings_for_record(
-                    scope, record.extension_id, record.install_id
-                )
-                if binding.live
-            ]
-            for binding in held:
-                await self._store.save_binding(replace(binding, voided_at=now))
-            overridden = []
-            if record.pinned:
-                overridden.append("operator pin overridden")
-            if held:
-                overridden.append(
-                    f"{len(held)} run binding(s) overridden: "
-                    + ", ".join(binding.run_id for binding in held)
-                )
-            detail = f"; {'; '.join(overridden)}" if overridden else ""
+            held = await self._void_run_bindings(record, scope=scope, now=now)
+            detail = _overridden_pins_detail(record, held)
             updated = await self._transition(
                 record,
                 ExtensionState.REVOKED,
                 actor=actor,
                 reason=f"revoked: {reason}{detail}",
                 now=now,
-                mutate=lambda r: replace(r, pinned=False, pinned_by=None, pinned_at=None),
+                mutate=_drop_pin,
             )
-            pointed = await self._store.active_record(scope, record.extension_id)
-            if pointed is not None and pointed.install_id == record.install_id:
-                await self._store.clear_active(scope, record.extension_id)
+            await self._clear_pointer_if_active(scope, record.extension_id, record.install_id)
             return updated
+
+    async def _void_run_bindings(
+        self, record: ExtensionInstallRecord, *, scope: ExtensionScope, now: datetime
+    ) -> list[RunExtensionBinding]:
+        """Void every live Run binding holding ``record``; return them, oldest first.
+
+        The rows stay as evidence, marked voided; from here on each is a stale
+        handle that :meth:`resolve_run` and :meth:`bind_run` refuse.
+        """
+        held = [
+            binding
+            for binding in await self._store.bindings_for_record(
+                scope, record.extension_id, record.install_id
+            )
+            if binding.live
+        ]
+        for binding in held:
+            await self._store.save_binding(replace(binding, voided_at=now))
+        return held
+
+    async def _clear_pointer_if_active(
+        self, scope: ExtensionScope, extension_id: str, install_id: str
+    ) -> None:
+        """Drop the scope's active pointer when it still names ``install_id``."""
+        pointed = await self._store.active_record(scope, extension_id)
+        if pointed is not None and pointed.install_id == install_id:
+            await self._store.clear_active(scope, extension_id)
 
     async def _append_binding_event(
         self, record: ExtensionInstallRecord, *, actor: str, reason: str, now: datetime
