@@ -480,10 +480,9 @@ async def verify_api_key(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Security(security_scheme)],
     settings: Annotated[Settings, Depends(get_settings)],
-) -> Principal | None:
+) -> Principal:
     """Verify bearer credential (or session cookie) and return its principal.
 
-    Returns None only when auth is disabled (no API keys and no OIDC issuer).
     Resolution order is the selection contract: the key index classifies
     credentials it knows first (an OIDC provider reads any Bearer string as a
     JWT attempt), and everything else is judged by the issuer — a credential
@@ -492,6 +491,10 @@ async def verify_api_key(
     authenticate (#2315). Before any of that, a cookie-riding mutating request
     without the CSRF header is refused (ADR-113026-c5ef): the check is
     independent of authority resolution and runs before it (ADR-077).
+
+    The returned principal always resolves to a canonical ``maistro.users``
+    User row — including the auth-disabled ``dev`` admin — so callers may
+    treat ``user_id`` as a durable identity without a second lookup.
     """
     bearer_presented = credentials is not None
     _check_cookie_csrf(request, settings, bearer_presented=bearer_presented)
@@ -537,4 +540,4 @@ async def verify_api_key(
     )
 
 
-RequireAuth = Annotated[Principal | None, Depends(verify_api_key)]
+RequireAuth = Annotated[Principal, Depends(verify_api_key)]
