@@ -13,6 +13,7 @@ import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.requests import Request
@@ -340,6 +341,7 @@ class TestLifespan:
 
     async def test_lifespan_failure_is_sanitized_and_never_complete(self) -> None:
         test_app = FastAPI()
+        install_user_store(test_app)
         test_app.include_router(health_router)
         internal_failure = RuntimeError("bootstrap failed at /private/config/settings.yaml")
 
@@ -670,6 +672,7 @@ class TestCanvasAbilityWiring:
         from maistro_canvas.canvas.store import PgCanvasStore
 
         test_app = FastAPI()
+        install_user_store(test_app)
         engine = MagicMock()
         assert main_module._wire_canvas_ability(test_app, engine) is True
         store = test_app.state.canvas_store
@@ -680,6 +683,7 @@ class TestCanvasAbilityWiring:
 
     def test_no_engine_keeps_the_503_surface(self) -> None:
         test_app = FastAPI()
+        install_user_store(test_app)
         assert main_module._wire_canvas_ability(test_app, None) is False
         assert getattr(test_app.state, "canvas_store", None) is None
         assert getattr(test_app.state, "canvas_asset_tool", None) is None
@@ -688,6 +692,7 @@ class TestCanvasAbilityWiring:
         from maistro_canvas.canvas.asset_tool import AssetTool
 
         test_app = FastAPI()
+        install_user_store(test_app)
         sentinel = object()
         test_app.state.canvas_store = sentinel
         assert main_module._wire_canvas_ability(test_app, MagicMock()) is True
@@ -699,6 +704,7 @@ class TestCanvasAbilityWiring:
         from maistro_canvas.canvas.asset_tool import AssetTool
 
         test_app = FastAPI()
+        install_user_store(test_app)
         assert main_module._wire_canvas_assetinstance(test_app) is True
         tool = test_app.state.canvas_asset_tool
         assert isinstance(tool, AssetTool)
@@ -710,6 +716,7 @@ class TestCanvasAbilityWiring:
         from maistro_canvas.canvas.asset_tool import AssetTool
 
         test_app = FastAPI()
+        install_user_store(test_app)
         test_app.state.canvas_asset_router_mounted = True
         assert main_module._wire_canvas_assetinstance(test_app) is True
         assert isinstance(test_app.state.canvas_asset_tool, AssetTool)

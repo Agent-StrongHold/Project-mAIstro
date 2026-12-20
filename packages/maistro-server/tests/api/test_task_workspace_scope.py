@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import aiosqlite
 import pytest
+from _identity_test_support import install_user_store
 from httpx import ASGITransport, AsyncClient
 
 from maistro.config.settings import get_settings
@@ -65,6 +66,7 @@ async def durable_spine(tmp_path, monkeypatch):
 @pytest.fixture
 async def client():
     """Exercise the real ASGI route on the same loop as the durable SQLite spine."""
+    install_user_store(app)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as test_client:
         yield test_client

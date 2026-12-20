@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -21,6 +22,7 @@ def _provider(*scopes: str) -> ServiceKeyAuthProvider:
 
 def _app() -> FastAPI:
     app = FastAPI()
+    install_user_store(app)
     app.include_router(metrics_api.router)
     return app
 
@@ -150,6 +152,7 @@ def test_metrics_auth_provider_loads_scraper_from_canonical_registry(
         assert provider.authenticate({}) is None
 
         app = FastAPI()
+        install_user_store(app)
         app.include_router(metrics_api.router)
         scoped = TestClient(app).get("/metrics", headers={"X-Service-Key": _KEY})
         assert scoped.status_code == 200

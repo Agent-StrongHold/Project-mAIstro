@@ -240,9 +240,7 @@ async def test_sentinel_decision_reaches_durable_policy_decision_topic() -> None
     from maistro.security.sentinel.authz_types import Principal
     from maistro.types.config import SecurityConfig
 
-    container = await _container(
-        security=SecurityConfig(permissions={"deploy": ["admin"]})
-    )
+    container = await _container(security=SecurityConfig(permissions={"deploy": ["admin"]}))
     decision = await container.sentinel.authorize(
         "deploy", Principal("owner-1", "human", ("admin",)), args={"change": "42"}
     )

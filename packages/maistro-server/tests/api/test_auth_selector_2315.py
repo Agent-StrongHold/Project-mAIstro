@@ -37,8 +37,16 @@ def _reset_providers() -> None:
 
 
 def _bare_request(cookie: str | None = None) -> Request:
+    from types import SimpleNamespace
+
+    from maistro.users.store import InMemoryUserStore
+
     headers = [(b"cookie", cookie.encode())] if cookie else []
-    return Request({"type": "http", "headers": headers})
+    request = Request({"type": "http", "headers": headers})
+    # Canonical identity resolution reads the container's User store off the
+    # app state; the stub mirrors the production wiring.
+    request.scope["app"] = SimpleNamespace(state=SimpleNamespace(user_store=InMemoryUserStore()))
+    return request
 
 
 def _jwt_settings(auth_session_cookie: str | None = None) -> Settings:

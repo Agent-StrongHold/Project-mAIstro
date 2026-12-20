@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -35,6 +36,7 @@ def _as_user(app: FastAPI, user_id: str) -> None:
 @pytest.fixture
 async def api() -> AsyncIterator[tuple[FastAPI, TestClient, InMemoryWorkspaceStore]]:
     app = FastAPI()
+    install_user_store(app)
     app.include_router(workspace_api.router)
     store = InMemoryWorkspaceStore()
     workspace_api.configure_workspace_store(store)
@@ -249,6 +251,7 @@ def test_production_app_mounts_workspace_routes_at_v1_and_legacy_paths() -> None
 
 async def test_routes_fail_closed_when_no_workspace_store_is_configured() -> None:
     app = FastAPI()
+    install_user_store(app)
     app.include_router(workspace_api.router)
     workspace_api.configure_workspace_store(None)
     client = TestClient(app)

@@ -45,9 +45,14 @@ from maistro.protocols.auth import AuthError, CredentialNotApplicable
 from maistro.security.auth_cookie import CookieAuthProvider
 from maistro.security.auth_jwt import JWTAuthProvider
 from maistro.security.secret_equal import secret_equal
+from maistro.users import UsernameTaken, UserStore
 from maistro_server.api.principal import Principal
 
 security_scheme = HTTPBearer(auto_error=False)
+
+#: The auth-off sentinel identity. It is a real canonical User row (the
+#: ``dev`` admin), created on first use — never an invented credential.
+_DEV_USER_ID = "dev"
 
 #: The CSRF header a cookie-riding mutating request must carry
 #: (ADR-113026-c5ef). Presence — not a secret value — is the contract: a
@@ -423,6 +428,54 @@ def _build_token_index(settings: Settings) -> dict[str, Principal | None]:
     return index
 
 
+def _user_store_from_app(app: Any) -> UserStore | None:
+    """The canonical User store wired on the app container, if any."""
+    state = getattr(app, "state", None)
+    store = getattr(state, "user_store", None)
+    return store if store is not None else None
+
+
+def _request_user_store(request: Request) -> UserStore | None:
+    return _user_store_from_app(request.scope.get("app"))
+
+
+async def ensure_canonical_user(store: UserStore, user_id: str, *, admin: bool) -> None:
+    """Guarantee a canonical ``maistro.users`` row exists for ``user_id``.
+
+    Users are the identity owner (``maistro.users``): every principal that
+    crosses the HTTP boundary must resolve to one. The auth-off ``dev``
+    sentinel maps to the ``dev`` admin account; API-key principals map to
+    credential-less service accounts with the same id, so downstream
+    owner_id columns stay stable across restarts. Creation is idempotent:
+    a concurrent request winning the race just leaves the row in place.
+    """
+    if await store.get(user_id) is not None:
+        return
+    try:
+        await store.create(
+            username=user_id,
+            role="admin" if admin else "member",
+            display_name="Development admin" if admin and user_id == _DEV_USER_ID else "",
+            user_id=user_id,
+        )
+    except UsernameTaken:
+        await store.get(user_id)
+
+
+async def _canonicalize_principal(request: Request, principal: Principal) -> Principal:
+    """Resolve a static principal onto its canonical User row, fail-closed.
+
+    A deployment with no User store has no identity owner, so nothing
+    downstream (sessions, preferences, memories, ownership) can work: 503
+    rather than authenticating as an account that does not exist.
+    """
+    store = _request_user_store(request)
+    if store is None:
+        raise HTTPException(status_code=503, detail="User store is not configured")
+    await ensure_canonical_user(store, principal.user_id, admin=principal.is_admin)
+    return principal
+
+
 async def verify_api_key(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Security(security_scheme)],
@@ -444,9 +497,12 @@ async def verify_api_key(
     _check_cookie_csrf(request, settings, bearer_presented=bearer_presented)
     if not auth_enabled(settings):
         # nosec B106 — auth is DISABLED (both key lists empty, no OIDC issuer),
-        # so we construct a dev principal. Auth-off is a sentinel path, not a
-        # hardcoded credential.
-        return Principal(user_id="dev", roles=frozenset({"admin", "user"}))  # nosec B106
+        # so we resolve the dev principal. Auth-off is a sentinel path, not a
+        # hardcoded credential; the canonical ``dev`` admin User row backs it.
+        return await _canonicalize_principal(
+            request,
+            Principal(user_id=_DEV_USER_ID, roles=frozenset({"admin", "user"})),  # nosec B106
+        )
 
     headers = dict(request.headers)
     # Index credentials resolve first: an OIDC provider reads any Bearer
@@ -455,7 +511,7 @@ async def verify_api_key(
     if credentials is not None:
         index_principal = resolve_token_principal(credentials.credentials, settings)
         if index_principal is not None:
-            return index_principal
+            return await _canonicalize_principal(request, index_principal)
 
     authorization = (
         f"{credentials.scheme} {credentials.credentials}" if credentials is not None else None

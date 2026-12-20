@@ -19,6 +19,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -199,6 +200,7 @@ async def harness() -> AsyncIterator[_Harness]:
     health = ExtensionHealthService(install_store, health_store, platform_api_version="1.0.0")
     workspaces = InMemoryWorkspaceStore()
     app = FastAPI()
+    install_user_store(app)
     app.state.container = SimpleNamespace(
         ensure_extension_install_service=lambda: install,
         ensure_extension_health_service=lambda: health,
@@ -240,6 +242,7 @@ class TestUnwiredContainer:
             trust_policy=TRUST_POLICY,
         )
         app = FastAPI()
+        install_user_store(app)
         app.state.container = SimpleNamespace(ensure_extension_install_service=lambda: install)
         app.include_router(extensions_api.router)
         client = TestClient(app)

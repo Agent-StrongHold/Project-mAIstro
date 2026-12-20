@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi.testclient import TestClient
 
 from maistro.runs import RunStatus
@@ -13,6 +14,7 @@ from maistro_server.main import app
 
 @pytest.fixture
 def client() -> TestClient:
+    install_user_store(app)
     return TestClient(app)
 
 

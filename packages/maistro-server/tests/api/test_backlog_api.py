@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from types import SimpleNamespace
 
 import pytest
+from _identity_test_support import install_user_store
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -36,6 +37,7 @@ async def api() -> AsyncIterator[_Api]:
     projects = InMemoryProjectScopeStore()
     workspaces = InMemoryWorkspaceStore(project_store=projects)
     app = FastAPI()
+    install_user_store(app)
     app.state.container = SimpleNamespace(
         project_scope_store=projects,
         backlog_store=InMemoryBacklogItemStore(project_store=projects),
@@ -273,6 +275,7 @@ async def test_backlog_routes_fail_closed_without_a_container_store() -> None:
     workspaces = InMemoryWorkspaceStore(project_store=projects)
     workspace = await workspaces.create(creator_user_id="owner", name="Alpha")
     app = FastAPI()
+    install_user_store(app)
     app.state.container = SimpleNamespace(project_scope_store=projects)
     app.include_router(workspace_api.router)
     workspace_api.configure_workspace_store(workspaces)
