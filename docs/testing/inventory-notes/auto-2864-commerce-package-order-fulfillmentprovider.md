@@ -73,3 +73,22 @@ Two latent defects surfaced while writing these: OrderRecord.to_dict dropped
 the raw cents fields (pricing silently lost on persistence round-trips) and
 CommerceService.estimate_order_cost had no production caller. Both are fixed;
 the ledger rows that banked their symptoms are pruned in the same commit.
+
+Repair validation at starting head `f6b8b0e2dade` (job `634eaf55`):
+committed conflict markers prevented every supplied driver check from starting.
+After resolving the lockfile, inventory and workflow fragments, the commerce
+suite passed **128 tests**, and `check-suite-inventory.py --suite
+packages/commerce/tests` confirmed 128 unique collected identities with no
+copied evidence. No test nodes were added or removed; the delta remains +128.
+The existing five `tests/test_complexity_gate_scope.py` tests passed after the
+workflow ceiling was reconciled to the measured 122-block radon ledger (the
+provisional 124 ceiling correctly failed its regression assertion).
+
+The exact vulture command, ratchet-provenance policy, shipped-surface truth,
+radon, repository lint and format checks passed. Integration is still blocked:
+`check-execution-lifecycles.py` refuses the candidate-only OrderStatus without
+trusted-base authorization, and baseline-provenance verification reports changed
+`check-reachability.py` derivation inputs. These policy ledgers were not edited.
+Generated PDFs and stubbed HTTP do **not** prove a real BookMaker export reaches
+the live Lulu sandbox; widget action metadata does **not** prove server-side
+reauthorization. Those acceptance criteria remain unverified.

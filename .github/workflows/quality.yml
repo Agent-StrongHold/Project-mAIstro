@@ -1872,27 +1872,17 @@ jobs:
           # entries for a module that no longer exists fail the radon checker.
           # The xenon re-run reports 124 block identities matching the ledger
           # one-for-one, rank for rank; module and average axes clean.
-<<<<<<< HEAD
-          #
-          # 124 -> 126 (#2864): the scan widened to the commerce package, whose
-          # two C blocks (preflight_cover 13, LuluFulfillmentProvider.submit_order
-          # 11) banked as radon ledger rows in the same change. Ceiling follows
-          # the ledger, as every move above has.
-          XENON_BASELINE: 126
-||||||| b186f8b8f5
-          XENON_BASELINE: 124
-=======
           #
           # 124 -> 122: two independent drops that met at the merge. #2808
           # extracted `_authenticate_github_webhook` from
           # `packages/maistro-server/src/maistro_server/api/webhooks.py::github_webhook`,
           # and the Fleet & Factory / Builders integration refactored
           # `Sentinel.authorize` below the C ceiling. Each branch lowered the
-          # ceiling to 123 for its own row; the radon ledger dropped both rows,
-          # so the ceiling follows it to 122 as test_complexity_gate_scope.py
-          # requires.
+          # ceiling to 123 for its own row; the radon ledger dropped both rows.
+          # The current commerce implementation has no C-or-worse blocks;
+          # the former two-row addition is obsolete. The measured scan and
+          # ledger both contain 122 blocks, including the commerce scan root.
           XENON_BASELINE: 122
->>>>>>> a2d6ae9cb11ac42732b809d9faa7c58a61f70ec9
 
           # Module rank was never gated at all. The old count matched only
           # '^ERROR:xenon:block', so a whole module drifting to C passed in
