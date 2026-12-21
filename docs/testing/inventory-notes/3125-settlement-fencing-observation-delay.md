@@ -35,9 +35,10 @@ skips (`18 passed`).
 - Revision: worktree branch `auto-3125-3125-prove-settlement-fencing-under-observation`.
   The proof -- this test file, the SPEC-121926-183c AC-4 tick and this note -- is
   commit `9ff638171c`. develop was then synced in `dbcb3b73fa` to develop base
-  `c0d6b2e9e690a91565ffaf378ec2e9a384e6cb69` (#3214, no `maistro-core`
-  change), and every command below was re-run at that sync. No production
-  module changed.
+  `c0d6b2e9e690a91565ffaf378ec2e9a384e6cb69` (#3214) and again in `548dd6f1a`
+  to develop base `69a7e60ba3b11044a6cf92e6cfefdba23ac2dc5b` (#2771); neither
+  sync touched `packages/maistro-core/src` or any `quality/` ledger, and every
+  command below was re-run at `548dd6f1a`. No production module changed.
 - Exercised entrypoints: a real `run_durable_graph` walk parked at each
   settlement barrier; `CanonicalDurableRunStore.reconcile_persistence(now=…)`
   as the observer tick; `resume_due_graph_runs` for the due-scan restart leg.
@@ -45,22 +46,35 @@ skips (`18 passed`).
   - `MAISTRO_TEST_PG_DSN=postgresql://…@127.0.0.1:5434/maistro_test uv run pytest
     packages/maistro-core/tests/graph/durable_runs/test_settlement_fencing_under_observation_delay.py -q -rA`
     → **18 passed**, including all six `spine[postgres]` cases against a
-    migrated `pgvector/pgvector:pg18` server (`alembic_version` `080`).
+    migrated `pgvector/pgvector:pg18` server (`alembic_version` `080`, the
+    tree's alembic head). The server was the `maistro-pg3125` container at
+    `127.0.0.1:5434`, its schema applied with `uv run alembic upgrade head`.
   - Same DSN, `uv run pytest packages/maistro-core/tests/graph/durable_runs/ -q`
     → 1064 passed, 4 xfailed, 0 skipped — the new file interferes with no
     neighbour. (Without the DSN the directory's 82 PostgreSQL cases skip:
     982 passed, 82 skipped, 4 xfailed. A skip is not evidence.)
   - `uv run ruff check` and `uv run ruff format --check` → clean.
-  - `uv run python scripts/check-suite-inventory.py` (CI form) → ok, 21 suites
-    match the recorded inventory, 43613 collected node IDs (baseline + this
-    note's `+18`).
+  - `uv run python scripts/check-suite-inventory.py` (CI form: no
+    `MAISTRO_TEST_PG_DSN`, as in the `test` job of `ci.yml`) → ok, 21 suites
+    match the recorded inventory, 43632 collected node IDs (baseline + this
+    note's `+18` + the develop notes synced above). Run *with* the DSN exported
+    it reports `maistro-core/tests` +21: `workspaces/test_store_boundary_scope_conformance.py`
+    appends its `postgres` backend to `BACKENDS` at collection time when a DSN
+    is configured, which CI's inventory step never does. That is a property of
+    the environment, not of this branch.
   - `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`
     → 1256 reviewed identities → 1256 findings.
-  - `uv run python scripts/check-ac-state.py --run-tests --ratchet --mandate c0d6b2e9e…`
-    with the DSN, under the canonical PR CI environment
-    (`GITHUB_EVENT_NAME=pull_request`, `GITHUB_BASE_REF=develop`) → exit 0:
-    AC-4 at rung `reachable`, covered by this file; acceptance, chain and
-    decision mandates OK; `ticked but unproven: 0`. The same measurement run
+  - `uv run python scripts/check-ac-state.py --run-tests --ratchet --mandate 69a7e60ba3b…`
+    (the `Quality / Acceptance state` job's exact command), with the DSN and
+    `DATABASE_URL` set, `maistro-evolve` and `pytest-timeout` installed as that
+    job does, and under the canonical PR CI environment (`GITHUB_ACTIONS=true`,
+    `GITHUB_EVENT_NAME=pull_request`,
+    `GITHUB_REPOSITORY=Agent-StrongHold/Project-mAIstro`,
+    `GITHUB_BASE_REF=develop`, `RATCHET_BASE_REV=origin/develop`) → exit 0:
+    AC-4 claimed, annotated `maistro.graph.durable_runs.canonical_store`, at
+    rung `reachable`, covered by this file; acceptance mandate `criteria added
+    or newly claimed: 1, unproven and not declared so: 0`; chain and decision
+    mandates OK; `ticked but unproven: 0`. The same measurement run
     locally without that environment fails conservatively with `unbanked
     improvement — design_coverage: 46.9918, floor still says 46.3207`. That is
     the documented local exact-banking policy (`scripts/check-ac-state.py`
@@ -69,6 +83,23 @@ skips (`18 passed`).
     paths relax by design. No `quality/ac-state-notes/` note was banked: a
     banked floor becomes an exact regression on CI if its measurement lands
     below the banked value, for no CI benefit.
+- The tests fail against the regressions they name. Three single-line mutations
+  of `canonical_store.py`, each run against the `memory` spine with the file
+  restored afterwards (`git status` clean):
+  - `_has_stalled_active_frontier`: drop the `has_live_execution_lease` guard →
+    only `test_a_live_lease_holder_is_not_overridden_at_the_quiet_boundary`
+    fails (a reconciler claims a live writer at +60 s).
+  - `_has_stalled_active_frontier`: an empty frontier claims without
+    `_spine_is_quiet` → only
+    `test_a_writer_paused_before_its_terminal_continuation_write` fails (the
+    +59 s tick claims).
+  - `_terminal_long_observed`: the first sighting settles at once → both
+    `after_continuation` cases fail (a single tick settles the residue).
+  The stale-writer refusal is asserted directly
+  (`pytest.raises(ValueError, match="version regression")` in the
+  `before_continuation` case), so removing that fence fails the test by
+  construction; the expired-lease `mid_node` case records in its docstring
+  that the stale writer there is contained rather than refused, as a residual.
 - Exclusions: none. The six PostgreSQL cases are required and were executed;
   without `MAISTRO_TEST_PG_DSN` they skip, and a skip must not be read as
   completion.
