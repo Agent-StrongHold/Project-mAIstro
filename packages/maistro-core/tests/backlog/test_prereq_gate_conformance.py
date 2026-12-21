@@ -29,6 +29,7 @@ import pytest
 from maistro.backlog.model import BacklogClaimError
 from maistro.backlog.prereq_gate import (
     InMemoryPrereqGate,
+    PrereqWait,
     PrereqWaitError,
     StaleWaiterRefused,
     SupersededGoalFenced,
@@ -749,3 +750,88 @@ class TestCoordinatorOnCanonicalStores:
             await harness.backlog.claim_item(
                 first.item_id, claimed_by="lane-b", at=T0 + timedelta(seconds=10)
             )
+
+    async def test_pending_wait_finds_the_woken_wake_a_dead_worker_comes_back_to(
+        self, harness: Harness
+    ) -> None:
+        """The restart resume point: open while waiting, woken once landed, gone once consumed."""
+        ws = await _fresh_workspace(harness)
+        coordinator = await harness.coordinator()
+        leader = await coordinator.ensure(request("lane-a").model_copy(update={"workspace_id": ws}))
+        follower = await coordinator.ensure(
+            request("lane-b").model_copy(update={"workspace_id": ws})
+        )
+        waiting = await coordinator.pending_wait(leader.item_id, "lane-b")
+        assert waiting is not None and waiting.status == "open"
+        assert await coordinator.pending_wait(leader.item_id, "nobody") is None
+        item = await harness.backlog.get_item(leader.item_id)
+        assert item is not None
+        await coordinator.landed(
+            leader,
+            actor="lane-a",
+            evidence_refs=("e-1",),
+            expected_version=item.version,
+            goal_revision=7,
+        )
+        woken = await coordinator.pending_wait(leader.item_id, "lane-b")
+        assert woken is not None and woken.status == "woken"
+        assert woken.wait_id == follower.wait_id and woken.evidence_refs == ("e-1",)
+        await coordinator.consume(follower.wait_id, waiter="lane-b")
+        assert await coordinator.pending_wait(leader.item_id, "lane-b") is None
+
+
+def _wait(**overrides: Any) -> PrereqWait:
+    """An open wait, overridden per test into the shape under test."""
+    base: dict[str, Any] = {
+        "workspace_id": WS,
+        "item_id": "item-model",
+        "waiter": "lane-a",
+        "goal_id": GOAL,
+        "goal_revision": 7,
+        "subject": "s",
+    }
+    return PrereqWait(**(base | overrides))
+
+
+class TestWaitModelInvariants:
+    """The status/evidence/timestamp shape a wait may take, on every construction path."""
+
+    def test_open_wait_refuses_evidence(self) -> None:
+        with pytest.raises(ValueError, match="carries no evidence"):
+            _wait(evidence_refs=("e-1",))
+
+    def test_woken_wait_requires_its_evidence(self) -> None:
+        with pytest.raises(ValueError, match="carries the evidence"):
+            _wait(status="woken", woken_at=T0)
+
+    def test_open_wait_refuses_a_wake_timestamp(self) -> None:
+        with pytest.raises(ValueError, match="has exactly"):
+            _wait(woken_at=T0)
+
+    def test_fenced_wait_refuses_evidence_and_timestamps(self) -> None:
+        with pytest.raises(ValueError, match="carries no evidence"):
+            _wait(status="fenced", evidence_refs=("e-1",))
+        with pytest.raises(ValueError, match="has exactly"):
+            _wait(status="fenced", woken_at=T0)
+
+    def test_woken_wait_refuses_a_consumption_timestamp(self) -> None:
+        with pytest.raises(ValueError, match="has exactly"):
+            _wait(status="woken", evidence_refs=("e-1",), woken_at=T0, consumed_at=T0)
+
+    def test_consumed_wait_needs_both_timestamps(self) -> None:
+        with pytest.raises(ValueError, match="has exactly"):
+            _wait(status="consumed", evidence_refs=("e-1",), woken_at=T0)
+        ok = _wait(status="consumed", evidence_refs=("e-1",), woken_at=T0, consumed_at=T0)
+        assert ok.status == "consumed"
+
+    def test_naive_timestamps_are_normalized_to_utc_on_every_path(self) -> None:
+        naive = T0.replace(tzinfo=None)
+        direct = _wait(declared_at=naive)
+        validated = PrereqWait.model_validate(_wait(declared_at=naive).model_dump())
+        for wait in (direct, validated):
+            assert wait.declared_at.tzinfo is UTC
+            assert wait.declared_at == T0
+
+    def test_blank_identity_refused(self) -> None:
+        with pytest.raises(ValueError, match="non-empty"):
+            _wait(waiter="   ")

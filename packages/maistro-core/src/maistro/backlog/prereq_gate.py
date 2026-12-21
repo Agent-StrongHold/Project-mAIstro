@@ -46,6 +46,48 @@ PREREQ_GATE_SOURCE = "maistro.backlog.prereq_gate"
 PrereqWaitStatus = Literal["open", "woken", "fenced", "consumed"]
 
 
+#: The timestamps a wait carries, in lifecycle order. ``declared_at`` is always
+#: set; which of the others must be set is a function of ``status`` alone.
+_WAIT_TIMESTAMPS = ("declared_at", "woken_at", "consumed_at")
+
+#: Per status: whether a wait in it carries evidence, and which timestamps other
+#: than ``declared_at`` must be set (every other one must be unset). One table
+#: is the whole invariant, so a new status is one row rather than a new branch
+#: in every check.
+_WAIT_INVARIANTS: dict[str, tuple[bool, frozenset[str]]] = {
+    "open": (False, frozenset()),
+    "fenced": (False, frozenset()),
+    "woken": (True, frozenset({"woken_at"})),
+    "consumed": (True, frozenset({"woken_at", "consumed_at"})),
+}
+
+
+def _enforce_wait_invariants(wait: PrereqWait) -> None:
+    """Normalize naive timestamps and enforce the status's evidence/timestamp shape.
+
+    Runs on every construction path (``PrereqWait(...)`` and ``model_validate``
+    both route through ``__init__``), as plain code rather than a
+    ``model_validator`` hook a reader can overlook.
+    """
+    for name in _WAIT_TIMESTAMPS:
+        value = getattr(wait, name)
+        if value is not None and value.tzinfo is None:
+            object.__setattr__(wait, name, value.replace(tzinfo=UTC))
+    carries_evidence, required_stamps = _WAIT_INVARIANTS[wait.status]
+    if bool(wait.evidence_refs) != carries_evidence:
+        if carries_evidence:
+            raise ValueError(f"a {wait.status} wait carries the evidence its wake delivered")
+        raise ValueError(
+            f"a {wait.status} wait carries no evidence; evidence arrives with the wake"
+        )
+    set_stamps = {name for name in _WAIT_TIMESTAMPS[1:] if getattr(wait, name) is not None}
+    if set_stamps != set(required_stamps):
+        raise ValueError(
+            f"a {wait.status} wait has exactly {sorted(required_stamps)} set beyond "
+            f"declared_at; found {sorted(set_stamps)}"
+        )
+
+
 class PrereqWait(BaseModel):
     """One waiter's durable record on one prerequisite item.
 
@@ -72,29 +114,7 @@ class PrereqWait(BaseModel):
 
     def __init__(self, **data: object) -> None:
         super().__init__(**data)
-        # Field-level and cross-field invariants, enforced on every
-        # construction path (``PrereqWait(...)`` and ``model_validate`` both
-        # route here). Kept out of a ``model_validator`` so the invariant lives
-        # in code every construction executes, not in a hook a reader can
-        # overlook.
-        for name in ("declared_at", "woken_at", "consumed_at"):
-            value = getattr(self, name)
-            if value is not None and value.tzinfo is None:
-                object.__setattr__(self, name, value.replace(tzinfo=UTC))
-        if self.status in ("open", "fenced") and self.evidence_refs:
-            raise ValueError(
-                f"a {self.status} wait carries no evidence; evidence arrives with the wake"
-            )
-        if self.status in ("woken", "consumed") and not self.evidence_refs:
-            raise ValueError(f"a {self.status} wait carries the evidence its wake delivered")
-        if self.status in ("open", "fenced") and (
-            self.woken_at is not None or self.consumed_at is not None
-        ):
-            raise ValueError(f"a {self.status} wait has no wake or consumption timestamp")
-        if self.status == "woken" and (self.woken_at is None or self.consumed_at is not None):
-            raise ValueError("a woken wait has a wake timestamp and no consumption timestamp")
-        if self.status == "consumed" and (self.woken_at is None or self.consumed_at is None):
-            raise ValueError("a consumed wait has both wake and consumption timestamps")
+        _enforce_wait_invariants(self)
 
     @field_validator("workspace_id", "item_id", "waiter", "goal_id", "subject")
     @classmethod

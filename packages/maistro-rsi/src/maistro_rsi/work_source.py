@@ -41,12 +41,6 @@ import structlog
 
 from maistro.backlog.agent_surface import AgentBacklogSurface
 from maistro.backlog.model import BacklogClaim, BacklogItem, BacklogItemStatus
-from maistro.backlog.prereq_gate import PrereqWait
-from maistro.backlog.prerequisites import (
-    PrerequisiteCoordinator,
-    PrerequisiteOutcome,
-    PrerequisiteRequest,
-)
 from maistro.backlog.store import BacklogStore
 from maistro.workspaces.backlog_history import (
     BacklogHistoryStore,
@@ -124,13 +118,11 @@ class RsiWorkSource:
         *,
         history: BacklogHistoryStore | None = None,
         backlog_store: BacklogStore | None = None,
-        prerequisites: PrerequisiteCoordinator | None = None,
         project_id: str = "",
     ) -> None:
         self._surface = surface
         self._history = history
         self._store = backlog_store
-        self._prerequisites = prerequisites
         self._project_id = project_id
 
     async def next_objective(
@@ -271,88 +263,6 @@ class RsiWorkSource:
             source=RSI_WORK_SOURCE,
         )
         return item.item_id
-
-    def _prereq_coordinator(self) -> PrerequisiteCoordinator:
-        if self._prerequisites is None:
-            raise RsiWorkSourceError(
-                "prerequisite coordination needs a PrerequisiteCoordinator; construct "
-                "RsiWorkSource with prerequisites to dedupe shared discovered work"
-            )
-        return self._prerequisites
-
-    async def ensure_prerequisite(
-        self,
-        request: PrerequisiteRequest,
-        *,
-        lease_seconds: float | None = None,
-        details: str = "",
-        parent_id: str | None = None,
-        at: Any = None,
-    ) -> PrerequisiteOutcome:
-        """Resolve one discovered prerequisite through the dedupe layer.
-
-        Two workers whose requests carry the same scoped contract land on one
-        item, one claim, and each their own durable wait; different input
-        revisions, verifier contracts, or explicit replications stay separate
-        lanes (#3104). The outcome's ``leader`` flag says whether this cycle
-        owes the canonical admission (its own Run on the spine) or waits for
-        the leader's evidence.
-        """
-        kwargs: dict[str, Any] = {}
-        if lease_seconds is not None:
-            kwargs["lease_seconds"] = lease_seconds
-        return await self._prereq_coordinator().ensure(
-            request, details=details, parent_id=parent_id, at=at, **kwargs
-        )
-
-    async def land_prerequisite(
-        self,
-        outcome: PrerequisiteOutcome,
-        *,
-        actor: str,
-        evidence_refs: Sequence[str],
-        expected_version: int,
-        goal_revision: int,
-        closure_summary: str = "",
-        at: Any = None,
-    ) -> int:
-        """Land the prerequisite the leader completed: close with evidence, wake waiters.
-
-        Every woken waiter cites the same verified evidence refs, so two
-        lanes resume from one artifact rather than two retellings of it.
-        """
-        return await self._prereq_coordinator().landed(
-            outcome,
-            actor=actor,
-            evidence_refs=tuple(evidence_refs),
-            expected_version=expected_version,
-            goal_revision=goal_revision,
-            closure_summary=closure_summary,
-            at=at,
-        )
-
-    async def resume_prerequisite(
-        self, item_id: str, *, actor: str, at: Any = None
-    ) -> PrereqWait | None:
-        """Re-derive this worker's wait after a restart and consume its wake.
-
-        The crash-recovery half of the dedupe contract: a worker that died
-        before its wake was delivered finds its wait on restart, and if the
-        prerequisite landed meanwhile, consumes the wake and resumes from the
-        shared verified evidence. ``None`` means the worker still waits.
-        """
-        pending = await self._prereq_coordinator().pending_wait(item_id, actor)
-        if pending is None or pending.status != "woken":
-            return pending
-        return await self._prereq_coordinator().consume(pending.wait_id, waiter=actor, at=at)
-
-    async def prerequisite_status(self, item_id: str) -> tuple[PrereqWait, ...]:
-        """Lane visibility on one prerequisite: who waits, who is woken, who is fenced.
-
-        This is the state a lane decision reads before choosing one lane,
-        competing, splitting, or stopping — not a scheduler.
-        """
-        return tuple(await self._prereq_coordinator().waiters(item_id))
 
     async def release(
         self,

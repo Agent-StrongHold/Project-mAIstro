@@ -248,6 +248,43 @@ def _evidence_union(lanes: tuple[LaneOutput, ...]) -> tuple[str, ...]:
     return tuple(evidence)
 
 
+def _combined_record(
+    seam: SeamContract,
+    lanes: tuple[LaneOutput, ...],
+    evidence: tuple[str, ...],
+    conflict: SeamConflict | None,
+) -> CombinedVerification:
+    """The verdict record over every lane; the evidence union is always cited."""
+    return CombinedVerification(
+        seam_id=seam.seam_id,
+        lanes=tuple(output.lane for output in lanes),
+        evidence_refs=tuple(evidence),
+        passed=conflict is None,
+        conflict=conflict,
+    )
+
+
+def _seam_conflict(
+    seam: SeamContract,
+    field: str,
+    lanes: tuple[LaneOutput, ...],
+    evidence: tuple[str, ...],
+) -> SeamConflict:
+    """One disagreement at ``field``: the lanes, their exact values, the evidence union."""
+    values = {output.lane: output.seam_values.get(field) for output in lanes}
+    return SeamConflict(
+        seam_id=seam.seam_id,
+        field=field,
+        lanes=tuple(output.lane for output in lanes),
+        values={lane: value for lane, value in values.items() if value is not None},
+        evidence_refs=tuple(evidence),
+        detail=(
+            f"complementary lanes disagree at seam field {field!r}: "
+            + ", ".join(f"{lane}={value!r}" for lane, value in values.items())
+        ),
+    )
+
+
 def verify_complementary(
     outputs: tuple[LaneOutput, ...] | list[LaneOutput], seam: SeamContract
 ) -> CombinedVerification:
@@ -270,33 +307,12 @@ def verify_complementary(
     _require_checkable_seam(seam, lanes)
     evidence = _evidence_union(lanes)
     for field in seam.fields:
-        values = {output.lane: output.seam_values.get(field) for output in lanes}
-        distinct = set(values.values())
+        distinct = {output.seam_values.get(field) for output in lanes}
         if len(distinct) > 1:
-            conflict = SeamConflict(
-                seam_id=seam.seam_id,
-                field=field,
-                lanes=tuple(output.lane for output in lanes),
-                values={lane: value for lane, value in values.items() if value is not None},
-                evidence_refs=tuple(evidence),
-                detail=(
-                    f"complementary lanes disagree at seam field {field!r}: "
-                    + ", ".join(f"{lane}={value!r}" for lane, value in values.items())
-                ),
+            return _combined_record(
+                seam, lanes, evidence, _seam_conflict(seam, field, lanes, evidence)
             )
-            return CombinedVerification(
-                seam_id=seam.seam_id,
-                lanes=tuple(output.lane for output in lanes),
-                evidence_refs=tuple(evidence),
-                passed=False,
-                conflict=conflict,
-            )
-    return CombinedVerification(
-        seam_id=seam.seam_id,
-        lanes=tuple(output.lane for output in lanes),
-        evidence_refs=tuple(evidence),
-        passed=True,
-    )
+    return _combined_record(seam, lanes, evidence, None)
 
 
 def route_repair(conflict: SeamConflict, *, repaired_by: str) -> SeamConflict:
@@ -473,6 +489,52 @@ def _dedupe_group_directives(
     return directives, spent + 1
 
 
+def _scope_groups(
+    requests: tuple[PrerequisiteRequest, ...] | list[PrerequisiteRequest],
+) -> tuple[list[PrerequisiteRequest], dict[str, list[PrerequisiteRequest]]]:
+    """The requests in policy order, and their groups by scope key (insertion order)."""
+    ordered = sorted(requests, key=lambda r: (r.priority, r.requester, r.normalized_subject))
+    groups: dict[str, list[PrerequisiteRequest]] = {}
+    for request in ordered:
+        groups.setdefault(scope_key(request), []).append(request)
+    return ordered, groups
+
+
+def _competing_keys(ordered: list[PrerequisiteRequest]) -> frozenset[str]:
+    """Scope keys of every (subject, verifier contract) family touched by replication.
+
+    Explicit replication turns a whole family into competing lanes — the flag
+    stays in the scope key so every member keeps its own item, and a member
+    without the flag is the incumbent the replicator competes against, not a
+    duplicate to join.
+    """
+    families: dict[tuple[str, str], list[PrerequisiteRequest]] = {}
+    for request in ordered:
+        families.setdefault((request.normalized_subject, request.verifier_contract), []).append(
+            request
+        )
+    competing = [
+        member
+        for family in families.values()
+        if any(m.replication for m in family)
+        for member in family
+    ]
+    return frozenset(scope_key(member) for member in competing)
+
+
+def _has_complementary_contract(
+    candidate: PrerequisiteRequest, ordered: list[PrerequisiteRequest]
+) -> bool:
+    """Does a non-replicating request share this subject under a different verifier contract?"""
+    return any(
+        other is not candidate
+        and not other.replication
+        and other.normalized_subject == candidate.normalized_subject
+        and other.verifier_contract != candidate.verifier_contract
+        for other in ordered
+    )
+
+
 def coordinate_lanes(
     requests: tuple[PrerequisiteRequest, ...] | list[PrerequisiteRequest],
     *,
@@ -506,38 +568,8 @@ def coordinate_lanes(
     claimed = frozenset(claimed_keys)
     if capacity is not None and capacity < 0:
         raise ValueError("capacity must be non-negative")
-    ordered = sorted(
-        requests,
-        key=lambda r: (r.priority, r.requester, r.normalized_subject),
-    )
-    groups: dict[str, list[PrerequisiteRequest]] = {}
-    for request in ordered:
-        groups.setdefault(scope_key(request), []).append(request)
-
-    def _has_complementary_contract(candidate: PrerequisiteRequest) -> bool:
-        return any(
-            other is not candidate
-            and not other.replication
-            and other.normalized_subject == candidate.normalized_subject
-            and other.verifier_contract != candidate.verifier_contract
-            for other in ordered
-        )
-
-    # Explicit replication turns a whole (subject, verifier contract) family
-    # into competing lanes — the flag stays in the scope key so every member
-    # keeps its own item, and a member without the flag is the incumbent the
-    # replicator competes against, not a duplicate to join.
-    families: dict[tuple[str, str], list[PrerequisiteRequest]] = {}
-    for request in ordered:
-        families.setdefault((request.normalized_subject, request.verifier_contract), []).append(
-            request
-        )
-    compete_keys = {
-        scope_key(member)
-        for family in families.values()
-        if any(member.replication for member in family)
-        for member in family
-    }
+    ordered, groups = _scope_groups(requests)
+    compete_keys = _competing_keys(ordered)
 
     directives: list[LaneDirective] = []
     spent = 0
@@ -554,7 +586,7 @@ def coordinate_lanes(
             claimed=key in claimed,
             capacity=capacity,
             spent=spent,
-            has_complementary=_has_complementary_contract(leader),
+            has_complementary=_has_complementary_contract(leader, ordered),
         )
         directives.extend(group_directives)
     return tuple(directives)
@@ -749,9 +781,19 @@ class PrerequisiteCoordinator:
         The resume point a worker needs after a restart: it no longer holds
         its :class:`PrerequisiteOutcome`, so it re-derives its wait from the
         item id and its own identity — open (still waiting) or woken (the
-        evidence is ready to consume).
+        evidence is ready to consume). The gate's ``open_wait`` alone would
+        miss the second case, which is exactly the one a worker that died
+        before wake delivery comes back to, so the pending wait is read as
+        either status, newest declaration first.
         """
-        return await self._gate.open_wait(item_id, waiter)
+        pending = [
+            wait
+            for wait in await self._gate.waits_for_item(item_id)
+            if wait.waiter == waiter and wait.status in ("open", "woken")
+        ]
+        if not pending:
+            return None
+        return max(pending, key=lambda wait: wait.declared_at)
 
     async def waiters(self, item_id: str) -> list[PrereqWait]:
         """Every wait registered on one prerequisite item, in declaration order.

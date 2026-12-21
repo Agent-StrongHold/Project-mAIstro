@@ -250,7 +250,6 @@ async def wire_canonical_rsi(
             surface,
             history=history,
             backlog_store=backlog,
-            prerequisites=prerequisites,
             project_id=root.project_id,
         )
         return CanonicalRsiAdapters(
