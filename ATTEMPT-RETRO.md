@@ -1,28 +1,22 @@
+# Attempt retrospective — lane L2966 (issue #2966, slice m8-emerging-directions-disposition)
+
 ## What I tried
-- Froze #2866 at 77099433db58; backed up seven incoming modified files to ../incoming-2866.patch before edits. No remote calls, ref changes, subagents or GitHub mutations.
-- Read instructions, captured issue body, prior audit, accepted ADR-081226-69ee/9944 and ADR-120326-b51e, importer/routes, State/JsonStore persistence and adjacent tests.
-- Salvaged the paired composition/provenance transaction, template-first retry path and typed HTTP failures. Corrected claims: template filing is separate and timeouts have unknown outcomes.
-- Consolidated core put_raw onto its batch primitive; added authenticated SQLite-fault/retry HTTP proof to inherited tests. Added +8 backend/+5 core inventory note and REPAIR-2866-NOTES.md acceptance matrix.
-- Ran targeted backend/core tests, root ruff checks, suite/API/permissions/durable/vulture/stale/provenance gates and an in-process regression-strength probe.
+- Parsed `dispatch-context.json` (job 65eed714...): issue body, parent epic #878, prior retro. Prior attempt (ba7beb7e...) died on a provider 429 before any work — started fresh.
+- Recovered the retired slice ledger (`docs/planning/epic-878-slices.json`, removed in 72cb96dd27/#3092) from git history to fix the slice's scope prose.
+- Assessed all seven family notes (906–912): 906/907/912 already carried per-direction terminal dispositions; 908/909/911 had only epic-level WATCH; 910 had leaves "to be opened".
+- Added per-direction disposition tables to 908 (A–H), 909 (A–I), 911 (A–H), per-leaf table to 910 (7 leaves) — each WATCH with reason + next required evidence, grounded in the note's own recorded seams/probes; rewrote each epic-level Disposition paragraph to reference the table.
+- Updated `docs/research/README.md` index labels (908/909 → `WATCH (per direction)`, 910 → `WATCH (per leaf)`, 911 → `WATCH (per family)`).
+- Added `tests/test_m8_emerging_direction_dispositions.py` (15 cases: per-note candidate/disposition cross-checks, README index-label pins, README summary-count check) + inventory note `docs/testing/inventory-notes/2966-m8-emerging-directions-dispositions.md` (+15, recorded via `check-suite-inventory.py --update`).
 
 ## What worked
-- Final backend battery: 282 passed; complete core tests/state suite: 125 passed. Commands and package paths are recorded in REPAIR-2866-NOTES.md.
-- SQLite triggers abort the second statement after the layout write: both composition and record roll back. HTTP failure preserves the full prior layout; retry uses template v1 and exports canonical bytes.
-- Replacing batch with independent writes in a temporary pytest plugin makes the rollback test fail: revision 1 leaks. No source changes for this probe.
-- Root ruff check/format and diff check pass. Inventory: 21 suites match, 43569 unique identities. API: 411 handlers, zero canned; permissions: 43 declared.
-- Vulture final 1256 -> 1256; 143 durable tables; stale-baseline/provenance checks pass. No ledger/grant edits.
+- All validation green: `pytest tests/test_m8_emerging_direction_dispositions.py` 15/15; `check-suite-inventory.py --suite tests/` ok (7632); `check-doc-links.py` 0 broken; `ruff check .` / `ruff format --check .` clean; `tests/test_branch_policy.py` 12/12.
+- Regression value proven: the new test run against HEAD's docs fails 8/15 (the four undispositioned notes + stale index labels); a 910 row-deletion mutation is caught loudly.
 
 ## What didn't
-- No driver check-*.log files supplied; none adopted.
-- Initial HTTP test assumed region order: "AssertionError: assert 'studio.board' == 'user.own'". Locate by stable ID instead.
-- Successful import changes pinned geometry: "{'position': 1} != {'position': 0}". UNRESOLVED; rollback preserves the whole prior layout, but successful installation does not prove pin-position stability.
-- Vulture initially: "unused method 'put_raw_many' (60% confidence)"; backend-only call is outside its scan. Single-row core writes now share the same batch implementation instead of duplicating SQL.
-- Core consolidation initially: "AttributeError: '_CommitFailingConnection' object has no attribute 'executemany'". Use execute per row within ONE transaction; adjacent commit-failure tests now pass unchanged.
-- Full install atomicity remains incomplete: a later fault leaves an unreferenced template; successful re-import increments revision. SQLite reopening is not a full process restart.
-- BookMaker still refuses missing "canvas.studio". YAML/snapshot/preview/assets, two PG nodes/different Bindings, provider/asset denial, real Canvas/HITL/PDF and visual/consent proof remain UNVERIFIED.
+- No `check-*.log` files exist in the job directory (prompt's verifier claim unverifiable; recorded, not guessed).
+- First 910 disposition table had a 3-column separator under a 2-column header — caught by self-audit and fixed before commit.
 
 ## What might work next
-- Integrate canonical template installation with the durable import boundary; prove late failures and unknown acknowledgments without a competing authority or ad-hoc compensation.
-- Resolve successful-import pin geometry/revision stability, then implement canonical YAML/JSON normalization, preview and authorized snapshot portability.
-- Obtain owning module/shell/PDF implementations and run two clean PG-backed nodes through real BookMaker approvals/PDF/export/re-import, denials and restart scenarios.
-- Checked 1 issue, delivered 1 bounded partial repair, completed 0 full issues, skipped 0. Verdict NEEDS-REPAIR; do not repeat unchanged verification as a substitute for remaining implementation.
+- Slice 6 (`m8-milestone-reconciliation-closeout`) can now consume per-direction dispositions for M8-G..M8-M directly from the notes' tables.
+- Supervisor may open GitHub leaf issues for 910's seven leaves; the note's Record section says opening leaves remains future work, so no doc change needed first.
+- #905 (M8-F, still `WATCH (epic)`) belongs to slice 3 (`m8-routing-inference-closeout`), deliberately untouched here.
