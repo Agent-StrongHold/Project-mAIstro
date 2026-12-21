@@ -1215,12 +1215,35 @@ Satisfies: AC-49.
 
 The authoritative abstraction is a **typed operation contract** — validation, authorization,
 idempotency, versioning — with transport adapters (WebSocket, HTTP, in-process, governed
-interfaces). WebSocket is one adapter, and it MUST define reconnection, event replay, cursor
-persistence, ordering, backpressure, session expiry, deduplication and protocol compatibility.
-Generated typed clients and schema enforcement carry over from the cutover plan. A
-disconnected browser never interrupts autonomous work. Binding decisions: portable operation
-descriptions with host-enforced transport (ADR-121926-e6f9); version-pinned operations
-(ADR-121926-b398).
+interfaces). **Status (2026-12-21): the unified contract type is not built.** No
+`OperationDescription` / operation-profile type exists under `maistro/`; the only description
+schema is the fixture-only, read-only `read.v1` profile
+(`docs/architecture/provider-independence/read-operation.schema.json:3-17`, "proposed", host
+behavior unimplemented per ADR-121926-e6f9 §81). What exists and is normative today:
+
+- The built typed contract is `InteractionRequest` (`maistro/graph/durable_runs/interaction.py:681`)
+  under the canonical asynchronous interaction contract (ADR-120826-b7f4; `settle_interaction` is
+  the sole write path). **Workshop conversation turns, decisions, confirmations and capability
+  passthrough ride this seam** together with `ApprovalStore.resolve` → `submit_hitl_answer`
+  (ADR-120826-b7f4 §127-133) and the Binding / Invocation owners
+  (`maistro/capabilities/admitted_model.py:1-13`). None of them has an operation-description
+  representation — W2 MUST either define operation profiles for them or record an explicit
+  interaction-contract carve-out. Until then, W2 builds against `InteractionRequest`, not against
+  an unbuilt profile type.
+- Versioning policy is ADR-100526-9c55, implemented in `maistro.extensions.compat`. ADR-121926-e6f9
+  is scoped read-only-first (§89). ADR-121926-b398 digest-pinning is **not implemented** ("no
+  executable contract evidence yet", §33; nearest code `maistro/capabilities/governed_invocation.py:546`,
+  `provider_adapters.py:112`) — idempotency that depends on it is a W2 obligation, not a current
+  property.
+
+WebSocket is one adapter, and it MUST define reconnection, event replay, cursor persistence,
+ordering, backpressure, session expiry, deduplication and protocol compatibility. **This
+MUST-list is new normative content**: no ADR fixes WebSocket transport semantics (ADR-120826-b7f4
+§137-140 leaves delivery to the consumer). Generated typed clients and schema enforcement carry
+over from the cutover plan (`WORKSPACE-CUTOVER-PLAN.md:160-182`). A disconnected browser never
+interrupts autonomous work. Binding decisions: ADR-120826-b7f4 (contract), ADR-100526-9c55
+(versioning), ADR-121926-e6f9 (portable read-first descriptions), ADR-121926-b398 (version
+pinning, pending implementation).
 
 Satisfies: AC-04.
 
@@ -1332,29 +1355,49 @@ Satisfies: AC-38, AC-60, AC-61, AC-62.
 This is a cutover, not just a build. The Hive Conductor replacement requires a controlled
 authority transition:
 
+The **in-tree cutover plan is the operative document** for sequencing (`WORKSPACE-CUTOVER-PLAN.md`,
+`WORKSPACE-CUTOVER-FINISH-PLAN.md`); this section states the invariants and maps its steps. W4
+MUST add the two steps below that the in-tree plan does not yet operationalize (3 and 9), and
+MUST carry the in-tree plan's contract-first Phase 0 (checks red→green before any migration,
+`WORKSPACE-CUTOVER-PLAN.md:34-35,62`) as **step 0** — it has no equivalent here today.
+
+0. **Contract-first gate** (in-tree Phase 0) — replacement contracts exist and their checks run
+   red→green before any state moves.
 1. **Inventory** existing state and dependencies — everything owned or served by Hive
-   Conductor.
+   Conductor (`WORKSPACE-CUTOVER-PLAN.md:338-393`).
 2. **Establish canonical replacements** — confirm ownership, schemas, permissions and
-   supported operations.
+   supported operations (Phase 0 + Phase 1 table, `:62-302, 316-326`).
 3. **Validate replacement behavior** — isolated or read-only shadow execution where
-   appropriate.
+   appropriate. *Not operationalized in-tree (parity is AC-proven, `:330`) — W4 adds it.*
 4. **Drain or transfer active work** — preserve Runs, pending approvals and durable execution
-   state.
-5. **Migrate durable state** — validate completeness and integrity.
-6. **Switch ingress and execution authority** — maintain exactly one authoritative owner.
-7. **Verify replacement parity** — execute production-representative acceptance scenarios.
+   state (approvals `WORKSPACE-CUTOVER-FINISH-PLAN.md:221`; pinned Runs ADR-121926-3807 §50).
+5. **Migrate durable state** — validate completeness and integrity (per-store convergence,
+   `WORKSPACE-DATA-OWNERSHIP-MAP.md:83-108`).
+6. **Switch ingress and execution authority** — maintain exactly one authoritative owner
+   (`WORKSPACE-CUTOVER-PLAN.md:328-336`; single writer `CONDUCTOR-PERSISTENCE-MAP.md:8`).
+7. **Verify replacement parity** — execute production-representative acceptance scenarios
+   (parity matrix `:40-42`).
 8. **Remove Hive Conductor** — delete retired packages, dependencies, deployment
-   configuration and obsolete tests.
+   configuration and obsolete tests (`WORKSPACE-CUTOVER-FINISH-PLAN.md:240-288`).
 9. **Certify independent operation** — launch and operate the supported system with Hive
-   Conductor absent.
+   Conductor absent. *Not operationalized in-tree (exit conditions `:334-336`; ADR-121926-3807
+   §41) — W4 adds it.*
 
 Rules:
 
-- The retirement ledger remains **shrink-only**. Per-feature disposition is explicit:
-  migrate / replace / retire / defer / retain-with-expiry. Parity before deletion.
-- **No unrestricted dual writes; no indefinite compatibility layers.** Unbounded dual writes
-  and indefinite compatibility layers are prohibited.
-- **Exactly one authoritative owner** at every step of the transition.
+- The retirement ledger (`quality/workspace-retirement.json`) is **shrink-only and mechanically
+  enforced**: disposition enum, lifecycle and importer checks, and a trusted-base ratchet in
+  `scripts/check-workspace-retirement.py:9-21,53,70-102,250-256,340`, wired into `quality.yml`.
+  **Ledger entries use the enforced vocabulary** `{PROJECT, RETIRE, MERGE, KEEP}` (`:53`). The
+  categories used in this document — migrate / replace / retire / defer / retain-with-expiry —
+  are descriptive prose and MUST NOT be written as ledger entries; a five-term entry fails
+  validation (`:76-80`).
+- **No unrestricted dual writes; no indefinite compatibility layers.** The in-tree plan
+  tolerates *bounded, audited* transitional dual writes until Phase 2
+  (`WORKSPACE-CUTOVER-PLAN.md:471`); anything beyond that bound is prohibited. **This rule has no
+  checker today** — enforcing it is a W4 obligation, not a current property.
+- **Exactly one authoritative owner** at every step of the transition
+  (`WORKSPACE-DATA-OWNERSHIP-MAP.md:19,43-48`).
 - Retirement evidence follows the revision-bound convergence and retirement-evidence decision
   (ADR-121926-3807): record all callers including dynamic launchers; migrate writes through
   one path; compare reads offline; drain pinned Runs; disable the alias; test negative startup
@@ -1366,7 +1409,8 @@ Rules:
 
 In-tree cutover evidence (reference, not restated): `WORKSPACE-CUTOVER-PLAN.md`,
 `WORKSPACE-CUTOVER-FINISH-PLAN.md`, `WORKSPACE-RETIREMENT-DELETE-MAP.md`,
-`CONDUCTOR-PERSISTENCE-MAP.md` in this directory.
+`CONDUCTOR-PERSISTENCE-MAP.md`, `WORKSPACE-DATA-OWNERSHIP-MAP.md` in this directory; ledger
+`quality/workspace-retirement.json` + `scripts/check-workspace-retirement.py`.
 
 Satisfies: AC-11, AC-12, AC-24.
 

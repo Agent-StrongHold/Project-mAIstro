@@ -489,3 +489,24 @@ linked test ≠ verified; only the #3230 gate's revision-bound evidence counts.
 1 → W0 (#3229) · 2 → W1 (#3231) · 3 → W1 (#3231) · 4 → W1/W3 (#3231, #3233) · 5 → W1/W2 (#3231,
 #3232) · 6 → W2 (#3232) · 7 → W4 (#3234) · 8 → W5 (#3235) · 9 → **W8 Team intelligence (new,
 post-v1)** · 10 → W6/W7 (#3236, #3237) + W8 for agent-to-agent collaboration (CUT-50).
+
+## OR-K. W0 cross-checks (2026-12-21) — §12.4 and §14 against the tree
+
+*§12.4:* the unified typed-operation-contract type is **not built**; the built contract is
+`InteractionRequest` (`maistro/graph/durable_runs/interaction.py:681`, ADR-120826-b7f4); Workshop
+interactions ride that seam + `ApprovalStore.resolve → submit_hitl_answer`; no operation-description
+representation exists for turns/decisions/confirmations/passthrough (e6f9 profiles are fixture-only,
+read-only, "proposed"). Versioning = ADR-100526-9c55 (`maistro.extensions.compat`). b398
+digest-pinning unimplemented. The WebSocket MUST-list is new normative content (no ADR fixes WS
+semantics). → spec §12.4 rewritten with status + cites; W2 obligation: profiles or an explicit
+interaction-contract carve-out.
+
+*§14:* **shrink-only is mechanically enforced** (`quality/workspace-retirement.json`,
+`scripts/check-workspace-retirement.py`, `quality.yml`) — but the ledger's vocabulary is
+`{PROJECT, RETIRE, MERGE, KEEP}`; the spec's five prose categories fail validation if written as
+entries. **No-dual-writes is prose only**; bounded, audited transitional dual writes are tolerated
+until Phase 2 (`WORKSPACE-CUTOVER-PLAN.md:471`). Steps 3 (shadow validation) and 9 (certify absent)
+are not operationalized in-tree; the in-tree contract-first Phase 0 has no spec step. §14 omitted
+`WORKSPACE-DATA-OWNERSHIP-MAP.md`. → spec §14 rewritten: in-tree plan operative; step 0 added;
+steps 3/9 marked as W4 additions; ledger vocabulary deferred to the enforced schema; dual-write
+checker recorded as a W4 obligation.
