@@ -82,7 +82,12 @@ skips (`18 passed`).
     `_slack_this_run_enforces`, #620), which the canonical PR and merge-queue
     paths relax by design. No `quality/ac-state-notes/` note was banked: a
     banked floor becomes an exact regression on CI if its measurement lands
-    below the banked value, for no CI benefit.
+    below the banked value, for no CI benefit. The merge-queue event was also
+    exercised locally (`GITHUB_EVENT_NAME=merge_group`, a synthetic
+    `GITHUB_EVENT_PATH` payload naming the same base, which drives the
+    detached-base `git worktree add` measurement) → exit 0: `candidate
+    preserves the actual measured AC-state of base 69a7e60b…`, mandates OK,
+    no temporary worktree left behind.
 - The tests fail against the regressions they name. Three single-line mutations
   of `canonical_store.py`, each run against the `memory` spine with the file
   restored afterwards (`git status` clean):
