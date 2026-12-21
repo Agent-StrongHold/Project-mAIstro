@@ -181,3 +181,49 @@ policy owner, then rerun the unchanged gate. Widget execution needs canonical
 governed wiring plus denied-action no-call/no-mutation tests. Actual BookMaker
 artifacts and authorized sandbox access are still needed for the DoD receipt.
 Hosted CI remains **UNVERIFIED**; no remote mutation or issue closure performed.
+
+## Exact-debt-ledger repair triage at `18d866ffdb19`
+
+Job: `dcae6f712aff4cbb98fde303b451ccda`. Initial worktree was clean.
+The assigned develop ref `7bb8960430938c74d3b9dc82ec567c4ccbb3d278`
+resolves locally as `origin/develop`; its effective merge base is
+`88847acd9ebd653be2a7824740cba25841eb48f0`. No remote queries were made.
+
+Fresh execution (1200-second timeouts), not inherited verification claims:
+
+- All three `.github/workflows/vulture-ratchet.yml` exact-debt-ledger checks
+  pass with `RATCHET_BASE_REV=origin/develop`: `uv run python scripts/check-ratchet-provenance.py`,
+  `uv run python scripts/check-shipped-surface-truth.py --require-clean`, and
+  `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`.
+  The latter reports 1251 findings, zero unclassified, zero never-allowlist,
+  and zero commerce-unused-function findings. The named failure does not
+  reproduce; changing the ledger or scanner without a finding is unjustified.
+- `RATCHET_BASE_REV=origin/develop uv run python scripts/check-execution-lifecycles.py`
+  exits **1**: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
+  Accepted ADR-032 section 7 still requires a separately landed authorization.
+- `uv run ruff check .` and `uv run ruff format --check .` pass (5123 files).
+  `uv run pytest packages/commerce/tests -x -q` passes **128** tests.
+  `uv run python scripts/check-suite-inventory.py --suite packages/commerce/tests`
+  confirms 128 unique identities and no duplicate evidence. No tests changed;
+  no inventory delta is needed. `uv run commerce --help` and `git diff --check`
+  also pass. Driver check-0 through check-4 logs were read and agree.
+
+Acceptance remains bounded: type/service tests exercise order data and
+transitions; provider tests exercise estimates, sandbox defaults and injected
+SecretBackend resolution; preflight tests exercise actual PDF parsing and
+refusals; custom-format CLI tests exercise non-book orders without canvas.
+Widget tests exercise presentation, not server-side action reauthorization:
+`widgets/order_table.py:94` returns action metadata and
+`widgets/registry.py:54` only declares permission metadata. The submission
+service calls the provider directly (`services/commerce.py:173`), not through
+the authorized Binding/Invocation required by accepted ADR-081226-6b46.
+The shell test uses generated blank PDFs (`tests/test_cli.py:37`) and
+`StubLuluClient` (`:60`); an actual finalized BookMaker artifact and real
+sandbox order receipt remain **UNVERIFIED**. Proposed ADR-121926-d5af is not
+an authorization to replace the accepted effect path.
+
+**BLOCKED**, evidence-only checkpoint: no production, test, ledger or gate
+changes. Obtain policy-owner authorization separately; implement governed
+widget dispatch with denied-action no-call/no-mutation tests; supply approved
+sandbox access and a finalized BookMaker artifact for the outstanding DoD.
+Hosted CI and the historical merge-queue failure remain **UNVERIFIED**.
