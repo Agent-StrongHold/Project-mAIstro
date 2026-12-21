@@ -682,8 +682,11 @@ async def project_widget_data(
     """One Project instance's bound data, read through its canonical service.
 
     The instance must belong to *this Project's stored composition*, and the
-    read is the caller's own authorized Workspace view — stale client state
-    cannot aim the route at a resource the composition does not hold."""
+    read is project-scoped (#3148): the bound resource must resolve inside
+    this Project's authorized ancestry in the canonical scope tree, so a
+    tampered or stale binding renders `denied` instead of another Project's
+    data. Stale client state cannot aim the route at a resource the
+    composition does not hold."""
     user_id = await _require_member(request, workspace_id)
     await _authorize_project_host(user_id, workspace_id, project_id)
     record = home_layouts.effective_scope(_project_scope(workspace_id, project_id))
@@ -713,6 +716,7 @@ async def project_widget_data(
         workspace_id,
         resource_type=region.resource_type,
         resource_id=region.resource_id,
+        project_id=project_id,
     )
     return {"instance_id": instance_id, **result}
 
@@ -1412,7 +1416,12 @@ async def project_view_widget_data(
     instance_id: str,
     request: Request,
 ) -> dict[str, Any]:
-    """Read one bound widget instance's canonical data inside a worksurface view."""
+    """Read one bound widget instance's canonical data inside a worksurface view.
+
+    The instance must belong to *this view's stored composition*, and the
+    read is project-scoped (#3148) like the flat composition's: the bound
+    resource must resolve inside this Project's authorized ancestry before
+    any data is returned."""
     user_id = await _require_member(request, workspace_id)
     await _authorize_project_host(user_id, workspace_id, project_id)
     try:
@@ -1449,5 +1458,6 @@ async def project_view_widget_data(
         workspace_id,
         resource_type=region.resource_type,
         resource_id=region.resource_id,
+        project_id=project_id,
     )
     return {"instance_id": instance_id, "view_id": view_id, **result}
