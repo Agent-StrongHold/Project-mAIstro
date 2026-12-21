@@ -148,6 +148,12 @@ class _RsiService:
         return True
 
     def start_run(self, mode: RunMode, config: dict[str, Any]) -> RunState:
+        # The HTTP gate is not the execution boundary: operator/background
+        # callers use this service too. Refuse before recording or scheduling
+        # work, and re-read the same contract on every entry (including revoke).
+        from services.rsi_activation import require_activation
+
+        require_activation()
         run_id = uuid.uuid4().hex[:12]
         run = RunState(run_id=run_id, mode=mode, config=config)
         self._runs[run_id] = run

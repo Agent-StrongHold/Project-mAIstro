@@ -41,17 +41,29 @@ KNOWN_DIVERGENCES: dict[tuple[str, str], dict[str, Any]] = {
     # it with UnsafeEffectRetry. Possibly deliberate single-process
     # leniency, hence not strict; InvocationExecutionService re-checks the
     # return, so the divergence is service-masked today.
+    # Owner: capability/invocation maintenance (M1 Invocation seam; upstream
+    # repair precedent #1326). Not yet filed as an owner issue — filing is a
+    # human GitHub action. Routing record and marker-retirement condition:
+    # docs/research/880-advanced-verification-assurance.md
+    # ("Findings→owner routing ledger", slice #2971).
     ("memory", "claim_never_admits_beside_a_live_prior"): {
         "strict": False,
-        "reason": "#892 F3: in-memory claim returns live priors instead of refusing",
+        "reason": "#892 F3: in-memory claim returns live priors instead of refusing"
+        " (owner: capability/invocation maintenance)",
     },
     # F6: InMemoryInvocationStore.list_effect sorts by created_at only, so
     # equal-timestamp ties come back in insertion order where both durable
     # twins ORDER BY (created_at, invocation_id). history[-1] is "the
     # latest" for every consumer, so the tiebreak selects different rows.
+    # Owner: capability/invocation maintenance (M1 Invocation seam; upstream
+    # repair precedent #1326). Not yet filed as an owner issue — filing is a
+    # human GitHub action. Routing record and marker-retirement condition:
+    # docs/research/880-advanced-verification-assurance.md
+    # ("Findings→owner routing ledger", slice #2971).
     ("memory", "list_effect_orders_created_at_ties_by_invocation_id"): {
         "strict": True,
-        "reason": "#892 F6: in-memory history does not honor the invocation_id tiebreak",
+        "reason": "#892 F6: in-memory history does not honor the invocation_id tiebreak"
+        " (owner: capability/invocation maintenance)",
     },
 }
 
