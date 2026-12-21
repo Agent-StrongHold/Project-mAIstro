@@ -26,6 +26,7 @@ from maistro.workspaces.store import InMemoryWorkspaceStore
 from maistro_rsi.canonical_provenance import (
     RSI_WORK_ITEM_ID_KEY,
     CanonicalCycleRecord,
+    RsiProvenanceError,
 )
 from maistro_rsi.canonical_wiring import (
     CanonicalWiringError,
@@ -181,6 +182,108 @@ class TestInterimBacklogConsumption:
                 await adapters.work_source.next_objective(actor="stranger", workspace_id=WS)
         finally:
             await adapters.aclose()
+
+
+class TestDurableRestartAdmitsNoDuplicateWork:
+    """Restart composed on the production wiring's durable profile (#2952).
+
+    A campaign that re-wires on the same state database re-admits the same
+    canonical identity instead of minting duplicate physical work, cannot
+    re-execute a cycle that already reached a terminal disposition, and finds
+    its live claim exactly where it left it — duplicate delivery admits no
+    duplicate work.
+    """
+
+    async def test_restarted_campaign_readmits_the_same_run(self, tmp_path):
+        state_db = tmp_path / "state.db"
+        first = await wire_canonical_rsi(workspace_id=WS, actor=ACTOR, state_db=state_db)
+        run = await first.provenance.admit_cycle(
+            campaign_id="camp-1",
+            cycle_id="cy-1",
+            objective="restart smoke",
+            actor_principal_id=ACTOR,
+            work_item_id="eng-1",
+            budget={"max_cycles": 2},
+        )
+        await first.aclose()
+
+        second = await wire_canonical_rsi(workspace_id=WS, actor=ACTOR, state_db=state_db)
+        try:
+            readmitted = await second.provenance.admit_cycle(
+                campaign_id="camp-1",
+                cycle_id="cy-1",
+                objective="restart smoke",
+                actor_principal_id=ACTOR,
+                work_item_id="eng-1",
+                budget={"max_cycles": 2},
+            )
+            assert readmitted.run_id == run.run_id
+            # Exactly one RSI Run exists on the durable spine, across every
+            # status: the restart admitted nothing new.
+            durable = [
+                r
+                for status in RunStatus
+                for r in await second.run_store.list_by_status(
+                    status, limit=1_000, admission_source="rsi"
+                )
+            ]
+            assert [r.run_id for r in durable] == [run.run_id]
+        finally:
+            await second.aclose()
+
+    async def test_terminal_cycle_cannot_re_execute_after_restart(self, tmp_path):
+        state_db = tmp_path / "state.db"
+        first = await wire_canonical_rsi(workspace_id=WS, actor=ACTOR, state_db=state_db)
+        record = await first.provenance.record_completed_cycle(
+            campaign_id="camp-1",
+            cycle_id="cy-done",
+            objective="executed once",
+            actor_principal_id=ACTOR,
+            outcome={"ok": True},
+        )
+        await first.aclose()
+
+        second = await wire_canonical_rsi(workspace_id=WS, actor=ACTOR, state_db=state_db)
+        try:
+            run = await second.provenance.find_cycle("camp-1", "cy-done")
+            assert run is not None and run.run_id == record.run_id
+            with pytest.raises(RsiProvenanceError, match="already terminal"):
+                await second.provenance.run_cycle(run, lambda: _return_value(None))
+            # The refused re-execution left the physical trail untouched: one
+            # NodeRun, one Attempt, the original outcome.
+            node_runs = await second.run_store.list_node_runs(record.run_id)
+            assert [n.node_run_id for n in node_runs] == [record.node_run_id]
+            attempts = await second.run_store.list_attempts(record.node_run_id)
+            assert len(attempts) == 1
+            assert attempts[0].result == {"ok": True}
+        finally:
+            await second.aclose()
+
+    async def test_a_live_claim_survives_restart_and_duplicate_delivery_refuses(self, tmp_path):
+        state_db = tmp_path / "state.db"
+        first = await wire_canonical_rsi(workspace_id=WS, actor=ACTOR, state_db=state_db)
+        await first.backlog_store.create_item(
+            workspace_id=WS, title="the only work", actor=ACTOR, item_id="eng-9"
+        )
+        sourced = await first.work_source.next_objective(actor=ACTOR, workspace_id=WS)
+        assert sourced is not None and sourced.item_id == "eng-9"
+        await first.aclose()
+
+        second = await wire_canonical_rsi(workspace_id=WS, actor=ACTOR, state_db=state_db)
+        try:
+            # The claim is durable and still live: the restarted delivery finds
+            # nothing claimable, and the first campaign's claim is untouched.
+            assert await second.work_source.next_objective(actor=ACTOR, workspace_id=WS) is None
+            active = await second.backlog_store.active_claim("eng-9")
+            assert active is not None
+            assert active.claim_id == sourced.claim_id
+            assert active.claimed_by == ACTOR
+        finally:
+            await second.aclose()
+
+
+async def _return_value(value: object) -> object:
+    return value
 
 
 class TestClaimedWorkIdentityOnCanonicalRuns:
