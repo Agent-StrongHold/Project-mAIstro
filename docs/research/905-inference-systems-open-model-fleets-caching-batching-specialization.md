@@ -2,8 +2,10 @@
 
 Epic: #905. Initiative: #879. Leaves: #934 (M8-F1, dispositioned in
 [934-heterogeneous-fleet-benchmark.md](934-heterogeneous-fleet-benchmark.md)),
-#935 (M8-F2, already dispositioned in
-[935-cross-agent-batching-kv-reuse.md](935-cross-agent-batching-kv-reuse.md)).
+#935 (M8-F2, dispositioned in
+[935-cross-agent-batching-kv-reuse.md](935-cross-agent-batching-kv-reuse.md)),
+and #2121 (M8-F3, dispositioned in
+[2121-gpu-rental-arbitrage.md](2121-gpu-rental-arbitrage.md)).
 
 ## Hypothesis
 
@@ -258,6 +260,42 @@ resilience substrate's fleet primitives (`RateLimitCoordinator`,
 *joining* primitives, not building new authorities. This change adds no
 product code, no flag, no cache, no engine, and no second model-serving
 path.
+
+## Family closeout (#2964)
+
+All three scoped leaves have artifact links in the [research index](README.md).
+The seam inventory and probe counts above are historical at their named heads,
+not a new scan. Each leaf supplies its hypothesis, real seam, baseline, metrics,
+procedure, trust boundary, and limitations; none supplies real hardware adoption
+evidence. Retain these terminal research dispositions:
+
+| Leaf | Disposition | Reassessment trigger |
+|---|---|---|
+| [#934 heterogeneous fleet](934-heterogeneous-fleet-benchmark.md#disposition) | WATCH | Replay recorded Invocations on real infrastructure at a fixed quality budget, confirming cost/resilience gains and measured hardware utilization; report realistic fleet sizes and outage behavior. |
+| [#935 batching / KV / caching](935-cross-agent-batching-kv-reuse.md#disposition) | WATCH | A governed-seam experiment shows cost/throughput gains with zero cross-Workspace and stale serves and bounded p95 regression; cover or explicitly scope out remaining direct-egress debt. |
+| [#2121 GPU rental](2121-gpu-rental-arbitrage.md#disposition) | WATCH | Explicit operator approval and capped budget, verified offers, and observed acceptance on at least three GPU classes, including preemption and billing failures. NO-GO for rental, deposit, or spending remains unchanged. |
+
+Operational estimates are bounded by the artifacts, not invented: #934 models a
+serial local executor and counts capacity required to match hosted throughput;
+#935 counts identity/invalidation dimensions and held-delivery tail drag; #2121
+prices rental minima, storage, egress, warmup, and preemption. Real accelerator
+memory/utilization, deployment upkeep, invalidation burden, and supervising-hour
+cost remain deferred to the respective real experiment because no hardware was
+measured. Neither zero overhead nor a new required CI job is assumed.
+
+The [B/F reconciliation](900-adaptive-model-routing-escalation-economics.md#contract-closeout-and-cross-family-reconciliation-2964)
+records shared baselines (#914/#934), escalation accounting (#915/#934), the
+fan-out/batching latency tension (#917/#935), prompt-sensitive cache identity
+(#919/#935), and why #2121's simulation cannot graduate #934. It also reconciles
+newer Decision Engine support with historical telemetry claims. No leaf gains a
+second scheduler or egress path: execution remains
+`Goal -> Graph -> Run -> NodeRun -> Attempt`, and any future experiment must keep
+each actual model call within an authorized Binding and recorded Invocation. Provider-side batching or
+caching behind that boundary is a future experiment, not intrinsically a second
+authority and not authorized by this closeout.
+
+This is documentation closeout only: it neither closes GitHub child chains nor
+satisfies another slice's program-wide audit. No GRADUATE result is asserted.
 
 ## Disposition
 
