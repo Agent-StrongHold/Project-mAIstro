@@ -38,6 +38,14 @@ class AgentIdentity:
     memory_config: dict[str, Any] = field(default_factory=dict)
     phases: tuple[dict[str, Any], ...] = ()
 
+    # Wallet economy (#2889 slice 2): the subagent's own money principal and
+    # the fingerprint of its Lightning key derivation position (ADR-021 path;
+    # the key material itself is the Lightning node's, #2888). The two axes
+    # of one grant travel together — `maistro.agents.wallet_spawn.
+    # scope_agent_coin_ledger` refuses a half grant at roster build.
+    wallet_principal_id: str = ""
+    lightning_key_fingerprint: str = ""
+
     provenance: str = "user"
     ai_reviewed: bool = False
     ai_review_clean: bool = False

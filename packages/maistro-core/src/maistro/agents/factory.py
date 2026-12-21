@@ -31,6 +31,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from maistro.agents.base import Agent
 from maistro.agents.strategies.direct import DirectStrategy
+from maistro.agents.wallet_spawn import scope_agent_coin_ledger
 from maistro.runs.task_kinds import DIRECT_SUBMISSION_AGENT, GOAL_RECONCILIATION_AGENT
 from maistro.types.agent import AgentIdentity
 from maistro.types.errors import ConfigError
@@ -342,6 +343,14 @@ def _register_custom_strategies() -> None:
 def _instantiate(identity: AgentIdentity, *, agent_resolver: Any = None, **deps: Any) -> Agent:
     strategy = _build_strategy(identity)
     tool_executor = deps.pop("tool_executor", None)
+    coin_ledger = deps.get("coin_ledger")
+    if coin_ledger is not None:
+        # Wallet economy (#2889 slice 2): a subagent identity sees only the
+        # wallet of the principal it names; identities that name none — every
+        # roster root and maistro — keep the raw ledger. A half grant (money
+        # axis without the identity axis, or the reverse) is refused here,
+        # before the agent ever runs.
+        deps["coin_ledger"] = scope_agent_coin_ledger(coin_ledger, identity)
     return Agent(
         identity=identity,
         strategy=strategy,
@@ -647,7 +656,9 @@ async def create_agents(
         db_agents = await _load_agents_from_db(sa_engine, prompt_manager, deps)
         if db_agents is not None:
             _register_delegation_capabilities(db_agents, a2a_delegator)
-            _wire_agent_runtime_extensions(db_agents, llm=llm, prompt_manager=prompt_manager)
+            _wire_agent_runtime_extensions(
+                db_agents, llm=llm, prompt_manager=prompt_manager, coin_ledger=coin_ledger
+            )
             return db_agents
 
     agents_path = Path(agents_dir)
@@ -681,7 +692,9 @@ async def create_agents(
         logger.warning("No agents loaded from %s", agents_dir)
 
     _register_delegation_capabilities(agents, a2a_delegator)
-    _wire_agent_runtime_extensions(agents, llm=llm, prompt_manager=prompt_manager)
+    _wire_agent_runtime_extensions(
+        agents, llm=llm, prompt_manager=prompt_manager, coin_ledger=coin_ledger
+    )
     return agents
 
 
@@ -690,8 +703,11 @@ def _wire_agent_runtime_extensions(
     *,
     llm: Any,
     prompt_manager: Any,
+    coin_ledger: Any = None,
 ) -> None:
     """Attach auditor/feedback/spawner/store/tournament onto the live roster (#2312)."""
     from maistro.agents.wiring import wire_agent_implementations
 
-    wire_agent_implementations(agents, llm=llm, prompt_manager=prompt_manager)
+    wire_agent_implementations(
+        agents, llm=llm, prompt_manager=prompt_manager, coin_ledger=coin_ledger
+    )
