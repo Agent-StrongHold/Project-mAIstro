@@ -90,6 +90,7 @@ def test_active_authority_is_accepted(target_status: Status) -> None:
         key=str,
     ),
 )
+@pytest.mark.ac("SPEC-122026-a002/AC-1")
 def test_inactive_authority_is_refused(target_status: Status) -> None:
     target = _doc("ADR-002", target_status)
     source = _doc("ADR-001", Status.ACCEPTED, substrate=[_ref("ADR-002")])
@@ -112,6 +113,7 @@ def test_a_proposed_source_may_rest_on_a_proposed_decision() -> None:
 
 @pytest.mark.parametrize("source_status", sorted(Status, key=str))
 @pytest.mark.parametrize("target_status", sorted(Status, key=str))
+@pytest.mark.ac("SPEC-122026-a002/AC-1")
 def test_only_active_sources_claim_live_authority(
     source_status: Status, target_status: Status
 ) -> None:

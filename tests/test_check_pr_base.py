@@ -64,12 +64,18 @@ def test_develop_is_the_clean_base(gate) -> None:
     assert gate.check("develop") == []
 
 
+@pytest.mark.ac("SPEC-122026-a002/AC-6")
+
+
 def test_main_without_the_release_label_fails(gate) -> None:
     """The #383 defect, enforced: the default `main` base is not policy."""
     problems = gate.check("main", labels=[])
 
     assert len(problems) == 1
     assert "release" in problems[0] and "develop" in problems[0]
+
+
+@pytest.mark.ac("SPEC-122026-a002/AC-6")
 
 
 def test_main_with_the_release_label_is_the_authorized_promotion(gate) -> None:
@@ -79,6 +85,9 @@ def test_main_with_the_release_label_is_the_authorized_promotion(gate) -> None:
 def test_a_stacked_topic_base_is_allowed(gate) -> None:
     assert gate.check("feat/anything") == []
     assert gate.check("bug/fix-thing") == []
+
+
+@pytest.mark.ac("SPEC-122026-a002/AC-6")
 
 
 def test_the_retired_integration_tier_fails(gate) -> None:

@@ -82,6 +82,8 @@ class TestTheThreeOfflineRules:
         )
         assert gate.audit(rules, ROWS) == []
 
+    @pytest.mark.ac("SPEC-122026-a002/AC-5")
+
     def test_a_required_name_matching_no_job_is_named(self, gate):
         """The failure this gate exists for: a job is renamed, the protection
         rule keeps the old string, and it silently stops requiring anything."""
@@ -150,6 +152,7 @@ class TestTheThreeOfflineRules:
 
 
 class TestTheShippedRuleset:
+    @pytest.mark.ac("SPEC-122026-a002/AC-5")
     def test_the_shipped_ruleset_agrees_with_the_live_workflows(self, gate):
         """The gate over the real thing — this is what `ci.yml` runs."""
         assert gate.main([]) == 0
