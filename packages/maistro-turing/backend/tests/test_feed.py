@@ -67,3 +67,27 @@ def test_pagination_and_kind_filter(turing_service_client, authed_client):
 
 def test_missing_artifact_404(authed_client):
     assert authed_client.get("/v1/feed/does-not-exist").status_code == 404
+
+
+def test_feed_query_bounds_unknown_kind_and_value_error_400(turing_service_client, authed_client):
+    # Default limit=20 and offset=0, exact boundary values accepted, out-of-range rejected with 422.
+    default_body = authed_client.get("/v1/feed").json()
+    assert default_body["offset"] == 0
+    assert default_body["limit"] == 20
+    assert authed_client.get("/v1/feed", params={"offset": -1}).status_code == 422
+    assert authed_client.get("/v1/feed", params={"limit": 0}).status_code == 422
+    assert authed_client.get("/v1/feed", params={"limit": 1}).status_code == 200
+    assert authed_client.get("/v1/feed", params={"limit": 100}).status_code == 200
+    assert authed_client.get("/v1/feed", params={"limit": 101}).status_code == 422
+
+    # Unknown kind on GET returns 400.
+    bad_kind = authed_client.get("/v1/feed", params={"kind": "bogus"})
+    assert bad_kind.status_code == 400
+    assert "unknown kind: bogus" in bad_kind.json()["detail"]
+
+    # ValueError from state write seam (e.g., oversized title) returns 400.
+    too_big = turing_service_client.post(
+        "/v1/feed",
+        json={"kind": "blog", "title": "x" * 10_000, "body": "ok"},
+    )
+    assert too_big.status_code == 400

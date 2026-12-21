@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import inspect
 import sys
 from dataclasses import dataclass
 from typing import Any
 
 import pytest
 
-from maistro.agents.strategies.direct import DirectStrategy
+from maistro.agents.strategies.direct import (
+    DirectStrategy,
+    _counted,
+    _redact_response,
+    _warden_blocked_response,
+)
 from maistro.testing.faux_provider import FauxProvider, FauxResponse
 
 
@@ -189,3 +195,51 @@ async def test_reason_pii_filter_import_error_passes_through_unredacted(
         del sys.modules[modname]
 
     assert result.response == "Contact me at someone@example.com please"
+
+
+@pytest.mark.asyncio
+async def test_direct_strategy_mutation_contracts(
+    messages: list[dict[str, Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    # L26 & L121 keyword-only parameters (*, vs /,)
+    assert (
+        inspect.signature(_warden_blocked_response).parameters["input_tokens"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(DirectStrategy.reason).parameters["trace"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # L79 _counted(None) == (0, 0, 0) & L80 _counted((10, 20)) == (10, 20, 1)
+    assert _counted(None) == (0, 0, 0)
+    assert _counted((10, 20)) == (10, 20, 1)
+
+    # L60 if pii_matches: logs info ONLY when PII is redacted, NOT on clean text
+    caplog.set_level("INFO", logger="maistro.strategy.direct")
+    caplog.clear()
+    assert _redact_response("totally clean response") == "totally clean response"
+    assert "DirectStrategy PII redacted" not in caplog.text
+    caplog.clear()
+    redacted = _redact_response("email me at user@example.com")
+    assert "user@example.com" not in redacted
+    assert "DirectStrategy PII redacted" in caplog.text
+
+    # L131 choices[0] vs choices[-1]: multi-choice response selects first choice
+    class _MultiChoiceLLM:
+        async def complete(
+            self, messages: list[dict[str, Any]], model: str, **kwargs: Any
+        ) -> dict[str, Any]:
+            return {
+                "choices": [
+                    {"message": {"content": "first-choice"}},
+                    {"message": {"content": "second-choice"}},
+                ],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 7},
+            }
+
+    res = await DirectStrategy().reason(messages, "m", _MultiChoiceLLM())  # type: ignore[arg-type]
+    assert res.response == "first-choice"
+    assert res.input_tokens == 5
+    assert res.output_tokens == 7
+    assert res.usage_reported_calls == 1

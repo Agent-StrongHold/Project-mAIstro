@@ -436,13 +436,17 @@ test("drives the durable controls through the revision-checked wire contract", a
   ).toHaveText("first note");
 
   // Add.
-  await page.getByLabel("Add widget module").selectOption("note");
   await page.getByTestId("home-add-widget").click();
+  await page.getByRole("menuitem", { name: "Note", exact: true }).click();
   await expect(page.getByTestId("composition-instance").filter({ hasText: "Note" })).toHaveCount(2);
 
-  // Configure the new note.
+  // Configure the new note (Home auto-opens the editor for newly added notes,
+  // or it can be opened via the widget overflow menu).
   const noteInstance = page.getByTestId("composition-instance").filter({ hasText: "Note" }).last();
-  await noteInstance.getByRole("button", { name: "Configure" }).click();
+  if ((await noteInstance.getByLabel("Note text").count()) === 0) {
+    await noteInstance.getByRole("button", { name: /^More actions for / }).click();
+    await page.getByRole("menuitem", { name: "Configure", exact: true }).click();
+  }
   await noteInstance.getByLabel("Note text").fill("composed by the browser");
   await noteInstance.getByRole("button", { name: "Save" }).click();
   await expect(noteInstance.getByLabel("Note text")).toHaveCount(0);
@@ -453,17 +457,19 @@ test("drives the durable controls through the revision-checked wire contract", a
   // Move the second goal card ahead of the first.
   await page
     .locator("[data-instance-id='wi-goal-b']")
-    .getByRole("button", { name: "↑", exact: true })
+    .getByRole("button", { name: /^More actions for / })
     .click();
+  await page.getByRole("menuitem", { name: "Move earlier", exact: true }).click();
   await expect
     .poll(async () => (await instanceIds(page))[0])
     .toBe("wi-goal-b");
 
-  // Widen it (the closed size set toggles 1 -> 2; the button then reads Shrink).
+  // Widen it (the closed size set toggles 1 -> 2; the menu item then reads Shrink width).
   await page
     .locator("[data-instance-id='wi-goal-b']")
-    .getByRole("button", { name: "Widen", exact: true })
+    .getByRole("button", { name: /^More actions for / })
     .click();
+  await page.getByRole("menuitem", { name: "Widen", exact: true }).click();
 
   // Pin it (the control's accessible name carries the widget title).
   await page
@@ -474,8 +480,9 @@ test("drives the durable controls through the revision-checked wire contract", a
   // Remove one duplicate.
   await page
     .locator("[data-instance-id='wi-backlog-dup-2']")
-    .getByRole("button", { name: "Remove", exact: true })
+    .getByRole("button", { name: /^More actions for / })
     .click();
+  await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
   await expect(page.locator("[data-instance-id='wi-backlog-dup-2']")).toHaveCount(0);
 
   // The wire contract: every control carried its revision; the add carried
@@ -523,7 +530,8 @@ test("a stale revision gets the conflict answer and a re-sync, never a silent ov
   await assertHomeRendered(page);
 
   const note = page.locator("[data-instance-id='wi-note-1']");
-  await note.getByRole("button", { name: "Configure" }).click();
+  await note.getByRole("button", { name: /^More actions for / }).click();
+  await page.getByRole("menuitem", { name: "Configure", exact: true }).click();
   await note.getByLabel("Note text").fill("should be refused");
   await note.getByRole("button", { name: "Save" }).click();
 

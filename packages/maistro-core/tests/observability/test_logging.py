@@ -122,3 +122,17 @@ def test_configure_logging_installs_the_stdlib_correlation_formatter() -> None:
         assert "run_id=r-wired" in stream.getvalue()
     finally:
         root.handlers = saved
+
+
+def test_configure_logging_defaults_level_and_cache_flag() -> None:
+    # Default call: debug=False, json_output=True, cache_logger_on_first_use=True
+    configure_logging()
+    cfg = structlog.get_config()
+    assert "JSONRenderer" in [type(p).__name__ for p in cfg["processors"]]
+    assert cfg["cache_logger_on_first_use"] is True
+    # debug=False sets filtering wrapper min level to WARNING (30), NOT DEBUG (10)
+    assert cfg["wrapper_class"] is structlog.make_filtering_bound_logger(logging.WARNING)
+
+    configure_logging(debug=True)
+    cfg_debug = structlog.get_config()
+    assert cfg_debug["wrapper_class"] is structlog.make_filtering_bound_logger(logging.DEBUG)

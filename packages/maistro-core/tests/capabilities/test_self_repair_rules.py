@@ -121,3 +121,29 @@ def test_multiple_problems_yield_multiple_proposals() -> None:
     )
     resources = sorted(p.resource for p in diagnose(health))
     assert resources == ["docker:a", "service:svc"]
+
+
+def test_lexicographically_higher_nonmatching_states_and_falsy_nonbool_storage_are_ignored() -> (
+    None
+):
+    health = _health(
+        docker=ResourceHealth("ok", {"containers": [{"name": "c1", "state": "zzz-unknown"}]}),
+        services=ResourceHealth("ok", {"units": [{"name": "u1", "status": "running"}]}),
+        storage=ResourceHealth(
+            "ok", {"pools": [{"name": "p1", "healthy": 0}, {"name": "p2", "healthy": -1}]}
+        ),
+    )
+    assert diagnose(health) == []
+
+
+def test_undiagnosed_check_uses_value_equality_above_small_int_cache() -> None:
+    containers = [{"name": f"c{i}", "state": "unhealthy"} for i in range(260)]
+    health = _health(
+        docker=ResourceHealth("degraded", {"containers": containers}),
+        custom=ResourceHealth("degraded", {}),
+    )
+    proposals = diagnose(health)
+    assert len(proposals) == 261
+    assert proposals[-1].resource == "custom"
+    assert proposals[-1].symptom == "undiagnosed"
+    assert proposals[-1].recognized is False

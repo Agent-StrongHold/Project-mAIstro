@@ -34,7 +34,7 @@ temperature/top_p/top_k (and partially max_tokens) — and typically *reject* an
 explicit temperature outright. Non-reasoning models (the `code` group's Mistral
 models today) still take temperature. Both fields are carried on the genome; the
 LLM callable sends whichever is set, preferring ``reasoning_effort`` — see
-``maistro_bootstrap.builders.responses_callable.LiteLLMCallable``.
+``maistro.builders.responses_callable.LiteLLMCallable``.
 """
 
 from __future__ import annotations

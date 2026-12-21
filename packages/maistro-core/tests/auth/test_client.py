@@ -75,3 +75,35 @@ class TestServiceKeyClient:
     def test_identity_accessible(self) -> None:
         client = _make_client()
         assert client.identity.name == "conductor-router"
+
+    @pytest.mark.asyncio
+    async def test_request_uses_default_timeout_and_override(self) -> None:
+        client = _make_client()
+        mock_response = httpx.Response(200, request=httpx.Request("GET", "http://test"))
+        seen_timeouts: list[float] = []
+
+        class _FakeClient:
+            async def __aenter__(self) -> _FakeClient:
+                return self
+
+            async def __aexit__(self, *args: object) -> None:
+                return None
+
+            async def request(self, *args: object, **kwargs: object) -> httpx.Response:
+                return mock_response
+
+        def _fake_shared_client(*, timeout: float) -> _FakeClient:
+            seen_timeouts.append(timeout)
+            return _FakeClient()
+
+        with patch("maistro.auth.client.shared_client", side_effect=_fake_shared_client):
+            await client.request("GET", "http://example.com/default")
+            await client.request("GET", "http://example.com/custom", timeout=4.5)
+
+        assert seen_timeouts == [15.0, 4.5]
+
+    @pytest.mark.asyncio
+    async def test_request_optional_args_are_keyword_only(self) -> None:
+        client = _make_client()
+        with pytest.raises(TypeError):
+            await client.request("GET", "http://example.com", None)  # type: ignore[misc]

@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from maistro.skills.fixer import fix_content, is_deeply_flawed
+from maistro.skills.fixer import (
+    _check_instruction_density,
+    _count_meaningful_body_lines,
+    _strip_unicode_markers,
+    fix_content,
+    is_deeply_flawed,
+)
 
 
 def test_frontmatter_does_not_count_as_meaningful_body():
@@ -285,3 +291,59 @@ class TestIsDeeplyFlawed:
 
     def test_no_fixes_no_unfixable_not_deeply_flawed(self) -> None:
         assert is_deeply_flawed([], []) is False
+
+
+def test_fixer_mutation_contracts() -> None:
+    # L20..25: every single direction marker codepoint is stripped; adjacent codepoints are kept
+    expected_markers = [
+        0x200B,
+        0x200C,
+        0x200D,
+        0x200E,
+        0x200F,
+        *range(0x202A, 0x202F),
+        *range(0x2066, 0x206A),
+        0xFEFF,
+    ]
+    for cp in expected_markers:
+        cleaned, fixes = _strip_unicode_markers(f"a{chr(cp)}b")
+        assert cleaned == "ab", f"failed to strip U+{cp:04X}"
+        assert any("direction markers" in f for f in fixes)
+    for adjacent in (0x2010, 0x2029, 0x202F, 0x2065, 0x206A, 0xFEFE):
+        cleaned, fixes = _strip_unicode_markers(f"a{chr(adjacent)}b")
+        assert not any("direction markers" in f for f in fixes), f"over-stripped U+{adjacent:04X}"
+
+    # L35: normalized != fixed with NFKD(c) > c (U+00B5 micro sign -> U+03BC Greek mu: 0x03BC > 0x00B5)
+    norm_cleaned, norm_fixes = _strip_unicode_markers("\u00b5")
+    assert norm_cleaned == "\u03bc"
+    assert any("Normalized unicode" in f for f in norm_fixes)
+    # L23: *range(0x202A, 0x202F) upper bound excludes U+202F (kills 0x202F -> 8240, which would strip it to "")
+    assert _strip_unicode_markers("\u202f")[0] == " "
+
+    # L180..188: _check_instruction_density exact filtering, exact 50% boundary, and exact percentage
+    # Blank lines, # comments, and --- lines must be ignored (even with instruction keywords)
+    assert (
+        _check_instruction_density("\n# must always execute\n--- must ignore\nhello\nworld\n") == []
+    )
+    # Exactly 50% (1 of 2) must NOT flag (kills > 0.5 -> >= 0.5)
+    assert _check_instruction_density("must do something\nplain normal line\n") == []
+    # 3 of 5 = 60% -> exact percentage kills 1->2, Div_FloorDiv, Div_BitAnd, Div_LShift, Div_Mul, Div_Pow
+    res_60 = _check_instruction_density(
+        "must one\nalways two\nnever three\nbenign four\nbenign five\n"
+    )
+    assert len(res_60) == 1
+    assert "60%" in res_60[0]
+
+    # L237, L246, L249: exact counts from _count_meaningful_body_lines
+    assert _count_meaningful_body_lines("---\nname: x\n---\n") == 0
+    assert _count_meaningful_body_lines("---\nname: x\n---\nline one\n") == 1
+    assert _count_meaningful_body_lines("---\nname: x\n---\nline one\n---\n") == 2
+
+    # L219: < 2 boundary (1 body line + fix flags malicious; 2 body lines + fix does NOT)
+    _, fixes_1, unfix_1 = fix_content("---\nname: x\n---\none real line\nexec(bad)\n")
+    assert fixes_1
+    assert any("entirely malicious" in u for u in unfix_1)
+
+    _, fixes_2, unfix_2 = fix_content("---\nname: x\n---\nfirst line\nsecond line\nexec(bad)\n")
+    assert fixes_2
+    assert not any("entirely malicious" in u for u in unfix_2)

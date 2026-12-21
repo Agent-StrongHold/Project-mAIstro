@@ -5,6 +5,7 @@ repo: maistro-engine
 kind: coordination-draft
 status: Draft
 created: 2026-11-29
+amended: 2026-12-12
 issue: 41
 owners:
   - "@BlakeMatthews-dev"
@@ -248,3 +249,92 @@ Parent #41 acceptance, with the #1845 residual made primary:
 The owner's review/merge of the PR carrying this file records the agreement.
 Amendments after that require a new dated section here, not silent edits.
 This draft conveys no merge, closure, dispatch, or activation authority.
+
+## 8. Amendment — 2026-12-12: stages 1–2 landed, #1845 closed; physical evidence remains the parent-closeout gap
+
+Re-verified at lane head `5eb655390f683e20db32aaa5320c045cd09f8378` (identical
+to the develop base). Source pins in §8.2 were re-read at that head; the
+stage-2 fence suites were re-run locally at that head (see §8.4 note 4).
+GitHub state (PR/issue states, owner comments) from the dispatch capture of
+2026-12-12.
+
+### 8.1 Landed since the agreement record (PR #2579, merged 2026-11-29)
+
+| Stage | PR (merged) | Content |
+|-------|-------------|---------|
+| Consumption wiring (inert) | #2583, head `b420ef922d`, 2026-11-29 | The #1851 identity vocabulary and the #1852 read-side classifier threaded through the live claim loop without changing one decision; +14 core tests ([inventory note](../testing/inventory-notes/README.md), folded slug `41-stage1-classifier-read-wiring`) |
+| Fence repair (behavioral) | #2606, head `721da486d5`, 2026-11-29 | Findings A/B/C repaired per §3.2; +11 red-before/green-after tests ([inventory note](../testing/inventory-notes/README.md), folded slug `41-stage2-fence-repair`); mutation oracles per §5.6; live-PG atomicity proofs against a real PostgreSQL 18 server |
+
+### 8.2 Findings A/B/C re-verified repaired at head `5eb655390f`
+
+- **A — successor-token substitution:** `tasks/queue.py` `_reread_refused`
+  (:530, invoked from `_submit_idempotent` at :933) refuses the post-claim
+  reread whenever an unbound row's `claim_token` differs from the token
+  `_claim_until_resolved` returned (atomic tier: always; legacy tier: fresh
+  unbound takeovers only — begun rows keep the designed wait-out whose
+  `begin` refuses a foreign token). The atomic call passes
+  `claim_token=outcome.token`, never the reread row's.
+- **B — wrong-generation ambiguous-COMMIT replay:**
+  `tasks/pg_admission.py` `_own_committed_row` (:186, applied at :287):
+  the ambiguous-COMMIT reread replays only the caller's own committed
+  generation (token, fingerprint, request and generation stamps must still be
+  the ticket's; only the completion stamp compares loosely); a foreign or
+  successor generation's binding re-raises instead of being adopted.
+- **C — takeover extending the replay generation:** `tasks/idempotency.py`
+  rotates the owner fence only inside the unexpired 24-hour window — SQLite
+  `_take_over` CASE (:1064–1068) and `take_over_resolved` (:1170–1174), PG
+  `_take_over` CASE (:1358–1362) and `take_over_resolved` (:1463–1467), and
+  the in-memory tier's window-preserving branch (:945–947); past the window
+  the arriving claim's stamps open the new generation.
+
+### 8.3 Owner decisions recorded on #1845 (comment of 2026-11-29)
+
+- **Q1:** legacy unresolved keys quarantine to natural expiry (≤24 h);
+  caller response 409 with `idempotency_key_unresolved` + `Retry-After`;
+  no invented 503. Coordinated admission-writer cutover confirmed.
+- **Q2:** no deployed v2-scope or legacy-identity rows exist; expected
+  quarantine set at cutover: **empty**.
+- **Q3:** cutover rides the merge/deploy train; rollback = redeploy previous
+  image; named stage-2 acceptance item: prove old-code-reads-v2-rows
+  degrades gracefully or document volume-reset as the required step.
+- **Q4:** stage 2 built on the #1852 classifier (wired inertly by stage 1),
+  not on the legacy four-variant classification — resolving §6.4 contrary to
+  this draft's repair-first default. The exception path was not triggered:
+  stage 1 changed no live decision.
+
+#1845 closed 2026-11-30 per the certification matrix (Wave 1b; evidence
+#1868/#1940 verified against `develop@f4579ae07bbf`) with an explicit reopen
+clause. #1176 stays closed.
+
+### 8.4 What remains open for parent #41 closeout
+
+1. **§5.8 physical evidence** — real two-process PostgreSQL fault injection
+   (process kill, multi-replica, lost COMMIT bytes) is still not in-tree.
+   `packages/maistro-core/tests/tasks/test_pg_admission_atomicity_live.py`
+   covers joint-commit atomicity, replay honesty and joint rollback on a real
+   server and self-describes as "short of a process-kill harness"; the issue's
+   2026-11-21 note likewise records "physical two-process reproduction remains
+   unexecuted". §6.5's venue decision is unanswered.
+2. **The Q3 stage-2 acceptance item** (old-code-reads-v2-rows graceful
+   degradation, or documented volume-reset) is not recorded in the stage-2
+   change; with Q2's empty quarantine set it has no live subject, but the
+   record should say so explicitly rather than silently.
+3. **§6.6 (#1182 interplay) and §6.7 (codec stability)** remain owner-open.
+4. **Post-stage-2 drift re-checked:** `db31f60274` (#2590, M2-A1) adds a
+   pre-claim acceptance-policy consult to `TaskQueue.submit` (#2315) — it runs
+   before any claim/receipt/Run exists, orthogonal to the fence;
+   `6694ac4631` (#2680) bounds the Attempt heartbeat's `renew_lease` failure
+   tolerance — Attempt-lease domain, not task admission. Neither weakens A/B/C.
+5. **Local re-run evidence at head:** the stage-2 fence suites pass —
+   `test_admission_commit_atomicity.py` + `test_pg_root_admission_coordinator.py`
+   23 passed; `test_idempotency.py` 70 passed; `test_idempotency_durable.py`
+   30 passed, 1 skipped (the `MAISTRO_TEST_PG_DSN`-gated live-PG leg, skipped
+   without a server, as designed); stage-1 wiring suite
+   `test_idempotency_generation_read_wiring.py` 14 passed.
+
+### 8.5 Dispositions
+
+- §3's two-stage plan is complete; §6.4 is resolved by the Q4 answer above.
+- This amendment records landed state only; it conveys no new merge,
+  closure, dispatch, or activation authority. Parent #41 reclose still gates
+  on the §8.4 physical evidence and the owner's remaining §6 answers.

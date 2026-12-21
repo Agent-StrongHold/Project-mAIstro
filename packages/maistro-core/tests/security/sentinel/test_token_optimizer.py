@@ -51,3 +51,20 @@ class TestOptimizeResult:
         result = "not json " * 1000
         optimized = optimize_result(result, tool_name="my_tool")
         assert optimized.endswith(TRUNCATION_MARKER)
+
+    def test_exact_4000_char_limit_and_exact_4000_char_compacted_json(self) -> None:
+        # Pin the exact 4000-character threshold (kills 4000 -> 3999 / 4001)
+        exact_plain = "a" * 4000
+        assert optimize_result(exact_plain) == exact_plain
+        over_plain = "a" * 4001
+        assert len(optimize_result(over_plain)) == 4000
+        assert optimize_result(over_plain).endswith(TRUNCATION_MARKER)
+
+        # Pretty JSON > 4000 chars whose compact form is EXACTLY 4000 chars is returned un-truncated
+        # (kills len(compact) <= MAX_RESULT_LENGTH -> <)
+        data = {"k": "v" * 3992}
+        compact = json.dumps(data, separators=(",", ":"))
+        assert len(compact) == 4000
+        pretty = json.dumps(data, indent=4)
+        assert len(pretty) > 4000
+        assert optimize_result(pretty) == compact

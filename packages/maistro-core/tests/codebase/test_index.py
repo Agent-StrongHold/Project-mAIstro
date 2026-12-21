@@ -45,3 +45,23 @@ async def test_modules_importing_finds_consumers_of_concrete_store() -> None:
     report = await InMemoryCodeStructureIndex().build(str(FIXTURES_ROOT))
     consumers = {mod.module_path for mod in report.modules_importing("impls.concrete_store")}
     assert consumers == {"impls.bad_impl"}
+
+
+@pytest.mark.asyncio
+async def test_build_strips_init_preserves_lex_smaller_stems_and_continues_past_skipped_dirs(
+    tmp_path: Path,
+) -> None:
+    # 4-level __init__.py kills every index/slice/not/is mutant on _module_path_for
+    pkg = tmp_path / "a" / "b" / "c"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("x = 1\n", encoding="utf-8")
+    # Stem lexicographically < "__init__" ("AAA" < "__init__") kills Eq_Lt and Eq_LtE
+    (pkg / "AAA.py").write_text("y = 2\n", encoding="utf-8")
+    # Skipped dir sorts BEFORE "z_real.py" ('.' < 'z') -> kills continue->break on L30
+    git_dir = tmp_path / ".git"
+    git_dir.mkdir()
+    (git_dir / "ignored.py").write_text("z = 3\n", encoding="utf-8")
+    (tmp_path / "z_real.py").write_text("w = 4\n", encoding="utf-8")
+
+    report = await InMemoryCodeStructureIndex().build(str(tmp_path))
+    assert {m.module_path for m in report.modules} == {"a.b.c", "a.b.c.AAA", "z_real"}

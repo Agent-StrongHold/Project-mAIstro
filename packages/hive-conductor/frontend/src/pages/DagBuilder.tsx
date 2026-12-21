@@ -677,7 +677,7 @@ export default function DagBuilder() {
 
   return (
     <div style={{ minHeight: "calc(100vh - 60px)" }}>
-      <PageHeader title="DAG Builder" subtitle={`${dags.length} workflows — chain tasks into automated pipelines`} helpHref="/docs#dags" />
+      <PageHeader title="DAG Builder" subtitle={`${dags.length} workflows — chain tasks into automated pipelines`} />
       {loading ? (
         <LoadingSpinner />
       ) : (
@@ -992,12 +992,16 @@ export default function DagBuilder() {
       <Modal open={showCreate} onClose={() => setShowCreate(false)} title="Create DAG Pipeline">
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <div>
-            <label style={lbl}>Name</label>
-            <input value={cName} onChange={(e) => setCName(e.target.value)} style={inp} placeholder="Pipeline name" />
+            <label style={lbl}>
+              Name
+              <input value={cName} onChange={(e) => setCName(e.target.value)} style={inp} placeholder="Pipeline name" />
+            </label>
           </div>
           <div>
-            <label style={lbl}>Description</label>
-            <textarea value={cDesc} onChange={(e) => setCDesc(e.target.value)} rows={3} style={{ ...inp, resize: "vertical" as const }} placeholder="What does this pipeline do?" />
+            <label style={lbl}>
+              Description
+              <textarea value={cDesc} onChange={(e) => setCDesc(e.target.value)} rows={3} style={{ ...inp, resize: "vertical" as const }} placeholder="What does this pipeline do?" />
+            </label>
           </div>
           <div style={{ textAlign: "right", marginTop: 8 }}>
             <button

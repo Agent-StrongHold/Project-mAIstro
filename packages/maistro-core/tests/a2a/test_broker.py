@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -13,6 +15,7 @@ from maistro.a2a import (
     DelegationRefused,
     LocalTransport,
 )
+from maistro.a2a.broker import AgentInvoker, CardResolver, Transport, _tier_rank
 from maistro.agents.catalog import AgentCard, AgentCatalog
 from maistro.security.sentinel.authz_types import Principal
 from maistro.security.sentinel.delegation import (
@@ -504,3 +507,118 @@ async def test_broker_durable_authority_refusal_names_the_host_reason(tmp_path) 
             )
     finally:
         await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_broker_budget_tier_protocol_and_policy_boundaries() -> None:
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+    budget = DelegationBudget(deadline=now + timedelta(minutes=5), token_budget=1, trace_id="tr-1")
+    # Default max_depth == 3, frozen=True, spend decrements by 1 (3 -> 2, not 3 >> 1 == 1)
+    assert budget.max_depth == 3
+    with pytest.raises(FrozenInstanceError):
+        budget.max_depth = 1  # type: ignore[misc]
+    assert budget.spend("worker").max_depth == 2
+
+    # Exact boundaries: max_depth=1 & token_budget=1 pass; negative values & exact deadline fail
+    budget_one = DelegationBudget(
+        deadline=now + timedelta(seconds=1), token_budget=1, trace_id="tr-1", max_depth=1
+    )
+    budget_one.check("worker", now=now)
+    with pytest.raises(DelegationRefused, match="depth exhausted"):
+        DelegationBudget(
+            deadline=now + timedelta(minutes=1), token_budget=10, trace_id="tr-1", max_depth=-1
+        ).check("worker", now=now)
+    with pytest.raises(DelegationRefused, match="deadline passed"):
+        DelegationBudget(deadline=now, token_budget=10, trace_id="tr-1", max_depth=2).check(
+            "worker", now=now
+        )
+    with pytest.raises(DelegationRefused, match="token budget exhausted"):
+        DelegationBudget(
+            deadline=now + timedelta(minutes=1), token_budget=-1, trace_id="tr-1", max_depth=2
+        ).check("worker", now=now)
+
+    # Keyword-only API boundaries
+    assert (
+        inspect.signature(DelegationBudget.check).parameters["now"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(A2ABroker.__init__).parameters["resolver"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(A2ABroker.delegate).parameters["from_agent"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # @runtime_checkable protocols
+    assert isinstance(AgentCatalog(), CardResolver)
+    assert isinstance(_echo_invoker, AgentInvoker)
+    assert isinstance(LocalTransport(_echo_invoker), Transport)
+
+    # Unknown trust tier parses to rank 99
+    assert _tier_rank("not-a-tier") == 99
+
+    # Policy: unknown delegation_mode > "none" raises "unknown delegation_mode" (kills == -> >=)
+    bad_caller = AgentCard(id="c", name="c", trust_tier="t1", delegation_mode="zzz_unknown")
+    less_priv_target = AgentCard(id="t", name="t", trust_tier="t2")
+    with pytest.raises(DelegationRefused, match="unknown delegation_mode"):
+        A2ABroker._enforce_policy(bad_caller, less_priv_target)
+
+    # Policy: delegating from MORE privileged (t1) to LESS privileged (t2) is allowed (kills < -> !=/is not)
+    more_priv_caller = AgentCard(
+        id="c",
+        name="c",
+        trust_tier="t1",
+        delegation_mode="allow_all",
+        tools=("shared", "caller_only"),
+    )
+    target_with_tools = AgentCard(
+        id="t", name="t", trust_tier="t2", tools=("shared", "target_only")
+    )
+    A2ABroker._enforce_policy(more_priv_caller, target_with_tools)
+
+    # Tool intersection (& not |, ^, -) and artifact fallback (artifact="" -> task)
+    catalog = AgentCatalog()
+    catalog.register(more_priv_caller)
+    catalog.register(target_with_tools)
+    captured_meta: dict[str, object] = {}
+    captured_req: list[object] = []
+
+    async def _cap_invoker(task: A2ATask, b: DelegationBudget) -> str:
+        captured_meta.update(task.metadata)
+        return "ok"
+
+    class _AllowAuthority:
+        def authorize(self, request, *, now=None):
+            captured_req.append(request)
+
+            class _Decision:
+                allowed = True
+                reason = ""
+                effective_actions = frozenset({"shared"})
+                grant_ref = "g-1"
+                granted_by = "host"
+
+            return _Decision()
+
+    # Without authority: metadata carries caller.tools & target.tools == ["shared"]
+    plain_broker = A2ABroker(resolver=catalog, local=LocalTransport(_cap_invoker))
+    await plain_broker.delegate(from_agent="c", to="t", task="run-work", budget=_budget())
+    assert captured_meta["delegated_actions"] == ["shared"]
+
+    # With authority and empty artifact: request.artifact falls back to task ("run-work")
+    auth_broker = A2ABroker(
+        resolver=catalog,
+        local=LocalTransport(_cap_invoker),
+        delegation_authority=_AllowAuthority(),
+    )
+    await auth_broker.delegate(
+        from_agent="c",
+        to="t",
+        task="run-work",
+        budget=_budget(),
+        principal=Principal(id="c", kind="agent", roles=(), scopes=(), owner="owner-1"),
+        artifact="",
+    )
+    assert captured_req[0].artifact == "run-work"

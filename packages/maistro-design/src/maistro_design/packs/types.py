@@ -179,6 +179,11 @@ class PackId(StrEnum):
     TRAINING_PROGRAM = "training_program"
     INTERACTIVE = "interactive"
     SMALL_BUSINESS = "small_business"
+    # --- M3-E workshop patterns as data ----------------------------------
+    PLANT_SHOP = "plant_shop"
+    DOG_TRAINING = "dog_training"
+    SOCIAL_MEDIA_WORKSHOP = "social_media_workshop"
+    NOVEL_WORKSHOP = "novel_workshop"
 
 
 class ExecuteBackend(StrEnum):

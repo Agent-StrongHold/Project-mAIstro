@@ -9,10 +9,13 @@ bound that is enforced by the admitter rather than hoped for from the store.
 from __future__ import annotations
 
 import asyncio
+import inspect
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 
+from maistro.agents.intents import IntentRegistry
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.runs.admission import ADMISSION_SOURCE
 from maistro.runs.chat_admission import (
@@ -21,11 +24,14 @@ from maistro.runs.chat_admission import (
     DEFAULT_TURN_NAME,
     DEFERRED_AGENT_SELECTION,
     INTERNAL_FAILURE,
+    MAX_RECORDED_ANSWER_CHARS,
+    MAX_RETAINED_CHAT_RUNS,
     REQUEST_ID_KEY,
     SESSION_ID_KEY,
     TIMEOUT_FAILURE,
     UPSTREAM_FAILURE,
     ChatRunAdmitter,
+    chat_turn_outcome,
     failure_category,
     last_user_message,
 )
@@ -785,3 +791,141 @@ async def test_tracking_a_missing_id_preserves_the_existing_window(spine) -> Non
 
     assert admitter.retained == 1
     assert await runs.get_run(admitted.run_id) is not None
+
+
+async def test_chat_admission_mutation_contracts(spine) -> None:
+    _projects, runs, root = spine
+
+    # L77/L87 exact retention & truncation constants
+    assert MAX_RETAINED_CHAT_RUNS == 500
+    assert MAX_RECORDED_ANSWER_CHARS == 2_000
+
+    # L137/L144 chat_turn_outcome takes choices[0] and exact > MAX_RECORDED_ANSWER_CHARS
+    out_multi = chat_turn_outcome(
+        {
+            "choices": [
+                {"finish_reason": "stop", "message": {"content": "first"}},
+                {"finish_reason": "length", "message": {"content": "last"}},
+            ]
+        }
+    )
+    assert out_multi["answer"] == "first"
+    assert out_multi["finish_reason"] == "stop"
+
+    out_exact = chat_turn_outcome(
+        {"choices": [{"message": {"content": "x" * MAX_RECORDED_ANSWER_CHARS}}]}
+    )
+    assert out_exact["answer_truncated"] is False
+    out_over = chat_turn_outcome(
+        {"choices": [{"message": {"content": "x" * (MAX_RECORDED_ANSWER_CHARS + 1)}}]}
+    )
+    assert out_over["answer_truncated"] is True
+
+    # L151 last_user_message == vs is / >= with fresh non-interned "user" + "zzz"
+    assert (
+        last_user_message(
+            [
+                {"role": "".join(["u", "ser"]), "content": "picked"},
+                {"role": "zzz", "content": "not-user"},
+            ]
+        )
+        == "picked"
+    )
+
+    # L163/L288 keyword-only parameters + L243/L248 @property descriptors
+    assert (
+        inspect.signature(ChatRunAdmitter.__init__).parameters["workspace_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(ChatRunAdmitter.admit).parameters["session_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert isinstance(ChatRunAdmitter.retention, property)
+    assert isinstance(ChatRunAdmitter.sweeper, property)
+
+    # L237 _share_window: same store by `is` (not `==`), exact max_retained (!= vs > / is not)
+    class _EqStore:
+        def __eq__(self, other: object) -> bool:
+            return True
+
+    base_big = ChatRunAdmitter(
+        runs, workspace_id="w1", project_id=root.project_id, max_retained=1000
+    )
+    assert base_big.retention is base_big._retention
+    assert base_big.sweeper is base_big._sweeper
+    # Same max_retained (non-cached int > 256) succeeds (kills != -> is not)
+    same_big = ChatRunAdmitter(
+        runs,
+        workspace_id="w1",
+        project_id=root.project_id,
+        max_retained=int("1000"),
+        share_window_with=base_big,
+    )
+    assert same_big._window is base_big._window
+    # Smaller max_retained on other raises ValueError (kills != -> >)
+    small_other = ChatRunAdmitter(
+        runs, workspace_id="w1", project_id=root.project_id, max_retained=5
+    )
+    with pytest.raises(ValueError, match="same store and max_retained"):
+        ChatRunAdmitter(
+            runs,
+            workspace_id="w1",
+            project_id=root.project_id,
+            max_retained=10,
+            share_window_with=small_other,
+        )
+    # Different store instance that compares == raises ValueError (kills is not -> !=)
+    eq_other = ChatRunAdmitter(
+        _EqStore(),  # type: ignore[arg-type]
+        workspace_id="w1",
+        project_id=root.project_id,
+        max_retained=5,
+    )
+    with pytest.raises(ValueError, match="same store and max_retained"):
+        ChatRunAdmitter(
+            _EqStore(),  # type: ignore[arg-type]
+            workspace_id="w1",
+            project_id=root.project_id,
+            max_retained=5,
+            share_window_with=eq_other,
+        )
+
+    # L318 admit with known intent_hint resolves agent via intents (kills AddNot)
+    intents = IntentRegistry({"coding": "coder_agent"})
+    admitter_i = ChatRunAdmitter(
+        runs, workspace_id="w1", project_id=root.project_id, intents=intents
+    )
+    known_run = await admitter_i.admit(
+        _turn("fix bug"),
+        intent_hint="coding",
+        known_task_types={"coding"},
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    assert known_run.graph.materialize().nodes[0].parameters["to_agent"] == "coder_agent"
+
+    # L417/L419 _validate_tracked_run with fresh non-interned strings + source < CHAT_SOURCE
+    fresh_ws = "".join(["w", "1"])
+    fresh_src = "".join(["ch", "at"])
+    admitter_v = ChatRunAdmitter(runs, workspace_id=fresh_ws, project_id=root.project_id)
+    admitter_v._validate_tracked_run(
+        SimpleNamespace(workspace_id="".join(["w", "1"]), provenance={ADMISSION_SOURCE: fresh_src})  # type: ignore[arg-type]
+    )
+    with pytest.raises(ValueError, match="only chat Runs"):
+        admitter_v._validate_tracked_run(
+            SimpleNamespace(workspace_id="w1", provenance={ADMISSION_SOURCE: "aaa"})  # type: ignore[arg-type]
+        )
+
+    # L461 dispatch_pending shields a RUNNING Run with no Attempts from eviction
+    admitter_dp = ChatRunAdmitter(
+        runs, workspace_id="w1", project_id=root.project_id, max_retained=1
+    )
+    r_shielded = await admitter_dp.admit(
+        _turn("in-flight"), actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+    )
+    await runs.transition_run(r_shielded.run_id, RunStatus.QUEUED)
+    admitter_dp.mark_dispatch_pending(r_shielded.run_id)
+    await runs.transition_run(r_shielded.run_id, RunStatus.RUNNING)
+    await admitter_dp.admit(_turn("second"), actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)
+    assert await runs.get_run(r_shielded.run_id) is not None
+    admitter_dp.release_dispatch_pending(r_shielded.run_id)

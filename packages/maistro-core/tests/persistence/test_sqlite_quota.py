@@ -270,3 +270,78 @@ async def test_record_unreported_is_committed_not_merely_buffered(
     after = await tracker._fetch_usage("anthropic", cycle_key("monthly"))
     assert after["request_count"] == 1
     assert after["unreported_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_sqlite_quota_mutation_contracts(tracker: SqliteQuotaTracker) -> None:
+    # L132 event_id reuse with SMALLER usage tuple kills != -> <
+    await tracker.record_usage("openai", "monthly", 20, 10, event_id="ev-1")
+    with pytest.raises(ValueError, match="reused with different usage"):
+        await tracker.record_usage("openai", "monthly", 5, 10, event_id="ev-1")
+
+    # L146-L149 record_usage when quota_usage row is absent on replay returns 0s
+    await tracker._conn.execute("DELETE FROM quota_usage WHERE provider = 'openai'")
+    await tracker._conn.commit()
+    replay = await tracker.record_usage("openai", "monthly", 20, 10, event_id="ev-1")
+    assert replay == {
+        "provider": "openai",
+        "cycle_key": cycle_key("monthly"),
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0,
+        "request_count": 0,
+    }
+
+    # L216-L219 & L221 _fetch_usage on missing row + row with request_count>0 & unreported_count==0
+    missing = await tracker._fetch_usage("missing", cycle_key("monthly"))
+    assert missing == {
+        "provider": "missing",
+        "cycle_key": cycle_key("monthly"),
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0,
+        "request_count": 0,
+    }
+    await tracker.record_usage("p1", "monthly", 11, 22)
+    fetched_p1 = await tracker._fetch_usage("p1", cycle_key("monthly"))
+    assert fetched_p1 == {
+        "provider": "p1",
+        "cycle_key": cycle_key("monthly"),
+        "input_tokens": 11,
+        "output_tokens": 22,
+        "total_tokens": 33,
+        "request_count": 1,
+    }
+    assert "unreported_count" not in fetched_p1
+
+    # L239 get_usage_pct free_tokens <= 0 boundary (test 1, 0, -1)
+    assert await tracker.get_usage_pct("p1", "monthly", 1) == 33.0
+    assert await tracker.get_usage_pct("p1", "monthly", 0) == 0.0
+    assert await tracker.get_usage_pct("p1", "monthly", -1) == 0.0
+
+    # L267-L274 get_all_usage distinct column values + unreported_count == 0 vs > 0
+    await tracker.record_usage("p1", "monthly", 3, 4)  # total_tokens=40, req=2, unrep=0
+    await tracker.record_usage("p2", "monthly", 7, 9)  # req=1
+    await tracker.record_unreported("p2", "monthly")  # req=2, unrep=1
+    await tracker.record_unreported("p2", "monthly")  # req=3, unrep=2
+    all_rows = await tracker.get_all_usage()
+    assert all_rows == [
+        {
+            "provider": "p1",
+            "cycle_key": cycle_key("monthly"),
+            "input_tokens": 14,
+            "output_tokens": 26,
+            "total_tokens": 40,
+            "request_count": 2,
+        },
+        {
+            "provider": "p2",
+            "cycle_key": cycle_key("monthly"),
+            "input_tokens": 7,
+            "output_tokens": 9,
+            "total_tokens": 16,
+            "request_count": 3,
+            "unreported_count": 2,
+            "usage_complete": False,
+        },
+    ]

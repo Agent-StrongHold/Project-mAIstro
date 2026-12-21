@@ -18,24 +18,34 @@ The shape of the fix is that the caller stops *describing* execution and starts
   holds, and the profile is an argument vector, so there is no shell to
   interpret anything;
 - isolation is attested before a candidate runs, and an unavailable backend is
-  an error rather than a quiet downgrade to the host.
+  an error rather than a quiet downgrade to the host — and since epic #552
+  slice 2, attestation includes ADR-093's autonomous isolation floor: a
+  Tier 3-only host refuses, because a hardened shared-kernel container is not
+  a security boundary for unattended candidate code;
+- model identifiers cross the boundary only through the #309 grammar, validated
+  here at the trust boundary — before any launch mounts gateway credentials —
+  rather than inside the container that already holds them.
 
 Fail closed, everywhere
 -----------------------
 Every default here is the refusing one. No configured root means *nothing* is
 authorized, not everything; an unreadable profile overlay is an error, not an
-empty overlay; unavailable isolation stops the run. That is deliberate: each of
-these has an "unset" state that a deployment reaches by forgetting something,
-and the cost of forgetting must never be a wider grant than the one intended.
+empty overlay; unavailable isolation stops the run; an unvalidatable model
+identifier refuses. That is deliberate: each of these has an "unset" state that
+a deployment reaches by forgetting something, and the cost of forgetting must
+never be a wider grant than the one intended.
 """
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import json
 import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Final
 
 #: The only isolation backend an HTTP-initiated run may use. `LocalSandbox`
@@ -311,8 +321,9 @@ def require_isolation() -> str:
     if not available:
         raise RsiPolicyError(
             "no contained RSI backend is available in this deployment — candidate "
-            f"code must run in an ephemeral runner container, and: {reason}. Until "
-            "then, tools/run_rsi_isolated.sh drives the same contained loop "
+            "code must run in an ephemeral runner container behind ADR-093's "
+            f"Tier 2+ isolation floor, and: {reason}. Until then, "
+            "tools/run_rsi_isolated.sh drives the same contained loop "
             "outside the Conductor"
         )
     return REQUIRED_ISOLATION
@@ -326,3 +337,109 @@ def _unavailability_reason_safe() -> str:
         return unavailability_reason() or "the container backend could not be attested"
     except (OSError, subprocess.SubprocessError):
         return "the container backend probe itself failed"
+
+
+# ─── model identifiers (#309, epic #552 slice 2) ─────────────────────────────
+
+
+#: Where a deployment can point at the grammar module when the default layout
+#: does not hold it. The grammar is the canonical one — `maistro_rsi.``
+#: ``model_identifiers` — never a second copy.
+_MODEL_GRAMMAR_ENV: Final = "RSI_MODEL_GRAMMAR_FILE"
+
+_MODEL_GRAMMAR: list[ModuleType | None] = []  # populated once; [] means "not loaded yet"
+
+
+def _model_grammar_path() -> Path | None:
+    """Where the grammar module lives, from the env override or the workspace."""
+    override = (os.environ.get(_MODEL_GRAMMAR_ENV, "") or "").strip()
+    if override:
+        candidate = Path(override).expanduser()
+        return candidate if candidate.is_file() else None
+    # backend/services/rsi_execution_policy.py -> [0] services, [1] backend,
+    # [2] hive-conductor, [3] packages: the workspace layout the monorepo and
+    # the shipped backend image (which copies `packages/`) both share.
+    workspace = Path(__file__).resolve().parents[3]
+    candidate = workspace / "maistro-rsi" / "src" / "maistro_rsi" / "model_identifiers.py"
+    return candidate if candidate.is_file() else None
+
+
+def _model_grammar() -> ModuleType | None:
+    """The #309 grammar module, loaded without importing the maistro-rsi package.
+
+    maistro-rsi is deliberately NOT a backend dependency (an HTTP cleanup run
+    no longer imports the loop — that is what dispatches it), so the grammar
+    reaches this process by file path: the module is stdlib-only by design,
+    exactly so a boundary consumer can load it alone. When neither the env
+    override nor the workspace layout holds it, the answer is `None` — and the
+    resolvers refuse rather than let an unvalidated identifier ride to the
+    container where gateway credentials are already mounted.
+    """
+    if _MODEL_GRAMMAR:
+        return _MODEL_GRAMMAR[0]
+    module: ModuleType | None = None
+    try:
+        module = importlib.import_module("maistro_rsi.model_identifiers")
+    except ImportError:
+        path = _model_grammar_path()
+        if path is not None:
+            spec = importlib.util.spec_from_file_location("rsi_model_grammar", path)
+            if spec is not None and spec.loader is not None:
+                loaded = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(loaded)
+                module = loaded
+    _MODEL_GRAMMAR.append(module)
+    return module
+
+
+def _require_model_grammar() -> ModuleType:
+    """The grammar, or a refusal that names the fix. Never a silent pass."""
+    grammar = _model_grammar()
+    if grammar is None:
+        raise RsiPolicyError(
+            "model identifiers cannot be validated — the maistro-rsi grammar module "
+            f"was not found (importable maistro-rsi, workspace layout, or set "
+            f"{_MODEL_GRAMMAR_ENV}); refusing rather than forwarding an unvalidated "
+            "model name"
+        )
+    return grammar
+
+
+def resolve_model(raw: str | None) -> str | None:
+    """One model identifier, grammar-validated, or `RsiPolicyError`.
+
+    The value crosses into the runner container as the `--model` argv token
+    while gateway credentials are mounted, so it is validated HERE, at the
+    trust boundary, before launch — not inside the container that already
+    holds the credentials (#309's before-credentials rule, applied to the
+    dispatch path the wrapper's fix did not cover).
+    """
+    value = (raw or "").strip()
+    if not value:
+        return None
+    grammar = _require_model_grammar()
+    try:
+        validated: str = grammar.validate_identifier(value)
+        return validated
+    except grammar.InvalidModelIdentifier as refused:
+        raise RsiPolicyError(f"model identifier refused: {refused}") from refused
+
+
+def resolve_genome_roster(raw: str | None) -> str:
+    """A genome model roster, grammar-validated and canonicalized.
+
+    Returns the canonical comma-joined form — what was parsed and vouched
+    for, not what was handed in — or raises `RsiPolicyError`. Cardinality and
+    per-identifier grammar (quotes, substitutions, newlines, option
+    injection, Unicode separators, oversized lists) are the grammar module's
+    rules; this boundary just refuses to forward anything that failed them.
+    """
+    value = (raw or "").strip()
+    if not value:
+        return ""
+    grammar = _require_model_grammar()
+    try:
+        canonical: str = grammar.canonical_roster(value)
+        return canonical
+    except grammar.InvalidModelIdentifier as refused:
+        raise RsiPolicyError(f"genome model roster refused: {refused}") from refused

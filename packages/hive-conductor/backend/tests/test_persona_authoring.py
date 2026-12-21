@@ -8,6 +8,8 @@ through the exact same all_persona_templates() every other reader uses.
 from __future__ import annotations
 
 import pytest
+import services.persona_authoring as persona_authoring_mod
+import yaml
 from services.persona_authoring import (
     PersonaTemplateIdConflict,
     all_persona_templates,
@@ -167,3 +169,35 @@ def test_user_templates_dir_is_under_conductor_data_dir(monkeypatch, tmp_path) -
         assert user_templates_dir() == tmp_path / "persona_templates"
     finally:
         get_settings.cache_clear()
+
+
+def test_create_persona_template_nested_dir_idempotent_and_preserves_yaml_key_order(
+    monkeypatch, tmp_path
+) -> None:
+    """Kills L100 parents=True/exist_ok=True and L103 sort_keys=False."""
+    nested = tmp_path / "deep" / "nested" / "persona_templates"
+    monkeypatch.setattr(persona_authoring_mod, "user_templates_dir", lambda: nested)
+    first = create_persona_template(
+        id="order_one",
+        display_name="Order One",
+        tagline="tag",
+        archetype="arch",
+        audience="aud",
+        tone="warm",
+        ui_scope=["chat"],
+        spawns=_spawn(),
+    )
+    # Second write into already-existing dir kills exist_ok=False.
+    create_persona_template(
+        id="order_two",
+        display_name="Order Two",
+        tagline="tag",
+        archetype="arch",
+        audience="aud",
+        tone="warm",
+        ui_scope=["chat"],
+        spawns=_spawn(),
+    )
+    raw_yaml = (nested / "order_one.yaml").read_text(encoding="utf-8")
+    assert raw_yaml == yaml.safe_dump(first.model_dump(mode="json"), sort_keys=False)
+    assert raw_yaml != yaml.safe_dump(first.model_dump(mode="json"), sort_keys=True)

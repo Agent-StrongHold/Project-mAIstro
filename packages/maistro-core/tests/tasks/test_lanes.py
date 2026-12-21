@@ -12,6 +12,7 @@ The tests that carry weight here are the guarantees, not the happy path:
 from __future__ import annotations
 
 import asyncio
+import inspect
 
 import pytest
 
@@ -406,3 +407,49 @@ class TestRegressions:
         assert Lane is CanonicalLane
         assert Lane.LIVE.value == "live-chat"
         assert Lane.BACKGROUND.value == "background-task"
+
+
+async def test_lanes_mutation_contracts() -> None:
+    # L91/L92/L93/L129 keyword-only floors, exact defaults (live=2, background=1), and .total property
+    sig = inspect.signature(LaneGate.__init__)
+    assert sig.parameters["live_reserved"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert sig.parameters["live_reserved"].default == 2
+    assert sig.parameters["background_reserved"].default == 1
+    g_def = LaneGate(4)
+    assert g_def.total == 4
+    assert g_def.stats()["live_reserved"] == 2
+    assert g_def.stats()["background_reserved"] == 1
+
+    # L97 negative floor rejected individually (kills < -1 and `or -> and`)
+    with pytest.raises(ValueError, match="negative"):
+        LaneGate(4, live_reserved=-1, background_reserved=1)
+    with pytest.raises(ValueError, match="negative"):
+        LaneGate(4, live_reserved=1, background_reserved=-1)
+
+    # L99 live_reserved + background_reserved > total with 3+1=4 > 3 while 3*1=3 <= 3 (kills + -> *)
+    with pytest.raises(ValueError, match="exceed total"):
+        LaneGate(3, live_reserved=3, background_reserved=1)
+
+    # L105 shared = total - live_reserved - background_reserved: 3-0-2=1 (>0, allowed) while 3>>2==0 (kills >>)
+    g_rs = LaneGate(3, live_reserved=0, background_reserved=2)
+    assert g_rs.stats()["shared_free"] == 1
+
+    # L154 _shared_free uses subtraction (2 - 1 == 1, while 2 ^ 1 == 3)
+    g_sub = LaneGate(4, live_reserved=1, background_reserved=1)
+    await g_sub.acquire(Lane.LIVE)
+    await g_sub.acquire(Lane.LIVE)
+    assert g_sub.stats()["shared_free"] == 1
+
+    # L214 _wake_one skips a cancelled waiter and wakes the next eligible waiter (kills continue -> break)
+    g_wake = LaneGate(2, live_reserved=1, background_reserved=1)
+    await g_wake.acquire(Lane.LIVE)
+    w1 = asyncio.create_task(g_wake.acquire(Lane.LIVE, "P0"))
+    w2 = asyncio.create_task(g_wake.acquire(Lane.LIVE, "P1"))
+    await asyncio.sleep(0)
+    w1.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await w1
+    g_wake.release(Lane.LIVE)
+    await asyncio.wait_for(w2, timeout=0.5)
+    assert g_wake.held(Lane.LIVE) == 1
+    g_wake.release(Lane.LIVE)

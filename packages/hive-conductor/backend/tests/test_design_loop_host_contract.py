@@ -31,8 +31,8 @@ from pathlib import Path
 
 _PACKAGES = Path(__file__).resolve().parents[3]
 _FRONTEND_SRC = _PACKAGES / "hive-conductor/frontend/src"
-_HOST_MODULE = _FRONTEND_SRC / "lib/designLoopHost.ts"
-_HOST_PAGE = _FRONTEND_SRC / "pages/DesignStudio.tsx"
+_HOST_MODULE = _FRONTEND_SRC / "packages/canvas/lib/designLoopHost.ts"
+_HOST_PAGE = _FRONTEND_SRC / "packages/canvas/DesignStudio.tsx"
 
 #: The closed loop spine (ADR-092926-7a01): exactly these phases, no private
 #: stage vocabulary and no client-invented phase.

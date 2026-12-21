@@ -34,15 +34,15 @@ second registry, or a second store.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 #: What a composition host may ask a module to render. M3 ships the compact
-#: miniature; the contextual modes (expanded/inspector/dialog/editor) are
-#: #2555's extraction slice and are not declared by any module yet, so a
-#: caller asking for one fails closed instead of silently rendering compact.
-REPRESENTATIONS: tuple[str, ...] = ("compact",)
+#: miniature alongside contextual expanded and inspector modes (#2555). Any
+#: representation not declared here (such as dialog or editor) still fails
+#: closed instead of silently degrading to compact.
+REPRESENTATIONS: tuple[str, ...] = ("compact", "expanded", "inspector")
 
 DEFAULT_REPRESENTATION = "compact"
 
@@ -103,6 +103,24 @@ class AttentionInboxConfig(_ModuleConfig):
 
 class NoteConfig(_ModuleConfig):
     text: str = Field(default="", max_length=2000)
+
+
+class GitHubIssuesConfig(_ModuleConfig):
+    limit: int = Field(default=10, ge=1, le=50)
+    state: Literal["open", "closed", "all"] = "open"
+    selected_issue: int | None = Field(default=None, ge=1)
+
+
+class GitHubChangeInspectorConfig(_ModuleConfig):
+    issue_number: int | None = Field(default=None, ge=1)
+    pr_number: int | None = Field(default=None, ge=1)
+    tab: Literal["files", "diff", "why"] = "files"
+    show_heuristic_links: bool = True
+
+
+class GitHubChecksConfig(_ModuleConfig):
+    pr_number: int | None = Field(default=None, ge=1)
+    only_failing: bool = False
 
 
 class ModuleSpec(BaseModel):
@@ -219,6 +237,30 @@ _MODULES: dict[str, ModuleSpec] = {
             resource_types=frozenset(),
             config_model=NoteConfig,
         ),
+        ModuleSpec(
+            module_id="github-issues",
+            version=VERSION,
+            title="GitHub Issues",
+            kind="github",
+            resource_types=frozenset({"github_repo"}),
+            config_model=GitHubIssuesConfig,
+        ),
+        ModuleSpec(
+            module_id="github-change-inspector",
+            version=VERSION,
+            title="Change Inspector",
+            kind="github",
+            resource_types=frozenset({"github_repo", "github_issue", "github_pr"}),
+            config_model=GitHubChangeInspectorConfig,
+        ),
+        ModuleSpec(
+            module_id="github-checks",
+            version=VERSION,
+            title="GitHub Checks",
+            kind="github",
+            resource_types=frozenset({"github_repo", "github_pr"}),
+            config_model=GitHubChecksConfig,
+        ),
     )
 }
 
@@ -235,6 +277,7 @@ DEFAULT_MODULE_BY_KIND: dict[str, str] = {
     "design": "design-surface",
     "attention": "attention-inbox",
     "note": "note",
+    "github": "github-issues",
 }
 
 

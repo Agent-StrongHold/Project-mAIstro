@@ -11,13 +11,21 @@ exceptions.
 
 from __future__ import annotations
 
+import inspect
 import json
 from typing import Any
 
 import pytest
 
 from maistro.agents.recipes import AgentRecipe, RecipeRegistry
-from maistro.agents.spawner.spawner import Spawner, _is_suspicious, _sanitize, _try_parse_json
+from maistro.agents.spawner.spawner import (
+    LLMCaller,
+    Spawner,
+    _is_suspicious,
+    _PromptManager,
+    _sanitize,
+    _try_parse_json,
+)
 from maistro.agents.spec.agent_spec import AgentRole, ErrorType
 from maistro.agents.spec.agent_spec import AgentSpec as Spec
 
@@ -742,3 +750,61 @@ async def test_spawn_swallows_span_close_exception():
 async def test_close_is_a_noop_coroutine():
     spawner = Spawner(FakeLLM())
     assert await spawner.close() is None
+
+
+@pytest.mark.asyncio
+async def test_spawner_mutation_contracts(caplog: pytest.LogCaptureFixture) -> None:
+    # L39 @runtime_checkable & L45/L55 keyword-only Protocol params
+    assert isinstance(FakeLLM(), LLMCaller)
+    assert (
+        inspect.signature(LLMCaller.call).parameters["model"].kind is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(_PromptManager.get_prompt).parameters["variables"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # L74 StructuredOutputParser(max_retries=2)
+    sp = Spawner(FakeLLM())
+    assert getattr(sp._parser, "max_retries", getattr(sp._parser, "_max_retries", None)) == 2
+
+    # L103 (and vs or): explicit spec.result_type is NOT overwritten by recipe.result_schema
+    # L111 (> 1 vs != 1): recipe with 0 prompt_variants must NOT invoke variant_selector.select
+    vs_calls: list[object] = []
+
+    class _SpyVS:
+        def select(self, recipe: object) -> str:
+            vs_calls.append(recipe)
+            return "v-selected"
+
+    class _StubRecipe:
+        result_schema = "RecipeSchema"
+        prompt_name = "p"
+        temperature = 0.2
+        max_tokens = 100
+        prompt_variants: tuple[str, ...] = ()
+
+    class _StubRR:
+        def get(self, name: str) -> object:
+            return _StubRecipe()
+
+    sp2 = Spawner(
+        FakeLLM(),
+        variant_selector=_SpyVS(),  # type: ignore[arg-type]
+        recipe_registry=_StubRR(),  # type: ignore[arg-type]
+    )
+    spec = _spec(recipe_name="rec-1", result_type="ExplicitSchema")
+    sp2._apply_recipe(spec)
+    assert spec.result_type == "ExplicitSchema"
+    assert vs_calls == []
+
+    # L182 error_swallowed logs exact line=178 inside _parse_output when parser fails
+    class _FailingParser:
+        def parse(self, raw: str, result_type: type) -> object:
+            raise RuntimeError("boom")
+
+    caplog.set_level("WARNING", logger="maistro.agents.spawner.spawner")
+    sp3 = Spawner(FakeLLM())
+    sp3._parser = _FailingParser()  # type: ignore[assignment]
+    assert sp3._parse_output("not-json", dict) is None
+    assert "line=178" in caplog.text

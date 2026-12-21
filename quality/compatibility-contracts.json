@@ -74,6 +74,19 @@
       "release_note": "Removal is a breaking import-contract change and must be called out in release notes."
     },
     {
+      "identity": "builders/responses_callable.py::ResponsesAPICallable=LiteLLMCallable",
+      "old_identity": "builders/responses_callable.py::ResponsesAPICallable",
+      "replacement_identity": "builders/responses_callable.py::LiteLLMCallable",
+      "scope": "python-import",
+      "persisted_data": false,
+      "strategy": "import-alias",
+      "migration": "Import LiteLLMCallable directly; ResponsesAPICallable is non-authoritative compatibility only after ADR-121526-610a moved responses_callable from maistro-bootstrap into maistro-core.",
+      "deprecation_window": "until #56 governed model-egress migration replaces direct LiteLLMCallable callers across maistro-rsi and CLI",
+      "owner": "#56",
+      "removal_condition": "All maistro-rsi and CLI callers migrate to LiteLLMCallable or governed Capability/Invocation model egress.",
+      "release_note": "Removal is a breaking import-contract change and must be called out in release notes."
+    },
+    {
       "identity": "types/config.py::MaistroConfig=AgentConfig",
       "old_identity": "types/config.py::MaistroConfig",
       "replacement_identity": "types/config.py::AgentConfig",
