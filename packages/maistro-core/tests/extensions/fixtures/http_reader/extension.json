@@ -1,0 +1,15 @@
+{
+  "id": "acme.http-reader",
+  "publisher": "acme",
+  "version": "1.0.0",
+  "title": "Fixture HTTP reader",
+  "description": "Reads one JSON document from its declared origin.",
+  "contract": ">=1.0.0,<2.0.0",
+  "family": "tool",
+  "capabilities": ["network.outbound"],
+  "effects": ["read-only"],
+  "data": {"scopes": ["run"]},
+  "entrypoint": {"module": "acme.http_reader.descriptor", "object": "OPERATION"},
+  "network": {"allow": ["api.example.com"], "allowed_ports": []},
+  "secrets": [{"name": "ACME_READER_TOKEN"}]
+}
