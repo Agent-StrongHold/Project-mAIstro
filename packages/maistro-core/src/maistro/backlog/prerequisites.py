@@ -781,28 +781,10 @@ class PrerequisiteCoordinator:
         The resume point a worker needs after a restart: it no longer holds
         its :class:`PrerequisiteOutcome`, so it re-derives its wait from the
         item id and its own identity — open (still waiting) or woken (the
-        evidence is ready to consume). The gate's ``open_wait`` alone would
-        miss the second case, which is exactly the one a worker that died
-        before wake delivery comes back to, so the pending wait is read as
-        either status, newest declaration first.
+        evidence is ready to consume). A worker that died before its wake was
+        delivered comes back to the second case, so both statuses pend.
         """
-        pending = [
-            wait
-            for wait in await self._gate.waits_for_item(item_id)
-            if wait.waiter == waiter and wait.status in ("open", "woken")
-        ]
-        if not pending:
-            return None
-        return max(pending, key=lambda wait: wait.declared_at)
-
-    async def waiters(self, item_id: str) -> list[PrereqWait]:
-        """Every wait registered on one prerequisite item, in declaration order.
-
-        The coordinator's own lane visibility: which requesters wait, which
-        are woken on shared evidence, which were fenced by a superseded Goal
-        revision — the state a lane decision is made from.
-        """
-        return await self._gate.waits_for_item(item_id)
+        return await self._gate.pending_wait(item_id, waiter)
 
     async def consume(
         self,

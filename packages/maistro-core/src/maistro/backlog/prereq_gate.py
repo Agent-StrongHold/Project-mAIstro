@@ -260,7 +260,14 @@ class PrereqGateStore(Protocol):
 
     async def waits_for_item(self, item_id: str) -> list[PrereqWait]: ...
 
-    async def open_wait(self, item_id: str, waiter: str) -> PrereqWait | None: ...
+    async def pending_wait(self, item_id: str, waiter: str) -> PrereqWait | None:
+        """The waiter's still-pending wait (open, or woken and not yet consumed), if any.
+
+        The restart resume point: a worker that no longer holds its wait id
+        re-derives it from the item and its own identity. The newest such
+        wait wins; a consumed or fenced wait no longer pends.
+        """
+        ...
 
 
 class InMemoryPrereqGate:
@@ -399,26 +406,20 @@ class InMemoryPrereqGate:
     async def waits_for_item(self, item_id: str) -> list[PrereqWait]:
         return [w.model_copy(deep=True) for w in self._waits.values() if w.item_id == item_id]
 
-    async def open_wait(self, item_id: str, waiter: str) -> PrereqWait | None:
-        found = self._open(item_id, waiter)
+    async def pending_wait(self, item_id: str, waiter: str) -> PrereqWait | None:
+        found = self._pending(item_id, waiter)
         return found.model_copy(deep=True) if found is not None else None
 
-    def _open(self, item_id: str, waiter: str) -> PrereqWait | None:
-        for wait in self._waits.values():
-            if wait.item_id == item_id and wait.waiter == waiter and wait.status == "open":
-                return wait
-        return None
-
     def _pending(self, item_id: str, waiter: str) -> PrereqWait | None:
-        """The waiter's still-pending wait: open, or woken but not yet consumed."""
-        for wait in self._waits.values():
-            if (
-                wait.item_id == item_id
-                and wait.waiter == waiter
-                and wait.status in ("open", "woken")
-            ):
-                return wait
-        return None
+        """The waiter's still-pending wait (open, or woken but not yet consumed), newest first."""
+        pending = [
+            wait
+            for wait in self._waits.values()
+            if wait.item_id == item_id
+            and wait.waiter == waiter
+            and wait.status in ("open", "woken")
+        ]
+        return max(pending, key=lambda wait: wait.declared_at, default=None)
 
 
 __all__ = [

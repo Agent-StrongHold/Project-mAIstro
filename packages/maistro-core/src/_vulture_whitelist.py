@@ -20,6 +20,8 @@ from maistro.backlog.model import (
     BacklogOrigin,
 )
 from maistro.backlog.pg_store import PgBacklogStore
+from maistro.backlog.prereq_gate import PrereqWait
+from maistro.backlog.prerequisites import PrerequisiteCoordinator
 from maistro.backlog.sqlite_store import SqliteBacklogStore
 from maistro.backlog.store import BacklogStore, InMemoryBacklogStore
 from maistro.capabilities.binding import Binding, ResolvedBinding
@@ -345,6 +347,23 @@ _VULTURE_WHITELIST = (
     InMemoryBacklogStore.extend_claim,
     SqliteBacklogStore.extend_claim,
     PgBacklogStore.extend_claim,
+    # Deduplicated shared prerequisites (#3104). PrerequisiteCoordinator.ensure
+    # is the dedupe entry point (one item, one claim, one durable wait per
+    # requester) and .pending_wait the restart resume point; both are
+    # conformance-pinned across the memory reference, SQLite and PostgreSQL
+    # (packages/maistro-core/tests/backlog/test_prereq_gate_conformance.py)
+    # and composed by maistro_rsi.canonical_wiring. Their production consumers
+    # are the Explore/RSI worker loops the surface exists for (#3102, #3104);
+    # within this repository no process entry point declares a prerequisite
+    # wait yet (same shape as BacklogStore.extend_claim above).
+    PrerequisiteCoordinator.ensure,
+    PrerequisiteCoordinator.pending_wait,
+    # PrereqWait.consumed_at is a declarative model field: written by the
+    # wake-consumption transition, checked by the status invariants and
+    # serialized into the wait row's columns; vulture cannot count
+    # model_dump/UPDATE serialization as a read (same shape as
+    # BacklogItem.created_by above).
+    PrereqWait.consumed_at,
     # ParsedItem.written_block is the parse-record accessor the migration
     # round-trip suite asserts verbatim reconstruction with
     # (test_markdown_migration.py); it is the import-side twin of the

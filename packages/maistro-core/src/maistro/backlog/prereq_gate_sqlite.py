@@ -324,9 +324,10 @@ class SqlitePrereqGate:
         )
         return [await self._row_to_wait(row) for row in rows]
 
-    async def open_wait(self, item_id: str, waiter: str) -> PrereqWait | None:
+    async def pending_wait(self, item_id: str, waiter: str) -> PrereqWait | None:
         row = await self._fetchone(
-            "SELECT * FROM prerequisite_waits WHERE item_id = ? AND waiter = ? AND status = 'open'",
+            "SELECT * FROM prerequisite_waits WHERE item_id = ? AND waiter = ? "
+            "AND status IN ('open', 'woken') ORDER BY declared_at DESC LIMIT 1",
             (item_id, waiter),
         )
         return await self._row_to_wait(row) if row is not None else None

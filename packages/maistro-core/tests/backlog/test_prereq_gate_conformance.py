@@ -206,7 +206,7 @@ class TestGateContract:
         assert wait.status == "open"
         assert wait.evidence_refs == ()
         assert (await harness.gate.wait(wait.wait_id)) is not None
-        assert (await harness.gate.open_wait(item, "lane-a")) is not None
+        assert (await harness.gate.pending_wait(item, "lane-a")) is not None
 
     async def test_declare_twice_is_one_open_wait(self, harness: Harness) -> None:
         """A waiter re-declaring is idempotent, never a fork."""

@@ -302,11 +302,11 @@ class PgPrereqGate:
             )
         return [self._wait_from_row(row) for row in rows]
 
-    async def open_wait(self, item_id: str, waiter: str) -> PrereqWait | None:
+    async def pending_wait(self, item_id: str, waiter: str) -> PrereqWait | None:
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
                 "SELECT * FROM prerequisite_waits WHERE item_id = $1 AND waiter = $2 "
-                "AND status = 'open'",
+                "AND status IN ('open', 'woken') ORDER BY declared_at DESC LIMIT 1",
                 item_id,
                 waiter,
             )
