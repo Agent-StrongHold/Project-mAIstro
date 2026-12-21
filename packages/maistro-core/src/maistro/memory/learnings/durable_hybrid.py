@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 from maistro.memory.exposure import Actor
 from maistro.memory.learnings.evidence import DEFAULT_MIN_PROMOTION_CONFIDENCE
 from maistro.memory.vectors import require_matching_dimension
+from maistro.persistence.learning_scope import learning_in_context
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
     from maistro.memory.learnings.lifecycle import StageTransition
     from maistro.persistence.pg_learnings import PgLearningStore
     from maistro.protocols.embeddings import EmbeddingClient
-    from maistro.types.memory import Learning, LearningStage
+    from maistro.types.memory import Learning, LearningContext, LearningStage
 
 logger = logging.getLogger("maistro.memory.learnings.durable_hybrid")
 
@@ -85,6 +86,7 @@ class DurableHybridLearningStore:
         team_id: str | None = None,
         org_id: str = "",
         max_results: int = 10,
+        context: LearningContext | None = None,
     ) -> list[Learning]:
         """Similarity-ranked within scope, **merged with** keyword results.
 
@@ -99,6 +101,12 @@ class DurableHybridLearningStore:
         Similarity leads because it is the better ranking when it applies;
         keyword results follow, de-duplicated by id, so the unembedded portion
         of the corpus remains reachable at every point of the migration.
+
+        ``context`` is forwarded to the keyword half and applied to the merged
+        result with the shared predicate (#2937): the similarity half fetches
+        with its own SQL scope predicate, which cannot see applicability, so
+        filtering only one half would let an excluded row back in through the
+        other.
         """
         found: list[Learning] = []
         try:
@@ -121,7 +129,11 @@ class DurableHybridLearningStore:
             team_id=team_id,
             org_id=org_id,
             max_results=max_results,
+            context=context,
         )
+
+        if context is not None:
+            found = [lr for lr in found if learning_in_context(lr, context=context)]
 
         seen = {learning.id for learning in found if learning.id is not None}
         for learning in keyword:
@@ -197,13 +209,17 @@ class DurableHybridLearningStore:
         team_id: str | None = None,
         user_id: str | None = None,
         agent_id: str | None = None,
+        context: LearningContext | None = None,
     ) -> list[Learning]:
+        """Delegate with the execution context: the wrapped store applies the
+        shared applicability/`avoid_in` predicate (#2937)."""
         return await self._store.get_promoted(
             task_type,
             org_id=org_id,
             team_id=team_id,
             user_id=user_id,
             agent_id=agent_id,
+            context=context,
         )
 
     async def list_ineffective(self, min_uses: int) -> list[Learning]:

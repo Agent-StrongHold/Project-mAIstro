@@ -26,12 +26,13 @@ from maistro.memory.learnings.lifecycle import (
 )
 from maistro.memory.types import Learning, LearningStage
 from maistro.observability.correlation import observed_provenance
-from maistro.persistence.learning_scope import matches_learning_scope
+from maistro.persistence.learning_scope import learning_in_context, matches_learning_scope
 from maistro.types.memory import (
     CONTRADICT_DELTA,
     EPISTEMIC_BONUS,
     LEARNING_STAGE_ORDER,
     REINFORCE_DELTA,
+    LearningContext,
 )
 
 logger = logging.getLogger(__name__)
@@ -195,8 +196,14 @@ class InMemoryLearningStore:
         team_id: str | None = None,
         org_id: str = "",
         max_results: int = 10,
+        context: LearningContext | None = None,
     ) -> list[Learning]:
-        """Find learnings by keyword, applying the requested scope axes."""
+        """Find learnings by keyword, applying the requested scope axes.
+
+        ``context`` applies the shared applicability/``avoid_in`` predicate
+        (#2937): a row the context excludes is never scored or returned, so
+        it cannot be injected into the system prompt.
+        """
         text_lower = user_text.lower()
         scored: list[tuple[float, Learning]] = []
 
@@ -210,6 +217,8 @@ class InMemoryLearningStore:
                 user_id=user_id,
                 agent_id=agent_id,
             ):
+                continue
+            if context is not None and not learning_in_context(learning, context=context):
                 continue
 
             score: float = sum(1 for k in learning.trigger_keys if k and k.lower() in text_lower)
@@ -370,8 +379,14 @@ class InMemoryLearningStore:
         team_id: str | None = None,
         user_id: str | None = None,
         agent_id: str | None = None,
+        context: LearningContext | None = None,
     ) -> list[Learning]:
-        """Get promoted learnings within the requested scope."""
+        """Get promoted learnings within the requested scope.
+
+        ``context`` applies the shared applicability/``avoid_in`` predicate
+        (#2937): the promoted block is system-prompt material, so a row whose
+        own metadata excludes this context is not served here.
+        """
         return [
             lr
             for lr in self._learnings
@@ -384,6 +399,7 @@ class InMemoryLearningStore:
                 user_id=user_id,
                 agent_id=agent_id,
             )
+            and (context is None or learning_in_context(lr, context=context))
         ]
 
     async def list_ineffective(self, min_uses: int) -> list[Learning]:

@@ -207,6 +207,30 @@ class DecaySweep:
     at_floor: int = 0
 
 
+@dataclass(frozen=True)
+class LearningContext:
+    """The execution context a learning read is filtered against (#2937).
+
+    The prompt boundary is the only place a learning reaches a Run, so the
+    applicability a row declares must be checked against the context the
+    calling agent actually holds: the classified task type of the turn and
+    the tools the agent declares. Both fields default to empty, and a context
+    with no values at all is "unknown" — enforcement of declared
+    ``applicability`` needs a current value to match against, so an unknown
+    context keeps the pre-M4B behaviour instead of excluding every declared
+    row (see ``persistence.learning_scope.learning_in_context``).
+    """
+
+    #: Classified task type of the current turn ("deploy", "review", ...).
+    task_type: str = ""
+    #: Tool names the calling agent declares.
+    tools: tuple[str, ...] = ()
+
+    def has_any_value(self) -> bool:
+        """Whether any context axis carries a value to match against."""
+        return bool(self.task_type) or bool(self.tools)
+
+
 @dataclass
 class Learning:
     """A self-improving correction learned from tool call patterns."""

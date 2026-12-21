@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
     from maistro.memory.learnings.store import InMemoryLearningStore
     from maistro.protocols.embeddings import EmbeddingClient
-    from maistro.types.memory import Learning
+    from maistro.types.memory import Learning, LearningContext
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +127,7 @@ class HybridLearningStore:
         team_id: str | None = None,
         org_id: str = "",
         max_results: int = 10,
+        context: LearningContext | None = None,
     ) -> list[Learning]:
         """Hybrid search: keyword score + embedding cosine similarity.
 
@@ -135,6 +136,9 @@ class HybridLearningStore:
 
         ``org_id`` is forwarded to the underlying store so org-scoped isolation
         (required by the LearningStore protocol) is preserved through hybrid search.
+        ``context`` is forwarded with it: the underlying store applies the
+        shared applicability/`avoid_in` predicate (#2937), so an excluded row
+        never enters this ranking at all.
         """
         keyword_results = await self._store.find_relevant(
             user_text,
@@ -143,6 +147,7 @@ class HybridLearningStore:
             team_id=team_id,
             org_id=org_id,
             max_results=max_results * 2,
+            context=context,
         )
 
         if not self._embeddings or not keyword_results:
@@ -231,6 +236,7 @@ class HybridLearningStore:
         team_id: str | None = None,
         user_id: str | None = None,
         agent_id: str | None = None,
+        context: LearningContext | None = None,
     ) -> list[Learning]:
         return await self._store.get_promoted(
             task_type,
@@ -238,4 +244,5 @@ class HybridLearningStore:
             team_id=team_id,
             user_id=user_id,
             agent_id=agent_id,
+            context=context,
         )

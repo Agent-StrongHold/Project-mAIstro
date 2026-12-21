@@ -115,6 +115,7 @@ class _Store:
         team_id: str | None = None,
         user_id: str | None = None,
         agent_id: str | None = None,
+        context: Any = None,
     ) -> list[Learning]:
         self._record(
             "get_promoted",
@@ -123,6 +124,7 @@ class _Store:
             team_id=team_id,
             user_id=user_id,
             agent_id=agent_id,
+            context=context,
         )
         return [_learning(12)]
 
@@ -271,7 +273,13 @@ async def test_get_promoted_forwards_and_returns(wrapped) -> None:
         (
             "get_promoted",
             ("build",),
-            {"org_id": "org-1", "team_id": None, "user_id": None, "agent_id": None},
+            {
+                "org_id": "org-1",
+                "team_id": None,
+                "user_id": None,
+                "agent_id": None,
+                "context": None,
+            },
         )
     ]
     assert [item.id for item in promoted] == [12]

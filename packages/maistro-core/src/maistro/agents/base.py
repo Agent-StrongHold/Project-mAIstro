@@ -415,7 +415,7 @@ class Agent:
         team_id = getattr(auth, "team_id", "")
 
         context_messages, injected_learning_ids = await self._build_context(
-            messages, user_id, org_id, team_id, trace, session_id
+            messages, user_id, org_id, team_id, trace, session_id, classified_task_type
         )
 
         tool_defs: list[dict[str, Any]] | None = None
@@ -725,8 +725,14 @@ class Agent:
         team_id: str,
         trace: Any,
         session_id: str | None = None,
+        task_type: str = "",
     ) -> tuple[list[dict[str, Any]], list[int]]:
-        """Build prompt context with the canonical execution Project scope."""
+        """Build prompt context with the canonical execution Project scope.
+
+        ``task_type`` is the turn's classified task type: the prompt boundary
+        enforces the applicability a learning declares against it (#2937),
+        alongside the tool names ``identity`` already carries.
+        """
         from maistro.observability.correlation import current_execution_context
 
         # Graph execution binds its Project on the canonical execution context.
@@ -743,6 +749,7 @@ class Agent:
             "team_id": team_id,
             "project_id": project_id,
             "session_id": session_id or "",
+            "task_type": task_type,
         }
         if not trace:
             return await self._context_builder.build(messages, self.identity, **build_kwargs)
