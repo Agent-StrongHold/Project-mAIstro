@@ -3,11 +3,15 @@ id: ADR-100126-b118
 title: "Declared DAG execution budgets are canonical policy: max_cycles is a wave budget, node timeout_s is the Attempt deadline"
 repo: maistro-engine
 kind: adr
-status: Proposed
+status: Accepted
 created: 2026-10-01
+accepted: 2026-12-21
 history:
   - status: Proposed
     date: 2026-10-01
+  - status: Accepted
+    date: 2026-12-21
+    reason: "Accepted by the project owner on 2026-12-21: the Persistent Agent specification (docs/architecture/persistent-agent.md, PR #3196) applies this work against this ADR; the owner ratified every ADR that specification binds to."
 substrate:
   - maistro-engine#ADR-081226-69ee
 implements: []

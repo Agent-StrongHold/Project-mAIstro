@@ -60,9 +60,9 @@ evidence file; this document is the single normative answer.
 ### 0.4 Binding decisions
 
 This specification binds to accepted and recorded ADRs by file ID in §18. Where an ADR already
-decides a matter, this document references it and does not restate its content. Where a bound
-ADR is still `Proposed` (decided, not yet ratified), §18 records that status; the contract here
-follows the decision as recorded.
+decides a matter, this document references it and does not restate its content. All bound ADRs are `Accepted` as of 2026-12-21: the project owner ratified every ADR this
+specification binds to when adopting this work (recorded in each ADR's front matter; the nine
+formerly Proposed are d5af, 1c9d, b7f4, b398, e6f9, b118, 3807, 120226-b0d9, e4bb).
 
 **Decided (owner, 2026-12-21 — normative).** A shared project has one persistent agent shared
 among all members — a project-owned `ProjectAgent` — not one agent per member's personal
@@ -1345,20 +1345,20 @@ this document is its application to the persistent agent.
 
 | Contract in this document | ADR | Status |
 |---|---|---|
-| Canonical execution; no competing execution hierarchy; packages supply operations (§10.1) | ADR-121926-d5af | Proposed |
-| Run-scoped approval: fail-closed until a real approver principal exists (§10.3) | ADR-121426-1c9d | Proposed |
-| One asynchronous interaction contract over canonical durable pauses (§12.3) | ADR-120826-b7f4 | Proposed |
+| Canonical execution; no competing execution hierarchy; packages supply operations (§10.1) | ADR-121926-d5af | Accepted |
+| Run-scoped approval: fail-closed until a real approver principal exists (§10.3) | ADR-121426-1c9d | Accepted |
+| One asynchronous interaction contract over canonical durable pauses (§12.3) | ADR-120826-b7f4 | Accepted |
 | Project-first composition; no second UI authority (§12.1) | ADR-120326-b51e | Accepted |
 | Workshop core protocols: template store, registry, composition runtime, manifest `ui` (§12.1) | ADR-121326-2861 | Accepted |
-| Version-pinned operations and portable project configuration (§11.5, §12.4) | ADR-121926-b398 | Proposed |
-| Portable operation descriptions with host-enforced transport (§12.4) | ADR-121926-e6f9 | Proposed |
+| Version-pinned operations and portable project configuration (§11.5, §12.4) | ADR-121926-b398 | Accepted |
+| Portable operation descriptions with host-enforced transport (§12.4) | ADR-121926-e6f9 | Accepted |
 | One governed promotion contract for reusable definitions (§6.3, §11.1, §11.2) | ADR-100126-a9c4 | Accepted |
 | A learning promotes on evidence, not on hits (§6.3, §11.2) | ADR-100126-5445 | Accepted |
-| Declared DAG execution budgets are canonical policy (§10.6) | ADR-100126-b118 | Proposed |
-| Revision-bound convergence and retirement evidence (§14) | ADR-121926-3807 | Proposed |
+| Declared DAG execution budgets are canonical policy (§10.6) | ADR-100126-b118 | Accepted |
+| Revision-bound convergence and retirement evidence (§14) | ADR-121926-3807 | Accepted |
 | Discriminative decision engine and per-user preference learning (§10.6, §11.3) | ADR-121626-ebe5 | Accepted |
-| Execution record shape: refused by shape, not by name (§10.5) | ADR-120226-b0d9 | Proposed |
-| Verification-aware execution and adaptive routing contracts (§10.4) | ADR-101726-e4bb | Proposed |
+| Execution record shape: refused by shape, not by name (§10.5) | ADR-120226-b0d9 | Accepted |
+| Verification-aware execution and adaptive routing contracts (§10.4) | ADR-101726-e4bb | Accepted |
 | Canonical extension context: least-authority seams over the governed effect plane (§10.1) | ADR-104 | Accepted |
 
 Substrate decisions these build on and this document references without restating: the
