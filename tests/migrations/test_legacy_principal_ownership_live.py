@@ -522,9 +522,11 @@ def _assert_losslessly_migrated() -> None:
     # that as `079` — its own table, no ownership column touched — and the
     # decision preference heads and feedback events (ADR-121626-ebe5) append
     # past that as `080` — two tables of their own, keyed by user id, with no
-    # ownership column — so none of them touches the ownership rows asserted
-    # above.
-    assert _versions() == {"080"}
+    # ownership column — and canvas layered-page conditioning & rig columns
+    # (#2865) — `077` when written on this branch's previous tip — renumber
+    # past that landed run as `081` (additive JSONB columns on canvas asset
+    # tables) — so none of them touches the ownership rows asserted above.
+    assert _versions() == {"081"}
 
 
 class TestMixedDataMigratesLosslessly:

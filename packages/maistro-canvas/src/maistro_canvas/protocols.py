@@ -12,10 +12,15 @@ if TYPE_CHECKING:
         AssetDefinition,
         AssetInstance,
         AssetSheet,
+        CharacterPose,
+        CharacterRig,
         ChildProfile,
+        LoraRef,
         RenderStyle,
+        RigBinding,
         WorldStyle,
     )
+    from maistro_canvas.page import LayeredPageView, LayerRegeneration
     from maistro_canvas.types import (
         CanvasRecord,
         CompositeResult,
@@ -156,8 +161,8 @@ class ImageGenClient(Protocol):
     """Calls an image-generation backend (LiteLLM proxy or local P40 server).
 
     Per ADR-039 §9, `generate` accepts optional conditioning args
-    (`world_style`, `render_style`, `asset_sheet`) that the backend
-    folds into the prompt or routes to the appropriate adapter
+    (`world_style`, `render_style`, `asset_sheet`, `pose`) that the
+    backend folds into the prompt or routes to the appropriate adapter
     (IP-Adapter / FaceID / ControlNet etc.). Backends that don't
     support a given conditioning ignore it.
     """
@@ -175,6 +180,9 @@ class ImageGenClient(Protocol):
         world_style: WorldStyle | None = None,
         render_style: RenderStyle | None = None,
         asset_sheet: AssetSheet | None = None,
+        pose: CharacterPose | None = None,
+        ip_adapter_refs: tuple[str, ...] = (),
+        lora_stack: tuple[LoraRef, ...] = (),
     ) -> list[ImageData]: ...
 
     async def refine(
@@ -241,6 +249,70 @@ class AssetRegistry(Protocol):
     async def list_by_kind(self, kind: str) -> list[AssetDefinition]: ...
 
     async def update(self, definition: AssetDefinition) -> AssetDefinition: ...
+
+
+@runtime_checkable
+class CharacterRigService(Protocol):
+    """Rigs, pose libraries and identity protection for character assets
+    (#2865, ADR-121326).
+
+    The rig lives on the character's ``AssetDefinition`` (canonical asset
+    store — no parallel rig store). ``resolve_pose`` turns a per-instance
+    ``RigBinding`` into a concrete ``CharacterPose``: the named pose must
+    exist in the rig's library and every bone override must name a bind
+    bone. ``assert_face_protection`` is the identity guard: an edit whose
+    region can alter the character's head is refused unless the rig
+    carries a face mask that preserves identity.
+    """
+
+    async def define_rig(self, rig: CharacterRig) -> CharacterRig: ...
+
+    async def get_rig(self, asset_id: str) -> CharacterRig | None: ...
+
+    async def resolve_pose(self, asset_id: str, binding: RigBinding) -> CharacterPose: ...
+
+    async def assert_face_protection(self, asset_id: str, region: str) -> None: ...
+
+
+@runtime_checkable
+class LayeredPageService(Protocol):
+    """Z-ordered layered page over the canonical stores (#2865).
+
+    A page is one canvas row (``CanvasStore`` — page geometry) plus its
+    ``AssetInstance`` layers (``AssetStore`` — z-order, slot, pose,
+    conditioning, per-layer history). ``regenerate_layer`` regenerates one
+    layer in isolation and appends the result to that layer's history;
+    ``composite`` renders the flat image on demand; ``export_snapshot`` is
+    the only export path and returns the flat composite alone — never the
+    layers, so an exporter cannot leak a z-stack that only exists as
+    generation intent.
+    """
+
+    async def page(self, canvas_id: str) -> LayeredPageView: ...
+
+    async def set_layer_image(self, instance_id: str, *, image_ref: str) -> AssetInstance: ...
+
+    async def regenerate_layer(
+        self,
+        instance_id: str,
+        *,
+        world_style: WorldStyle | None = None,
+        render_style: RenderStyle | None = None,
+        size: tuple[int, int] = (1024, 1024),
+    ) -> LayerRegeneration: ...
+
+    async def refine_layer(
+        self,
+        instance_id: str,
+        *,
+        prompt: str,
+        region: str = "full",
+        strength: float = 0.6,
+    ) -> ImageData: ...
+
+    async def composite(self, canvas_id: str) -> CompositeResult: ...
+
+    async def export_snapshot(self, canvas_id: str) -> CompositeResult: ...
 
 
 @runtime_checkable

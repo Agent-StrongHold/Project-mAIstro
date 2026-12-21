@@ -47,6 +47,7 @@ from maistro_canvas.canvas.executor import (
     _ModelRegistryProtocol,
     _WardenProtocol,
 )
+from maistro_canvas.layers import CharacterPose, LoraRef
 from maistro_canvas.types import (
     JobAction,
     JobStatus,
@@ -218,6 +219,24 @@ class TestGovernedImageClient:
         client = _image_client(_FakeEffects())
         with pytest.raises(RuntimeError, match="canonical execution context"):
             await client.generate(model_id="m", prompt="p", width=64, height=64, count=1)
+
+    async def test_generate_accepts_layer_conditioning_and_stays_on_boundary(self) -> None:
+        """#2865: IP-adapter refs and the LoRA stack ride the ImageGenClient
+        protocol; the governed gateway client accepts them and stays the
+        honest boundary — the conditioning is ignored (ADR-041 §9), the
+        canonical-context requirement still runs first, and no second
+        provider path appears."""
+        client = _image_client(_FakeEffects())
+        with pytest.raises(RuntimeError, match="canonical execution context"):
+            await client.generate(
+                model_id="m",
+                prompt="p",
+                width=64,
+                height=64,
+                ip_adapter_refs=("/likeness.png",),
+                lora_stack=(LoraRef(name="storybook-xl", weight=0.8),),
+                pose=CharacterPose(bones={"hip": (0.5, 0.5)}),
+            )
 
     async def test_generate_refuses_an_unregistered_binding(self) -> None:
         effects = _FakeEffects()

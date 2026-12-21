@@ -206,8 +206,18 @@ class GovernedGatewayImageClient:
         world_style: Any = None,
         render_style: Any = None,
         asset_sheet: Any = None,
+        pose: Any = None,
+        ip_adapter_refs: tuple[str, ...] = (),
+        lora_stack: tuple[Any, ...] = (),
     ) -> list[ImageData]:
-        del seed, negative_prompt, world_style, render_style, asset_sheet  # documented above
+        del seed, negative_prompt, world_style, render_style, asset_sheet, pose  # documented above
+        # IP-adapter refs and the LoRA stack (#2865) are layer conditioning
+        # the OpenAI-compatible gateway wire format cannot express as
+        # structured parameters; per ADR-041 §9 a backend that does not
+        # support a conditioning ignores it. The identity anchor that
+        # survives on this egress is the AssetSheet conditioning, which the
+        # planner folds into the composed prompt — dropping these here is
+        # the honest boundary behavior, not a bypass.
         context = current_execution_context()
         if not (context.run_id and context.node_run_id and context.attempt_id):
             msg = (

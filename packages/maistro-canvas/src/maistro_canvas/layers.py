@@ -217,6 +217,89 @@ class ChildProfile:
 
 
 # ─────────────────────────────────────────────────────────────────────
+# LoRA stack + character rig (#2865, ADR-121326)
+# ─────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class LoraRef:
+    """One LoRA adapter in a layer's generation stack.
+
+    Ordered by position in ``AssetInstance.lora_stack``; ``weight`` is the
+    adapter strength passed to backends that support LoRA conditioning.
+    Backends that do not support it ignore the stack (ADR-041 §9).
+    """
+
+    name: str
+    weight: float = 1.0
+
+
+@dataclass(frozen=True)
+class HeadRegion:
+    """Normalised (0..1) head rectangle on a character, with the identity
+    face mask for identity protection (#2865).
+
+    ``face_mask`` references the mask image that conditions an
+    identity-preserving edit of the head area. A rig without one refuses
+    head-touching refines: the protection exists only when the mask that
+    preserves identity exists.
+    """
+
+    x: float
+    y: float
+    w: float
+    h: float
+    face_mask: str | None = None
+
+    def __post_init__(self) -> None:
+        for name, value in (("x", self.x), ("y", self.y)):
+            if not 0.0 <= value <= 1.0:
+                msg = f"HeadRegion.{name} must be within 0..1, got {value}"
+                raise ValueError(msg)
+        for name, value in (("w", self.w), ("h", self.h)):
+            if not 0.0 < value <= 1.0:
+                msg = f"HeadRegion.{name} must be within (0..1], got {value}"
+                raise ValueError(msg)
+        if self.x + self.w > 1.0 or self.y + self.h > 1.0:
+            msg = "HeadRegion rectangle must fit within the 0..1 frame"
+            raise ValueError(msg)
+
+
+@dataclass(frozen=True)
+class CharacterRig:
+    """Character rig for a character asset (#2865).
+
+    ``geometry`` is the bind pose (named bones + facial keypoints);
+    ``pose_library`` maps a named pose to a full ``CharacterPose``;
+    ``head_region`` carries the identity-protection rectangle and face
+    mask. Lives on the character's ``AssetDefinition`` so it rides the
+    canonical asset store — no parallel rig store.
+    """
+
+    rig_id: str
+    asset_id: str
+    geometry: CharacterPose
+    pose_library: dict[str, CharacterPose] = field(default_factory=dict)
+    head_region: HeadRegion | None = None
+
+    def __post_init__(self) -> None:
+        if not self.geometry.bones:
+            msg = "CharacterRig.geometry must carry at least one bone"
+            raise ValueError(msg)
+
+
+@dataclass(frozen=True)
+class RigBinding:
+    """Per-instance skeleton binding (#2865): which rig drives the
+    instance, which library pose it holds, and any per-bone overrides.
+    """
+
+    rig_id: str
+    pose: str | None = None
+    bone_overrides: dict[str, tuple[float, float]] = field(default_factory=dict)
+
+
+# ─────────────────────────────────────────────────────────────────────
 # Asset model — definition / instance split with inline support
 # ─────────────────────────────────────────────────────────────────────
 
@@ -257,6 +340,9 @@ class AssetDefinition:
     skin_set: dict[str, tuple[str, ...]] | None = None
     default_world_style: WorldStylePartial | None = None
     pose_geometry: PoseGeometry | None = None
+    #: Character rigs ride the definition (#2865); None for non-character
+    #: assets and for characters not yet rigged.
+    rig: CharacterRig | None = None
 
 
 @dataclass
@@ -285,6 +371,12 @@ class AssetInstance:
     locked: bool = False
     history: tuple[str, ...] = ()
     z_index: int = 0
+    #: Per-layer conditioning (#2865): IP-adapter reference images and the
+    #: ordered LoRA stack forwarded to the generation backend.
+    ip_adapter_refs: tuple[str, ...] = ()
+    lora_stack: tuple[LoraRef, ...] = ()
+    #: Skeleton binding to the definition's rig (#2865).
+    rig_binding: RigBinding | None = None
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -386,15 +478,19 @@ __all__ = [
     "AssetSheet",
     "BackgroundComposition",
     "CharacterPose",
+    "CharacterRig",
     "ChildProfile",
     "FoundationFootprint",
     "GroundPlane",
+    "HeadRegion",
     "LayerKind",
+    "LoraRef",
     "OcclusionHint",
     "PersonalizationKind",
     "PersonalizationSlot",
     "PoseGeometry",
     "RenderStyle",
+    "RigBinding",
     "Slot",
     "Socket",
     "StyleVolume",
