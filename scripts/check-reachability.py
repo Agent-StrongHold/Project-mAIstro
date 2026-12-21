@@ -88,6 +88,15 @@ _EXCLUDED_PACKAGE_PYTHON = frozenset(
         "packages/maistro-core/src/maistro/factory/completion.py",
         "packages/maistro-core/src/maistro/factory/dependency_gates.py",
         "packages/maistro-core/src/maistro/factory/ledger_reconcile.py",
+        # Pack promotion evidence contracts (#2832): EvidenceBundle/AdversarialReviewRecord/
+        # promote_pack join the same #2625 pure-predicate contract leaf set — promotion is
+        # eval-gated and evidence-carrying at the Factory contract seam, with no runtime
+        # wiring yet; the Factory product slice imports it through `maistro.factory`
+        # (the #41 stage-1 pruning precedent applies on that day). Classified per the
+        # #1893/#2625 inactive-contract-leaf precedent rather than dispositioned
+        # unreachable: the reachability baseline may grow only behind a prior landed
+        # reachability authorization (two-merge rule).
+        "packages/maistro-core/src/maistro/factory/promotion.py",
         "packages/maistro-core/src/maistro/factory/verdicts.py",
         # Pack-driven lane surface (#2826): PackLane/PackLaneSpec/receipt, the
         # runner and quota-gate seams, and the budget accounting loop ship as

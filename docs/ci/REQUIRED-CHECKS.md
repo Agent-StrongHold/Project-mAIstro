@@ -172,6 +172,7 @@ wait forever for an `Expected` result.
 | quality | `Quality / Installed proof CLI` | every PR |
 | quality | `Quality / Model egress` | every PR |
 | quality | `Quality / Mypy strict` | every PR |
+| quality | `Quality / Package boundaries` | every PR |
 | quality | `Quality / Principal identity` | every PR |
 | quality | `Quality / Pyright` | every PR |
 | quality | `Quality / Radon` | every PR |

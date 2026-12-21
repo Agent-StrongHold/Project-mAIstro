@@ -84,6 +84,7 @@ an assumption — the read-back region below and `known_live_drift` record it.
 | `Quality / Installed proof CLI` | adv | adv |
 | `Quality / Model egress` | adv | adv |
 | `Quality / Mypy strict` | adv | adv |
+| `Quality / Package boundaries` | adv | adv |
 | `Quality / Principal identity` | adv | adv |
 | `Quality / Pyright` | adv | adv |
 | `Quality / Radon` | adv | adv |
@@ -279,6 +280,7 @@ The divergences recorded today are not cosmetic: six checks the policy declares 
 | `Quality / Installed proof CLI` | - | - |
 | `Quality / Model egress` | - | - |
 | `Quality / Mypy strict` | - | - |
+| `Quality / Package boundaries` | - | - |
 | `Quality / Principal identity` | - | - |
 | `Quality / Pyright` | - | - |
 | `Quality / Radon` | - | - |
