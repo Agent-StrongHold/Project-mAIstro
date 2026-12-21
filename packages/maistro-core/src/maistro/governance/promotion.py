@@ -102,6 +102,16 @@ class PromotionScope(StrEnum):
     every contract construction site -- the constructor refuses a mapping
     that does not cover all of them, so a new family cannot silently skip
     the fences.
+
+    ``LEARNING`` is the seventh family (ADR-100126-a9c4, as amended for
+    #2942): a learning committed to the repertoire through the Gauntlet door
+    maps onto a :class:`PromotionRecord` whose evidence is the verdict's
+    validation Run ids and evaluator versions, and whose later effect
+    measurements attach through :meth:`PromotionLedger.attach_effect`. The
+    family's versioned payload is the frozen candidate content hash
+    *qualified by the stage it is committed at*, because a repertoire
+    commitment changes the stage, never the frozen content the Gauntlet
+    judged (see ``maistro.memory.learnings.promoter``).
     """
 
     PROMPT = "prompt"
@@ -110,6 +120,7 @@ class PromotionScope(StrEnum):
     POLICY = "policy"
     ROUTING_CONFIG = "routing_config"
     CODE = "code"
+    LEARNING = "learning"
 
 
 #: The approval policy recorded when an approval names no other. A family
@@ -138,6 +149,14 @@ REVERSAL_MECHANISM_BY_SCOPE: dict[PromotionScope, str] = {
     PromotionScope.POLICY: "re-promote the recorded prior version",
     PromotionScope.ROUTING_CONFIG: "re-promote the recorded prior version",
     PromotionScope.CODE: "re-promote the recorded prior version",
+    # The learning family's sanctioned reversal is the one ADR-100126-a9c4's
+    # family table has always recorded: demote the repertoire row back to its
+    # prior stage. The demote door on the durable stores lands with their
+    # lifecycle parity (SPEC-283 follow-ups); until then no shipped store can
+    # execute it, which makes the recorded mechanism aspirational for that
+    # family in exactly the way the policy/routing_config/code rows were
+    # before their stores existed.
+    PromotionScope.LEARNING: "demote the promoted learning back to its prior stage",
 }
 
 

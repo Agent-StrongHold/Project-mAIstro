@@ -46,6 +46,11 @@ PROTECTED = {
     PromotionScope.POLICY: frozenset(),
     PromotionScope.ROUTING_CONFIG: frozenset(),
     PromotionScope.CODE: frozenset({"maistro_rsi/", "quality/", ".github/", "maistro/security/"}),
+    # The learning family (ADR-100126-a9c4, as amended for #2942): a learning
+    # candidate's refs name its own row, never the Gauntlet that judges it, so
+    # the family carries the written "no protected constituents" decision —
+    # the same posture PROMPT/SKILL/POLICY hold.
+    PromotionScope.LEARNING: frozenset(),
 }
 
 
@@ -486,7 +491,20 @@ class TestFenceEdges:
             "policy",
             "routing_config",
             "code",
+            # ADR-100126-a9c4 as amended for #2942: the learning family adopts
+            # the canonical ledger, so its scope is a member, not a mapping.
+            "learning",
         }
+
+    def test_learning_scope_is_classified_and_reversible(self):
+        # The two constructor-time obligations a new family carries: a
+        # protected_refs entry (the classification above) and a reversal
+        # mechanism the record can name. An empty classification is the
+        # written "no protected constituents" decision; a missing mechanism
+        # would be a KeyError at minting time, not an empty story.
+        assert contract().protected_refs(PromotionScope.LEARNING) == frozenset()
+        assert REVERSAL_MECHANISM_BY_SCOPE[PromotionScope.LEARNING]
+        assert PromotionContract(protected_refs=PROTECTED)  # classifies all scopes
 
     def test_promotion_refused_names_its_rule(self):
         c = contract()
