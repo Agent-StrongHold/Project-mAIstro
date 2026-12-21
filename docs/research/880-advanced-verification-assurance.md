@@ -187,6 +187,146 @@ scores, matching the harness (not a measurement of the PostgreSQL leaf):
 Net score: (0+2+1+1)/4 - (1+1+1+1)/4 = 0.0.
 Disposition: INCUBATE. This row cannot support a current, all-leaf ranking.
 
+## Graduation transfer — #2972 (2026-12-21)
+
+This is the `m8a-graduation-transfer` slice, not all-leaf synthesis or epic
+closeout. Source dispositions were checked directly in the
+[#882 record](882-invocation-effect-idempotency-stateful-testing.md#disposition)
+and [#893 record](893-stateful-api-workflows.md#disposition): both remain
+**GRADUATE at their recorded scope**. The other leaves' ledger and live-finding
+routing remain separate work; their completion is not assumed here.
+
+### Canonical implementation and evidence owners
+
+Ownership below is a maintenance handoff to existing domains, not a new M8
+implementation lane. The named accountable maintainer is **@BlakeMatthews-dev**
+(the accepted lifecycle and Capability/Invocation ADR owner); the subsystem
+roles are those in the [convergence matrix](../architecture/CONVERGENCE-MATRIX.md).
+M1 is the earliest owning milestone because these are Invocation/effect and
+canonical Run-admission contracts, not deferred M8 research adoption. No new
+personal assignment or GitHub issue state is asserted.
+
+| GRADUATE leaf | Implementation owner / earliest milestone | Existing standing evidence to retain | Adoption issue status and bounded next work |
+| --- | --- | --- | --- |
+| #882 | M1 capability/invocation maintenance (`maistro.capabilities`), accountable maintainer @BlakeMatthews-dev; formal-conformance maintainers retain the I31 evidence registration | `formal/models/test_invocation_effect_idempotency.py`, registered as I31 in `formal/INVARIANTS.md`; do not copy its model into another suite | **PENDING — implementation follow-up not filed/verified by this lane.** Maintainer to file under M1: extend this same model to durable SQLite/PostgreSQL claims with real connection races and the governed wrapper's policy/approval paths; separately pin the single-layer UNKNOWN guard gap recorded by #882. Include a reviewed invocation-mutant evidence plan with the mutation-policy owner (#894). #882 is the research provenance, not a substitute implementation ticket. |
+| #893 | M1 canonical admission/lifecycle maintenance (`maistro.tasks`, `maistro.runs`) with `maistro-server` API maintainers; accountable maintainer @BlakeMatthews-dev | `packages/maistro-server/tests/api/test_stateful_workflow_api.py`; retain the existing workflow machine and schema contract probe, not a second model | **PENDING — implementation follow-up not filed/verified by this lane.** Maintainer to file under M1: extend this machine to SQLite/PostgreSQL spine legs and workspace-HMAC/delegation rules. Evaluate native Schemathesis only if response links/inference become available; add Goal/schedule rules only when those HTTP surfaces ship. No missing HTTP surface is implemented or promised by this transfer. |
+
+Pending filing is explicit rather than an invented issue number. No GitHub
+mutations were performed. The transfer records ownership and filing requirements;
+it does not claim those extensions, durable-store guarantees, or maintainer
+acceptance have already shipped.
+
+### What the owners must keep enforcing
+
+- **#882 / I31:** COMPLETED logical effects never dispatch twice;
+  CREATED/RUNNING/UNKNOWN refuse automatic repetition; only FAILED with
+  not-applied evidence retries; logical identity survives fresh physical
+  Attempts (and logical-effect NodeRun switches) while ordinary effects remain
+  NodeRun-scoped; terminal records carry timestamps; two workers sharing a
+  ledger dispatch one fresh logical effect at most once. Keep the yielding
+  resolver/executor and independent per-identity outcome model: removing the
+  interleaving window makes the race evidence vacuous. This is service-level
+  evidence over `InMemoryInvocationStore`, **not** durable-store or governed
+  approval conformance. Production constructs this service under
+  `maistro.capabilities.effect_context` and wraps it in
+  `GovernedInvocationExecutionService`; the model does not replace either.
+- **#893:** explicit/derived idempotency keys reconcile to the original
+  receipt/Run; changed payloads conflict without minting work; terminal replay
+  retains identity; task-route and run-route cancellation agree on terminal
+  truth and their distinct repeat-cancel contracts; receipts remain
+  actor-scoped, Run reads membership-scoped, and Run cancellation owner/admin
+  scoped. Retain stale-ID non-enumeration, paginated listing isolation,
+  unproved workspace-header rejection and oversized-key rejection. The fixture
+  drives production routers using `wire_execution_spine` and
+  `RunStoreBoundary`, with two plain Workspace members and one shared scope
+  store, as wired by `maistro_server.main`. Auth is dependency-overridden;
+  no live identity provider, worker, durable database or external provider is
+  exercised. The OpenAPI-no-links probe is a reassessment trigger, not an
+  instruction to freeze the API forever.
+
+**CI and escalation:** `.github/workflows/formal-conformance.yml`, job
+`formal-conformance`, already runs `pytest formal/models/ -v --timeout=300
+--hypothesis-seed=0` on PRs/merge groups and protected-branch pushes. Keep I31
+collected there and keep `formal/INVARIANTS.md` current. A minimized I31 failure
+escalates to the M1 Invocation owner; an oracle/harness defect goes to the
+formal maintainers, not into production semantics. Preserve
+`scripts/check-formal-oracle-independence.py` and separate implementation from
+oracle changes where its contract requires it.
+
+`.github/workflows/ci.yml`, job `test`, already runs `uv run pytest
+packages/maistro-server/tests -v --tb=short` with `REQUIRE_AUTH=false` and
+`MAISTRO_DRY_RUN=1`, which collects #893. A minimized workflow failure goes to
+the API maintainer plus the owning M1 admission/lifecycle or authorization
+maintainer according to the failing relation; schema/fixture bugs remain
+suite-maintenance work. Use `MAISTRO_STATEFUL_API_EXAMPLES` and
+`MAISTRO_STATEFUL_API_STEPS` for deeper reproduction, not a parallel CI
+execution authority. No new nightly job or branch-protection setting is
+claimed by this note. Neither escalation may silence a failure by deleting,
+skipping or weakening the standing assertions.
+
+### Owned promotion proposals — not promotions
+
+| Candidate / current disposition | Owner and prerequisites before any GRADUATE decision |
+| --- | --- |
+| #883 **INCUBATE** ([source](../testing/failpoint-matrix-evidence.md#disposition-incubate)) | M1 durable-run/task-checkpoint maintainers with testing-surface and quality-ratchet maintainers; accountable maintainer @BlakeMatthews-dev. Keep `packages/maistro-core/tests/failpoints/` as the existing evidence location. Proposed cross-package `maistro.testing` move requires demonstrated consumer demand from sibling #881/#882/#888, checkpoint/shutdown-settlement evidence, and an explicit comparative promotion decision. If the move needs vulture/reachability authorization, the grant must land first in a separate change; then wire a declared entry point and prove ratchet compliance. No move, grant, or promotion is authorized here. |
+| #892 **INCUBATE** ([source](../testing/conformance-suite-evidence.md#disposition-incubate)) | M1 capability/invocation and durable-approval maintainers with conformance/CI maintainers; accountable maintainer @BlakeMatthews-dev. Keep `packages/maistro-core/tests/conformance/` and its contract/leg split and teeth. First route and resolve F3/F6 and decide F2/F5 error mapping with canonical owners; retire strict xfails only on proven repairs (F1/F4 already recorded retired). Fold subsumed per-implementation bodies into that matrix without losing backend-specific locking/DDL coverage; run its PostgreSQL column in CI with a real service and `MAISTRO_REQUIRE_PG_LEGS`; extend the split to another multi-implementation protocol. Existing Workshop reuse alone does not satisfy all these prerequisites. |
+
+Reconciliation: #892's conditions paragraph groups F2/F5 under durable
+approval, but its detailed finding assigns **F2 to capability/invocation**
+(duplicate `invocation_id`) and **F5 to durable approval** (duplicate
+`request_id`). This transfer follows those actual domain boundaries, not a
+new error-mapping decision. Neither proposal is a filed implementation issue
+or an assertion that prerequisite repairs/CI coverage are complete.
+
+### Executed transfer acceptance evidence
+
+Validated against `a2d6ae9cb11ac42732b809d9faa7c58a61f70ec9` plus this
+documentation-only change (local pytest elapsed times, not CI estimates):
+
+- `uv sync --locked --extra dev` succeeded.
+- `uv run pytest formal/models/test_invocation_effect_idempotency.py -x -q`
+  → **3 passed**, 4.96 s; this drives the real Invocation service.
+- `uv run pytest packages/maistro-server/tests/api/test_stateful_workflow_api.py
+  -x -q` → **2 passed**, 10.89 s; production ASGI routers and canonical spine,
+  not a response stub. These runs revalidate the bounded graduated evidence,
+  not the historical mutant-yield measurements.
+- `uv run pytest packages/maistro-core/tests/conformance
+  packages/maistro-core/tests/failpoints -x -q` → **143 passed, 54 skipped,
+  2 xfailed**, 3.61 s. Skipped real-backend legs are **not evidence** of the
+  #892 promotion prerequisite; the strict findings were not removed.
+- Grep audit of all 11 `packages/*/src` trees: **zero references** to imports
+  from `formal`, `formal/models/` or `formal/fixtures/` paths, the 54 formal
+  Python files' module stems (excluding `__init__`/`conftest`), all 26
+  `packages/*/tests/**/*_research.py` stems, the named M8 matrix/API workflow
+  modules, or imports of failpoint/conformance test packages. Reproduce with
+  `rg -n --glob '*.py' <pattern> packages/*/src`, where `<pattern>` is the
+  alternation of those module stems, `\b(from\s+formal(\.|\s)|import\s+formal\b)`,
+  `formal/(models|fixtures)/`, and
+  `\b(from|import)\s+[\w.]*(tests\.(failpoints|conformance))\b`.
+  Exit 1 means no matches. Broad prose-word matches for “formal” and a
+  whitelist comment were inspected, not mistaken for imports. This is static
+  import/reference evidence, not a proof about arbitrary computed imports.
+- `uv run ruff check .` and `uv run ruff format --check .` passed (5068
+  formatted files); existing invalid-`noqa` warnings were not changed.
+  `uv run python scripts/check-doc-links.py` scanned 903 Markdown files with
+  zero broken relative links. `git diff --check` passed.
+- `uv run python scripts/check-formal-oracle-independence.py --base
+  a2d6ae9cb11ac42732b809d9faa7c58a61f70ec9` and `uv run python
+  scripts/check-retired-guidance.py` passed; no oracle or retired-guidance
+  policy was changed.
+
+The only change is this note: no product code, tests, gate, grant or quality
+ledger changed; no test inventory delta is needed. Both transfers name an
+owner, an explicitly pending implementation ticket and the existing standing
+suite; both proposals preserve their INCUBATE disposition and prerequisites.
+Accepted ADR-081226-6b46, ADR-081226-a66b and ADR-081426-1f7c retain
+`Goal -> Graph -> Run -> NodeRun -> Attempt` and the canonical Invocation
+boundary. ADR-083126-5e62 keeps research evidence out of the trusted-judge
+seat. **No M8-A artifact is imported as production execution or authorization
+authority** in the audited source trees; passing randomized tests is not
+mathematical proof. Remaining all-leaf synthesis and implementation filing
+are not declared complete by #2972.
+
 ## Independent repair and acceptance check (2026-11-26)
 
 Frozen develop base: `7926d9ab4dda6a699a80536c6d03a59eab205725`.
