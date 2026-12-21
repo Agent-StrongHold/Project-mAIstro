@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from maistro.backlog.agent_surface import AgentBacklogSurface
 from maistro.backlog.model import BacklogItemStatus
 from maistro.backlog.store import InMemoryBacklogStore
@@ -66,6 +68,13 @@ def _autorun_config(tmp_path, **overrides) -> AutorunConfig:
     }
     base.update(overrides)
     return AutorunConfig(**base)
+
+
+async def improving_executor(context):
+    """The always-improving executor the settlement tests share."""
+    return ExecutionReport(
+        evidence=HypothesisEvidence(tests_passed=True, benchmarks_won=1, battles=1, improved=True)
+    )
 
 
 class TestAutorunCanonicalWiring:
@@ -408,6 +417,87 @@ class TestAutorunCanonicalWiring:
         assert child.source == "rsi"
         assert child.parent_id is None
         assert "eng-003" in child.details
+
+
+class TestDurableProfileRestart:
+    """Restart composed on the production wiring's durable profile (#2952).
+
+    The driver fixtures above run on hand-assembled in-memory stores; this
+    class runs the autorun campaign through ``wire_canonical_rsi`` on a state
+    database, re-wires it (a restart), and proves the canonical trail and the
+    settled work survive, closed work is never re-claimed, and new work is
+    consumable without reworking anything.
+    """
+
+    BACKLOG_MD = """# Backlog
+
+## Engine
+
+**[eng-101] Improve the router — Proposed**
+
+Make every cycle an ordinary Run.
+"""
+
+    async def test_closed_work_survives_restart_and_is_never_reclaimed(self, tmp_path):
+        pytest.importorskip("aiosqlite")
+        from maistro_rsi.canonical_wiring import wire_canonical_rsi
+
+        state_db = tmp_path / "state.db"
+        backlog_md = tmp_path / "BACKLOG.md"
+        backlog_md.write_text(self.BACKLOG_MD, encoding="utf-8")
+
+        first = await wire_canonical_rsi(
+            workspace_id=WS, actor="rsi-campaign", state_db=state_db, backlog_md=backlog_md
+        )
+        try:
+            await run_autonomous(
+                _autorun_config(tmp_path),
+                executor=improving_executor,
+                proposer=lambda ctx: "next",
+                provenance=first.provenance,
+                work_source=first.work_source,
+                work_actor="rsi-campaign",
+            )
+        finally:
+            await first.aclose()
+
+        second = await wire_canonical_rsi(workspace_id=WS, actor="rsi-campaign", state_db=state_db)
+        try:
+            # The settled work is durable: closed, with its evidence intact.
+            item = await second.backlog_store.get_item("eng-101")
+            assert item is not None and item.status == BacklogItemStatus.DONE
+            assert item.closure is not None and item.closure.evidence_refs
+
+            # The canonical trail is durable and complete: every executed
+            # cycle is a completed RSI Run carrying the claimed item's id.
+            canonical = [
+                run
+                for status in RunStatus
+                for run in await second.run_store.list_by_status(
+                    status, limit=1_000, admission_source="rsi"
+                )
+            ]
+            assert canonical, "the campaign's cycles must exist as durable canonical Runs"
+            assert all(run.status is RunStatus.COMPLETED for run in canonical)
+            assert all(run.provenance.get(RSI_WORK_ITEM_ID_KEY) == "eng-101" for run in canonical)
+
+            # The closed item is ineligible: the restarted delivery claims
+            # nothing, so restart admits no duplicate physical work.
+            assert (
+                await second.work_source.next_objective(actor="rsi-campaign", workspace_id=WS)
+                is None
+            )
+
+            # Restart composes, it does not freeze: new authorized work is
+            # claimable on the re-wired adapters.
+            await second.backlog_store.create_item(
+                workspace_id=WS, title="Follow-up work", actor="rsi-campaign", item_id="eng-102"
+            )
+            sourced = await second.work_source.next_objective(actor="rsi-campaign", workspace_id=WS)
+            assert sourced is not None and sourced.item_id == "eng-102"
+            await second.work_source.release(sourced, actor="rsi-campaign", reason="restart probe")
+        finally:
+            await second.aclose()
 
 
 def _make_repo(path) -> None:
