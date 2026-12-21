@@ -1,10 +1,11 @@
 """#3144: the shipped chat stream's terminal status is truthful and replayable from the canonical Run.
 
-Driven through the shipped routes on a real embedded Container (in-memory
-stores, or the PostgreSQL leg over a migrated server) — the same harness
-`test_chat_run_admission.py` uses. The model is faked only at its HTTP
-boundary: `build_llm_port` builds the real `HttpOpenAIProtocolLLM`, and the
-socket underneath it is an `httpx.MockTransport`.
+Driven through the shipped routes on a real embedded Container with the
+in-memory Run store — the same harness `test_chat_run_admission.py` uses; no
+PostgreSQL leg of this file exists yet (the hive conftest pins `memory://` and
+no CI producer offers the suite a database). The model is faked only at its
+HTTP boundary: `build_llm_port` builds the real `HttpOpenAIProtocolLLM`, and
+the socket underneath it is an `httpx.MockTransport`.
 
 The contract under test: a stream's final `done` frame carries a typed
 `status` derived from the canonical Run's terminal state, correlated to the

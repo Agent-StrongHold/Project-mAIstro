@@ -77,3 +77,14 @@ Executed locally on `fda56a4cc` + this change (no skipped test counted):
 - `test` job's other step (`dump-hive-openapi.py` + `gen:api` + `git diff
   --exit-code` on `types.gen.ts`): no drift. `npm run test:unit`: both
   `chatStreamTerminal` suites green.
+
+## Residual (not proven this round)
+- AC3's "PG tests": no PostgreSQL leg of `test_chat_stream_terminal_status.py`
+  exists. The hive conftest scrubs `DATABASE_URL`, the `container` fixture pins
+  `memory://`, and no CI producer (`coverage-hive`, `test`) offers the suite a
+  database, so a PG leg would be skipped in CI and cannot count as executed
+  evidence. The server-side cases (provider failure, cancellation, disconnect
+  before the terminal, duplicate terminal, reconnect, stale Project binding)
+  are proven on the in-memory spine only. The backend handler emits no token
+  deltas (the answer arrives whole), so "exception after partial token" is
+  reachable only at the frontend, where `chatStreamTerminal.test.ts` pins it.
