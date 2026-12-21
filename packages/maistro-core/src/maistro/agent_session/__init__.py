@@ -10,6 +10,22 @@ Identity is the canonical ``User`` (``maistro.users``); the agent acts as the
 user and never holds rights of its own.
 """
 
+from maistro.agent_session.loop import (
+    AgentLoop,
+    ChangeResult,
+    ConversationInterpreter,
+    ConversationTurn,
+    GoalCreation,
+    GoalRetirement,
+    GoalRevisionChange,
+    Interpretation,
+    LoopContext,
+    MonitorOutcome,
+    RunObservation,
+    TaskCreationChange,
+    TaskObservation,
+    TurnOutcome,
+)
 from maistro.agent_session.model import (
     ActionOutcome,
     AgentAction,
@@ -26,13 +42,27 @@ from maistro.agent_session.store import AgentSessionStore, InMemoryAgentSessionS
 __all__ = [
     "ActionOutcome",
     "AgentAction",
+    "AgentLoop",
     "AgentRunLedgerEntry",
     "AgentSession",
     "AgentSessionError",
     "AgentSessionStatus",
     "AgentSessionStore",
+    "ChangeResult",
+    "ConversationInterpreter",
+    "ConversationTurn",
+    "GoalCreation",
+    "GoalRetirement",
+    "GoalRevisionChange",
     "InMemoryAgentSessionStore",
+    "Interpretation",
     "InvalidTransition",
     "LedgerVerdict",
+    "LoopContext",
+    "MonitorOutcome",
+    "RunObservation",
     "SessionNotFound",
+    "TaskCreationChange",
+    "TaskObservation",
+    "TurnOutcome",
 ]
