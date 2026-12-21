@@ -130,9 +130,7 @@ def _runs_in(container: Container, workspace_id: str) -> list[Any]:
 def _stream_req(**extra: Any) -> Any:
     from models.schemas import ChatCompletionRequest
 
-    return ChatCompletionRequest(
-        messages=[{"role": "user", "content": "hi"}], model="m", **extra
-    )
+    return ChatCompletionRequest(messages=[{"role": "user", "content": "hi"}], model="m", **extra)
 
 
 async def _collect_stream(response: Any) -> list[dict[str, Any]]:
@@ -231,7 +229,8 @@ def test_provider_failure_leaves_no_successful_transcript_turn(
 
     async def _turn() -> list[dict[str, Any]]:
         response = await chat.stream_complete(
-            _stream_req(turn_id="turn-fail-2", workspace_id=ws, session_id=session.session_id), _principal()
+            _stream_req(turn_id="turn-fail-2", workspace_id=ws, session_id=session.session_id),
+            _principal(),
         )
         return await _collect_stream(response)
 
@@ -326,9 +325,7 @@ def test_in_flight_reconnect_resolves_the_same_run_and_never_admits_a_second(
     monkeypatch.setattr(chat, "execute_turn", _blocked)
 
     async def _turn() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        first = await chat.stream_complete(
-            _stream_req(turn_id="turn-retry"), _principal()
-        )
+        first = await chat.stream_complete(_stream_req(turn_id="turn-retry"), _principal())
         first_task = asyncio.create_task(_collect_stream(first))
         # Let the first stream reach its blocked execution.
         for _ in range(50):
@@ -342,11 +339,11 @@ def test_in_flight_reconnect_resolves_the_same_run_and_never_admits_a_second(
                 timeout=3,
             )
             second_frames = await asyncio.wait_for(_collect_stream(second), timeout=3)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             release.set()
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(first_task, timeout=5)
-            raise AssertionError("the reconnect hung instead of resolving the same Run")
+            raise AssertionError("the reconnect hung instead of resolving the same Run") from None
         release.set()
         return await asyncio.wait_for(first_task, timeout=5), second_frames
 

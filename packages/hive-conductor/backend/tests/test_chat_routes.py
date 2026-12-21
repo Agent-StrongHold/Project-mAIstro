@@ -360,9 +360,7 @@ def test_stream_reports_llm_exception_as_a_typed_failed_terminal_frame(
     # #3144: the failure is a typed terminal status — the provider detail
     # stays in the Run's classification, and nothing rides in as an answer.
     (frame,) = [
-        json.loads(line[len("data: ") :])
-        for line in body.splitlines()
-        if line.startswith("data: ")
+        json.loads(line[len("data: ") :]) for line in body.splitlines() if line.startswith("data: ")
     ]
     assert frame["type"] == "done"
     assert frame["status"] == "failed"

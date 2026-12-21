@@ -37,14 +37,13 @@ from services.chat_gate import (
     openai_refusal,
 )
 from services.chat_runs import (
-    AdmittedTurn,
-    TURN_CANCELLED,
     TURN_COMPLETED,
     TURN_FAILED,
     TURN_PENDING,
+    AdmittedTurn,
     admit_turn,
-    canonical_turn_status,
     cancel_unstarted,
+    canonical_turn_status,
     execute_turn,
 )
 from services.program_hyperagent import user_id_from_request
@@ -1079,6 +1078,31 @@ def _reconnect_stream_response(receipt: dict[str, Any]) -> StreamingResponse:
     )
 
 
+async def _existing_turn_response(
+    req: ChatCompletionRequest, request: Request
+) -> StreamingResponse | None:
+    """The response a repeat POST for an already-known client turn gets (#3144).
+
+    A completed turn replays its own terminal frame — reporting the Run's
+    recorded fate, re-read from the spine, with the ring's cached word only as
+    the fallback. A turn still in flight reconnects to the same durable Run.
+    An unknown turn, or one whose Run has terminalized other than by
+    completing, is a fresh request the caller may admit.
+    """
+    prior = _deduplicated_receipt(req, request)
+    if prior is not None:
+        prior["status"] = await canonical_turn_status(
+            chat_runs._container(),
+            str(prior.get("run_id") or ""),
+            fallback=str(prior.get("status") or TURN_COMPLETED),
+        )
+        return _replay_stream_response(prior)
+    in_flight = await _in_flight_receipt(req, request)
+    if in_flight is not None:
+        return _reconnect_stream_response(in_flight)
+    return None
+
+
 @router.post("/stream")
 async def stream_complete(req: ChatCompletionRequest, request: Request):
     """SSE-compatible conversational completion with tool execution disabled.
@@ -1105,20 +1129,9 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
         )
     _require_real_user_turn(req)
 
-    prior = _deduplicated_receipt(req, request)
-    if prior is not None:
-        # The replay reports the Run's recorded fate, re-read from the spine —
-        # the ring's cached word is only the fallback (#3144).
-        prior["status"] = await canonical_turn_status(
-            chat_runs._container(),
-            str(prior.get("run_id") or ""),
-            fallback=str(prior.get("status") or TURN_COMPLETED),
-        )
-        return _replay_stream_response(prior)
-
-    in_flight = await _in_flight_receipt(req, request)
-    if in_flight is not None:
-        return _reconnect_stream_response(in_flight)
+    existing = await _existing_turn_response(req, request)
+    if existing is not None:
+        return existing
 
     turn = await _interview_turn(req, request)
     if turn is not None:
@@ -1171,9 +1184,7 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
             # The frame says what the Run recorded, not what this handler did
             # (#3144): an answer the spine could not record leaves the Run
             # open, and the frame says pending until recovery closes it.
-            status = await canonical_turn_status(
-                turn.container, run_id, fallback=TURN_COMPLETED
-            )
+            status = await canonical_turn_status(turn.container, run_id, fallback=TURN_COMPLETED)
             _record_turn_receipt(
                 user_id,
                 turn.client_turn_id,
@@ -1208,9 +1219,7 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
             # assistant turn — and the status comes from the Run's recorded
             # fate (pending when a lapsed lease left it open for recovery),
             # with the failure's category and no provider detail in it.
-            status = await canonical_turn_status(
-                turn.container, run_id, fallback=TURN_FAILED
-            )
+            status = await canonical_turn_status(turn.container, run_id, fallback=TURN_FAILED)
             _record_turn_receipt(
                 user_id,
                 turn.client_turn_id,

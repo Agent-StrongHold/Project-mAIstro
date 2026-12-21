@@ -34,12 +34,19 @@ Issue: [M1-C5] Make shipped chat stream terminal status truthful and replayable 
 ## Files
 - backend: routes/chat.py; tests/test_chat_stream_terminal_status.py (new);
   tests/test_chat_run_admission.py (unpin buggy shape)
-- frontend: src/lib/chatSessions.ts (frame types + outcome helper);
+- frontend: src/lib/chatSessions.ts (frame types + accumulator/outcome helper);
+  src/lib/chatUi.ts (typed `terminal` marker on Message + shared notice);
   components/WorksurfaceComposer.tsx, pages/Chat.tsx,
-  components/WorkspaceAgentDock.tsx; tests/chatStreamTerminal.test.ts (new);
-  package.json test:unit list
-- docs/testing/inventory-notes/ x2; ATTEMPT-RETRO.md
+  components/WorkspaceAgentDock.tsx (fold frames; only `completed` is an
+  answer; failed/cancelled/pending/interrupted render their own notice and
+  are excluded from outbound history); tests/chatStreamTerminal.test.ts (new,
+  in package.json `test:unit`)
+- docs/testing/inventory-notes/3144-chat-stream-terminal-status.md (+9 backend
+  node IDs; the frontend suite runs under `node --test`, no inventory delta)
 
-## Negative control plan
-New tests written first and run RED against pre-change code (proof they fail
-when catch-to-success is restored / EOF treated as success), then GREEN.
+## Negative control (executed this round, both restored byte-identical)
+- frontend `settleChatStream`: `acc.terminal ?? "completed"` → 3 tests RED
+  (EOF-as-success, unknown-status, notice-vocabulary).
+- backend `event_gen` except branch: `status = TURN_COMPLETED` +
+  `content = f"Error: {type(exc).__name__}"` → RED with the exact defect
+  shape `'status': 'completed', 'content': 'Error: HTTPStatusError'`.
