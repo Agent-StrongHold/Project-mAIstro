@@ -1376,6 +1376,16 @@
     {
       "source": "packages/hive-conductor/backend/routes/composition.py",
       "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/focus",
+      "handler": "focus_project_view",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "agent-composed Research Lab Focus (#3098): resolves a closed intent to the first compatible hosted widget the user has not dismissed and places it through the same governed place_adaptive_scope door as adaptive/place (locks/dirty panels respected, switch choices on a full rail); chat fallback writes nothing; never creates a Run",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
       "route": "/{workspace_id}/projects/{project_id}/composition/views/{view_id}/adaptive/undo",
       "handler": "undo_project_view_adaptive",
       "disposition": "domain-state",
