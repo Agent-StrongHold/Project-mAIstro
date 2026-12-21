@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -411,22 +413,133 @@ def test_a_boundary_claim_cannot_authorize_a_new_caller(
     assert gate.main() == 1
 
 
+@pytest.mark.parametrize("landed_grant", [False, True])
+@pytest.mark.parametrize("disposition", ["reachable", "unreachable", "boundary"])
+def test_candidate_banking_and_disposition_do_not_replace_a_landed_grant(
+    gate,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    landed_grant: bool,
+    disposition: str,
+) -> None:
+    """Exercise real Git provenance, not a stubbed authorization oracle.
+
+    A same-count replacement is still a new identity. Candidate banking,
+    grants, and report labels cannot approve it; a prior grant can.
+    """
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", "-C", str(tmp_path), *args], text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.email", "egress-test@example.invalid")
+    git("config", "user.name", "Egress test")
+    quality = tmp_path / "quality"
+    quality.mkdir()
+    inventory = quality / "model-egress.json"
+    grants = quality / "ratchet-authorizations.json"
+    grant = {
+        "model-egress": {
+            "replacement.caller": {
+                "owner": "test-owner",
+                "issue": "#2930",
+                "reason": "test-only reviewed expansion",
+            }
+        }
+    }
+    inventory.write_text(json.dumps({"modules": ["old.caller"], "metric_definition_version": "2"}))
+    grants.write_text(json.dumps(grant if landed_grant else {}))
+    git("add", ".")
+    git("commit", "-qm", "trusted inventory and prior policy")
+    base = git("rev-parse", "HEAD")
+
+    # Both scenarios bank and grant the replacement in the candidate. Only
+    # the positive control has the grant in the trusted base as well.
+    inventory.write_text(
+        json.dumps({"modules": ["replacement.caller"], "metric_definition_version": "2"})
+    )
+    grants.write_text(json.dumps(grant))
+    git("add", ".")
+    git("commit", "-qm", "candidate same-count replacement")
+    monkeypatch.setenv("RATCHET_BASE_REV", base)
+
+    prov = gate._provenance()
+    # Adapt only repository paths; authorization loading and baseline
+    # resolution execute the production implementation against real commits.
+    provenance = SimpleNamespace(
+        RatchetProvenanceError=prov.RatchetProvenanceError,
+        Provenance=prov.Provenance,
+        resolve_baseline=partial(prov.resolve_baseline, root=tmp_path),
+        load_authorizations=partial(prov.load_authorizations, path=grants, root=tmp_path),
+        require_measurement=prov.require_measurement,
+        require_metric_version=prov.require_metric_version,
+        head_sha=prov.head_sha,
+        bundled_implementation_fingerprint=prov.bundled_implementation_fingerprint,
+    )
+    finding = gate.EgressFinding(
+        "replacement.caller", "replacement.caller", gate.find_egress_sites(CALLER)
+    )
+    assert finding.sites, "negative control must measure physical egress"
+    monkeypatch.setattr(gate, "ROOT", tmp_path)
+    monkeypatch.setattr(gate, "INVENTORY", inventory)
+    monkeypatch.setattr(gate, "_provenance", lambda: provenance)
+    monkeypatch.setattr(gate, "discover_sites", lambda: {finding.module: finding})
+    monkeypatch.setattr(
+        gate,
+        "APPROVED_PROVIDER_BOUNDARIES",
+        frozenset({finding.module}) if disposition == "boundary" else frozenset(),
+    )
+    monkeypatch.setattr(
+        gate,
+        "_unreachable_identities",
+        lambda: frozenset({finding.identity}) if disposition == "unreachable" else frozenset(),
+    )
+    monkeypatch.setattr(gate, "_reviewed_dispositions", lambda: {})
+    census_calls: list[list[str]] = []
+    monkeypatch.setattr(
+        gate.check_direct_effects, "main", lambda args: census_calls.append(args) or 0
+    )
+
+    assert gate.main([]) == (0 if landed_grant else 1)
+    output = capsys.readouterr().out
+    assert f"baseline: base {base[:12]}" in output
+    if landed_grant:
+        assert "no candidate-approved expansion" in output
+        assert census_calls == [[]]
+    else:
+        assert (
+            "replacement.caller: NEW direct model egress is absent from the trusted base "
+            "and has no already-landed authorization"
+        ) in output
+        assert "candidate inventory is stale" not in output
+        assert "current direct caller is missing" not in output
+        assert census_calls == []
+
+
 def test_a_stale_ledger_entry_fails_the_gate(
-    gate, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    gate,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """When physical egress disappears the recorded row must go with it --
     the shrinking half of the ratchet, end to end."""
     inventory = tmp_path / "model-egress.json"
     inventory.write_text(
-        json.dumps({"modules": ["gone.caller"], "metric_definition_version": "2"}),
+        json.dumps({"modules": ["gone.caller", "live.caller"], "metric_definition_version": "2"}),
         encoding="utf-8",
     )
     finding = gate.EgressFinding("live.caller", "live.caller", ())
     monkeypatch.setattr(gate, "INVENTORY", inventory)
     monkeypatch.setattr(gate, "discover_sites", lambda: {"live.caller": finding})
-    monkeypatch.setattr(gate, "_provenance", lambda: _stub_provenance({"modules": ["gone.caller"]}))
+    monkeypatch.setattr(gate, "_provenance", lambda: _stub_provenance({"modules": ["live.caller"]}))
 
-    assert gate.main() == 1
+    assert gate.main([]) == 1
+    output = capsys.readouterr().out
+    assert "gone.caller: candidate inventory is stale" in output
+    assert "NEW direct model egress" not in output
+    assert "current direct caller is missing" not in output
 
 
 def test_the_report_flag_writes_machine_readable_evidence(
