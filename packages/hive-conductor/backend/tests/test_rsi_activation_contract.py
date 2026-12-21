@@ -290,6 +290,53 @@ class TestTheHTTPGateCannotBeBypassedByAGreenProbe:
         assert len(runs_requested) == 1
 
 
+class TestInProcessEntryRequiresActivation:
+    @pytest.mark.parametrize("mode", ["cleanup", "greenfield"])
+    @pytest.mark.parametrize(
+        "raw", [None, "{not json", _contract(expires_at="2000-01-01T00:00:00Z")]
+    )
+    def test_refuses_before_registering_or_scheduling(self, monkeypatch, mode, raw):
+        from services import rsi_activation
+        from services.rsi import _RsiService
+
+        monkeypatch.setattr(rsi_activation, "_read_contract_file", lambda: raw)
+        scheduled = []
+        monkeypatch.setattr("asyncio.ensure_future", lambda work: scheduled.append(work))
+        service = _RsiService()
+        try:
+            with pytest.raises(rsi_activation.RsiPolicyError):
+                service.start_run(mode, {})
+            assert service.list_runs() == []
+            assert scheduled == []
+        finally:
+            # Do not leak a coroutine when run against the pre-fix implementation.
+            for work in scheduled:
+                work.close()
+
+    @pytest.mark.asyncio
+    async def test_revocation_is_checked_on_each_service_call(self, monkeypatch):
+        from services import rsi_activation
+        from services.rsi import _RsiService
+
+        raw = _contract()
+        monkeypatch.setattr(rsi_activation, "_read_contract_file", lambda: raw)
+        driven = []
+
+        async def drive(run):
+            driven.append(run.run_id)
+
+        service = _RsiService()
+        monkeypatch.setattr(service, "_drive", drive)
+        first = service.start_run("cleanup", {})
+        await first.task
+        assert driven == [first.run_id]
+        raw = None
+        with pytest.raises(rsi_activation.RsiPolicyError):
+            service.start_run("cleanup", {})
+        assert len(service.list_runs()) == 1
+        assert driven == [first.run_id]
+
+
 class TestTheReviewApprovePathIsGatedToo:
     """Acceptance fact 2: approving a review applies a patch to the run's real
     repository and opens a PR — an RSI output reaching production. It refuses
