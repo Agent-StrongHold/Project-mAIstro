@@ -604,3 +604,59 @@ def test_real_canonical_goal_reads_across_two_project_hosts_and_refuses_a_siblin
     body = _widget_data(authed_client, ws, project_a, instance_id)
     assert body["status"] == "denied", body
     assert body["data"] is None
+
+
+@pytest.mark.parametrize("projection_stamp", ["host", ""])
+def test_run_widget_uses_canonical_project_not_projection_stamp(
+    admin_client: TestClient,
+    authed_client: TestClient,
+    chat_run_spine: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    projection_stamp: str,
+) -> None:
+    """A stale or absent projection stamp cannot relocate a canonical Run."""
+    from services.dag_run_store import get_dag_run_store
+
+    from maistro.graph import Graph, Node
+
+    ws = _create_workspace(admin_client, "Canonical Run ownership WS")
+    _add_member(admin_client, ws, "user", "editor")
+    project_a = _create_project(ws, "Projection host")
+    project_b = _create_project(ws, "Canonical owner")
+    _wire_canonical_readers(chat_run_spine, monkeypatch)
+    run = asyncio.run(
+        chat_run_spine.run_store.create_run(
+            Graph(
+                workspace_id=ws,
+                project_id=project_b,
+                name="Canonical ownership",
+                nodes=[Node(node_id="step", node_type="agent", name="Step")],
+            ),
+            actor_principal_id="user",
+        )
+    )
+    alias = f"projection-{run.run_id}"
+    asyncio.run(
+        get_dag_run_store().start_run(
+            run_id=alias,
+            user_id="user",
+            workspace_id=ws,
+            project_id=project_a if projection_stamp == "host" else projection_stamp,
+            canonical_run_id=run.run_id,
+        )
+    )
+
+    for host, expected in ((project_a, "denied"), (project_b, "ok")):
+        response = authed_client.post(
+            f"/v1/workspaces/{ws}/projects/{host}/composition/regions",
+            json={"module": "run-card", "resourceType": "run", "resourceId": alias},
+        )
+        assert response.status_code == 200, response.text
+        instance_id = response.json()["regions"][-1]["id"]
+        body = _widget_data(authed_client, ws, host, instance_id)
+        assert body["status"] == expected, body
+        if expected == "denied":
+            assert body["data"] is None
+        else:
+            assert body["data"]["project_id"] == project_b
+            assert body["data"]["canonical_run_id"] == run.run_id

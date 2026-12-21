@@ -186,6 +186,10 @@ def _overlay(record: dict[str, Any], run: Any) -> dict[str, Any]:
         "status": run.status.value,
         "result": run.result,
         "error": run.error,
+        # Project ownership is an admission fact too. A stale or pre-stamping
+        # projection cannot relocate a canonical Run into another Project
+        # (or make it look Workspace-wide to a Project widget, #3148).
+        "project_id": run.project_id,
         "finished_at": (run.finished_at.timestamp() if run.finished_at is not None else None),
         **({"creative_provenance": creative} if creative else {}),
         **({"goal_context": goal_context} if goal_context else {}),
