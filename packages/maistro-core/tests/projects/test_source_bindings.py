@@ -361,6 +361,35 @@ def test_duplicate_rows_for_the_same_instance_are_redundant_not_ambiguous() -> N
     assert links.repository_url == "https://code.acme.example/team/ledger-service"
 
 
+def test_duplicate_rows_for_the_same_instance_with_conflicting_trackers_are_ambiguous() -> None:
+    instance: dict[str, str] = {
+        "provider_id": "gitea",
+        "base_url": "https://code.acme.example",
+    }
+    project = Project(
+        id="p-dup-tracker",
+        owner_user_id="alice",
+        name="Duplicate rows, conflicting trackers",
+        jira_bindings=[
+            JiraResourceBinding(
+                project_key="PAY", flavor="server", site_url="https://jira.acme.example"
+            )
+        ],
+        repo_bindings=[
+            _binding(owner="team", provider_instance=instance),
+            _binding(
+                owner="team",
+                provider_instance=dict(instance),
+                tracker={"kind": "jira", "jira_project_key": "PAY"},
+            ),
+        ],
+    )
+    _gap(
+        RepoLinkGapReason.AMBIGUOUS_BINDING,
+        lambda: ProjectRepoLinkSource(project).links_for_repo("team/ledger-service"),
+    )
+
+
 # ── Acceptance: nested namespaces ───────────────────────────────────────────
 
 
@@ -411,7 +440,8 @@ def test_a_jira_tracker_renders_jira_links_not_forge_links() -> None:
 
 def test_tracker_reference_resolves_through_the_project_only() -> None:
     """The Project owns aliases: a key matching no jira binding is a typed
-    gap, and two sites sharing one key are ambiguous."""
+    gap on ``issue_url``, and two sites sharing one key are ambiguous. The
+    valid forge link still resolves independently (#3134 review fix)."""
     forge = {"provider_id": "github", "base_url": "https://github.com"}
     unbound = Project(
         id="p-jira-unbound",
@@ -427,7 +457,13 @@ def test_tracker_reference_resolves_through_the_project_only() -> None:
     )
     _gap(
         RepoLinkGapReason.JIRA_PROJECT_NOT_BOUND,
-        lambda: resolve_repo_links(unbound, unbound.repo_bindings[0]),
+        lambda: resolve_repo_links(unbound, unbound.repo_bindings[0]).issue_url(7),
+    )
+    links = resolve_repo_links(unbound, unbound.repo_bindings[0])
+    assert links.repository_url == "https://github.com/acme/ledger-service"
+    _gap(
+        RepoLinkGapReason.REVIEW_NOT_CONFIGURED,
+        lambda: links.review_url(7),
     )
 
     ambiguous = Project(
@@ -452,7 +488,7 @@ def test_tracker_reference_resolves_through_the_project_only() -> None:
     )
     _gap(
         RepoLinkGapReason.AMBIGUOUS_TRACKER,
-        lambda: resolve_repo_links(ambiguous, ambiguous.repo_bindings[0]),
+        lambda: resolve_repo_links(ambiguous, ambiguous.repo_bindings[0]).issue_url(7),
     )
 
 
@@ -472,7 +508,7 @@ def test_tracker_without_site_url_is_a_typed_gap() -> None:
     )
     _gap(
         RepoLinkGapReason.JIRA_SITE_MISSING,
-        lambda: resolve_repo_links(project, project.repo_bindings[0]),
+        lambda: resolve_repo_links(project, project.repo_bindings[0]).issue_url(7),
     )
 
 
@@ -498,6 +534,18 @@ def test_local_only_project_stays_local_and_reports_typed_gaps() -> None:
     gap = _gap(RepoLinkGapReason.LOCAL_ONLY, lambda: resolve_repo_links(EMPTY_PROJECT, binding))
     assert "jj" in gap.detail
     assert binding.checkout is not None and binding.checkout.vcs is VcsKind.JUJUTSU
+
+
+def test_explicit_local_checkout_wins_over_a_mapped_host_hint() -> None:
+    """A checkout-only binding with a mapped legacy hint stays local-only:
+    the explicit checkout decides, the historical hint never resurrects a
+    forge role for deliberate local work."""
+    binding = _binding(
+        host="github_enterprise",
+        checkout=CheckoutBinding(vcs=VcsKind.GIT),
+    )
+    gap = _gap(RepoLinkGapReason.LOCAL_ONLY, lambda: resolve_repo_links(EMPTY_PROJECT, binding))
+    assert "git" in gap.detail
 
 
 def test_explicit_local_checkout_wins_over_an_unmapped_host_hint() -> None:

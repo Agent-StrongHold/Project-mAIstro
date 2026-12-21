@@ -208,19 +208,27 @@ class RepoResourceBinding(BaseModel):
     @model_validator(mode="after")  # noqa: V105 - pydantic-dispatched validator
     def _roles_reference_existing_targets(self) -> RepoResourceBinding:
         """Roles may only reference targets that exist on this binding."""
+        self._review_references_the_forge()
+        self._tracker_references_a_bound_target()
+        return self
+
+    def _review_references_the_forge(self) -> None:
+        """A review target reviews on the forge, so it requires the instance."""
         if self.review is not None and self.provider_instance is None:
             raise ValueError("review target requires a provider instance (it reviews on the forge)")
-        if self.tracker is not None:
-            if self.tracker.kind is TrackerKind.FORGE_NATIVE and self.provider_instance is None:
-                raise ValueError("forge_native tracker requires a provider instance binding")
-            if self.tracker.kind is TrackerKind.JIRA:
-                if self.tracker.jira_project_key.strip() == "":
-                    raise ValueError("jira tracker requires jira_project_key")
-                if self.provider_instance is None and self.checkout is None:
-                    raise ValueError(
-                        "jira tracker requires a checkout or provider instance binding"
-                    )
-        return self
+
+    def _tracker_references_a_bound_target(self) -> None:
+        """A tracker references the forge's native tracker or a jira binding."""
+        if self.tracker is None:
+            return
+        if self.tracker.kind is TrackerKind.FORGE_NATIVE and self.provider_instance is None:
+            raise ValueError("forge_native tracker requires a provider instance binding")
+        if self.tracker.kind is not TrackerKind.JIRA:
+            return
+        if self.tracker.jira_project_key.strip() == "":
+            raise ValueError("jira tracker requires jira_project_key")
+        if self.provider_instance is None and self.checkout is None:
+            raise ValueError("jira tracker requires a checkout or provider instance binding")
 
 
 class ProjectSettings(BaseModel):

@@ -280,6 +280,7 @@ class ResolvedRepoLinks:
     review: ReviewTargetBinding | None
     jira_site_url: str = ""
     jira_project_key: str = ""
+    tracker_gap: RepoLinkUnresolved | None = None
 
     def issue_url(self, number: int) -> str:
         """The tracker link for work item ``number``.
@@ -294,6 +295,8 @@ class ResolvedRepoLinks:
                 f"repository '{self.provider_instance.namespace}/{self.repository_name}' binds no tracker",
             )
         if self.tracker.kind is TrackerKind.JIRA:
+            if self.tracker_gap is not None:
+                raise self.tracker_gap
             return f"{self.jira_site_url}/browse/{self.jira_project_key}-{number}"
         return f"{self.repository_url}/{self.spec.issue_suffix.format(number=number)}"
 
@@ -320,13 +323,59 @@ class ResolvedRepoLinks:
         return f"{self.repository_url}/{suffix.format(number=number)}"
 
 
+def _no_forge_gap(binding: RepoResourceBinding) -> RepoLinkUnresolved:
+    """The typed gap for a binding that names no provider instance.
+
+    An explicit checkout is deliberate local work (:attr:`RepoLinkGapReason.LOCAL_ONLY`);
+    a leftover legacy hint is a typed failure, never a guess
+    (:attr:`RepoLinkGapReason.HOST_HINT_UNMAPPED`); anything else is simply
+    unbound local work.
+    """
+    if binding.checkout is not None:
+        return RepoLinkUnresolved(
+            RepoLinkGapReason.LOCAL_ONLY,
+            f"repository '{binding.owner}/{binding.name}' is bound for local "
+            f"{binding.checkout.vcs.value} work only",
+        )
+    if binding.host.strip():
+        return RepoLinkUnresolved(
+            RepoLinkGapReason.HOST_HINT_UNMAPPED,
+            f"legacy host hint '{binding.host}' has no explicit mapping",
+        )
+    return RepoLinkUnresolved(
+        RepoLinkGapReason.LOCAL_ONLY,
+        f"repository '{binding.owner}/{binding.name}' binds no provider instance",
+    )
+
+
+def _tracker_snapshot(
+    project: Project, binding: RepoResourceBinding
+) -> tuple[str, str, RepoLinkUnresolved | None]:
+    """Resolve the Jira tracker reference, deferring failures to ``issue_url``.
+
+    Returns ``(site_url, project_key, gap)``: a failed reference yields empty
+    strings plus the gap that ``ResolvedRepoLinks.issue_url`` will raise, so
+    the valid repository URL survives a broken tracker reference (#3134
+    review fix).
+    """
+    try:
+        site_url, project_key = _resolve_jira_tracker(project, binding)
+    except RepoLinkUnresolved as exc:
+        return "", "", exc
+    return site_url, project_key, None
+
+
 def _effective_binding(binding: RepoResourceBinding) -> RepoResourceBinding:
     """The binding link resolution sees: legacy hints migrate in memory.
 
     A mapped host hint migrates through the explicit mappings — never
     persisted, so the stored row (and its historical ``host`` identity) is
-    untouched. Anything else resolves as bound.
+    untouched. Anything else resolves as bound. An explicit checkout is a
+    deliberate local-only statement, so it suppresses migration regardless
+    of the historical host hint.
     """
+    if binding.checkout is not None:
+        return binding
     if binding.provider_instance is None and binding.host in LEGACY_HOST_HINTS:
         return migrate_legacy_host_binding(binding)
     return binding
@@ -343,28 +392,15 @@ def resolve_repo_links(project: Project, binding: RepoResourceBinding) -> Resolv
     Raises:
         RepoLinkUnresolved: with the reason the links cannot render — no
             forge (local-only work), an unmapped legacy hint, an unknown
-            provider, a missing instance origin/namespace/name, or an
-            unresolvable tracker. No reason ever substitutes a default
-            provider.
+            provider, or a missing instance origin/namespace/name. Tracker
+            resolution failures are deferred to ``issue_url`` so the valid
+            repository URL survives a broken Jira reference. No reason ever
+            substitutes a default provider.
     """
     binding = _effective_binding(binding)
     instance = binding.provider_instance
     if instance is None:
-        if binding.checkout is not None:
-            raise RepoLinkUnresolved(
-                RepoLinkGapReason.LOCAL_ONLY,
-                f"repository '{binding.owner}/{binding.name}' is bound for local "
-                f"{binding.checkout.vcs.value} work only",
-            )
-        if binding.host.strip():
-            raise RepoLinkUnresolved(
-                RepoLinkGapReason.HOST_HINT_UNMAPPED,
-                f"legacy host hint '{binding.host}' has no explicit mapping",
-            )
-        raise RepoLinkUnresolved(
-            RepoLinkGapReason.LOCAL_ONLY,
-            f"repository '{binding.owner}/{binding.name}' binds no provider instance",
-        )
+        raise _no_forge_gap(binding)
 
     spec = FORGE_PROVIDER_SPECS.get(instance.provider_id)
     if spec is None:
@@ -390,7 +426,7 @@ def resolve_repo_links(project: Project, binding: RepoResourceBinding) -> Resolv
         )
 
     repository_url = spec.repository_url(instance.base_url, namespace, binding.name)
-    jira_site_url, jira_project_key = _resolve_jira_tracker(project, binding)
+    jira_site_url, jira_project_key, tracker_gap = _tracker_snapshot(project, binding)
 
     return ResolvedRepoLinks(
         # The snapshot normalizes the forge to what resolution actually used:
@@ -401,10 +437,11 @@ def resolve_repo_links(project: Project, binding: RepoResourceBinding) -> Resolv
         repository_url=repository_url,
         repository_id=instance.repository_id,
         repository_name=binding.name,
-        tracker=binding.tracker,
-        review=binding.review,
+        tracker=None if binding.tracker is None else binding.tracker.model_copy(),
+        review=None if binding.review is None else binding.review.model_copy(),
         jira_site_url=jira_site_url,
         jira_project_key=jira_project_key,
+        tracker_gap=tracker_gap,
     )
 
 
@@ -458,6 +495,76 @@ def _binding_namespace(binding: RepoResourceBinding) -> str:
     return binding.owner
 
 
+def _slug_parts(repo: str) -> tuple[str, str, str]:
+    """Split a ``namespace/name`` repo slug into ``(slug, namespace, name)``.
+
+    Raises:
+        RepoLinkUnresolved: ``UNBOUND_REPO`` when the string is not a
+            ``namespace/name`` slug.
+    """
+    slug = repo.strip()
+    namespace, sep, name = slug.rpartition("/")
+    if not sep or not namespace or not name:
+        raise RepoLinkUnresolved(
+            RepoLinkGapReason.UNBOUND_REPO,
+            f"repository {repo!r} is not a namespace/name slug",
+        )
+    return slug, namespace, name
+
+
+def _binding_identity(binding: RepoResourceBinding) -> tuple[str, str, str, str]:
+    """The provider identity a binding names.
+
+    ``(provider_id, base_url, repository_id)`` from the explicit instance, or
+    the legacy ``host`` hint verbatim when the binding predates the forge
+    role — the two shapes never collide because the hint sits in the slot the
+    instance id would occupy.
+    """
+    instance = binding.provider_instance
+    if instance is None:
+        return ("", "", "", binding.host)
+    return (instance.provider_id, instance.base_url, instance.repository_id, "")
+
+
+def _different_instance_gap(slug: str, matches: list[RepoResourceBinding]) -> RepoLinkUnresolved:
+    """Build the ``AMBIGUOUS_BINDING`` gap for matches on different instances."""
+    identities = sorted({_binding_identity(m) for m in matches})
+    detail = "; ".join(
+        f"{provider or '(no instance)'}@{base or host or '(unbound origin)'}"
+        f"{f' [id {repo_id}]' if repo_id else ''}"
+        for provider, base, repo_id, host in identities
+    )
+    return RepoLinkUnresolved(
+        RepoLinkGapReason.AMBIGUOUS_BINDING,
+        f"repository '{slug}' matches {len(matches)} bindings on "
+        f"different provider instances: {detail}",
+    )
+
+
+def _tracker_roles_gap(slug: str, matches: list[RepoResourceBinding]) -> RepoLinkUnresolved | None:
+    """The ``AMBIGUOUS_BINDING`` gap when same-instance rows disagree on tracker.
+
+    Rows bound to the same instance are redundant — unless they configure
+    different tracker roles, where picking the first row silently flips the
+    issue URL between a forge tracker and a Jira work item. ``None`` when the
+    rows agree.
+    """
+    trackers = {
+        (t.kind.value if t else "", t.jira_project_key if t else "")
+        for t in (_effective_binding(m).tracker for m in matches)
+    }
+    if len(trackers) <= 1:
+        return None
+    detail = "; ".join(
+        (kind or "(none)") + (f"[key {key}]" if key else "") for kind, key in sorted(trackers)
+    )
+    return RepoLinkUnresolved(
+        RepoLinkGapReason.AMBIGUOUS_BINDING,
+        f"repository '{slug}' matches {len(matches)} bindings on "
+        f"the same provider instance with different tracker roles: {detail}",
+    )
+
+
 class ProjectRepoLinkSource:
     """Maps a Builders ``namespace/name`` repo slug to one Project binding.
 
@@ -465,7 +572,8 @@ class ProjectRepoLinkSource:
     bindings on two *different* provider instances, raises a typed
     :class:`RepoLinkUnresolved` instead of selecting an ambient provider. Two
     rows bound to the same instance are redundant, not ambiguous, and resolve
-    to that instance. Resolution itself never grants access or consults
+    to that instance — unless they configure different tracker roles, which is
+    reported as an ambiguity gap instead of silently honoring the first row. Resolution itself never grants access or consults
     ambient configuration.
     """
 
@@ -478,16 +586,11 @@ class ProjectRepoLinkSource:
         Raises:
             RepoLinkUnresolved: ``UNBOUND_REPO`` when no binding names that
                 slug, ``AMBIGUOUS_BINDING`` when the slug matches two
-                different provider instances, or any reason
+                different provider instances or two rows with conflicting
+                tracker roles, or any reason
                 :func:`resolve_repo_links` reports for the single match.
         """
-        slug = repo.strip()
-        namespace, sep, name = slug.rpartition("/")
-        if not sep or not namespace or not name:
-            raise RepoLinkUnresolved(
-                RepoLinkGapReason.UNBOUND_REPO,
-                f"repository {repo!r} is not a namespace/name slug",
-            )
+        slug, namespace, name = _slug_parts(repo)
         matches = [
             b
             for b in self._project.repo_bindings
@@ -499,24 +602,10 @@ class ProjectRepoLinkSource:
                 f"repository '{slug}' has no binding on project '{self._project.id}'",
             )
         if len(matches) > 1:
-            identities = {
-                (
-                    m.provider_instance.provider_id if m.provider_instance else "",
-                    m.provider_instance.base_url if m.provider_instance else "",
-                    m.provider_instance.repository_id if m.provider_instance else "",
-                    m.host,
-                )
-                for m in matches
-            }
+            identities = {_binding_identity(m) for m in matches}
             if len(identities) > 1:
-                detail = "; ".join(
-                    f"{provider or '(no instance)'}@{base or host or '(unbound origin)'}"
-                    f"{f' [id {repo_id}]' if repo_id else ''}"
-                    for provider, base, repo_id, host in sorted(identities)
-                )
-                raise RepoLinkUnresolved(
-                    RepoLinkGapReason.AMBIGUOUS_BINDING,
-                    f"repository '{slug}' matches {len(matches)} bindings on "
-                    f"different provider instances: {detail}",
-                )
+                raise _different_instance_gap(slug, matches)
+            tracker_gap = _tracker_roles_gap(slug, matches)
+            if tracker_gap is not None:
+                raise tracker_gap
         return resolve_repo_links(self._project, matches[0])
