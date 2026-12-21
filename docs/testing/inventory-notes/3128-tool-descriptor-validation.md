@@ -45,9 +45,11 @@ Verification record (issue #3128 acceptance criterion 4): exact revision —
 branch `auto-3128-3128-validate-data-only-tool-descriptors-in`, implementation
 commit `a462ec481` (feat(extensions): validate data-only tool descriptors in
 the extension host) merged with develop tip `a680c0422` as `08396129e`, then
-validated at `0b679c812` (the gate-repair commit: xenon Boy-Scout refactor,
-vulture consumption fixes, provenance re-derivation, +3 destination tests);
-this paragraph is doc-only and adds no code. Exercised entrypoints:
+validated at `aedfc8723` (gate repair `0b679c812`: xenon Boy-Scout refactor,
+vulture consumption fixes, provenance re-derivation, +3 destination tests;
+`d8c12aa28` this doc-only note; `aedfc8723` the strict-YAML compose-then-load
+rework that clears bandit B506 without a nosec); this paragraph is doc-only
+and adds no code. Exercised entrypoints:
 `maistro.extensions.tool_skill.descriptors` (`parse_tool_descriptor`,
 `validate_against_contract`, `equivalent`, `canonical_json_bytes`,
 `ToolDescriptor.canonical_document/to_canonical_bytes/destination/
@@ -74,7 +76,10 @@ check .` and `uv run ruff format --check .` clean;
 (= baseline), 0 module-rank, 0 average;
 `RATCHET_BASE_REV=origin/develop uv run python scripts/check-vulture-baseline.py
 packages/*/src --min-confidence 60 --exclude '*/third_party/*'` — 1253 → 1253,
-0 unclassified, 0 never-allowlist; `uv run python scripts/capture-baseline-provenance.py
+0 unclassified, 0 never-allowlist; CI-arg bandit (`bandit -r
+packages/maistro-core/src packages/hive-conductor/backend
+packages/maistro-server/src -ll --confidence-level=medium`) — 0 Medium+
+findings; `uv run python scripts/capture-baseline-provenance.py
 --mode verify` reproduces all three provenance artifacts;
 `check-reachability.py` — 1696 modules / 78 unreachable, no new;
 `check-stale-baselines.py`, `check-model-egress.py`, and
