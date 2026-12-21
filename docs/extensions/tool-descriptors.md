@@ -92,10 +92,10 @@ change what the host sees:
 - **JSON** parses strictly; duplicate object keys are rejected at every
   nesting depth. The stdlib silently keeps the last duplicate — here that
   is a rejection, because an ignored key is a constraint nobody read.
-- **YAML** parses with a `SafeLoader` subclass that additionally refuses
-  duplicate mapping keys. SafeLoader cannot construct Python objects, so a
-  `!!python/object/apply:` tag is a parse error, never an execution — and
-  `!!binary` values fail typed validation.
+- **YAML** parses with `yaml.SafeLoader` after a composed-node pre-pass that
+  refuses duplicate mapping keys. SafeLoader cannot construct Python
+  objects, so a `!!python/object/apply:` tag is a parse error, never an
+  execution — and `!!binary` values fail typed validation.
 - The validated snapshot anchors the SHA-256 of the exact source bytes
   (`source_sha256`), so what was inspected is provably what a
   certification later covered.

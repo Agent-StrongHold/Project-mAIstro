@@ -16,9 +16,10 @@ the package:
   nesting level (the stdlib silently keeps the last one; here that is a
   rejection, because an ignored key is a permission or a constraint nobody
   read);
-* YAML is parsed with a :class:`yaml.SafeLoader` subclass that additionally
-  refuses duplicate mapping keys and cannot construct Python objects — an
-  ``!!python/object/apply:`` tag is a rejection, never an execution;
+* YAML is parsed with ``yaml.SafeLoader`` after a composed-node pre-pass
+  that refuses duplicate mapping keys; SafeLoader cannot construct Python
+  objects, so an ``!!python/object/apply:`` tag is a rejection, never an
+  execution;
 * every document scans clean of embedded secret *material* (bearer/Basic
   tokens, provider key shapes, PEM blocks, JWTs): descriptors carry secret
   *references* — env-style names resolved by the host — never values;
@@ -218,44 +219,55 @@ def _reject_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return seen
 
 
-class _StrictSafeLoader(yaml.SafeLoader):
-    """``yaml.SafeLoader`` that additionally refuses duplicate mapping keys.
+def _reject_duplicate_mapping_keys(node: yaml.Node | None, source: str) -> None:
+    """Walk the composed node tree and refuse any repeated mapping key.
 
-    SafeLoader already cannot construct Python objects (unknown tags fail),
-    so ``!!python/object/apply:...`` is a parse error here, never an
-    execution. The duplicate-key refusal closes the one silent hole YAML
-    shares with JSON parsers: last-key-wins would let a document carry two
-    values for one constraint and be read as whichever the author meant
-    less.
+    The stdlib YAML parser silently keeps the last duplicate — here that is
+    a rejection, because an ignored key is a constraint nobody read. Keys
+    compare by ``(tag, value)``: ``1`` and ``"1"`` are distinct keys, two
+    ``1:`` entries are not. Non-scalar keys construct to unhashable values
+    (lists, mappings), which the constructing loader cannot hash, so they
+    are rejected here by name.
     """
-
-    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
-        seen: list[Any] = []
-        for key_node, _value_node in node.value:
-            key = self.construct_object(key_node, deep=deep)
-            try:
-                duplicate = key in seen
-            except TypeError:
-                raise yaml.constructor.ConstructorError(
-                    "while constructing a mapping",
-                    node.start_mark,
-                    f"found unhashable mapping key {key!r}",
-                    key_node.start_mark,
-                ) from None
-            if duplicate:
-                raise yaml.constructor.ConstructorError(
-                    "while constructing a mapping",
-                    node.start_mark,
-                    f"found duplicate key {key!r}",
-                    key_node.start_mark,
+    if node is None:
+        return
+    if isinstance(node, yaml.MappingNode):
+        seen: set[tuple[str, str]] = set()
+        for key_node, value_node in node.value:
+            if not isinstance(key_node, yaml.ScalarNode):
+                raise _reject(
+                    source,
+                    f"not safe YAML: found unhashable mapping key {key_node!r}",
                 )
-            seen.append(key)
-        return super().construct_mapping(node, deep)
+            identity = (key_node.tag, key_node.value)
+            if identity in seen:
+                raise _reject(
+                    source,
+                    f"not safe YAML: found duplicate key {key_node.value!r}",
+                )
+            seen.add(identity)
+            _reject_duplicate_mapping_keys(value_node, source)
+    elif isinstance(node, yaml.SequenceNode):
+        for item in node.value:
+            _reject_duplicate_mapping_keys(item, source)
 
 
 def _load_yaml(text: str, source: str) -> Any:
+    """Parse safe YAML strictly: duplicate mapping keys are a rejection.
+
+    ``yaml.SafeLoader`` cannot construct Python objects, so an
+    ``!!python/object/apply:`` tag is a parse error, never an execution.
+    Duplicate keys are refused by walking the composed node tree before the
+    constructing load — the same compose-then-load discipline the Workshop
+    library uses — rather than silencing a scanner over a loader subclass.
+    """
     try:
-        return yaml.load(text, Loader=_StrictSafeLoader)
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.error.YAMLError as exc:
+        raise _reject(source, f"not safe YAML: {exc}") from exc
+    _reject_duplicate_mapping_keys(root, source)
+    try:
+        return yaml.load(text, Loader=yaml.SafeLoader)
     except yaml.error.YAMLError as exc:
         raise _reject(source, f"not safe YAML: {exc}") from exc
 
