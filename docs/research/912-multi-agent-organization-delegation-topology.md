@@ -111,11 +111,14 @@ workload, and its numbers.
 | Dynamic specialist selection | `VariantSelector` (ADR-007 Accepted), roster-first matching (#221) | **WATCH** — per-variant Thompson sampling shipped; no team-level selection evidence |
 | Communication compression / shared context | `graph/compaction.py`, `collaboration/session_collab.py` | **WATCH** — compactor defaults unvalidated against multi-agent workloads |
 | Redundant vs complementary roles | ensemble `ResultComparator` (redundant) vs DAG multi-node (complementary) | **WATCH** — no diversity or correlated-failure measurement exists |
-| Delegation stopping rules / when not to delegate | `MAX_NODE_VISITS`, ADR-100126-b118 budgets, `dag_shape`, `delegability` | **WATCH** — the most developed direction: safety controls shipped; the *quality* question (when delegating helps) is unmeasured |
+| Delegation stopping rules / when not to delegate | `MAX_NODE_VISITS`, ADR-100126-b118 budgets, `dag_shape`, `delegability` | **INCUBATE** — first comparative experiment run ([slice #3009 note](3009-delegation-stopping-rules.md)): delegate-vs-inline on a width-scaled corpus through canonical `GraphRun`; success and tool work identical, delegation pays k+1 coordination calls (two on a delegated dead end), both latency models favor inline below the ≈30-lookup crossover; budgets/`MAX_NODE_VISITS`/delegability/dag-shape controls pinned as still binding |
 
 WATCH, not REJECT: the seams are real and tested, so an experiment can be run
 without new product scaffolding; WATCH, not INCUBATE: nothing here outperformed
 anything yet, and INCUBATE would imply a kept prototype, which does not exist.
+Exception: the stopping-rules leaf moved to **INCUBATE** on the first measured
+experiment ([slice #3009 note](3009-delegation-stopping-rules.md)), whose lab
+is the kept standing delegate-vs-inline harness.
 The stopping-rules family is the most likely first leaf because its controls
 and instrumentation (budgets, depth caps, run aggregation) already ship.
 
