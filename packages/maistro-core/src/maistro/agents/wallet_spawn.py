@@ -24,14 +24,22 @@ into the two spawn seams where a child agent comes to exist:
   without money — because the axes travel together or the grant is not the
   epic's grant.
 
-**The identity axis stays structural here.** The child's Lightning key is
-derived *below* its parent's position on the ADR-021 seed path
-(:func:`derive_child_lightning_key_path`), the same structural containment
-the cap ref uses on the authority axis: the parent's revocation (epic slice
-4) covers every position derived below it. The key *material* is minted by
-the conductor seed or the Lightning node (#2888); the engine records the
+**The identity axis stays structural here — and is a real derivation
+position.** The child's Lightning key is derived *below* its parent's
+position on the ADR-021 seed path (:func:`derive_child_lightning_key_path`):
+one hardened BIP32 child index, derived deterministically from the child's
+wallet principal id, appended to the parent's path. That is a position
+``maistro.identity.ConductorSeed.derive`` (ADR-021) can mint a key at, and
+it hangs below the parent's own position — the same structural containment
+the cap ref uses on the authority axis — so the parent's revocation (epic
+slice 4) covers every position derived below it. The engine records the
 position's fingerprint (:func:`lightning_key_fingerprint`) and never mints
-keys or money of its own (ADR-120826-2711 Decision 1).
+keys or money of its own (ADR-120826-2711 Decision 1): the key *material*
+is minted at that position by whoever holds the seed — the conductor seed
+(ADR-021) or the Lightning node (#2888). (The slice text's "BIP-322
+delegation" is the message-*signing* proof a wallet gives for an address,
+ADR-023/ADR-024; it is not a derivation scheme. Derivation is BIP32 under
+ADR-021, which is what this seam fixes; BIP-322 signing sits with #2888.)
 
 **The billing half is slice 3.** A principal-scoped view deliberately
 exposes no `charge_usage`: charging through the shared ledger would debit
@@ -45,21 +53,39 @@ execution — the spine remains commercial-free (ADR-120826-2711).
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import TYPE_CHECKING
 
 from maistro.protocols.coins import PrincipalWallet
 from maistro.types.errors import ConfigError
-from maistro.types.wallet import WalletAllocation
+from maistro.types.wallet import WalletAllocation, require_principal_id
 
 if TYPE_CHECKING:
     from maistro.agents.spec.agent_spec import AgentSpec
     from maistro.protocols.coins import CoinLedger
     from maistro.types.agent import AgentIdentity
 
-#: The one separator a Lightning key derivation path uses to extend its
-#: parent's path — the same structural containment `is_derived_cap_ref`
-#: applies to the authority axis, applied to the identity axis.
-LIGHTNING_PATH_SEPARATOR = "/"
+#: A BIP32 derivation path — the master ``m`` followed by one or more numeric
+#: elements, each optionally hardened (``'``, ``h`` or ``H``). This is the
+#: shape bip_utils' ``DerivePath`` accepts, i.e. the shape ADR-021's
+#: ``ConductorSeed.derive`` consumes; anything else names no key position and
+#: is refused before it can be recorded as one.
+_BIP32_PATH = re.compile(r"^m(?:/[0-9]{1,10}['hH]?)+$")
+
+#: The hardened marker ``ConductorSeed``'s own paths use. A child position is
+#: always hardened: the child's public key is then not derivable from the
+#: parent's public key plus the child id — only from the parent's private key.
+_HARDENED = "'"
+
+#: BIP32 halves the child-index space; a hardened index runs over 2^31 values.
+#: A child's index is the first 32 bits of its principal id's SHA-256, masked
+#: into that half, so the same grant names the same position under every
+#: seed. Two distinct child ids collide with probability ~n^2 / 2^32 for n
+#: children under one parent (50% only at ~46k) — a collision is one position
+#: for two grants, which the ledger's child-id idempotency cannot see, so the
+#: minting side (#2888) must refuse a second grant at an already-minted
+#: position. The revocation walk (slice 4) is per position and unaffected.
+_BIP32_INDEX_MASK = (1 << 31) - 1
 
 #: A derivation fingerprint is the leading hex of the position's SHA-256 —
 #: long enough to be collision-free for every principal a deployment will
@@ -81,44 +107,48 @@ __all__ = [
 
 
 def require_lightning_key_path(path: str) -> None:
-    """Reject derivation paths that name no position on a seed.
+    """Reject a path that is not a BIP32 derivation position.
 
-    A blank path, or one that begins or ends with its separator, derives
-    nothing: a child minted from it would hang from no parent's position and
-    no revocation above it could ever reach it. Same fail-closed shape as
+    Only ``m/<index>['hH]?/...`` names a key position a seed can derive at.
+    A blank path, a bare ``m``, a path with a non-numeric element (a label
+    like ``m/44'/0'/1'/subagent-1``) or one with a dangling separator all
+    name nothing: a child "minted" from it would hang from no real position
+    and no seed could ever derive its key. Fail-closed, same shape as
     `maistro.types.wallet.require_cap_ref`, one axis over.
     """
-    if not isinstance(path, str) or not path.strip() or path != path.strip():
-        raise ValueError("lightning key path must be a non-blank derivation path")
-    if path.startswith(LIGHTNING_PATH_SEPARATOR) or path.endswith(LIGHTNING_PATH_SEPARATOR):
-        raise ValueError("lightning key path must not begin or end with its separator")
+    if not isinstance(path, str) or not _BIP32_PATH.match(path):
+        raise ValueError(
+            f"lightning key path must be a BIP32 derivation path (m/...), not {path!r}"
+        )
+
+
+def child_derivation_index(child_principal_id: str) -> int:
+    """The child's hardened BIP32 index under any parent: a pure function of
+    its wallet principal id, so the same grant names the same position under
+    every seed and a replayed spawn derives the same key."""
+    require_principal_id(child_principal_id, "child_principal_id")
+    digest = hashlib.sha256(child_principal_id.encode("utf-8")).digest()
+    return int.from_bytes(digest[:4], "big") & _BIP32_INDEX_MASK
 
 
 def derive_child_lightning_key_path(parent_lightning_key_path: str, child_principal_id: str) -> str:
-    """Return the child's Lightning key position: the parent's path extended
-    by one segment named by the child's wallet principal.
+    """Return the child's Lightning key position: the parent's BIP32 path
+    extended by one hardened index derived from the child's wallet principal.
 
-    The structural form of "the child's key derives from its parent's, and
-    the parent retains control": every position minted this way is reachable
-    by walking down from the parent's path, so revoking the parent (epic
-    slice 4) covers the chain below it. The path is a derivation *contract* —
-    the key material itself is minted at that position by the conductor seed
-    (ADR-021) or the Lightning node (#2888), never by this engine.
+    This is a position ``maistro.identity.ConductorSeed.derive`` (ADR-021)
+    mints a key at, one level below the parent's own position — the
+    structural form of "the child's key derives from its parent's, and the
+    parent retains control": every key minted this way hangs off the
+    parent's subtree, so revoking the parent (epic slice 4) covers the chain
+    below it, and the hardened step keeps the child's public key underivable
+    from the parent's public key. The engine still mints nothing: the key
+    material is derived at this position by whoever holds the seed — the
+    conductor (ADR-021) or the Lightning node (#2888).
 
-    Refuses a blank or separator-edged parent path and a child principal id
-    that could not serve as one clean segment.
+    Refuses a parent path that is not a BIP32 position and a blank child id.
     """
     require_lightning_key_path(parent_lightning_key_path)
-    if not isinstance(child_principal_id, str) or not child_principal_id.strip():
-        raise ValueError("child_principal_id must be a non-empty principal id")
-    if (
-        LIGHTNING_PATH_SEPARATOR in child_principal_id
-        or child_principal_id != child_principal_id.strip()
-    ):
-        raise ValueError(
-            f"child_principal_id must be one clean path segment, not {child_principal_id!r}"
-        )
-    return f"{parent_lightning_key_path}{LIGHTNING_PATH_SEPARATOR}{child_principal_id}"
+    return f"{parent_lightning_key_path}/{child_derivation_index(child_principal_id)}{_HARDENED}"
 
 
 def lightning_key_fingerprint(path: str) -> str:

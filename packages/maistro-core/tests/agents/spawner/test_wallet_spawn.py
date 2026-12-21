@@ -20,6 +20,7 @@ Exercises the two seams where a spawned child comes to hold money of its own:
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -31,6 +32,7 @@ from maistro.agents.spec.agent_spec import AgentRole, AgentSpec, ErrorType, Spaw
 from maistro.agents.strategies.direct import DirectStrategy
 from maistro.agents.wallet_spawn import (
     allocate_spawn_wallet,
+    child_derivation_index,
     derive_child_lightning_key_path,
     lightning_key_fingerprint,
     scope_agent_coin_ledger,
@@ -54,6 +56,12 @@ MAISTRO_CAP_REF = f"{WALLET_ROOT_CAP_REF}/maistro-1"
 MAISTRO_BALANCE = WALLET_ROOT_BALANCE // 2
 SUBAGENT_PRINCIPAL = "subagent-1"
 SUBAGENT_CAP_REF = f"{MAISTRO_CAP_REF}/subagent-1"
+#: The maistro's Lightning key position: ADR-021's hot-wallet path (Lightning
+#: is a Bitcoin-layer network, so the secp256k1 half of the seed).
+MAISTRO_LIGHTNING_PATH = "m/44'/0'/1'"
+#: The BIP32 shape the positions must have, spelled independently of the
+#: module under test so a loosened guard cannot pass unnoticed.
+_BIP32_PATH = re.compile(r"^m(?:/[0-9]{1,10}['hH]?)+$")
 
 
 class FakeLLM:
@@ -81,7 +89,11 @@ def _child_identity(**overrides: Any) -> AgentIdentity:
     defaults: dict[str, Any] = {
         "name": "subagent-1",
         "wallet_principal_id": SUBAGENT_PRINCIPAL,
-        "lightning_key_fingerprint": lightning_key_fingerprint(SUBAGENT_CAP_REF),
+        # The identity axis as the parent authors it: the fingerprint of the
+        # child's real derivation position, not of its cap ref.
+        "lightning_key_fingerprint": lightning_key_fingerprint(
+            derive_child_lightning_key_path(MAISTRO_LIGHTNING_PATH, SUBAGENT_PRINCIPAL)
+        ),
     }
     defaults.update(overrides)
     return AgentIdentity(**defaults)
@@ -334,17 +346,64 @@ class TestScopedAgentCannotBillThroughTheSharedLedger:
 
 
 class TestLightningKeyDerivation:
-    """The identity axis is structural containment below the parent's position."""
+    """The identity axis is a real derivation position below the parent's."""
 
-    def test_child_path_extends_the_parents_path_by_one_segment(self) -> None:
-        parent = "m/44'/9000'/0'"
+    def test_child_path_extends_the_parents_path_by_one_hardened_segment(self) -> None:
+        parent = MAISTRO_LIGHTNING_PATH
         child = derive_child_lightning_key_path(parent, SUBAGENT_PRINCIPAL)
-        assert child == f"{parent}/{SUBAGENT_PRINCIPAL}"
+
+        index = child_derivation_index(SUBAGENT_PRINCIPAL)
+        assert child == f"{parent}/{index}'"
+        assert 0 <= index < (1 << 31)
+        assert _BIP32_PATH.match(child), child
         grandchild = derive_child_lightning_key_path(child, "subagent-2")
         assert grandchild.startswith(child + "/")
+        assert _BIP32_PATH.match(grandchild), grandchild
+
+    def test_the_position_is_a_pure_function_of_the_child_id(self) -> None:
+        # Same grant -> same position under any parent; a different id -> a
+        # different position (2000 ids, 2000 indices).
+        assert child_derivation_index("subagent-1") == child_derivation_index("subagent-1")
+        assert derive_child_lightning_key_path(MAISTRO_LIGHTNING_PATH, "a") == (
+            derive_child_lightning_key_path(MAISTRO_LIGHTNING_PATH, "a")
+        )
+        indices = {child_derivation_index(f"subagent-{i}") for i in range(2000)}
+        assert len(indices) == 2000
+
+    def test_the_child_position_mints_a_key_below_the_parent_under_the_adr_021_seed(
+        self,
+    ) -> None:
+        # The slice's "child receives derived Lightning key": the position
+        # the engine fixes is one ADR-021's ConductorSeed can actually derive
+        # at (the salvage's label form `.../subagent-1` is refused by bip_utils
+        # with `Bip32PathError: Invalid path element`), and it is *below* the
+        # parent's position — the structural form of "parent retains control".
+        bip_utils = pytest.importorskip("bip_utils")  # noqa: F841 — the identity extra
+        from maistro.identity import ConductorSeed
+
+        child = derive_child_lightning_key_path(MAISTRO_LIGHTNING_PATH, SUBAGENT_PRINCIPAL)
+        seed = ConductorSeed.generate()
+
+        key = seed.derive(child)
+
+        assert key.path == child
+        assert key.curve == "secp256k1"
+        assert key.public_key
+        assert child.startswith(MAISTRO_LIGHTNING_PATH + "/")
+        # Deterministic in (seed, position): a replayed spawn derives the same key.
+        assert seed.derive(child).public_key == key.public_key
+        # The material is the seed's, not minted by the engine: another seed
+        # derives a different key at the same position.
+        assert ConductorSeed.generate().derive(child).public_key != key.public_key
+        # A sibling id is a different position and a different key.
+        sibling = derive_child_lightning_key_path(MAISTRO_LIGHTNING_PATH, "subagent-2")
+        assert sibling != child
+        assert seed.derive(sibling).public_key != key.public_key
+        # The parent's own position derives too — the chain is continuous.
+        assert seed.derive(MAISTRO_LIGHTNING_PATH).public_key
 
     def test_fingerprint_is_deterministic_and_position_bound(self) -> None:
-        parent = "m/44'/9000'/0'"
+        parent = MAISTRO_LIGHTNING_PATH
         first = lightning_key_fingerprint(derive_child_lightning_key_path(parent, "a"))
         second = lightning_key_fingerprint(derive_child_lightning_key_path(parent, "a"))
         other = lightning_key_fingerprint(derive_child_lightning_key_path(parent, "b"))
@@ -353,15 +412,31 @@ class TestLightningKeyDerivation:
         assert len(first) == 32
         int(first, 16)  # hex
 
-    def test_refuses_positions_that_hang_from_nothing(self) -> None:
-        with pytest.raises(ValueError):
-            derive_child_lightning_key_path("", SUBAGENT_PRINCIPAL)
-        with pytest.raises(ValueError):
-            derive_child_lightning_key_path("m/44'/9000'/0'", "")
-        with pytest.raises(ValueError):
-            derive_child_lightning_key_path("m/44'/9000'/0'", "bad/segment")
-        with pytest.raises(ValueError):
-            lightning_key_fingerprint("")
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "",
+            "m",
+            "m/",
+            # The label form this seam used to mint: names no BIP32 position.
+            f"{MAISTRO_LIGHTNING_PATH}/subagent-1",
+            # A cap ref is an authority ref, not a key position.
+            SUBAGENT_CAP_REF,
+            f"{MAISTRO_LIGHTNING_PATH}/",
+            "M/44'/0'",
+        ],
+    )
+    def test_refuses_positions_that_name_no_key(self, path: str) -> None:
+        with pytest.raises(ValueError, match="BIP32 derivation path"):
+            lightning_key_fingerprint(path)
+        with pytest.raises(ValueError, match="BIP32 derivation path"):
+            derive_child_lightning_key_path(path, SUBAGENT_PRINCIPAL)
+
+    def test_refuses_a_child_without_a_principal_id(self) -> None:
+        with pytest.raises(ValueError, match="child_principal_id"):
+            derive_child_lightning_key_path(MAISTRO_LIGHTNING_PATH, "")
+        with pytest.raises(ValueError, match="child_principal_id"):
+            derive_child_lightning_key_path(MAISTRO_LIGHTNING_PATH, "   ")
 
     async def test_allocate_refuses_a_spec_without_a_grant(self) -> None:
         ledger = await _funded_maistro_ledger()

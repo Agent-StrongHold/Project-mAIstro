@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +38
+  packages/maistro-core/tests: +47
 ---
 
 # #2889 slice 2 — subagent spawn with wallet allocation (`subagent-wallet-spawn`, P0)
@@ -88,7 +88,8 @@ now carries the two columns the registry writes):
 PostgreSQL — the leg that showed the salvage alone was broken):
 
 - **A reloaded child keeps its billing account** (3): the shipped `agents`
-  table carries both columns (migration `077`); a wallet-scoped child
+  table carries both columns (migration `081`, renumbered past develop's
+  landed `077`–`080`); a wallet-scoped child
   upserted, reloaded through `list_active`/`get` and handed to the production
   `_instantiate` path comes out holding a `PrincipalWallet` for *its own*
   principal wrapped over the raw adapter; a reloaded root still gets the raw
@@ -96,3 +97,61 @@ PostgreSQL — the leg that showed the salvage alone was broken):
   `UndefinedColumnError: column "wallet_principal_id" of relation "agents"
   does not exist` — the #297 shape, where `_persist_agent_record` logs the
   `SQLAlchemyError` and every built-in silently stops reaching the registry.
+
+## Repair round 2 (lane L3082, salvage of PR #2906 onto `7bb896043`) — +9
+
+The salvage was re-verified AC by AC against reachable production behaviour
+before being adopted. Four of five slice acceptance criteria held on the
+evidence above; the identity-axis one did not, and the failure was concrete:
+
+- **The "derived Lightning key path" named no key position.** At the salvage
+  commit `derive_child_lightning_key_path("m/44'/0'/1'", "subagent-1")`
+  returned `m/44'/0'/1'/subagent-1` — a label — which the repo's own ADR-021
+  `ConductorSeed.derive` rejects with `Bip32PathError: Invalid path element
+  (subagent-1)`. The function's own test passed because it asserted the label
+  shape; nothing checked that a seed could derive at the position, so "child
+  receives derived Lightning key" could not hold even structurally.
+- **Reconciliation with the slice text.** "BIP-322 delegation" is the
+  message-*signing* proof a wallet gives for an address (ADR-023/ADR-024),
+  not a derivation scheme. Derivation is BIP32 under ADR-021 (`_crypto.py`,
+  numeric optionally-hardened indices); that is what the seam now fixes.
+  BIP-322 signing stays with #2888 (Lightning node, deferred).
+- **Fix.** The child position is one *hardened* BIP32 index — the first 32
+  bits of the child principal id's SHA-256 masked to 2^31 — appended to the
+  parent's path (`m/44'/0'/1'/243622007'`). Hardened so the child's public key
+  is not derivable from the parent's public key plus the child id. A pure
+  function of the child id: the same grant names the same position under
+  every seed. `require_lightning_key_path` now validates the BIP32 shape
+  (`^m(/[0-9]+['hH]?)+$`), so a cap ref or a label is refused as a key path.
+  The engine still mints no key material: `ConductorSeed.derive` at that
+  position is the seed holder's call (ADR-120826-2711 Decision 1).
+- **Collision bound, recorded.** 31-bit index space: two distinct child ids
+  collide with probability ~n²/2³² for n children under one parent (50% at
+  ~46k). A collision is one position for two grants, which the ledger's
+  child-id idempotency cannot see; the minting side (#2888) must refuse a
+  second grant at an already-minted position. Slice 4's revocation walk is
+  per position and unaffected.
+
++9 in `tests/agents/spawner/test_wallet_spawn.py`:
+
+- **The position mints a key below the parent under the ADR-021 seed** (1,
+  `importorskip("bip_utils")` like `tests/identity/`): `ConductorSeed.derive`
+  at the child path returns a secp256k1 key whose `path` is that position,
+  deterministically for the same seed, differently under another seed (the
+  material is the seed's, not the engine's), and differently for a sibling id;
+  the chain is continuous (the parent's own position derives too). Against
+  the salvage commit this test fails with the `Bip32PathError` above.
+- **The position is a pure function of the child id** (1): same id → same
+  path under any parent; 2000 distinct ids → 2000 distinct indices.
+- **Shape** (1): the child path is exactly `parent/<index>'` with
+  `0 ≤ index < 2³¹`, matching a BIP32 regex spelled independently of the
+  module under test, down two levels.
+- **Refusals** (7, parametrized): `""`, `m`, `m/`, the salvage's own label
+  form, a cap ref, a dangling separator, and a wrong-case master are all
+  refused by both `lightning_key_fingerprint` and
+  `derive_child_lightning_key_path` — the guard's narrowness is asserted,
+  not assumed.
+- **A child without a principal id is refused** (1).
+
+The `_child_identity` fixture now records the fingerprint of the real derived
+position rather than of the cap ref (an authority ref is not a key path).
