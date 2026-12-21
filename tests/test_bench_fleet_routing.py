@@ -32,6 +32,8 @@ so the suite's `--timeout=30` producer budget is respected.
 
 from __future__ import annotations
 
+import argparse
+import asyncio
 import importlib.util
 import json
 import sys
@@ -692,3 +694,337 @@ class TestCLI:
     def test_main_rejects_unknown_scenario(self) -> None:
         with pytest.raises(SystemExit):
             bench.main(["--scenario", "blackhole"])
+
+
+# --------------------------------------------------------------------------
+# Realized replay corpus (#2975): the bench consumes corpus rows extracted
+# from canonical Invocation telemetry in place of the deterministic outcome
+# model, without touching the routing seams. The full pipeline is exercised
+# -- Invocation records -> extractor -> JSONL -> bench loader -> realized
+# policy run -- and loading is fail-closed on every gap that would force a
+# fabricated outcome into a measured study.
+# --------------------------------------------------------------------------
+
+
+def _realized_binding(binding_id: str, model: str):
+    from maistro.capabilities.binding import ResolvedBinding
+
+    return ResolvedBinding(
+        binding_id=binding_id,
+        workspace_id="ws-1",
+        project_id="project-1",
+        capability="model-chat",
+        provider_name=model,
+        provider_trust_tier="trusted",
+    )
+
+
+def _realized_invocation(
+    invocation_id: str,
+    effect_key: str,
+    model: str,
+    *,
+    outcome: str = "completed",
+    input_units: int = 900,
+    output_units: int = 220,
+    duration_ms: float = 1400.0,
+    tools: bool = False,
+):
+    from datetime import UTC, datetime
+
+    from maistro.capabilities.invocation import Invocation, InvocationStatus, InvocationUsage
+
+    status = {"completed": InvocationStatus.COMPLETED, "failed": InvocationStatus.FAILED}[outcome]
+    usage = (
+        InvocationUsage(
+            units="tokens",
+            input_units=input_units,
+            output_units=output_units,
+            cost_cents=0.7,
+            duration_ms=duration_ms,
+            model=model,
+            provider="gateway",
+        )
+        if outcome != "unknown"
+        else None
+    )
+    return Invocation(
+        invocation_id=invocation_id,
+        run_id="run-realized",
+        node_run_id="node-run-1",
+        attempt_id="attempt-1",
+        workspace_id="ws-1",
+        project_id="project-1",
+        binding=_realized_binding(f"binding-{model}", model),
+        effect_key=effect_key,
+        status=status,
+        request={
+            "messages": [{"role": "user", "content": "hi"}],
+            "tools": [{}, {}] if tools else [],
+        },
+        usage=usage,
+        started_at=datetime.now(UTC),
+        finished_at=datetime.now(UTC),
+    )
+
+
+def _covered_realized_corpus(tmp_path: Path, *, tasks: int = 3):
+    """A realized corpus covering the full selectable cross product."""
+    from maistro.capabilities.invocation_telemetry import extract_replay_corpus, write_corpus
+
+    invocations = []
+    for index in range(tasks):
+        for metadata in bench._catalog():
+            invocations.append(
+                _realized_invocation(
+                    f"call-{index}-{metadata.name}",
+                    f"task:demo-{index:03d}",
+                    metadata.name,
+                    duration_ms=1200.0 + 40.0 * index,
+                )
+            )
+    rows = extract_replay_corpus(invocations)
+    path = tmp_path / "corpus.jsonl"
+    write_corpus(rows, path)
+    return path
+
+
+class TestRealizedCorpusLoading:
+    def test_full_pipeline_replaces_the_deterministic_model(self, tmp_path: Path) -> None:
+        """Extractor output -> JSONL -> loader -> outcome table, seam untouched."""
+
+        path = _covered_realized_corpus(tmp_path)
+        corpus = bench.load_realized_corpus(path)
+        assert corpus.rows == 3 * len(bench._catalog())
+        assert corpus.superseded_attempts == 0
+        assert {case.task.task_type for case in corpus.tasks} == {"model-chat"}
+        assert all(case.task.tool_use is False for case in corpus.tasks)
+        # Every completed realized row reads as a successful "ok" outcome.
+        assert all(outcome.success for outcome in corpus.outcomes.values())
+        assert all(outcome.kind == "ok" for outcome in corpus.outcomes.values())
+
+    def test_realized_run_scores_policies_from_recorded_outcomes(self, tmp_path: Path) -> None:
+        path = _covered_realized_corpus(tmp_path)
+        report = asyncio.run(bench.run_fleet_benchmark(corpus_path=str(path)))
+        assert report["corpus"]["mode"] == "realized"
+        assert report["corpus"]["fixture_rows"] == 3 * len(bench._catalog())
+        # Every recorded outcome completed, so every policy's first attempt
+        # succeeds: the numbers come from the corpus, not the simulator.
+        for policy_report in report["policies"]:
+            assert policy_report["success_rate"] == 1.0
+        # The portability pin is intact: replay opened no model-egress row.
+        assert report["portability"]["new_direct_callers_added"] == 0
+
+    def test_simulated_mode_still_declares_itself(self) -> None:
+        report = asyncio.run(bench.run_fleet_benchmark(tasks_per_class=2))
+        assert report["corpus"]["mode"] == "simulated"
+
+    def test_uncovered_pair_refuses_to_run(self, tmp_path: Path) -> None:
+        """A missing (task, model) pair would have to be simulated: refuse."""
+
+        path = _covered_realized_corpus(tmp_path)
+        victim_model = bench._catalog()[0].name
+        kept = [
+            line
+            for line in path.read_text().splitlines()
+            if json.loads(line)["model"] != victim_model
+        ]
+        partial = tmp_path / "partial.jsonl"
+        partial.write_text("\n".join(kept) + "\n")
+        with pytest.raises(ValueError, match=r"missing .* pairs"):
+            asyncio.run(bench.run_fleet_benchmark(corpus_path=str(partial)))
+
+    def test_row_without_measured_duration_refused(self, tmp_path: Path) -> None:
+        from maistro.capabilities.invocation_telemetry import ReplayFixtureRow, write_corpus
+
+        path = tmp_path / "unmeasured.jsonl"
+        write_corpus(
+            [
+                ReplayFixtureRow(
+                    task_id="task-run-1:node-run-1:effect:1",
+                    task_class="model-chat",
+                    model="gpt-4o-mini",
+                    outcome="completed",
+                    invocation_id="call-1",
+                    run_id="run-1",
+                )
+            ],
+            path,
+        )
+        with pytest.raises(ValueError, match="no measured duration_ms"):
+            bench.load_realized_corpus(path)
+
+    def test_final_attempt_wins_and_earlier_attempts_are_counted(self, tmp_path: Path) -> None:
+        from datetime import UTC, datetime
+
+        from maistro.capabilities.invocation_telemetry import (
+            extract_replay_corpus,
+            write_corpus,
+        )
+
+        early = _realized_invocation(
+            "call-early", "task:demo-1", "gpt-4o-mini", outcome="failed", duration_ms=100.0
+        )
+        late = _realized_invocation(
+            "call-late", "task:demo-1", "gpt-4o-mini", outcome="completed", duration_ms=900.0
+        )
+        late.finished_at = datetime.now(UTC)
+        rows = extract_replay_corpus([early, late])
+        path = tmp_path / "retry.jsonl"
+        write_corpus(rows, path)
+        corpus = bench.load_realized_corpus(path)
+        # One logical task, one outcome per pair, the final attempt's outcome.
+        assert len(corpus.tasks) == 1
+        assert len(corpus.outcomes) == 1
+        outcome = corpus.outcomes[("task-run-realized:node-run-1:task:demo-1", "gpt-4o-mini")]
+        assert outcome.success is True
+        assert outcome.latency_ms == 900.0
+        assert corpus.superseded_attempts == 1
+
+    def test_failed_realized_outcome_is_observable_and_escalates(self, tmp_path: Path) -> None:
+        """A recorded egress failure is failover-eligible, like a 429."""
+
+        registry = asyncio.run(bench.build_registry("all-available"))
+        router = bench.CostAwareRouter(registry)
+        from maistro.capabilities.invocation_telemetry import (
+            extract_replay_corpus,
+            write_corpus,
+        )
+
+        invocations = []
+        for metadata in bench._catalog():
+            outcome = "failed" if metadata.provider in bench.LOCAL_PROVIDERS else "completed"
+            invocations.append(
+                _realized_invocation("call-x", "task:demo-x", metadata.name, outcome=outcome)
+            )
+        rows = extract_replay_corpus(invocations)
+        path = tmp_path / "outage.jsonl"
+        write_corpus(rows, path)
+        corpus = bench.load_realized_corpus(path)
+        # Kind mapping + observable semantics on realized rows. The corpus
+        # table keys on model NAME; provider identity comes from the catalog.
+        provider_of = {m.name: m.provider for m in bench._catalog()}
+        local_rows = [
+            o
+            for (_, model), o in corpus.outcomes.items()
+            if provider_of[model] in bench.LOCAL_PROVIDERS
+        ]
+        assert all(o.kind == "failed" and o.observable_failure for o in local_rows)
+        hosted_rows = [
+            o
+            for (_, model), o in corpus.outcomes.items()
+            if provider_of[model] not in bench.LOCAL_PROVIDERS
+        ]
+        assert all(o.kind == "ok" and not o.observable_failure for o in hosted_rows)
+
+        policies = bench.build_policies(registry, router, corpus.outcomes)
+        mixed_local_first = next(p for p in policies if p.name == "mixed-local-first")
+        results = asyncio.run(
+            bench.route_all(mixed_local_first, corpus.tasks, "all-available", corpus.outcomes)
+        )
+        assert len(results) == 1
+        assert results[0].success is True
+        assert results[0].escalated is True
+
+    def test_declared_slo_drives_deadline_misses(self, tmp_path: Path) -> None:
+        from maistro.capabilities.invocation_telemetry import ReplayFixtureRow, write_corpus
+
+        path = tmp_path / "slo.jsonl"
+        write_corpus(
+            [
+                ReplayFixtureRow(
+                    task_id="task-run-1:node-run-1:effect:1",
+                    task_class="model-chat",
+                    model="gpt-4o-mini",
+                    outcome="completed",
+                    invocation_id="call-1",
+                    run_id="run-1",
+                    input_units=500,
+                    output_units=100,
+                    duration_ms=2000.0,
+                )
+            ],
+            path,
+        )
+        corpus = bench.load_realized_corpus(path, slo_ms_by_class={"model-chat": 1500.0})
+        outcome = corpus.outcomes[("task-run-1:node-run-1:effect:1", "gpt-4o-mini")]
+        assert outcome.deadline_miss is True
+        assert corpus.tasks[0].task.latency_budget_ms == 1500
+
+        no_slo = bench.load_realized_corpus(path)
+        assert (
+            no_slo.outcomes[("task-run-1:node-run-1:effect:1", "gpt-4o-mini")].deadline_miss
+            is False
+        )
+
+
+class TestRealizedCorpusRefusals:
+    """Every gap that would force a fabricated outcome refuses loudly."""
+
+    def test_missing_corpus_file(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError, match="realized corpus missing"):
+            bench.load_realized_corpus(tmp_path / "absent.jsonl")
+
+    def test_empty_corpus_file(self, tmp_path: Path) -> None:
+        path = tmp_path / "empty.jsonl"
+        path.write_text("")
+        with pytest.raises(ValueError, match="realized corpus is empty"):
+            bench.load_realized_corpus(path)
+
+    def test_row_without_identity_refused_by_the_row_model(self) -> None:
+        """The fixture contract itself refuses identity-less rows, so the
+        loader never sees one through the validated JSONL path."""
+
+        from maistro.capabilities.invocation_telemetry import ReplayFixtureRow
+
+        with pytest.raises(ValueError, match="task_class must be a non-empty string"):
+            ReplayFixtureRow(
+                task_id="task-run-1:node-run-1:effect:1",
+                task_class="",
+                model="gpt-4o-mini",
+                outcome="completed",
+                invocation_id="call-1",
+                run_id="run-1",
+                duration_ms=10.0,
+            )
+
+
+class TestSloMsParsing:
+    def test_valid_pairs(self) -> None:
+        assert bench._parse_slo_ms("chat=1500,planning=8000") == {
+            "chat": 1500.0,
+            "planning": 8000.0,
+        }
+        assert bench._parse_slo_ms("") == {}
+
+    @pytest.mark.parametrize("bad", ["chat", "chat=", "=1500", "chat=abc"])
+    def test_invalid_pairs_rejected(self, bad: str) -> None:
+        with pytest.raises(argparse.ArgumentTypeError):
+            bench._parse_slo_ms(bad)
+
+    def test_main_runs_a_realized_corpus_end_to_end(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """The CLI threads --corpus/--slo-ms through the full driver."""
+
+        path = _covered_realized_corpus(tmp_path, tasks=2)
+        out = tmp_path / "realized.json"
+        rc = bench.main(
+            [
+                "--tasks-per-class",
+                "2",
+                "--scenario",
+                "all-available",
+                "--corpus",
+                str(path),
+                "--slo-ms",
+                "model-chat=5000",
+                "--output",
+                str(out),
+            ]
+        )
+        assert rc == 0
+        payload = json.loads(out.read_text())
+        assert payload["corpus"]["mode"] == "realized"
+        assert payload["corpus"]["slo_ms_by_class"] == {"model-chat": 5000.0}
+        assert "policy" in capsys.readouterr().out

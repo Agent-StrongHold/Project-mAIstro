@@ -1821,3 +1821,188 @@ class TestEvidenceContract:
             if isinstance(node, (ast.Import, ast.ImportFrom))
         }
         assert "maistro" not in imported
+
+
+# ---------------------------------------------------------------------------
+# Replay-corpus consumption (#2975): realized Invocation telemetry feeds the
+# harness's request fixtures. The #2975 substrate extracts fixture rows
+# (task class, model, measured token units, realized outcome, measured
+# duration) from canonical Invocation records as JSON Lines. This loader
+# turns those rows into Request fixtures so the benchmark procedure can run
+# against recorded token/service-time distributions instead of only its
+# synthetic corpora. The dimensions canonical records actually carry flow
+# through verbatim; the harness-specific semantics records do not carry
+# (cacheability, determinism, freshness, workspace/agent assignment) are
+# caller-declared overlays, never inferred. The module still imports no
+# maistro module: rows arrive as plain mappings (json.loads output).
+# ---------------------------------------------------------------------------
+
+
+def requests_from_replay_corpus(
+    rows: Sequence[dict[str, Any]],
+    *,
+    workspaces: Sequence[str],
+    agents: Sequence[str] = ("agent-1",),
+    project_id: str = "project-1",
+    capability: str = "model-chat",
+    temperature: float = 0.0,
+    cacheable: bool = False,
+    freshness_epoch: int = 0,
+    arrival_step_ms: float = 0.0,
+) -> list[Request]:
+    """Build Request fixtures from realized replay-corpus rows.
+
+    Required row keys (the #2975 fixture contract): ``invocation_id``,
+    ``task_id``, ``model``, ``provider``. Optional measured dimensions:
+    ``input_units``/``output_units`` (token units), ``duration_ms`` (the
+    realized call window), ``task_class`` (the canonical capability).
+    Missing required keys refuse the row; unmeasured dimensions read as
+    zero-token/zero-service requests rather than being fabricated.
+    """
+
+    requests: list[Request] = []
+    for index, row in enumerate(rows):
+        for key in ("invocation_id", "task_id", "model", "provider"):
+            if not row.get(key):
+                raise ValueError(f"corpus row {index}: missing required key {key!r}")
+        input_tokens = int(row.get("input_units") or 0)
+        output_tokens = int(row.get("output_units") or 0)
+        service_ms = float(row.get("duration_ms") or 0.0)
+        if input_tokens < 0 or output_tokens < 0 or service_ms < 0:
+            raise ValueError(f"corpus row {index}: negative measured dimension")
+        requests.append(
+            Request(
+                request_id=str(row["invocation_id"]),
+                workspace_id=workspaces[index % len(workspaces)],
+                project_id=project_id,
+                agent_id=agents[index % len(agents)],
+                capability=str(row.get("task_class") or capability),
+                model=str(row["model"]),
+                provider=str(row["provider"]),
+                messages=(),
+                tools=(),
+                generation=GenerationSemantics(
+                    temperature=temperature,
+                    max_output_tokens=max(1, output_tokens),
+                ),
+                freshness_epoch=freshness_epoch,
+                cacheable=cacheable,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                service_ms=service_ms,
+                arrival_ms=arrival_step_ms * index,
+            )
+        )
+    ids = [r.request_id for r in requests]
+    if len(ids) != len(set(ids)):
+        raise ValueError("corpus rows repeat an invocation_id; each recorded call is one request")
+    return requests
+
+
+class TestReplayCorpusConsumption:
+    """The #2975 corpus substrate feeds the benchmark procedure."""
+
+    @staticmethod
+    def _rows() -> list[dict[str, Any]]:
+        # The JSONL fixture rows the #2975 extractor writes (compact JSON
+        # objects; parsed here the way a corpus file reader would).
+        return [
+            {
+                "task_id": "task-run-1:node-1:task:demo-0",
+                "task_class": "model-chat",
+                "model": "local-llama",
+                "provider": "gateway",
+                "outcome": "completed",
+                "invocation_id": "call-0",
+                "run_id": "run-1",
+                "workspace_id": "ws-1",
+                "input_units": 1500,
+                "output_units": 300,
+                "cost_cents": 0.0,
+                "duration_ms": 420.0,
+                "tool_use": False,
+            },
+            {
+                "task_id": "task-run-1:node-1:task:demo-1",
+                "task_class": "model-chat",
+                "model": "gpt-4o-mini",
+                "provider": "gateway",
+                "outcome": "completed",
+                "invocation_id": "call-1",
+                "run_id": "run-1",
+                "workspace_id": "ws-1",
+                "input_units": 8000,
+                "output_units": 120,
+                "cost_cents": 0.9,
+                "duration_ms": 1800.5,
+                "tool_use": True,
+            },
+        ]
+
+    def test_recorded_dimensions_flow_through_verbatim(self) -> None:
+        requests = requests_from_replay_corpus(
+            self._rows(), workspaces=("ws-a", "ws-b"), arrival_step_ms=10.0
+        )
+        assert [r.request_id for r in requests] == ["call-0", "call-1"]
+        assert [r.input_tokens for r in requests] == [1500, 8000]
+        assert [r.output_tokens for r in requests] == [300, 120]
+        assert [r.service_ms for r in requests] == [420.0, 1800.5]
+        assert [r.model for r in requests] == ["local-llama", "gpt-4o-mini"]
+        assert [r.provider for r in requests] == ["gateway", "gateway"]
+        assert [r.capability for r in requests] == ["model-chat", "model-chat"]
+        assert [r.arrival_ms for r in requests] == [0.0, 10.0]
+        # Workspace/agent assignment is the caller's overlay, round-robin.
+        assert [r.workspace_id for r in requests] == ["ws-a", "ws-b"]
+
+    def test_unmeasured_dimensions_read_as_zero_not_fabricated(self) -> None:
+        sparse = [
+            {
+                "invocation_id": "call-2",
+                "task_id": "task-run-1:node-1:task:demo-2",
+                "model": "local-llama",
+                "provider": "gateway",
+                "outcome": "failed",
+            }
+        ]
+        (request,) = requests_from_replay_corpus(sparse, workspaces=("ws-a",))
+        assert request.input_tokens == 0
+        assert request.output_tokens == 0
+        assert request.service_ms == 0.0
+
+    def test_missing_required_key_refuses_the_row(self) -> None:
+        broken = [{"task_id": "task-1", "model": "m", "provider": "p"}]
+        with pytest.raises(ValueError, match="missing required key 'invocation_id'"):
+            requests_from_replay_corpus(broken, workspaces=("ws-a",))
+
+    def test_repeated_invocation_ids_refuse_the_corpus(self) -> None:
+        duplicated = [dict(self._rows()[0]), dict(self._rows()[0])]
+        with pytest.raises(ValueError, match="repeat an invocation_id"):
+            requests_from_replay_corpus(duplicated, workspaces=("ws-a",))
+
+    def test_corpus_stream_runs_the_dispatch_procedure(self) -> None:
+        """Real recorded service times drive the logical-time dispatch."""
+
+        requests = requests_from_replay_corpus(
+            self._rows(), workspaces=("ws-a",), arrival_step_ms=0.0
+        )
+        outcome = simulate_dispatch(
+            requests, mode="solo", batch_size=1, window_ms=1.0, dispatch_overhead_ms=5.0
+        )
+        # Solo service serializes on the one lane and every call pays its
+        # own gateway overhead: 2 x 5 + the two recorded service times.
+        assert outcome.makespan_ms == pytest.approx(2 * 5.0 + 420.0 + 1800.5)
+        assert outcome.misdelivered_responses == 0
+        assert outcome.dependency_deferrals == 0
+
+    def test_cacheable_overlay_requires_deterministic_generation(self) -> None:
+        with pytest.raises(ValueError, match="non-deterministic"):
+            requests_from_replay_corpus(
+                self._rows(),
+                workspaces=("ws-a",),
+                temperature=0.7,
+                cacheable=True,
+            )
+        safe = requests_from_replay_corpus(
+            self._rows(), workspaces=("ws-a",), temperature=0.0, cacheable=True
+        )
+        assert all(r.cacheable for r in safe)

@@ -62,6 +62,15 @@ from maistro.capabilities.invocation import (
     UnsafeEffectRetry,
 )
 from maistro.capabilities.invocation_store import SqliteInvocationStore
+from maistro.capabilities.invocation_telemetry import (
+    ModelEntryMetrics,
+    ReplayFixtureRow,
+    extract_replay_corpus,
+    percentile,
+    read_corpus,
+    report_per_model_entry,
+    write_corpus,
+)
 from maistro.capabilities.pg_invocation_store import PgInvocationStore
 from maistro.capabilities.protocols import CapabilityProvider
 from maistro.capabilities.providers.codex_app_server import (
@@ -161,6 +170,7 @@ __all__ = [
     "InvocationReconciliation",
     "InvocationReconciliationEvidence",
     "InvocationStatus",
+    "ModelEntryMetrics",
     "OpenClawHarnessRunner",
     "OpencodeHarnessRunner",
     "PgBindingStore",
@@ -170,6 +180,7 @@ __all__ = [
     "ProviderReconciliationAdapter",
     "ProviderReplacementDecision",
     "ReconciliationDisposition",
+    "ReplayFixtureRow",
     "ResolvedBinding",
     "SafeHarnessRunner",
     "SandboxExec",
@@ -189,15 +200,20 @@ __all__ = [
     "codex_app_server_microvm_runner",
     "default_capability_registry",
     "discover_into",
+    "extract_replay_corpus",
     "openclaw_microvm_factory",
     "openclaw_microvm_runner",
     "opencode_microvm_factory",
     "opencode_microvm_runner",
     "parse_assurance",
+    "percentile",
     "pi_microvm_factory",
     "pi_microvm_runner",
+    "read_corpus",
+    "report_per_model_entry",
     "resolve_harness_runner",
     "sign_approval_authority",
     "verify_approval_authority",
     "verify_approval_evidence",
+    "write_corpus",
 ]
