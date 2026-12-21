@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import ast
 import difflib
+import hashlib
 import importlib.util
 import json
 import os
@@ -62,6 +63,66 @@ PYPROJECT = ROOT / "pyproject.toml"
 
 # Rungs, weakest first. A tier is the highest rung reached by *every* criterion.
 RUNGS = ("declared", "covered", "passing", "reachable")
+
+# ─── per-criterion contract and proof level (#3109) ─────────────────────────
+#
+# The `reachable` rung answers one question: does anything run the module the
+# criterion asserts about. It cannot answer whether the *test* that passed
+# exercised the behavior the criterion names, through the composition that
+# ships. #2706/#2707/#2719 merged green, annotated and import-reachable while
+# #2703 still could not deliver its headline path: every rung held, the
+# behavior did not exist.
+#
+# This section extends the ladder without replacing it. A document may attach
+# to a criterion a *contract* — a body block, next to the criterion, because
+# the registry schema is `extra = forbid` and a per-criterion front-matter map
+# is exactly the kind of field every consumer would inherit (the reason
+# `ac-state: non-measurable` is a body marker too). The contract declares the
+# door the criterion's behavior is observable at, the outcome an observer
+# would see, and the proof level the criterion requires. The gate resolves the
+# door against real shipped surfaces, binds the evidence to it, and computes
+# how far the measured evidence actually reaches. Touched criteria are held to
+# their declared level by the mandate; untouched legacy criteria keep their
+# rung, and nothing about them is silently re-labeled.
+
+#: Proof levels, weakest first. The issue's five-way distinction, named over
+#: the existing rungs: `declared` and `component` are the old `covered`/
+#: `passing` territory made explicit; `integration` is evidence scoped to the
+#: ADR-032 `integration|e2e` rungs; `shipped` is evidence bound to a resolved
+#: shipped door with negatives; `certification` is never awarded statically —
+#: it needs recorded owner/provider evidence, so the gate reports it as
+#: *unverified* rather than letting a checkbox mint it.
+PROOF_LEVELS = ("declared", "component", "integration", "shipped", "certification")
+LEVEL_RANK = {name: rank for rank, name in enumerate(PROOF_LEVELS)}
+
+#: What a criterion is *about* — the issue's kind axis, matched to a floor.
+CONTRACT_KINDS = ("component", "structural", "tooling", "product", "provider")
+
+#: Minimum required proof level by kind — the issue's matching rule. A
+#: component criterion need not run production E2E; a product behavior
+#: criterion cannot be discharged by an isolated test alone; a tool criterion
+#: must name its real workflow door, not a harness that stands in for it.
+KIND_MINIMUM_REQUIRED: dict[str, str] = {
+    "component": "component",
+    "structural": "component",
+    "tooling": "shipped",
+    "product": "shipped",
+    "provider": "shipped",
+}
+
+#: Kinds whose proof must include declared negative paths (the outcome is
+#: only proven when its refusal paths are too).
+OPERATIONAL_KINDS = ("tooling", "product", "provider")
+
+#: Evidence `pytest.mark.scope` values (ADR-032's axis: unit|property|
+#: integration|e2e) that lift a component proof to `integration`. Reusing the
+#: scope markers keeps one definition of "integration test" in the repo.
+INTEGRATION_SCOPES = ("integration", "e2e")
+
+#: The shipped-surface census (`scripts/check-shipped-surface-truth.py`'s
+#: ledger): the authority a `route:` door resolves against. Reused, not
+#: duplicated — a second door census would drift from the first.
+SHIPPED_SURFACE_REL = Path("quality") / "shipped-surface-truth.json"
 
 # Statuses that assert the work is done. A document carrying one of these
 # while measuring below `reachable` is making a claim its own artefacts do
@@ -208,6 +269,9 @@ class Criterion:
     form: str = "bullet"
     scenario: list[str] | None = None
     has_outcome: bool | None = None
+    #: The criterion's `ac-contract` body block, if it declared one. Raw
+    #: mapping; validation and proof computation happen in `apply_contracts`.
+    contract: dict[str, Any] | None = None
 
     def rung(self, unreachable: set[str]) -> str:
         if not self.covered_by:
@@ -471,6 +535,684 @@ def _unquote(value: str) -> str:
     return value
 
 
+# ── #3109: the per-criterion contract block ─────────────────────────────────
+
+#: `<!-- ac-contract AC-3 ... -->` — a body block, adjacent to the criterion
+#: it binds. Body, not front matter: the registry schema is `extra = forbid`,
+#: so a new front-matter field is a schema change every consumer inherits
+#: (exactly why `ac-state:` markers are body comments), and the contract
+#: belongs in the diff next to the criterion it constrains.
+AC_CONTRACT_RE = re.compile(
+    r"<!--\s*ac-contract\s+(?P<ac>AC-\d+)\s*\n(?P<body>(?:(?!-->).)*?)-->",
+    re.IGNORECASE | re.DOTALL,
+)
+
+#: Fields whose value is a list of test node ids. Evidence names the tests
+#: that prove the criterion; negatives name the tests that prove its refusal
+#: paths. A list field with no `- ` items stays an empty list and is judged
+#: by `validate_contract`, not silently dropped here.
+_CONTRACT_LIST_FIELDS = ("evidence", "negatives")
+
+
+def _parse_contract_body(body: str) -> dict[str, Any] | None:
+    """One contract block's flat mapping, or None when it does not parse.
+
+    Deliberately not YAML: the block lives in a Markdown comment, and the
+    only features it needs are `key: scalar` and a one-level `- item` list —
+    a real YAML dependency here would make a typo parse into something
+    nobody wrote. Anything else (a nested map, a folded scalar) is malformed
+    and must fail loudly rather than silently losing fields.
+    """
+    fields: dict[str, Any] = {}
+    current_list: str | None = None
+    for raw in body.splitlines():
+        if not raw.strip():
+            continue
+        stripped = raw.strip()
+        if stripped.startswith("- "):
+            if current_list is None:
+                return None
+            fields[current_list].append(_unquote(stripped[2:].strip()))
+            continue
+        key, sep, value = stripped.partition(":")
+        if not sep or not key.strip() or key.strip() != key.strip().lower():
+            return None
+        key = key.strip()
+        value = value.strip()
+        if not value:
+            # `key:` opening a list. Anything but a list field is a scalar
+            # someone left empty — malformed, not empty.
+            if key not in _CONTRACT_LIST_FIELDS:
+                return None
+            current_list = key
+            fields[key] = []
+            continue
+        current_list = None
+        fields[key] = _unquote(value)
+    return fields or None
+
+
+def parse_contracts(text: str) -> dict[str, dict[str, Any]]:
+    """A document's `ac-contract` blocks, keyed AC-1..N to their mapping.
+
+    A malformed block is kept as `{'_malformed': True}` — silently dropping
+    it would read as "no contract declared", and the mandate must refuse a
+    broken contract with a reason, not grade a criterion as if none existed.
+    Two blocks naming the same criterion are ambiguous for the same reason.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    for match in AC_CONTRACT_RE.finditer(text):
+        ac = match.group("ac").upper()
+        parsed = _parse_contract_body(match.group("body"))
+        if parsed is None:
+            parsed = {"_malformed": True}
+        if ac in out:
+            out[ac] = {"_malformed": True, "_duplicate": True}
+        else:
+            out[ac] = parsed
+    return out
+
+
+def validate_contract(contract: dict[str, Any]) -> list[str]:
+    """Every reason a contract cannot yet be judged, or an empty list.
+
+    Shape and compatibilities only — door resolution is `resolve_entry_point`'s
+    job and proof comparison happens against the measured evidence. Kept
+    separate so a test can pin exactly what is structural from what is
+    situational.
+    """
+    if contract.get("_malformed"):
+        return ["malformed ac-contract block (key: value lines, or '- item' lists)"]
+    issues: list[str] = []
+    kind = contract.get("kind")
+    if kind not in CONTRACT_KINDS:
+        issues.append(f"kind must be one of {', '.join(CONTRACT_KINDS)}")
+    if not str(contract.get("entry-point", "")).strip():
+        issues.append("entry-point missing — the shipped door the behavior is observable at")
+    if not str(contract.get("outcome", "")).strip():
+        issues.append("outcome missing — what an observer sees when the door runs")
+    required = contract.get("required")
+    if required not in LEVEL_RANK or required == "declared":
+        issues.append("required must be one of component|integration|shipped|certification")
+    else:
+        minimum = KIND_MINIMUM_REQUIRED.get(kind) if isinstance(kind, str) else None
+        if minimum and LEVEL_RANK[required] < LEVEL_RANK[minimum]:
+            issues.append(f"required '{required}' is below the '{minimum}' floor for kind '{kind}'")
+    for list_field in _CONTRACT_LIST_FIELDS:
+        items = contract.get(list_field)
+        if items is not None and not all(isinstance(item, str) and item.strip() for item in items):
+            issues.append(f"{list_field} entries must be non-empty test node ids")
+    return issues
+
+
+def _load_shipped_surface(root: Path) -> dict[str, Any] | None:
+    """The shipped-surface census, or None when it cannot be read."""
+    path = root / SHIPPED_SURFACE_REL
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _route_matches(declared: str, census: str) -> bool:
+    """Whether a declared user-facing path lands on a census route.
+
+    The census records routes relative to their router prefix (`/{agent_id}`
+    on `routes/agents.py`), while a contract declares the door a caller
+    types (`/v1/agents/{agent_id}`). A census route that starts with `/` is
+    therefore matched as a trailing segment sequence of the declared path —
+    the census's own leading slash guarantees the boundary. A census route
+    spelled without a leading slash (none in the corpus today) is matched
+    only at an explicit `/` boundary. A bare containment check would match
+    `/v1/agents` onto `/v1/agents/{id}`; suffix matching with the boundary
+    kept does not.
+    """
+    declared = declared.rstrip("/") or "/"
+    census = census.rstrip("/") or "/"
+    if declared == census:
+        return True
+    if not len(declared) > len(census):
+        return False
+    if census.startswith("/"):
+        return declared.endswith(census)
+    return declared.endswith(census) and declared[-len(census) - 1] == "/"
+
+
+def _is_test_composition(entry: str) -> bool:
+    """Whether an entry point's leading path lives in a test tree.
+
+    A test-only alternate composition is not a door, whatever it is named.
+    Only the first few segments are checked: `packages/x/tests/...`,
+    `tests/...` and `test_foo.py` are harnesses; a *production* module whose
+    name merely contains "test" is not caught by this and is still judged
+    against the reachability universe by the scheme resolvers.
+    """
+    parts = [p for p in re.split(r"[\\/:.]", entry) if p]
+    return any(p == "tests" or p == "conftest" or p.startswith("test_") for p in parts[:4])
+
+
+def _resolve_route_door(
+    rest: str, entry: str, shipped: dict[str, Any] | None, root: Path
+) -> tuple[bool, str, list[str]]:
+    """`route:METHOD /path` — resolved against the shipped-surface census."""
+    method, _, path = rest.partition(" ")
+    method, path = method.strip().upper(), path.strip()
+    if not method or not path.startswith("/"):
+        return False, f"route entry point must be 'route:METHOD /path', got {entry!r}", []
+    payload = shipped if shipped is not None else _load_shipped_surface(root)
+    if payload is None:
+        return (
+            False,
+            f"shipped-surface census unreadable ({SHIPPED_SURFACE_REL}); cannot resolve {entry!r}",
+            [],
+        )
+    candidates = [
+        surface
+        for surface in payload.get("backend_surfaces", [])
+        if surface.get("method", "").upper() == method
+    ]
+    matched = [s for s in candidates if _route_matches(path, s.get("route", ""))]
+    live = [s for s in matched if s.get("production_enabled")]
+    if not live:
+        if matched:
+            return (
+                False,
+                f"route {method} {path} exists only as a production-disabled surface",
+                [],
+            )
+        return False, f"route {method} {path} is in no shipped surface the census knows", []
+    return True, f"shipped route {method} {path} ({live[0].get('source', '?')})", [path]
+
+
+def _resolve_module_door(
+    rest: str, scheme: str, universe: set[str] | None, root: Path
+) -> tuple[bool, str, list[str]]:
+    """`module:`/`cli:` doors — production module or script the tree really has."""
+    dotted = rest.split("::")[0]
+    if universe:
+        if dotted not in universe and f"@{dotted}" not in universe:
+            return (
+                False,
+                f"{scheme} door '{dotted}' is not a module the reachability graph knows",
+                [],
+            )
+    elif scheme == "module":
+        return (
+            False,
+            "reachability universe unavailable; cannot resolve module door",
+            [],
+        )
+    if scheme == "cli" and not (root / rest).is_file():
+        return False, f"cli door '{rest}' does not exist", []
+    stem = dotted.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    tokens = [rest, stem]
+    if "::" in rest:
+        tokens.append(rest.split("::")[1])
+    label = "script" if scheme == "cli" else "module"
+    return True, f"{label} door {rest}", tokens
+
+
+def resolve_entry_point(
+    entry: str,
+    *,
+    shipped: dict[str, Any] | None = None,
+    universe: set[str] | None = None,
+    root: Path = ROOT,
+) -> tuple[bool, str, list[str]]:
+    """Resolve a declared door to something real, shipped, and not a test.
+
+    Returns (ok, reason, binding_tokens). The tokens are what the evidence
+    must mention for the gate to believe the evidence drives *this* door —
+    the smallest mechanical anti-masquerade check: an isolated test that
+    never names the door it claims to exercise has declared a composition it
+    does not run (#3109 AC-2).
+    """
+    entry = (entry or "").strip()
+    if not entry:
+        return False, "entry-point missing", []
+    scheme, _, rest = entry.partition(":")
+    rest = rest.strip()
+    if _is_test_composition(rest):
+        return (
+            False,
+            f"entry point '{entry}' resolves into a test tree — a test-only "
+            "alternate composition is not a shipped door",
+            [],
+        )
+    if scheme == "route":
+        return _resolve_route_door(rest, entry, shipped, root)
+    if scheme == "workflow":
+        if not (root / ".github" / "workflows" / rest).is_file():
+            return False, f"workflow door '{rest}' does not exist under .github/workflows/", []
+        return True, f"workflow door {rest}", [rest]
+    if scheme in ("module", "cli"):
+        return _resolve_module_door(rest, scheme, universe, root)
+    return False, f"unknown entry-point scheme {scheme!r} (route:, workflow:, module:, cli:)", []
+
+
+def _decorator_scope(deco: ast.AST) -> str | None:
+    """`pytest.mark.scope("...")`'s argument, or None for any other decorator."""
+    if not isinstance(deco, ast.Call):
+        return None
+    func = deco.func
+    if (
+        isinstance(func, ast.Attribute)
+        and func.attr == "scope"
+        and isinstance(func.value, ast.Attribute)
+        and func.value.attr == "mark"
+        and deco.args
+        and isinstance(deco.args[0], ast.Constant)
+    ):
+        return str(deco.args[0].value)
+    return None
+
+
+def _pytestmark_scope(node: ast.AST) -> str | None:
+    """The scope in a module-level `pytestmark = ... mark.scope("...")` chain."""
+    if not isinstance(node, ast.Assign | ast.AnnAssign):
+        return None
+    target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+    if not (isinstance(target, ast.Name) and target.id == "pytestmark"):
+        return None
+    value = node.value
+    candidates = []
+    if isinstance(value, ast.Call):
+        candidates.append(value)
+    elif isinstance(value, ast.BinOp):
+        for operand in (value.left, value.right):
+            if isinstance(operand, ast.Call):
+                candidates.append(operand)
+    for call in candidates:
+        scope = _decorator_scope(call)
+        if scope is not None:
+            return scope
+    return None
+
+
+def scan_scope_markers(test_roots: list[Path]) -> dict[str, set[str]]:
+    """Test file -> the `pytest.mark.scope(...)` values it declares.
+
+    Decorators on collected defs and module-level `pytestmark` assignments
+    both count (ADR-032: a module-level marker is applied to every test the
+    module collects). Only `test_*.py` files are read, matching `scan_markers`.
+    """
+    scopes: dict[str, set[str]] = {}
+    for root in test_roots:
+        if not root.exists():
+            continue
+        for path in sorted(root.rglob("test_*.py")):
+            try:
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, SyntaxError):
+                continue
+            rel = str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path)
+            found = scopes.setdefault(rel, set())
+            for node in ast.walk(tree):
+                if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                    for deco in getattr(node, "decorator_list", []):
+                        scope = _decorator_scope(deco)
+                        if scope is not None:
+                            found.add(scope)
+                else:
+                    scope = _pytestmark_scope(node)
+                    if scope is not None:
+                        found.add(scope)
+    return scopes
+
+
+def contract_revision(ac_id: str, contract: dict[str, Any]) -> str:
+    """A stable digest of one criterion's declared contract.
+
+    Binds evidence to the exact revision it was measured against: edit the
+    contract and every previously bound record names a revision nothing in
+    the tree declares any more (#3109 AC-3). Normalised JSON, so whitespace
+    and key order do not churn the digest.
+    """
+    material = json.dumps({"id": ac_id, "contract": contract}, sort_keys=True)
+    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()
+    return f"sha256:{digest}"
+
+
+def _file_text(root: Path, rel: str) -> str | None:
+    """A repo file's text, or None when it is not readable text."""
+    try:
+        return (root / rel).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _evidence_outcome_issues(contract: dict[str, Any], outcomes: dict[str, str]) -> list[str]:
+    """Measured-run issues for the declared evidence and negative node ids."""
+    issues: list[str] = []
+    for node in contract.get("evidence") or []:
+        outcome = outcomes.get(node)
+        if outcome is None:
+            issues.append(f"declared evidence '{node}' did not execute in the measured run")
+        elif outcome != "passed":
+            issues.append(
+                f"declared evidence '{node}' recorded {outcome} — "
+                "skip/xfail/abstention never discharges"
+            )
+    for node in contract.get("negatives") or []:
+        outcome = outcomes.get(node)
+        if outcome is None:
+            issues.append(f"declared negative '{node}' did not execute in the measured run")
+        elif outcome != "passed":
+            issues.append(f"declared negative '{node}' recorded {outcome}")
+    return issues
+
+
+def _binding_issues(
+    criterion: dict[str, Any],
+    contract: dict[str, Any],
+    tokens: list[str],
+    root: Path,
+) -> list[str]:
+    """Why the evidence does not bind the declared door, or an empty list.
+
+    Explicit evidence node ids name the files that carry the binding; with
+    none declared, the criterion's ac-marked tests are the evidence and bind
+    the same way. The door's tokens plus the criterion's module stem must
+    appear in the file — an isolated test that never names the composition it
+    claims to exercise has not exercised it.
+    """
+    evidence_files = [node.split("::")[0] for node in contract.get("evidence") or []]
+    if not evidence_files:
+        evidence_files = list(criterion.get("covered_by") or [])
+    binding_tokens = list(tokens)
+    module = criterion.get("module")
+    if module:
+        binding_tokens.append(module.split("/")[-1].split(".")[-1])
+    issues: list[str] = []
+    if not (evidence_files and binding_tokens):
+        return issues
+    for file_rel in evidence_files:
+        text = _file_text(root, file_rel)
+        if text is None:
+            issues.append(f"evidence file '{file_rel}' names no file in the tree")
+        elif not any(token in text for token in binding_tokens):
+            issues.append(
+                f"evidence '{file_rel}' does not bind the declared door "
+                f"(none of {', '.join(binding_tokens)} appears in it)"
+            )
+    return issues
+
+
+def _contract_issues(
+    criterion: dict[str, Any],
+    contract: dict[str, Any],
+    evidence: dict[str, Any] | None,
+    *,
+    universe: set[str],
+    root: Path,
+) -> tuple[list[str], bool, bool, bool, bool]:
+    """A criterion's contract issues, plus the flags the proof level needs.
+
+    Returns (issues, door_ok, bound, negatives_ok, certification_unverified).
+    """
+    issues = list(validate_contract(contract))
+    ok, reason, tokens = resolve_entry_point(
+        str(contract.get("entry-point", "")),
+        universe=universe,
+        root=root,
+    )
+    if not ok:
+        issues.append(reason)
+    door_ok = ok
+    certification_unverified = contract.get("required") == "certification"
+
+    kind = contract.get("kind")
+    negative_ids = list(contract.get("negatives") or [])
+    if kind in OPERATIONAL_KINDS and not negative_ids:
+        issues.append(f"kind '{kind}' requires at least one declared negative path")
+
+    if evidence is None:
+        # Unmeasured run: declaration is all that can be verified, and the
+        # mandate refuses to run without a measurement anyway.
+        return issues, door_ok, False, False, certification_unverified
+
+    outcomes: dict[str, str] = evidence.get("outcomes", {})
+    issues.extend(_evidence_outcome_issues(contract, outcomes))
+
+    # Binding is the anti-masquerade check for claims *at a door*: a contract
+    # that requires only component proof does not claim a door, so an
+    # unresolvable or unbound entry point must not pollute a legitimate
+    # component measurement. A shipped-level requirement binds or fails.
+    if contract.get("required") in ("integration", "shipped", "certification"):
+        binding = _binding_issues(criterion, contract, tokens, root)
+        issues.extend(binding)
+        bound = not binding
+    else:
+        bound = False
+    negatives_ok = all(outcomes.get(node) == "passed" for node in negative_ids)
+    return issues, door_ok, bound, negatives_ok, certification_unverified
+
+
+def _proof_level(
+    criterion: dict[str, Any],
+    contract: dict[str, Any],
+    evidence: dict[str, Any],
+    *,
+    door_ok: bool,
+    bound: bool,
+    negatives_ok: bool,
+) -> str:
+    """The highest level the measured evidence reaches, certification excluded."""
+    outcomes: dict[str, str] = evidence.get("outcomes", {})
+    passing: set[str] = evidence.get("passing", set())
+    scopes: dict[str, set[str]] = evidence.get("scopes", {})
+    ac_id = criterion["id"]
+    evidence_ids = list(contract.get("evidence") or [])
+    negative_ids = list(contract.get("negatives") or [])
+    all_declared_ran = all(node in outcomes for node in (*evidence_ids, *negative_ids))
+    if evidence_ids:
+        ran = all(outcomes.get(node) == "passed" for node in evidence_ids)
+    else:
+        # No explicit evidence: the criterion's ac-marked tests are it, and
+        # the passing rung already folds every claiming test.
+        ran = bool(criterion.get("covered_by")) and ac_id in passing
+    level = "declared"
+    if ran and all_declared_ran:
+        level = "component"
+        evidence_file_set = {node.split("::")[0] for node in evidence_ids}
+        if not evidence_file_set:
+            evidence_file_set = set(criterion.get("covered_by") or [])
+        scope_values: set[str] = set()
+        for file_rel in evidence_file_set:
+            scope_values |= scopes.get(file_rel, set())
+        if door_ok and scope_values & set(INTEGRATION_SCOPES):
+            level = "integration"
+        if door_ok and bound and negatives_ok and negative_ids:
+            level = "shipped"
+    if LEVEL_RANK[level] > LEVEL_RANK["shipped"]:
+        level = "shipped"
+    return level
+
+
+def criterion_contract_proof(
+    criterion: dict[str, Any],
+    evidence: dict[str, Any] | None,
+    *,
+    universe: set[str],
+    root: Path = ROOT,
+) -> tuple[str | None, list[str], bool]:
+    """How far one criterion's measured evidence actually reaches.
+
+    Returns (proof, issues, certification_unverified). The proof level is the
+    highest of: `declared` (evidence not measured or not passing),
+    `component` (evidence measured and passing, isolated), `integration`
+    (evidence additionally scoped integration/e2e at a resolved door), and
+    `shipped` (door resolved, evidence bound to it, negatives passing).
+    `certification` is never awarded statically — a contract that requires it
+    is reported with `certification_unverified` so unresolved real-provider
+    UAT stays visible instead of becoming a green rung (#3109 AC-6).
+    """
+    contract = criterion.get("contract")
+    if not contract:
+        return None, [], False
+    issues, door_ok, bound, negatives_ok, certification = _contract_issues(
+        criterion, contract, evidence, universe=universe, root=root
+    )
+    if evidence is None:
+        return "declared", issues, certification
+    level = _proof_level(
+        criterion,
+        contract,
+        evidence,
+        door_ok=door_ok,
+        bound=bound,
+        negatives_ok=negatives_ok,
+    )
+    return level, issues, certification
+
+
+def apply_contracts(
+    documents: list[dict[str, Any]],
+    evidence: dict[str, Any] | None,
+    *,
+    universe: set[str],
+    root: Path = ROOT,
+) -> None:
+    """Compute contract, proof and issues onto every criterion dict, in place.
+
+    Documents collected without contracts carry `contract: None` and are left
+    exactly as the legacy rung measured them — untouched history is inventoried
+    here, never re-labeled (#3109 AC-4).
+    """
+    for document in documents:
+        for criterion in _criteria_of(document):
+            proof, issues, certification = criterion_contract_proof(
+                criterion, evidence, universe=universe, root=root
+            )
+            criterion["proof"] = proof
+            criterion["contract_issues"] = issues
+            criterion["certification_unverified"] = certification
+
+
+def contracts_summary(documents: list[dict[str, Any]]) -> dict[str, Any]:
+    """Totals for the report: contract coverage and where proof sits."""
+    with_contract = 0
+    without_contract = 0
+    certification_unverified = 0
+    proof: dict[str, int] = {level: 0 for level in PROOF_LEVELS if level != "certification"}
+    for document in documents:
+        for criterion in _criteria_of(document):
+            if criterion.get("contract") is None:
+                without_contract += 1
+                continue
+            with_contract += 1
+            if criterion.get("certification_unverified"):
+                certification_unverified += 1
+            level = criterion.get("proof")
+            if level in proof:
+                proof[level] += 1
+    return {
+        "criteria_with_contract": with_contract,
+        "criteria_without_contract": without_contract,
+        "proof": proof,
+        "certification_unverified": certification_unverified,
+    }
+
+
+def evidence_bindings(
+    documents: list[dict[str, Any]], evidence: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Per-criterion binding: contract revision and each declared test's outcome."""
+    bindings: dict[str, Any] = {}
+    for document in documents:
+        for criterion in _criteria_of(document):
+            contract = criterion.get("contract")
+            if not contract:
+                continue
+            ac_id = criterion["id"]
+            nodes = list(contract.get("evidence") or []) + list(contract.get("negatives") or [])
+            outcomes = (
+                {node: evidence.get("outcomes", {}).get(node, "not-run") for node in nodes}
+                if evidence
+                else {}
+            )
+            bindings[ac_id] = {
+                "revision": contract_revision(ac_id, contract),
+                "tests": outcomes,
+            }
+    return bindings
+
+
+def head_tree(root: Path = ROOT) -> str | None:
+    """The exact tree this measurement describes, when git can name it."""
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            cwd=root,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def contract_mandate(
+    documents: list[dict[str, Any]],
+    touched: set[str],
+    exempt: dict[str, set[str]],
+) -> list[dict[str, str]]:
+    """Touched criteria whose declared contract is absent, ambiguous or unmet.
+
+    Companion to `mandate_violations`: the rung mandate proves a criterion is
+    covered, passing and reachable; this one proves it *names its door* and
+    that the measured evidence reaches the proof level the contract declared.
+    Untouched criteria never appear here — legacy stays grandfathered on the
+    folded bound (#3109 AC-4).
+    """
+    rows: list[dict[str, str]] = []
+    for document in documents:
+        allowed = exempt.get(document["id"], set())
+        for criterion in _criteria_of(document):
+            ac_id = criterion["id"]
+            if ac_id not in touched or ac_id.split("/")[-1].upper() in allowed:
+                continue
+            file = document.get("file", "")
+            contract = criterion.get("contract")
+            if not contract:
+                rows.append(
+                    {
+                        "id": ac_id,
+                        "file": file,
+                        "reason": (
+                            "no ac-contract block — declare the entry point, outcome "
+                            "and required proof level"
+                        ),
+                    }
+                )
+                continue
+            for issue in criterion.get("contract_issues") or []:
+                rows.append({"id": ac_id, "file": file, "reason": issue})
+            required = contract.get("required")
+            proof = criterion.get("proof")
+            if (
+                required in LEVEL_RANK
+                and proof in LEVEL_RANK
+                and LEVEL_RANK[proof] < LEVEL_RANK[required]
+            ):
+                rows.append(
+                    {
+                        "id": ac_id,
+                        "file": file,
+                        "reason": (
+                            f"measured proof '{proof}' is below the declared requirement "
+                            f"'{required}' — a green isolated test cannot discharge a "
+                            "criterion whose door was never bound"
+                        ),
+                    }
+                )
+    return rows
+
+
 def _decorator_ac_ids(node: ast.AST) -> list[str]:
     """AC ids from `@pytest.mark.ac("...")` decorators on one def/class."""
     ids: list[str] = []
@@ -565,7 +1307,12 @@ def passing_ac_ids(test_roots: list[Path]) -> set[str] | None:
 
 
 def _passing_in_root(root: Path) -> set[str] | None:
-    """One root's passing AC ids, or None if that session did not complete."""
+    """One root's passing AC ids, or None if that session did not complete.
+
+    Also leaves the session's per-node records in `_SESSION_RECORDS` — one
+    subprocess serves both the passing rung and the evidence bindings, which
+    is why `measured_evidence` calls this rather than running pytest twice.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "ac-outcomes.json"
         env = {**os.environ, "AC_OUTCOME_JSON": str(out), "PYTHONPATH": str(ROOT / "scripts")}
@@ -607,7 +1354,46 @@ def _passing_in_root(root: Path) -> set[str] | None:
                 f"{proc.stdout[-2000:]}{proc.stderr[-2000:]}\n"
             )
             return None
-        return set(json.loads(out.read_text(encoding="utf-8"))["passing"])
+        payload = json.loads(out.read_text(encoding="utf-8"))
+        _SESSION_RECORDS[str(root)] = {
+            "claims": payload.get("claims", {}),
+            "outcomes": payload.get("outcomes", {}),
+        }
+        return set(payload["passing"])
+
+
+#: Per-node evidence left behind by each root's session. Module state rather
+#: than a return value: `passing_ac_ids`'s signature and the
+#: `_passing_in_root` seam are pinned by tests and callers, and re-running
+#: pytest to recover the records would double the gate's cost.
+_SESSION_RECORDS: dict[str, dict[str, Any]] = {}
+
+
+def measured_evidence(test_roots: list[Path]) -> dict[str, Any] | None:
+    """The measured run's per-node evidence, or None if it never completed.
+
+    Same None discipline as `passing_ac_ids` — a run that did not finish is
+    "we do not know", never "nothing passed" — and one session per root for
+    the same isolation reason. The records are the binding material for
+    #3109's evidence contract: which exact node ids ran, and what each
+    concluded (`passed|failed|skipped|error`), so a skip or an abstention is
+    *recorded* rather than silently folded into a pass.
+    """
+    roots = [r for r in test_roots if r.exists()]
+    if not roots:
+        return None
+    passing: set[str] = set()
+    claims: dict[str, list[str]] = {}
+    outcomes: dict[str, str] = {}
+    for root in roots:
+        ids = _passing_in_root(root)
+        if ids is None:
+            return None
+        passing |= ids
+        records = _SESSION_RECORDS.get(str(root), {})
+        claims.update(records.get("claims", {}))
+        outcomes.update(records.get("outcomes", {}))
+    return {"claims": claims, "outcomes": outcomes, "passing": passing}
 
 
 def load_unreachable() -> set[str]:
@@ -653,6 +1439,7 @@ def collect_specs(
         spec_id = (ID_RE.search(fm) or [None, path.stem])[1]
         section = _ac_section(text)
         modules = _ac_modules(fm)
+        contracts = parse_contracts(text)
         # Bullets stay section-scoped: a bare `**AC-1**` in prose elsewhere is
         # not a criterion. Gherkin fences do not need the scoping — a
         # `Scenario:` inside a ```gherkin block is a criterion by construction,
@@ -686,6 +1473,7 @@ def collect_specs(
                     form="gherkin" if scenario else "bullet",
                     scenario=[s["name"] for s in scenario] if scenario else None,
                     has_outcome=all(s["has_outcome"] for s in scenario) if scenario else None,
+                    contract=contracts.get(short),
                 )
             )
 
@@ -717,6 +1505,7 @@ def collect_specs(
                         "form": c.form,
                         "scenario": c.scenario,
                         "rung": c.rung(unreachable),
+                        "contract": c.contract,
                     }
                     for c in criteria
                 ],
@@ -771,12 +1560,14 @@ def collect_adrs(
         # the ladder would tell an ADR its work can never be proven reachable,
         # which is false and would teach people to ignore the tier.
         own_modules = _ac_modules(fm)
+        own_contracts = parse_contracts(text)
         own_criteria = [
             Criterion(
                 ac_id=f"{adr_id}/{short}",
                 module=own_modules.get(short),
                 covered_by=markers.get(f"{adr_id}/{short}", []),
                 passing=None if passing is None else f"{adr_id}/{short}" in passing,
+                contract=own_contracts.get(short),
             )
             for short in own
         ]
@@ -798,6 +1589,7 @@ def collect_adrs(
                         "module": c.module,
                         "covered_by": c.covered_by,
                         "rung": c.rung(unreachable),
+                        "contract": c.contract,
                     }
                     for c in own_criteria
                 ],
@@ -1490,6 +2282,13 @@ def mandate_violations(
                 }
             )
     return violations
+
+
+#: The measured evidence the passing rung was settled from, so the mandate's
+#: contract half can bind criteria to executed tests without re-running the
+#: suite (one measurement per invocation; `main` sets this before dispatching
+#: the mandates). Tests set it directly to exercise the mandate in isolation.
+MEASURED_EVIDENCE: dict[str, Any] | None = None
 
 
 #: Same by-path load as `check-wiring-reads`, and for the same reason: the tests
@@ -2642,7 +3441,14 @@ def main(argv: list[str]) -> int:
     if args.ratchet and not args.bank and (early := _mode_mismatch(args.run_tests)) is not None:
         print(early)
         return 1
-    passing = passing_ac_ids(roots) if args.run_tests else None
+    # One measured session serves both consumers: the passing rung (as before)
+    # and the per-node evidence the contracts bind against (#3109 AC-3).
+    measured = measured_evidence(roots) if args.run_tests else None
+    if measured is not None:
+        measured["scopes"] = scan_scope_markers(roots)
+    global MEASURED_EVIDENCE
+    MEASURED_EVIDENCE = measured
+    passing = None if measured is None else measured["passing"]
 
     specs = collect_specs(markers, unreachable, passing)
     adrs = collect_adrs(specs, markers, unreachable, passing)
@@ -2653,6 +3459,13 @@ def main(argv: list[str]) -> int:
     # the ratchet floors on made of criteria something actually resolves (#631).
     if _report_unresolvable_anchors(specs, adrs):
         return 1
+
+    # #3109: compute each criterion's contract proof from the measured run.
+    # Runs before any counting so the report and the mandate read the same
+    # computation; untouched criteria without a contract stay exactly where
+    # their rung left them.
+    universe = load_module_universe()
+    apply_contracts([*specs, *adrs], measured, universe=universe)
 
     # Criteria live in specs AND in the ADRs that carry their own scenarios;
     # counting only spec ids here would report every ADR-bound marker as
@@ -2762,6 +3575,32 @@ def main(argv: list[str]) -> int:
         "adrs": adrs,
     }
 
+    # #3109's contract and evidence sections, beside the rung data they
+    # extend — never instead of it: the rungs stay authoritative for the
+    # ratchet and design coverage, and a criterion without a contract keeps
+    # its legacy measurement untouched.
+    contract_totals = contracts_summary([*specs, *adrs])
+    payload["contracts"] = {
+        "definition": (
+            "per-criterion contract (#3109): a body block declaring kind, entry-point, "
+            "outcome, required proof level and evidence/negative node ids; proof is "
+            "computed from the measured run. Criteria without a contract keep their "
+            "legacy rung and are never silently re-labeled"
+        ),
+        "proof_levels": list(PROOF_LEVELS),
+        **contract_totals,
+    }
+    payload["evidence"] = {
+        "definition": (
+            "per-criterion binding of contract revision and measured test outcomes "
+            "(#3109 AC-3): editing a contract invalidates evidence bound to the old "
+            "revision, and a skip/xfail/abstention is recorded, never a discharge"
+        ),
+        "candidate_tree": head_tree(),
+        "measured": measured is not None,
+        "bindings": evidence_bindings([*specs, *adrs], measured),
+    }
+
     t = payload["totals"]
     print("acceptance-criterion state (report only):")
     print(
@@ -2784,6 +3623,9 @@ def main(argv: list[str]) -> int:
     print(f"  specs implementing no ADR    : {t['specs_implementing_nothing']}")
     print(f"  taken ADRs with no spec      : {t['adrs_without_implementing_spec']}")
     print(f"  specs with no criteria at all: {t['specs_declaring_no_criteria']}")
+    print(f"  criteria with a contract    : {contract_totals['criteria_with_contract']}")
+    print(f"  proof at shipped (measured) : {contract_totals['proof'].get('shipped', 0)}")
+    print(f"  certification unverified    : {contract_totals['certification_unverified']}")
     zero = sum(1 for r in coverage_rows if not r["reachable"])
     print(
         f"  design coverage              : {t['design_coverage']}% "
@@ -2842,27 +3684,55 @@ def _criterion_mandate(
     exempt = {d["id"]: set(d.get("declared_unproven") or []) for d in (*specs, *adrs)}
     violations = mandate_violations([*specs, *adrs], touched, exempt)
 
+    # #3109's second half, on the same touched set: the rung proves a criterion
+    # is covered, passing and reachable; the contract proves it names its door
+    # and that the measured evidence reaches the proof level it declared.
+    universe = load_module_universe()
+    apply_contracts([*specs, *adrs], MEASURED_EVIDENCE, universe=universe)
+    contract_rows = contract_mandate([*specs, *adrs], touched, exempt)
+
     print(f"acceptance mandate (criteria touched since {base_rev}):")
     print(f"  criteria added or newly claimed: {len(touched)}")
     print(f"  unproven and not declared so   : {len(violations)}")
-    if not violations:
+    print(f"  contract absent/ambiguous/unmet: {len(contract_rows)}")
+    if not violations and not contract_rows:
         print("\nOK: every criterion this change declares is proven.")
         return 0
 
-    print()
-    for violation in violations:
-        print(
-            f"  {violation['id']}  rung={violation['rung']}  "
-            f"module={violation['module']}  tests={violation['covered_by']}"
-        )
+    if violations:
+        print()
+        for violation in violations:
+            print(
+                f"  {violation['id']}  rung={violation['rung']}  "
+                f"module={violation['module']}  tests={violation['covered_by']}"
+            )
+    if contract_rows:
+        print()
+        for row in contract_rows:
+            print(f"  {row['id']}  ({row['file']})\n      {row['reason']}")
     print(
         "\nFAIL: a criterion this change declares is not proven by it.\n\n"
         "  Legacy criteria are grandfathered on the folded quality/ac-state-notes/ bound;\n"
         "  these are not legacy — this change created them, or ticked their box.\n"
         "  Reaching `reachable` needs an AC-N id, a module annotation the\n"
-        "  reachability graph can get to, and a passing @pytest.mark.ac test.\n\n"
-        "  To declare one deliberately unproven, put the reason in the document\n"
-        "  where a reviewer will see it:\n\n"
+        "  reachability graph can get to, and a passing @pytest.mark.ac test.\n"
+        "  A touched criterion must also carry an ac-contract block naming the\n"
+        "  shipped door its behavior is observable at, the observable outcome, and\n"
+        "  the required proof level matched to its kind:\n\n"
+        "      <!-- ac-contract AC-3\n"
+        "      kind: product\n"
+        "      entry-point: route:POST /v1/external/invitations\n"
+        "      outcome: an invitation row with a single-use token is persisted\n"
+        "      required: shipped\n"
+        "      evidence:\n"
+        "        - packages/…/test_deliver.py::test_invitation_reaches_the_email\n"
+        "      negatives:\n"
+        "        - packages/…/test_deliver.py::test_forged_identity_is_refused\n"
+        "      -->\n\n"
+        "  Evidence and negative node ids must carry the criterion's ac marker so\n"
+        "  the measured session collects them, and must run and pass — a skip is\n"
+        "  recorded, never a discharge. To declare a criterion deliberately\n"
+        "  unproven, put the reason in the document where a reviewer will see it:\n\n"
         "      <!-- ac-state: unproven AC-3 - blocked on the durable store (#132) -->\n"
     )
     return 1
