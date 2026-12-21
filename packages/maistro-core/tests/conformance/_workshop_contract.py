@@ -21,8 +21,13 @@ What the contract encodes (issue #2861 + the composition contract #2554):
   an ungoverned widget is a refusal, not a silent render — and the Agent's
   adaptive compose never touches pinned space: not to drop, add, or rewrite;
 - an import that names widget ids the registry does not govern is refused
-  naming them; a clean import materializes its default composition and an
-  export of it round-trips byte-stable;
+  naming them; an import whose ``required_packages`` the trusted installed
+  view cannot meet — uninstalled, out of range, or an ungenuine range —
+  refuses before any mutation and never installs or runs package code; a
+  met requirement imports; a clean import materializes its default
+  composition and an export of it round-trips byte-stable;
+- a registration carries the package identity its manifest snapshot attests
+  — publisher, permissions, version, digest — and a resolution rides it;
 - what was written survives a restart on the durable legs.
 """
 
@@ -68,6 +73,8 @@ def _registration(widget_id: str = "goal_widget", host: str = "home") -> WidgetR
         extension_id=f"acme.{_ns().lower()}",
         version="1.2.3",
         source_sha256="a" * 64,
+        publisher="acme",
+        permissions=("ui.render",),
     )
 
 
@@ -212,6 +219,64 @@ async def widget_version_pin_is_exact(bundle: Any, leg: Any) -> None:
     unknown = await bundle.registry.resolve(f"absent-{_ns()}", version="1.2.3")
     if unknown.available or unknown.reason != "unknown_widget":
         raise _fail("an absent pinned widget must remain unknown")
+
+
+def _manifest_bytes(extension_id: str, widget_id: str, host: str) -> bytes:
+    """One inspected-manifest shape, identical to the production parser's input."""
+    import hashlib
+    import json
+
+    document = {
+        "manifest_version": 1,
+        "id": extension_id,
+        "name": extension_id.replace(".", " ").title(),
+        "version": "1.4.2",
+        "publisher": "acme",
+        "api_version": "1.0.0",
+        "permissions": ["ui.render", "data.read"],
+        "entry_points": [{"name": "plugin", "module": "acme_plugin.main", "attribute": "PLUGIN"}],
+        "artifact": {"sha256": hashlib.sha256(b"payload").hexdigest(), "size": 7},
+        "ui": {"widgets": [{"id": widget_id, "host": host, "title": "Identity widget"}]},
+    }
+    return json.dumps(document).encode("utf-8")
+
+
+async def registration_identity_rides_the_resolution(bundle: Any, leg: Any) -> None:
+    """The resolution carries the package identity the operator was shown (#3153).
+
+    Population goes through the production door — ``populate_widget_registry``
+    over an inspected manifest snapshot — so the identity on the resolution is
+    exactly what inspection admitted, never re-derived.
+    """
+    from maistro.extensions.manifest import inspect_manifest
+    from maistro.workshop.registry import populate_widget_registry
+
+    ns = _ns()
+    extension_id = f"acme.ident.x{ns}"
+    widget_id = f"ident_x{ns}"
+    mounted = inspect_manifest(_manifest_bytes(extension_id, widget_id, "home"))
+    admitted = await populate_widget_registry(bundle.registry, [mounted])
+    if admitted != 1:
+        raise _fail("a mounted ui manifest must contribute its one widget")
+    resolution = await bundle.registry.resolve(widget_id, host="home")
+    if not resolution.available or resolution.registration is None:
+        raise _fail("a populated widget must resolve available with its registration")
+    expected = WidgetRegistration(
+        widget_id=widget_id,
+        host="home",
+        title="Identity widget",
+        extension_id=extension_id,
+        version="1.4.2",
+        source_sha256=mounted.source_sha256,
+        publisher="acme",
+        permissions=("ui.render", "data.read"),
+    )
+    if resolution.registration != expected:
+        raise _fail("publisher and permissions must ride the registration, not a re-derivation")
+    restarted = await leg.restart()
+    after = await restarted.registry.resolve(widget_id, host="home")
+    if not after.available or after.registration != expected:
+        raise _fail("package identity must survive a restart on the durable leg")
 
 
 async def widget_unknown_id_is_honest(bundle: Any, leg: Any) -> None:
@@ -506,6 +571,21 @@ def _canonical_document(template: WorkspaceTemplate) -> bytes:
     return canonical_document_bytes(template)
 
 
+def _installed(**packages: str) -> dict[str, str]:
+    """A trusted installed-package view; the default satisfies ``_template``'s
+    built-in ``acme.canvas ^1.0.0`` requirement."""
+    view = {"acme.canvas": "1.2.3"}
+    view.update(packages)
+    return view
+
+
+async def _import(bundle: Any, document: bytes, workspace_id: str, **packages: str) -> Any:
+    """Import through the wired importer with the trusted installed view."""
+    return await bundle.importer.import_workspace(
+        document, workspace_id=workspace_id, installed_packages=_installed(**packages)
+    )
+
+
 async def import_round_trip_is_byte_stable(bundle: Any, leg: Any) -> None:
     ns = _ns()
     await bundle.registry.register(_registration(f"rt-{ns}", "home"))
@@ -516,11 +596,11 @@ async def import_round_trip_is_byte_stable(bundle: Any, leg: Any) -> None:
         layout_defaults=_layout(_instance(f"wi-{ns}", widget_id=f"rt-{ns}")),
     )
     document = _canonical_document(template)
-    await bundle.importer.import_workspace(document, workspace_id=f"ws-{ns}")
+    await _import(bundle, document, f"ws-{ns}")
     exported = await bundle.exporter.export_workspace(f"rt-{ns}", workspace_id=f"ws-{ns}")
     if exported != document:
         raise _fail("export(import(document)) must round-trip byte-stable")
-    await bundle.importer.import_workspace(exported, workspace_id=f"ws-2-{ns}")
+    await _import(bundle, exported, f"ws-2-{ns}")
     exported_again = await bundle.exporter.export_workspace(f"rt-{ns}", workspace_id=f"ws-2-{ns}")
     if exported_again != exported:
         raise _fail("a second import/export cycle must be byte-stable too")
@@ -536,7 +616,7 @@ async def import_refuses_unknown_widget_ids(bundle: Any, leg: Any) -> None:
     )
     document = _canonical_document(template)
     try:
-        await bundle.importer.import_workspace(document, workspace_id=f"ws-{ns}")
+        await _import(bundle, document, f"ws-{ns}")
     except TemplateRejected as exc:
         if f"unmounted-{ns}" not in str(exc):
             raise _fail(
@@ -544,6 +624,107 @@ async def import_refuses_unknown_widget_ids(bundle: Any, leg: Any) -> None:
             ) from exc
         return
     raise _fail("a pattern naming ungoverned widget ids must be refused")
+
+
+async def import_refuses_an_uninstalled_required_package_before_mutation(
+    bundle: Any, leg: Any
+) -> None:
+    """A package the trusted view does not govern refuses before any mutation (#3153)."""
+    ns = _ns()
+    widget_id = f"pkg-{ns}"
+    await bundle.registry.register(_registration(widget_id))
+    template = _template(f"req-{ns}", widget_id=widget_id)
+    scope = _home(f"ws-{ns}")
+    initial = await bundle.runtime.save_composition(scope, _layout(_instance(widget_id=widget_id)))
+    document = _canonical_document(template)
+    try:
+        await bundle.importer.import_workspace(
+            document, workspace_id=scope.workspace_id, installed_packages={}
+        )
+    except TemplateRejected as exc:
+        if "acme.canvas" not in str(exc) or "not installed" not in str(exc):
+            raise _fail(
+                "the refusal must name the uninstalled package and the explicit path"
+            ) from exc
+    else:
+        raise _fail("an uninstalled required package must refuse the import")
+    if await bundle.templates.get_template(template.template_id) is not None:
+        raise _fail("an unmet package must be rejected before storing the template")
+    if await bundle.runtime.load_composition(scope) != initial:
+        raise _fail("an unmet package must preserve the previous layout and revision")
+
+
+async def import_refuses_an_incompatible_required_package_before_mutation(
+    bundle: Any, leg: Any
+) -> None:
+    """An installed version outside the declared range refuses, both named (#3153)."""
+    ns = _ns()
+    widget_id = f"pkgv-{ns}"
+    await bundle.registry.register(_registration(widget_id))
+    template = _template(f"reqv-{ns}", widget_id=widget_id)
+    scope = _home(f"ws-{ns}")
+    initial = await bundle.runtime.save_composition(scope, _layout(_instance(widget_id=widget_id)))
+    document = _canonical_document(template)
+    for installed_version in ("0.9.0", "2.0.0"):
+        try:
+            await bundle.importer.import_workspace(
+                document,
+                workspace_id=scope.workspace_id,
+                installed_packages={"acme.canvas": installed_version},
+            )
+        except TemplateRejected as exc:
+            if installed_version not in str(exc) or "^1.0.0" not in str(exc):
+                raise _fail(
+                    "the refusal must name the installed version and the required range"
+                ) from exc
+        else:
+            raise _fail(f"installed {installed_version} must not satisfy ^1.0.0")
+    if await bundle.templates.get_template(template.template_id) is not None:
+        raise _fail("an incompatible package must be rejected before storing the template")
+    if await bundle.runtime.load_composition(scope) != initial:
+        raise _fail("an incompatible package must preserve the previous layout and revision")
+
+
+async def import_accepts_satisfied_required_packages(bundle: Any, leg: Any) -> None:
+    """A met requirement imports; the honest "compatible" answer is yes (#3153)."""
+    ns = _ns()
+    widget_id = f"pkgok-{ns}"
+    await bundle.registry.register(_registration(widget_id))
+    template = _template(
+        f"reqok-{ns}",
+        widget_id=widget_id,
+        required_packages=[
+            PackageRequirement(package_id="acme.canvas", range_spec="^1.0.0"),
+            PackageRequirement(package_id="acme.extra", range_spec="*"),
+        ],
+    )
+    result = await _import(
+        bundle, _canonical_document(template), f"ws-{ns}", **{"acme.extra": "0.0.1"}
+    )
+    if result.template_id != f"reqok-{ns}":
+        raise _fail("a met required-package set must import")
+    if await bundle.templates.get_template(template.template_id) != template:
+        raise _fail("the met requirement must store the template")
+
+
+async def import_refuses_an_ungenuine_required_package_range(bundle: Any, leg: Any) -> None:
+    """A range the contract does not define is ungenuine, never lenient (#3153)."""
+    ns = _ns()
+    template = _template(
+        f"reqbad-{ns}",
+        required_packages=[PackageRequirement(package_id="acme.canvas", range_spec="~1.0.0")],
+    )
+    try:
+        await bundle.importer.import_workspace(
+            _canonical_document(template),
+            workspace_id=f"ws-{ns}",
+            installed_packages={"acme.canvas": "1.0.5"},
+        )
+    except TemplateRejected as exc:
+        if "~1.0.0" not in str(exc):
+            raise _fail("the refusal must name the ungenuine range") from exc
+        return
+    raise _fail("an ungenuine range must refuse the import")
 
 
 async def import_rejects_wrong_pin_before_any_mutation(bundle: Any, leg: Any) -> None:
@@ -558,9 +739,7 @@ async def import_rejects_wrong_pin_before_any_mutation(bundle: Any, leg: Any) ->
         layout_defaults=_layout(WidgetInstance(id="wi-bad", widget_id=widget_id, version="9.9.9")),
     )
     try:
-        await bundle.importer.import_workspace(
-            _canonical_document(template), workspace_id=scope.workspace_id
-        )
+        await _import(bundle, _canonical_document(template), scope.workspace_id)
     except TemplateRejected as exc:
         if widget_id not in str(exc):
             raise _fail("import refusal must name the incompatible widget") from exc
@@ -584,9 +763,7 @@ async def import_validates_each_worksurface_host(bundle: Any, leg: Any) -> None:
     )
     scope = _home(f"ws-{ns}")
     try:
-        await bundle.importer.import_workspace(
-            _canonical_document(template), workspace_id=scope.workspace_id
-        )
+        await _import(bundle, _canonical_document(template), scope.workspace_id)
     except TemplateRejected:
         pass
     else:
@@ -596,9 +773,7 @@ async def import_validates_each_worksurface_host(bundle: Any, leg: Any) -> None:
     if (await bundle.runtime.load_composition(scope)).revision != 0:
         raise _fail("host incompatibility must not materialize a layout")
     template.worksurfaces[0].host = "home"
-    await bundle.importer.import_workspace(
-        _canonical_document(template), workspace_id=scope.workspace_id
-    )
+    await _import(bundle, _canonical_document(template), scope.workspace_id)
     if await bundle.templates.get_template(template.template_id) != template:
         raise _fail("the same widget must import on its declared host")
 
@@ -614,7 +789,7 @@ async def import_refuses_malformed_documents(bundle: Any, leg: Any) -> None:
     ]
     for document in bad_documents:
         try:
-            await bundle.importer.import_workspace(document, workspace_id="ws-any")
+            await _import(bundle, document, "ws-any")
         except TemplateRejected:
             continue
         raise _fail(f"a malformed template document must be refused: {document[:40]!r}")
@@ -631,9 +806,7 @@ async def import_materializes_default_composition_and_stores_template(
         widget_id=f"mat-{ns}",
         layout_defaults=_layout(_instance(f"wi-{ns}", widget_id=f"mat-{ns}", position=3)),
     )
-    result: ImportResult = await bundle.importer.import_workspace(
-        _canonical_document(template), workspace_id=f"ws-{ns}"
-    )
+    result: ImportResult = await _import(bundle, _canonical_document(template), f"ws-{ns}")
     if result.template_id != f"mat-{ns}" or result.revision < 1:
         raise _fail("the import result must name the template and the materialized revision")
     scope = CompositionScope(host="home", workspace_id=f"ws-{ns}")
@@ -664,7 +837,7 @@ async def imported_pattern_survives_restart(bundle: Any, leg: Any) -> None:
         layout_defaults=_layout(_instance(f"wi-{ns}", widget_id=f"restart-{ns}")),
     )
     document = _canonical_document(template)
-    result = await bundle.importer.import_workspace(document, workspace_id=f"ws-{ns}")
+    result = await _import(bundle, document, f"ws-{ns}")
     restarted = await leg.restart()
     stored = await restarted.templates.get_template(f"restart-{ns}")
     if stored != template:
@@ -678,6 +851,17 @@ async def imported_pattern_survives_restart(bundle: Any, leg: Any) -> None:
 
 WORKSHOP_CHECKS = {
     widget_version_pin_is_exact.__name__: widget_version_pin_is_exact,
+    registration_identity_rides_the_resolution.__name__: registration_identity_rides_the_resolution,
+    import_refuses_an_uninstalled_required_package_before_mutation.__name__: (
+        import_refuses_an_uninstalled_required_package_before_mutation
+    ),
+    import_refuses_an_incompatible_required_package_before_mutation.__name__: (
+        import_refuses_an_incompatible_required_package_before_mutation
+    ),
+    import_accepts_satisfied_required_packages.__name__: import_accepts_satisfied_required_packages,
+    import_refuses_an_ungenuine_required_package_range.__name__: (
+        import_refuses_an_ungenuine_required_package_range
+    ),
     runtime_rejects_wrong_version_before_user_or_agent_write.__name__: (
         runtime_rejects_wrong_version_before_user_or_agent_write
     ),

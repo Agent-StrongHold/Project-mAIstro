@@ -105,7 +105,10 @@ async def populate_widget_registry(
     Two mounted manifests claiming one (widget_id, host) refuse loudly
     (:class:`WidgetRegistrationConflict`): the host cannot govern a widget two
     packages disagree about, and last-writer-wins would hide it. Returns the
-    number of registrations admitted.
+    number of registrations admitted. Every admitted registration carries the
+    manifest snapshot's package identity — publisher, permissions, version,
+    digest — so a resolution answers "who is this widget from and what was
+    the operator shown" without a second lookup.
     """
 
     admitted = 0
@@ -122,6 +125,8 @@ async def populate_widget_registry(
                     extension_id=manifest.extension_id,
                     version=manifest.version,
                     source_sha256=manifest.source_sha256,
+                    publisher=manifest.publisher,
+                    permissions=manifest.permissions,
                 )
             )
             admitted += 1

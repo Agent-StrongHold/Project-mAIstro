@@ -42,9 +42,17 @@ CREATE TABLE IF NOT EXISTS workshop_widget_registrations (
     extension_id TEXT NOT NULL,
     version TEXT NOT NULL,
     source_sha256 TEXT NOT NULL,
+    publisher TEXT,
+    permissions TEXT NOT NULL DEFAULT '[]',
     registered_at DOUBLE PRECISION NOT NULL,
     PRIMARY KEY (widget_id, host)
 );
+"""
+
+_REGISTRATIONS_UPGRADE_DDL = """
+ALTER TABLE workshop_widget_registrations ADD COLUMN IF NOT EXISTS publisher TEXT;
+ALTER TABLE workshop_widget_registrations
+    ADD COLUMN IF NOT EXISTS permissions TEXT NOT NULL DEFAULT '[]';
 """
 
 _TEMPLATES_DDL = """
@@ -85,11 +93,12 @@ class PgWidgetRegistry:
     async def ensure_schema(self) -> None:
         async with self._pool.acquire() as connection, connection.transaction():
             await connection.execute(_REGISTRATIONS_DDL)
+            await connection.execute(_REGISTRATIONS_UPGRADE_DDL)
 
     async def register(self, registration: WidgetRegistration) -> None:
         async with self._pool.acquire() as connection, connection.transaction():
             existing = await connection.fetchrow(
-                "SELECT title, extension_id, version, source_sha256 "
+                "SELECT title, extension_id, version, source_sha256, publisher, permissions "
                 "FROM workshop_widget_registrations WHERE widget_id = $1 AND host = $2",
                 registration.widget_id,
                 registration.host,
@@ -100,6 +109,8 @@ class PgWidgetRegistry:
                     registration.extension_id,
                     registration.version,
                     registration.source_sha256,
+                    registration.publisher,
+                    _dump_permissions(registration.permissions),
                 ):
                     return
                 raise WidgetRegistrationConflict(
@@ -108,14 +119,16 @@ class PgWidgetRegistry:
                 )
             await connection.execute(
                 "INSERT INTO workshop_widget_registrations "
-                "(widget_id, host, title, extension_id, version, source_sha256, registered_at) "
-                "VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                "(widget_id, host, title, extension_id, version, source_sha256, publisher, "
+                "permissions, registered_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
                 registration.widget_id,
                 registration.host,
                 registration.title,
                 registration.extension_id,
                 registration.version,
                 registration.source_sha256,
+                registration.publisher,
+                _dump_permissions(registration.permissions),
                 _timestamp(datetime.now(UTC)),
             )
 
@@ -125,13 +138,15 @@ class PgWidgetRegistry:
         async with self._pool.acquire() as connection:
             if host is None:
                 row = await connection.fetchrow(
-                    "SELECT widget_id, host, title, extension_id, version, source_sha256 "
+                    "SELECT widget_id, host, title, extension_id, version, source_sha256, "
+                    "publisher, permissions "
                     "FROM workshop_widget_registrations WHERE widget_id = $1 ORDER BY host LIMIT 1",
                     widget_id,
                 )
             else:
                 row = await connection.fetchrow(
-                    "SELECT widget_id, host, title, extension_id, version, source_sha256 "
+                    "SELECT widget_id, host, title, extension_id, version, source_sha256, "
+                    "publisher, permissions "
                     "FROM workshop_widget_registrations WHERE widget_id = $1 AND host = $2",
                     widget_id,
                     host,
@@ -168,6 +183,18 @@ class PgWidgetRegistry:
             return sorted(str(row[0]) for row in rows)
 
 
+def _dump_permissions(permissions: tuple[str, ...]) -> str:
+    """The durable JSON form of a registration's permission tokens."""
+    return json.dumps(list(permissions), separators=(",", ":"))
+
+
+def _load_permissions(raw: Any) -> tuple[str, ...]:
+    value = json.loads(str(raw or "[]"))
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ValueError("durable permissions must be a JSON list of strings")
+    return tuple(value)
+
+
 def _registration_row(row: asyncpg.Record) -> WidgetRegistration:
     return WidgetRegistration(
         widget_id=str(row["widget_id"]),
@@ -176,6 +203,8 @@ def _registration_row(row: asyncpg.Record) -> WidgetRegistration:
         extension_id=str(row["extension_id"]),
         version=str(row["version"]),
         source_sha256=str(row["source_sha256"]),
+        publisher=str(row["publisher"]) if row["publisher"] is not None else None,
+        permissions=_load_permissions(row["permissions"]),
     )
 
 
