@@ -264,6 +264,10 @@ External-library adoption per [`engine#ADR-039`](docs/adr/ADR-039-external-libra
 **[engine-115] Default compose OTEL → Langfuse — Proposed; `gap-impl` — v1.0**
 - Default `docker compose up` stack wires observability export per [ADR-037](docs/adr/ADR-037-observability-taxonomy.md)
 
+**[engine-116] Extension manifest preflight parity: SDK vs harness validators — Proposed; `gap-impl` — v1.0 M9**
+- The same `extension.json` gets different preflight verdicts from `maistro_ext_sdk.validation.manifest_from_dict` and `maistro_ext_harness.manifest.load_manifest_bytes` (both run before any extension code loads): the SDK rejects a contract floor above its published version (e.g. `>=1.1.0,<2.0.0` vs published 1.0.0) while the harness accepts any one-major-pinned range, and the SDK accepts a prerelease extension version (`1.0.0-rc.1`) the harness rejects — `docs/extensions/manifest-reference.md` documents `MAJOR.MINOR.PATCH` only
+- Reproduced at develop `c9ab6ac1f` by the #3015 evidence slice; full reproduction in `docs/testing/inventory-notes/3015-epic-938-acceptance-evidence.md`; feeds epic-938 slices 2–4 alongside the contract-version drift guard per [ADR-100526-9c55](docs/adr/ADR-100526-9c55-extension-contract-versioning-and-deprecation-policy.md)
+
 ---
 
 ## Conductor variant items (`conductor-NNN`)
