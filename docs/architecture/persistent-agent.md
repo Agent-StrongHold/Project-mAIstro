@@ -59,7 +59,7 @@ conditions for ratification or replacement (§0.4).
   ratified every ADR this specification binds to when adopting this work (recorded in each
   ADR's front matter; the nine formerly Proposed are d5af, 1c9d, b7f4, b398, e6f9, b118,
   3807, 120226-b0d9, e4bb). The delegation hardening (§10.3) is the one bound decision
-  without an ADR file yet: #2882 (ADR-121426-c8e1 pending), landed by W1 as #3242.
+  ADR-121426-c8e1 (Accepted 2026-12-21; file lands with PR #3244, tracked as #3242).
 
 ### 0.4 Provisional decisions
 
@@ -897,7 +897,7 @@ Satisfies: AC-05, AC-24 (one authority, one owner, at every seam).
 Bounded delegation, not impersonation. The agent holds a distinct attributable actor identity
 operating under bounded, revocable delegation from the user. Delegation today =
 `WorkshopAgentGrant` (merged via PR #2900: unsigned, workspace-scoped, revocable at admission
-and resume). The signed capability chain (#2882, ADR-121426-c8e1 pending) is the intended
+and resume). The signed capability chain (#2882, ADR-121426-c8e1 — Accepted 2026-12-21, lands with PR #3244) is the intended
 hardening, landed by W1 (#3242). Until it merges, *signed* in this document is a requirement,
 not a description. Every authorized invocation records both the authority owner
 and the executing actor: "Blake did it", "Blake's agent did it" and "a subordinate agent did
@@ -1719,11 +1719,12 @@ this document is its application to the persistent agent.
 | Execution record shape: refused by shape, not by name (§10.5) | ADR-120226-b0d9 | Accepted |
 | Verification-aware execution and adaptive routing contracts (§10.4) | ADR-101726-e4bb | Accepted |
 | Canonical extension context: least-authority seams over the governed effect plane (§10.1) | ADR-104 | Accepted |
-| Signed capability chain for delegated admission (§10.3) | #2882 (ADR-121426-c8e1 pending) | Pending |
+| Signed capability chain for delegated admission (§10.3) | ADR-121426-c8e1 | Accepted (lands with PR #3244) |
 
-Note: the `ADR-121426-c8e1` id is collision-prone — an unrelated, unmerged ADR (the
-`docs/adr-121426-identity` branch) carries that id; #3242 resolves the collision when the
-signed chain lands.
+Note (resolved 2026-12-21): the signed chain's commit cited `ADR-121426-c8e1` without a file, and
+an unrelated, unmerged ADR on the `docs/adr-121426-identity` branch wears the bare id. The chain's
+ADR now exists as `ADR-121426-c8e1-signed-workshop-agent-capability-chain.md` (Accepted), landing
+with PR #3244; cite it by the full id.
 
 Substrate decisions these build on and this document references without restating: the
 canonical execution spine (`Run → NodeRun → Attempt`), the capability chain
