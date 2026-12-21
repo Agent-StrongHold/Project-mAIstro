@@ -150,3 +150,36 @@ acceptance. The non-book CLI lifecycle is exercised at `test_cli.py:352`.
 Live sandbox DoD and governed widget actions remain UNVERIFIED. No hosted
 merge-group SHA or its failing step log was supplied; local success does not
 establish that the reported hosted failure is repaired on that synthetic tree.
+
+## Repair revalidation after supplied-base merge (job `d9c323c1b408`)
+
+Starting HEAD `4bef2257e81c` contained an interrupted merge of supplied develop
+base `27748efc0258`. Preserved the incoming working/staged diffs outside the
+worktree, retained both historical retrospective records, and completed the
+merge as `eab3a55893b6`. Incoming RSI tests and their +12 inventory note were
+kept unchanged. No production code, tests, quality ledgers, or grants were
+edited in this round; the commerce inventory delta remains +128.
+
+Fresh validation against `RATCHET_BASE_REV=27748efc0258de5cd3cdba69dbfd62c855762781`:
+
+- CI-exact provenance, shipped-surface (`--require-clean`), and Vulture
+  (`packages/*/src --min-confidence 60 --exclude '*/third_party/*'`) gates:
+  all exit 0. Vulture reports 1251 findings, zero unclassified and zero
+  never-allowlist. No ledger amendment is justified by the observed results.
+- `uv run ruff check .` and `uv run ruff format --check .`: pass.
+- `uv run pytest packages/commerce/tests -x -q`: 128 passed;
+  scoped suite inventory: 128 unique identities, matches.
+- The four incoming RSI suites: 72 passed; RSI inventory matches 2040 unique
+  identities. These validate the preserved merge inputs, not commerce behavior.
+- `uv run python scripts/check-execution-lifecycles.py`: exit 1,
+  `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the
+  trusted base and has no already-landed authorization`. ADR-032 section 7
+  still requires a separately landed policy-owner authorization.
+
+Acceptance limits remain unchanged: `test_cli.py` generates blank PDFs and
+stubs Lulu HTTP; this is not a finalized BookMaker export or live sandbox
+receipt. `widgets/order_table.py:get_order_actions` supplies metadata, while
+`services/commerce.py:submit_to_fulfillment` has no actor authorization
+boundary. Workspace-scoped denial is not server-side action reauthorization.
+These criteria remain UNVERIFIED. The named hosted failure was not reproduced
+locally; hosted synthetic-merge readiness is not established by these checks.
