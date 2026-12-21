@@ -10,7 +10,7 @@ JSON evidence currently persists unfiltered observed fields, and the output
 format does not yet conform to the independent #1878 envelope validator.
 Do not supply sensitive product output or treat local `--verify` success as
 release closeout. See the current validation and blockers in the
-[inventory note](inventory-notes/86-clean-install-proof-round.md).
+[inventory note](inventory-notes/README.md) (folded slug `86-clean-install-proof-round`).
 
 It is deliberately thin. The harness does not re-implement admission,
 authentication, binding bootstrap, or the executor; those belong to the
@@ -304,7 +304,7 @@ written. The JSON-output blocker above means this requirement is not yet met.
 
 ## Related
 
-* [`inventory-notes/86-clean-install-proof-round.md`](inventory-notes/86-clean-install-proof-round.md)
+* [`inventory-notes/README.md`](inventory-notes/README.md) (folded slug `86-clean-install-proof-round`)
   — the testing-inventory note for this change, with the executed evidence.
 * [`../install/default-installer.md`](../install/default-installer.md) — the
   documented installer entrypoint a manifest's `artifacts.entrypoint` must

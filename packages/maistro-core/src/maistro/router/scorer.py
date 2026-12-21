@@ -27,6 +27,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+from maistro.decisions.utility import MULTIPLIER_MAX, MULTIPLIER_MIN
 from maistro.router.scarcity import INELIGIBLE_COST, OVER_QUOTA_FLOOR, compute_effective_cost
 from maistro.router.speed import compute_speed_bonus
 
@@ -69,6 +70,20 @@ def _normalize_cost(raw_cost: float) -> float:
     return min(max(scaled, 0.0), _NORM_CAP_IN_BUDGET)
 
 
+def _bounded_preference_multiplier(multiplier: float) -> float:
+    """Hold a learned preference multiplier inside [MULTIPLIER_MIN, MULTIPLIER_MAX].
+
+    The bound is what keeps preference learning subordinate to quality and
+    cost: whatever a caller passes, it moves a candidate's score by at most a
+    factor of two either way. NaN is not a preference, so it scores as neutral
+    rather than reaching the score and making its ordering undefined.
+    """
+    if math.isnan(multiplier):
+        return 1.0
+    floored = MULTIPLIER_MIN if multiplier < MULTIPLIER_MIN else multiplier
+    return MULTIPLIER_MAX if floored > MULTIPLIER_MAX else floored
+
+
 def score_candidate(
     model_id: str,
     model_cfg: ModelConfig,
@@ -76,10 +91,15 @@ def score_candidate(
     intent: Intent,
     routing_cfg: RoutingConfig,
     usage_pct: float,
+    *,
+    preference_multiplier: float = 1.0,
 ) -> ModelCandidate | None:
     """Score a single model candidate. Returns None if ineligible (filtered).
 
     Formula: quality^(quality_weight * priority_mult) / (1 + normalized_cost)^cost_weight
+
+    ``preference_multiplier`` scales that result after it is bounded to
+    [MULTIPLIER_MIN, MULTIPLIER_MAX]; the default of 1.0 leaves it unchanged.
 
     cost_weight semantics (with normalization against the realistic band):
       0.0 → cost ignored entirely (pure quality routing)
@@ -130,6 +150,8 @@ def score_candidate(
     # [1, 2] across the realistic band, up to 4 on fumes, beyond for paygo.
     c_factor = (1.0 + norm_cost) ** cost_weight
     score = q_factor / c_factor
+
+    score = score * _bounded_preference_multiplier(preference_multiplier)
 
     return ModelCandidate(
         model_id=model_id,

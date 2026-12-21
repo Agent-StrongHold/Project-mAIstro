@@ -185,6 +185,51 @@ class TestInMemoryQuotaTracker:
 
         assert await tracker.get_usage_pct("openai", "daily", 200) == 0.5
 
+    async def test_record_usage_event_id_idempotency_and_conflict_checks(self) -> None:
+        tracker = InMemoryQuotaTracker()
+        first = await tracker.record_usage("openai", "daily", 100, 50, event_id="evt-1")
+        assert first["cycle_key"] == cycle_key("daily")
+
+        # Identical replay returns existing snapshot with cycle_key and does not double-count.
+        replay = await tracker.record_usage("openai", "daily", 100, 50, event_id="evt-1")
+        assert replay == first
+        assert replay["cycle_key"] == cycle_key("daily")
+        assert replay["request_count"] == 1
+
+        # Conflicts in either direction (smaller or larger payload) and different cycle raise.
+        with pytest.raises(ValueError, match="evt-1"):
+            await tracker.record_usage("openai", "daily", 50, 50, event_id="evt-1")
+        with pytest.raises(ValueError, match="evt-1"):
+            await tracker.record_usage("openai", "daily", 200, 50, event_id="evt-1")
+        with pytest.raises(ValueError, match="evt-1"):
+            await tracker.record_usage("openai", "monthly", 100, 50, event_id="evt-1")
+
+    async def test_get_usage_pct_free_tokens_boundaries_and_completeness_flag(self) -> None:
+        tracker = InMemoryQuotaTracker()
+        await tracker.record_usage("openai", "daily", 1, 0)
+
+        # Negative free_tokens with existing usage still returns 0.0; free_tokens == 1 computes ratio.
+        assert await tracker.get_usage_pct("openai", "daily", -10) == 0.0
+        assert await tracker.get_usage_pct("openai", "daily", 1) == 1.0
+
+        # entry["usage_complete"] is False marks unknown; integer 0 (== False, not is False) does not.
+        key = ("openai", cycle_key("daily"))
+        tracker._usage[key]["usage_complete"] = 0  # type: ignore[assignment]
+        assert await tracker.get_usage_pct("openai", "daily", 2) == 0.5
+        tracker._usage[key]["usage_complete"] = False  # type: ignore[assignment]
+        assert await tracker.get_usage_pct("openai", "daily", 2) is None
+
+    async def test_get_all_usage_marks_only_unreported_entries_incomplete(self) -> None:
+        tracker = InMemoryQuotaTracker()
+        await tracker.record_invocation("inv-ok", "openai", "daily", 10, 5, True)
+        await tracker.record_invocation("inv-miss", "anthropic", "daily", 0, 0, False)
+
+        by_provider = {u["provider"]: u for u in await tracker.get_all_usage()}
+        assert "unreported_count" not in by_provider["openai"]
+        assert "usage_complete" not in by_provider["openai"]
+        assert by_provider["anthropic"]["unreported_count"] == 1
+        assert by_provider["anthropic"]["usage_complete"] is False
+
 
 class TestDefaultQuotaTrackerSingleton:
     async def test_registered_tracker_is_returned_until_cleared(self) -> None:

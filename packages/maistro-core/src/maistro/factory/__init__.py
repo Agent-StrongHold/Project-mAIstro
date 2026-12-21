@@ -48,6 +48,13 @@ from maistro.factory.ledger_reconcile import (
     MergeRecord,
     unclosed_merges,
 )
+from maistro.factory.pack_lanes import (
+    PackLane,
+    PackLaneBudget,
+    PackLaneReceipt,
+    PackLaneSpec,
+    create_pack_lane,
+)
 from maistro.factory.promotion import (
     PREFERRED_TIER,
     PROMOTION_TIERS,
@@ -75,10 +82,15 @@ __all__ = [
     "FamilyBinding",
     "LandingRecord",
     "MergeRecord",
+    "PackLane",
+    "PackLaneBudget",
+    "PackLaneReceipt",
+    "PackLaneSpec",
     "ScoreEntry",
     "Verdict",
     "binding_is_provisionable",
     "certify",
+    "create_pack_lane",
     "evidence_bundle_is_complete",
     "gate_is_satisfied",
     "outcome_is_complete",

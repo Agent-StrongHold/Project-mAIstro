@@ -416,3 +416,54 @@ class TestToInfo:
         container = FakeContainer(created="2021-01-01T00:00:00.123456789Z")
         with pytest.raises(TypeError):
             runtime._to_info(container)
+
+    def test_docker_runtime_mutation_contracts(
+        self, runtime: DockerRuntime, fake_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen_ts: list[Any] = []
+
+        class _SpyDatetime:
+            @staticmethod
+            def fromtimestamp(ts: Any, tz: Any = None) -> datetime:
+                seen_ts.append(ts)
+                return datetime(2024, 1, 1, tzinfo=UTC)
+
+        monkeypatch.setattr(docker_runtime_module, "datetime", _SpyDatetime)
+        _with_client(runtime, fake_client)
+        fake_client.containers.create.return_value = FakeContainer()
+
+        # L62, L63, L64: create passes stdin_open=True, tty=True, detach=True
+        config = ContainerCreateConfig(image="python:3.12", name="mut", repo_url="https://x/r.git")
+        runtime.create(config)
+        create_kwargs = fake_client.containers.create.call_args.kwargs
+        assert create_kwargs["stdin_open"] is True
+        assert create_kwargs["tty"] is True
+        assert create_kwargs["detach"] is True
+
+        # L82 & L90: keyword-only force on remove and label_filter on list_containers
+        with pytest.raises(TypeError):
+            runtime.remove("c1", True)  # type: ignore[misc]
+        with pytest.raises(TypeError):
+            runtime.list_containers({"a": "b"})  # type: ignore[misc]
+
+        # L91: list_containers passes filters["all"] is True
+        fake_client.containers.list.return_value = []
+        runtime.list_containers()
+        assert fake_client.containers.list.call_args.kwargs["filters"]["all"] is True
+
+        # L169 (non-empty labels preserved), L170 ([:19] exact slice),
+        # L175 (Destination == "/workspace", NOT >=), L177 (break after first /workspace mount!)
+        seen_ts.clear()
+        c = FakeContainer(
+            labels={"k": "v"},
+            created="2021-01-01T00:00:00.123456789Z",
+            mounts=[
+                {"Destination": "/z_later", "Name": "lex-greater-vol"},
+                {"Destination": "/workspace", "Name": "first-ws-vol"},
+                {"Destination": "/workspace", "Name": "second-ws-vol"},
+            ],
+        )
+        info = runtime._to_info(c)
+        assert info.labels == {"k": "v"}
+        assert seen_ts == ["2021-01-01T00:00:00"]
+        assert info.volume_name == "first-ws-vol"

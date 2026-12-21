@@ -151,6 +151,34 @@ class SqliteProjectScopeStore:
             raise ProjectScopeDenied("Project not found")
         await require_project_administer(project, workspace_store, principal_id)
 
+    async def _require_project_administer_on(
+        self, conn: aiosqlite.Connection, project: Project, principal_id: str | None
+    ) -> None:
+        """Re-decide ADMINISTER inside the write transaction (#1150).
+
+        The pre-lock `_authorize_administer` call can go stale when a
+        revocation commits between it and this connection's `BEGIN
+        IMMEDIATE`; re-reading the acting principal's membership under that
+        lock serialises the revocation with the mutation, so a revoked
+        admin's move rolls back with its own transaction. The decision is
+        `require_project_administer_on`'s — the one `WorkspaceAuthorizer`
+        applies — so the re-check cannot drift from the rule it re-checks,
+        and ``None`` stays the internal/system shape.
+        """
+        if principal_id is None:
+            return
+        from maistro.workspaces.store_boundary import (
+            is_blank_principal,
+            require_project_administer_on,
+        )
+
+        workspace_store = self._workspace_store
+        if workspace_store is None:
+            raise ProjectScopeDenied("Project not found")
+        if is_blank_principal(principal_id):
+            raise ProjectScopeDenied("Project not found")
+        await require_project_administer_on(project, workspace_store, conn, principal_id)
+
     async def _resolve_for_authorization(
         self, project_id: str, principal_id: str | None
     ) -> Project:
@@ -501,6 +529,12 @@ class SqliteProjectScopeStore:
         never resolve again. `asyncio.Lock` orders same-process callers;
         `BEGIN IMMEDIATE` takes SQLite's write lock before the read, which is
         what a second process sharing this file actually needs.
+
+        Authority is re-decided inside that same critical section: the
+        pre-lock `_authorize_administer` is only the fast refusal, and an
+        administer grant revoked between it and the `BEGIN IMMEDIATE` still
+        let the move complete (#1150's acting-principal write race, closed
+        for #38).
         """
         await self._authorize_administer(project_id, principal_id)
         async with self._serialized_write():
@@ -512,6 +546,7 @@ class SqliteProjectScopeStore:
                 raise ProjectIntegrityError("Project cannot move across Workspaces")
             if parent.project_id == project.project_id:
                 raise ProjectIntegrityError("Project cannot be its own parent")
+            await self._require_project_administer_on(self._conn, project, principal_id)
             ancestor_ids = {item.project_id for item in await self.lineage(parent_project_id)}
             if project.project_id in ancestor_ids:
                 raise ProjectIntegrityError("Project move would create a cycle")

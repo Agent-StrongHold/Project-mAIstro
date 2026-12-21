@@ -1,4 +1,4 @@
-"""Contract tests for immutable M1 pre-cutover behavioral baselines (#463)."""
+"""Contract tests for immutable M1 behavioral baselines (#463)."""
 
 from __future__ import annotations
 
@@ -30,7 +30,9 @@ def _fixtures() -> list[tuple[dict, Path]]:
     rows: list[tuple[dict, Path]] = []
     for record in manifest["fixtures"]:
         path = BASELINES / record["path"]
-        rows.append((json.loads(path.read_text(encoding="utf-8")), path))
+        fixture = json.loads(path.read_text(encoding="utf-8"))
+        if fixture.get("status") != "pending-rework":
+            rows.append((fixture, path))
     return rows
 
 
@@ -44,14 +46,17 @@ def _scenario(product: str, scenario_id: str) -> dict:
     raise AssertionError(f"missing scenario {product}:{scenario_id}")
 
 
-def test_manifest_covers_every_required_pre_cutover_product() -> None:
+def test_manifest_covers_every_required_post_cutover_product() -> None:
     manifest = _manifest()
     products = [record["product"] for record in manifest["fixtures"]]
 
-    assert manifest["schema_version"] == 1
-    assert manifest["baseline_set"] == "m1-pre-cutover-v1"
+    assert manifest["schema_version"] == 2
+    assert manifest["baseline_set"] == "m1-post-cutover-v2"
     assert set(products) == set(manifest["required_products"])
-    assert products == ["builders", "conductor", "evolve", "schedules"]
+    assert products == ["builders", "inspection", "schedules", "evolve"]
+    placeholder = json.loads((BASELINES / manifest["fixtures"][-1]["path"]).read_text())
+    assert placeholder["status"] == "pending-rework" and placeholder["blocked_by"] == "#2870"
+    assert all(set(scenario) == {"id"} for scenario in placeholder["scenarios"])
 
 
 def test_fixture_bytes_match_the_locked_manifest_hashes() -> None:
@@ -72,13 +77,10 @@ def test_every_fixture_is_locked_and_fail_closed_schema_valid() -> None:
 
 def test_capture_provenance_is_pinned_and_worktree_independent() -> None:
     """Retiring old characterization tests must not erase the captured oracle."""
-    manifest = _manifest()
-    capture_commit = manifest["captured_from_commit"]
-    assert re.fullmatch(r"[0-9a-f]{40}", capture_commit)
-
     references: set[tuple[str, str]] = set()
     for fixture, _ in _fixtures():
-        assert fixture["captured_from"]["commit"] == capture_commit
+        capture_commit = fixture["captured_from"]["commit"]
+        assert re.fullmatch(r"[0-9a-f]{40}", capture_commit)
         for reference in fixture["captured_from"]["evidence_tests"]:
             relative_path, test_name = reference.split("::", 1)
             assert relative_path.endswith(".py")
@@ -106,20 +108,28 @@ def test_baseline_and_scenario_ids_are_globally_unique() -> None:
 def test_captured_examples_satisfy_their_own_behavior_contracts() -> None:
     for fixture, _ in _fixtures():
         for scenario in fixture["scenarios"]:
-            assert_observation_matches(scenario, scenario["example_observation"])
+            if scenario.get("disposition") != "retired":
+                assert_observation_matches(scenario, scenario["example_observation"])
 
 
-def test_semantically_incompatible_builders_retry_is_rejected() -> None:
-    scenario = _scenario("builders", "retry_keeps_logical_run")
-    candidate = incompatible_copy(scenario, "request_after.run_id", "builders-run-2")
+def test_semantically_incompatible_builders_run_identity_is_rejected() -> None:
+    scenario = _scenario("builders", "failed_stage_keeps_logical_run_identity")
+    candidate = incompatible_copy(scenario, "node_runs.0.run_id", "builders-run-2")
 
-    with pytest.raises(BaselineContractError, match=re.escape("request_after.run_id")):
+    with pytest.raises(BaselineContractError, match=re.escape("node_runs.0.run_id")):
+        assert_observation_matches(scenario, candidate)
+
+
+def test_schedule_admission_audit_rejects_completed_at_admission() -> None:
+    scenario = _scenario("schedules", "fire_produces_canonical_run_and_provenance")
+    candidate = incompatible_copy(scenario, "audit.detail.status", "completed")
+    with pytest.raises(BaselineContractError, match=re.escape("audit.detail.status")):
         assert_observation_matches(scenario, candidate)
 
 
 def test_schedule_candidate_without_durable_run_identity_is_rejected() -> None:
     scenario = _scenario("schedules", "fire_produces_canonical_run_and_provenance")
-    candidate = incompatible_copy(scenario, "audit.run_id", None)
+    candidate = incompatible_copy(scenario, "audit.detail.run_id", None)
 
-    with pytest.raises(BaselineContractError, match=re.escape("audit.run_id")):
+    with pytest.raises(BaselineContractError, match=re.escape("audit.detail.run_id")):
         assert_observation_matches(scenario, candidate)

@@ -167,6 +167,23 @@ CANDIDATE_AUTHORED: dict[tuple[str, str], str] = {
         "two-way ratchet over this ledger is owned by check-model-egress.py with "
         "its own provenance policy"
     ),
+    ("capture-baseline-provenance.py", "quality/stale-baseline-inventory.json"): (
+        "the inventory being captured/verified is this tool's own output document (#2884), "
+        "not a comparison oracle: capture writes the rows a real derivation produced and "
+        "verify re-derives them; the committed rows are judged by the drift gate plus this "
+        "re-derivation, never trusted as prior state"
+    ),
+    ("capture-baseline-provenance.py", "quality/reachability-baseline.json"): (
+        "re-derivation target, not a comparison oracle (#2884): verify refuses unless the "
+        "committed bytes are the walk's output against the current tree, so the candidate "
+        "tree is the derivation input; ledger growth is separately ratcheted by "
+        "check-reachability.py with its own provenance policy"
+    ),
+    ("capture-baseline-provenance.py", "quality/model-egress.json"): (
+        "re-derivation target, not a comparison oracle (#2884): verify refuses unless the "
+        "committed caller list is what the egress scan discovers against the current tree; "
+        "the blocking two-way ratchet over this ledger is owned by check-model-egress.py"
+    ),
 }
 
 # Adapter values are tooling identities (filename stems), not paths. Keeping the

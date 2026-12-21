@@ -413,7 +413,13 @@ def _answered(user_id: str, workspace_id: str, state: BriefInterview, text: str)
     )
 
 
-async def brief_turn(user_id: str, workspace_id: str | None, text: str) -> BriefTurn | None:
+class BriefCannotConsumePin(ValueError):
+    """The deterministic interview cannot consume a required model input."""
+
+
+async def brief_turn(
+    user_id: str, workspace_id: str | None, text: str, *, pinned: bool = False
+) -> BriefTurn | None:
     """The interview's reply to this turn, or ``None`` when the model should answer.
 
     ``None`` when no workspace is named, the caller is not a member, no
@@ -428,6 +434,8 @@ async def brief_turn(user_id: str, workspace_id: str | None, text: str) -> Brief
     if state is not None and state.dropped:
         brief_store.clear_interview(user_id, workspace_id)
         state = None
+    if pinned and (state is not None or _WORK_REQUEST.search(text)):
+        raise BriefCannotConsumePin("Remove the context pin to continue the brief interview.")
     if state is None:
         if _WORK_REQUEST.search(text):
             return await _start(user_id, workspace_id, text)

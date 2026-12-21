@@ -20,6 +20,13 @@ Envelope shape::
 Stamps are ISO-8601 strings; one envelope is one clock. The digest for the
 envelope's ``day`` is rendered after all commands are applied (a
 ``daily_digest`` command is accepted as a no-op marker for readability).
+
+The #2828 decision-stream ops (``decide``, ``corrective_result``,
+``decision_audit``) are the one place the caller of the envelope — the lane's
+next turn — is the audience of the op's result, so their echoes are appended
+after the digest under ``## Decision stream`` instead of being discarded: a
+lane that asks for the corrective result of a rejected ask receives the
+rejection reason verbatim in the driver's output.
 """
 
 from __future__ import annotations
@@ -34,6 +41,8 @@ from typing import Any, TextIO
 
 from maistro.fleet_comms.attention import AttentionEvent
 from maistro.fleet_comms.decision_relay import RelayError, Ruling
+from maistro.fleet_comms.decision_store import SqliteDecisionStreamStore
+from maistro.fleet_comms.decision_stream import DecisionStreamRegistry
 from maistro.fleet_comms.escalation import LaneCondition, LaneSignal
 from maistro.fleet_comms.handoffs import (
     CertEvidence,
@@ -46,6 +55,16 @@ from maistro.fleet_comms.layer import FleetComms
 
 class CommandError(Exception):
     """A malformed or unknown command in the envelope."""
+
+
+#: The #2828 decision-stream ops. Their handler echo is the deliverable for
+#: the caller that sent the envelope, so :func:`run_envelope` appends them to
+#: its output rather than discarding them like the other echoes (those feed
+#: the owner digest instead).
+STREAM_ECHO_OPS: frozenset[str] = frozenset({"decide", "corrective_result", "decision_audit"})
+
+#: The section :func:`run_envelope` appends its decision-stream echoes under.
+STREAM_ECHO_SECTION = "## Decision stream"
 
 
 @dataclass
@@ -164,6 +183,43 @@ def _apply_decision(command: dict[str, Any], layer: FleetComms) -> str:
     return f"owner posted {ruling.decision_id}"
 
 
+def _apply_decision_stream(command: dict[str, Any], layer: FleetComms) -> str:
+    op = _require_str(command, "op")
+    if op == "decide":
+        result = layer.decide(
+            lane=_require_str(command, "lane"),
+            kind=_require_str(command, "kind"),
+            subject=_optional_str(command, "subject"),
+            revision=_optional_str(command, "revision"),
+            outcome=_require_str(command, "outcome"),
+            reason=_optional_str(command, "reason"),
+            at=_require_str(command, "at"),
+        )
+        status = "already decided" if result.already_decided else "recorded"
+        return (
+            f"decision {result.record.outcome} for {result.record.stream_id.kind}/"
+            f"{result.record.stream_id.subject}@{result.record.stream_id.revision} {status}"
+        )
+    if op == "corrective_result":
+        text = layer.corrective_result(
+            _require_str(command, "kind"),
+            _optional_str(command, "subject"),
+            _optional_str(command, "revision"),
+        )
+        return text if text is not None else "no corrective result; nothing pending for this ask"
+    if op == "decision_audit":
+        events = layer.decision_audit()
+        if not events:
+            return "decision audit: 0 event(s)"
+        trail = "; ".join(
+            f"{event.event_type} {event.kind}/{event.subject}@{event.revision}"
+            + (f" [decision {event.decision_id}]" if event.decision_id else "")
+            for event in events
+        )
+        return f"decision audit: {len(events)} event(s); {trail}"
+    raise CommandError(f"unknown decision-stream op {op!r}")
+
+
 def _apply_handoff(command: dict[str, Any], layer: FleetComms) -> str:
     op = _require_str(command, "op")
     if op == "publish_handoff":
@@ -242,6 +298,9 @@ OPS: dict[str, Callable[[dict[str, Any], FleetComms], str]] = {
     "record_ruling": _apply_decision,
     "relay_decision": _apply_decision,
     "mark_owner_posted": _apply_decision,
+    "decide": _apply_decision_stream,
+    "corrective_result": _apply_decision_stream,
+    "decision_audit": _apply_decision_stream,
     "publish_handoff": _apply_handoff,
     "consume_handoff": _apply_handoff,
     "declare_dependency": _apply_handoff,
@@ -257,8 +316,10 @@ OPS: dict[str, Callable[[dict[str, Any], FleetComms], str]] = {
 def _apply(command: dict[str, Any], layer: FleetComms) -> str:
     """Apply one command; return a one-line human-readable echo.
 
-    The digest, not the echoes, is the owner-facing output; the echoes let a
-    script see what each step did.
+    The digest is the owner-facing output. The #2828 decision-stream echoes
+    are the caller's deliverable: :func:`run_envelope` appends them under
+    ``## Decision stream``. The remaining echoes document what each step did
+    and are readable where the handler is called directly.
     """
     op = _require_str(command, "op")
     handler = OPS.get(op)
@@ -268,15 +329,29 @@ def _apply(command: dict[str, Any], layer: FleetComms) -> str:
 
 
 def run_envelope(document: Any, layer: FleetComms | None = None) -> str:
-    """Apply an envelope to a layer and return the rendered daily digest."""
+    """Apply an envelope to a layer and return the rendered daily digest.
+
+    Decision-stream echoes (#2828) are not discarded: the corrective result a
+    lane fetches for its next turn, the decide echo that tells it whether the
+    first decision won, and the audit trail are appended under
+    ``## Decision stream`` after the digest, in command order. Envelopes that
+    run no decision-stream op render exactly the digest, unchanged.
+    """
     envelope = _parse_envelope(document)
     comms = layer if layer is not None else FleetComms()
+    stream_echoes: list[str] = []
     for index, command in enumerate(envelope.commands):
         try:
-            _apply(command, comms)
+            echo = _apply(command, comms)
         except RelayError as exc:
             raise CommandError(f"command {index}: {exc}") from exc
-    return comms.daily_digest(envelope.day).render()
+        op = command.get("op")
+        if op in STREAM_ECHO_OPS:
+            stream_echoes.append(f"- {op}: {echo}")
+    digest = comms.daily_digest(envelope.day).render()
+    if stream_echoes:
+        return digest + "\n\n" + STREAM_ECHO_SECTION + "\n" + "\n".join(stream_echoes)
+    return digest
 
 
 def _read_input(path: str | None, stdin: TextIO) -> str:
@@ -290,9 +365,21 @@ def main(argv: Sequence[str] | None = None, *, stdin: TextIO | None = None) -> i
     """CLI entry point. Returns a process exit code."""
     parser = argparse.ArgumentParser(
         prog="python -m maistro.fleet_comms",
-        description="Apply a fleet-comms command envelope and print the daily owner digest.",
+        description=(
+            "Apply a fleet-comms command envelope and print the daily owner digest "
+            "plus any decision-stream results the envelope fetched."
+        ),
     )
     parser.add_argument("input", nargs="?", help="command envelope JSON file (default: stdin)")
+    parser.add_argument(
+        "--decision-store",
+        default=None,
+        help=(
+            "path to a SQLite decision-stream store; every surface that opens the "
+            "same file decides against the same rows, so the first decision wins "
+            "across processes and the audit trail replays after a restart"
+        ),
+    )
     args = parser.parse_args(argv)
     stream = stdin if stdin is not None else sys.stdin
     try:
@@ -306,7 +393,14 @@ def main(argv: Sequence[str] | None = None, *, stdin: TextIO | None = None) -> i
         print(f"fleet_comms: invalid JSON: {exc}", file=sys.stderr)
         return 2
     try:
-        print(run_envelope(document))
+        layer: FleetComms | None = None
+        if args.decision_store:
+            layer = FleetComms(
+                decision_stream=DecisionStreamRegistry(
+                    store=SqliteDecisionStreamStore(args.decision_store)
+                )
+            )
+        print(run_envelope(document, layer))
     except CommandError as exc:
         print(f"fleet_comms: {exc}", file=sys.stderr)
         return 2

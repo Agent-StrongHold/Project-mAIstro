@@ -17,6 +17,7 @@ Covers:
 
 from __future__ import annotations
 
+import inspect
 import pathlib
 import sys
 from types import SimpleNamespace
@@ -31,6 +32,7 @@ _BACKEND = pathlib.Path(__file__).resolve().parents[1]
 if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
+import services.program_hyperagent as ph_mod  # noqa: E402
 
 # --- user_id_from_request ------------------------------------------------
 
@@ -321,3 +323,70 @@ class TestTheWorkspaceReachesEverythingItShould:
 
         await ph.run_program_pulse("u1", workspace_id="ws-a")
         assert seen["roster"] == ["roster-for-ws-a"]
+
+
+async def test_program_hyperagent_defaults_kwonly_and_pulse_note_edges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Kills L56/L104 *,->/,, L58/L83/L104 default limits, L67 >0 vs >1/!=0, L74 note truthiness."""
+    assert (
+        inspect.signature(ph_mod.apply_guidance_and_pulse).parameters["workspace_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(ph_mod.run_program_pulse).parameters["workspace_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    ctx = _StubCtx()
+    ctx.interview_complete = True
+    monkeypatch.setattr(ph_mod.prog, "get_context", lambda uid, project_id="default": ctx)
+    monkeypatch.setattr(ph_mod.prog, "save_context", lambda c: c)
+    monkeypatch.setattr(ph_mod, "apply_guidance", lambda c, t: c)
+    monkeypatch.setattr(ph_mod, "interview_status", lambda c: {"done": True})
+
+    seen_propose_max: list[int] = []
+    monkeypatch.setattr(
+        ph_mod,
+        "propose_actions",
+        lambda c, roster, max_actions: seen_propose_max.append(max_actions) or [],
+    )
+    seen_pulse_max: list[int] = []
+
+    async def _pulse_with_note(
+        uid: str, *, workspace_id: str | None = None, max_actions: int
+    ) -> dict[str, Any]:
+        seen_pulse_max.append(max_actions)
+        return {"queued": [], "note": "proposal note" if max_actions == 2 else ""}
+
+    monkeypatch.setattr(ph_mod, "run_program_pulse", _pulse_with_note)
+
+    # Default max_pulse_actions=2 (L58), propose_actions max_actions=5 (L83), truthy note (L74).
+    out_default = await ph_mod.apply_guidance_and_pulse("u1", "go")
+    assert seen_pulse_max == [2]
+    assert seen_propose_max == [5]
+    assert out_default["pulse_note"] == "proposal note"
+
+    # max_pulse_actions=1 MUST run pulse (kills L67 >1) and empty note yields no pulse_note (kills L74).
+    out_one = await ph_mod.apply_guidance_and_pulse("u1", "go", max_pulse_actions=1)
+    assert seen_pulse_max == [2, 1]
+    assert "pulse_note" not in out_one
+
+    # max_pulse_actions=-1 MUST skip pulse (kills L67 != 0).
+    out_neg = await ph_mod.apply_guidance_and_pulse("u1", "go", max_pulse_actions=-1)
+    assert seen_pulse_max == [2, 1]
+    assert "pulse_note" not in out_neg
+
+    # run_program_pulse default max_actions=4 (L104).
+    monkeypatch.undo()
+    monkeypatch.setattr(ph_mod.prog, "get_context", lambda uid, project_id="default": ctx)
+    monkeypatch.setattr(ph_mod.prog, "save_context", lambda c: c)
+    seen_auto_max: list[int] = []
+    monkeypatch.setattr(
+        ph_mod,
+        "propose_autonomous_actions",
+        lambda c, roster, max_actions: seen_auto_max.append(max_actions) or [],
+    )
+    monkeypatch.setattr(ph_mod, "propose_work_item_suggestions", lambda c, uid: [])
+    await ph_mod.run_program_pulse("u1")
+    assert seen_auto_max == [4]

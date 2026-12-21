@@ -1,25 +1,22 @@
-# Attempt retrospective — lane L2832 (#2832 factory quality practice, CI repair)
+# Attempt retrospective — lane L2966 (issue #2966, slice m8-emerging-directions-disposition)
 
 ## What I tried
-- Preserved incoming uncommitted salvage (`../incoming-2832.patch`) from prior timed-out repair (`5814e4937ead`): 6 CLI/edge tests in `tests/test_check_package_boundaries.py` + `docs/testing/inventory-notes/2832-ci-repair-boundary-gate-cli.md`.
-- Root-caused all 9 CI failures on `494abd483fad`: `workflow-lint` (missing ruleset/obligations wiring, fixed in `b74ddffb47`), `integration-scope` (downstream skip of `docker-build` because `workflow-lint` failed), `exact-debt-ledger` / `Quality / Reachability` / `Quality / Acceptance state` (`maistro.factory.promotion` unclassified unreachable leaf, fixed in `8d7942c18e`), `test` + `coverage (root gates tree)` (10 root gate tests from those two causes), `Coverage gate` (`scripts/check-package-boundaries.py` at 78.6% changed-line coverage), and `Quality gate` (downstream aggregation).
-- Updated `docs/testing/inventory-notes/2832-ci-repair-boundary-gate-cli.md` delta from `tests/: +6` to `tests/: +8` (+6 CLI tests + +2 `test_ci_quality_split.py` cases from `b74ddffb47`) and committed (`cce4daad36`).
-- Reverted `362cd26b07` (`d91cb9d6fe`) so `docs/testing/inventory/baseline.json` has zero diff vs `origin/develop` (`d1564fe1e2`) instead of a 1579-line shared-file compaction conflict magnet; verified mathematical equivalence across all 21 suites.
+- Parsed `dispatch-context.json` (job 65eed714...): issue body, parent epic #878, prior retro. Prior attempt (ba7beb7e...) died on a provider 429 before any work — started fresh.
+- Recovered the retired slice ledger (`docs/planning/epic-878-slices.json`, removed in 72cb96dd27/#3092) from git history to fix the slice's scope prose.
+- Assessed all seven family notes (906–912): 906/907/912 already carried per-direction terminal dispositions; 908/909/911 had only epic-level WATCH; 910 had leaves "to be opened".
+- Added per-direction disposition tables to 908 (A–H), 909 (A–I), 911 (A–H), per-leaf table to 910 (7 leaves) — each WATCH with reason + next required evidence, grounded in the note's own recorded seams/probes; rewrote each epic-level Disposition paragraph to reference the table.
+- Updated `docs/research/README.md` index labels (908/909 → `WATCH (per direction)`, 910 → `WATCH (per leaf)`, 911 → `WATCH (per family)`).
+- Added `tests/test_m8_emerging_direction_dispositions.py` (15 cases: per-note candidate/disposition cross-checks, README index-label pins, README summary-count check) + inventory note `docs/testing/inventory-notes/2966-m8-emerging-directions-dispositions.md` (+15, recorded via `check-suite-inventory.py --update`).
 
 ## What worked
-- `RATCHET_BASE_REV=origin/develop uv run python scripts/check-ratchet-provenance.py` -> RC=0 (all 9 ratchets + 56 quality JSON consumers OK).
-- `uv run python scripts/check-shipped-surface-truth.py` -> RC=0; `scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` -> RC=0 (1196/1196 reviewed).
-- `RATCHET_BASE_REV=origin/develop uv run python scripts/check-reachability.py` -> RC=0 (1616 modules, 75 unreachable); `scripts/check-reachability-dispositions.py` -> RC=0 (75/75).
-- `uv run python scripts/check-package-boundaries.py` -> RC=0 (65 banked edges unchanged); `scripts/check-diff-coverage.py --base origin/develop` -> RC=0 (4 measured changed files >= 90% lines / 80% branches; `promotion.py` 100%/100%).
-- Workflow-lint checks: `actionlint 1.7.7 -oneline -shellcheck`, `check-install-functions.py`, `check-required-checks.py` (84 checks), `check-uv-setup.py`, `check-workflow-write-safety.py`, `check-branch-protection.py`, `node --test tests/ci/integration-scope.test.cjs` (14/14), `shellcheck --severity=warning tools/*.sh install.sh get.sh` -> all RC=0.
-- `scripts/check-suite-inventory.py --suite tests --suite packages/maistro-core/tests` -> RC=0 (`packages/maistro-core/tests: 20864`, `tests/: 7382`); `scripts/check-test-duplicates.py` -> RC=0 (0 duplicates).
-- Targeted pytest: `factory/` (63), `factory_quality/` (12 in ~3.8s), and 7 root gate suites (`test_check_package_boundaries.py`, `test_check_branch_protection.py`, `test_check_reachability.py`, `test_check_required_checks.py`, `test_ci_quality_split.py`, `test_reachability_baseline_identity.py`, `test_check_suite_inventory.py`, 444 passed) -> all green.
+- All validation green: `pytest tests/test_m8_emerging_direction_dispositions.py` 15/15; `check-suite-inventory.py --suite tests/` ok (7632); `check-doc-links.py` 0 broken; `ruff check .` / `ruff format --check .` clean; `tests/test_branch_policy.py` 12/12.
+- Regression value proven: the new test run against HEAD's docs fails 8/15 (the four undispositioned notes + stale index labels); a 910 row-deletion mutation is caught loudly.
 
 ## What didn't
-- `scripts/check-ac-state.py --run-tests --ratchet --mandate d1564fe1e2` against a disposable `pgvector:pg18` container timed out locally at 300s (`Command timed out after 300 seconds`); static AC report matches all 8 static ceilings, and the exact failing `@pytest.mark.ac("SPEC-082926-f1c3/AC-3")` tests in `test_reachability_baseline_identity.py` now pass (39/39).
-- `interrogate` is not installed in the `--extra dev` venv (`error: Failed to spawn: interrogate`).
-- `uv run mypy --strict packages/maistro-core/src` hit 1 unrelated missing-import error on `cli/_install.py` (`maistro_bootstrap.cli`) because the worktree venv ran `--extra dev` instead of `--all-extras`; `mypy --strict packages/maistro-core/src/maistro/factory/` passed (8 source files, 0 issues).
+- No `check-*.log` files exist in the job directory (prompt's verifier claim unverifiable; recorded, not guessed).
+- First 910 disposition table had a 3-column separator under a 2-column header — caught by self-audit and fixed before commit.
 
 ## What might work next
-- Re-run CI on the updated head; `workflow-lint` passing unblocks `docker-build` and `integration-scope`, and `Quality / Acceptance state`, `Quality / Reachability`, `exact-debt-ledger`, `test`, `coverage (root gates tree)`, `Coverage gate`, and `Quality gate` have all root causes fixed.
-- Follow-up (out of #2832 scope): harden `react._execute_one_tool_call` for malformed provider `tool_calls` and widen `test_react_tool_call_fuzz.py`; decide whether `preferred` promotion also binds to design-pack lifecycle once pack-contract lands.
+- Slice 6 (`m8-milestone-reconciliation-closeout`) can now consume per-direction dispositions for M8-G..M8-M directly from the notes' tables.
+- Supervisor may open GitHub leaf issues for 910's seven leaves; the note's Record section says opening leaves remains future work, so no doc change needed first.
+- #905 (M8-F, still `WATCH (epic)`) belongs to slice 3 (`m8-routing-inference-closeout`), deliberately untouched here.

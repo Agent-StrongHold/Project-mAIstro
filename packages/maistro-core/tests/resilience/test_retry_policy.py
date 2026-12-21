@@ -108,3 +108,11 @@ class TestGetDelay:
     def test_write_zero_delay(self):
         assert get_delay(OperationStage.WRITE, 0) == 0.0
         assert get_delay(OperationStage.WRITE, 1) == 0.0
+
+    def test_attempt_above_max_attempts_not_retried_and_read_stage_equality(self):
+        err = _HttpError("Server error", 500)
+        # attempt strictly greater than max_attempts (kills >= -> == / is)
+        assert should_retry(OperationStage.READ, 4, err) is False
+        # non-interned string equal to OperationStage.READ still uses fixed delay (kills == -> is)
+        fresh_read = "".join(["re", "ad"])
+        assert get_delay(fresh_read, 2) == 0.25  # type: ignore[arg-type]

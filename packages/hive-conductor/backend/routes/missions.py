@@ -14,10 +14,23 @@ from services.request_principal import require_actor_id
 from services.workspace_mode import is_workspace_member
 
 from maistro.security.task_policy import TaskPolicyDenied
+from routes import auth as auth_routes
 from routes.audit import log_audit
 
 router = APIRouter(tags=["missions"])
 logger = logging.getLogger("hive.missions")
+
+
+def _lookup_local_mission(task_id: str) -> tuple[str | None, str | None] | None:
+    """Expose local mission owner and lifecycle status for task-scoped elevation (#1239)."""
+    mission = stores.missions.get(task_id)
+    if mission is None:
+        return None
+    owner = mission.user_id if mission.user_id else None
+    return owner, str(mission.status)
+
+
+auth_routes.register_task_authority(_lookup_local_mission)
 
 
 def _now() -> datetime:
@@ -259,21 +272,11 @@ def update_mission_status(
 
 
 def _revoke_task_elevation(request: Request, task_id: str) -> None:
-    session_id = request.cookies.get("hive_session")
-    if not session_id:
-        return
+    del request  # Revoke across all active sessions (cookie or Bearer) for this task.
     try:
-        from routes.auth import revoke_task_elevation
-
-        revoke_task_elevation(session_id, task_id)
-    except Exception as _exc:
-        __import__("logging").getLogger("hive.routes.missions").warning(
-            "error_swallowed file=%s line=%d: %s",
-            "packages/hive-conductor/backend/routes/missions.py",
-            193,
-            _exc,
-        )
-        pass
+        auth_routes.revoke_task_elevation_for_task(task_id)
+    except Exception as exc:
+        logger.warning("Failed to revoke task elevation for %s: %s", task_id, exc)
 
 
 @router.delete("/{mission_id}", status_code=204)
@@ -295,6 +298,7 @@ async def delete_mission(mission_id: str, request: Request) -> None:
         raise HTTPException(status_code=404, detail="mission not found")
     stores.missions.pop(mission_id, None)
     stores.mission_steps.pop(mission_id, None)
+    _revoke_task_elevation(request, mission_id)
     log_audit("mission_delete", uid, target=mission_id)
 
 

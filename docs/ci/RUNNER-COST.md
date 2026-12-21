@@ -50,7 +50,7 @@ Head `cc819de` (PR #256, based on `develop`), 25 checks, all green.
 sums only the 25 jobs a PR head triggers. Default-branch `workflow_run`
 publishers (e.g. Gates Ran) are outside the head query; their costs are not
 zero and are not included here. See
-[ci-1357-cost-collection](../testing/inventory-notes/ci-1357-cost-collection.md)
+[ci-1357-cost-collection](../testing/inventory-notes/README.md) (folded; see [baseline.json](../testing/inventory/baseline.json))
 and the #1357 cost-accounting audit for full-fleet attribution.
 
 A PR based on `develop` cost 36.3 job-minutes before the change too — it always

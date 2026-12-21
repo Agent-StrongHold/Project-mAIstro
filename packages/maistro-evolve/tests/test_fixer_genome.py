@@ -5,6 +5,10 @@ from __future__ import annotations
 
 import json
 
+import pytest
+from pydantic import ValidationError
+
+from maistro_evolve import fixer_genome as fixer_genome_mod
 from maistro_evolve.crossover import crossover
 from maistro_evolve.diversity import _random_genome
 from maistro_evolve.fixer_genome import (
@@ -123,3 +127,47 @@ def test_crossover_preserves_entry_nodes_fixer() -> None:
     # (including learned memory) carries into the child unchanged.
     assert child_entry.fixer is not None
     assert child_entry.fixer.goals == "parent-a-goal"
+
+
+def test_fixer_genome_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L102..111: strict ge=0.0 and le=1.0/2.0 field bounds
+    assert FixerGenome(temperature=1.5).temperature == 1.5
+    with pytest.raises(ValidationError):
+        FixerGenome(temperature=-0.01)
+    with pytest.raises(ValidationError):
+        FixerGenome(temperature=2.01)
+    for field in ("minimalism", "ambition", "edge_focus", "tdd_rigor"):
+        with pytest.raises(ValidationError):
+            FixerGenome(**{field: -0.01})
+        with pytest.raises(ValidationError):
+            FixerGenome(**{field: 1.01})
+
+    # L126 (@classmethod) & L132 (v == "minimal" with non-interned str)
+    non_interned_minimal = "".join(["min", "imal"])
+    assert FixerGenome._migrate_minimal(non_interned_minimal) == "low"
+    assert (
+        FixerGenome.model_validate({"reasoning_effort": non_interned_minimal}).reasoning_effort
+        is ReasoningEffort.LOW
+    )
+
+    # L184: exact indent=2 JSON formatting
+    f = FixerGenome(goals="exact-indent")
+    rendered = render_system_prompt(f)
+    expected_json = json.dumps(to_prompt_payload(f), indent=2)
+    assert rendered.endswith(f"\n\n{expected_json}")
+
+    # L197..201: random.uniform(0.0, 1.0) bounds and round(..., 2) precision
+    calls: list[tuple[float, float]] = []
+
+    def fake_uniform(a: float, b: float) -> float:
+        calls.append((a, b))
+        return 0.12345
+
+    monkeypatch.setattr(fixer_genome_mod.random, "uniform", fake_uniform)
+    seeded = random_fixer_genome()
+    assert calls == [(0.0, 1.0)] * 5
+    assert seeded.temperature == 0.12
+    assert seeded.minimalism == 0.12
+    assert seeded.ambition == 0.12
+    assert seeded.edge_focus == 0.12
+    assert seeded.tdd_rigor == 0.12

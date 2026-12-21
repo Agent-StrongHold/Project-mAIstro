@@ -8,15 +8,20 @@ gauge publication get example-based locks.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import math
+from dataclasses import FrozenInstanceError
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from maistro.resilience.slo import (
+    DEFAULT_WINDOW_SECONDS,
+    THROTTLE_LOOKBACK_SECONDS,
     ErrorBudget,
     SloDefinition,
+    _DowntimeInterval,
     maistro_slo_remaining_budget_seconds,
 )
 
@@ -355,3 +360,74 @@ def _gauge(service_key: str) -> float:
         if sample["labels"]["service_key"] == label:
             return float(sample["value"])
     raise AssertionError(f"no gauge sample for {service_key!r}")
+
+
+def test_slo_constants_immutability_signatures_and_edge_arithmetic() -> None:
+    # Exact module constants
+    assert DEFAULT_WINDOW_SECONDS == 30 * 24 * 3600.0
+    assert THROTTLE_LOOKBACK_SECONDS == 3600.0
+
+    # Frozen + slots invariants
+    iv = _DowntimeInterval(start=10.0, end=20.0, seconds=10.0)
+    assert hasattr(iv, "__slots__") and not hasattr(iv, "__dict__")
+    with pytest.raises(FrozenInstanceError):
+        iv.start = 0.0  # type: ignore[misc]
+    defn = SloDefinition(service_key="s", slo="a", target=0.4, window_seconds=100.0)
+    with pytest.raises(FrozenInstanceError):
+        defn.target = 0.5  # type: ignore[misc]
+
+    # target < 0.5 distinguishes (1.0 - target) = 0.6 from (1.0 % target) = 0.2
+    assert defn.total_budget_seconds == pytest.approx(60.0)
+
+    # Keyword-only signatures across all 8 methods
+    assert (
+        inspect.signature(_DowntimeInterval.overlap_seconds).parameters["start"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(ErrorBudget._consumed_between).parameters["start"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    for meth, kw in (
+        (ErrorBudget.record_downtime, "now"),
+        (ErrorBudget.consumed_seconds, "now"),
+        (ErrorBudget.remaining_seconds, "now"),
+        (ErrorBudget.burn_rate, "lookback_seconds"),
+        (ErrorBudget.should_throttle, "threshold"),
+        (ErrorBudget.publish, "now"),
+    ):
+        assert inspect.signature(meth).parameters[kw].kind is inspect.Parameter.KEYWORD_ONLY
+
+    # _DowntimeInterval.overlap_seconds exact boundary & fast-path distinctions
+    # Distinct seconds != end - start distinguishes L59 fast-path from L64 overlap clip
+    tagged = _DowntimeInterval(start=10.0, end=20.0, seconds=12.0)
+    assert tagged.overlap_seconds(start=10.0, end=20.0) == 12.0
+    assert tagged.overlap_seconds(start=5.0, end=25.0) == 12.0
+    assert tagged.overlap_seconds(start=10.0, end=25.0) == 12.0
+    assert tagged.overlap_seconds(start=5.0, end=20.0) == 12.0
+    assert tagged.overlap_seconds(start=25.0, end=30.0) == 0.0
+    assert tagged.overlap_seconds(start=20.0, end=30.0) == 0.0
+    assert tagged.overlap_seconds(start=0.0, end=5.0) == 0.0
+    assert tagged.overlap_seconds(start=0.0, end=10.0) == 0.0
+    # Sub-1.0 partial overlap kills max(0.0, overlap) -> max(1.0, overlap)
+    short = _DowntimeInterval(start=9.5, end=10.5, seconds=1.0)
+    assert short.overlap_seconds(start=10.0, end=20.0) == pytest.approx(0.5)
+
+    # Prune strictly drops intervals whose end < horizon (kills > -> !=)
+    b_prune = _budget(window_seconds=50.0)
+    b_prune.record_downtime(5.0, now=10.0)
+    assert b_prune.consumed_seconds(now=100.0) == 0.0
+    assert len(b_prune._downtime) == 0
+
+    # Underflow to allowance == 0.0 exercises L175-176 zero-allowance guard
+    tiny_def = SloDefinition(
+        service_key="tiny",
+        slo="availability",
+        target=0.9999999999999999,
+        window_seconds=1e-308,
+    )
+    assert tiny_def.total_budget_seconds == 0.0
+    tiny_budget = ErrorBudget(tiny_def)
+    assert tiny_budget.burn_rate(lookback_seconds=1e-308, now=2e-308) == 0.0
+    tiny_budget.record_downtime(1e-308, now=2e-308)
+    assert math.isinf(tiny_budget.burn_rate(lookback_seconds=1e-308, now=2e-308))

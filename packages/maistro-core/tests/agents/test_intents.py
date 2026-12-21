@@ -88,3 +88,12 @@ class TestIntentRegistry:
         registry = IntentRegistry({"code": "artificer"})
         registry.register("code", "mason")
         assert registry.get_agent_for_intent("code") == "mason"
+
+    def test_unknown_mode_greater_than_pm_uses_engineering_defaults(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("MAISTRO_POC_MODE", "zzz")
+        registry = build_intent_registry("zzz")
+        assert registry.get_agent_for_intent("code") == "artificer"
+        assert registry.get_agent_for_intent("intake") is None
+        assert IntentRegistry({}).resolve("unknown") == "artificer"

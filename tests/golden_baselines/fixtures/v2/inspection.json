@@ -1,0 +1,621 @@
+{
+  "baseline_id": "m1.inspection.post_cutover.v2",
+  "behavior_coverage": {
+    "cancellation": {
+      "reason": "Not characterized by this capture.",
+      "state": "not-characterized"
+    },
+    "durable_ids_provenance": {
+      "reason": "Canonical inspection and restart evidence.",
+      "state": "captured"
+    },
+    "errors_refusals": {
+      "reason": "Not characterized by this capture.",
+      "state": "not-characterized"
+    },
+    "lifecycle": {
+      "reason": "Canonical inspection and restart evidence.",
+      "state": "captured"
+    },
+    "observable_outputs": {
+      "reason": "Canonical inspection and restart evidence.",
+      "state": "captured"
+    },
+    "restart": {
+      "reason": "Canonical inspection and restart evidence.",
+      "state": "captured"
+    }
+  },
+  "captured_from": {
+    "commit": "094c027f092b7fe4a915e627af832417a383fbca",
+    "evidence_tests": [
+      "tests/cross_product_parity/test_cross_product_parity.py::test_inspection_golden_product_observation"
+    ]
+  },
+  "change_reason": "Captured canonical inspection, reopen evidence and stale schedule projection reconciliation.",
+  "locked": true,
+  "product": "inspection",
+  "scenarios": [
+    {
+      "example_observation": {
+        "canonical_run_id": "8149bb713f9c47599307cf931786bfdf",
+        "dag_id": "parity-schedule-template",
+        "error": null,
+        "event_count": 0,
+        "events": [],
+        "id": "8149bb713f9c47599307cf931786bfdf",
+        "node_runs": [
+          {
+            "attempts": [
+              {
+                "attempt_id": "7317c374175e4c05ab801af6cc3bd0de",
+                "cancellation_cause": null,
+                "error": null,
+                "executor_id": "schedule-consumer",
+                "ordinal": 1,
+                "result": {},
+                "runtime_id": "PythonExecutionRuntime",
+                "status": "completed"
+              }
+            ],
+            "error": null,
+            "node_id": "b5f4bc0276c64a828bf7c7f956c2da4e",
+            "node_run_id": "867ea2b71d8b4a14a3f98f25d9d13820",
+            "ordinal": 1,
+            "result": {},
+            "status": "completed"
+          }
+        ],
+        "node_states": {},
+        "project_id": "d8a1ee4644e247d180cf7fc152a4fb8d",
+        "result": {},
+        "status": "completed",
+        "user_id": "builders-parity-owner",
+        "workspace_id": "parity-schedule-ws"
+      },
+      "expect": {
+        "equals": {
+          "dag_id": "parity-schedule-template",
+          "error": null,
+          "event_count": 0,
+          "node_runs.0.attempts.0.cancellation_cause": null,
+          "node_runs.0.attempts.0.error": null,
+          "node_runs.0.attempts.0.executor_id": "schedule-consumer",
+          "node_runs.0.attempts.0.ordinal": 1,
+          "node_runs.0.attempts.0.runtime_id": "PythonExecutionRuntime",
+          "node_runs.0.attempts.0.status": "completed",
+          "node_runs.0.error": null,
+          "node_runs.0.ordinal": 1,
+          "node_runs.0.status": "completed",
+          "status": "completed",
+          "user_id": "builders-parity-owner",
+          "workspace_id": "parity-schedule-ws"
+        },
+        "keys": {
+          "": [
+            "canonical_run_id",
+            "dag_id",
+            "error",
+            "event_count",
+            "events",
+            "id",
+            "node_runs",
+            "node_states",
+            "project_id",
+            "result",
+            "status",
+            "user_id",
+            "workspace_id"
+          ],
+          "node_runs.0": [
+            "attempts",
+            "error",
+            "node_id",
+            "node_run_id",
+            "ordinal",
+            "result",
+            "status"
+          ],
+          "node_runs.0.attempts.0": [
+            "attempt_id",
+            "cancellation_cause",
+            "error",
+            "executor_id",
+            "ordinal",
+            "result",
+            "runtime_id",
+            "status"
+          ],
+          "node_runs.0.attempts.0.result": [],
+          "node_runs.0.result": [],
+          "node_states": [],
+          "result": []
+        },
+        "length": {
+          "events": 0,
+          "node_runs": 1,
+          "node_runs.0.attempts": 1
+        },
+        "present": [
+          "id",
+          "project_id",
+          "node_runs.0.node_run_id",
+          "node_runs.0.node_id",
+          "node_runs.0.attempts.0.attempt_id"
+        ],
+        "same_as": {
+          "canonical_run_id": "id"
+        }
+      },
+      "id": "inspection_identifies_canonical_run",
+      "input": {
+        "capture_command": "python -m tests.cross_product_parity.capture_schedule_inspection"
+      }
+    },
+    {
+      "example_observation": {
+        "canonical_run_id": "8149bb713f9c47599307cf931786bfdf",
+        "dag_id": "parity-schedule-template",
+        "error": null,
+        "event_count": 0,
+        "events": [],
+        "id": "8149bb713f9c47599307cf931786bfdf",
+        "node_runs": [
+          {
+            "attempts": [
+              {
+                "attempt_id": "7317c374175e4c05ab801af6cc3bd0de",
+                "cancellation_cause": null,
+                "error": null,
+                "executor_id": "schedule-consumer",
+                "ordinal": 1,
+                "result": {},
+                "runtime_id": "PythonExecutionRuntime",
+                "status": "completed"
+              }
+            ],
+            "error": null,
+            "node_id": "b5f4bc0276c64a828bf7c7f956c2da4e",
+            "node_run_id": "867ea2b71d8b4a14a3f98f25d9d13820",
+            "ordinal": 1,
+            "result": {},
+            "status": "completed"
+          }
+        ],
+        "node_states": {},
+        "project_id": "d8a1ee4644e247d180cf7fc152a4fb8d",
+        "result": {},
+        "status": "completed",
+        "user_id": "builders-parity-owner",
+        "workspace_id": "parity-schedule-ws"
+      },
+      "expect": {
+        "equals": {
+          "dag_id": "parity-schedule-template",
+          "error": null,
+          "event_count": 0,
+          "node_runs.0.attempts.0.cancellation_cause": null,
+          "node_runs.0.attempts.0.error": null,
+          "node_runs.0.attempts.0.executor_id": "schedule-consumer",
+          "node_runs.0.attempts.0.ordinal": 1,
+          "node_runs.0.attempts.0.runtime_id": "PythonExecutionRuntime",
+          "node_runs.0.attempts.0.status": "completed",
+          "node_runs.0.error": null,
+          "node_runs.0.ordinal": 1,
+          "node_runs.0.status": "completed",
+          "status": "completed",
+          "user_id": "builders-parity-owner",
+          "workspace_id": "parity-schedule-ws"
+        },
+        "keys": {
+          "": [
+            "canonical_run_id",
+            "dag_id",
+            "error",
+            "event_count",
+            "events",
+            "id",
+            "node_runs",
+            "node_states",
+            "project_id",
+            "result",
+            "status",
+            "user_id",
+            "workspace_id"
+          ],
+          "node_runs.0": [
+            "attempts",
+            "error",
+            "node_id",
+            "node_run_id",
+            "ordinal",
+            "result",
+            "status"
+          ],
+          "node_runs.0.attempts.0": [
+            "attempt_id",
+            "cancellation_cause",
+            "error",
+            "executor_id",
+            "ordinal",
+            "result",
+            "runtime_id",
+            "status"
+          ],
+          "node_runs.0.attempts.0.result": [],
+          "node_runs.0.result": [],
+          "node_states": [],
+          "result": []
+        },
+        "length": {
+          "events": 0,
+          "node_runs": 1,
+          "node_runs.0.attempts": 1
+        },
+        "present": [
+          "id",
+          "project_id",
+          "node_runs.0.node_run_id",
+          "node_runs.0.node_id",
+          "node_runs.0.attempts.0.attempt_id"
+        ],
+        "same_as": {
+          "canonical_run_id": "id"
+        }
+      },
+      "id": "inspection_exposes_run_evidence",
+      "input": {
+        "capture_command": "python -m tests.cross_product_parity.capture_schedule_inspection"
+      }
+    },
+    {
+      "example_observation": {
+        "after": {
+          "canonical_run_id": "8149bb713f9c47599307cf931786bfdf",
+          "dag_id": "parity-schedule-template",
+          "error": null,
+          "event_count": 0,
+          "events": [],
+          "id": "8149bb713f9c47599307cf931786bfdf",
+          "node_runs": [
+            {
+              "attempts": [
+                {
+                  "attempt_id": "7317c374175e4c05ab801af6cc3bd0de",
+                  "cancellation_cause": null,
+                  "error": null,
+                  "executor_id": "schedule-consumer",
+                  "ordinal": 1,
+                  "result": {},
+                  "runtime_id": "PythonExecutionRuntime",
+                  "status": "completed"
+                }
+              ],
+              "error": null,
+              "node_id": "b5f4bc0276c64a828bf7c7f956c2da4e",
+              "node_run_id": "867ea2b71d8b4a14a3f98f25d9d13820",
+              "ordinal": 1,
+              "result": {},
+              "status": "completed"
+            }
+          ],
+          "node_states": {},
+          "project_id": "d8a1ee4644e247d180cf7fc152a4fb8d",
+          "result": {},
+          "status": "completed",
+          "user_id": "builders-parity-owner",
+          "workspace_id": "parity-schedule-ws"
+        },
+        "before": {
+          "canonical_run_id": "8149bb713f9c47599307cf931786bfdf",
+          "dag_id": "parity-schedule-template",
+          "error": null,
+          "event_count": 0,
+          "events": [],
+          "id": "8149bb713f9c47599307cf931786bfdf",
+          "node_runs": [
+            {
+              "attempts": [
+                {
+                  "attempt_id": "7317c374175e4c05ab801af6cc3bd0de",
+                  "cancellation_cause": null,
+                  "error": null,
+                  "executor_id": "schedule-consumer",
+                  "ordinal": 1,
+                  "result": {},
+                  "runtime_id": "PythonExecutionRuntime",
+                  "status": "completed"
+                }
+              ],
+              "error": null,
+              "node_id": "b5f4bc0276c64a828bf7c7f956c2da4e",
+              "node_run_id": "867ea2b71d8b4a14a3f98f25d9d13820",
+              "ordinal": 1,
+              "result": {},
+              "status": "completed"
+            }
+          ],
+          "node_states": {},
+          "project_id": "d8a1ee4644e247d180cf7fc152a4fb8d",
+          "result": {},
+          "status": "completed",
+          "user_id": "builders-parity-owner",
+          "workspace_id": "parity-schedule-ws"
+        }
+      },
+      "expect": {
+        "equals": {
+          "after.dag_id": "parity-schedule-template",
+          "after.error": null,
+          "after.event_count": 0,
+          "after.node_runs.0.attempts.0.cancellation_cause": null,
+          "after.node_runs.0.attempts.0.error": null,
+          "after.node_runs.0.attempts.0.executor_id": "schedule-consumer",
+          "after.node_runs.0.attempts.0.ordinal": 1,
+          "after.node_runs.0.attempts.0.runtime_id": "PythonExecutionRuntime",
+          "after.node_runs.0.attempts.0.status": "completed",
+          "after.node_runs.0.error": null,
+          "after.node_runs.0.ordinal": 1,
+          "after.node_runs.0.status": "completed",
+          "after.status": "completed",
+          "after.user_id": "builders-parity-owner",
+          "after.workspace_id": "parity-schedule-ws",
+          "before.dag_id": "parity-schedule-template",
+          "before.error": null,
+          "before.event_count": 0,
+          "before.node_runs.0.attempts.0.cancellation_cause": null,
+          "before.node_runs.0.attempts.0.error": null,
+          "before.node_runs.0.attempts.0.executor_id": "schedule-consumer",
+          "before.node_runs.0.attempts.0.ordinal": 1,
+          "before.node_runs.0.attempts.0.runtime_id": "PythonExecutionRuntime",
+          "before.node_runs.0.attempts.0.status": "completed",
+          "before.node_runs.0.error": null,
+          "before.node_runs.0.ordinal": 1,
+          "before.node_runs.0.status": "completed",
+          "before.status": "completed",
+          "before.user_id": "builders-parity-owner",
+          "before.workspace_id": "parity-schedule-ws"
+        },
+        "keys": {
+          "": [
+            "after",
+            "before"
+          ],
+          "after": [
+            "canonical_run_id",
+            "dag_id",
+            "error",
+            "event_count",
+            "events",
+            "id",
+            "node_runs",
+            "node_states",
+            "project_id",
+            "result",
+            "status",
+            "user_id",
+            "workspace_id"
+          ],
+          "after.node_runs.0": [
+            "attempts",
+            "error",
+            "node_id",
+            "node_run_id",
+            "ordinal",
+            "result",
+            "status"
+          ],
+          "after.node_runs.0.attempts.0": [
+            "attempt_id",
+            "cancellation_cause",
+            "error",
+            "executor_id",
+            "ordinal",
+            "result",
+            "runtime_id",
+            "status"
+          ],
+          "after.node_runs.0.attempts.0.result": [],
+          "after.node_runs.0.result": [],
+          "after.node_states": [],
+          "after.result": [],
+          "before": [
+            "canonical_run_id",
+            "dag_id",
+            "error",
+            "event_count",
+            "events",
+            "id",
+            "node_runs",
+            "node_states",
+            "project_id",
+            "result",
+            "status",
+            "user_id",
+            "workspace_id"
+          ],
+          "before.node_runs.0": [
+            "attempts",
+            "error",
+            "node_id",
+            "node_run_id",
+            "ordinal",
+            "result",
+            "status"
+          ],
+          "before.node_runs.0.attempts.0": [
+            "attempt_id",
+            "cancellation_cause",
+            "error",
+            "executor_id",
+            "ordinal",
+            "result",
+            "runtime_id",
+            "status"
+          ],
+          "before.node_runs.0.attempts.0.result": [],
+          "before.node_runs.0.result": [],
+          "before.node_states": [],
+          "before.result": []
+        },
+        "length": {
+          "after.events": 0,
+          "after.node_runs": 1,
+          "after.node_runs.0.attempts": 1,
+          "before.events": 0,
+          "before.node_runs": 1,
+          "before.node_runs.0.attempts": 1
+        },
+        "present": [
+          "before.id",
+          "before.project_id",
+          "before.node_runs.0.node_run_id",
+          "before.node_runs.0.node_id",
+          "before.node_runs.0.attempts.0.attempt_id"
+        ],
+        "same_as": {
+          "after.canonical_run_id": "before.id",
+          "after.id": "before.id",
+          "after.node_runs.0.attempts.0.attempt_id": "before.node_runs.0.attempts.0.attempt_id",
+          "after.node_runs.0.node_id": "before.node_runs.0.node_id",
+          "after.node_runs.0.node_run_id": "before.node_runs.0.node_run_id",
+          "after.project_id": "before.project_id",
+          "before.canonical_run_id": "before.id"
+        }
+      },
+      "id": "inspection_reopen_preserves_identities",
+      "input": {
+        "capture_command": "python -m tests.cross_product_parity.capture_schedule_inspection"
+      }
+    },
+    {
+      "example_observation": {
+        "after": {
+          "catchup_window_seconds": 3600.0,
+          "cron_expression": "0 * * * *",
+          "description": "",
+          "enabled": true,
+          "id": "parity-schedule",
+          "last_run": "2026-08-21T12:00:00Z",
+          "last_run_id": "8149bb713f9c47599307cf931786bfdf",
+          "max_runs": null,
+          "mission_template_id": "parity-schedule-template",
+          "name": "canonical parity schedule",
+          "next_run": "2026-08-21T13:00:00Z",
+          "project_id": "d8a1ee4644e247d180cf7fc152a4fb8d",
+          "timezone": "UTC",
+          "user_id": "builders-parity-owner",
+          "workspace_id": "parity-schedule-ws"
+        },
+        "before": {
+          "catchup_window_seconds": 3600.0,
+          "cron_expression": "9 9 9 9 9",
+          "description": "",
+          "enabled": true,
+          "id": "parity-schedule",
+          "last_run": "2026-08-21T12:00:00Z",
+          "last_run_id": null,
+          "max_runs": null,
+          "mission_template_id": "wrong-template",
+          "name": "stale Hive name",
+          "next_run": null,
+          "project_id": "d8a1ee4644e247d180cf7fc152a4fb8d",
+          "timezone": "UTC",
+          "user_id": "builders-parity-owner",
+          "workspace_id": "parity-schedule-ws"
+        },
+        "deleted_canonical": null,
+        "deleted_projection": null
+      },
+      "expect": {
+        "equals": {
+          "after.catchup_window_seconds": 3600.0,
+          "after.cron_expression": "0 * * * *",
+          "after.description": "",
+          "after.enabled": true,
+          "after.id": "parity-schedule",
+          "after.last_run": "2026-08-21T12:00:00Z",
+          "after.max_runs": null,
+          "after.mission_template_id": "parity-schedule-template",
+          "after.name": "canonical parity schedule",
+          "after.next_run": "2026-08-21T13:00:00Z",
+          "after.timezone": "UTC",
+          "after.user_id": "builders-parity-owner",
+          "after.workspace_id": "parity-schedule-ws",
+          "before.catchup_window_seconds": 3600.0,
+          "before.cron_expression": "9 9 9 9 9",
+          "before.description": "",
+          "before.enabled": true,
+          "before.id": "parity-schedule",
+          "before.last_run": "2026-08-21T12:00:00Z",
+          "before.last_run_id": null,
+          "before.max_runs": null,
+          "before.mission_template_id": "wrong-template",
+          "before.name": "stale Hive name",
+          "before.next_run": null,
+          "before.timezone": "UTC",
+          "before.user_id": "builders-parity-owner",
+          "before.workspace_id": "parity-schedule-ws",
+          "deleted_canonical": null,
+          "deleted_projection": null
+        },
+        "keys": {
+          "": [
+            "after",
+            "before",
+            "deleted_canonical",
+            "deleted_projection"
+          ],
+          "after": [
+            "catchup_window_seconds",
+            "cron_expression",
+            "description",
+            "enabled",
+            "id",
+            "last_run",
+            "last_run_id",
+            "max_runs",
+            "mission_template_id",
+            "name",
+            "next_run",
+            "project_id",
+            "timezone",
+            "user_id",
+            "workspace_id"
+          ],
+          "before": [
+            "catchup_window_seconds",
+            "cron_expression",
+            "description",
+            "enabled",
+            "id",
+            "last_run",
+            "last_run_id",
+            "max_runs",
+            "mission_template_id",
+            "name",
+            "next_run",
+            "project_id",
+            "timezone",
+            "user_id",
+            "workspace_id"
+          ]
+        },
+        "length": {},
+        "present": [
+          "before.project_id",
+          "after.last_run_id"
+        ],
+        "same_as": {
+          "after.project_id": "before.project_id"
+        }
+      },
+      "id": "stale_projection_cannot_resurrect",
+      "input": {
+        "capture_command": "python -m tests.cross_product_parity.capture_schedule_inspection"
+      }
+    }
+  ],
+  "schema_version": 1,
+  "version": 1
+}

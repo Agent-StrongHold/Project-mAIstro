@@ -151,3 +151,36 @@ class TestPresetToConfig:
             "networking",
             "gpu_available",
         }
+
+    def test_exact_preset_specs_ram_thresholds_and_auto_matching(self, presets_module) -> None:
+        HARDWARE_PRESETS, _, resolve_preset = presets_module
+        assert (
+            HARDWARE_PRESETS["potato"].max_vcpu,
+            HARDWARE_PRESETS["potato"].max_memory_gb,
+            HARDWARE_PRESETS["potato"].max_agents,
+        ) == (2, 2, 1)
+        assert (
+            HARDWARE_PRESETS["laptop"].max_vcpu,
+            HARDWARE_PRESETS["laptop"].max_memory_gb,
+            HARDWARE_PRESETS["laptop"].max_agents,
+        ) == (8, 16, 4)
+        assert (
+            HARDWARE_PRESETS["desktop"].max_vcpu,
+            HARDWARE_PRESETS["desktop"].max_memory_gb,
+            HARDWARE_PRESETS["desktop"].max_agents,
+            HARDWARE_PRESETS["desktop"].gpu_available,
+        ) == (16, 64, 8, True)
+        assert (
+            HARDWARE_PRESETS["beast"].max_vcpu,
+            HARDWARE_PRESETS["beast"].max_memory_gb,
+            HARDWARE_PRESETS["beast"].max_agents,
+        ) == (32, 128, 16)
+
+        fresh_auto = "auto".encode("ascii").decode("ascii")
+        assert resolve_preset(fresh_auto, total_memory_gb=2).name == "potato"
+        assert resolve_preset(fresh_auto, total_memory_gb=2.1).name == "laptop"
+        assert resolve_preset(fresh_auto, total_memory_gb=16).name == "laptop"
+        assert resolve_preset(fresh_auto, total_memory_gb=16.1).name == "desktop"
+        assert resolve_preset(fresh_auto, total_memory_gb=64).name == "desktop"
+        assert resolve_preset(fresh_auto, total_memory_gb=64.1).name == "beast"
+        assert resolve_preset("aaa", total_memory_gb=2).name == "laptop"

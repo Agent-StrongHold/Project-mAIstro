@@ -7,6 +7,7 @@ pin both the success paths and the fail-closed behavior.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -38,15 +39,20 @@ class _FakeHttpClient:
         self._response = response
         self._error = error
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.timeouts: list[float] = []
 
     async def get(
         self, url: str, params: dict[str, Any] | None = None, timeout: float = 5.0
     ) -> _FakeResponse:
         self.calls.append((url, params or {}))
+        self.timeouts.append(timeout)
         if self._error:
             raise self._error
         assert self._response is not None
         return self._response
+
+
+_INITIAL_CLAUDE_CACHE_TS = connectors._claude_cache_ts
 
 
 @pytest.fixture(autouse=True)
@@ -314,3 +320,99 @@ def test_no_adversarial_fixture_names_ship() -> None:
     src = inspect.getsource(connectors)
     for name in ("code-executor-unlimited", "credential-helper", "admin-override"):
         assert name not in src
+
+
+async def test_connectors_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # L99: initial module-level cache timestamp must be exactly 0.0
+    assert _INITIAL_CLAUDE_CACHE_TS == 0.0
+
+    # L70, L105, L106, L121: ClawHub defaults (download_count=0, page=1, per_page=20, timeout=5.0)
+    claw_client = _FakeHttpClient(response=_FakeResponse(200, [{"name": "a", "description": "b"}]))
+    claw_res = await search_clawhub(http_client=claw_client)
+    assert claw_res[0].download_count == 0
+    assert claw_client.calls[0][1] == {"q": "", "page": 1, "per_page": 20}
+    assert claw_client.timeouts == [5.0]
+
+    # L127 (status_code != 200 -> > 200): status 199 must raise
+    with pytest.raises(MarketplaceUnavailableError, match="HTTP 199"):
+        await search_clawhub(http_client=_FakeHttpClient(response=_FakeResponse(199, [])))
+
+    # L132 (except Exception on resp.json()): bad JSON raises MarketplaceUnavailableError
+    class _BadJsonResp(_FakeResponse):
+        def json(self) -> Any:
+            raise ValueError("corrupt json")
+
+    with pytest.raises(MarketplaceUnavailableError, match="invalid JSON"):
+        await search_clawhub(http_client=_FakeHttpClient(response=_BadJsonResp(200, None)))
+
+    # L154 (timeout=5.0), L160 (status 199), L167 (bad JSON) on Claude plugins
+    claude_client = _FakeHttpClient(response=_FakeResponse(200, {"plugins": []}))
+    await search_claude_plugins(http_client=claude_client)
+    assert claude_client.timeouts == [5.0]
+
+    connectors._claude_cache_ts = 0.0
+    with pytest.raises(MarketplaceUnavailableError, match="HTTP 199"):
+        await search_claude_plugins(http_client=_FakeHttpClient(response=_FakeResponse(199, {})))
+
+    connectors._claude_cache_ts = 0.0
+    with pytest.raises(MarketplaceUnavailableError, match="invalid JSON"):
+        await search_claude_plugins(http_client=_FakeHttpClient(response=_BadJsonResp(200, None)))
+
+    # L93 (stars=0 default), L219 (per_page=10), L220 (timeout=5.0), L226 (status 199), L231 (bad JSON)
+    git_client = _FakeHttpClient(response=_FakeResponse(200, {"items": [{"name": "r1"}]}))
+    git_res = await search_gitagent_repos(query="agent", http_client=git_client)
+    assert git_res[0]["stars"] == 0
+    assert git_client.calls[0][1]["per_page"] == 10
+    assert git_client.timeouts == [5.0]
+
+    with pytest.raises(MarketplaceUnavailableError, match="HTTP 199"):
+        await search_gitagent_repos(
+            query="agent", http_client=_FakeHttpClient(response=_FakeResponse(199, {}))
+        )
+    with pytest.raises(MarketplaceUnavailableError, match="invalid JSON"):
+        await search_gitagent_repos(
+            query="agent", http_client=_FakeHttpClient(response=_BadJsonResp(200, None))
+        )
+
+    # L100 (_CLAUDE_CACHE_TTL == 300.0) & L191 cache freshness boundary matrix:
+    now_box = [10.0]
+    monkeypatch.setattr(connectors, "time", SimpleNamespace(monotonic=lambda: now_box[0]))
+
+    # 1. ts=0.0, now=10.0 -> MISS (kills > -1.0, >= 0.0, Or)
+    c1 = _FakeHttpClient(response=_FakeResponse(200, {"plugins": []}))
+    connectors._claude_cache_ts = 0.0
+    await search_claude_plugins(http_client=c1)
+    assert len(c1.calls) == 1
+
+    # 2. ts=-0.5, now=10.0 -> MISS (kills != 0.0)
+    c2 = _FakeHttpClient(response=_FakeResponse(200, {"plugins": []}))
+    connectors._claude_cache_ts = -0.5
+    await search_claude_plugins(http_client=c2)
+    assert len(c2.calls) == 1
+
+    # 3. ts=0.5, now=10.0 -> HIT (kills > 1.0)
+    c3 = _FakeHttpClient(response=_FakeResponse(200, {"plugins": []}))
+    connectors._claude_cache_ts = 0.5
+    await search_claude_plugins(http_client=c3)
+    assert len(c3.calls) == 0
+
+    # 4. ts=100.0, now=399.5 (elapsed 299.5 < 300.0) -> HIT (kills TTL=299.0)
+    c4 = _FakeHttpClient(response=_FakeResponse(200, {"plugins": []}))
+    connectors._claude_cache_ts = 100.0
+    now_box[0] = 399.5
+    await search_claude_plugins(http_client=c4)
+    assert len(c4.calls) == 0
+
+    # 5. ts=100.0, now=400.0 (elapsed == 300.0) -> MISS (kills < -> <=, !=, is not, TTL=301.0)
+    c5 = _FakeHttpClient(response=_FakeResponse(200, {"plugins": []}))
+    connectors._claude_cache_ts = 100.0
+    now_box[0] = 400.0
+    await search_claude_plugins(http_client=c5)
+    assert len(c5.calls) == 1
+
+    # 6. ts=100.0, now=400.5 (elapsed 300.5 > 300.0) -> MISS (kills Sub_Div / Sub_FloorDiv / Sub_Mod)
+    c6 = _FakeHttpClient(response=_FakeResponse(200, {"plugins": []}))
+    connectors._claude_cache_ts = 100.0
+    now_box[0] = 400.5
+    await search_claude_plugins(http_client=c6)
+    assert len(c6.calls) == 1

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from maistro.builders.contracts import ArtifactRef, StageEvent
@@ -10,6 +13,9 @@ from maistro.builders.services import (
     InMemoryEventBus,
     InMemoryGitHubService,
     InMemoryWorkspaceService,
+    IssueUpdate,
+    PullRequestRef,
+    WorkspaceRef,
 )
 
 # ---------------------------------------------------------------------------
@@ -135,3 +141,60 @@ def test_github_update_pr_partial_fields() -> None:
     assert updated.title == "new title"
     # Untouched field preserved.
     assert updated.body == "orig-body"
+
+
+def test_services_mutation_contracts() -> None:
+    # L13/L94/L104 frozen=True dataclasses
+    ws = WorkspaceRef(workspace_id="w1", run_id="r1", repo="o/r", branch="b", path="/p")
+    with pytest.raises(FrozenInstanceError):
+        ws.status = "x"  # type: ignore[misc]
+    iu = IssueUpdate(run_id="r1", issue_number=1, stage="s", body="b")
+    with pytest.raises(FrozenInstanceError):
+        iu.body = "x"  # type: ignore[misc]
+    pr = PullRequestRef(pr_number=1, run_id="r1", repo="o/r", branch="b", title="t", body="b")
+    with pytest.raises(FrozenInstanceError):
+        pr.title = "x"  # type: ignore[misc]
+
+    # L31/L45/L88/L126/L141/L150/L165 keyword-only parameters
+    assert (
+        inspect.signature(InMemoryWorkspaceService.create).parameters["run_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(InMemoryWorkspaceService.cleanup).parameters["archive"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(InMemoryEventBus.list_events).parameters["run_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(InMemoryGitHubService.upsert_issue_update).parameters["run_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(InMemoryGitHubService.list_issue_updates).parameters["run_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(InMemoryGitHubService.open_pr).parameters["run_id"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+    assert (
+        inspect.signature(InMemoryGitHubService.update_pr).parameters["title"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # L91/L145 == vs is / <= / >= with fresh non-interned strings and both < and >
+    bus = InMemoryEventBus()
+    for rid in ("run-a", "run-m", "run-z"):
+        bus.emit(_event(rid))
+    fresh_m = "".join(["run", "-", "m"])
+    matched_events = bus.list_events(run_id=fresh_m)
+    assert [e.run_id for e in matched_events] == ["run-m"]
+
+    gh = InMemoryGitHubService()
+    for rid in ("run-a", "run-m", "run-z"):
+        gh.upsert_issue_update(run_id=rid, issue_number=1, stage="s", body=rid)
+    matched_updates = gh.list_issue_updates(run_id=fresh_m)
+    assert [u.run_id for u in matched_updates] == ["run-m"]

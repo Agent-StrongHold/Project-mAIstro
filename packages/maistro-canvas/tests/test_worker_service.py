@@ -32,8 +32,10 @@ from __future__ import annotations
 
 import asyncio
 import os
+import signal
 import socket
-from dataclasses import replace
+import sys
+from dataclasses import FrozenInstanceError, replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -599,3 +601,239 @@ def test_load_env_file_parses_comments_and_rejects_malformed_lines(tmp_path: Any
     broken.write_text("NO_SEPARATOR\n", encoding="utf-8")
     with pytest.raises(WorkerConfigError, match="KEY=VALUE"):
         load_env_file(broken)
+
+
+class TestWorkerServiceMutationContracts:
+    def test_default_constants_frozen_settings_and_numeric_boundaries(self) -> None:
+        # Exact default constants (kills L67-73)
+        assert worker_service._DEFAULT_LEASE_SECONDS == 300
+        assert worker_service._DEFAULT_POLL_INTERVAL == 1.0
+        assert worker_service._DEFAULT_REAP_INTERVAL == 30.0
+        assert worker_service._DEFAULT_CONCURRENCY == 1
+        assert worker_service._SHUTDOWN_GRACE_SECONDS == 10.0
+
+        # Frozen dataclass (kills L128)
+        s = _settings()
+        with pytest.raises(FrozenInstanceError):
+            s.pg_dsn = "postgresql://other/db"  # type: ignore[misc]
+
+        # _optional_number: exact 0 rejected (kills L110 <= 0 -> <= -1 / < 0)
+        with pytest.raises(WorkerConfigError, match="positive"):
+            worker_service._optional_number({"X": "0"}, "X", 5.0)
+        with pytest.raises(WorkerConfigError, match="positive"):
+            worker_service._optional_number({"X": "-0.5"}, "X", 5.0)
+
+        # _optional_int: non-int raises WorkerConfigError; 0 rejected; exact 1 accepted (kills L121, L123)
+        with pytest.raises(WorkerConfigError, match="integer"):
+            worker_service._optional_int({"N": "abc"}, "N", 1)
+        with pytest.raises(WorkerConfigError, match="at least 1"):
+            worker_service._optional_int({"N": "0"}, "N", 1)
+        assert worker_service._optional_int({"N": "1"}, "N", 5) == 1
+
+    async def test_resolve_target_partitions_and_compose_runtime_pool_cleanup(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # All 3 malformed partition forms must fail (kills L189 OrWithAnd x2)
+        for bad in ("nocolon", ":attr_only", "mod_only:"):
+            with pytest.raises(WorkerConfigError, match="module:attribute"):
+                await resolve_target(bad)
+
+        # compose_runtime: exception during wire_execution_spine closes pool before re-raising (kills L302)
+        class _ClosingPool:
+            def __init__(self) -> None:
+                self.closed = False
+
+            async def fetchval(self, *_a: Any, **_kw: Any) -> bool:
+                return True
+
+            async def close(self) -> None:
+                self.closed = True
+
+        fake_pool = _ClosingPool()
+
+        async def fake_create_pool(*_a: Any, **_kw: Any) -> _ClosingPool:
+            return fake_pool
+
+        async def fail_wire(*_a: Any, **_kw: Any) -> Any:
+            raise RuntimeError("spine-boom")
+
+        monkeypatch.setitem(sys.modules, "asyncpg", SimpleNamespace(create_pool=fake_create_pool))
+        monkeypatch.setattr("maistro.runs.wiring.wire_execution_spine", fail_wire)
+
+        with pytest.raises(RuntimeError, match="spine-boom"):
+            await compose_runtime(_settings())
+        assert fake_pool.closed is True
+
+    async def _assert_consume_and_shutdown_outcomes(
+        self,
+        orig_create_task: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        # L397 & L400: _consume_runner_outcome on cancelled / clean / failed tasks
+        async def _never() -> None:
+            await asyncio.sleep(10)
+
+        t_cancel = orig_create_task(_never())
+        t_cancel.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t_cancel
+        caplog.clear()
+        with caplog.at_level("ERROR", logger="maistro.canvas.worker_service"):
+            worker_service._consume_runner_outcome(t_cancel)
+        assert caplog.records == []
+
+        async def _ok() -> None:
+            return None
+
+        t_ok = orig_create_task(_ok())
+        await t_ok
+        caplog.clear()
+        with caplog.at_level("ERROR", logger="maistro.canvas.worker_service"):
+            worker_service._consume_runner_outcome(t_ok)
+        assert caplog.records == []
+
+        async def _boom() -> None:
+            raise RuntimeError("abandoned-boom")
+
+        t_fail = orig_create_task(_boom())
+        with pytest.raises(RuntimeError, match="abandoned-boom"):
+            await t_fail
+        caplog.clear()
+        with caplog.at_level("ERROR", logger="maistro.canvas.worker_service"):
+            worker_service._consume_runner_outcome(t_fail)
+        assert any("canvas_worker_runner_failed" in r.getMessage() for r in caplog.records)
+
+        # L429, L431, L432: _shutdown_runner_task post-cancel clean return (0) vs post-cancel exception (1)
+        monkeypatch.setattr(worker_service, "_SHUTDOWN_GRACE_SECONDS", 0.02)
+
+        async def _cancel_then_clean() -> None:
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                return None
+
+        t_post_ok = orig_create_task(_cancel_then_clean())
+        await asyncio.sleep(0)
+        assert await worker_service._shutdown_runner_task(t_post_ok) == 0
+
+        async def _cancel_then_fail() -> None:
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                raise RuntimeError("post-cancel-boom") from None
+
+        t_post_fail = orig_create_task(_cancel_then_fail())
+        await asyncio.sleep(0)
+        caplog.clear()
+        with caplog.at_level("ERROR", logger="maistro.canvas.worker_service"):
+            assert await worker_service._shutdown_runner_task(t_post_fail) == 1
+        assert any("canvas_worker_runner_failed" in r.getMessage() for r in caplog.records)
+
+    class _DyingRunner:
+        async def start(self) -> None:
+            raise RuntimeError("runner-died")
+
+        def stop(self) -> None:
+            pass
+
+    class _WaitingRunner:
+        def __init__(self) -> None:
+            self._stop = asyncio.Event()
+
+        async def start(self) -> None:
+            await self._stop.wait()
+
+        def stop(self) -> None:
+            self._stop.set()
+
+    class _NoopPool:
+        async def close(self) -> None:
+            pass
+
+    class _NoopEngine:
+        async def dispose(self) -> None:
+            pass
+
+    async def test_run_worker_kwonly_stop_waiter_cancel_and_signals(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # L349: *, -> /, on run_worker (passing runtime_factory positionally must raise TypeError)
+        with pytest.raises(TypeError):
+            await run_worker(_settings(), None)  # type: ignore[misc]
+
+        # L438 & L446: install_signal_handlers and remove_signal_handlers register/remove SIGTERM and SIGINT
+        loop = asyncio.get_running_loop()
+        added: list[int] = []
+        removed: list[int] = []
+        monkeypatch.setattr(loop, "add_signal_handler", lambda sig, _cb: added.append(sig))
+        monkeypatch.setattr(loop, "remove_signal_handler", lambda sig: removed.append(sig))
+        ev = asyncio.Event()
+        worker_service.install_signal_handlers(ev)
+        worker_service.remove_signal_handlers()
+        assert added == [signal.SIGTERM, signal.SIGINT]
+        assert removed == [signal.SIGTERM, signal.SIGINT]
+
+        # L385: when runner dies BEFORE stop_event is set, stop_waiter is NOT done and MUST be cancelled!
+        cancelled_tasks: list[str] = []
+        orig_create_task = asyncio.create_task
+
+        def spy_create_task(coro: Any, *, name: str | None = None) -> asyncio.Task[Any]:
+            task = orig_create_task(coro, name=name)
+            orig_cancel = task.cancel
+
+            def tracked_cancel(*a: Any, **kw: Any) -> bool:
+                if name:
+                    cancelled_tasks.append(name)
+                return orig_cancel(*a, **kw)
+
+            task.cancel = tracked_cancel  # type: ignore[method-assign]
+            return task
+
+        monkeypatch.setattr(worker_service.asyncio, "create_task", spy_create_task)
+        exit_code = await run_worker(
+            _settings(),
+            runtime_factory=lambda _s: (
+                SimpleNamespace(runner=self._DyingRunner()),
+                self._NoopPool(),
+                self._NoopEngine(),
+            ),
+            stop_event=asyncio.Event(),
+        )
+        assert exit_code == 1
+        assert "canvas-worker-stop" in cancelled_tasks
+
+        # L385: when stop_event fires FIRST, stop_waiter IS done -> NOT cancelled!
+        cancelled_tasks.clear()
+        stop_now = asyncio.Event()
+        stop_now.set()
+        exit_ok = await run_worker(
+            _settings(),
+            runtime_factory=lambda _s: (
+                SimpleNamespace(runner=self._WaitingRunner()),
+                self._NoopPool(),
+                self._NoopEngine(),
+            ),
+            stop_event=stop_now,
+        )
+        assert exit_ok == 0
+        assert "canvas-worker-stop" not in cancelled_tasks
+        await self._assert_consume_and_shutdown_outcomes(orig_create_task, monkeypatch, caplog)
+
+    def test_main_worker_config_error_and_keyboard_interrupt(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _clean_env(monkeypatch)
+        _set_required_env(monkeypatch)
+
+        async def cfg_err(_s: CanvasWorkerSettings, **_kw: Any) -> int:
+            raise WorkerConfigError("bad adapter")
+
+        monkeypatch.setattr(worker_service, "run_worker", cfg_err)
+        assert worker_service.main() == 2
+
+        async def kbd_int(_s: CanvasWorkerSettings, **_kw: Any) -> int:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(worker_service, "run_worker", kbd_int)
+        assert worker_service.main() == 0

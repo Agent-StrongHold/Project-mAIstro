@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -18,6 +19,10 @@ from maistro.security._types import (
     SentinelVerdict,
     Violation,
     WardenVerdict,
+)
+from maistro.security.sentinel.approval_effects import (
+    EffectApprovalRecord,
+    check_effect_approval_gate,
 )
 from maistro.security.sentinel.approver_graph import ApproverGraph
 from maistro.security.sentinel.argument_limits import ToolArgumentLimits, check_argument_limits
@@ -291,28 +296,18 @@ class Sentinel:
             return Tier.SELF_ELEVATION
         return Tier.OPEN
 
-    async def authorize(
+    async def _check_authorize_denials(
         self,
         action: str,
         principal: Principal,
         *,
-        reversibility: str = "reversible",
-        within_budget: bool = True,
-        args: dict[str, Any] | None = None,
-        rlphd_features: dict[str, float] | None = None,
-    ) -> AuthzDecision:
-        """ADR-068 steps 1-4, with a signed ``policy.decision`` record."""
-        tier = self.resolve_tier(action, principal, reversibility=reversibility)
-        table = await self._effective_table()
-        policy_snapshot = self._policy_snapshot(table)
-        # The signed contract names the inputs the decision was taken on, so a
-        # later reader can tell whether a record covers *this* call or a
-        # different one. Hashed, never raw: args can carry secrets.
-        inputs_hash = _bounded_inputs_hash(args, self._argument_limits)
-
+        tier: Tier,
+        table: dict[str, frozenset[str]] | None,
+        within_budget: bool,
+    ) -> AuthzDecision | None:
         denial_reason = await self._permission_denial_reason(action, principal, table)
         if denial_reason is not None:
-            decision = AuthzDecision(
+            return AuthzDecision(
                 tier=tier,
                 authorized=False,
                 needs="none",
@@ -321,12 +316,8 @@ class Sentinel:
                 rlphd=None,
                 reason=denial_reason,
             )
-            return await self._record_authorization(
-                action, principal, decision, policy_snapshot, inputs_hash
-            )
-
         if not within_budget:
-            decision = AuthzDecision(
+            return AuthzDecision(
                 tier=tier,
                 authorized=False,
                 needs="none",
@@ -335,12 +326,8 @@ class Sentinel:
                 rlphd=None,
                 reason="over budget",
             )
-            return await self._record_authorization(
-                action, principal, decision, policy_snapshot, inputs_hash
-            )
-
         if tier == Tier.BLOCKED:
-            decision = AuthzDecision(
+            return AuthzDecision(
                 tier=tier,
                 authorized=False,
                 needs="none",
@@ -349,17 +336,25 @@ class Sentinel:
                 rlphd=None,
                 reason="action is blocked",
             )
-            return await self._record_authorization(
-                action, principal, decision, policy_snapshot, inputs_hash
-            )
+        return None
 
+    async def _resolve_post_gate_decision(
+        self,
+        action: str,
+        principal: Principal,
+        *,
+        tier: Tier,
+        args: dict[str, Any] | None,
+        rlphd_features: dict[str, float] | None,
+        task_id: str | None,
+    ) -> AuthzDecision:
         needs = self._resolve_needs(tier, principal)
         if tier == Tier.SELF_ELEVATION:
-            cleared = await self._check_elevation_grant(action, principal, needs, args)
+            cleared = await self._check_elevation_grant(
+                action, principal, needs, args, task_id=task_id
+            )
             if cleared is not None:
-                return await self._record_authorization(
-                    action, principal, cleared, policy_snapshot, inputs_hash
-                )
+                return cleared
 
         approver_scope: str | None = None
         if tier == Tier.DELEGATED and self._approver_graph is not None:
@@ -372,11 +367,9 @@ class Sentinel:
                 action, principal, approver_scope, rlphd_features
             )
             if auto_acted_decision is not None:
-                return await self._record_authorization(
-                    action, principal, auto_acted_decision, policy_snapshot, inputs_hash
-                )
+                return auto_acted_decision
 
-        decision = AuthzDecision(
+        return AuthzDecision(
             tier=tier,
             authorized=True,
             needs=needs,
@@ -385,8 +378,73 @@ class Sentinel:
             rlphd=rlphd_verdict,
             reason="",
         )
+
+    async def authorize(
+        self,
+        action: str,
+        principal: Principal,
+        *,
+        reversibility: str = "reversible",
+        within_budget: bool = True,
+        args: dict[str, Any] | None = None,
+        rlphd_features: dict[str, float] | None = None,
+        task_id: str | None = None,
+        effect_class: str | None = None,
+        approval_record: EffectApprovalRecord | Mapping[str, Any] | None = None,
+        autonomy_mode: str = "autonomous",
+        run_id: str | None = None,
+        grant_digest: str | None = None,
+    ) -> AuthzDecision:
+        """ADR-068 steps 1-4, with a signed ``policy.decision`` record."""
+        tier = self.resolve_tier(action, principal, reversibility=reversibility)
+        table = await self._effective_table()
+        policy_snapshot = self._policy_snapshot(table)
+        # The signed contract names the inputs the decision was taken on, so a
+        # later reader can tell whether a record covers *this* call or a
+        # different one. Hashed, never raw: args can carry secrets.
+        inputs_hash = _bounded_inputs_hash(args, self._argument_limits)
+
+        early_denial = await self._check_authorize_denials(
+            action,
+            principal,
+            tier=tier,
+            table=table,
+            within_budget=within_budget,
+        )
+        if early_denial is not None:
+            return await self._record_authorization(
+                action, principal, early_denial, policy_snapshot, inputs_hash, task_id=task_id
+            )
+
+        # SECURITY-REVIEW: Mandatory approval effects (SPEC-121626-52fd @AC-10)
+        # cannot be bypassed by Tier.OPEN, autonomy_mode="autonomous", prior
+        # elevation grants, or RLPHD auto-action.
+        effect_pause = await self._enforce_authorize_effect_gate(
+            action=action,
+            principal=principal,
+            tier=tier,
+            policy_snapshot=policy_snapshot,
+            inputs_hash=inputs_hash,
+            task_id=task_id,
+            effect_class=effect_class,
+            approval_record=approval_record,
+            autonomy_mode=autonomy_mode,
+            run_id=run_id,
+            grant_digest=grant_digest,
+        )
+        if effect_pause is not None:
+            return effect_pause
+
+        decision = await self._resolve_post_gate_decision(
+            action,
+            principal,
+            tier=tier,
+            args=args,
+            rlphd_features=rlphd_features,
+            task_id=task_id,
+        )
         return await self._record_authorization(
-            action, principal, decision, policy_snapshot, inputs_hash
+            action, principal, decision, policy_snapshot, inputs_hash, task_id=task_id
         )
 
     async def _record_authorization(
@@ -396,10 +454,24 @@ class Sentinel:
         decision: AuthzDecision,
         policy_snapshot: str,
         inputs_hash: str = "",
+        *,
+        task_id: str | None = None,
     ) -> AuthzDecision:
         verdict = "allowed" if decision.authorized else "denied"
         if decision.needs != "none" and decision.authorized:
             verdict = "elevate"
+        payload_data: dict[str, Any] = {
+            "tier": decision.tier.value,
+            "authorized": decision.authorized,
+            "needs": decision.needs,
+            "approver_scope": decision.approver_scope,
+            "within_budget": decision.within_budget,
+            "reason": decision.reason,
+            "rlphd": asdict(decision.rlphd) if decision.rlphd is not None else None,
+            "principal": asdict(principal),
+        }
+        if task_id is not None:
+            payload_data["task_id"] = task_id
         entry = await self._log_audit(
             boundary="policy.decision",
             user_id=principal.id,
@@ -411,16 +483,7 @@ class Sentinel:
             detail=decision.reason,
             policy_snapshot=policy_snapshot,
             payload=json.dumps(
-                {
-                    "tier": decision.tier.value,
-                    "authorized": decision.authorized,
-                    "needs": decision.needs,
-                    "approver_scope": decision.approver_scope,
-                    "within_budget": decision.within_budget,
-                    "reason": decision.reason,
-                    "rlphd": asdict(decision.rlphd) if decision.rlphd is not None else None,
-                    "principal": asdict(principal),
-                },
+                payload_data,
                 sort_keys=True,
                 separators=(",", ":"),
             ),
@@ -445,12 +508,16 @@ class Sentinel:
         principal: Principal,
         needs: Literal["none", "self_elevation", "scoped_2fa", "delegated", "admin"],
         args: dict[str, Any] | None,
+        *,
+        task_id: str | None = None,
     ) -> AuthzDecision | None:
         """Return a cleared AuthzDecision if a prior elevation grant covers this call, else None."""
         if self._elevation_store is None:
             return None
         args_hash = hash_args(args) if needs == "scoped_2fa" and args else None
-        grant = await self._elevation_store.find_valid(principal.id, action, args_hash)
+        grant = await self._elevation_store.find_valid(
+            principal.id, action, args_hash, task_id=task_id
+        )
         if grant is None:
             return None
         return AuthzDecision(
@@ -531,15 +598,138 @@ class Sentinel:
         )
         return SentinelVerdict(allowed=False, violations=violations)
 
+    async def _deny_missing_permission(
+        self,
+        *,
+        tool_name: str,
+        args: dict[str, Any],
+        auth: AuthContext,
+        table: dict[str, frozenset[str]] | None,
+        delegation_detail: str,
+    ) -> SentinelVerdict | None:
+        if table is not None and check_permission(
+            auth, tool_name, table, allow_on_miss=self._allow_on_miss
+        ):
+            return None
+        violations = (
+            Violation(
+                boundary="pre_call",
+                rule="permission_denied",
+                severity="error",
+                detail=(
+                    "Permission source unavailable; denied fail-closed"
+                    if table is None
+                    else f"User '{auth.user_id}' lacks permission for tool '{tool_name}'"
+                ),
+            ),
+        )
+        await self._log_audit(
+            boundary="pre_call",
+            user_id=auth.user_id,
+            org_id=auth.org_id,
+            team_id=auth.team_id,
+            tool_name=tool_name,
+            verdict="denied",
+            violations=violations,
+            policy_snapshot=self._policy_snapshot(table),
+            inputs_hash=_bounded_inputs_hash(args, self._argument_limits),
+            detail=delegation_detail,
+        )
+        return SentinelVerdict(allowed=False, violations=violations)
+
+    async def _deny_effect_approval(
+        self,
+        *,
+        tool_name: str,
+        args: dict[str, Any],
+        auth: AuthContext,
+        table: dict[str, frozenset[str]] | None,
+        delegation_detail: str,
+        effect_class: str | None,
+        approval_record: EffectApprovalRecord | Mapping[str, Any] | None,
+        autonomy_mode: str,
+        run_id: str | None,
+        grant_digest: str | None,
+    ) -> SentinelVerdict | None:
+        if effect_class is None:
+            return None
+        gate_decision = check_effect_approval_gate(
+            effect_class,
+            approval_record=approval_record,
+            autonomy_mode=autonomy_mode,
+            run_id=run_id,
+            grant_digest=grant_digest,
+        )
+        if not gate_decision.requires_hitl:
+            return None
+        violations = (
+            Violation(
+                boundary="pre_call",
+                rule="approval_required_effect",
+                severity="error",
+                detail=gate_decision.reason,
+            ),
+        )
+        await self._log_audit(
+            boundary="pre_call",
+            user_id=auth.user_id,
+            org_id=auth.org_id,
+            team_id=auth.team_id,
+            tool_name=tool_name,
+            verdict="denied",
+            violations=violations,
+            detail=_join_detail(delegation_detail, gate_decision.reason),
+            policy_snapshot=self._policy_snapshot(table),
+            inputs_hash=_bounded_inputs_hash(args, self._argument_limits),
+        )
+        if gate_decision.gate_event is not None:
+            await self._emit_gate_queued_event(
+                action=tool_name,
+                principal_id=auth.user_id,
+                gate_event=gate_decision.gate_event,
+            )
+        return SentinelVerdict(allowed=False, violations=violations)
+
+    async def _deny_argument_limits(
+        self,
+        *,
+        tool_name: str,
+        args: dict[str, Any],
+        auth: AuthContext,
+        table: dict[str, frozenset[str]] | None,
+        delegation_detail: str,
+    ) -> SentinelVerdict | None:
+        limit_violation = check_argument_limits(args, limits=self._argument_limits)
+        if limit_violation is None:
+            return None
+        violations = (limit_violation,)
+        await self._log_audit(
+            boundary="pre_call",
+            user_id=auth.user_id,
+            org_id=auth.org_id,
+            team_id=auth.team_id,
+            tool_name=tool_name,
+            verdict="denied",
+            violations=violations,
+            detail=_join_detail(delegation_detail, limit_violation.detail),
+            policy_snapshot=self._policy_snapshot(table),
+            inputs_hash="",
+        )
+        return SentinelVerdict(allowed=False, violations=violations)
+
     async def pre_call(
         self,
         tool_name: str,
         args: dict[str, Any],
         auth: AuthContext,
         schema: dict[str, Any],
+        *,
+        effect_class: str | None = None,
+        approval_record: EffectApprovalRecord | Mapping[str, Any] | None = None,
+        autonomy_mode: str = "autonomous",
+        run_id: str | None = None,
+        grant_digest: str | None = None,
     ) -> SentinelVerdict:
-        violations: list[Violation] = []
-
         table = await self._effective_table()
         delegation_detail = _delegation_detail(auth)
         expired = await self._deny_expired_delegation(
@@ -547,68 +737,50 @@ class Sentinel:
         )
         if expired is not None:
             return expired
-        if table is None or not check_permission(
-            auth, tool_name, table, allow_on_miss=self._allow_on_miss
-        ):
-            violations.append(
-                Violation(
-                    boundary="pre_call",
-                    rule="permission_denied",
-                    severity="error",
-                    detail=(
-                        "Permission source unavailable; denied fail-closed"
-                        if table is None
-                        else f"User '{auth.user_id}' lacks permission for tool '{tool_name}'"
-                    ),
-                )
-            )
-            verdict = SentinelVerdict(
-                allowed=False,
-                violations=tuple(violations),
-            )
-            await self._log_audit(
-                boundary="pre_call",
-                user_id=auth.user_id,
-                org_id=auth.org_id,
-                team_id=auth.team_id,
-                tool_name=tool_name,
-                verdict="denied",
-                violations=tuple(violations),
-                policy_snapshot=self._policy_snapshot(table),
-                inputs_hash=_bounded_inputs_hash(args, self._argument_limits),
-                detail=delegation_detail,
-            )
-            return verdict
 
-        limit_violation = check_argument_limits(args, limits=self._argument_limits)
-        if limit_violation is not None:
-            violations.append(limit_violation)
-            verdict = SentinelVerdict(allowed=False, violations=tuple(violations))
-            await self._log_audit(
-                boundary="pre_call",
-                user_id=auth.user_id,
-                org_id=auth.org_id,
-                team_id=auth.team_id,
-                tool_name=tool_name,
-                verdict="denied",
-                violations=tuple(violations),
-                detail=_join_detail(delegation_detail, limit_violation.detail),
-                policy_snapshot=self._policy_snapshot(table),
-                inputs_hash="",
-            )
-            return verdict
+        perm_denied = await self._deny_missing_permission(
+            tool_name=tool_name,
+            args=args,
+            auth=auth,
+            table=table,
+            delegation_detail=delegation_detail,
+        )
+        if perm_denied is not None:
+            return perm_denied
+
+        effect_denied = await self._deny_effect_approval(
+            tool_name=tool_name,
+            args=args,
+            auth=auth,
+            table=table,
+            delegation_detail=delegation_detail,
+            effect_class=effect_class,
+            approval_record=approval_record,
+            autonomy_mode=autonomy_mode,
+            run_id=run_id,
+            grant_digest=grant_digest,
+        )
+        if effect_denied is not None:
+            return effect_denied
+
+        limit_denied = await self._deny_argument_limits(
+            tool_name=tool_name,
+            args=args,
+            auth=auth,
+            table=table,
+            delegation_detail=delegation_detail,
+        )
+        if limit_denied is not None:
+            return limit_denied
 
         schema_verdict = validate_and_repair(args, schema)
-        if schema_verdict.violations:
-            violations.extend(schema_verdict.violations)
-
+        violations = tuple(schema_verdict.violations)
         verdict = SentinelVerdict(
             allowed=schema_verdict.allowed,
             repaired=schema_verdict.repaired,
             repaired_data=schema_verdict.repaired_data,
-            violations=tuple(violations),
+            violations=violations,
         )
-
         await self._log_audit(
             boundary="pre_call",
             user_id=auth.user_id,
@@ -616,7 +788,7 @@ class Sentinel:
             team_id=auth.team_id,
             tool_name=tool_name,
             verdict="allowed" if verdict.allowed else "denied",
-            violations=tuple(violations),
+            violations=violations,
             detail=_join_detail(
                 delegation_detail,
                 f"repaired={schema_verdict.repaired}" if schema_verdict.repaired else "",
@@ -625,7 +797,6 @@ class Sentinel:
             policy_snapshot=self._policy_snapshot(table),
             inputs_hash=hash_args(args),
         )
-
         return verdict
 
     async def post_call(
@@ -860,6 +1031,84 @@ class Sentinel:
             )
         except Exception:
             logger.error("Policy decision event append failed")
+
+    async def _enforce_authorize_effect_gate(
+        self,
+        *,
+        action: str,
+        principal: Principal,
+        tier: Tier,
+        policy_snapshot: str,
+        inputs_hash: str,
+        task_id: str | None,
+        effect_class: str | None,
+        approval_record: EffectApprovalRecord | Mapping[str, Any] | None,
+        autonomy_mode: str,
+        run_id: str | None,
+        grant_digest: str | None,
+    ) -> AuthzDecision | None:
+        if effect_class is None:
+            return None
+        gate_decision = check_effect_approval_gate(
+            effect_class,
+            approval_record=approval_record,
+            autonomy_mode=autonomy_mode,
+            run_id=run_id,
+            grant_digest=grant_digest,
+        )
+        if not gate_decision.requires_hitl:
+            return None
+        escalated_tier = Tier.ADMIN if tier == Tier.ADMIN else Tier.DELEGATED
+        requester_scope = principal.scopes[0] if principal.scopes else principal.id
+        gate_approver_scope = (
+            self._approver_graph.resolve(action, requester_scope)
+            if self._approver_graph is not None
+            else None
+        )
+        decision = AuthzDecision(
+            tier=escalated_tier,
+            authorized=False,
+            needs="admin" if escalated_tier == Tier.ADMIN else "delegated",
+            approver_scope=gate_approver_scope,
+            within_budget=True,
+            rlphd=None,
+            reason=gate_decision.reason,
+        )
+        recorded = await self._record_authorization(
+            action, principal, decision, policy_snapshot, inputs_hash, task_id=task_id
+        )
+        if gate_decision.gate_event is not None:
+            await self._emit_gate_queued_event(
+                action=action,
+                principal_id=principal.id,
+                gate_event=gate_decision.gate_event,
+            )
+        return recorded
+
+    async def _emit_gate_queued_event(
+        self,
+        *,
+        action: str,
+        principal_id: str,
+        gate_event: Mapping[str, Any],
+    ) -> None:
+        """Emit a canonical ``gate.queued`` event when a mandatory effect pauses for HITL."""
+        if self._event_log is None:
+            return
+        try:
+            await self._event_log.append(
+                "gate.queued",
+                entity_type="approval_gate",
+                entity_id=action,
+                source="maistro.security.sentinel",
+                payload={
+                    **dict(gate_event),
+                    "action": action,
+                    "principal_id": principal_id,
+                },
+            )
+        except Exception:
+            logger.error("Gate queued event append failed")
 
 
 def _detection_layer(verdict: WardenVerdict) -> str:

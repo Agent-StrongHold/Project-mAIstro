@@ -5,7 +5,11 @@ description: Reconcile repository delivery work against live acceptance evidence
 
 # Repository delivery planning
 
-Read `docs/planning/DELIVERY-PLAN-2026-09-27.md` and the target issue's latest
+Read the target GitHub issue (and its native sub-issues for slice work); use
+`docs/planning/epic-slice-issues-created.json` as a slug→issue index when needed.
+Do **not** commit `docs/planning/epic-*-slices.*` ledgers — slice decomposition
+belongs on GitHub as sub-issues (`tools/create_epic_slice_issues.py`). Read the
+target issue's latest
 owner decisions. #453 and the existing issue acceptance remain authoritative.
 Use this procedure within the existing orchestrator. Do not add a second
 scheduler, runtime, backlog database or autonomous closer.

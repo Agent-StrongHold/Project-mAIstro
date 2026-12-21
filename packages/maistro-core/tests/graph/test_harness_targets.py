@@ -9,6 +9,8 @@ with its required approval and audit entries. The store fixture follows
 
 from __future__ import annotations
 
+import inspect
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -509,3 +511,147 @@ async def test_the_provenance_survives_promotion(
     assert record["produced_by_run_id"] == "run-1234"
     assert record["targets"] == ["prompt"]
     assert record["base_version"] == 1
+
+
+async def test_harness_targets_mutation_contracts() -> None:
+    # L303 apply_harness_proposal keyword-only audit/approval
+    assert (
+        inspect.signature(apply_harness_proposal).parameters["audit"].kind
+        is inspect.Parameter.KEYWORD_ONLY
+    )
+
+    # L99/L100 standalone HarnessComponentTarget min_length=1 (1-char succeeds; "" fails)
+    t1 = HarnessComponentTarget(kind=HarnessTargetKind.PROMPT, locator="a", change_summary="b")
+    assert t1.locator == "a" and t1.change_summary == "b"
+    with pytest.raises(ValidationError):
+        HarnessComponentTarget(kind=HarnessTargetKind.PROMPT, locator="", change_summary="b")
+    with pytest.raises(ValidationError):
+        HarnessComponentTarget(kind=HarnessTargetKind.PROMPT, locator="a", change_summary="")
+
+    # L113/L114/L115/L120/L122/L126 exact Field constraints (min_length=1, ge=1)
+    for fname in ("proposal_id", "workspace_id", "template_id", "rationale", "produced_by_run_id"):
+        min_lens = [
+            m.min_length
+            for m in HarnessEvolutionProposal.model_fields[fname].metadata
+            if hasattr(m, "min_length")
+        ]
+        assert min_lens == [1], f"{fname} expected min_length=1, got {min_lens}"
+    ge_vals = [
+        m.ge
+        for m in HarnessEvolutionProposal.model_fields["base_version"].metadata
+        if hasattr(m, "ge")
+    ]
+    assert ge_vals == [1]
+
+    # 1-char strings & base_version=1 succeed (kills min_length=2), base_version=0 fails (kills ge=0)
+    p1 = HarnessEvolutionProposal(
+        proposal_id="p",
+        workspace_id="w",
+        template_id="t",
+        base_version=1,
+        targets=[t1],
+        rationale="r",
+        produced_by_run_id="x",
+    )
+    assert p1.workspace_id == "w" and p1.template_id == "t" and p1.produced_by_run_id == "x"
+    with pytest.raises(ValidationError):
+        HarnessEvolutionProposal(
+            proposal_id="p",
+            workspace_id="w",
+            template_id="t",
+            base_version=0,
+            targets=[t1],
+            rationale="r",
+            produced_by_run_id="x",
+        )
+
+    # L207 non-interned "active" succeeds (kills `is not`), and lifecycle < "active" ("a_draft") raises (kills `>`)
+    class _StubStore:
+        def __init__(self, tmpl: Any, vers: list[int]) -> None:
+            self._tmpl = tmpl
+            self._vers = vers
+            self.stored: list[GraphTemplate] = []
+
+        async def get(self, _tid: str, version: int | None = None) -> Any:
+            return self._tmpl
+
+        async def versions(self, _tid: str) -> list[int]:
+            return list(self._vers)
+
+        async def put(self, tmpl: GraphTemplate) -> None:
+            self.stored.append(tmpl)
+
+    active_non_interned = "".join(["act", "ive"])
+    base_ok = GraphTemplate(
+        template_id="t",
+        workspace_id="ws-z",
+        version=1,
+        lifecycle=active_non_interned,  # type: ignore[arg-type]
+        name="n",
+        description="d",
+        nodes=[Node(node_id="b_node", node_type="llm", config={})],
+        edges=[],
+    )
+    # L269 empty versions -> next_version == 1 (kills else 2 and else 0)
+    # L262 candidate topology < base topology ("a_node" < "b_node") succeeds (kills == -> <=)
+    stub_empty_vers = _StubStore(base_ok, [])
+    prop_topo_lt = HarnessEvolutionProposal(
+        proposal_id="p",
+        workspace_id="ws-z",
+        template_id="t",
+        base_version=1,
+        targets=[
+            HarnessComponentTarget(
+                kind=HarnessTargetKind.GRAPH_TOPOLOGY, locator="g", change_summary="rewire"
+            )
+        ],
+        rationale="r",
+        produced_by_run_id="x",
+        candidate_nodes=[Node(node_id="a_node", node_type="llm", config={})],
+        candidate_edges=[],
+    )
+    cand = await materialize_candidate(stub_empty_vers, prop_topo_lt)  # type: ignore[arg-type]
+    assert cand.version == 1
+
+    # L207 non-interned "active" on non-Pydantic base succeeds (kills `is not "active"`)
+    ns_active_base = SimpleNamespace(
+        template_id="t",
+        workspace_id="ws-z",
+        version=1,
+        lifecycle="".join(["act", "ive"]),
+        name="n",
+        description="d",
+        nodes=[Node(node_id="b_node", node_type="llm", config={})],
+        edges=[],
+        metadata={},
+    )
+    cand_ns = await materialize_candidate(_StubStore(ns_active_base, [1]), prop_topo_lt)  # type: ignore[arg-type]
+    assert cand_ns.version == 2
+
+    # L207 lifecycle < "active" raises HarnessTargetBaseNotActive (kills != -> >)
+    bad_lc_base = SimpleNamespace(
+        template_id="t",
+        workspace_id="ws-z",
+        version=1,
+        lifecycle="a_draft",
+        name="n",
+        description="d",
+        nodes=[],
+        edges=[],
+        metadata={},
+    )
+    with pytest.raises(HarnessTargetBaseNotActive):
+        await materialize_candidate(_StubStore(bad_lc_base, [1]), prop_topo_lt)  # type: ignore[arg-type]
+
+    # L253 base.workspace_id ("ws-z") > proposal.workspace_id ("ws-a") raises HarnessTargetScopeMismatch (kills != -> <)
+    prop_ws_lt = HarnessEvolutionProposal(
+        proposal_id="p",
+        workspace_id="ws-a",
+        template_id="t",
+        base_version=1,
+        targets=[t1],
+        rationale="r",
+        produced_by_run_id="x",
+    )
+    with pytest.raises(HarnessTargetScopeMismatch):
+        await materialize_candidate(_StubStore(base_ok, [1]), prop_ws_lt)  # type: ignore[arg-type]

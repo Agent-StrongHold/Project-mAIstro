@@ -9,7 +9,7 @@ Invocation results; and secrets never enter Invocation or event persistence.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import FrozenInstanceError, dataclass
 from typing import Any
 
 import pytest
@@ -17,6 +17,7 @@ import pytest
 from maistro.capabilities.binding import Binding, ResolvedBinding, ResolvedCapabilityProvider
 from maistro.capabilities.credential_routing import (
     CredentialBackedProvider,
+    CredentialConsumer,
     CredentialRouting,
 )
 from maistro.capabilities.effect_context import (
@@ -415,3 +416,23 @@ class TestCompositionSurface:
         )
 
         assert acquired.key_id == "key-a"
+
+    def test_protocol_and_dataclasses_preserve_properties_and_immutability(self):
+        assert isinstance(CredentialConsumer.credential_provider, property)
+
+        class _AttributedProvider(_CredentialUsingProvider):
+            extension_attribution = "ext.pkg/1.0"
+
+        provider = CredentialBackedProvider(
+            base=_AttributedProvider(),
+            credential=_record("key-a"),
+            workspace_id=WS,
+            project_id=PROJECT,
+        )
+        assert provider.extension_attribution == "ext.pkg/1.0"
+        with pytest.raises(FrozenInstanceError):
+            provider.workspace_id = "other"  # type: ignore[misc]
+
+        routing = CredentialRouting(router=CredentialRouter())
+        with pytest.raises(FrozenInstanceError):
+            routing.router = CredentialRouter()  # type: ignore[misc]

@@ -1,0 +1,980 @@
+[
+  {
+    "epic": 15,
+    "slug": "epic-15-d1-effect-path-adoption",
+    "issue": 2926,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2926"
+  },
+  {
+    "epic": 15,
+    "slug": "epic-15-d2-hive-agent-egress",
+    "issue": 2927,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2927"
+  },
+  {
+    "epic": 15,
+    "slug": "epic-15-d2-evaluator-probe-egress",
+    "issue": 2928,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2928"
+  },
+  {
+    "epic": 15,
+    "slug": "epic-15-direct-effect-ledger-closeout",
+    "issue": 2929,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2929"
+  },
+  {
+    "epic": 15,
+    "slug": "epic-15-model-egress-ledger-closeout",
+    "issue": 2930,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2930"
+  },
+  {
+    "epic": 15,
+    "slug": "epic-15-seam-closeout-verification",
+    "issue": 2931,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2931"
+  },
+  {
+    "epic": 20,
+    "slug": "epic-20-d1-task-queue-scheduling",
+    "issue": 2932,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2932"
+  },
+  {
+    "epic": 20,
+    "slug": "epic-20-d2-canvas-design-studio",
+    "issue": 2933,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2933"
+  },
+  {
+    "epic": 20,
+    "slug": "epic-20-d3-conductor-stability",
+    "issue": 2934,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2934"
+  },
+  {
+    "epic": 20,
+    "slug": "epic-20-d4-identity-provisioning",
+    "issue": 2935,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2935"
+  },
+  {
+    "epic": 20,
+    "slug": "epic-20-d5-product-truth-semantics",
+    "issue": 2936,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2936"
+  },
+  {
+    "epic": 22,
+    "slug": "m4b-scoped-retrieval-prohibition-rendering",
+    "issue": 2937,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2937"
+  },
+  {
+    "epic": 22,
+    "slug": "m4b-durable-learning-lifecycle-parity",
+    "issue": 2938,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2938"
+  },
+  {
+    "epic": 22,
+    "slug": "m4b-canonical-trial-evaluator",
+    "issue": 2939,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2939"
+  },
+  {
+    "epic": 22,
+    "slug": "m4b-gauntlet-promoter-production-wiring",
+    "issue": 2940,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2940"
+  },
+  {
+    "epic": 22,
+    "slug": "m4b-lifecycle-engine-wiring",
+    "issue": 2941,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2941"
+  },
+  {
+    "epic": 22,
+    "slug": "m4b-measured-effect-promotion-traceability",
+    "issue": 2942,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2942"
+  },
+  {
+    "epic": 22,
+    "slug": "m4b-epic-closeout-evidence",
+    "issue": 2943,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2943"
+  },
+  {
+    "epic": 27,
+    "slug": "turing-canonical-goal-persistence",
+    "issue": 2944,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2944"
+  },
+  {
+    "epic": 27,
+    "slug": "turing-canonical-event-sensing",
+    "issue": 2945,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2945"
+  },
+  {
+    "epic": 27,
+    "slug": "turing-governed-capability-egress",
+    "issue": 2946,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2946"
+  },
+  {
+    "epic": 27,
+    "slug": "turing-endogenous-task-proposals",
+    "issue": 2947,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2947"
+  },
+  {
+    "epic": 27,
+    "slug": "turing-activation-budget-sandbox-controls",
+    "issue": 2948,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2948"
+  },
+  {
+    "epic": 27,
+    "slug": "turing-gate-c-acceptance-certification",
+    "issue": 2949,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2949"
+  },
+  {
+    "epic": 552,
+    "slug": "rsi-activation-contract",
+    "issue": 2950,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2950"
+  },
+  {
+    "epic": 552,
+    "slug": "rsi-canonical-containment",
+    "issue": 2951,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2951"
+  },
+  {
+    "epic": 552,
+    "slug": "rsi-canonical-work-consumer",
+    "issue": 2952,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2952"
+  },
+  {
+    "epic": 552,
+    "slug": "rsi-trusted-evaluation",
+    "issue": 2953,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2953"
+  },
+  {
+    "epic": 552,
+    "slug": "rsi-governed-promotion",
+    "issue": 2954,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2954"
+  },
+  {
+    "epic": 552,
+    "slug": "rsi-evidence-backed-export",
+    "issue": 2955,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2955"
+  },
+  {
+    "epic": 552,
+    "slug": "rsi-governed-reenable",
+    "issue": 2956,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2956"
+  },
+  {
+    "epic": 789,
+    "slug": "design-process-contract",
+    "issue": 2957,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2957"
+  },
+  {
+    "epic": 789,
+    "slug": "rubric-ontology-eval-spine",
+    "issue": 2958,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2958"
+  },
+  {
+    "epic": 789,
+    "slug": "domain-packs-hitl-fence",
+    "issue": 2959,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2959"
+  },
+  {
+    "epic": 789,
+    "slug": "public-proof-lineage",
+    "issue": 2960,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2960"
+  },
+  {
+    "epic": 789,
+    "slug": "eval-consumer-map-closeout",
+    "issue": 2961,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2961"
+  },
+  {
+    "epic": 878,
+    "slug": "m8-research-contract-compliance-audit",
+    "issue": 2962,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2962"
+  },
+  {
+    "epic": 878,
+    "slug": "m8-verification-assurance-closeout",
+    "issue": 2963,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2963"
+  },
+  {
+    "epic": 878,
+    "slug": "m8-routing-inference-closeout",
+    "issue": 2964,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2964"
+  },
+  {
+    "epic": 878,
+    "slug": "m8-cognition-families-closeout",
+    "issue": 2965,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2965"
+  },
+  {
+    "epic": 878,
+    "slug": "m8-emerging-directions-disposition",
+    "issue": 2966,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2966"
+  },
+  {
+    "epic": 878,
+    "slug": "m8-milestone-reconciliation-closeout",
+    "issue": 2967,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2967"
+  },
+  {
+    "epic": 880,
+    "slug": "m8a-leaf-evidence-ledger",
+    "issue": 2968,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2968"
+  },
+  {
+    "epic": 880,
+    "slug": "m8a-baseline-remeasurement",
+    "issue": 2969,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2969"
+  },
+  {
+    "epic": 880,
+    "slug": "m8a-assurance-matrix-synthesis",
+    "issue": 2970,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2970"
+  },
+  {
+    "epic": 880,
+    "slug": "m8a-finding-owner-routing",
+    "issue": 2971,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2971"
+  },
+  {
+    "epic": 880,
+    "slug": "m8a-graduation-transfer",
+    "issue": 2972,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2972"
+  },
+  {
+    "epic": 880,
+    "slug": "m8a-next-evidence-queue",
+    "issue": 2973,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2973"
+  },
+  {
+    "epic": 880,
+    "slug": "m8a-epic-closeout",
+    "issue": 2974,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2974"
+  },
+  {
+    "epic": 905,
+    "slug": "invocation-replay-telemetry",
+    "issue": 2975,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2975"
+  },
+  {
+    "epic": 905,
+    "slug": "fleet-benchmark-real-infrastructure",
+    "issue": 2976,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2976"
+  },
+  {
+    "epic": 905,
+    "slug": "caching-batching-governed-experiment",
+    "issue": 2977,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2977"
+  },
+  {
+    "epic": 905,
+    "slug": "gpu-marketplace-hardware-validation",
+    "issue": 2978,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2978"
+  },
+  {
+    "epic": 905,
+    "slug": "unleafed-directions-disposition",
+    "issue": 2979,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2979"
+  },
+  {
+    "epic": 905,
+    "slug": "epic-905-closeout-rollup",
+    "issue": 2980,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2980"
+  },
+  {
+    "epic": 906,
+    "slug": "taint-provenance-labels",
+    "issue": 2981,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2981"
+  },
+  {
+    "epic": 906,
+    "slug": "capability-attenuation-delegation",
+    "issue": 2982,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2982"
+  },
+  {
+    "epic": 906,
+    "slug": "indirect-injection-persistence",
+    "issue": 2983,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2983"
+  },
+  {
+    "epic": 906,
+    "slug": "trust-aware-context-assembly",
+    "issue": 2984,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2984"
+  },
+  {
+    "epic": 906,
+    "slug": "semantic-exfiltration-detection",
+    "issue": 2985,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2985"
+  },
+  {
+    "epic": 906,
+    "slug": "security-labels-graph-events",
+    "issue": 2986,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2986"
+  },
+  {
+    "epic": 906,
+    "slug": "data-use-without-disclosure",
+    "issue": 2987,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2987"
+  },
+  {
+    "epic": 906,
+    "slug": "epic-disposition-closeout",
+    "issue": 2988,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2988"
+  },
+  {
+    "epic": 908,
+    "slug": "self-write-guardrail-invariants",
+    "issue": 2989,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2989"
+  },
+  {
+    "epic": 908,
+    "slug": "capability-profile-experiment",
+    "issue": 2990,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2990"
+  },
+  {
+    "epic": 908,
+    "slug": "self-facts-dynamics-separation",
+    "issue": 2991,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2991"
+  },
+  {
+    "epic": 908,
+    "slug": "self-model-calibration-reuse",
+    "issue": 2992,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2992"
+  },
+  {
+    "epic": 908,
+    "slug": "strategy-preference-governed",
+    "issue": 2993,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2993"
+  },
+  {
+    "epic": 909,
+    "slug": "m8j-projection-boundary-repair",
+    "issue": 2994,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2994"
+  },
+  {
+    "epic": 909,
+    "slug": "m8j-instrument-contract",
+    "issue": 2995,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2995"
+  },
+  {
+    "epic": 909,
+    "slug": "m8j-hitl-interaction-pattern-leaves",
+    "issue": 2996,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2996"
+  },
+  {
+    "epic": 909,
+    "slug": "m8j-supervision-surface-leaves",
+    "issue": 2997,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2997"
+  },
+  {
+    "epic": 909,
+    "slug": "m8j-generative-ui-a2ui-prototype-comparison",
+    "issue": 2998,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2998"
+  },
+  {
+    "epic": 909,
+    "slug": "m8j-confidence-presentation-leaf",
+    "issue": 2999,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/2999"
+  },
+  {
+    "epic": 909,
+    "slug": "m8j-attention-policy-and-epic-closeout",
+    "issue": 3000,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3000"
+  },
+  {
+    "epic": 911,
+    "slug": "evolutionary-graph-prompt-search",
+    "issue": 3001,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3001"
+  },
+  {
+    "epic": 911,
+    "slug": "bayesian-blackbox-optimization",
+    "issue": 3002,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3002"
+  },
+  {
+    "epic": 911,
+    "slug": "program-prompt-synthesis",
+    "issue": 3003,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3003"
+  },
+  {
+    "epic": 911,
+    "slug": "rl-preference-optimization",
+    "issue": 3004,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3004"
+  },
+  {
+    "epic": 911,
+    "slug": "multi-objective-archive-novelty-search",
+    "issue": 3005,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3005"
+  },
+  {
+    "epic": 911,
+    "slug": "search-tool-delegation-policies",
+    "issue": 3006,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3006"
+  },
+  {
+    "epic": 911,
+    "slug": "transfer-across-task-families",
+    "issue": 3007,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3007"
+  },
+  {
+    "epic": 912,
+    "slug": "m8m-harness-baseline",
+    "issue": 3008,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3008"
+  },
+  {
+    "epic": 912,
+    "slug": "m8m-stopping-rules",
+    "issue": 3009,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3009"
+  },
+  {
+    "epic": 912,
+    "slug": "m8m-ensemble-aggregation",
+    "issue": 3010,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3010"
+  },
+  {
+    "epic": 912,
+    "slug": "m8m-topology-head-to-head",
+    "issue": 3011,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3011"
+  },
+  {
+    "epic": 912,
+    "slug": "m8m-hierarchy-depth",
+    "issue": 3012,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3012"
+  },
+  {
+    "epic": 912,
+    "slug": "m8m-composition-selection-context",
+    "issue": 3013,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3013"
+  },
+  {
+    "epic": 912,
+    "slug": "m8m-dispositions-closeout",
+    "issue": 3014,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3014"
+  },
+  {
+    "epic": 938,
+    "slug": "epic-938-acceptance-evidence",
+    "issue": 3015,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3015"
+  },
+  {
+    "epic": 938,
+    "slug": "ext-sdk-contract-version-drift-guard",
+    "issue": 3016,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3016"
+  },
+  {
+    "epic": 938,
+    "slug": "ext-sdk-published-wheel-smoke",
+    "issue": 3017,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3017"
+  },
+  {
+    "epic": 938,
+    "slug": "ext-sdk-public-surface-snapshot",
+    "issue": 3018,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3018"
+  },
+  {
+    "epic": 938,
+    "slug": "epic-938-closure-proof",
+    "issue": 3019,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3019"
+  },
+  {
+    "epic": 939,
+    "slug": "durable-lifecycle-state-store",
+    "issue": 3020,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3020"
+  },
+  {
+    "epic": 939,
+    "slug": "publisher-key-rotation",
+    "issue": 3021,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3021"
+  },
+  {
+    "epic": 939,
+    "slug": "public-catalog-support",
+    "issue": 3022,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3022"
+  },
+  {
+    "epic": 939,
+    "slug": "registry-admin-surface",
+    "issue": 3023,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3023"
+  },
+  {
+    "epic": 939,
+    "slug": "lifecycle-reproof-closeout",
+    "issue": 3024,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3024"
+  },
+  {
+    "epic": 940,
+    "slug": "m9c-resolution-lock-closeout",
+    "issue": 3025,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3025"
+  },
+  {
+    "epic": 940,
+    "slug": "m9c-negotiation-deprecation-closeout",
+    "issue": 3026,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3026"
+  },
+  {
+    "epic": 940,
+    "slug": "m9c-upgrade-preflight-closeout",
+    "issue": 3027,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3027"
+  },
+  {
+    "epic": 940,
+    "slug": "m9c-private-import-boundary-proof",
+    "issue": 3028,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3028"
+  },
+  {
+    "epic": 940,
+    "slug": "m9c-lifecycle-proof-compat-stages",
+    "issue": 3029,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3029"
+  },
+  {
+    "epic": 940,
+    "slug": "m9c-epic-convergence",
+    "issue": 3030,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3030"
+  },
+  {
+    "epic": 942,
+    "slug": "conformance-report-provenance",
+    "issue": 3031,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3031"
+  },
+  {
+    "epic": 942,
+    "slug": "harness-family-plugins-m9e",
+    "issue": 3032,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3032"
+  },
+  {
+    "epic": 942,
+    "slug": "real-backend-conformance-legs",
+    "issue": 3033,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3033"
+  },
+  {
+    "epic": 942,
+    "slug": "scaffold-m9e-sdk-templates",
+    "issue": 3034,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3034"
+  },
+  {
+    "epic": 942,
+    "slug": "out-of-tree-install-proof",
+    "issue": 3035,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3035"
+  },
+  {
+    "epic": 942,
+    "slug": "sdk-authoring-docs-adr-closeout",
+    "issue": 3036,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3036"
+  },
+  {
+    "epic": 943,
+    "slug": "pack-lifecycle-installable-identity",
+    "issue": 3037,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3037"
+  },
+  {
+    "epic": 943,
+    "slug": "pack-upgrade-lineage-schema-preflight",
+    "issue": 3038,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3038"
+  },
+  {
+    "epic": 943,
+    "slug": "pack-lifecycle-durable-store",
+    "issue": 3039,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3039"
+  },
+  {
+    "epic": 943,
+    "slug": "pack-governed-http-surface",
+    "issue": 3040,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3040"
+  },
+  {
+    "epic": 943,
+    "slug": "pack-removal-historical-provenance",
+    "issue": 3041,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3041"
+  },
+  {
+    "epic": 943,
+    "slug": "m9f-adr-and-two-pack-proof",
+    "issue": 3042,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3042"
+  },
+  {
+    "epic": 944,
+    "slug": "m9g-governance-admission-wiring",
+    "issue": 3043,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3043"
+  },
+  {
+    "epic": 944,
+    "slug": "m9g-delegation-escalation-guard",
+    "issue": 3044,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3044"
+  },
+  {
+    "epic": 944,
+    "slug": "m9g-security-evidence-seam",
+    "issue": 3045,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3045"
+  },
+  {
+    "epic": 944,
+    "slug": "m9g-epic-closeout-proof",
+    "issue": 3046,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3046"
+  },
+  {
+    "epic": 945,
+    "slug": "publish-ext-harness",
+    "issue": 3047,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3047"
+  },
+  {
+    "epic": 945,
+    "slug": "manifest-schema-single-authority",
+    "issue": 3048,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3048"
+  },
+  {
+    "epic": 945,
+    "slug": "certification-interop",
+    "issue": 3049,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3049"
+  },
+  {
+    "epic": 945,
+    "slug": "family-conformance-suites",
+    "issue": 3050,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3050"
+  },
+  {
+    "epic": 945,
+    "slug": "gallery-family-completeness",
+    "issue": 3051,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3051"
+  },
+  {
+    "epic": 945,
+    "slug": "compatibility-matrix-runner",
+    "issue": 3052,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3052"
+  },
+  {
+    "epic": 945,
+    "slug": "ext-dev-docs-ci-recipe",
+    "issue": 3053,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3053"
+  },
+  {
+    "epic": 946,
+    "slug": "m9i1-extension-attribution-seams",
+    "issue": 3054,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3054"
+  },
+  {
+    "epic": 946,
+    "slug": "m9i3-extension-health-postgres-durability",
+    "issue": 3055,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3055"
+  },
+  {
+    "epic": 946,
+    "slug": "m9i-epic-closeout-proof",
+    "issue": 3056,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3056"
+  },
+  {
+    "epic": 946,
+    "slug": "m9i2-extension-metering-postgres-parity",
+    "issue": 3057,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3057"
+  },
+  {
+    "epic": 948,
+    "slug": "gallery-driven-lifecycle-proof",
+    "issue": 3058,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3058"
+  },
+  {
+    "epic": 948,
+    "slug": "provider-ui-canonical-execution",
+    "issue": 3059,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3059"
+  },
+  {
+    "epic": 948,
+    "slug": "public-catalog-contract",
+    "issue": 3060,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3060"
+  },
+  {
+    "epic": 948,
+    "slug": "activation-restart-durability",
+    "issue": 3061,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3061"
+  },
+  {
+    "epic": 948,
+    "slug": "lifecycle-proof-closeout",
+    "issue": 3062,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3062"
+  },
+  {
+    "epic": 948,
+    "slug": "clean-install-repro-docs",
+    "issue": 3063,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3063"
+  },
+  {
+    "epic": 2703,
+    "slug": "unify-external-interaction-authority",
+    "issue": 3064,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3064"
+  },
+  {
+    "epic": 2703,
+    "slug": "verified-non-member-access-and-assurance",
+    "issue": 3065,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3065"
+  },
+  {
+    "epic": 2703,
+    "slug": "governed-invitation-email-delivery",
+    "issue": 3066,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3066"
+  },
+  {
+    "epic": 2703,
+    "slug": "external-surface-resolution-path",
+    "issue": 3067,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3067"
+  },
+  {
+    "epic": 2703,
+    "slug": "canonical-contract-adoption-and-management-continuity",
+    "issue": 3068,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3068"
+  },
+  {
+    "epic": 2703,
+    "slug": "external-interaction-production-certification",
+    "issue": 3069,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3069"
+  },
+  {
+    "epic": 2704,
+    "slug": "m7-decision-ratification-closure",
+    "issue": 3070,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3070"
+  },
+  {
+    "epic": 2704,
+    "slug": "progressive-conversion-external-principal",
+    "issue": 3071,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3071"
+  },
+  {
+    "epic": 2704,
+    "slug": "cross-service-settlement-conformance",
+    "issue": 3072,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3072"
+  },
+  {
+    "epic": 2704,
+    "slug": "adoption-funnel-production-certification",
+    "issue": 3073,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3073"
+  },
+  {
+    "epic": 2888,
+    "slug": "lightning-node-decision-and-adr-reactivation",
+    "issue": 3074,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3074"
+  },
+  {
+    "epic": 2888,
+    "slug": "lightning-seed-derivation-path",
+    "issue": 3075,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3075"
+  },
+  {
+    "epic": 2888,
+    "slug": "lightning-node-infra-opt-in-service",
+    "issue": 3076,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3076"
+  },
+  {
+    "epic": 2888,
+    "slug": "channel-liquidity-policy",
+    "issue": 3077,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3077"
+  },
+  {
+    "epic": 2888,
+    "slug": "keysend-send-receive-transport",
+    "issue": 3078,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3078"
+  },
+  {
+    "epic": 2888,
+    "slug": "adr-027-friend-handshake-transport",
+    "issue": 3079,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3079"
+  },
+  {
+    "epic": 2888,
+    "slug": "signet-end-to-end-certification",
+    "issue": 3080,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3080"
+  },
+  {
+    "epic": 2889,
+    "slug": "wallet-balance-model",
+    "issue": 3081,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3081"
+  },
+  {
+    "epic": 2889,
+    "slug": "subagent-wallet-spawn",
+    "issue": 3082,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3082"
+  },
+  {
+    "epic": 2889,
+    "slug": "admission-balance-gate",
+    "issue": 3083,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3083"
+  },
+  {
+    "epic": 2889,
+    "slug": "revocation-cascade",
+    "issue": 3084,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3084"
+  },
+  {
+    "epic": 2889,
+    "slug": "settlement-reconciliation",
+    "issue": 3085,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3085"
+  },
+  {
+    "epic": 2889,
+    "slug": "credit-exchange-loop",
+    "issue": 3086,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3086"
+  },
+  {
+    "epic": 2889,
+    "slug": "platform-fee-conductor-wallet",
+    "issue": 3087,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3087"
+  },
+  {
+    "epic": 908,
+    "slug": "epic-disposition-closeout",
+    "issue": 3089,
+    "url": "https://github.com/Agent-StrongHold/Project-mAIstro/issues/3089"
+  }
+]

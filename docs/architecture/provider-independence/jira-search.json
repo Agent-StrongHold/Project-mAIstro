@@ -1,0 +1,23 @@
+{
+  "profile": "read.v1",
+  "capability": "work.search",
+  "method": "GET",
+  "path": [
+    "rest",
+    "api",
+    "2",
+    "search"
+  ],
+  "query": {
+    "jql": {
+      "input": "query",
+      "type": "string"
+    },
+    "maxResults": {
+      "input": "limit",
+      "type": "positive_integer"
+    }
+  },
+  "items": "/issues",
+  "max_bytes": 524288
+}

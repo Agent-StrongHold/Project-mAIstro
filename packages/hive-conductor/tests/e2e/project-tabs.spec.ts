@@ -101,6 +101,9 @@ async function createProject(
  * resolved. The strip's Root tab is the Workspace's canonical anchor. */
 async function openWorkspaceTabs(page: Page, workspace: WorkspaceRef): Promise<void> {
   await page.goto("/home");
+  const switcher = page.getByTestId("workspace-switcher-btn");
+  await expect(switcher).toBeVisible({ timeout: 15000 });
+  await switcher.click();
   const workspaces = page.getByRole("tablist", { name: "Workspaces" });
   await expect(workspaces).toBeVisible({ timeout: 15000 });
   await workspaces.getByRole("tab", { name: workspace.name, exact: true }).click();
@@ -153,7 +156,8 @@ test.describe("Canonical Project tabs (#2553)", () => {
     await expect(page.getByRole("heading", { name: "Browser Alpha" })).toBeVisible();
 
     // Rename in place: same id, new name — the tab and the URL survive.
-    await page.getByRole("button", { name: "Rename Browser Alpha" }).click();
+    await page.getByRole("button", { name: "Project actions for Browser Alpha" }).click();
+    await page.getByRole("menuitem", { name: "Rename project", exact: true }).click();
     await page.getByLabel("Project name").fill("Browser Alpha Renamed");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Browser Alpha Renamed" })).toBeVisible({
