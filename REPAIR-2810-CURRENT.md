@@ -1,5 +1,29 @@
 # Issue #2810 repair checkpoint
 
+## Current assigned round — starting HEAD 2e000ddd55a37b710fab968f0b5c5d81ced52435
+
+Frozen scope: issue #2810, supplied dispatch snapshot and check-0..4 logs; no remote refresh, GitHub mutation, production/test changes or ledger edits. Initial worktree clean. This entry supersedes earlier round validation counts below, not their acceptance evidence.
+
+Executed first-hand (all exit 0; logs in job directory `9fbd4b1aecc14df699fae99ac08f0de3`):
+- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: 1256 reviewed identities / 1256 findings, unclassified 0. No unbanked identity to repair.
+- `uv run python scripts/check-security-inventory.py`: 70 paths, 26 inventory rows, 2 counted claims OK.
+- `uv run python scripts/check_enumerations.py`: no new enumeration gaps.
+- `uv run python scripts/check-frontend-typed-client.py`: no new declarations or raw fetches.
+- `uv run pytest packages/hive-conductor/backend/tests/test_voice_live_sessions.py packages/hive-conductor/backend/tests/test_csp.py -x -q`: 68 passed; pytest configuration/dependency deprecation warnings only.
+- `node --test packages/hive-conductor/frontend/tests/voice-live-transport.test.mjs`: 7 passed.
+- `uv run ruff check .` and `uv run ruff format --check .`: passed.
+- Supplied check-0..4 logs inspected: dependency sync, lint, format, 68 tests and suite inventory (5856 identities, zero duplicates) passed. Inventory not rerun in this round; no tests changed, so no inventory delta is required.
+
+Acceptance checked against production source, not only earlier claims:
+- AC1 **UNVERIFIED / semantic conflict**: `VoiceLiveControls.tsx:135-151` sends finalized text through canonical chat, then calls `speakReply`; `voiceLiveTransport.ts:205-210,232-245,367-389` instructs a TTS relay, cancels native replies, and reads canonical assistant text. This preserves the single execution authority but does not prove the requested native-duplex mode (the issue explicitly distinguishes chained transcription + TTS). No consented real-provider two-turn/barge-in/mode-switch walkthrough or authorized-artifact comparison executed.
+- AC2 **UNVERIFIED in full**: `backend/services/voice_live.py:611-681` exposes distributions and event counters; passing tests use doubles. No paired task/device/browser reports or real provider metering collected. Local playback-stop timing is not acoustic interruption latency.
+- AC3 **partial deterministic evidence only**: passing backend/transport tests cover implemented isolation and lifecycle races, not actual wire-level outgoing audio after mute/end, the complete device/browser/revocation/late-completion matrix or preservation of working edit and draft. Full criterion remains **UNVERIFIED**.
+- AC4 **UNVERIFIED**: `docs/adr/ADR-121226-9f2e-voice-live-native-audio-composer-mode.md:6,116-135` remains Proposed and explicitly leaves real-provider, paired reports, privacy verification and owner ratification outstanding. Accepted ADR-082826-51b9 containment and ADR-083026-5fab turn identity remain authoritative; no alternate execution/authorization path introduced.
+
+Gate C on final candidate remains **UNVERIFIED**. Supplied status is `in_progress`, not an actionable failure. Workflow `.github/workflows/gate-c.yml:58-66,168` deletes installer state and tears down volumes; it was inspected, not executed against this non-disposable worktree/shared environment. No gate was weakened. An initially guessed ADR filename was not found; skipped it and resolved/read the actual `ADR-083026-5fab-a-session-turn-is-appended-at-most-once.md`.
+
+Disposition: **NEEDS-DEEP-REVIEW**, not merge-ready. No reproduced scanner failure warrants speculative code or ledger edits. Owner/architecture must reconcile native duplex versus canonical-text read-back without a competing execution authority, supply real-provider/device/privacy evidence and review graduation. Run canonical Gate C on the handoff SHA in a disposable runner. Progress: checked 1 issue; done 0 graduation; skipped 0 issues; errors 0 validation commands. Only this validation record changes in the worktree; retrospective belongs exclusively in the job directory.
+
 Snapshot: issue #2810 only; assigned branch/worktree at starting HEAD 0c8223bd433f6c7738fbb664fb091bece9fb155a. Incoming tree clean. Process the supplied dispatch-context.json and check-0..4.log only; do not refresh GitHub lists. Scope: validate named gate failures, inspect live-audio production paths/tests and acceptance, repair only evidence-backed defects. No shared service teardown or policy/ADR ratification by worker.
 
 Ambiguity: dispatch says Gate C in_progress and requests ledger repair but supplies no current failing identity. Run exact gate before deciding whether any amendment is warranted. Prior acceptance claims are unverified until inspected in this attempt.
