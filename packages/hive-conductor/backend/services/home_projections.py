@@ -521,6 +521,133 @@ async def _run_widget(user_id: str, workspace_id: str, resource_id: str) -> dict
     return detail
 
 
+class _ProjectScopeUnavailable(RuntimeError):
+    """The canonical Project scope store cannot answer right now."""
+
+
+class _HostProjectUnauthorized(PermissionError):
+    """The caller does not hold the host Project (#1150's scoped denial).
+
+    Missing, foreign-Workspace, and revoked Projects answer identically, so
+    a denial never confirms that a Project id exists.
+    """
+
+
+async def _project_widget_authorization(
+    user_id: str, workspace_id: str, project_id: str
+) -> set[str]:
+    """The host Project's authorized ancestry, for one Project-host widget read.
+
+    This is the canonical `maistro.projects` scope tree's own decision (#1150),
+    through the same one store the composition routes authorize the host
+    Project with — never a second policy. The acting principal is carried, so a
+    Project the caller does not hold (missing, foreign, or revoked) resolves to
+    the scoped denial instead of an ancestry, and the caller learns nothing
+    about whether the id exists. Downward-only resource visibility is the scope
+    tree's own contract (`visible_resources`: owned by the target or its
+    ancestors), so the returned id set — the host and its ancestors — is
+    exactly the projects whose canonical resources a widget on this host may
+    bind, indirect references included.
+
+    Raises `_ProjectScopeUnavailable` when the store cannot answer; raises
+    `_HostProjectUnauthorized` for the scoped denial. Both must fail the read
+    closed before any canonical reader is dispatched.
+    """
+    from services.maistro_projects_scope import project_scope_store_or_unavailable
+
+    store = project_scope_store_or_unavailable()
+    if store is None:
+        raise _ProjectScopeUnavailable("the canonical Project scope store is unavailable")
+    from maistro.projects.scope import ProjectScopeDenied
+
+    try:
+        lineage = await store.lineage(project_id, principal_id=user_id)
+    except ProjectScopeDenied as exc:
+        raise _HostProjectUnauthorized(str(exc) or "Project not found") from None
+    except KeyError:  # ProjectNotFound: only without a principal, but fail closed
+        raise _HostProjectUnauthorized("Project not found") from None
+    if not lineage or str(lineage[-1].workspace_id or "") != workspace_id:
+        # The host must be the caller's Project *in this Workspace*: an
+        # ancestry that resolves elsewhere answers the same scoped denial.
+        raise _HostProjectUnauthorized("Project not found")
+    return {str(project.project_id) for project in lineage}
+
+
+def _project_refusal(
+    workspace_id: str,
+    project_id: str,
+    resource_type: str,
+    resource_id: str,
+    *,
+    status: str,
+    reason: str,
+) -> dict[str, Any]:
+    """The fail-closed body for a Project-host read that cannot be authorized."""
+    return {
+        "workspace_id": workspace_id,
+        "project_id": project_id,
+        "resource_type": resource_type,
+        "resource_id": resource_id,
+        "status": status,
+        "reason": reason,
+        "data": None,
+    }
+
+
+async def _project_host_gate(
+    user_id: str,
+    workspace_id: str,
+    project_id: str,
+    resource_type: str,
+    resource_id: str,
+) -> tuple[set[str] | None, dict[str, Any] | None]:
+    """Resolve a Project-host read's authorization before anything is read.
+
+    Returns the authorized ancestry when the host is held; otherwise a
+    fail-closed refusal body — `unavailable` when the canonical scope store
+    cannot answer, `denied` (the #1150 no-oracle shape) when the caller does
+    not hold the host Project. Missing, foreign and revoked hosts answer
+    identically."""
+    try:
+        lineage_ids = await _project_widget_authorization(user_id, workspace_id, project_id)
+    except _ProjectScopeUnavailable:
+        return None, _project_refusal(
+            workspace_id,
+            project_id,
+            resource_type,
+            resource_id,
+            status="unavailable",
+            reason="the canonical Project scope store is unavailable",
+        )
+    except _HostProjectUnauthorized:
+        return None, _project_refusal(
+            workspace_id,
+            project_id,
+            resource_type,
+            resource_id,
+            status="denied",
+            reason="the host Project is not authorized for this caller",
+        )
+    return lineage_ids, None
+
+
+def _resource_in_host_scope(data: dict[str, Any], lineage_ids: set[str]) -> bool:
+    """Whether one canonical read may render on a Project host (#3148).
+
+    Goal and Run rows carry the canonical Project the ontology binds them to
+    (`project_goal`; a Run is admitted into one Project scope, and projection
+    rows are stamped with it at admission). A Project widget may show a
+    resource whose owning Project is the host or one of its ancestors — the
+    scope tree's downward-only visibility, so indirect references through the
+    ancestry resolve — never a sibling's or another Workspace's resource. A
+    read with no canonical Project binding (backlog items and every other
+    Workspace-scoped type) answers as it always has: its Workspace check is
+    the canonical scope it has.
+    """
+    bound = str(data.get("project_id") or "")
+    return not bound or bound in lineage_ids
+
+
 #: The closed dispatch table. A widget instance binds a canonical resource
 #: TYPE, and this table — not a URL from the instance's config, not a
 #: model-selected endpoint — decides which canonical service answers. Adding
@@ -539,6 +666,7 @@ async def widget_data(
     *,
     resource_type: str,
     resource_id: str,
+    project_id: str | None = None,
 ) -> dict[str, Any]:
     """One bound widget instance's data, read from its canonical service.
 
@@ -555,6 +683,16 @@ async def widget_data(
       (#2555 extracts those widgets); honest, not a stand-in row.
 
     Membership is checked before any read, like `list_projections`.
+
+    With `project_id`, this is a Project-host read (#3148): before any
+    canonical reader is dispatched, the host Project's authorized ancestry is
+    resolved through the canonical scope tree (`#1150`) — an unauthorized or
+    unanswerable host fails the read closed with no data and no reader call —
+    and the answer a reader returns must carry a Project binding inside that
+    ancestry (`_resource_in_host_scope`), so a widget on one Project can never
+    render a sibling Project's or another Workspace's project-scoped resource
+    even though the caller is a member of the whole Workspace. Without
+    `project_id` the read stays the Workspace-wide Home contract.
     """
     if await workspace_authority.visible_view(user_id, workspace_id) is None:
         return {
@@ -565,6 +703,13 @@ async def widget_data(
             "reason": "missing or not visible to this caller",
             "data": None,
         }
+    lineage_ids: set[str] | None = None
+    if project_id is not None:
+        lineage_ids, refusal = await _project_host_gate(
+            user_id, workspace_id, project_id, resource_type, resource_id
+        )
+        if refusal is not None:
+            return refusal
     reader = _WIDGET_READERS.get(resource_type)
     if reader is None:
         return {
@@ -591,6 +736,16 @@ async def widget_data(
             "reason": f"{type(exc).__name__} while reading {resource_type}",
             "data": None,
         }
+    if (
+        data is not None
+        and lineage_ids is not None
+        and not _resource_in_host_scope(data, lineage_ids)
+    ):
+        # The workspace-authorized read answered with a Project-scoped row
+        # outside the host's ancestry: refuse before anything is returned, the
+        # same no-oracle shape a missing id gets. Nothing is written back, so
+        # the caller learns only that this binding is not theirs to render.
+        data = None
     if data is None:
         return {
             "workspace_id": workspace_id,
