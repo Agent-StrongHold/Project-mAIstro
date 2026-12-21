@@ -85,6 +85,72 @@ GRADUATE / INCUBATE / REJECT / WATCH.
   beyond what graph-level optimization signals already capture, and can it
   avoid becoming a second, ungoverned promotion path (it must ride
   `maistro.governance.promotion`)?
+
+  **Executed experiment — slice #2993, `packages/maistro-core/tests/graph/`
+  `test_m8i_strategy_preference_governed.py` (research instrumentation, no
+  product code; machinery validation on a deterministic seeded fixture, not
+  evidence about real agents).** The prototype persists intent-class →
+  strategy preferences through exactly one write path: the producer Run →
+  NodeRun → Attempt triple must be complete, the shipped
+  `OutcomeEvidenceGauntlet` must accept the evidence (min 6 uses declared
+  over the shipped floor of 3, ≥ 0.6 success rate, measured confidence), and
+  the record is minted by `PromotionContract.promote` under
+  `PromotionScope.ROUTING_CONFIG` — every governed fence applies (evidence,
+  own-constitution, self-approval, staleness, no-op, reversal-aware
+  resolution), proven by negative tests that each refusal leaves no
+  preference and no ledger row. Measured at matched budget (same runs,
+  exploration quota, promotion cadence) against the shipped baseline —
+  optimization-cycle `OptimizationSignal`s (per-role success rate minus
+  bottleneck score) plus `VariantSelector` variant learning, whose chosen
+  variant genuinely shifts outcomes:
+
+  - stationary phase: the governed arm beats the baseline on realized
+    success (93 vs 91 of 144), selection accuracy against the fixture's true
+    best shape (89 vs 62 of 144), and oracle regret (29.75 vs 37.69) — the
+    persistent record survives the cycle boundary the baseline re-estimates
+    across; the success margin is modest because the exploration quota and
+    variant penalty bound it, while the accuracy margin is the real signal;
+  - poisoning surface: 27 promotion attempts over a campaign → 4 promotions,
+    23 refusals (13 no-op re-declarations, 10 gauntlet refusals) — the
+    governed path is a gate, not a rubber stamp, and a preference that
+    cannot pass promotion never becomes one;
+  - stale-belief risk (drift phase: the best shape of one intent class
+    flips): the preference-only arm loses even to the plain baseline (67 vs
+    73 of 108) by following its outdated record; the governed arm recovers
+    to 74 — fresh optimizer signals contradict the stale record (the
+    per-role success rate alone masks the collapse; the bottleneck score is
+    what sees it), fresh signals steer under a bounded lease, and the
+    governed path re-promotes the challenger once its trailing evidence
+    clears the gauntlet. The rigidity cost is real and paid, not hand-waved:
+    the governed arm only matches, not beats, the baseline post-drift,
+    because a stale preference starves its own challengers' evidence and the
+    contradiction check needs the stale shape's samples to stay alive
+    (monitored by the exploration quota); an all-time evidence view would
+    have locked the stale preference in forever — the trailing application
+    window is what keeps the governed path revisable;
+  - six-dimension read: planning/delegation improvement — measured above;
+    calibration — the gauntlet thresholds plus the declared min-6-uses
+    promotion policy gate thin evidence (a 3-use promotion was observed
+    steering a wrong shape and was the reason for the stricter floor);
+    stale-belief risk — quantified above; poisoning risk — producer triple,
+    gauntlet, contract fences, all negative-tested; storage cost — one
+    promoted record per intent class (O(#intents) ledger rows, append-only);
+    explainability — every live preference resolves to a `PromotionRecord`
+    with evidence Run ids, named approval policy and authority, and the
+    contract's reversal path.
+
+  Leaf disposition: **INCUBATE.** The mechanism is real, governable, and
+  measurably better than the shipped signals alone on fixtures, at a
+  characterized stale-belief cost; but no real intent-class outcome corpus
+  exists in this repository's deterministic CI, so production adoption is
+  not executed here. INCUBATE conditions: (1) a real corpus of intent-class
+  → shape outcomes harvested from canonical Runs through the governed path
+  (never a parallel store), (2) the fresh-signal override/lease policy
+  re-declared against production optimizer cadences by the governance/graph
+  owners, (3) adoption lands as a `ROUTING_CONFIG`-family store behind
+  `maistro.governance.promotion` (ADR-100126-a9c4) — never as a second
+  promotion path. REJECT condition: a real-corpus replication that loses to
+  the cycle-signal baseline at matched budget retires the prototype.
 - **F. Self-model decay and contradiction handling — exists (for learnings
   and the user model; not for a self-model).** The learnings lifecycle ships
   reinforcement, weakening, contradiction records with unresolved-pair
@@ -169,19 +235,24 @@ Negative findings are first-class results (initiative guardrail 3).
 
 ## Record
 
-This note reports no experiment. No self-model, capability profile, or
-calibration method has been evidenced against a canonical MAIstro seam under
-the epic's comparison dimensions. What exists today — outcome accounting,
+Family E (slice #2993) carries one executed experiment — the governed
+strategy-preference prototype measured against the shipped signals on a
+deterministic fixture (machinery validation, INCUBATE disposition above). No
+self-model, capability profile, or calibration method has been evidenced
+against a canonical MAIstro seam with real-agent data: families A–D and F–H
+remain unprobed at this head. What exists today — outcome accounting,
 variant-level success learning, learnings dynamics, the write-authority gate,
-the user model — is prior substrate, not an M8-I result. This change adds no
-product code, no flag, and no store.
+the user model — is prior substrate, not an M8-I result. No product code, no
+flag, and no store ships from this note.
 
 ## Disposition
 
 WATCH at epic level. The eight leaf questions above end individually in
-GRADUATE / INCUBATE / REJECT / WATCH; any GRADUATE result routes production
-adoption to the persistent-Agent, memory, and governance owners — through
-`maistro.governance.promotion` for anything promotion-shaped, and only after
-ADR-070426-9f47's guardrails land for anything self-write-shaped. A self-model
+GRADUATE / INCUBATE / REJECT / WATCH — family E now ends INCUBATE (slice
+#2993, conditions above); the rest carry no executed disposition yet. Any
+GRADUATE result routes production adoption to the persistent-Agent, memory,
+and governance owners — through `maistro.governance.promotion` for anything
+promotion-shaped, and only after ADR-070426-9f47's guardrails land for
+anything self-write-shaped. A self-model
 can never authorize its own activation, and the epic is done when every leaf
 carries a documented disposition.
