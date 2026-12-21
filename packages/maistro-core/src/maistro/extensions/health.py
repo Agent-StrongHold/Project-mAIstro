@@ -57,8 +57,8 @@ from typing import Protocol, runtime_checkable
 
 from maistro.extensions.compatibility import (
     CompatibilityReport,
-    _range_satisfied,
     evaluate_platform_compatibility,
+    range_satisfied,
 )
 from maistro.extensions.store import ExtensionStore
 from maistro.extensions.types import (
@@ -470,7 +470,7 @@ def dependency_readiness(
                 f"missing dependency: {dependency.extension_id} "
                 f"(range {dependency.range_spec}) is not active in this scope"
             )
-        elif not _range_satisfied(dependency.range_spec, installed):
+        elif not range_satisfied(dependency.range_spec, installed):
             failures.append(
                 f"dependency conflict: {dependency.extension_id} is active at "
                 f"{installed}, which does not satisfy {dependency.range_spec}"

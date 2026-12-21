@@ -1090,6 +1090,8 @@ _VULTURE_WHITELIST = (
     CompositionLayout._bounded_unique,
     CompositionRecord._shape_revision,
     WidgetRegistration._shape_widget_id,
+    WidgetRegistration._shape_publisher,
+    WidgetRegistration._shape_permissions,
     WidgetRegistration._shape_title,
     WidgetRegistration._shape_extension_id,
     WidgetRegistration._shape_version,

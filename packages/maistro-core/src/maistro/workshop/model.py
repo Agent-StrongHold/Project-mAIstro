@@ -86,6 +86,17 @@ _INSTANCE_ID_RE = re.compile(r"^wi-[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
 _RESOURCE_ID_RE = re.compile(r"^[^\s\x00-\x1f\x7f]{1,256}$")
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
+#: The manifest pipeline's publisher grammar, mirrored here so a registration
+#: can only carry publisher identity that inspection would admit. Pinned
+#: equal to ``maistro.extensions.manifest._PUBLISHER_RE`` by test, so neither
+#: side can drift from the identity contract.
+_PUBLISHER_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+
+#: The manifest pipeline's permission-token grammar, mirrored for the same
+#: reason; the manifest inspector remains the gate that decides which tokens
+#: an operator saw.
+_PERMISSION_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
+
 
 # ---------------------------------------------------------------------------
 # Errors — every way a Workshop operation refuses, each with its own name.
@@ -159,6 +170,18 @@ class TemplateRejected(WorkshopError):
     Malformed envelope, unknown fields, bad ids, unparseable versions, missing
     required packages and widget ids the registry does not govern are all
     refusals here — an import that cannot be governed is never admitted.
+    """
+
+
+class RequiredPackageUnmet(TemplateRejected):
+    """A template's ``required_packages`` cannot be met by trusted local
+    installations.
+
+    The package the pattern names is not installed, or is installed at a
+    version outside the declared range. The import refuses before any
+    mutation: installing or upgrading a package is an explicit, operator-shown
+    act — an import never runs package code, never installs anything, and
+    never materializes a pattern whose packages it cannot name honestly.
     """
 
 
@@ -359,6 +382,7 @@ def version_sort_key(version: str) -> tuple[int, int, int]:
 UNAVAILABLE_REASONS: tuple[str, ...] = (
     "unknown_widget",
     "host_mismatch",
+    "version_mismatch",
 )
 
 
@@ -368,7 +392,12 @@ class WidgetRegistration(BaseModel):
     ``source_sha256`` anchors the registration to the exact manifest snapshot
     that declared it, so a restarted process can tell "the same package
     re-registered" from "the package changed what it declares" — the latter
-    must surface to the operator, never silently overwrite.
+    must surface to the operator, never silently overwrite. ``publisher`` and
+    ``permissions`` ride the same snapshot, so a resolution carries the
+    package identity and the permissions the operator was shown without a
+    second lookup; the installation state itself stays the extensions
+    service's authority — a registration exists only because the host mounted
+    that package.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -379,12 +408,43 @@ class WidgetRegistration(BaseModel):
     extension_id: str
     version: str
     source_sha256: str
+    #: The package identity behind this widget, exactly as the inspected
+    #: manifest snapshot attests it. ``None`` only for a durable row written
+    #: before identity rode the registration — a legacy read-back, never a
+    #: freshly populated registration, which always carries the manifest's
+    #: publisher.
+    publisher: str | None = None
+    #: The permissions the operator was shown for the owning package, exactly
+    #: as the inspected manifest snapshot declares them. Empty only for the
+    #: same legacy rows.
+    permissions: tuple[str, ...] = ()
 
     @field_validator("widget_id")
     @classmethod
     def _shape_widget_id(cls, value: str) -> str:
         if not _ID_RE.fullmatch(value):
             raise ValueError(f"widget id {value!r} is not a registry id")
+        return value
+
+    @field_validator("publisher")
+    @classmethod
+    def _shape_publisher(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if _PUBLISHER_RE.match(value) is None:
+            raise ValueError(f"publisher {value!r} is not a manifest publisher id")
+        return value
+
+    @field_validator("permissions")
+    @classmethod
+    def _shape_permissions(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        seen: set[str] = set()
+        for permission in value:
+            if _PERMISSION_RE.match(permission) is None:
+                raise ValueError(f"permission token {permission!r} is not a manifest permission")
+            if permission in seen:
+                raise ValueError(f"duplicate permission: {permission!r}")
+            seen.add(permission)
         return value
 
     @field_validator("title")
@@ -432,7 +492,7 @@ class WidgetResolution(BaseModel):
 
     widget_id: str
     available: bool
-    reason: Literal["unknown_widget", "host_mismatch"] | None = None
+    reason: Literal["unknown_widget", "host_mismatch", "version_mismatch"] | None = None
     registration: WidgetRegistration | None = None
 
     @model_validator(mode="after")
@@ -487,6 +547,8 @@ class Worksurface(BaseModel):
 
     id: str
     title: str
+    # Legacy templates materialize Home; other surfaces must name their host.
+    host: HostSurface = "home"
     widgets: list[str] = Field(default_factory=list)
     adaptive_slots: int = Field(default=0, ge=0, le=MAX_REGIONS)
 

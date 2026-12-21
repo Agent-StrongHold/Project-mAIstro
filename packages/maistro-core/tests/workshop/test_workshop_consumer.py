@@ -25,12 +25,13 @@ import pytest
 
 from maistro.extensions.manifest import inspect_manifest
 from maistro.workshop.exporter import WorkspaceTemplateExporter
-from maistro.workshop.importer import WorkspaceTemplateImporter
+from maistro.workshop.importer import WorkspaceTemplateImporter, canonical_document_bytes
 from maistro.workshop.model import (
     CompositionLayout,
     CompositionScope,
     PackageRequirement,
     PinnedRegionWriteError,
+    RequiredPackageUnmet,
     TemplateRejected,
     WidgetInstance,
     WidgetNotAvailable,
@@ -47,7 +48,12 @@ from maistro.workshop.runtime import WorkshopCompositionRuntime
 from maistro.workshop.stores import InMemoryWorkspaceLayoutStore, InMemoryWorkspaceTemplateStore
 
 
-def _manifest_bytes(extension_id: str, widgets: list[dict[str, str]]) -> bytes:
+def _manifest_bytes(
+    extension_id: str,
+    widgets: list[dict[str, str]],
+    *,
+    permissions: list[str] | None = None,
+) -> bytes:
     document = {
         "manifest_version": 1,
         "id": extension_id,
@@ -55,7 +61,7 @@ def _manifest_bytes(extension_id: str, widgets: list[dict[str, str]]) -> bytes:
         "version": "1.0.0",
         "publisher": "acme",
         "api_version": "1.0.0",
-        "permissions": [],
+        "permissions": permissions or [],
         "entry_points": [{"name": "plugin", "module": "acme_plugin.main", "attribute": "PLUGIN"}],
         "artifact": {"sha256": hashlib.sha256(b"payload").hexdigest(), "size": 7},
         "ui": {"widgets": widgets},
@@ -313,10 +319,12 @@ def test_template_import_export_round_trip_is_byte_stable(
             regions=[WidgetInstance(id="wi-1", widget_id="acme_catalog_picker")]
         ),
     )
-    from maistro.workshop.importer import canonical_document_bytes
-
     document = canonical_document_bytes(template)
-    result = asyncio.run(importer.import_workspace(document, workspace_id="ws-1"))
+    result = asyncio.run(
+        importer.import_workspace(
+            document, workspace_id="ws-1", installed_packages={"acme.catalog": "1.4.2"}
+        )
+    )
     assert result.template_id == "plant_shop"
     assert result.revision == 1
     exported = asyncio.run(exporter.export_workspace("plant_shop", workspace_id="ws-1"))
@@ -336,11 +344,161 @@ def test_import_refuses_a_pattern_naming_ungoverned_widget_ids(
         version="1.0.0",
         worksurfaces=[Worksurface(id="s", title="S", widgets=["never_mounted"])],
     )
-    from maistro.workshop.importer import canonical_document_bytes
-
     document = canonical_document_bytes(template)
     with pytest.raises(TemplateRejected, match="never_mounted"):
-        asyncio.run(importer.import_workspace(document, workspace_id="ws-1"))
+        asyncio.run(importer.import_workspace(document, workspace_id="ws-1", installed_packages={}))
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-121326-2861/AC-1")
+def test_registration_carries_the_manifest_identity(
+    registry: InMemoryWidgetRegistry, runtime: WorkshopCompositionRuntime
+) -> None:
+    """A resolution rides the package identity the operator was shown (#3153)."""
+    mounted = inspect_manifest(
+        _manifest_bytes(
+            "acme.catalog",
+            [{"id": "acme_catalog_picker", "host": "home", "title": "Catalog picker"}],
+            permissions=["ui.render", "data.read"],
+        )
+    )
+    asyncio.run(populate_widget_registry(registry, [mounted]))
+    resolution = asyncio.run(runtime.resolve_widget("acme_catalog_picker", host="home"))
+    assert resolution.available
+    assert resolution.registration is not None
+    assert resolution.registration.publisher == "acme"
+    assert resolution.registration.permissions == ("ui.render", "data.read")
+    assert resolution.registration.extension_id == "acme.catalog"
+    assert resolution.registration.version == "1.0.0"
+    assert resolution.registration.source_sha256 == mounted.source_sha256
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-121326-2861/AC-1")
+def test_import_refuses_a_required_package_that_is_not_installed(
+    registry: InMemoryWidgetRegistry, runtime: WorkshopCompositionRuntime
+) -> None:
+    """An uninstalled package refuses before any mutation; nothing auto-runs."""
+    templates = InMemoryWorkspaceTemplateStore()
+    importer = WorkspaceTemplateImporter(templates, runtime, registry)
+    mounted = inspect_manifest(
+        _manifest_bytes(
+            "acme.catalog",
+            [{"id": "acme_catalog_picker", "host": "home", "title": "Catalog picker"}],
+        )
+    )
+    asyncio.run(populate_widget_registry(registry, [mounted]))
+    template = WorkspaceTemplate(
+        template_id="plant_shop",
+        name="Plant shop",
+        version="1.0.0",
+        required_packages=[PackageRequirement(package_id="acme.catalog", range_spec="^1.0.0")],
+        worksurfaces=[Worksurface(id="catalog", title="Catalog", widgets=["acme_catalog_picker"])],
+    )
+    document = canonical_document_bytes(template)
+    with pytest.raises(RequiredPackageUnmet, match="not installed"):
+        asyncio.run(importer.import_workspace(document, workspace_id="ws-1", installed_packages={}))
+    assert asyncio.run(templates.get_template("plant_shop")) is None
+    record = asyncio.run(
+        runtime.load_composition(CompositionScope(host="home", workspace_id="ws-1"))
+    )
+    assert record.revision == 0
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-121326-2861/AC-1")
+def test_import_refuses_a_required_package_installed_out_of_range(
+    registry: InMemoryWidgetRegistry, runtime: WorkshopCompositionRuntime
+) -> None:
+    """An installed version outside the declared range refuses, both named."""
+    templates = InMemoryWorkspaceTemplateStore()
+    importer = WorkspaceTemplateImporter(templates, runtime, registry)
+    mounted = inspect_manifest(
+        _manifest_bytes(
+            "acme.catalog",
+            [{"id": "acme_catalog_picker", "host": "home", "title": "Catalog picker"}],
+        )
+    )
+    asyncio.run(populate_widget_registry(registry, [mounted]))
+    template = WorkspaceTemplate(
+        template_id="plant_shop",
+        name="Plant shop",
+        version="1.0.0",
+        required_packages=[PackageRequirement(package_id="acme.catalog", range_spec="^1.0.0")],
+        worksurfaces=[Worksurface(id="catalog", title="Catalog", widgets=["acme_catalog_picker"])],
+    )
+    document = canonical_document_bytes(template)
+    for installed_version in ("0.9.0", "2.0.0"):
+        with pytest.raises(RequiredPackageUnmet, match=installed_version):
+            asyncio.run(
+                importer.import_workspace(
+                    document,
+                    workspace_id="ws-1",
+                    installed_packages={"acme.catalog": installed_version},
+                )
+            )
+    assert asyncio.run(templates.get_template("plant_shop")) is None
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-121326-2861/AC-1")
+def test_import_refuses_a_required_package_range_outside_the_grammar(
+    registry: InMemoryWidgetRegistry, runtime: WorkshopCompositionRuntime
+) -> None:
+    """A range the contract does not define is ungenuine, never lenient."""
+    templates = InMemoryWorkspaceTemplateStore()
+    importer = WorkspaceTemplateImporter(templates, runtime, registry)
+    template = WorkspaceTemplate(
+        template_id="fuzzy_range",
+        name="Fuzzy",
+        version="1.0.0",
+        required_packages=[PackageRequirement(package_id="acme.catalog", range_spec="~1.0.0")],
+    )
+    document = canonical_document_bytes(template)
+    with pytest.raises(RequiredPackageUnmet, match="genuine"):
+        asyncio.run(
+            importer.import_workspace(
+                document,
+                workspace_id="ws-1",
+                installed_packages={"acme.catalog": "1.0.5"},
+            )
+        )
+    assert asyncio.run(templates.get_template("fuzzy_range")) is None
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-121326-2861/AC-1")
+def test_import_accepts_a_required_package_range_it_satisfies(
+    registry: InMemoryWidgetRegistry, runtime: WorkshopCompositionRuntime
+) -> None:
+    """A met requirement imports: the honest "compatible" answer is yes."""
+    templates = InMemoryWorkspaceTemplateStore()
+    importer = WorkspaceTemplateImporter(templates, runtime, registry)
+    mounted = inspect_manifest(
+        _manifest_bytes(
+            "acme.catalog",
+            [{"id": "acme_catalog_picker", "host": "home", "title": "Catalog picker"}],
+        )
+    )
+    asyncio.run(populate_widget_registry(registry, [mounted]))
+    template = WorkspaceTemplate(
+        template_id="plant_shop",
+        name="Plant shop",
+        version="1.0.0",
+        required_packages=[
+            PackageRequirement(package_id="acme.catalog", range_spec="^1.0.0"),
+            PackageRequirement(package_id="acme.canvas", range_spec="*"),
+        ],
+    )
+    document = canonical_document_bytes(template)
+    result = asyncio.run(
+        importer.import_workspace(
+            document,
+            workspace_id="ws-1",
+            installed_packages={"acme.catalog": "1.4.2", "acme.canvas": "0.0.1"},
+        )
+    )
+    assert result.template_id == "plant_shop"
 
 
 @pytest.mark.contract("boundary")
