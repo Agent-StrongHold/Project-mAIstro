@@ -225,7 +225,7 @@ services; each boundary lands on the canonical entities and seams that already e
 | `ProjectAgent` | **New** | contextual manifestation — `agent_id + project_id` with a durable instance identifier that never establishes independent ownership; v1: the single member's personal PersistentAgent manifested in the project; reuses `canonical_project_memberships` + project tables (facts in §3.1) |
 | Execution Lease (agent reconciliation ownership) | **New lease kind** | follows the canonical lease-and-fencing discipline already decided for Attempt execution |
 | Resource Reservation | **New** | canonical resource authority (§10.6); follows the same twin-store discipline |
-| Delegation | Merged to `develop` (unsigned) | `WorkshopAgentGrant` — workspace-scoped, unsigned, revocable at admission and resume (PR #2900); the signed capability chain is the W1 hardening (#3242, ADR-121426-c8e1 pending) |
+| Delegation | Merged to `develop` (unsigned) | `WorkshopAgentGrant` — workspace-scoped, unsigned, revocable at admission and resume (PR #2900); the signed capability chain is the W1 hardening (#3242, ADR-121426-c8e1, Accepted 2026-12-21, lands with PR #3244) |
 
 A new entity is justified only when no canonical entity can express the semantics (the same
 test note E applies to responsibilities, §9.2). Nothing in this specification authorizes a
@@ -250,7 +250,7 @@ have independent lifecycles. The identity concepts:
 | Agent Session | Interaction context: conversation and loop state | Conversation lifetime | `AgentSession` (`maistro/agent_session/`) |
 | Cognitive State | Beliefs, memories and learned behavior | Durable | existing memory machinery (§5); no new store family by default |
 | Execution Lease | Exclusive reconciliation ownership | Seconds or minutes | new lease kind under the canonical lease-and-fencing discipline |
-| Delegation | Bounded execution authority | Revocable today at admission and resume; expiry-bound once W1 lands | `WorkshopAgentGrant` (merged via PR #2900: unsigned, workspace-scoped); signed chain = W1 (#3242), ADR-121426-c8e1 pending |
+| Delegation | Bounded execution authority | Revocable today at admission and resume; expiry-bound once W1 lands | `WorkshopAgentGrant` (merged via PR #2900: unsigned, workspace-scoped); signed chain = W1 (#3242), ADR-121426-c8e1, Accepted 2026-12-21, lands with PR #3244 |
 | Agent Worker | Temporary compute | Execution lifetime | no durable identity; never a state owner |
 
 `PersistentAgent` is the durable intelligence identity: `{id, org_id, owner{type:
