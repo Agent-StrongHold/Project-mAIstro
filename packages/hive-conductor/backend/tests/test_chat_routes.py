@@ -10,6 +10,7 @@ endpoints through the M0 conversational-only route boundary.
 from __future__ import annotations
 
 import asyncio
+import json
 import pathlib
 import sys
 from typing import Any
@@ -340,7 +341,9 @@ def test_stream_demotes_caller_provided_system_message(authed_client: Any, monke
     assert req.messages[2]["content"] == "hello"
 
 
-def test_stream_swallows_llm_exception_as_done_event(authed_client: Any, monkeypatch) -> None:
+def test_stream_reports_llm_exception_as_a_typed_failed_terminal_frame(
+    authed_client: Any, monkeypatch
+) -> None:
     class FailingLLM:
         async def complete(self, req):
             raise RuntimeError("boom")
@@ -354,4 +357,12 @@ def test_stream_swallows_llm_exception_as_done_event(authed_client: Any, monkeyp
     ) as r:
         assert r.status_code == 200
         body = "".join(r.iter_text())
-    assert "Error: RuntimeError" in body
+    # #3144: the failure is a typed terminal status — the provider detail
+    # stays in the Run's classification, and nothing rides in as an answer.
+    (frame,) = [
+        json.loads(line[len("data: ") :]) for line in body.splitlines() if line.startswith("data: ")
+    ]
+    assert frame["type"] == "done"
+    assert frame["status"] == "failed"
+    assert frame["error"] == "internal_error"
+    assert not frame.get("content")
