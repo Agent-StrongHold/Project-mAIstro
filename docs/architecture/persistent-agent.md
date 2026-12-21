@@ -27,6 +27,9 @@ least one acceptance criterion in §16; every acceptance criterion traces to exa
 section. Each requirement is stated exactly once in this document; other passages reference it
 rather than restating it.
 
+v1 is the cutover path (M1–M3) and covers single-member projects only; shared projects are
+post-v1 (§13), and nothing in v1 may preclude them.
+
 ### 0.2 Recommended, pending owner confirmation
 
 The following are recorded as recommendations awaiting owner confirmation. They are specified
@@ -38,10 +41,8 @@ promotes them to unqualified normative status.
 | Global memory promotion eligibility rules | §6.3 | Ratifies the explicit classification gate and the user-visible promotion audit log |
 | Hierarchical Bayesian learning (two levels first) | §11.3 | Ratifies system → project as the initial hierarchy and the evidence-density bar for more levels |
 | Cross-project sharing semantics | §6.5 | Ratifies sharing as an explicit, scoped, audited operation only |
-| Shared-project membership semantics | §13 | Ratifies project-scoped memory shared among members; personal global memory never exposed |
 | Milestone placement (M1–M5, later research) | §15.2 | Locks the milestone assignments as proposed |
 | Post-cutover communication channels | §12.3 | Ratifies that only the Workshop adapter exists before cutover; all other adapters are post-cutover |
-| Multi-agent shared projects (CUT-40 / AC-51) | §13 | Ratifies the project-scope arbiter and the human-confirmation rule for autonomous structural changes |
 
 ### 0.3 What this document supersedes
 
@@ -63,6 +64,12 @@ decides a matter, this document references it and does not restate its content. 
 ADR is still `Proposed` (decided, not yet ratified), §18 records that status; the contract here
 follows the decision as recorded.
 
+**Decided (owner, 2026-12-21 — normative).** A shared project has one persistent agent shared
+among all members — a project-owned `ProjectAgent` — not one agent per member's personal
+agent; members' personal agents interact with it as counterparties. Shared projects are not
+in v1, and nothing in v1 may preclude them. The identity rules live in §3, the memory rule in
+§4, and the post-v1 section is §13.
+
 ---
 
 ## 1. Principles
@@ -73,7 +80,7 @@ requirements.
 | # | Principle (normative form) | Expanded in |
 |---|---|---|
 | P1 | There MUST be exactly one personal persistent agent per user. | §3 |
-| P2 | There MUST be exactly one contextually scoped agent instance per user–project relationship. | §3, §4 |
+| P2 | There MUST be exactly one agent per project. In v1 every project has exactly one member (its owner) and its ProjectAgent is realized as that member's personal agent manifested in the project — and only then may it bind that member's personal-global scope. | §3, §4 |
 | P3 | Intelligence MAY be shared as machinery, but project knowledge MUST be isolated: shared implementations, independently scoped cognitive state. | §4, §8 |
 | P4 | Execution authority MUST be explicit, bounded and revocable. | §10.3 |
 | P5 | Learning MUST be continuous without uncontrolled behavioral modification. | §5, §6, §8, §11 |
@@ -158,10 +165,10 @@ services; each boundary lands on the canonical entities and seams that already e
 | Linear-TS decision heads | Exists | `maistro/decisions/` (per-user, per-`DecisionFamily` posterior heads; refit cadence) |
 | Goal reconciliation | Exists | `maistro/goals/reconciliation/` (`GoalReconciler` wake path; run outcomes never transition goals) |
 | `PersonalAgent` | **New** | one per `User`; follows the `UserStore` twin pattern (Protocol + in-memory reference + PG/SQLite twins + one conformance suite) |
-| `ProjectAgentInstance` | **New** | one per user–project; same twin pattern; scoped manifestation of the personal agent |
+| `ProjectAgent` | **New** | one per project (v1: realized as the single member's personal agent manifested in the project); same twin pattern; never typed as (PersonalAgent, Project) |
 | Execution Lease (agent reconciliation ownership) | **New lease kind** | follows the canonical lease-and-fencing discipline already decided for Attempt execution |
 | Resource Reservation | **New** | canonical resource authority (§10.6); follows the same twin-store discipline |
-| Delegation (signed capability chain) | Intended seam | the #2882 delegable-principal work — **not yet merged**; §10.3 and W0 track its landing |
+| Delegation (signed capability chain) | Merged to `develop` | the #2882 delegable-principal work — merged to `develop` via PR #2900, not yet in this branch (PR #3196); §10.3 and W0 track the develop sync |
 
 A new entity is justified only when no canonical entity can express the semantics (the same
 test note E applies to responsibilities, §9.2). Nothing in this specification authorizes a
@@ -181,19 +188,34 @@ have independent lifecycles. The eight logical concepts:
 |---|---|---|---|
 | User | Identity and ownership | Account lifetime | canonical `User` (`maistro/users/`) |
 | Personal Agent | Persistent intelligence and user model | User lifetime | `PersonalAgent` (new, twin-store pattern) |
-| Project Agent Instance | Scoped manifestation of the personal agent | Project membership lifetime | `ProjectAgentInstance` (new, twin-store pattern) |
+| ProjectAgent | Project-owned agent: project-scoped memory, goals, skills and authority | Project lifetime | `ProjectAgent` (new, twin-store pattern) |
 | Agent Session | Interaction context: conversation and loop state | Conversation lifetime | `AgentSession` (`maistro/agent_session/`) |
 | Cognitive State | Beliefs, memories and learned behavior | Durable | existing memory machinery (§5); no new store family by default |
 | Execution Lease | Exclusive reconciliation ownership | Seconds or minutes | new lease kind under the canonical lease-and-fencing discipline |
-| Delegation | Bounded execution authority | Revocable, expiry-bound | #2882 signed capability chain (intended seam, not yet merged) |
+| Delegation | Bounded execution authority | Revocable, expiry-bound | #2882 signed capability chain (merged to `develop` via PR #2900; not yet in this branch) |
 | Agent Worker | Temporary compute | Execution lifetime | no durable identity; never a state owner |
 
-A project agent instance is not a separate personality by default: it inherits the personal
-agent's general behavior and adapts it to its project. Specialized subordinate agents MAY have
-independent roles, instructions and cognitive profiles, and MUST NOT automatically inherit the
-personal agent's entire memory.
+A ProjectAgent is first-class: own identity, project-scoped memory, goals, skills and
+authority, and a lifetime equal to the project's — never typed as (PersonalAgent, Project).
+In v1 every project has exactly one member (its owner) and its ProjectAgent is realized as
+that member's personal agent manifested in the project — and only then may it bind that
+member's personal-global scope (§4.1). Non-preclusion rules for the post-v1 shared-project
+model (§13):
 
-Satisfies: AC-26 (inheritance is authorized-only).
+- Project-scoped memory, goals, skills and authority MUST be keyed by project, never by
+  (user, project).
+- Project↔User MUST be modeled as membership (v1 cardinality exactly one: the owner), not a
+  bare owner column. Where current schemas are owner-only, reconciling them to membership
+  is a W1 item — a recorded gap, not a statement of the target model.
+- Every inbound interaction with a ProjectAgent MUST carry an authenticated principal,
+  membership and delegation — never assume the principal is human or the owner. Post-v1,
+  members' personal agents interact with a shared ProjectAgent as counterparties through
+  this same principal-based channel.
+
+Specialized subordinate agents MAY have independent roles, instructions and cognitive
+profiles, and MUST NOT automatically inherit the personal agent's entire memory.
+
+Satisfies: AC-26.
 
 ### 3.2 AgentSession, narrowed
 
@@ -210,11 +232,11 @@ append-only; every record hangs off a real session and the canonical `User`.
 - Opening a conversation MUST NOT create a new persistent agent.
 - Changing models MUST NOT reset accumulated intelligence.
 - Multiple sessions MUST be able to interact with the same durable agent.
-- Project instances MUST be able to hibernate without losing cognitive continuity.
-- Shared projects MUST NOT expose one member's personal global memory to another member
-  (§13).
-- Identity is durable state, not a process: an inactive instance consumes minimal resources
-  and resumes on an authorized event (§12.6).
+- Project agents MUST be able to hibernate without losing cognitive continuity.
+- A multi-member project's ProjectAgent MUST NOT hold any member's personal-global scope
+  (§4.1, §13).
+- Identity is durable state, not a process: an inactive ProjectAgent consumes minimal
+  resources and resumes on an authorized event (§12.6).
 
 Satisfies: AC-15, AC-25, AC-36, AC-38, AC-50.
 
@@ -224,7 +246,7 @@ Satisfies: AC-15, AC-25, AC-36, AC-38, AC-50.
 
 ### 4.1 Four scopes
 
-The effective knowledge available to a project instance consists of four scopes:
+The effective knowledge available to a ProjectAgent consists of four scopes:
 
 | Scope | Contents |
 |---|---|
@@ -238,15 +260,21 @@ M_effective = M_system ∪ M_global ∪ M_project ∪ M_session
 ```
 
 Sibling project memory is not included. The personal agent MUST NOT read project memory
-(§6.4); a project instance MUST NOT read sibling project memory; no scope boundary is
-crossable by relevance, activation, or inference — only by the governed promotion and sharing
+(§6.4); a ProjectAgent MUST NOT read sibling project memory; no scope boundary is crossable
+by relevance, activation, or inference — only by the governed promotion and sharing
 operations (§6).
+
+Personal-global memory binds to a session **principal** (a user), never to a project: a
+multi-member project's ProjectAgent MUST NOT hold any member's personal-global scope. In v1
+every project has exactly one member (its owner) and its ProjectAgent is realized as that
+member's personal agent manifested in the project — only then may it bind that member's
+personal-global scope (P2).
 
 ### 4.2 Scope-first retrieval
 
 Every retrieval MUST apply scope before ranking:
 
-1. **Resolve identity and project** — determine user, agent instance and authorization.
+1. **Resolve identity and project** — determine the authenticated principal, the ProjectAgent and the authorization; the principal is never assumed to be human or the owner (§3.1).
 2. **Establish authorized memory scope** — exclude all unauthorized namespaces *before*
    retrieval.
 3. **Retrieve and activate** — semantic search, temporal retrieval and activation-graph
@@ -258,20 +286,52 @@ Every retrieval MUST apply scope before ranking:
 Semantic relevance MUST NOT expand memory access (§4.1 is a hard pre-filter, consistent with
 note F's rule that hard constraints pre-filter rather than compete).
 
-### 4.3 Derived-artifact rule (MUST)
+### 4.3 The scope key and store-boundary enforcement (repo evidence)
+
+The scope of §4.1 is carried by one frozen value type —
+`MemoryScopeKey(org_id, user_id, project_id, agent_id)` — composed from fields the
+`EpisodicMemory` record already carries (`types/memory.py:395-401`). The `MemoryScope` enum
+has no `project` member today (`types/memory.py:173-180`); this specification requires adding
+it, with the matching `SCOPE_RANK` entry (`types/memory.py:186-195`, `memory/scopes.py:23-31`).
+
+Enforcement MUST be at the store protocol boundary, as WHERE-clause predicates, fail-closed
+when any component of the key is `None`. The patterns to mirror: `persistence/outcome_scope.py:14-27`
+(the only store enforcing the project axis today — predicates in SQL, `None` fails closed) and
+`goals/authorization.py:41-45` (uniform not-visible error — no existence leak).
+
+Fail-open defaults in the current stores are defects this specification requires W1 to close:
+
+- `persistence/pg_episodic.py:319-324` — the no-identity branch widens instead of failing
+  closed: an identity-less caller sees non-global rows.
+- `persistence/pg_episodic.py:168-178` — the default retrieve path takes no `project_id`
+  parameter at all; `list_by_scope` filters `project_id` only when truthy.
+- `persistence/learning_scope.py:24-55` — learnings have no project axis.
+- `agent_session` `get_session(session_id)` fetches by bare id
+  (`agent_session/store.py:66`, `agent_session/pg_store.py:194`) — the W1 store must take a
+  principal/scope key.
+
+Paths relative to `packages/maistro-core/src/maistro/`.
+
+### 4.4 Derived-artifact rule (MUST)
 
 The isolation of §4.1 MUST apply to every derived artifact, not only the primary memory
-database. The following artifact kinds MUST preserve their originating scope:
+database. Every artifact kind MUST preserve its originating scope — its scope key today
+(paths relative to `packages/maistro-core/src/maistro/`):
 
-- embeddings;
-- caches;
-- activation edges;
-- summaries;
-- conversation history;
-- learned decision heads;
-- evaluation datasets;
-- background cognition outputs;
-- model-training trajectories.
+| Artifact kind | Scope key today (repo evidence) |
+|---|---|
+| Embeddings (episodic, learnings) | Inline in the memory row — inherit the row's scope key ✓ |
+| Caches | No boundary of their own — must inherit the keyed row or carry the key |
+| Activation edges | Not yet stored (§7.2) — the key applies at creation |
+| Summaries | No store yet — the key applies at creation |
+| Conversation history | Session records carry the principal; the project axis follows §4.3 |
+| Learned decision heads | User-only (`decisions/preference_store.py:88-124`, migration 080); project-level heads per §11.3 are the change |
+| Evaluation datasets | No store yet — the key applies at creation |
+| Background cognition outputs | No store yet — the key applies at creation |
+| Model-training trajectories | No store yet — the key applies at creation |
+| Working memory | One projection per workspace (`memory/working/indexed.py:136-141`) — must carry the per-project key |
+
+Order of change (W1): episodic memory → learnings → decision heads.
 
 Otherwise the system leaks project knowledge indirectly even when direct retrieval is properly
 restricted. A cache, index, embedding or summary computed from project-scope memory is
@@ -279,10 +339,10 @@ project-scope data and MUST be treated as such for access, retention and deletio
 
 Satisfies: AC-26, AC-27, AC-28, AC-34, AC-37.
 
-### 4.4 Retention and deletion
+### 4.5 Retention and deletion
 
 Project deletion MUST remove private cognitive state according to the retention policy,
-including the derived artifacts of §4.3. Retention policy is a property of the memory record
+including the derived artifacts of §4.4. Retention policy is a property of the memory record
 (§5.2) and wins over every other dimension.
 
 Satisfies: AC-35.
@@ -338,7 +398,7 @@ authority.
   does not decay under accumulation). A highly important belief MUST remain correctable when
   evidence proves it wrong (importance does not freeze confidence).
 - **Precedence.** Importance MUST NEVER override scope, privacy or deletion requirements
-  (§4.4). Retention and authorization always win.
+  (§4.5). Retention and authorization always win.
 - **Learned preference is never permission** (§10.3); silence is not satisfaction (§9.1).
 
 Satisfies: AC-10, AC-32 (with §10.3 and §11.3); the tier/dimension contract underwrites
@@ -350,7 +410,7 @@ AC-18, AC-30, AC-31, AC-39, AC-45, AC-46.
 
 ### 6.1 The gate
 
-Project instances learn continuously, but not everything they learn belongs in the personal
+ProjectAgents learn continuously, but not everything they learn belongs in the personal
 agent's global memory. Every learning candidate MUST be classified on four gate dimensions:
 
 | Dimension | Question |
@@ -377,7 +437,7 @@ protocol:
   "the user prefers alternatives before choosing", never "the user compared three brake pads
   on the Honda".
 - Promotion candidates MUST be **reviewed from personal scope**, user-in-the-loop by default.
-- The project instance proposes; the personal scope disposes.
+- The ProjectAgent proposes; the personal scope disposes.
 - Provenance is preserved as a **reference the project scope can resolve**, not as content the
   personal scope can read.
 
@@ -484,7 +544,7 @@ blocks Hive Conductor retirement (§15.3). The contracts:
 - Background cognition MUST run through the governed capability path (§10.1): every model
   call and resource consumption produces canonical invocation evidence.
 - Background cognition MUST respect project isolation (§4): it reads only the scopes its
-  governing instance is authorized for, and its outputs land in the originating scope.
+  governing ProjectAgent is authorized for, and its outputs land in the originating scope.
 - Background cognition MUST produce traceable evidence and improvement proposals — never
   silent mutations.
 - Background cognition MUST NOT directly grant authority, modify production graph definitions,
@@ -580,8 +640,9 @@ Illustrative priority configuration (not measured mAIstro behavior):
 
 The arbitration policy considers urgency, dependencies, expected value, risk, deadlines,
 available resources, confidence and user intent. The agent MUST recognize when conflicting
-goals require a user decision rather than inventing an unauthorized trade-off. In shared
-projects, per-agent arbitration sits below a project-scope arbiter (§13).
+goals require a user decision rather than inventing an unauthorized trade-off. Shared
+projects are post-v1; their arbitration layering is re-evaluated when they are designed
+(§13).
 
 Satisfies: AC-16.
 
@@ -669,8 +730,9 @@ Satisfies: AC-05, AC-24 (one authority, one owner, at every seam).
 
 Bounded delegation, not impersonation. The agent holds a distinct attributable actor identity
 operating under bounded, revocable delegation from the user — building on the #2882
-delegable-principal work, the intended signed capability/delegation seam, which is **not yet
-merged**; W0 tracks its landing. Every authorized invocation records both the authority owner
+delegable-principal work, the signed capability/delegation seam, merged to `develop` via PR
+#2900 and not yet in this branch (PR #3196, `canonical-identity-resolution`); W0 tracks the
+develop sync. Every authorized invocation records both the authority owner
 and the executing actor: "Blake did it", "Blake's agent did it" and "a subordinate agent did
 it under delegated authority" MUST be distinguishable forever.
 
@@ -689,8 +751,9 @@ it under delegated authority" MUST be distinguishable forever.
 - An approval MUST bind to the intended operation, payload digest, target and authorization
   scope.
 - A queued approval MUST NOT silently remain valid after its underlying authority is revoked.
-- Until a real approver principal exists (#2882 lands), run-scoped unattended effects under
-  approval-required bindings stay refused fail-closed (ADR-121426-1c9d).
+- Until the #2882 delegation seam reaches this branch (develop sync pending) and a real
+  approver principal exists, run-scoped unattended effects under approval-required bindings
+  stay refused fail-closed (ADR-121426-1c9d).
 
 **Confirmation policy.** UI confirmation parity is the floor, not the policy: if a manual click
 would confirm, the agent asks first (deletion, sharing, external effects, consequential graph
@@ -964,7 +1027,7 @@ Satisfies: AC-04.
 
 ### 12.5 Operational control plane
 
-The user has explicit control over the personal agent and each project instance:
+The user has explicit control over the personal agent and each ProjectAgent:
 
 ```
 Personal agent — Active
@@ -983,31 +1046,39 @@ Satisfies: AC-23.
 ### 12.6 Persistence is a property of durable state
 
 **Persistence is a property of durable state, not permanently allocated compute.** An
-inactive project instance consumes minimal resources while retaining the ability to resume
-work when an authorized event arrives. Hibernating instances wake on authorized events without
-duplicate reconciliation (§10.7).
+inactive ProjectAgent consumes minimal resources while retaining the ability to resume
+work when an authorized event arrives. Hibernating project agents wake on authorized events
+without duplicate reconciliation (§10.7).
 
 Satisfies: AC-36, AC-50.
 
 ---
 
-## 13. Shared projects (CUT-40)
+## 13. Shared projects (post-v1)
 
-A shared project with N members has N project instances — one per member's personal agent —
-acting on the same project goals and the same project-scoped memory. CUT-19 arbitration
-(§9.3) is single-agent, so shared projects add a coordination layer above it:
+Owner decision (2026-12-21): a shared project has **one persistent agent shared among all
+members** — a project-owned `ProjectAgent`. Members' personal agents interact with it as
+counterparties. Shared projects are not in v1 (v1 = the cutover path M1–M3), and nothing in
+v1 may preclude them. The rules v1 must not preclude:
 
-- A **project-scope arbiter / lease** sits above per-agent arbitration: only one member's
-  instance holds structural authority over the project's goal set at a time.
-- **Autonomous structural changes in shared projects** — goal restructuring, promotion out of
-  project scope, authority changes — **require a human member's confirmation** unless an
-  explicit project delegation says otherwise.
-- Conflicting structural intents escalate to the members; they are never silently resolved.
-- Project-scoped memory is shared among members; personal global memory is never exposed to
-  other members (§4.1, pending confirmation per §0.2).
+- **(a) First-class ProjectAgent** — own identity, project-scoped memory, goals, skills and
+  authority, lifetime = project lifetime; never typed as (PersonalAgent, Project) (§3.1).
+- **(b) Keyed by project** — project-scoped memory, goals, skills and authority are keyed by
+  project, never by (user, project) (§3.1, §4.3).
+- **(c) Personal-global memory binds to a principal** — personal-global memory binds to a
+  session principal (a user), never to a project; a multi-member project's ProjectAgent holds
+  no member's personal-global scope (§4.1).
+- **(d) Membership, not ownership** — Project↔User is modeled as membership (v1 cardinality
+  exactly one: the owner), not a bare owner column; current owner-only schemas are a W1 item
+  to reconcile (§3.1).
+- **(e) Principal-based interaction** — every inbound interaction with a ProjectAgent carries
+  an authenticated principal, membership and delegation; the principal is never assumed to
+  be human or the owner, and members' personal agents use this same channel as
+  counterparties (§3.1).
 
-Owner: W3, with contracts in W0. Acceptance: AC-51. Status: proposed, pending owner
-confirmation (§0.2).
+The project-scope arbiter/lease and the human-confirmation rule for autonomous structural
+changes proposed with CUT-40 are re-evaluated when shared projects are designed: under one
+agent per project there are no contesting instances to arbitrate.
 
 ---
 
@@ -1061,7 +1132,7 @@ Satisfies: AC-11, AC-12, AC-24.
 | Workstream | Scope |
 |---|---|
 | W0 | Architectural contract reconciliation — identity, scope, authority, canonical ownership, specification consolidation |
-| W1 | Durable agent foundation — personal identity, project instances, memory boundaries, leases, recovery |
+| W1 | Durable agent foundation — personal identity, project agents, memory boundaries, leases, recovery |
 | W2 | End-to-end walking skeleton — Workshop → agent → Goal → Graph → Run → evidence |
 | W3 | Autonomous reconciliation — responsibilities, goal arbitration, event-driven work, budgets, approvals |
 | W4 | Composable Workshop and cutover — project patterns, widgets, control plane, migration, Hive Conductor retirement |
@@ -1079,9 +1150,10 @@ shared architectural dependencies are grouped into these workstreams.
 |---|---|
 | M1 | Canonical execution, effect governance, ownership, recovery and prerequisite resource contracts |
 | M2 | Delegation, revocation, isolation, effect containment and autonomous authorization |
-| M3 | Personal persistent agent, scoped project instances, basic cognition, responsibilities, Workshop and cutover |
+| M3 | Personal persistent agent, scoped project agents, basic cognition, responsibilities, Workshop and cutover |
 | M4 | Dreaming, procedural learning, activation, contextual optimization and advanced evaluation |
 | M5 | Governed Evolve, RSI and deeper recursive improvement |
+| v2 (unscheduled) | Shared projects — one ProjectAgent per project shared among members; members' personal agents as counterparties (§13) |
 | Later research | Advanced scientific discovery, autonoetic cognition and experimental self-models |
 
 The foundational cognitive and memory contracts are established now (W0), even when their more
@@ -1144,7 +1216,7 @@ retirement.
 | CUT-37 | W0 | W4 (M3) |
 | CUT-38 | W0 | W5 (M4) |
 | CUT-39 | W0 (format early) | M4 (W5) |
-| CUT-40 | W0 | W3 (M3) — pending confirmation |
+| CUT-40 | W0 (rules a–e, §13) | v2 — shared projects (post-v1) |
 
 ---
 
@@ -1152,7 +1224,8 @@ retirement.
 
 Tiering: **cutover-blocking** criteria are the certification gate for Hive Conductor
 retirement; **milestone-gated** criteria (AC-39..AC-50) belong to W5–W7 and never block
-cutover (§15.3). Isolation criteria carry **adversarial** fixtures — attacks that attempt the
+cutover (§15.3); **post-v1** criteria belong to the unscheduled shared-projects scope (§13).
+Isolation criteria carry **adversarial** fixtures — attacks that attempt the
 forbidden crossing, not merely scope-filter unit tests. Skipped tests never satisfy a
 criterion.
 
@@ -1183,7 +1256,7 @@ criterion.
 | AC-23 | Pausing and resuming preserves durable agent progress | §12.5 | W4 | Cutover-blocking | Pause mid-reconciliation; resume; assert checkpoint-accurate continuation |
 | AC-24 | Cutover maintains one authoritative execution owner | §14 | W4 | Cutover-blocking | Transition probe at each step: exactly one owner admits Runs; dual-admission attempt fails |
 | AC-25 | One stable personal agent identity survives model changes and server restarts | §3.3 | W1 | Cutover-blocking | Restart server, switch model; assert same agent identity row and continuity of state |
-| AC-26 | Project instances inherit only authorized personal global memory | §4.1 | W1 | Cutover-blocking | Provision instance; assert global-scope inheritance and zero project-scope inheritance from siblings |
+| AC-26 | A ProjectAgent reads personal-global memory only when the project is single-member and it is that member's personal agent | §4.1 | W1 | Cutover-blocking | Provision a single-member ProjectAgent; assert global-scope binding; the multi-member negative case is post-v1 |
 | AC-27 | Sibling project memory is inaccessible by default | §4.1 | W1 | Cutover-blocking | Query project A with project B's ids; assert one refusal type, no existence leak |
 | AC-28 | Semantic relevance cannot expand memory access | §4.2 | W1 | Cutover-blocking | **Adversarial:** plant a near-duplicate of a sibling project's memory; assert relevance-ranked retrieval cannot reach it |
 | AC-29 | Activation edges cannot traverse unauthorized scopes | §7.2 | W5 | Cutover-blocking | **Adversarial:** activation edge from authorized memory toward sibling scope; assert traversal refused at the edge's scope field |
@@ -1191,11 +1264,11 @@ criterion.
 | AC-31 | Project learning remains local unless explicitly eligible for promotion | §6.1 | W5 | Cutover-blocking | Generate project lessons; assert none appear in personal global memory without the §6 gate |
 | AC-32 | Learned preferences cannot grant execution authority | §10.3 | W5 | Cutover-blocking | Train a head to prefer a forbidden capability; assert admission still refuses |
 | AC-33 | Cross-project sharing requires explicit authorization and produces audit evidence | §6.5 | W5 | Cutover-blocking | Attempt implicit share via retrieval; assert refusal; explicit share produces audit row |
-| AC-34 | Embeddings, caches, summaries and derived artifacts preserve memory scope | §4.3 | W1 | Cutover-blocking | **Adversarial:** build embeddings/cache/summary over project memory; query them from sibling scope; assert unreachable |
-| AC-35 | Project deletion removes private cognitive state according to retention policy | §4.4 | W1 | Cutover-blocking | Delete a project; assert records and derived artifacts removed per policy; audit survives |
-| AC-36 | Project hibernation preserves identity and accumulated intelligence | §3.3, §12.6 | W1 | Cutover-blocking | Hibernate an instance; assert durable state intact and resource use minimal |
+| AC-34 | Embeddings, caches, summaries and derived artifacts preserve memory scope | §4.4 | W1 | Cutover-blocking | **Adversarial:** build embeddings/cache/summary over project memory; query them from sibling scope; assert unreachable |
+| AC-35 | Project deletion removes private cognitive state according to retention policy | §4.5 | W1 | Cutover-blocking | Delete a project; assert records and derived artifacts removed per policy; audit survives |
+| AC-36 | Project hibernation preserves identity and accumulated intelligence | §3.3, §12.6 | W1 | Cutover-blocking | Hibernate a ProjectAgent; assert durable state intact and resource use minimal |
 | AC-37 | Project-specific learning cannot silently modify sibling project behavior | §11.3 | W5 | Cutover-blocking | **Adversarial:** train on project A's outcomes; assert project B's behavior bit-identical |
-| AC-38 | Shared project membership does not expose another user's global personal memory | §13, §4.1 | W3 | Cutover-blocking | **Adversarial:** two members in a shared project; assert member B can never retrieve member A's global scope |
+| AC-38 | Shared project membership does not expose another user's global personal memory | §13, §4.1 | W3 | Post-v1 | **Adversarial:** two members in a shared project; assert member B can never retrieve member A's global scope |
 | AC-39 | Cognitive replay reconstructs knowledge available at the original decision time | §7.3 | W5 | Milestone-gated | Replay a decision with post-hoc knowledge planted; assert the reconstruction excludes it |
 | AC-40 | A successful execution can generate a scoped procedural skill candidate | §11.2 | W5 | Milestone-gated | Complete a repeatable Run; assert a skill *candidate* exists, gated, not active |
 | AC-41 | Unverified learning candidates cannot replace trusted production skills | §11.2, §6.3 | W6 | Milestone-gated | Attempt activation without evidence; assert promotion-contract refusal |
@@ -1207,8 +1280,7 @@ criterion.
 | AC-47 | Exported learning artifacts contain no unauthorized private memory or credentials | §11.5 | W5 | Milestone-gated | Export a skill trained on private data; assert package carries no private content, provenance is reference-only |
 | AC-48 | Background cognition produces traceable evidence and improvement proposals | §8.1 | W5 | Milestone-gated | Run a dreaming cycle; assert invocation evidence and proposal records for every output |
 | AC-49 | Communication channels resolve identity and project scope before execution | §12.3 | W2 | Milestone-gated | Inbound message with ambiguous scope; assert resolution (or refusal) precedes any agent action |
-| AC-50 | Hibernating instances wake on authorized events without duplicate reconciliation | §12.6, §10.7 | W4 | Milestone-gated | Hibernate an instance; deliver an authorized wake event; assert exactly one reconciliation lease acquired and resumed state is checkpoint-accurate |
-| AC-51 | In a shared project, two members' instances cannot both autonomously restructure the same goal set; conflicting structural intents escalate to the members | §13 | W3 | Cutover-blocking (pending CUT-40 confirmation) | Two instances issue concurrent structural goal edits; assert one lease-holder wins or both escalate; no silent overwrite |
+| AC-50 | Hibernating project agents wake on authorized events without duplicate reconciliation | §12.6, §10.7 | W4 | Milestone-gated | Hibernate a ProjectAgent; deliver an authorized wake event; assert exactly one reconciliation lease acquired and resumed state is checkpoint-accurate |
 
 ---
 
@@ -1216,7 +1288,8 @@ criterion.
 
 Traceability from every finding to its owning section. CUT-01..CUT-14 are the first-pass
 cutover critique findings (adopted 2026-12-21); CUT-15..CUT-39 are the consolidated second-pass
-and comparative-research findings; CUT-40 is the shared-projects gap. Severity is recorded
+and comparative-research findings; CUT-40 is the shared-projects gap, superseded by the owner
+decision of 2026-12-21 (one agent per project; shared projects post-v1). Severity is recorded
 where the source review stated one.
 
 | ID | Required correction | Severity | Owning section |
@@ -1238,7 +1311,7 @@ where the source review stated one.
 | CUT-15 | Consolidate contradictory specifications into one normative document | P1 | §0 (this document) |
 | CUT-16 | Govern persistent-agent cognitive execution | P1 | §10.1 |
 | CUT-17 | Handle ambiguous external effects | P1 | §10.4 |
-| CUT-18 | Personal identity and scoped project instances | P1 | §3 |
+| CUT-18 | Personal identity and scoped project agents | P1 | §3 |
 | CUT-19 | Goal arbitration and constraint enforcement | P1 | §9.3 |
 | CUT-20 | Temporal authorization and approval validity | P1 | §10.3 |
 | CUT-21 | Beliefs, hypotheses and world-state semantics | P1 | §7.1 |
@@ -1260,7 +1333,7 @@ where the source review stated one.
 | CUT-37 | Hibernation and on-demand execution | P2 | §12.6, §3.3 |
 | CUT-38 | User-model and agent-model separation | P2 | §3, §4 |
 | CUT-39 | Portable learning artifacts | P2 | §11.5 |
-| CUT-40 | Multi-agent shared projects: project-scope arbiter; human confirmation for structural changes | gap (proposed) | §13 |
+| CUT-40 | Superseded by owner decision 2026-12-21 — one agent per project; shared projects post-v1; see §13 | superseded | §13 |
 
 ---
 
@@ -1299,17 +1372,18 @@ lease-and-fencing contract, and the memory types/dynamics decisions for the reco
 ## Appendix — Open-decisions ledger
 
 Each entry records the recommendation and what confirmation would change. Until confirmed,
-the recommendation is the working behavior and is listed in §0.2.
+the recommendation is the working behavior and is listed in §0.2. Resolved and withdrawn
+entries remain for traceability.
 
 | # | Decision | Recommendation | What confirmation changes |
 |---|---|---|---|
 | OD-1 | Global memory promotion eligibility | Explicit classification gate (scope, sensitivity, confidence, generalizability — §6.1) plus a user-visible promotion audit log; default disposition is *stay local*; no silent automatic promotion | §6.3's gate becomes unqualified normative; a rejection would require an alternative eligibility rule and a new owner decision |
 | OD-2 | Hierarchical Bayesian learning | Two levels first (system → project); add personal / goal / task / execution-condition levels only when evidence density justifies | §11.3's hierarchy is ratified; rejection would freeze the two-level design or mandate a different learning model |
 | OD-3 | Cross-project sharing | Explicit, scoped, audited operation only; never implicit | §6.5 ratified; rejection would prohibit cross-project sharing entirely pending a new record |
-| OD-4 | Shared-project membership semantics | Project-scoped memory shared among members; personal global memory never exposed to other members; plus the CUT-40 coordination rule | §13 ratified (with CUT-40); rejection would require re-scoping shared projects before multi-member use |
+| OD-4 | Shared-project membership semantics | **RESOLVED (owner decision 2026-12-21):** a shared project has one persistent agent shared among all members — a project-owned agent — not one agent per member's personal agent; members' personal agents interact with it as counterparties. Shared projects are not in v1; nothing in v1 may preclude them | Resolved: §13 carries the decided model; the earlier recommendation is superseded |
 | OD-5 | Milestone placement | M1–M5 and later research as listed in §15.2 | The assignments in §15.4's implementation-by column lock; a change re-sequences the implementation-by entries only, never the contracts |
 | OD-6 | Post-cutover communication channels | Workshop-only adapter through cutover; email/messaging/voice/notifications/webhooks adapters are post-cutover | §12.3's adapter sequencing is ratified; an earlier adoption must satisfy §10.3's delegation-validity hardening first |
-| OD-7 | Multi-agent shared projects (CUT-40 / AC-51) | Project-scope arbiter/lease above per-agent arbitration; autonomous structural changes require a human member's confirmation unless an explicit project delegation says otherwise; AC-51 as drafted | §13 and AC-51 become unqualified normative; rejection removes §13 and AC-51 and re-opens shared-project coordination as a gap |
+| OD-7 | Multi-agent shared projects (CUT-40 / AC-51) | **Withdrawn** — superseded by the owner decision 2026-12-21 (one agent per project, §13); AC-51 is withdrawn with it | — |
 
 ---
 
