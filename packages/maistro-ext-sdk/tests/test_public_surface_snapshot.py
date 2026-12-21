@@ -39,6 +39,15 @@ Update path (the failure message prints the same steps)
    ``maistro_ext_harness.contract.CONTRACT_VERSION``. The cross-package
    drift guard is slice #3016 (``ext-sdk-contract-version-drift-guard``).
 4. Edit :data:`SNAPSHOT` in the same commit, so the diff *is* the review.
+
+What the lock can and cannot see: it compares the committed snapshot with
+the live SDK, so it catches a surface that moved without the snapshot, a
+version that moved without the snapshot, and a bump that does not match the
+class of the change (additive shipped as a major, breaking shipped as a
+minor or a patch). It cannot see a snapshot edited in the same commit as an
+un-bumped breaking change with no version move at all — that diff is
+exactly the review the slice asks for, which is why the snapshot is a
+literal here and not a generated file.
 """
 
 from __future__ import annotations
