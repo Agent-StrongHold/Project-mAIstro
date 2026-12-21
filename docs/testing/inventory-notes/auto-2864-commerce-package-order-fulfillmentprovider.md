@@ -109,3 +109,44 @@ reauthorization. Those acceptance criteria remain unverified.
 - The suite/source still do not establish live sandbox submission or
   server-side reauthorization for widget actions. These acceptance criteria
   are unverified.
+
+## Repair revalidation at `bc1ba8999c59` (job `d91810d408cf`)
+
+Scope: issue #2864, named `exact-debt-ledger` failure only. The assigned
+starting tree was clean. No production code, tests, grants, or quality ledgers
+were changed; the inventory delta remains +128.
+
+Executed independently against supplied trusted base
+`97241a7bb5809798bdd8c14506a092fe1ca1d68f`:
+
+- All three `.github/workflows/vulture-ratchet.yml` checks pass:
+  `uv run python scripts/check-ratchet-provenance.py`,
+  `uv run python scripts/check-shipped-surface-truth.py --require-clean`, and
+  `uv run python scripts/check-vulture-baseline.py packages/*/src
+  --min-confidence 60 --exclude '*/third_party/*'`.
+  Vulture reports 1251 findings, zero unclassified, zero never-allowlist, and
+  `commerce-unused-function: 0`. No finding justifies another ledger amendment.
+- `uv run pytest packages/commerce/tests -x -q`: 128 passed.
+- `uv run python scripts/check-suite-inventory.py --suite packages/commerce/tests`:
+  128 unique identities; inventory matches.
+- `uv run ruff check .` and `uv run ruff format --check .`: both pass.
+- `RATCHET_BASE_REV=97241a7bb5809798bdd8c14506a092fe1ca1d68f uv run python
+  scripts/check-execution-lifecycles.py`: exit 1, reporting
+  `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the
+  trusted base and has no already-landed authorization`.
+
+ADR-032 section 7 forbids candidate self-authorization. The lifecycle remains
+blocked pending separately landed policy-owner authorization; this round does
+not weaken that gate or recast the vocabulary to evade discovery.
+
+Acceptance limits confirmed in reachable code and adjacent tests:
+`widgets/order_table.py:get_order_actions` emits status-dependent metadata, not
+canonical governed action dispatch. `services/commerce.py:submit_to_fulfillment`
+calls the provider without an actor authorization boundary. Workspace isolation
+tests are not proof of action reauthorization. `tests/test_cli.py:136` uses
+generated PDFs and `StubLuluClient` (line 60), so it proves local preflight and
+submission wiring, not a real finalized BookMaker export or live sandbox
+acceptance. The non-book CLI lifecycle is exercised at `test_cli.py:352`.
+Live sandbox DoD and governed widget actions remain UNVERIFIED. No hosted
+merge-group SHA or its failing step log was supplied; local success does not
+establish that the reported hosted failure is repaired on that synthetic tree.
