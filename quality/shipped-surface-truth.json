@@ -750,7 +750,7 @@
       "disposition": "local-only",
       "production_enabled": true,
       "reason": "cross-artifact consistency inspection (#779): runs the deterministic evaluator over the submitted frozen snapshot and returns the result contract; it proposes refinement, it never rewrites project state",
-      "truth_contract": "pure evaluation of the request body \u2014 no store access, no durable effect, no model call; the same evaluator the design.consistency_eval graph node runs inside a Run"
+      "truth_contract": "pure evaluation of the request body — no store access, no durable effect, no model call; the same evaluator the design.consistency_eval graph node runs inside a Run"
     },
     {
       "source": "packages/hive-conductor/backend/routes/design.py",
@@ -1820,7 +1820,7 @@
       "handler": "put_project_composition",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "persists the user's durable Project layout with optimistic-concurrency revision; viewer members are refused \u2014 one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
+      "reason": "persists the user's durable Project layout with optimistic-concurrency revision; viewer members are refused — one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
       "effect_owner": "stores.home_layouts"
     },
     {
@@ -1830,7 +1830,7 @@
       "handler": "compose_project_adaptive",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "persists the Agent's composition of the Project's unpinned space through the same service the chat tool calls; the service refuses pinned writes to Agent and API alike \u2014 one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
+      "reason": "persists the Agent's composition of the Project's unpinned space through the same service the chat tool calls; the service refuses pinned writes to Agent and API alike — one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
       "effect_owner": "stores.home_layouts"
     },
     {
@@ -1840,7 +1840,7 @@
       "handler": "pin_project_region",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "persists one region's pinned flag; presentation only, the referenced resource is neither copied nor forked \u2014 one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
+      "reason": "persists one region's pinned flag; presentation only, the referenced resource is neither copied nor forked — one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
       "effect_owner": "stores.home_layouts"
     },
     {
@@ -1940,7 +1940,7 @@
       "handler": "reverse_credit",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "appends a refund/chargeback reversal record that debits the full credited amount without mutating the original settlement row beyond its status (append-only reconciliation, #2723 AC2); keyed on (settlement, reversal event) so a replayed refund returns the original receipt and a different reversal event answers 409 (no second correction identity) \u2014 the already-reversed decision is a durable insert-once pointer keyed by settlement_id, so a second worker whose cache predates the first reversal cannot append a second correction; requires billing.write",
+      "reason": "appends a refund/chargeback reversal record that debits the full credited amount without mutating the original settlement row beyond its status (append-only reconciliation, #2723 AC2); keyed on (settlement, reversal event) so a replayed refund returns the original receipt and a different reversal event answers 409 (no second correction identity) — the already-reversed decision is a durable insert-once pointer keyed by settlement_id, so a second worker whose cache predates the first reversal cannot append a second correction; requires billing.write",
       "effect_owner": "services.referral_ledger reversals log + referral_settlement_reversal_pointers insert-once pointer (distinct from the provider quota panel, AC4)"
     },
     {
@@ -2861,7 +2861,7 @@
       "disposition": "local-only",
       "production_enabled": true,
       "reason": "deterministic policy dry run for admin inspection (#971): same fixed rule order as enforcement, no record, no audit row",
-      "truth_contract": "stateless policy evaluation; persists nothing \u2014 the side-effect-free twin of the enforcement decision"
+      "truth_contract": "stateless policy evaluation; persists nothing — the side-effect-free twin of the enforcement decision"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
@@ -3362,6 +3362,26 @@
       "production_enabled": true,
       "reason": "records observed budget consumption against the campaign's stop conditions",
       "effect_owner": "campaign store + campaign audit"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/workshop_agent_grants.py",
+      "method": "POST",
+      "route": "",
+      "handler": "grant_workshop_agent",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "creates a workspace-scoped Workshop Agent delegation grant (workspace ADMINISTER only, service identity refused); an authority record only — the route admits no Run, and delegated admission still requires the signed capability chain",
+      "effect_owner": "workshop agent grant store + event store audit"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/workshop_agent_grants.py",
+      "method": "DELETE",
+      "route": "/{agent_principal_id}",
+      "handler": "revoke_workshop_agent",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "revokes the live grant; delegated admission and resumption refuse from the next decision onward; absent and revoked answer one no-disclosure 404",
+      "effect_owner": "workshop agent grant store + event store audit"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/strikes.py",
