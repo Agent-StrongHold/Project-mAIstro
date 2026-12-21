@@ -48,6 +48,15 @@ RETRY_AFTER_SECONDS = "5"
 
 ModelCall = Callable[[], Awaitable[dict[str, Any]]]
 
+#: What a chat turn's transport frames and receipts may report (#3144). Four
+#: values, and exactly one of them is success: a provider failure, a
+#: cancellation, and a Run still open for recovery each say so — a `done`
+#: frame's arrival alone is transport, never success.
+TURN_COMPLETED = "completed"
+TURN_FAILED = "failed"
+TURN_CANCELLED = "cancelled"
+TURN_PENDING = "pending"
+
 # One admitter per Workspace, so each keeps its own Workspace's retention
 # window and sweep scope (#1175). Rebuilt when the engine's Run store changes.
 _admitters: dict[str, ChatRunAdmitter] = {}
@@ -359,6 +368,43 @@ async def execute_turn(
         return result
     finally:
         await _settle_window(turn.admitter, run)
+
+
+async def canonical_turn_status(
+    container: Any,
+    run_id: str | None,
+    fallback: str,
+) -> str:
+    """What the canonical Run recorded for one chat turn (#3144).
+
+    The one projection a transport surface may report: the terminal state the
+    spine actually wrote, mapped onto the four turn statuses — `completed`,
+    `failed`, `cancelled`, or `pending` for a Run still open (a dispatch the
+    spine could not record, #1108, or a lapsed lease). A Run the retention
+    window has already forgotten leaves no row to read; the caller's own
+    recorded observation (`fallback`) stands in for it. The Run store is the
+    only authority here: a route that derives truth from its own catch blocks
+    reports its code, not the execution.
+    """
+    if not run_id:
+        return fallback
+    run_store = getattr(container, "run_store", None)
+    if run_store is None:
+        return fallback
+    try:
+        run = await run_store.get_run(run_id)
+    except Exception:
+        logger.warning("chat turn status read failed for Run %s", run_id, exc_info=True)
+        return fallback
+    if run is None:
+        return fallback
+    if run.status is RunStatus.COMPLETED:
+        return TURN_COMPLETED
+    if run.status is RunStatus.CANCELLED:
+        return TURN_CANCELLED
+    if run.status is RunStatus.FAILED or run.status is RunStatus.TIMED_OUT:
+        return TURN_FAILED
+    return TURN_PENDING
 
 
 async def _persist_conversation_turn(

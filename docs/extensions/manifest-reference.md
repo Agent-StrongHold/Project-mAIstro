@@ -43,10 +43,12 @@ authority by misspelling.
 | Family | Contract anchor |
 |--------|-----------------|
 | `tool` | governed tool surface (ADR-082226-4478) |
-| `skill` | skills marketplace (ADR-083 Part A) |
-| `mcp-gateway` | external MCP servers (ADR-083 Part B) |
-| `capability-provider` | capability slots/providers (SPEC-184, ADR-081226-6b46, ADR-070426-f2a0) |
+| `skill` | skills marketplace (ADR-083 Part A); entrypoint objects parsed by the landed skill contract (`maistro.extensions.tool_skill`) |
+| `mcp-gateway` | external MCP servers (ADR-083 Part B), bound to the connector SDK's source port (ADR-100526-be49) |
+| `capability-provider` | capability slots/providers (SPEC-184, ADR-081226-6b46, ADR-070426-f2a0), bound to the provider adapter SDK (ADR-105) |
 | `renderer-plugin` | external renderers (ADR-070426-f2a0) |
+| `provider-adapter` | third-party model/provider packages (ADR-105, the M9-E1 provider adapter SDK) |
+| `connector-source` | third-party connector/source packages (ADR-100526-be49, the M9-E2 connector SDK) |
 
 **Capabilities** — `workspace.read`, `workspace.write`, `agent.read`,
 `run.read`, `memory.read`, `memory.write`, `tool.invoke`,

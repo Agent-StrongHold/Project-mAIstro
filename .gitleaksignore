@@ -265,3 +265,16 @@ fb322ab221607c0ea6fb0be541f4087c9f1839e8:tests/migrations/test_task_admission_ge
 05df0ac31ba215c876a1ba406f6fa9c299b28628:packages/maistro-core/src/maistro/security/sentinel/integrity.py:generic-api-key:194
 5fac53cdb3f5667bc40ab49a59193a3ee2c63936:packages/maistro-core/src/maistro/security/sentinel/integrity.py:generic-api-key:111
 5fac53cdb3f5667bc40ab49a59193a3ee2c63936:packages/maistro-core/src/maistro/security/sentinel/integrity.py:generic-api-key:150
+
+# ---- #2704: retrospective prose referencing a fitness test filename ----
+# Commit 1fbb7d28d3 recorded a retrospective bullet in ATTEMPT-RETRO.md that
+# named the AST identifier-counting helper inside the M7 commercial-boundary
+# fitness suite. Because the prose label preceded a colon and a long
+# underscore-delimited Python filename, gitleaks' generic-api-key rule matched
+# the filename as a credential shape. There is no secret on the line (it is a
+# repository test module name), and ATTEMPT-RETRO.md at HEAD has been reworded
+# so no new commit reproduces the trigger. `gitleaks git` scans every commit's
+# own patch across the PR range, so this single-commit fingerprint scopes the
+# disposition strictly to commit 1fbb7d28d3, path, rule, and line 19; later
+# edits to ATTEMPT-RETRO.md remain fully scanned.
+1fbb7d28d36953504a2724a6030a72aa6de7e3a4:ATTEMPT-RETRO.md:generic-api-key:19
