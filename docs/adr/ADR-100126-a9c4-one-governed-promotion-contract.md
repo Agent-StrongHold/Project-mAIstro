@@ -5,7 +5,7 @@ repo: maistro-engine
 kind: adr
 status: Accepted
 created: 2026-10-01
-accepted: 2026-10-01
+accepted: 2026-12-21
 substrate:
   - maistro-engine#ADR-083126-5e62
 implements: []
@@ -32,6 +32,9 @@ history:
   - status: Accepted
     date: 2026-10-01
     reason: "The contract module, its fences and its ledger are implemented and regression-tested in the same change; the template family's approval type is reconciled onto it."
+  - status: Accepted
+    date: 2026-12-21
+    reason: "Amended: the learning family adopts the canonical ledger (#2942). PromotionScope gains LEARNING as the seventh family; a Gauntlet-accepted repertoire commit maps onto a PromotionRecord whose evidence is the verdict's validation Run ids and evaluator versions, and later Run outcomes attach as effect measurements by record id. The Learnings row below is updated from its stale hit-count description and the recorded learnings-ledger follow-up is discharged."
 ---
 
 # ADR-100126-a9c4: One governed promotion contract for every reusable definition family
@@ -49,7 +52,7 @@ discipline, but each family states that discipline in its own vocabulary:
 | RSI code patches (`maistro-rsi`) | patch branch, never the baseline | Warden + RLPHD `promotion_review` | flagged/ queue + harvest PR record | revert-now + saved patch |
 | Skills (`maistro.skills`) | unvetted trust-tier floor (t3) | authenticated promotion step | signing (SPEC-005) | canary auto-rollback |
 | Prompts (`maistro.prompts`) | unlabeled version | label move (`production`) | version history | re-point the label |
-| Learnings | `status='candidate'` | hit-count threshold | status transition | demote |
+| Learnings | `status='active'` at/below REPERTOIRE | independent Gauntlet validation (M4-B2/#118) with the evidence verdict of M4-B3 | stage/status transition + canonical `PromotionRecord` | demote |
 
 Six statements of the same five promises: a candidate is not an active
 thing; promotion is explicit and someone decided it; the decision is
@@ -77,8 +80,8 @@ owning versions, resolution, and its sanctioned `promote_audited`-class
 transition — and the contract owns the *decision record* every family maps
 onto:
 
-- **`PromotionScope`** — the six families: `prompt`, `skill`, `template`,
-  `policy`, `routing_config`, `code`. The list is closed and every
+- **`PromotionScope`** — the seven families: `prompt`, `skill`, `template`,
+  `policy`, `routing_config`, `code`, `learning`. The list is closed and every
   construction site of a contract must classify *all* of them.
 - **`CandidateChange`** — a proposed improvement that by construction
   changes nothing: no version minted, no label moved, no resolution
@@ -122,12 +125,47 @@ onto:
   is the immutability promise in its checkable form.
 
 **The contract is not a sixth promotion mechanism.** It is the ledger and
-gate the existing six map onto. A family adopts it by producing a
+gate the existing families map onto. A family adopts it by producing a
 `PromotionRecord` from its sanctioned transition; the template family
 additionally shares its approval type (done in this change, since the class
 was definitionally the same object). Families that have not adopted the
 ledger yet are not in violation of this ADR — adoption per family is
 tracked in the spec's ACs, not asserted here.
+
+### The learning family's adoption (as amended, #2942)
+
+The learning family adopts the canonical ledger through its one promotion
+door: a learning committed to the repertoire by the independent Gauntlet
+(M4-B2) maps onto a `PromotionRecord` under the `LEARNING` scope, minted
+through `PromotionContract.promote` — the contract's fences all hold: the
+candidate's evidence *is* the verdict's validation Run ids and evaluator
+versions (fail-closed on a verdict citing none), the approval records the
+independent evaluator acting as `Actor.SYSTEM` as the deciding authority so
+the producing path (`author="learning"`) never approves itself, and the
+minted version is the ledger's next number for the subject.
+
+Two family facts shape the mapping and are recorded here so they do not look
+like fence overrides:
+
+- **The versioned payload is the frozen candidate content hash qualified by
+  the stage it is committed at.** A repertoire commitment changes the stage,
+  never the frozen content the Gauntlet judged — that is the point of
+  `frozen_content` — so the raw content hash alone cannot distinguish a
+  repertoire record from the row it committed, and the no-op fence would
+  refuse the family's only promotion. The payload (`frozen`, `stage`) makes
+  the stage move the change a version mints; the frozen content hash remains
+  recoverable verbatim from the promoted row's `validation_content_hash`.
+- **The subject carries the org** (`<org_id>#<learning_id>`), so the trace
+  read enforces the org boundary from the record itself and no side table is
+  needed to answer "whose promotion is this".
+
+Later effect measurements attach through `PromotionLedger.attach_effect`,
+each citing the exact canonical Run ids of the later Runs whose outcomes
+produced it, so the epic's "measured effect on later Runs" is traceable in
+the contract's shape: record id → validation Run ids → effect Run ids. A
+learning promoted without the ledger wired keeps its row-level provenance
+(`validated_by`, `validation_run_ids`, `validation_content_hash`) as the
+audit trail; the ledger mapping is additive, never a second ledger.
 
 ### Why the protected-constituent classification is a constructor argument
 
@@ -148,12 +186,20 @@ this module growing a second copy that would drift from the real one.
   gate (`approved_for_promotion=False` refusal) is the same posture with a
   different mechanism, and rewiring `maistro-evolve`'s audited transition
   is migration work, not contract definition. Recorded as follow-up.
-- It does not give prompts, skills or learnings a ledger. Their semantics
-  are compatible (label moves, trust tiers, hit thresholds) but their
-  stores have no record object yet. Recorded as follow-up.
+- It did not originally give prompts, skills or learnings a ledger. The
+  learnings half of that follow-up is discharged by this amendment (#2942):
+  the family maps onto the canonical ledger through the Gauntlet door as
+  described above. Prompts and skills still await their record objects;
+  recorded as follow-up.
 - It does not replace `maistro_rsi.promotion_review`. RLPHD is a *predictor
   of human approval* feeding this contract's `PromotionApproval`, not a
   competing gate.
+- **Follow-up (from this amendment):** the learning family's recorded
+  reversal mechanism (demote) has no door on the durable stores until their
+  lifecycle parity lands; a post-demotion re-promotion will additionally
+  need the demotion recorded so the ledger's history stays the one the
+  stores served. Neither gap un-mints a record — records exist only for
+  promotions that happened.
 
 ## Consequences
 
