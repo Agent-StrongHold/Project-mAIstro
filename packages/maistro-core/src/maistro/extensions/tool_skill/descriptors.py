@@ -53,7 +53,7 @@ import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 import yaml
 import yaml.constructor
@@ -440,6 +440,20 @@ class ToolDescriptor:
                 return operation
         return None
 
+    def destination(self, operation_id: str) -> str | None:
+        """The absolute https URL one operation reaches, or ``None``.
+
+        The composition the descriptor contract promises: the one declared
+        origin (``host``, explicit ``port`` when present) with its validated
+        ``path_prefix``, then the operation's relative path. Certification
+        records these in the signed report; execution rides them later.
+        """
+        operation = self.operation(operation_id)
+        if operation is None:
+            return None
+        port = "" if self.transport.port is None else f":{self.transport.port}"
+        return f"https://{self.transport.host}{port}{self.transport.path_prefix}{operation.path}"
+
     def canonical_document(self) -> dict[str, Any]:
         """The normalized document this descriptor validates to.
 
@@ -516,12 +530,14 @@ def canonical_json_bytes(document: Mapping[str, Any]) -> bytes:
 def equivalent(left: ToolDescriptor, right: ToolDescriptor) -> bool:
     """Whether two descriptors carry the same validated content.
 
-    Compares the normalized document, not the source bytes: the same
+    Compares the canonical serialization, not the source bytes: the same
     descriptor authored as JSON and as YAML is equivalent (their source
     digests necessarily differ), and a descriptor re-parsed from its own
-    canonical bytes is equivalent to the original.
+    canonical bytes is equivalent to the original. The canonical bytes are
+    the one content identity — sorted keys, no whitespace — so byte equality
+    here is exactly document equality.
     """
-    return left.canonical_document() == right.canonical_document()
+    return left.to_canonical_bytes() == right.to_canonical_bytes()
 
 
 # ---------------------------------------------------------------------------
@@ -642,22 +658,28 @@ def _validate_transport(raw: object, source: str) -> DescriptorTransport:
     return DescriptorTransport(base_url=base_url, host=hostname, port=port, path_prefix=prefix)
 
 
+def _validate_origin_shape(parts: SplitResult, source: str) -> int | None:
+    """Reject an origin that is not a clean https endpoint; return its port."""
+    if parts.scheme != "https":
+        raise _reject(source, f"transport.base_url must use https, got scheme {parts.scheme!r}")
+    if parts.username is not None or parts.password is not None:
+        raise _reject(source, "transport.base_url must not carry embedded credentials")
+    if parts.query or parts.fragment:
+        raise _reject(source, "transport.base_url must not carry a query or fragment")
+    if parts.port is None:
+        return None
+    port = parts.port  # urlsplit raises ValueError for out-of-range ports
+    if not 1 <= port <= 65535:
+        raise _reject(source, f"transport.base_url port {port} is not a real port")
+    return port
+
+
 def _parse_base_url(base_url: str, source: str) -> tuple[str, int | None, str]:
     """Split a validated-origin URL into (hostname, port, path prefix)."""
     try:
         parts = urlsplit(base_url)
-        if parts.scheme != "https":
-            raise _reject(source, f"transport.base_url must use https, got scheme {parts.scheme!r}")
-        if parts.username is not None or parts.password is not None:
-            raise _reject(source, "transport.base_url must not carry embedded credentials")
-        if parts.query or parts.fragment:
-            raise _reject(source, "transport.base_url must not carry a query or fragment")
+        port = _validate_origin_shape(parts, source)
         hostname = (parts.hostname or "").lower()
-        port: int | None = None
-        if parts.port is not None:
-            port = parts.port  # urlsplit raises ValueError for out-of-range ports
-            if not 1 <= port <= 65535:
-                raise _reject(source, f"transport.base_url port {port} is not a real port")
     except ValueError as exc:
         raise _reject(
             source, f"transport.base_url {base_url!r} is not a valid URL: {exc}"
@@ -827,12 +849,14 @@ def _validate_input_fields(
     for entry in raw:
         if not isinstance(entry, dict):
             raise _reject(source, f"operation {operation_id!r}: each input must be an object")
-        unknown = sorted(set(entry) - _INPUT_ALLOWED_KEYS)
-        if unknown:
-            raise _reject(source, f"operation {operation_id!r}: unknown input keys: {unknown}")
-        missing = [key for key in _INPUT_REQUIRED_KEYS if key not in entry]
-        if missing:
-            raise _reject(source, f"operation {operation_id!r}: missing input keys: {missing}")
+        _validate_entry_keys(
+            entry,
+            allowed_keys=_INPUT_ALLOWED_KEYS,
+            required_keys=_INPUT_REQUIRED_KEYS,
+            what="input",
+            source=source,
+            operation_id=operation_id,
+        )
         field = _validate_input_field(entry, source, method, operation_id)
         if field.name in seen:
             raise _reject(
@@ -889,6 +913,24 @@ def _validate_input_field(
     )
 
 
+def _validate_entry_keys(
+    entry: Mapping[str, Any],
+    *,
+    allowed_keys: frozenset[str],
+    required_keys: tuple[str, ...],
+    what: str,
+    source: str,
+    operation_id: str,
+) -> None:
+    """Unknown keys are rejections, never ignored; required keys must exist."""
+    unknown = sorted(set(entry) - allowed_keys)
+    if unknown:
+        raise _reject(source, f"operation {operation_id!r}: unknown {what} keys: {unknown}")
+    missing = [key for key in required_keys if key not in entry]
+    if missing:
+        raise _reject(source, f"operation {operation_id!r}: missing {what} keys: {missing}")
+
+
 def _validate_output_fields(
     raw: object, source: str, operation_id: str
 ) -> tuple[DescriptorField, ...]:
@@ -902,38 +944,48 @@ def _validate_output_fields(
     for entry in raw:
         if not isinstance(entry, dict):
             raise _reject(source, f"operation {operation_id!r}: each output must be an object")
-        unknown = sorted(set(entry) - _OUTPUT_ALLOWED_KEYS)
-        if unknown:
-            raise _reject(source, f"operation {operation_id!r}: unknown output keys: {unknown}")
-        missing = [key for key in _OUTPUT_REQUIRED_KEYS if key not in entry]
-        if missing:
-            raise _reject(source, f"operation {operation_id!r}: missing output keys: {missing}")
-        name = entry["name"]
-        if not isinstance(name, str) or _FIELD_NAME.match(name) is None:
+        field = _validate_output_field(entry, source, operation_id)
+        if field.name in seen:
             raise _reject(
-                source,
-                f"operation {operation_id!r}: output name {name!r} must match [a-z][a-z0-9_]*",
+                source, f"operation {operation_id!r}: duplicate output name {field.name!r}"
             )
-        if name in seen:
-            raise _reject(source, f"operation {operation_id!r}: duplicate output name {name!r}")
-        seen.add(name)
-        field_type = entry["type"]
-        if field_type not in FIELD_TYPES:
-            raise _reject(
-                source,
-                f"operation {operation_id!r}: unknown output type {field_type!r} "
-                f"(closed vocabulary: {sorted(FIELD_TYPES)})",
-            )
-        repeated = entry.get("repeated", False)
-        if not isinstance(repeated, bool):
-            raise _reject(
-                source, f"operation {operation_id!r}: output {name!r} repeated must be a boolean"
-            )
-        description = _validate_field_description(entry.get("description"), source, operation_id)
-        fields.append(
-            DescriptorField(name=name, type=field_type, description=description, repeated=repeated)
-        )
+        seen.add(field.name)
+        fields.append(field)
     return tuple(fields)
+
+
+def _validate_output_field(
+    entry: Mapping[str, Any], source: str, operation_id: str
+) -> DescriptorField:
+    """Validate one typed output entry (name/type/repeated/description)."""
+    _validate_entry_keys(
+        entry,
+        allowed_keys=_OUTPUT_ALLOWED_KEYS,
+        required_keys=_OUTPUT_REQUIRED_KEYS,
+        what="output",
+        source=source,
+        operation_id=operation_id,
+    )
+    name = entry["name"]
+    if not isinstance(name, str) or _FIELD_NAME.match(name) is None:
+        raise _reject(
+            source,
+            f"operation {operation_id!r}: output name {name!r} must match [a-z][a-z0-9_]*",
+        )
+    field_type = entry["type"]
+    if field_type not in FIELD_TYPES:
+        raise _reject(
+            source,
+            f"operation {operation_id!r}: unknown output type {field_type!r} "
+            f"(closed vocabulary: {sorted(FIELD_TYPES)})",
+        )
+    repeated = entry.get("repeated", False)
+    if not isinstance(repeated, bool):
+        raise _reject(
+            source, f"operation {operation_id!r}: output {name!r} repeated must be a boolean"
+        )
+    description = _validate_field_description(entry.get("description"), source, operation_id)
+    return DescriptorField(name=name, type=field_type, description=description, repeated=repeated)
 
 
 def _validate_field_description(raw: object, source: str, operation_id: str) -> str:
@@ -954,8 +1006,8 @@ def _validate_field_description(raw: object, source: str, operation_id: str) -> 
     return stripped
 
 
-def _parse_path_placeholders(path: str, source: str, operation_id: str) -> list[str]:
-    """Validate the path shape and return its placeholders in order."""
+def _validate_relative_root(path: str, source: str, operation_id: str) -> None:
+    """The operation path is a rooted, relative, plain-ASCII string."""
     if not isinstance(path, str) or not path.startswith("/"):
         raise _reject(
             source, f"operation {operation_id!r}: path {path!r} must be relative (start with '/')"
@@ -966,34 +1018,45 @@ def _parse_path_placeholders(path: str, source: str, operation_id: str) -> list[
             f"operation {operation_id!r}: path must be plain visible ASCII "
             "(no control characters, no percent-encoding)",
         )
-    segments = path.split("/")[1:]
+
+
+def _validate_path_segment(segment: str, source: str, operation_id: str) -> str | None:
+    """Validate one path segment; return its placeholder name, or ``None``."""
+    placeholder = _PLACEHOLDER.match(segment)
+    if placeholder is not None:
+        return placeholder.group(1)
+    if "\\" in segment or any(ch in segment for ch in ("?", "#", "{", "}")):
+        raise _reject(
+            source,
+            f"operation {operation_id!r}: path segment {segment!r} carries a "
+            "delimiter (backslash, query, fragment, or stray brace)",
+        )
+    if segment in (".", ".."):
+        raise _reject(
+            source,
+            f"operation {operation_id!r}: path segment {segment!r} is traversal",
+        )
+    if _PATH_SEGMENT_LITERAL.match(segment) is None:
+        raise _reject(
+            source,
+            f"operation {operation_id!r}: path segment {segment!r} is not a "
+            "literal or a {name} placeholder",
+        )
+    return None
+
+
+def _parse_path_placeholders(path: str, source: str, operation_id: str) -> list[str]:
+    """Validate the path shape and return its placeholders in order."""
+    _validate_relative_root(path, source, operation_id)
     placeholders: list[str] = []
-    for segment in segments:
+    for segment in path.split("/")[1:]:
         if not segment:
             raise _reject(
                 source, f"operation {operation_id!r}: path must not contain empty segments"
             )
-        placeholder = _PLACEHOLDER.match(segment)
+        placeholder = _validate_path_segment(segment, source, operation_id)
         if placeholder is not None:
-            placeholders.append(placeholder.group(1))
-            continue
-        if "\\" in segment or any(ch in segment for ch in ("?", "#", "{", "}")):
-            raise _reject(
-                source,
-                f"operation {operation_id!r}: path segment {segment!r} carries a "
-                "delimiter (backslash, query, fragment, or stray brace)",
-            )
-        if segment in (".", ".."):
-            raise _reject(
-                source,
-                f"operation {operation_id!r}: path segment {segment!r} is traversal",
-            )
-        if _PATH_SEGMENT_LITERAL.match(segment) is None:
-            raise _reject(
-                source,
-                f"operation {operation_id!r}: path segment {segment!r} is not a "
-                "literal or a {name} placeholder",
-            )
+            placeholders.append(placeholder)
     return placeholders
 
 
@@ -1028,21 +1091,13 @@ def _validate_placeholder_mapping(
         )
 
 
-def _validate_pagination(
-    raw: object,
+def _validate_pagination_parameter(
+    parameter: object,
     source: str,
     operation_id: str,
     inputs: tuple[DescriptorField, ...],
-) -> DescriptorPagination | None:
-    if raw is None:
-        return None
-    if not isinstance(raw, dict) or set(raw) != {"parameter", "max_items", "default_items"}:
-        raise _reject(
-            source,
-            f"operation {operation_id!r}: pagination must be an object with exactly "
-            "parameter, max_items, default_items",
-        )
-    parameter = raw["parameter"]
+) -> str:
+    """The pagination parameter must be a declared integer query input."""
     if not isinstance(parameter, str) or _FIELD_NAME.match(parameter) is None:
         raise _reject(
             source, f"operation {operation_id!r}: pagination parameter {parameter!r} is not a name"
@@ -1058,31 +1113,96 @@ def _validate_pagination(
             f"operation {operation_id!r}: invalid mapping: pagination parameter "
             f"{parameter!r} is not a declared integer query input",
         )
-    max_items = raw["max_items"]
-    if isinstance(max_items, bool) or not isinstance(max_items, int):
+    return parameter
+
+
+def _validate_pagination_max(value: object, source: str, operation_id: str) -> int:
+    """The page ceiling is mandatory and finite; booleans are not integers."""
+    if isinstance(value, bool) or not isinstance(value, int):
         raise _reject(
             source, f"operation {operation_id!r}: pagination max_items must be an integer"
         )
-    if not 1 <= max_items <= MAX_PAGINATION_ITEMS:
+    if not 1 <= value <= MAX_PAGINATION_ITEMS:
         raise _reject(
             source,
-            f"operation {operation_id!r}: pagination max_items {max_items} is unbounded "
+            f"operation {operation_id!r}: pagination max_items {value} is unbounded "
             f"(must be 1..{MAX_PAGINATION_ITEMS})",
         )
-    default_items = raw["default_items"]
-    if isinstance(default_items, bool) or not isinstance(default_items, int):
+    return value
+
+
+def _validate_pagination_default(
+    value: object, max_items: int, source: str, operation_id: str
+) -> int:
+    """The default page size sits within the declared ceiling."""
+    if isinstance(value, bool) or not isinstance(value, int):
         raise _reject(
             source, f"operation {operation_id!r}: pagination default_items must be an integer"
         )
-    if not 1 <= default_items <= max_items:
+    if not 1 <= value <= max_items:
         raise _reject(
             source,
-            f"operation {operation_id!r}: pagination default_items {default_items} must be "
+            f"operation {operation_id!r}: pagination default_items {value} must be "
             f"within 1..max_items ({max_items})",
         )
+    return value
+
+
+def _validate_pagination(
+    raw: object,
+    source: str,
+    operation_id: str,
+    inputs: tuple[DescriptorField, ...],
+) -> DescriptorPagination | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) != {"parameter", "max_items", "default_items"}:
+        raise _reject(
+            source,
+            f"operation {operation_id!r}: pagination must be an object with exactly "
+            "parameter, max_items, default_items",
+        )
+    parameter = _validate_pagination_parameter(raw["parameter"], source, operation_id, inputs)
+    max_items = _validate_pagination_max(raw["max_items"], source, operation_id)
+    default_items = _validate_pagination_default(
+        raw["default_items"], max_items, source, operation_id
+    )
     return DescriptorPagination(
         parameter=parameter, max_items=max_items, default_items=default_items
     )
+
+
+def _validate_error_entry(
+    entry: object, source: str, operation_id: str, seen_statuses: set[int]
+) -> DescriptorErrorMapping:
+    """One status→canonical-code mapping, deduplicated by status."""
+    if not isinstance(entry, dict) or set(entry) != {"status", "error"}:
+        raise _reject(
+            source,
+            f"operation {operation_id!r}: each error mapping must be an object "
+            "with exactly status and error",
+        )
+    status = entry["status"]
+    if isinstance(status, bool) or not isinstance(status, int) or not 400 <= status <= 599:
+        raise _reject(
+            source,
+            f"operation {operation_id!r}: invalid mapping: status {status!r} must be "
+            "an HTTP error status (400..599)",
+        )
+    if status in seen_statuses:
+        raise _reject(
+            source,
+            f"operation {operation_id!r}: invalid mapping: status {status} mapped twice",
+        )
+    seen_statuses.add(status)
+    error = entry["error"]
+    if error not in DESCRIPTOR_ERROR_CODES:
+        raise _reject(
+            source,
+            f"operation {operation_id!r}: invalid mapping: {error!r} is not a "
+            f"canonical error code (closed vocabulary: {sorted(DESCRIPTOR_ERROR_CODES)})",
+        )
+    return DescriptorErrorMapping(status=status, error=error)
 
 
 def _validate_error_mapping(
@@ -1095,33 +1215,7 @@ def _validate_error_mapping(
     mappings: list[DescriptorErrorMapping] = []
     seen_statuses: set[int] = set()
     for entry in raw:
-        if not isinstance(entry, dict) or set(entry) != {"status", "error"}:
-            raise _reject(
-                source,
-                f"operation {operation_id!r}: each error mapping must be an object "
-                "with exactly status and error",
-            )
-        status = entry["status"]
-        if isinstance(status, bool) or not isinstance(status, int) or not 400 <= status <= 599:
-            raise _reject(
-                source,
-                f"operation {operation_id!r}: invalid mapping: status {status!r} must be "
-                "an HTTP error status (400..599)",
-            )
-        if status in seen_statuses:
-            raise _reject(
-                source,
-                f"operation {operation_id!r}: invalid mapping: status {status} mapped twice",
-            )
-        seen_statuses.add(status)
-        error = entry["error"]
-        if error not in DESCRIPTOR_ERROR_CODES:
-            raise _reject(
-                source,
-                f"operation {operation_id!r}: invalid mapping: {error!r} is not a "
-                f"canonical error code (closed vocabulary: {sorted(DESCRIPTOR_ERROR_CODES)})",
-            )
-        mappings.append(DescriptorErrorMapping(status=status, error=error))
+        mappings.append(_validate_error_entry(entry, source, operation_id, seen_statuses))
     return tuple(mappings)
 
 

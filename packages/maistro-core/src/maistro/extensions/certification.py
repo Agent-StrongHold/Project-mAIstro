@@ -916,7 +916,14 @@ class DescriptorDocumentCheck:
             except DescriptorRejected as exc:
                 failures.append(str(exc))
                 continue
-            validated.append(f"{descriptor.extension_id}@{descriptor.version}")
+            destinations = ", ".join(
+                reached
+                for reached in (
+                    descriptor.destination(operation.id) for operation in descriptor.operations
+                )
+                if reached is not None
+            )
+            validated.append(f"{descriptor.extension_id}@{descriptor.version} -> {destinations}")
         if failures:
             return CheckResult(
                 check_id=self.check_id,

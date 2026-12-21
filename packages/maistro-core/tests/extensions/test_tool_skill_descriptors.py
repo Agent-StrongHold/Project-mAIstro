@@ -369,6 +369,28 @@ def test_operation_path_is_relative_to_the_declared_origin() -> None:
     assert descriptor.operations[0].path == "/planets/{planet_id}"
 
 
+def test_destination_composes_origin_prefix_and_relative_path() -> None:
+    """The effective destination is the one origin + prefix + relative path."""
+    descriptor = parse_tool_descriptor(as_json(planet_document()))
+    assert descriptor.destination("get_planet") == (
+        "https://api.planets.example/v1/planets/{planet_id}"
+    )
+
+
+def test_destination_renders_an_explicit_port() -> None:
+    descriptor = parse_tool_descriptor(
+        as_json(mutate(transport={"base_url": "https://api.planets.example:8443/v1"}))
+    )
+    assert descriptor.destination("get_planet") == (
+        "https://api.planets.example:8443/v1/planets/{planet_id}"
+    )
+
+
+def test_destination_is_none_for_an_unknown_operation() -> None:
+    descriptor = parse_tool_descriptor(as_json(planet_document()))
+    assert descriptor.destination("no_such_operation") is None
+
+
 @pytest.mark.parametrize(
     "base_url",
     [
@@ -747,6 +769,8 @@ def test_descriptor_check_passes_a_valid_descriptor_and_earns_the_claim() -> Non
     assert result.outcome.value == "passed"
     assert result.earned_claims == ("descriptor.validated",)
     assert "acme.planet@1.2.3" in result.detail
+    # The signed report names the exact destinations the validated artifact reaches.
+    assert "https://api.planets.example/v1/planets/{planet_id}" in result.detail
 
 
 def test_descriptor_check_validates_yaml_descriptors_too() -> None:

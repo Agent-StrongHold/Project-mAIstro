@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +113
+  packages/maistro-core/tests: +116
 ---
 # 3128-tool-descriptor-validation
 
@@ -29,3 +29,14 @@ counts: `contracts.py` gains the public `capability_effect_floor` helper
 `certification.py` gains the `DescriptorDocumentCheck` class and its
 `DESCRIPTOR_CHECK_ID` (no existing check or profile behavior changed; the
 existing certification tests pass unmodified).
+
+The three-test delta from +113 to +116 pins the destination surface added in
+repair: `ToolDescriptor.destination()` (origin + validated path prefix +
+relative path, explicit port rendering, `None` for an unknown operation id)
+and the certification pass detail now naming the exact destinations a
+validated artifact reaches. The same repair decomposed five C-ranked
+validation blocks of `descriptors.py` (`_parse_base_url`,
+`_validate_output_fields`, `_parse_path_placeholders`, `_validate_pagination`,
+`_validate_error_mapping`) into single-purpose helpers with identical
+behavior and messages — the 113 original tests pass unmodified — which keeps
+the xenon count ratchet at its 122 baseline without banking new debt.
