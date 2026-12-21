@@ -113,6 +113,178 @@ export function outcome<T>(settled: PromiseSettledResult<T>, apply: (value: T) =
   return classifyFailure(settled.reason);
 }
 
+// ─── poll loop (#359) ────────────────────────────────────────────────────
+// One self-rescheduling poll loop, extracted from the RSI page's React hook
+// so its contract is unit-testable outside a renderer. The contract (kept
+// verbatim from the hook that #359 introduced):
+//   - failures are caught into a health state and NEVER clear the last
+//     known data (the poll callback owns the data setters);
+//   - failure delays grow exponentially (interval * 2^failures), are capped,
+//     and carry jitter; any success resets the cadence;
+//   - the loop pauses while the tab is hidden or the browser is offline and
+//     re-kicks on visibilitychange / online;
+//   - at most one poll is in flight, and the next is scheduled only after it
+//     settles — overlap is impossible by construction;
+//   - stop() aborts the in-flight request (no request outlives the page).
+
+/** Ceiling for one poll's exponential backoff. Lives beside the loop so the
+ * delay arithmetic and the cap cannot drift apart. */
+export const MAX_BACKOFF_MS = 60_000;
+
+/** The browser bindings the loop runs against. Tests inject a fake host
+ * (fake timers, hidden/offline toggles, deterministic jitter) instead of
+ * reaching into globals, so outage/recovery/slow-reply behavior is asserted
+ * against the real scheduling logic, not a re-implementation of it. */
+export type PollLoopHost = {
+  scheduleTimeout(fn: () => void, delayMs: number): unknown;
+  cancelTimeout(handle: unknown): void;
+  isHidden(): boolean;
+  isOnline(): boolean;
+  addVisibilityListener(cb: () => void): void;
+  removeVisibilityListener(cb: () => void): void;
+  addOnlineListener(cb: () => void): void;
+  removeOnlineListener(cb: () => void): void;
+  random(): number;
+};
+
+export function browserPollLoopHost(): PollLoopHost {
+  return {
+    scheduleTimeout: (fn, delayMs) => window.setTimeout(fn, delayMs),
+    cancelTimeout: (handle) => window.clearTimeout(handle as number),
+    isHidden: () => document.hidden,
+    isOnline: () => navigator.onLine,
+    addVisibilityListener: (cb) => document.addEventListener("visibilitychange", cb),
+    removeVisibilityListener: (cb) => document.removeEventListener("visibilitychange", cb),
+    addOnlineListener: (cb) => window.addEventListener("online", cb),
+    removeOnlineListener: (cb) => window.removeEventListener("online", cb),
+    random: () => Math.random(),
+  };
+}
+
+export type PollLoop = {
+  /** Fire one poll now. A manual poll is an explicit act: it runs even while
+   * hidden or offline, and supersedes any armed backoff timer. */
+  manual(): void;
+  /** Stop the loop: no further scheduling, listeners detached, in-flight
+   * request aborted. */
+  stop(): void;
+};
+
+/** Start one resilient poll loop. The first poll fires immediately; `onHealth`
+ * receives the resulting state ("ok", a FailureKind, or never fires while a
+ * poll is unanswered). Returns the loop's controls. */
+export function startPollLoop(options: {
+  poll: (signal: AbortSignal) => Promise<FailureKind | null>;
+  intervalMs: number;
+  onHealth: (health: PollHealth) => void;
+  /** Backoff cap; the browser default is MAX_BACKOFF_MS. */
+  maxBackoffMs?: number;
+  host?: PollLoopHost;
+}): PollLoop {
+  const { poll, intervalMs, onHealth } = options;
+  const host = options.host ?? browserPollLoopHost();
+  const maxBackoffMs = options.maxBackoffMs ?? MAX_BACKOFF_MS;
+  let cancelled = false;
+  let inFlight = false;
+  let rerunPending = false;
+  let failures = 0;
+  let timer: unknown = null;
+  let controller: AbortController | null = null;
+
+  // Bounded exponential backoff: interval * 2^failures capped at
+  // maxBackoffMs, taken with 50–100% jitter so a fleet of clients never
+  // re-syncs against a recovering backend. `failures` resets to 0 on any
+  // success, restoring the base cadence.
+  const backoffDelayMs = () => {
+    const base = Math.min(intervalMs * 2 ** failures, maxBackoffMs);
+    return base / 2 + host.random() * (base / 2);
+  };
+
+  const run = async (manual: boolean) => {
+    if (cancelled) return;
+    if (inFlight) {
+      // A trigger landing mid-flight (manual refresh, resume, or the
+      // post-create refresh in startRun) must not be silently dropped: the
+      // response about to settle can predate a just-created run and then
+      // rearm the backoff cadence. Record the demand and let this
+      // request's finally re-kick the loop the moment it settles — the
+      // no-overlap guarantee is untouched.
+      rerunPending = true;
+      return;
+    }
+    // Hidden or offline pauses the loop: return WITHOUT rescheduling. The
+    // resume listener re-kicks it when the tab comes back or the network
+    // does. A manual refresh is an explicit act, so it runs regardless.
+    if (!manual && (host.isHidden() || !host.isOnline())) return;
+    // A manual refresh supersedes any armed backoff timer: this run's own
+    // finally rearms the loop from the fresh result, and a leftover timer
+    // would fire an extra poll at the stale (possibly backoff-inflated)
+    // delay on top of that schedule.
+    if (timer !== null) {
+      host.cancelTimeout(timer);
+      timer = null;
+    }
+    inFlight = true;
+    controller = new AbortController();
+    try {
+      const failure = await poll(controller.signal);
+      if (!cancelled) {
+        failures = failure ? failures + 1 : 0;
+        onHealth(failure ?? "ok");
+      }
+    } catch (err) {
+      if (!cancelled) {
+        failures += 1;
+        onHealth(classifyFailure(err));
+      }
+    } finally {
+      inFlight = false;
+      controller = null;
+      // The next poll exists only after this one settled — overlap is
+      // impossible by construction. A recorded rerun fires immediately so
+      // the fresh result decides the cadence; otherwise the delay carries
+      // the backoff.
+      if (!cancelled) {
+        if (rerunPending) {
+          rerunPending = false;
+          timer = host.scheduleTimeout(() => void run(false), 0);
+        } else {
+          timer = host.scheduleTimeout(() => void run(false), backoffDelayMs());
+        }
+      }
+    }
+  };
+
+  const resume = () => {
+    if (cancelled || host.isHidden() || !host.isOnline()) return;
+    // Poll now instead of waiting out a possibly backoff-inflated timer.
+    // If a poll is in flight run() records a pending rerun and the settled
+    // request's finally re-kicks the loop immediately.
+    if (timer !== null) host.cancelTimeout(timer);
+    timer = null;
+    void run(false);
+  };
+  const onVisibilityChange = () => {
+    if (!host.isHidden()) resume();
+  };
+  host.addVisibilityListener(onVisibilityChange);
+  host.addOnlineListener(resume);
+
+  void run(false);
+
+  return {
+    manual: () => void run(true),
+    stop: () => {
+      cancelled = true;
+      host.removeVisibilityListener(onVisibilityChange);
+      host.removeOnlineListener(resume);
+      if (timer !== null) host.cancelTimeout(timer);
+      // No request outlives the page: an in-flight poll dies here.
+      controller?.abort();
+    },
+  };
+}
+
 /** Body of POST /v1/rsi/runs: the server holds the test command (#305), so
  * the client names only the profile. */
 export type RsiRunRequest = {
