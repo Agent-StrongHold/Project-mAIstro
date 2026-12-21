@@ -62,7 +62,9 @@ evidence file; this document is the single normative answer.
 This specification binds to accepted and recorded ADRs by file ID in §18. Where an ADR already
 decides a matter, this document references it and does not restate its content. All bound ADRs are `Accepted` as of 2026-12-21: the project owner ratified every ADR this
 specification binds to when adopting this work (recorded in each ADR's front matter; the nine
-formerly Proposed are d5af, 1c9d, b7f4, b398, e6f9, b118, 3807, 120226-b0d9, e4bb).
+formerly Proposed are d5af, 1c9d, b7f4, b398, e6f9, b118, 3807, 120226-b0d9, e4bb). The
+delegation hardening (§10.3) is the one bound decision without an ADR file yet: #2882
+(ADR-121426-c8e1 pending), landed by W1 as #3242.
 
 **Decided (owner, 2026-12-21 — normative).** A shared project has one persistent agent shared
 among all members — a project-owned `ProjectAgent` — not one agent per member's personal
@@ -168,7 +170,7 @@ services; each boundary lands on the canonical entities and seams that already e
 | `ProjectAgent` | **New** | one per project (v1: realized as the single member's personal agent manifested in the project); same twin pattern; never typed as (PersonalAgent, Project) |
 | Execution Lease (agent reconciliation ownership) | **New lease kind** | follows the canonical lease-and-fencing discipline already decided for Attempt execution |
 | Resource Reservation | **New** | canonical resource authority (§10.6); follows the same twin-store discipline |
-| Delegation (signed capability chain) | Merged to `develop` | the #2882 delegable-principal work — merged to `develop` via PR #2900, not yet in this branch (PR #3196); §10.3 and W0 track the develop sync |
+| Delegation | Merged to `develop` (unsigned) | `WorkshopAgentGrant` — workspace-scoped, unsigned, revocable at admission and resume (PR #2900); the signed capability chain is the W1 hardening (#3242, ADR-121426-c8e1 pending) |
 
 A new entity is justified only when no canonical entity can express the semantics (the same
 test note E applies to responsibilities, §9.2). Nothing in this specification authorizes a
@@ -192,7 +194,7 @@ have independent lifecycles. The eight logical concepts:
 | Agent Session | Interaction context: conversation and loop state | Conversation lifetime | `AgentSession` (`maistro/agent_session/`) |
 | Cognitive State | Beliefs, memories and learned behavior | Durable | existing memory machinery (§5); no new store family by default |
 | Execution Lease | Exclusive reconciliation ownership | Seconds or minutes | new lease kind under the canonical lease-and-fencing discipline |
-| Delegation | Bounded execution authority | Revocable, expiry-bound | #2882 signed capability chain (merged to `develop` via PR #2900; not yet in this branch) |
+| Delegation | Bounded execution authority | Revocable today at admission and resume; expiry-bound once W1 lands | `WorkshopAgentGrant` (merged via PR #2900: unsigned, workspace-scoped); signed chain = W1 (#3242), ADR-121426-c8e1 pending |
 | Agent Worker | Temporary compute | Execution lifetime | no durable identity; never a state owner |
 
 A ProjectAgent is first-class: own identity, project-scoped memory, goals, skills and
@@ -205,8 +207,18 @@ model (§13):
 - Project-scoped memory, goals, skills and authority MUST be keyed by project, never by
   (user, project).
 - Project↔User MUST be modeled as membership (v1 cardinality exactly one: the owner), not a
-  bare owner column. Where current schemas are owner-only, reconciling them to membership
-  is a W1 item — a recorded gap, not a statement of the target model.
+  bare owner column. Current state: Workspace conforms — `WorkspaceMembership(workspace_id,
+  user_id, role ∈ owner/contributor/member)` (`workspaces/model.py:33-37,64`), table
+  `canonical_workspace_memberships` with PK `(workspace_id, user_id)` and a partial owner
+  index `WHERE role='owner'` (`alembic/versions/019_canonical_workspaces.py:65,72,91`,
+  repo-root). Project carries both: a bare `owner_user_id` payload field
+  (`projects/types.py:126`) and `canonical_project_memberships` — one row per
+  `(project_id, principal_id)` since migration 033
+  (`alembic/versions/012_canonical_execution_spine.py:47,70-83`;
+  `033_project_membership_unique_per_principal.py`). v1 single-member needs no migration:
+  one `role='owner'` row; "exactly one" is an app invariant or a partial unique index
+  mirroring `019:91`. W1 item: make the owner-membership row the source of truth;
+  `owner_user_id` derived.
 - Every inbound interaction with a ProjectAgent MUST carry an authenticated principal,
   membership and delegation — never assume the principal is human or the owner. Post-v1,
   members' personal agents interact with a shared ProjectAgent as counterparties through
@@ -286,17 +298,28 @@ Every retrieval MUST apply scope before ranking:
 Semantic relevance MUST NOT expand memory access (§4.1 is a hard pre-filter, consistent with
 note F's rule that hard constraints pre-filter rather than compete).
 
-### 4.3 The scope key and store-boundary enforcement (repo evidence)
+### 4.3 Today's composite key and store-boundary enforcement (repo evidence)
 
-The scope of §4.1 is carried by one frozen value type —
-`MemoryScopeKey(org_id, user_id, project_id, agent_id)` — composed from fields the
-`EpisodicMemory` record already carries (`types/memory.py:395-401`). The `MemoryScope` enum
-has no `project` member today (`types/memory.py:173-180`); this specification requires adding
-it, with the matching `SCOPE_RANK` entry (`types/memory.py:186-195`, `memory/scopes.py:23-31`).
+Today's composite key shape — `(org_id, user_id, project_id, agent_id)`, drawn from fields the
+`EpisodicMemory` record already carries (`types/memory.py:395-401`) — is **today's shape, to
+be replaced (see fourth pass)**. The `MemoryScope` enum has no `project` member today
+(`types/memory.py:173-180`; `SCOPE_RANK` at `types/memory.py:186-195`, `memory/scopes.py:23-31`).
 
-Enforcement MUST be at the store protocol boundary, as WHERE-clause predicates, fail-closed
-when any component of the key is `None`. The patterns to mirror: `persistence/outcome_scope.py:14-27`
-(the only store enforcing the project axis today — predicates in SQL, `None` fails closed) and
+Contract: agent-owned memory with scope and provenance — specified in the next revision (CUT-42).
+
+Primary stores' scope keys today, with rule (b) verdicts (§3.1):
+
+| Store | Scope key today | Verdict |
+|---|---|---|
+| Goals | `workspace_id + project_id` (`goals/model.py:137-138,149-150`; `goals/store.py:56-60,76`) | Conforms |
+| Runs | `workspace_id + project_id` (`runs/store.py:335,351-363`) | Conforms |
+| AgentSession | `(user_id, workspace_id)` — no `project_id` (`agent_session/store.py:52-53,152-161`) | **Violates (b)** — W1 adds `project_id`; `get_session` takes a principal/scope key |
+| Legacy memory receipt | `user_id + workspace` string (`memory/store.py:102,108`) | **Violates (b)** |
+| Outcomes | `project_id` (`persistence/outcome_scope.py:34-36`) | Conforms |
+| Episodic | `user_id + project_id` columns; filters either axis (`persistence/pg_episodic.py:61-62,166-173,256-266`) | **Violates (b)** — fail-open |
+
+The enforcement patterns that exist today: `persistence/outcome_scope.py:14-27` (the only
+store enforcing the project axis — predicates in SQL, `None` fails closed) and
 `goals/authorization.py:41-45` (uniform not-visible error — no existence leak).
 
 Fail-open defaults in the current stores are defects this specification requires W1 to close:
@@ -729,10 +752,11 @@ Satisfies: AC-05, AC-24 (one authority, one owner, at every seam).
 ### 10.3 Delegation and temporal authorization
 
 Bounded delegation, not impersonation. The agent holds a distinct attributable actor identity
-operating under bounded, revocable delegation from the user — building on the #2882
-delegable-principal work, the signed capability/delegation seam, merged to `develop` via PR
-#2900 and not yet in this branch (PR #3196, `canonical-identity-resolution`); W0 tracks the
-develop sync. Every authorized invocation records both the authority owner
+operating under bounded, revocable delegation from the user. Delegation today =
+`WorkshopAgentGrant` (merged via PR #2900: unsigned, workspace-scoped, revocable at admission
+and resume). The signed capability chain (#2882, ADR-121426-c8e1 pending) is the intended
+hardening, landed by W1 (#3242). Until it merges, *signed* in this document is a requirement,
+not a description. Every authorized invocation records both the authority owner
 and the executing actor: "Blake did it", "Blake's agent did it" and "a subordinate agent did
 it under delegated authority" MUST be distinguishable forever.
 
@@ -761,6 +785,28 @@ edits; trivially reversible actions just happen — the agent never does anythin
 not have let the user do without the same question). Autonomy adds a cumulative-impact policy:
 frequency, budget, reversibility, confidence and delegated-scope checks. One deliberate UI
 action MUST NOT license an autonomous loop sending thousands of emails.
+
+#### Current seam coverage (2026-12-21)
+
+| Dimension | Coverage (evidence) |
+|---|---|
+| Identity | **Supported** — acting principal built at admission (`runs/store_boundary.py:130-135`) |
+| Project | **Partial** — workspace-only, no per-project narrowing (`agent_delegation/model.py:34-36`; `store_boundary.py:300-304`) |
+| Capability | **Absent** — no operations field on the grant (`agent_delegation/model.py:42-56`) |
+| Resource | **Absent** |
+| Budget | **Absent** |
+| Duration | **Absent** — no `expires_at`; revocable ≠ expiry-bound (`agent_delegation/model.py:42-56`) |
+| Effect envelope | **Absent** |
+| Revocation | **Supported** at admission and resume (`store_boundary.py:111-112`, `:232-263`); **not at effect boundaries** |
+
+- Approval→payload-digest binding is **absent**: `admitted_event` binds run_id/project only
+  (`agent_delegation/store.py:81`).
+- Queued approvals are **not swept on revocation** — only admission and resume re-gate.
+
+W1 first slice (smallest, no AgentLoop change): `expires_at` + `capabilities` on the grant,
+enforced in `_verify_grant_scope_and_chain` (`store_boundary.py:293`), conformance suite
+`tests/workspaces/test_workshop_agent_delegation.py:298`; then resource scope, budget, effect
+envelope; then effect-boundary re-evaluation and approval digest binding.
 
 Satisfies: AC-03, AC-05, AC-17, AC-32.
 
@@ -1069,8 +1115,9 @@ v1 may preclude them. The rules v1 must not preclude:
   session principal (a user), never to a project; a multi-member project's ProjectAgent holds
   no member's personal-global scope (§4.1).
 - **(d) Membership, not ownership** — Project↔User is modeled as membership (v1 cardinality
-  exactly one: the owner), not a bare owner column; current owner-only schemas are a W1 item
-  to reconcile (§3.1).
+  exactly one: the owner), not a bare owner column; today Project carries a membership table
+  beside the legacy `owner_user_id` payload field — W1 makes the membership row the source of
+  truth (§3.1).
 - **(e) Principal-based interaction** — every inbound interaction with a ProjectAgent carries
   an authenticated principal, membership and delegation; the principal is never assumed to
   be human or the owner, and members' personal agents use this same channel as
@@ -1218,6 +1265,14 @@ retirement.
 | CUT-39 | W0 (format early) | M4 (W5) |
 | CUT-40 | W0 (rules a–e, §13) | v2 — shared projects (post-v1) |
 
+W1 note — the loop's principal rework: `agent_session/loop.py` binds `str user_id`
+throughout — `ConversationTurn.user_id` (`:110-115`), `_require_owner` (`:490`),
+`list_goals` (`:538`), `_apply_goal_creation` (`:575-582`), `_apply_goal_revision`
+(`:604-636`), `_apply_goal_retirement` / `_transition_to_cancelled` (`:656-701`),
+`_apply_task_creation` (`:718-760`), attribution (`:305-309`, `:312`). The rework puts the
+acting principal on `ConversationTurn` and `LoopContext`, threaded through those sites;
+every `AgentAction` records the authority owner and the executing actor.
+
 ---
 
 ## 16. Acceptance criteria
@@ -1360,6 +1415,7 @@ this document is its application to the persistent agent.
 | Execution record shape: refused by shape, not by name (§10.5) | ADR-120226-b0d9 | Accepted |
 | Verification-aware execution and adaptive routing contracts (§10.4) | ADR-101726-e4bb | Accepted |
 | Canonical extension context: least-authority seams over the governed effect plane (§10.1) | ADR-104 | Accepted |
+| Signed capability chain for delegated admission (§10.3) | #2882 (ADR-121426-c8e1 pending) | Pending |
 
 Substrate decisions these build on and this document references without restating: the
 canonical execution spine (`Run → NodeRun → Attempt`), the capability chain
