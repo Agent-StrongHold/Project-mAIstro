@@ -28,10 +28,12 @@ _ED25519_MULTICODEC_PREFIX = b"\xed\x01"
 
 # ADR-021 fixed curve identifiers for BIP32/SLIP-0010 path routing (not runtime
 # agility). Bitcoin/EVM BIP44 coin types use secp256k1; identity/signing use Ed25519.
+# 9002' is Lightning (ADR-027 Node-infra decision 3, 2026-12-14): a Lightning node
+# identity key is secp256k1, so its coin type routes through the secp256k1 selector.
 CURVE_ED25519 = "ed25519"  # DevSkim: ignore DS440100 until 2027-12-31 -- ADR-021 Ed25519 paths
 CURVE_SECP256K1 = "secp256k1"  # DevSkim: ignore DS440100 until 2027-12-31 -- BIP44 secp256k1
 
-_SECP256K1_COIN_TYPES = {"0'", "60'"}
+_SECP256K1_COIN_TYPES = {"0'", "60'", "9002'"}
 
 
 def _curve_for_path(path: str) -> str:
@@ -55,6 +57,13 @@ _PATHS = {
     "evm_hot": "m/44'/60'/1'",
     "solana_cold": "m/44'/501'/0'",
     "identity": "m/44'/9000'/0'",
+    # Lightning (ADR-027 Node-infra decision 3, 2026-12-14; issue #2888 slice 2):
+    # per-principal node identity and hot wallet keys derived from the conductor
+    # seed. Lightning is a protocol, not a SLIP-44 chain, so the unregistered
+    # 9002' coin type continues the engine's 9000-range convention (identity
+    # uses 9000'; SPEC-070626-5341 claims 9001' for the local CA).
+    "lightning_node": "m/44'/9002'/0'",
+    "lightning_hot": "m/44'/9002'/1'",
 }
 
 

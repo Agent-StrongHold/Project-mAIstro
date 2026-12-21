@@ -19,6 +19,9 @@ blocked-by: []
 contracts:
   - behavioral
 tests: []
+ac-modules:
+  AC-3: maistro.identity._crypto
+  AC-5: maistro.identity._crypto
 layer: Crypto
 owners:
   - '@BlakeMatthews-dev'
@@ -63,8 +66,23 @@ Conductor Seed (24 words, BIP39)
 ├── m/44'/60'/1'      → Ethereum / EVM hot
 ├── m/44'/501'/0'     → Solana cold
 ├── m/44'/9000'/0'    → Identity / DID anchor
-└── m/44'/9000'/1'    → Vault identity anchor (optional, see Amendment below)
+├── m/44'/9000'/1'    → Vault identity anchor (optional, see Amendment below)
+├── m/44'/9002'/0'    → Lightning node identity key (opt-in, see Amendment 2026-12-15)
+└── m/44'/9002'/1'    → Lightning hot wallet key (opt-in, see Amendment 2026-12-15)
 ```
+
+## Amendment (2026-12-15): Lightning node/hot paths (issue #2888 slice 2)
+
+Per the owner decision of 2026-12-14 (recorded on #2882, scoped as epic #2888) and ADR-027's
+"Node-infra decision (2026-12-14)" decision 3, the hierarchy grows two opt-in secp256k1
+paths: `lightning_node m/44'/9002'/0'` (node identity key) and `lightning_hot m/44'/9002'/1'`
+(hot wallet key), both derived from the conductor seed so per-principal node/wallet keying
+holds by construction. Lightning is a protocol, not a SLIP-44 chain, so `9002'` continues the
+engine's unregistered 9000-range convention (identity uses 9000'; SPEC-070626-5341 claims
+9001' for the local CA). The amendment philosophy is unchanged — opt-in only, baseline
+deployments without the `identity` extra keep working unchanged, and no wallet material is
+derived on paths that do not ask for it. Implemented in `maistro/identity/_crypto.py`
+(`_PATHS` + `_SECP256K1_COIN_TYPES`).
 
 ## Amendment (2026-06-19): baseline-vs-opt-in vault identity
 
@@ -138,9 +156,9 @@ class ConductorSeed:
 
 - [ ] 24-word phrase generated from canonical BIP39 English wordlist
 - [ ] Phrase displayed once with explicit "I have written these down" gate
-- [ ] All derivation paths produce reproducible public keys across reboots/reinstalls
+- [ ] **AC-3** All derivation paths produce reproducible public keys across reboots/reinstalls
 - [ ] Seed never written to disk in cleartext after wizard
-- [ ] Lost-seed recovery: fresh install + 24 words → identical public keys at every path
+- [ ] **AC-5** Lost-seed recovery: fresh install + 24 words → identical public keys at every path
 - [ ] SLIP39 3-of-5: reconstruction works; <3 shards reveal nothing
 - [ ] `m/0'` signing produces stable Ed25519 signatures
 - [ ] Memory-zeroization: no reachable string equals the seed or derived private keys after signing
@@ -156,6 +174,10 @@ class ConductorSeed:
 | `test_recovery_from_mnemonic` | integration | Fresh install recovery |
 | `test_slip39_reconstruction` | integration | 3-of-5 Shamir |
 | `test_memory_zeroization` | security | No seed in reachable memory after sign |
+| `test_lightning_paths_derive_secp256k1` | unit | Lightning node/hot secp256k1 keys |
+| `test_lightning_paths_known_vector` | unit | Lightning derivation golden bytes |
+| `test_all_named_paths_reproducible_across_reinstalls` | integration | AC-3 reproducibility |
+| `test_lost_seed_recovery_identical_keys_at_every_path` | integration | AC-5 recovery |
 
 ## Dependencies
 
