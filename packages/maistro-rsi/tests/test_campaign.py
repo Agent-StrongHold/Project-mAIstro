@@ -647,6 +647,254 @@ class TestMechanicalStops:
         assert report.comparison is None
 
 
+# -- restart/lease-loss: cumulative ceilings survive a new process ------------
+
+
+class TestRestartResumeLedger:
+    """Limits halt work *including after restart or lease loss* (#2956).
+
+    A campaign process that died — cleanly or mid-flight, with its work-source
+    lease lost — leaves measured counters behind. Restoring them must refuse
+    the next dispatch at the cumulative ceiling; the failure mode this pins
+    is a restarted campaign re-funding the pool from zero and doubling the
+    spend the operator ceilinged.
+    """
+
+    def _resume(
+        self,
+        arm_id: str = "frontier",
+        *,
+        spend_usd: float = 0.0,
+        input_tokens: int = 0,
+        output_tokens: int = 0,
+        model_calls: int = 0,
+        objectives_attempted: int = 0,
+        elapsed_s: float = 0.0,
+    ) -> Any:
+        from maistro_rsi.campaign import ArmResumeState
+
+        return ArmResumeState(
+            arm_id=arm_id,
+            spend_usd=spend_usd,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            model_calls=model_calls,
+            objectives_attempted=objectives_attempted,
+            elapsed_s=elapsed_s,
+        )
+
+    async def test_resume_at_the_call_ceiling_dispatches_nothing(self):
+        """A restart whose ledger already reached max_model_calls is refused
+        at the gate: zero dispatches, the stop names the cumulative count."""
+        dispatched = 0
+
+        def counting_call(arm: Any) -> Any:
+            async def call(*args: Any, **kwargs: Any) -> Any:
+                nonlocal dispatched
+                dispatched += 1
+                return _answered("alpha beta")
+
+            return call
+
+        report = await _run(
+            _two_objective_pool(),
+            CampaignCeilings(max_model_calls=2),
+            make_model_call=counting_call,
+            resume=[self._resume(model_calls=2)],
+        )
+        frontier, baseline = report.arms
+        assert frontier.attempts == 0
+        assert baseline.attempts == 2  # the un-resumed arm still walks the pool
+        assert dispatched == 2
+        assert frontier.stop_reason is not None
+        assert frontier.stop_reason.ceiling == "max_model_calls"
+        assert frontier.stop_reason.observed == 2.0
+
+    async def test_resume_spend_charges_cumulatively(self):
+        """Restored spend is charged on top of: the resumed arm spends only
+        the remaining headroom, and its stop reports the cumulative sum."""
+        report = await _run(
+            _pool(
+                Objective(
+                    objective_id="obj-1", task="Cover alpha and beta", keywords=("alpha", "beta")
+                )
+            ),
+            CampaignCeilings(max_spend_usd=0.01),
+            resume=[self._resume(spend_usd=0.006)],
+        )
+        frontier, _ = report.arms
+        # One call costs $0.006 (10 in + 5 out at frontier pricing): admitted
+        # while the restored sum was under the ceiling, then the cumulative
+        # spend ($0.012) crossed it and the walk stopped.
+        assert frontier.attempts == 1
+        assert frontier.stop_reason is not None
+        assert frontier.stop_reason.ceiling == "max_spend_usd"
+        assert frontier.stop_reason.observed == pytest.approx(0.012)
+
+    async def test_resume_wall_clock_halts_before_any_dispatch(self):
+        """The wall clock is cumulative too: a ledger that already consumed
+        the whole ceiling leaves no headroom for the restarted process."""
+        dispatched = 0
+
+        def counting_call(arm: Any) -> Any:
+            async def call(*args: Any, **kwargs: Any) -> Any:
+                nonlocal dispatched
+                dispatched += 1
+                return _answered("alpha beta")
+
+            return call
+
+        report = await _run(
+            _two_objective_pool(),
+            CampaignCeilings(max_wall_clock_s=10.0),
+            make_model_call=counting_call,
+            clock=lambda: 100.0,
+            resume=[self._resume(elapsed_s=10.0)],
+        )
+        frontier, baseline = report.arms
+        assert frontier.attempts == 0
+        assert baseline.attempts == 2  # fresh arm keeps a full wall clock
+        assert dispatched == 2
+        assert frontier.stop_reason is not None
+        assert frontier.stop_reason.ceiling == "max_wall_clock_s"
+        assert frontier.stop_reason.observed == pytest.approx(10.0)
+
+    async def test_resume_token_ceiling_charges_cumulatively(self):
+        """Restored tokens count toward max_total_tokens: with the ceiling
+        already reached, no further dispatch happens."""
+        report = await _run(
+            _pool(
+                Objective(
+                    objective_id="obj-1", task="Cover alpha and beta", keywords=("alpha", "beta")
+                )
+            ),
+            CampaignCeilings(max_total_tokens=30),
+            resume=[self._resume(input_tokens=20, output_tokens=10)],
+        )
+        frontier, _ = report.arms
+        assert frontier.attempts == 0
+        assert frontier.stop_reason is not None
+        assert frontier.stop_reason.ceiling == "max_total_tokens"
+        assert frontier.stop_reason.observed == 30.0
+
+    async def test_resume_with_partial_headroom_spends_the_remainder(self):
+        """A partially-spent ledger admits work until the cumulative sum
+        reaches the ceiling — then stops, not at the pool's end."""
+        report = await _run(
+            _two_objective_pool(),
+            CampaignCeilings(max_total_tokens=30),
+            resume=[self._resume(input_tokens=10, output_tokens=5)],
+        )
+        frontier, _ = report.arms
+        # One fresh call reports 10+5: 15 restored + 15 fresh = 30, the
+        # ceiling — the second objective is refused.
+        assert frontier.attempts == 1
+        assert frontier.stop_reason is not None
+        assert frontier.stop_reason.ceiling == "max_total_tokens"
+
+    async def test_resume_objectives_ceiling_halts_the_walk(self):
+        """A ledger that already attempted max_objectives dispatches no more."""
+        report = await _run(
+            _two_objective_pool(),
+            CampaignCeilings(max_objectives=2),
+            resume=[self._resume(objectives_attempted=2)],
+        )
+        frontier, _ = report.arms
+        assert frontier.attempts == 0
+        assert frontier.stop_reason is not None
+        assert frontier.stop_reason.ceiling == "max_objectives"
+
+    async def test_resume_state_for_an_unknown_arm_is_refused(self):
+        """A ledger naming an arm this run does not execute is a hard error:
+        measured spend must never be silently dropped by an arm rename."""
+        with pytest.raises(ValueError, match="resume state names arms"):
+            await _run(
+                _two_objective_pool(),
+                CampaignCeilings(max_model_calls=5),
+                resume=[self._resume(arm_id="ghost")],
+            )
+
+    async def test_resume_state_for_a_duplicated_arm_is_refused(self):
+        with pytest.raises(ValueError, match="duplicate resume state"):
+            await _run(
+                _two_objective_pool(),
+                CampaignCeilings(max_model_calls=5),
+                resume=[self._resume(), self._resume()],
+            )
+
+    async def test_resume_out_receives_cumulative_snapshots(self):
+        """resume_out hands the next process the cumulative counters — a
+        two-process campaign never exceeds the shared ceiling in total."""
+        from maistro_rsi.campaign import ArmResumeState
+
+        resume_out: dict[str, Any] = {}
+        first = await _run(
+            _two_objective_pool(),
+            CampaignCeilings(max_model_calls=3),
+            resume_out=resume_out,
+        )
+        assert first.arms[0].attempts == 2
+        assert set(resume_out) == {"frontier", "baseline"}
+        assert resume_out["frontier"].model_calls == 2
+
+        second = await _run(
+            _two_objective_pool(),
+            CampaignCeilings(max_model_calls=3),
+            resume=[ArmResumeState.model_validate(resume_out["frontier"].model_dump())],
+        )
+        # Restored count 2 + ceiling 3: exactly one further dispatch, then
+        # the cumulative gate refuses the rest.
+        assert second.arms[0].attempts == 1
+        assert second.arms[0].stop_reason is not None
+        assert second.arms[0].stop_reason.ceiling == "max_model_calls"
+        assert second.arms[0].stop_reason.observed == 3.0
+
+    async def test_resume_snapshot_survives_a_file_round_trip(self, tmp_path):
+        """The CLI-facing ledger file round-trips: read back, it restores
+        the same measured counters it recorded."""
+        from maistro_rsi.campaign import (
+            CampaignResumeSnapshot,
+            read_resume_snapshot,
+            write_resume_snapshot,
+        )
+
+        resume_out: dict[str, Any] = {}
+        await _run(
+            _two_objective_pool(),
+            CampaignCeilings(max_model_calls=3),
+            resume_out=resume_out,
+        )
+        state_file = tmp_path / "campaign-state.json"
+        write_resume_snapshot(state_file, CampaignResumeSnapshot(arms=tuple(resume_out.values())))
+
+        restored = read_resume_snapshot(str(state_file))
+        assert {state.arm_id for state in restored.arms} == {"frontier", "baseline"}
+        by_arm = {state.arm_id: state for state in restored.arms}
+        assert by_arm["frontier"].model_calls == 2
+        assert by_arm["frontier"].objectives_attempted == 2
+        assert by_arm["frontier"].input_tokens == 20
+        assert by_arm["frontier"].output_tokens == 10
+        assert by_arm["frontier"].spend_usd == pytest.approx(0.012)
+
+    async def test_corrupt_resume_file_is_refused(self, tmp_path):
+        from maistro_rsi.campaign import read_resume_snapshot
+
+        state_file = tmp_path / "campaign-state.json"
+        state_file.write_text("{not json", encoding="utf-8")
+        with pytest.raises(ValueError):
+            read_resume_snapshot(str(state_file))
+
+    async def test_resume_rejects_negative_counters(self):
+        from maistro_rsi.campaign import ArmResumeState
+
+        with pytest.raises(ValidationError):
+            ArmResumeState(arm_id="frontier", model_calls=-1)
+        with pytest.raises(ValidationError):
+            ArmResumeState(arm_id="frontier", spend_usd=-0.5)
+        with pytest.raises(ValidationError):
+            ArmResumeState(arm_id="frontier", elapsed_s=float("inf"))
+
+
 # -- track-1..5: canonical Invocation / cost tracking -------------------------
 
 
@@ -1396,6 +1644,130 @@ class TestCampaignCli:
         assert "stop=max_model_calls" in out
         payload_text = out[out.index("{") :]
         assert json.loads(payload_text)["arms"][0]["stop_reason"]["ceiling"] == "max_model_calls"
+
+    async def test_campaign_cli_resume_state_file_halts_a_restart(
+        self, monkeypatch, tmp_path, capsys
+    ):
+        """cli-resume: with --state-file, the first run writes its measured
+        counters and a restarted run restores them — the restart dispatches
+        nothing once the cumulative ceiling is reached, instead of
+        re-funding the pool from zero (#2956 restart/lease loss)."""
+        import maistro_rsi.campaign_cli as cli_module
+
+        self._gateway_env(monkeypatch, base_url="http://gateway.local", api_key="key-test")
+        calls: list[str] = []
+
+        def counting_scripted(script: dict[str, Any]) -> Any:
+            async def call(
+                messages: list[dict[str, str]], *, temperature: float = 0.2, max_tokens: int = 2048
+            ) -> Any:
+                calls.append(messages[0]["content"])
+                result = script[messages[0]["content"]]
+                return result
+
+            return call
+
+        self._scripted_gateway(
+            monkeypatch,
+            {"frontier/max": counting_scripted({"Cover alpha": _answered("alpha")})},
+        )
+        pool_file = tmp_path / "pool.json"
+        pool_file.write_text(
+            json.dumps(
+                {
+                    "objectives": [
+                        {"objective_id": "obj-1", "task": "Cover alpha", "keywords": ["alpha"]},
+                        {"objective_id": "obj-2", "task": "Cover beta", "keywords": ["beta"]},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        state_file = tmp_path / "campaign-state.json"
+        common = (
+            "--objective-pool",
+            str(pool_file),
+            "--frontier-model",
+            "frontier/max",
+            "--run-id",
+            "cli-resume",
+            "--state-file",
+            str(state_file),
+        )
+
+        # Process one: the ceiling admits exactly one dispatch.
+        args = self._parse(*common, "--max-model-calls", "1")
+        assert await cli_module._run_campaign(args) == 0
+        assert len(calls) == 1
+        snapshot = json.loads(state_file.read_text(encoding="utf-8"))
+        assert snapshot["arms"][0]["model_calls"] == 1
+
+        # Process two (the restart, same ceilings as process one): the
+        # restored ledger refuses further dispatch — the scripted gateway
+        # would append to `calls` if the campaign re-funded the pool from
+        # zero.
+        args = self._parse(*common, "--max-model-calls", "1")
+        assert await cli_module._run_campaign(args) == 0
+        assert calls == ["Cover alpha"]  # nothing new dispatched
+        out = capsys.readouterr().out
+        assert "stop=max_model_calls" in out
+        snapshot = json.loads(state_file.read_text(encoding="utf-8"))
+        assert snapshot["arms"][0]["model_calls"] == 1  # cumulative, not reset
+
+    async def test_campaign_cli_corrupt_resume_state_is_refused(self, monkeypatch, tmp_path):
+        """cli-resume: a corrupt ledger is a hard configuration error (exit
+        2), never a silently fresh campaign."""
+        import maistro_rsi.campaign_cli as cli_module
+
+        self._gateway_env(monkeypatch, base_url="http://gateway.local", api_key="key-test")
+        state_file = tmp_path / "campaign-state.json"
+        state_file.write_text("{not json", encoding="utf-8")
+        pool_file = tmp_path / "pool.json"
+        pool_file.write_text(
+            json.dumps({"objectives": [{"objective_id": "o1", "task": "t"}]}),
+            encoding="utf-8",
+        )
+        args = self._parse(
+            "--objective-pool",
+            str(pool_file),
+            "--frontier-model",
+            "frontier/max",
+            "--max-model-calls",
+            "1",
+            "--state-file",
+            str(state_file),
+        )
+        assert await cli_module._run_campaign(args) == 2
+
+    async def test_campaign_cli_resume_state_for_unknown_arm_is_refused(
+        self, monkeypatch, tmp_path
+    ):
+        """cli-resume: a ledger naming an arm this campaign does not run is
+        refused (exit 2) — measured spend is never silently dropped."""
+        import maistro_rsi.campaign_cli as cli_module
+
+        self._gateway_env(monkeypatch, base_url="http://gateway.local", api_key="key-test")
+        state_file = tmp_path / "campaign-state.json"
+        state_file.write_text(
+            json.dumps({"arms": [{"arm_id": "ghost", "model_calls": 5}]}),
+            encoding="utf-8",
+        )
+        pool_file = tmp_path / "pool.json"
+        pool_file.write_text(
+            json.dumps({"objectives": [{"objective_id": "o1", "task": "t"}]}),
+            encoding="utf-8",
+        )
+        args = self._parse(
+            "--objective-pool",
+            str(pool_file),
+            "--frontier-model",
+            "frontier/max",
+            "--max-model-calls",
+            "10",
+            "--state-file",
+            str(state_file),
+        )
+        assert await cli_module._run_campaign(args) == 2
 
     def test_cli_module_entry_point_runs_main(self, monkeypatch, tmp_path):
         """cli-4: the console script's module guard routes through ``main()``

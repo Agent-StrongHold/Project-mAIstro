@@ -3,7 +3,7 @@ import { Play, Square, RefreshCw, Check, X, GitPullRequest, FileCode } from "luc
 
 import { useUser } from "../App";
 import { PageHeader } from "../components/shared";
-import { classifyFailure, decideRsiReview, fetchJson, outcome, startRsiRun, stopRsiRun, worstFailure } from "../lib/rsi";
+import { decideRsiReview, fetchJson, outcome, startPollLoop, startRsiRun, stopRsiRun, worstFailure, type PollLoop } from "../lib/rsi";
 import { type FailureKind, type ModelOption, type PollHealth, type Review, type Run, type RsiStatus, type TestProfile } from "../lib/rsi";
 
 const API = "/v1/rsi";
@@ -35,11 +35,15 @@ const STATUS_TONE: Record<string, string> = {
 
 const PAGE_POLL_MS = 5_000;
 const REVIEWS_POLL_MS = 4_000;
-const MAX_BACKOFF_MS = 60_000;
 
 /** One self-rescheduling poll loop. `poll` applies fresh data and returns the
  * worst failure kind it hit (null = healthy); the hook tracks health and
- * exposes a manual `refresh` that shares the loop's guards and accounting. */
+ * exposes a manual `refresh` that shares the loop's guards and accounting.
+ * The scheduling contract itself (bounded exponential backoff with jitter,
+ * no overlap, pause hidden/offline, abort on stop) lives in
+ * `lib/rsi.ts#startPollLoop`, where it is unit-tested outside React — this
+ * hook is the thin React binding of that contract: health state, the
+ * key-reset re-arm, and the current-poll ref. */
 function useResilientPoll(
   poll: (signal: AbortSignal) => Promise<FailureKind | null>,
   options: { intervalMs: number; key?: string | null; enabled?: boolean },
@@ -58,112 +62,25 @@ function useResilientPoll(
   useEffect(() => {
     pollRef.current = poll;
   });
-  const runRef = useRef<((manual: boolean) => void) | null>(null);
+  const loopRef = useRef<PollLoop | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
-    let cancelled = false;
-    let inFlight = false;
-    let rerunPending = false;
-    let failures = 0;
-    let timer: number | null = null;
-    let controller: AbortController | null = null;
-
-    // Bounded exponential backoff: interval * 2^failures capped at
-    // MAX_BACKOFF_MS, taken with 50–100% jitter so a fleet of clients never
-    // re-syncs against a recovering backend. `failures` resets to 0 on any
-    // success, restoring the base cadence.
-    const backoffDelayMs = () => {
-      const base = Math.min(intervalMs * 2 ** failures, MAX_BACKOFF_MS);
-      return base / 2 + Math.random() * (base / 2);
-    };
-
-    const run = async (manual: boolean) => {
-      if (cancelled) return;
-      if (inFlight) {
-        // A trigger landing mid-flight (manual refresh, resume, or the
-        // post-create refresh in startRun) must not be silently dropped: the
-        // response about to settle can predate a just-created run and then
-        // rearm the backoff cadence. Record the demand and let this
-        // request's finally re-kick the loop the moment it settles — the
-        // no-overlap guarantee is untouched.
-        rerunPending = true;
-        return;
-      }
-      // Hidden or offline pauses the loop: return WITHOUT rescheduling. The
-      // resume listener re-kicks it when the tab comes back or the network
-      // does. A manual refresh is an explicit act, so it runs regardless.
-      if (!manual && (document.hidden || !navigator.onLine)) return;
-      // A manual refresh supersedes any armed backoff timer: this run's own
-      // finally rearms the loop from the fresh result, and a leftover timer
-      // would fire an extra poll at the stale (possibly backoff-inflated)
-      // delay on top of that schedule.
-      if (timer !== null) {
-        window.clearTimeout(timer);
-        timer = null;
-      }
-      inFlight = true;
-      controller = new AbortController();
-      try {
-        const failure = await pollRef.current(controller.signal);
-        if (!cancelled) {
-          failures = failure ? failures + 1 : 0;
-          setHealth(failure ?? "ok");
-        }
-      } catch (err) {
-        if (!cancelled) {
-          failures += 1;
-          setHealth(classifyFailure(err));
-        }
-      } finally {
-        inFlight = false;
-        controller = null;
-        // The next poll exists only after this one settled — overlap is
-        // impossible by construction. A recorded rerun fires immediately so
-        // the fresh result decides the cadence; otherwise the delay carries
-        // the backoff.
-        if (!cancelled) {
-          if (rerunPending) {
-            rerunPending = false;
-            timer = window.setTimeout(() => void run(false), 0);
-          } else {
-            timer = window.setTimeout(() => void run(false), backoffDelayMs());
-          }
-        }
-      }
-    };
-    runRef.current = (manual: boolean) => void run(manual);
-
-    const resume = () => {
-      if (cancelled || document.hidden || !navigator.onLine) return;
-      // Poll now instead of waiting out a possibly backoff-inflated timer.
-      // If a poll is in flight run() records a pending rerun and the settled
-      // request's finally re-kicks the loop immediately.
-      if (timer !== null) window.clearTimeout(timer);
-      timer = null;
-      void run(false);
-    };
-    const onVisibilityChange = () => {
-      if (!document.hidden) resume();
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("online", resume);
-
-    void run(false);
-
+    const loop = startPollLoop({
+      poll: (signal) => pollRef.current(signal),
+      intervalMs,
+      onHealth: setHealth,
+    });
+    loopRef.current = loop;
     return () => {
-      cancelled = true;
-      runRef.current = null;
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("online", resume);
-      if (timer !== null) window.clearTimeout(timer);
-      // No request outlives the page: an in-flight poll dies here.
-      controller?.abort();
+      loopRef.current = null;
+      // Unmount (or subject switch): no request outlives the page.
+      loop.stop();
     };
   }, [enabled, intervalMs, key]);
 
   const refresh = useCallback(() => {
-    runRef.current?.(true);
+    loopRef.current?.manual();
   }, []);
 
   return { health, refresh };

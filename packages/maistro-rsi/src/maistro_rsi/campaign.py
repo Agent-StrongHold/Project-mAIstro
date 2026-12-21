@@ -24,12 +24,18 @@ explicit ceiling (spend, token quota, model-call quota, wall clock, objective
 count, or work scope); :func:`ensure_bounded` refuses an unbounded policy
 wherever a budget is kept, ``BudgetState`` is checked before every attempt
 and inside the dispatch seam, so a ceiling already reached refuses new work
-instead of merely being reported afterwards.
+instead of merely being reported afterwards. The halts survive process
+death: a campaign restored from an :class:`ArmResumeState` snapshot (written
+by the previous process, whether it exited cleanly or lost its lease)
+pre-charges the previous process's measured counters, so the restarted run
+is refused at the *cumulative* ceiling instead of re-funding the pool from
+zero.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import posixpath
 import time
 from collections.abc import Callable, Sequence
@@ -59,10 +65,12 @@ logger = structlog.get_logger()
 __all__ = [
     "ArmPolicy",
     "ArmResult",
+    "ArmResumeState",
     "BudgetExhausted",
     "BudgetState",
     "CampaignCeilings",
     "CampaignReport",
+    "CampaignResumeSnapshot",
     "ModelCall",
     "ModelCallResult",
     "Objective",
@@ -70,7 +78,9 @@ __all__ = [
     "StopReason",
     "gateway_model_call",
     "keyword_objective_scorer",
+    "read_resume_snapshot",
     "run_campaign",
+    "write_resume_snapshot",
 ]
 
 
@@ -309,6 +319,71 @@ def gateway_model_call(model: str, *, timeout: float = 60.0) -> ModelCall:
     return call
 
 
+# -- resume ledger -----------------------------------------------------------
+
+
+class ArmResumeState(BaseModel):
+    """Measured consumption one arm charged in a previous campaign process.
+
+    The counters are cumulative *measured evidence* — spend from priced
+    usage, tokens from provider reports, calls admitted by the dispatch
+    seam, objectives attempted, and the wall clock the arm consumed. A
+    campaign restored from this state enforces the same ceilings against
+    the running sum, so a restart or a lost lease (the process died before
+    settling) cannot re-fund the pool from zero. ``elapsed_s`` is likewise
+    cumulative: the restored budget's clock starts ``elapsed_s`` in the
+    past, so a wall-clock ceiling keeps its headroom across the restart.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    arm_id: NonEmptyStr
+    spend_usd: float = Field(default=0.0, ge=0, allow_inf_nan=False)
+    input_tokens: int = Field(default=0, ge=0)
+    output_tokens: int = Field(default=0, ge=0)
+    model_calls: int = Field(default=0, ge=0)
+    objectives_attempted: int = Field(default=0, ge=0)
+    elapsed_s: float = Field(default=0.0, ge=0, allow_inf_nan=False)
+
+
+class CampaignResumeSnapshot(BaseModel):
+    """Serializable resume ledger: one :class:`ArmResumeState` per arm."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    arms: tuple[ArmResumeState, ...] = ()
+
+
+def _resume_by_arm(resume: Sequence[ArmResumeState] | None) -> dict[str, ArmResumeState]:
+    """Index resume states by arm id, refusing duplicates."""
+    if not resume:
+        return {}
+    by_arm: dict[str, ArmResumeState] = {}
+    for state in resume:
+        if state.arm_id in by_arm:
+            raise ValueError(f"duplicate resume state for arm {state.arm_id!r}")
+        by_arm[state.arm_id] = state
+    return by_arm
+
+
+def read_resume_snapshot(path: str) -> CampaignResumeSnapshot:
+    """Load the resume snapshot a previous campaign process wrote.
+
+    A missing file is a fresh campaign; a corrupt or schema-invalid file is
+    refused — restored spend is measured evidence, never silently dropped.
+    """
+    with open(path, encoding="utf-8") as fh:
+        raw = json.load(fh)
+    return CampaignResumeSnapshot.model_validate(raw)
+
+
+def write_resume_snapshot(path: str, snapshot: CampaignResumeSnapshot) -> None:
+    """Persist the cumulative resume ledger for the next process."""
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(snapshot.model_dump_json(indent=2))
+        fh.write("\n")
+
+
 # -- budget ledger -----------------------------------------------------------
 
 
@@ -343,16 +418,29 @@ class BudgetState:
         ceilings: CampaignCeilings,
         *,
         clock: Callable[[], float] = time.monotonic,
+        resume: ArmResumeState | None = None,
     ) -> None:
         ensure_bounded(ceilings)  # an unbounded policy never becomes enforcement
         self.ceilings = ceilings
         self._clock = clock
-        self._started = clock()
         self.spend_usd = 0.0
         self.input_tokens = 0
         self.output_tokens = 0
         self.model_calls = 0
         self.objectives_attempted = 0
+        if resume is not None:
+            # Restart/lease-loss semantics: the previous process's measured
+            # counters are pre-charged so enforcement sees the cumulative
+            # sum, and the wall-clock start moves ``elapsed_s`` into the
+            # past so its ceiling keeps the same total headroom.
+            self.spend_usd = resume.spend_usd
+            self.input_tokens = resume.input_tokens
+            self.output_tokens = resume.output_tokens
+            self.model_calls = resume.model_calls
+            self.objectives_attempted = resume.objectives_attempted
+            self._started = clock() - resume.elapsed_s
+        else:
+            self._started = clock()
         #: A stop observed by the dispatch seam (between the attempt-level
         #: check and dispatch) is authoritative for the report even though
         #: the post-dispatch counters it fired on may read just under.
@@ -471,6 +559,23 @@ class BudgetState:
         # the max_model_calls ceiling. Success-path charge() adds only the
         # measured usage.
         self.model_calls += 1
+
+    def resume_state(self, arm_id: str) -> ArmResumeState:
+        """Snapshot this budget's measured counters for a later process.
+
+        The snapshot is the restart contract: feeding it back as
+        ``run_campaign(resume=...)`` continues the same cumulative ceilings
+        after a restart or lease loss.
+        """
+        return ArmResumeState(
+            arm_id=arm_id,
+            spend_usd=self.spend_usd,
+            input_tokens=self.input_tokens,
+            output_tokens=self.output_tokens,
+            model_calls=self.model_calls,
+            objectives_attempted=self.objectives_attempted,
+            elapsed_s=self.elapsed_s,
+        )
 
 
 # -- recorded dispatch -------------------------------------------------------
@@ -1042,6 +1147,8 @@ async def run_campaign(
     clock: Callable[[], float] = time.monotonic,
     workspace_id: str = "",
     project_id: str = "",
+    resume: Sequence[ArmResumeState] | None = None,
+    resume_out: dict[str, ArmResumeState] | None = None,
 ) -> CampaignReport:
     """Run every arm over the shared objective pool under the ceilings.
 
@@ -1051,6 +1158,15 @@ async def run_campaign(
     seam); arms are independent, so one arm exhausting the budget does not
     silently consume the other's record. Every dispatched call is a
     canonical Invocation charged once to the quota ledger.
+
+    ``resume`` restores a previous process's measured counters per arm, so
+    a restarted or lease-lost campaign is halted by the *cumulative*
+    ceilings instead of starting from zero; states naming arms this run
+    does not execute are refused, and measured spend is never silently
+    dropped. ``resume_out`` (when given) receives each arm's post-run
+    cumulative snapshot for the next process. A resumed walk may retry
+    objectives whose outcomes died with the previous process, but never
+    beyond the restored ceilings.
 
     ``regression_tolerance`` sizes the cross-arm regression band: an arm
     regressed on an objective when it scored below every peer arm's score on
@@ -1062,6 +1178,12 @@ async def run_campaign(
     ensure_unique_arm_ids(arms)
     if workspace_id.strip() == "" or project_id.strip() == "":
         raise ValueError("a campaign Invocation must carry workspace and project scope")
+    resume_by_arm = _resume_by_arm(resume)
+    unknown = sorted(set(resume_by_arm) - {arm.arm_id for arm in arms})
+    if unknown:
+        raise ValueError(
+            "resume state names arms this campaign does not run: " + ", ".join(unknown)
+        )
     started = clock()
     store = store or InMemoryInvocationStore()
     usage_log = usage_log or InMemoryUsageLog()
@@ -1081,6 +1203,8 @@ async def run_campaign(
         clock=clock,
         workspace_id=workspace_id,
         project_id=project_id,
+        resume_by_arm=resume_by_arm,
+        resume_out=resume_out,
     )
 
     return CampaignReport(
@@ -1109,10 +1233,15 @@ async def _drive_arms(
     clock: Callable[[], float],
     workspace_id: str,
     project_id: str,
+    resume_by_arm: dict[str, ArmResumeState],
+    resume_out: dict[str, ArmResumeState] | None,
 ) -> tuple[tuple[ArmResult, ...], int]:
     """Walk every arm over the pool; return outcomes and scope refusals."""
     ledgers = {arm.arm_id: _ArmLedger(arm) for arm in arms}
-    budgets = {arm.arm_id: BudgetState(ceilings, clock=clock) for arm in arms}
+    budgets = {
+        arm.arm_id: BudgetState(ceilings, clock=clock, resume=resume_by_arm.get(arm.arm_id))
+        for arm in arms
+    }
     attempt_ordinal = {arm.arm_id: 0 for arm in arms}
     scope_refusals = 0
 
@@ -1140,6 +1269,12 @@ async def _drive_arms(
         _arm_result(arm, ledgers[arm.arm_id], budgets[arm.arm_id], attempt_ordinal[arm.arm_id])
         for arm in arms
     )
+    if resume_out is not None:
+        # The restarted process leaves here with the cumulative counters the
+        # next one must restore: restart (or lease-loss) halts stay truthful
+        # across however many processes share one campaign's ceilings.
+        for arm in arms:
+            resume_out[arm.arm_id] = budgets[arm.arm_id].resume_state(arm.arm_id)
     return arm_results, scope_refusals
 
 
