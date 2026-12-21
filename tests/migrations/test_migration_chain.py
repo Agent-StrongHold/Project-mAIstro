@@ -168,6 +168,11 @@ EXPECTED_TABLES = frozenset(
         # `SqlitePreferenceStore.ensure_schema`.
         "decision_feedback_events",
         "decision_preference_heads",
+        # The durable prerequisite wait/wake registry (#3104, 081): one row per
+        # waiter on a deduplicated shared prerequisite, woken with the one
+        # landing's evidence. The SQLite twin creates the same table in
+        # `SqlitePrereqGate.ensure_schema`.
+        "prerequisite_waits",
         # The durable Evolve domain snapshot + effect-publication ledger
         # (#1064, 069): versioned population/tournament reconstruction
         # snapshots and the exactly-once battle/finalize publication fence,

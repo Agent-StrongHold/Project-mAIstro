@@ -41,6 +41,8 @@ import structlog
 
 from maistro.backlog.agent_surface import AgentBacklogSurface, Authorize, Role
 from maistro.backlog.cutover import import_document
+from maistro.backlog.prereq_gate import InMemoryPrereqGate, PrereqGateStore
+from maistro.backlog.prerequisites import PrerequisiteCoordinator
 from maistro.backlog.store import BacklogStore, InMemoryBacklogStore
 from maistro.projects.scope_store import InMemoryProjectScopeStore, ProjectScopeStore
 from maistro.runs.store import InMemoryRunStore, RunStore
@@ -77,6 +79,11 @@ class CanonicalRsiAdapters:
     work_source: RsiWorkSource
     run_store: RunStore
     backlog_store: BacklogStore
+    #: The dedupe coordinator over the same work source: discovered shared
+    #: prerequisites become one claimable item with wakes over shared
+    #: evidence (#3104). Exposed for the same read-back-from-the-stores
+    #: reason as ``backlog_store``.
+    prerequisites: PrerequisiteCoordinator
     workspaces: WorkspaceStore
     connections: tuple[Any, ...] = ()
 
@@ -153,10 +160,11 @@ async def wire_canonical_rsi(
     if state_db is not None:
         path = Path(state_db)
         path.parent.mkdir(parents=True, exist_ok=True)
-        # Three connections, as the container opens them: the spine's shared
-        # one, and the backlog and history stores' own, because both hold a
-        # ``BEGIN IMMEDIATE`` across a read-then-write that a sibling's commit
-        # on a shared connection would land inside (#327, #1199).
+        # Four connections, as the container opens them: the spine's shared
+        # one, and the backlog, history, and prerequisite-gate stores' own,
+        # because each holds a ``BEGIN IMMEDIATE`` across a read-then-write
+        # that a sibling's commit on a shared connection would land inside
+        # (#327, #1199).
         # Register cleanup as each connection opens: any failure before the
         # adapters are returned must close what was opened, or a retried
         # initialization in a long-lived process leaks connections.
@@ -166,9 +174,12 @@ async def wire_canonical_rsi(
         connections.append(backlog_conn)
         history_conn = await _open(path)
         connections.append(history_conn)
+        prereq_conn = await _open(path)
+        connections.append(prereq_conn)
 
     try:
         if state_db is not None:
+            from maistro.backlog.prereq_gate_sqlite import SqlitePrereqGate
             from maistro.backlog.sqlite_store import SqliteBacklogStore
             from maistro.projects.sqlite_scope_store import SqliteProjectScopeStore
             from maistro.runs.sqlite_store import SqliteRunStore
@@ -191,6 +202,8 @@ async def wire_canonical_rsi(
             await sqlite_workspaces.ensure_schema()
             sqlite_backlog = SqliteBacklogStore(backlog_conn)
             await sqlite_backlog.ensure_schema()
+            sqlite_prereq_gate = SqlitePrereqGate(prereq_conn)
+            await sqlite_prereq_gate.ensure_schema()
             sqlite_history = SqliteBacklogHistoryStore(history_conn)
             await sqlite_history.ensure_schema()
 
@@ -198,6 +211,7 @@ async def wire_canonical_rsi(
             runs: RunStore = sqlite_runs
             workspaces: WorkspaceStore = sqlite_workspaces
             backlog: BacklogStore = sqlite_backlog
+            prereq_gate: PrereqGateStore = sqlite_prereq_gate
             history: BacklogHistoryStore = sqlite_history
         else:
             await logger.awarning(
@@ -208,6 +222,7 @@ async def wire_canonical_rsi(
             runs = InMemoryRunStore(project_store=projects)
             workspaces = InMemoryWorkspaceStore(project_store=projects)
             backlog = InMemoryBacklogStore()
+            prereq_gate = InMemoryPrereqGate()
             history = InMemoryBacklogHistoryStore()
 
         if await workspaces.get(workspace_id) is None:
@@ -230,10 +245,12 @@ async def wire_canonical_rsi(
 
         surface = AgentBacklogSurface(backlog, membership_authorizer(workspaces))
         provenance = RsiCycleProvenance(runs, workspace_id=workspace_id, project_id=root.project_id)
+        prerequisites = PrerequisiteCoordinator(backlog, prereq_gate)
         work_source = RsiWorkSource(
             surface,
             history=history,
             backlog_store=backlog,
+            prerequisites=prerequisites,
             project_id=root.project_id,
         )
         return CanonicalRsiAdapters(
@@ -241,6 +258,7 @@ async def wire_canonical_rsi(
             work_source=work_source,
             run_store=runs,
             backlog_store=backlog,
+            prerequisites=prerequisites,
             workspaces=workspaces,
             connections=tuple(connections),
         )

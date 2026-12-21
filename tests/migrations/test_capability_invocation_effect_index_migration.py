@@ -228,9 +228,12 @@ def test_effect_claim_revision_follows_the_chain_tip() -> None:
     # task-scoped elevation grant revision (#1239) appends past that as `077`,
     # and the discriminated invocation scope migration (#56) appends past that
     # as `078`, Workspace-scoped Workshop Agent delegation grants (#2882,
-    # M1-C3) append past that as `079`, and the decision preference heads and
-    # feedback events (ADR-121626-ebe5) append past that as `080`.
-    assert directory.get_heads() == ["080"]
+    # M1-C3) append past that as `079`, the decision preference heads and
+    # feedback events (ADR-121626-ebe5) append past that as `080`, and the
+    # prerequisite wait/wake registry (#3104) appends past that as `081`.
+    assert directory.get_heads() == ["081"]
+    assert directory.get_revision("081").down_revision == "080"
+    assert Path(directory.get_revision("081").path).name == "081_prerequisite_wait_wake.py"
     assert directory.get_revision("080").down_revision == "079"
     assert Path(directory.get_revision("080").path).name == "080_decision_preference_learning.py"
     assert directory.get_revision("079").down_revision == "078"
