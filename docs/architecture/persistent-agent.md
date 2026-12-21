@@ -244,7 +244,7 @@ have independent lifecycles. The identity concepts:
 | Concept | Responsibility | Lifetime | Realization |
 |---|---|---|---|
 | User | Identity and ownership | Account lifetime | canonical `User` (`maistro/users/`) |
-| PersistentAgent | Durable intelligence identity; exactly one authoritative owner | Owner lifetime | `PersistentAgent` — `{id, org_id, owner{type: user\|team, id}, configuration_ref}` (new, twin-store pattern; owner validated against canonical `User`) |
+| PersistentAgent | Durable intelligence identity; exactly one authoritative owner | Owner lifetime | **Landed** (PR #3249, migration 083): `maistro/agents/persistent/` — model, `PersistentAgentStore` Protocol, in-memory / SQLite / PG twins, one conformance suite; `ensure_personal_agent(user_id)` is idempotent (restart never mints an identity), one personal agent per user by unique index, `team` owner fails closed (`TeamOwnerUnavailable`) until a Team store exists, unknown / non-active owner fails closed, status `active → paused ⇄ hibernating → disabled` with legal transitions only. **Not** `maistro/agents/` — that is the graph-node agent runtime (strategies, factory, wiring; #2312), which the persistent agent *uses* |
 | TeamAgent | Team-owned specialization of one architecture (post-v1) | Team lifetime | same `PersistentAgent` store; `owner.type = team` |
 | ProjectAgent | Contextual manifestation of the owning agent in one project: scoped memory, goals, skills and authority | Project lifetime | `agent_id + project_id` with a durable instance identifier — never an independent owner; reuses `canonical_project_memberships` |
 | Agent Session | Interaction context: conversation and loop state | Conversation lifetime | `AgentSession` (`maistro/agent_session/`) |
