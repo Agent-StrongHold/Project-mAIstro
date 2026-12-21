@@ -1,4 +1,8 @@
+# Historical attempt retrospectives
+
+Preserved records from commerce #2864, lane L2966 (issue #2966), and #2830 develop-sync repair round 2 (job f140acd9eff64544899572773dbb308f).
 ## What I tried
+### Commerce #2864
 - Froze scope to issue #2864, its supplied dispatch snapshot/check-0.log through check-4.log, and exact-debt-ledger repair; made no GitHub calls.
 - Found a pending merge of the supplied develop base eebe672ba4ef with only ATTEMPT-RETRO.md conflicted. Retained all staged develop changes unchanged.
 - Preserved incoming unstaged/staged diffs at ../incoming-2864.patch and ../incoming-2864-index.patch and all three retrospective stages at ../incoming-2864-retro-{base,ours,theirs}.md.
@@ -6,20 +10,66 @@
 - Completed the pending supplied-base merge in commit 55542537fb; only ATTEMPT-RETRO.md required conflict resolution. No new tests or inventory changes were authored.
 - Ran `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest packages/commerce/tests -x -q`, and `uv run python scripts/check-suite-inventory.py --suite packages/commerce/tests`.
 - Ran CI's three exact-debt-ledger commands with RATCHET_BASE_REV=origin/develop: check-ratchet-provenance.py, check-shipped-surface-truth.py --require-clean, and check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'; also reran check-execution-lifecycles.py with that base.
+### Lane L2966
+- Parsed `dispatch-context.json` (job 65eed714...): issue body, parent epic #878, prior retro. Prior attempt (ba7beb7e...) died on a provider 429 before any work — started fresh.
+- Recovered the retired slice ledger (`docs/planning/epic-878-slices.json`, removed in 72cb96dd27/#3092) from git history to fix the slice's scope prose.
+- Assessed all seven family notes (906–912): 906/907/912 already carried per-direction terminal dispositions; 908/909/911 had only epic-level WATCH; 910 had leaves "to be opened".
+- Added per-direction disposition tables to 908 (A–H), 909 (A–I), 911 (A–H), per-leaf table to 910 (7 leaves) — each WATCH with reason + next required evidence, grounded in the note's own recorded seams/probes; rewrote each epic-level Disposition paragraph to reference the table.
+- Updated `docs/research/README.md` index labels (908/909 → `WATCH (per direction)`, 910 → `WATCH (per leaf)`, 911 → `WATCH (per family)`).
+- Added `tests/test_m8_emerging_direction_dispositions.py` (15 cases: per-note candidate/disposition cross-checks, README index-label pins, README summary-count check) + inventory note `docs/testing/inventory-notes/2966-m8-emerging-directions-dispositions.md` (+15, recorded via `check-suite-inventory.py --update`).
+### RSI #2830
+- Found the lane mid-merge: an interrupted `git merge` of 204e5e01d3 with 3 unmerged paths. Resolved in place: ATTEMPT-RETRO.md (lane retro primary, develop retros as labeled appendices), `packages/maistro-rsi/tests/test_gateway.py` (union: kept our reasoning-split test AND develop's mutation-contract test, adapting only its transport seam to the governed `execute_model_chat`/`shared_client` path), `quality/direct-effect-call-sites.json` (regenerated via `check_direct_effects.py --update`; rebuilt from stages 2/3 first because the working-tree copy was partially hand-edited). Committed as bbadafce05.
+- Merged origin/develop eebe672ba4 on top (only ATTEMPT-RETRO.md conflicted; L2966 retro appended). Committed as 1dbf4ea861.
+- Verified the quality-ledger multiset warning: vulture rows identical to develop (13/13, multiset compare); direct-effects −3 rows are exactly the eliminated maistro-rsi raw-HTTP rows; model-egress diff is our 3 rsi module removals + develop's builder moves.
+- Ran the full battery: ruff check/format, CI-exact mypy, maistro-rsi, root tests/, hive backend, exact-debt-ledger trio (CI argv), model-egress, direct-effects, suite-inventory, merge-markers, doc-links, cross-package-imports.
+- Root tests/ caught a real staleness: `capture_baseline_provenance` — merged tree has 1694 production modules (our `pack_proposal.py`) vs recorded 1693; re-derived via `scripts/capture-baseline-provenance.py --mode capture` (committed a0403783e1).
 
 ## What worked
+### Commerce #2864
 - Fresh validation passed: ruff lint/format, 128 commerce tests, inventory (128 unique identities), and git diff --check. The unchanged incoming develop test also passed: `uv run pytest tests/test_m8_emerging_direction_dispositions.py -x -q` (15 tests).
 - All three exact-debt-ledger commands passed after merge against resolved origin/develop=eebe672ba4ef; the named CI failure is not reproduced.
 - Exact vulture scan passed: 1251 findings, unclassified: 0, commerce-unused-function: 0. No ledger amendment is justified by this evidence.
 - Pending merge is explainable: MERGE_HEAD is the exact supplied develop base, containing issue #2966 documentation and tests, not a second implementation lane.
+### Lane L2966
+- All validation green: `pytest tests/test_m8_emerging_direction_dispositions.py` 15/15; `check-suite-inventory.py --suite tests/` ok (7632); `check-doc-links.py` 0 broken; `ruff check .` / `ruff format --check .` clean; `tests/test_branch_policy.py` 12/12.
+- Regression value proven: the new test run against HEAD's docs fails 8/15 (the four undispositioned notes + stale index labels); a 910 row-deletion mutation is caught loudly.
+### RSI #2830
+- develop's mutation-contract tests caught a REAL regression our rewrite introduced: `gateway.py` read `completion_tokens` from `completion_tokens_details` instead of top-level `usage`, so `gateway_token_split` logged `output_tokens=-3` for reasoning=3/completion=10. Fixed in `packages/maistro-rsi/src/maistro_rsi/gateway.py` (one line); all 6 gateway tests now pass.
+- Same for `test_free_router.py::test_free_router_mutation_contracts`: only the seam (`fr._post` → `fr._run_model_chat`) needed adapting; every mutant-killing assertion preserved. 24/24 pass.
+- Merge-interaction audit via `comm` of the two per-side diffs: both-sides-changed files were only ATTEMPT-RETRO.md, test_gateway.py, test_free_router.py, test_intervention.py (clean union — full rsi suite green), and the two quality ledgers.
+- Final green: ruff check + format clean; CI-exact mypy `Success: no issues found in 1279 source files`; maistro-rsi `2010 passed, 4 skipped`; root tests/ `7486 passed, 146 skipped`; hive backend `5682 passed, 126 skipped`; vulture `1256 reviewed -> 1256 findings` exit 0; ratchet-provenance/shipped-surface-truth exit 0; direct-effects 42 sites all dispositioned; model-egress OK; suite-inventory 21 suites match; no conflict markers; doc links resolve; cross-package imports ok.
 
 ## What didn't
+### Commerce #2864
 - `uv run python scripts/check-execution-lifecycles.py` failed: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
 - The lifecycle failure persists after the merge against trusted base eebe672ba4ef. ADR-032 section 7 prohibits candidate-only authorization; no lifecycle ledger/grant edit was made.
 - Validation emitted pytest deprecation warnings; no test failures. Hosted CI and live external acceptance were not executed.
 - Finalized BookMaker export acceptance by the live Lulu sandbox and widget server-side governed-action reauthorization remain UNVERIFIED; existing tests use generated PDFs/stubbed HTTP and widget metadata.
+### Lane L2966
+- No `check-*.log` files exist in the job directory (prompt's verifier claim unverifiable; recorded, not guessed).
+- First 910 disposition table had a 3-column separator under a 2-column header — caught by self-audit and fixed before commit.
+### RSI #2830
+- The prior attempts died mid-merge (rate limit / worker error), leaving 3 unresolved paths and a hand-edited ledger copy — the working-tree `quality/direct-effect-call-sites.json` did not match either merge stage, so it had to be rebuilt from `:2:`/`:3:` before `--update` could run.
+- AC1 (raw model HTTP) needed more than the ledger: the remaining `client.post` in `free_router.py` is OpenRouter admin/credential discovery (`_post`/`_get` via guarded `sync_client`), not model chat — documented here so no future round mistakes it for a violation.
 
 ## What might work next
+### Commerce #2864
 - Policy owner must land the OrderStatus classification/grant on trusted develop before rerunning the unchanged lifecycle gate.
 - Supply a finalized BookMaker export and approved sandbox credentials; capture a real shell submission receipt without recording secrets.
 - Implement or demonstrate widget actions through the existing governed server-side boundary with denied-action tests; metadata is insufficient evidence.
+### Lane L2966
+- Slice 6 (`m8-milestone-reconciliation-closeout`) can now consume per-direction dispositions for M8-G..M8-M directly from the notes' tables.
+- Supervisor may open GitHub leaf issues for 910's seven leaves; the note's Record section says opening leaves remains future work, so no doc change needed first.
+- #905 (M8-F, still `WATCH (epic)`) belongs to slice 3 (`m8-routing-inference-closeout`), deliberately untouched here.
+### RSI #2830
+- Re-enqueue PR #2842: merge-base with origin/develop is now eebe672ba4 (develop tip), tree clean at a0403783e1 + the retro commit; all locally-runnable gates are green. Remaining unproven locally as before: docker-build / hive-conductor-e2e / wheel-imports (integration-scope) and the hive frontend npm lint/build (branch carries zero frontend diffs; develop's own CI covers them).
+- Owner walkthrough for the issue's "Evidence required" line (real operator-recorded activation contract) remains outstanding — 5th retro in a row; not manufacturable locally.
+- Residual (unchanged): an operator hand-edit with no journal entry between an interruption and recovery is indistinguishable from corruption (pinned by `test_recovers_corrupted_target_and_new_target_partial_writes`); pack proposal sources stay deterministic proxies until the pack-contract issue lands real eval gates; `EVOLVE_SEARCH_MODE` default stays `tournament` until ADR-088 closeout.
+
+## Historical appendix — retro from origin/develop 204e5e01d3 (lane L3115, epic #3115 decomposition deliverable, job 773b50dc6c01400b99f3a65ad64ae641)
+- Inspected job dir with no check-*.log files (prior attempt died on a gemini provider 400); parsed dispatch-context.json (37 sources).
+- Wrote `docs/planning/epic-3115-slices.md` + `.json` (5 slices) only; no product code. check-doc-links.py clean.
+- Grounded slices in `canonical_store.py` (list_hitl_due, `_CANDIDATE_PAGES`, `TERMINAL_SETTLE_QUIET_PERIOD`), fair_scan/continuation/recovery/attempt_executor, ADR-081226-7248.
+
+## Historical appendix — retro from origin/develop eebe672ba4 (lane L2966, issue #2966 slice m8-emerging-directions-disposition)
+- Drove M8-G..M8-M emerging-direction families to terminal dispositions (#2966); docs(research) commit landed on develop as eebe672ba4.
