@@ -358,6 +358,9 @@ _VULTURE_WHITELIST = (
     # wait yet (same shape as BacklogStore.extend_claim above).
     PrerequisiteCoordinator.ensure,
     PrerequisiteCoordinator.pending_wait,
+    # .waiters is the lane-visibility read a lane decision (choose, compete,
+    # split, stop) is made from; same consumers and conformance as above.
+    PrerequisiteCoordinator.waiters,
     # PrereqWait.consumed_at is a declarative model field: written by the
     # wake-consumption transition, checked by the status invariants and
     # serialized into the wait row's columns; vulture cannot count

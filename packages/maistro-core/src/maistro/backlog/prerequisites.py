@@ -786,6 +786,16 @@ class PrerequisiteCoordinator:
         """
         return await self._gate.pending_wait(item_id, waiter)
 
+    async def waiters(self, item_id: str) -> list[PrereqWait]:
+        """Every wait registered on one prerequisite item, in declaration order.
+
+        The coordinator's own lane visibility: which requesters wait, which
+        are woken on shared evidence, which were fenced by a superseded Goal
+        revision — the state a lane decision (choose one lane, compete,
+        split, stop) is made from, read before :func:`coordinate_lanes`.
+        """
+        return await self._gate.waits_for_item(item_id)
+
     async def consume(
         self,
         wait_id: str,
