@@ -273,15 +273,47 @@ self-model, capability profile, or store has been evidenced on real agent
 Runs; no product code, flag, or store ships with this slice, and zero new
 calibration modules exist under `packages/maistro-core/src/`.
 
+## Direction dispositions
+
+Every candidate direction A–H from the seam list above carries exactly one
+terminal disposition. Only D has an executed experiment (slice #2992, at the
+machinery+seam level on a deterministic in-process workload); no direction has
+evidence from real Runs, so none graduates, none is rejected, and none is
+INCUBATE (INCUBATE would imply a kept prototype, and no prototype is kept —
+the slice's machinery lives in the shared M8-E test harness and persists
+nothing); the recorded machinery is real and probed, so each is dispositioned
+WATCH with the next required evidence named.
+
+| Direction (leaf of #908) | Seam it must ride | Disposition |
+|---|---|---|
+| A. Empirical capability estimates by task class | `InMemoryOutcomeStore.get_task_completion_rate(task_type=...)` + `get_experience_context` (`memory/outcomes.py`) | **WATCH** — per-class completion rates ship; the per-`(agent, capability, intent_class)` profile is Proposed-only (SPEC-278, ADR-070426-c4b2; probe P8); delegation precision/recall at matched Run budget vs completion-rate-blind routing is unmeasured |
+| B. Specialist/tool success-rate learning | `VariantSelector` Thompson sampling (ADR-007) + learnings gauntlet + `Run.success_rate()` | **WATCH** — variant-level learning ships; no per-tool or per-specialist store exists; whether a specialist-level model beats variant- and gauntlet-level signals or merely re-books the same evidence is unmeasured |
+| C. Recurring failure-pattern detection | outcome-store "Recent Failure Patterns" rendering + `Learning.rca_category`/`rca_prevention` | **WATCH** — flat recent-failure rendering ships; cross-Run clustering into named recurring modes is absent; its effect on the next similar Run's planner behavior is unmeasured |
+| D. Confidence calibration from historical Runs | M8-E uncertainty harness (#904) extended in place with the capability-confidence input source + `InMemoryOutcomeStore.get_task_completion_rate` realized-outcome read (`memory/outcomes.py`) | **WATCH** — zero calibration modules in `maistro-core` (probe P8c, still true after the slice); slice #2992 shares the M8-E harness rather than forking one and measures both named effects on a canonical-seam workload — unsafe actions 7/30 → 1/30, unnecessary deferrals 14/30 → 8/30, holdout ECE 0.300 → 0.033 and Brier 0.320 → 0.185 versus declared priors used raw — but every number is machinery validation on a deterministic fixture; no real-Run outcome corpus has been scored, which is the next required evidence (see the leaf disposition below) |
+| E. Learned Graph/strategy preferences | `GraphOptimizer` `OptimizationSignal`s + `maistro.governance.promotion` as the only promotion path | **WATCH** — trace-derived optimization signals ship; a persistent strategy-preference store does not exist; its improvement beyond existing graph-level signals, and its ability to avoid a second ungoverned promotion path, are unmeasured |
+| F. Self-model decay and contradiction handling | `maistro.memory.learnings.lifecycle` dynamics (SPEC-283) | **WATCH** — reinforcement, decay, contradiction, and supersession ship for learnings and the user model; whether those dynamics parameters transfer to self-facts is unmeasured |
+| G. Safe write/update policies | ADR-057/SPEC-249 exposure-mode gate (fail-closed) | **WATCH** — write safety ships and fails closed; the open pieces are ADR-070426-9f47's guardrail invariants G1–G18 (unlanded) and the undecided semantics of an agent-actor self-write under ADR-057 when writer and subject are the same agent |
+| H. Separating self-model facts from Persona and Workspace memory | Persona/user-model/learnings separations; `maistro_turing.self_model` value types (probe P8b) | **WATCH** — the existing separations are clean and the self-model store has no home; whether a persistent self-model earns its own store identity or an ADR-080 scope/kind inside the memory substrate is unresolved |
+
+WATCH, not REJECT: the substrate is real and probed (15/15 checks), so each
+direction can be evidenced without new product scaffolding. WATCH, not
+INCUBATE: no prototype is kept and nothing has outperformed anything on real
+Runs yet (D's measured gain is on a deterministic fixture). D (sharing the
+M8-E harness) was the first leaf to execute its measurement (slice #2992);
+G (whose safety controls already ship) is the likely next, because its
+instrumentation exists and only the measurement is missing. D's own next
+required evidence is a real-Run outcome corpus scored through the same
+procedure.
+
 ## Disposition
 
-WATCH at epic level. The eight leaf questions above end individually in
-GRADUATE / INCUBATE / REJECT / WATCH; any GRADUATE result routes production
-adoption to the persistent-Agent, memory, and governance owners — through
-`maistro.governance.promotion` for anything promotion-shaped, and only after
-ADR-070426-9f47's guardrails land for anything self-write-shaped. A self-model
-can never authorize its own activation, and the epic is done when every leaf
-carries a documented disposition.
+WATCH at epic level, with every candidate direction A–H carrying its own
+documented WATCH disposition in the table above. Any GRADUATE result routes
+production adoption to the persistent-Agent, memory, and governance owners —
+through `maistro.governance.promotion` for anything promotion-shaped, and
+only after ADR-070426-9f47's guardrails land for anything self-write-shaped.
+A self-model can never authorize its own activation, and the epic is done
+when every leaf carries a documented disposition.
 
 Leaf disposition — **D (confidence calibration from historical Runs):**
 **WATCH.** The calibration engine exists, is shared with the M8-E family (no
