@@ -297,7 +297,8 @@ class InMemoryGraphContinuationStore:
         return [row.run_id for row in rows[:limit]]
 
     async def list_hitl_due_run_ids(
-        self, *,
+        self,
+        *,
         now: datetime,
         limit: int = 100,
         after: tuple[str, str] | None = None,
@@ -514,7 +515,8 @@ class SqliteGraphContinuationStore:
         return [str(row[0]) for row in await cursor.fetchall()]
 
     async def list_hitl_due_run_ids(
-        self, *,
+        self,
+        *,
         now: datetime,
         limit: int = 100,
         after: tuple[str, str] | None = None,

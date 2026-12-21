@@ -208,7 +208,8 @@ class PgGraphContinuationStore:
         return [str(row["run_id"]) for row in rows]
 
     async def list_hitl_due_run_ids(
-        self, *,
+        self,
+        *,
         now: datetime,
         limit: int = 100,
         after: tuple[str, str] | None = None,
