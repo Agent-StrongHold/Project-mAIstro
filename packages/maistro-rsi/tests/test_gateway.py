@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import inspect
 import json
+from contextlib import asynccontextmanager
 
 import httpx
 import pytest
 import structlog.testing
 
+from maistro.capabilities.providers import llm_gateway as llm_gateway_module
 from maistro_rsi.gateway import _gateway_base, _gateway_key, make_gateway_llm_call
 from maistro_rsi.harvest_boundary import HarvestCorrelation, HarvestInputRefused
 
@@ -32,6 +34,17 @@ class _CapturingTransport(httpx.MockTransport):
         super().__init__(handler)
 
 
+def _patch_gateway_transport(
+    monkeypatch: pytest.MonkeyPatch, transport: httpx.MockTransport
+) -> None:
+    @asynccontextmanager
+    async def fake_shared_client(*, timeout: float = 120.0):
+        async with httpx.AsyncClient(transport=transport, timeout=timeout) as client:
+            yield client
+
+    monkeypatch.setattr(llm_gateway_module, "shared_client", fake_shared_client)
+
+
 @pytest.mark.asyncio
 async def test_request_shape_and_usage_accumulation(monkeypatch):
     body = {
@@ -39,13 +52,7 @@ async def test_request_shape_and_usage_accumulation(monkeypatch):
         "usage": {"prompt_tokens": 11, "completion_tokens": 7},
     }
     transport = _CapturingTransport(body)
-    real_client = httpx.AsyncClient
-
-    def client_factory(*args, **kwargs):
-        kwargs["transport"] = transport
-        return real_client(*args, **kwargs)
-
-    monkeypatch.setattr("maistro_rsi.gateway.httpx.AsyncClient", client_factory)
+    _patch_gateway_transport(monkeypatch, transport)
 
     llm_call = make_gateway_llm_call("groq/kimi-k2")
     assert llm_call.usage_input == 0
@@ -78,13 +85,7 @@ async def test_on_response_hook_receives_body_and_response(monkeypatch):
         "usage": {"prompt_tokens": 11, "completion_tokens": 7},
     }
     transport = _CapturingTransport(body)
-    real_client = httpx.AsyncClient
-
-    def client_factory(*args, **kwargs):
-        kwargs["transport"] = transport
-        return real_client(*args, **kwargs)
-
-    monkeypatch.setattr("maistro_rsi.gateway.httpx.AsyncClient", client_factory)
+    _patch_gateway_transport(monkeypatch, transport)
 
     captured = {}
 
@@ -104,13 +105,7 @@ async def test_on_response_hook_receives_body_and_response(monkeypatch):
 async def test_on_response_hook_failure_is_swallowed(monkeypatch):
     body = {"choices": [{"message": {"content": "the answer"}}]}
     transport = _CapturingTransport(body)
-    real_client = httpx.AsyncClient
-
-    def client_factory(*args, **kwargs):
-        kwargs["transport"] = transport
-        return real_client(*args, **kwargs)
-
-    monkeypatch.setattr("maistro_rsi.gateway.httpx.AsyncClient", client_factory)
+    _patch_gateway_transport(monkeypatch, transport)
 
     def broken_hook(data, response):
         raise RuntimeError("recording hook blew up")
@@ -129,6 +124,32 @@ async def test_unconfigured_gateway_raises(monkeypatch):
     llm_call = make_gateway_llm_call("m")
     with pytest.raises(RuntimeError, match="not configured"):
         await llm_call([{"role": "user", "content": "q"}])
+
+
+@pytest.mark.asyncio
+async def test_reasoning_token_split_and_starvation_branches(monkeypatch):
+    starved = {
+        "choices": [{"message": {"content": "   "}}],
+        "usage": {
+            "prompt_tokens": 10,
+            "completion_tokens": 50,
+            "completion_tokens_details": {"reasoning_tokens": 50},
+        },
+    }
+    _patch_gateway_transport(monkeypatch, _CapturingTransport(starved))
+    llm_call = make_gateway_llm_call("reasoning/model")
+    assert await llm_call([{"role": "user", "content": "q"}]) == "   "
+
+    normal = {
+        "choices": [{"message": {"content": "answer"}}],
+        "usage": {
+            "prompt_tokens": 10,
+            "completion_tokens": 50,
+            "completion_tokens_details": {"reasoning_tokens": 20},
+        },
+    }
+    _patch_gateway_transport(monkeypatch, _CapturingTransport(normal))
+    assert await llm_call([{"role": "user", "content": "q"}]) == "answer"
 
 
 @pytest.mark.asyncio
@@ -166,16 +187,11 @@ async def test_gateway_mutation_contracts(monkeypatch: pytest.MonkeyPatch) -> No
     assert sig_call.parameters["max_tokens"].default == 2048
 
     # Exercise correlation via a safe call or refusal on boundary
-    # Run HTTP cases via MockTransport
-    real_client = httpx.AsyncClient
+    # Run HTTP cases via MockTransport. The merged implementation delegates the
+    # model POST to execute_model_chat -> llm_gateway.shared_client, so the
+    # transport seam is that shared client (not gateway.httpx.AsyncClient).
     next_body: dict[str, object] = {}
-
-    def _make_client(*args: object, **kwargs: object) -> httpx.AsyncClient:
-        transport = _CapturingTransport(next_body)
-        kwargs["transport"] = transport
-        return real_client(*args, **kwargs)  # type: ignore[arg-type]
-
-    monkeypatch.setattr("maistro_rsi.gateway.httpx.AsyncClient", _make_client)
+    _patch_gateway_transport(monkeypatch, _CapturingTransport(next_body))
 
     # L113 choices[0] vs choices[-1] & L124/L125/L127/L128 empty usage stays 0 (not +1/-1) & L129 reasoning=0 with blank content does not warn
     next_body.clear()

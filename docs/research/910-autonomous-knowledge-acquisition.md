@@ -68,7 +68,10 @@ evaluator distinct from its producer. An evidence graph that merges the two
 (a node that is both the fetched sentence and the model's inference from it)
 violates ADR-103 and is a REJECT finding, not a design option.
 
-## Candidate leaves (to be opened with their own hypotheses and dispositions)
+## Candidate leaves
+
+Each leaf below carries exactly one terminal disposition in the table that
+follows; the first measurable question is the next evidence it must produce.
 
 | Direction | Seam it must ride | First measurable question |
 |---|---|---|
@@ -79,6 +82,24 @@ violates ADR-103 and is a REJECT finding, not a design option.
 | Change detection and targeted re-ingestion | occurrence claiming per firing | Can re-ingestion be restricted to changed sources without missing silent updates? |
 | Query-driven vs proactive acquisition | cost/quota seam vs the governed model path | Same retrieval/task impact at what relative cost? (Feeds #1051's bounded curation.) |
 | Evidence bundles attached to Goals/decisions | EvidenceLink provenance axes | Do bundles change decision quality, or only add storage? |
+
+## Leaf dispositions
+
+No leaf has an experiment yet, so none graduates, none is rejected, and none
+is INCUBATE (INCUBATE would imply a kept prototype, and no prototype is
+kept); the named seams are real and reachable, so each leaf is dispositioned
+WATCH with its first measurable question recorded as the trigger for
+reassessment.
+
+| Leaf (of #910) | Disposition (with next required evidence) |
+|---|---|
+| Source monitors (repos, papers, docs, feeds, APIs) | **WATCH** — outbound policy + schedules/occurrences (ADR-082426-82c7) exist; the fraction of firings yielding a new occurrence rather than a duplicate is unmeasured |
+| Source credibility / provenance scoring | **WATCH** — evidence ledger + `Learning.validated_by` axes exist; whether a credibility prior improves end-task accuracy or only reorders retrieval is unmeasured |
+| Knowledge-graph construction / relationship extraction | **WATCH** — claim ladder (claims) + episodic store (facts) exist; extracted relations' retrieval/task impact over flat episodic recall at equal budget is unmeasured |
+| Freshness/decay and contradiction tracking | **WATCH** — `decay` sweeps + `contradiction_count` / ADR-080 queue exist; whether lifecycle-native decay and conflict queues bound staleness without operator-review growth is unmeasured |
+| Change detection and targeted re-ingestion | **WATCH** — occurrence claiming per firing exists; whether re-ingestion can be restricted to changed sources without missing silent updates is unmeasured |
+| Query-driven vs proactive acquisition | **WATCH** — cost/quota seam vs the governed model path exists; same retrieval/task impact at what relative cost is unmeasured (feeds #1051's bounded curation) |
+| Evidence bundles attached to Goals/decisions | **WATCH** — EvidenceLink provenance axes exist; whether bundles change decision quality or only add storage is unmeasured |
 
 ## Measurement contract (per leaf)
 
@@ -103,8 +124,10 @@ ingestions).
 
 ## Record
 
-No experiment has been run under this charter yet; the epic has no leaves.
+No experiment has been run under this charter yet. Every candidate leaf in
+the table above now carries a documented terminal disposition; opening the
+leaves as their own issues and running the experiments remains future work.
 This note adds no product code, no store, and no flag. The canonical seams
 named above were verified present in the tree at the time of writing.
 
-Disposition: WATCH
+Disposition: WATCH at epic level; per leaf, WATCH in the table above.
