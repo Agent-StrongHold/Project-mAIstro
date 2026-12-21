@@ -244,3 +244,21 @@ execution, authorization, event or quality-gate authority. A shared-table
 model is not called independent, and randomized passing runs are not proofs.
 The epic still needs a separately validated, current all-leaf synthesis;
 this repair is a partial handoff, not integration approval or issue closure.
+
+## Next-evidence queue for the INCUBATE/WATCH leaves (2026-12-21)
+
+The non-graduated records' "next required evidence" prose is consolidated
+into one ranked, deduplicated queue in
+[880-next-evidence-queue.md](880-next-evidence-queue.md) (slice
+`m8a-next-evidence-queue`, #2973): 15 records (#881, #883–#891, #892, #894,
+#896, #897 and the follow-up #918) map to 13 entries, with the #884/#918
+model-checking question and the #883/#888 checkpoint-store failpoint question
+each merged into one entry with the merge recorded. Five leaves are proposed
+for closure with no further M8 work (#885, #889, #891, #897 as
+WATCH-by-default; #892 as owner-handoff-complete) and ten leaves in eight
+entries justify follow-up leaves in a future research epic. No entry
+schedules production adoption. The queue is rendered from a research harness
+(`packages/maistro-rsi/tests/test_m8a_next_evidence_queue.py`) and is
+advisory evidence only; it changes no disposition and closes nothing. Its
+order uses an explicit resolution key because this note's matrix still has one
+technique row — see the queue's "Dependency reconciliation" section.
