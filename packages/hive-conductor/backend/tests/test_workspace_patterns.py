@@ -505,6 +505,70 @@ async def test_import_refuses_when_regions_and_slots_exceed_the_composition_boun
         )
 
 
+async def test_import_never_displaces_kept_geometry_and_reimport_is_stable() -> None:
+    """A pin anchors a row's place, so installation appends the pattern's rows
+    after the geometry the User and Agent already built — in the pattern's
+    declared relative order — and a re-import reproduces the same final
+    ordering instead of re-shuffling it by region id (the defect this pins:
+    the ``(position, id)`` merge used to tie a user row against a pattern row
+    at position 0, pushing the pinned row down on every install and again on
+    every retry).
+
+    Ordering must come from declared positions and stable ids, never from
+    wall-clock or dict iteration luck, so the fresh-composition half asserts
+    the dense declared layout byte-exactly.
+    """
+    scope = CompositionScope(host="home", workspace_id="ws-patterns")
+
+    def geometry() -> dict[str, tuple[int, bool, str]]:
+        layout = home_layouts.load_scope(scope).layout
+        return {r.id: (r.position, r.pinned, r.kind) for r in layout.regions}
+
+    # The user pinned a row at position 0 before any import.
+    home_layouts.save_composition(
+        scope,
+        HomeLayout(
+            regions=[
+                HomeRegion(id="user.own", kind="note", pinned=True, position=0),
+                HomeRegion(id="user.second", kind="runs", pinned=False, position=1),
+            ]
+        ),
+    )
+    await workspace_patterns.import_pattern(_document(), workspace_id="ws-patterns", actor="tester")
+    after_first = geometry()
+    # Kept rows are exactly where the user put them — position included.
+    assert after_first["user.own"] == (0, True, "note")
+    assert after_first["user.second"] == (1, False, "runs")
+    # The pattern's rows follow, in declared relative order, densely ranked.
+    assert [r.id for r in home_layouts.load_scope(scope).layout.regions] == [
+        "user.own",
+        "user.second",
+        "studio.board",
+        "studio.note",
+    ]
+    assert [r.position for r in home_layouts.load_scope(scope).layout.regions] == [0, 1, 2, 3]
+
+    # Re-import at a new pattern version: identical final geometry, and the
+    # user's rows still untouched.
+    document = _document(identity=dict(_document()["identity"], version="1.0.1"))
+    await workspace_patterns.import_pattern(document, workspace_id="ws-patterns", actor="tester")
+    after_retry = geometry()
+    assert after_retry == after_first
+
+    # A composition saved empty (no kept rows at all) lands the declared
+    # layout exactly: dense from 0, in declared relative order.
+    empty = CompositionScope(host="home", workspace_id="ws-patterns-empty")
+    home_layouts.save_composition(empty, HomeLayout(regions=[]))
+    await workspace_patterns.import_pattern(
+        _document(), workspace_id="ws-patterns-empty", actor="tester"
+    )
+    fresh_regions = home_layouts.load_scope(empty).layout.regions
+    assert [(r.id, r.position, r.pinned) for r in fresh_regions] == [
+        ("studio.board", 0, True),
+        ("studio.note", 1, False),
+    ]
+
+
 # --- export: the verified byte-stable round-trip -------------------------------
 
 
@@ -1025,8 +1089,10 @@ def test_pattern_import_route_reports_transaction_failure_and_allows_retry(
     own = next(r for r in home_layouts.load_scope(scope).layout.regions if r.id == "user.own")
     assert own.pinned
     assert own.kind == before["layout"]["regions"][0]["kind"]
-    # A successful full-layout save normalizes positions; this transaction
-    # test does not claim pin geometry remains stable across installation.
+    # Installation appends the pattern's rows after kept geometry: the pinned
+    # row keeps its exact pre-failure position, on the first success and on
+    # the retry that followed the rolled-back transaction.
+    assert own.position == before["layout"]["regions"][0]["position"]
     assert (
         json.loads(persisted.get_raw(home_layouts.STORE_NAME, scope.durable_key()))["revision"]
         == receipt["layout_revision"]

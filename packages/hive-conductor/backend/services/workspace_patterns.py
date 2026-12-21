@@ -29,9 +29,13 @@ What this module owns, and what it deliberately does not:
   pattern's layout defaults through ``services.home_layouts.save_composition``
   (the same door a user save takes), pins exactly what the pattern declares
   pinned, and writes nothing into the adaptive slots — those belong to the
-  Agent's ``compose_adaptive`` authority. Re-import replaces the rows the
-  pattern itself wrote (matched by the ``pattern:`` reason prefix) and never
-  touches anything else the user or the Agent composed.
+  Agent's ``compose_adaptive`` authority. A pin anchors a row's place, so
+  installation never displaces the geometry the User and Agent already built:
+  kept rows keep their exact positions, and the pattern's rows append after
+  them in the pattern's declared relative order (a fresh composition lands
+  the declared layout exactly). Re-import replaces the rows the pattern
+  itself wrote (matched by the ``pattern:`` reason prefix) with the same
+  ordering, and never touches anything else the user or the Agent composed.
 - **The graph template store stays the one graph authority.** A pattern's
   graph files as a canonical ``GraphTemplate`` (``maistro.graph.definitions``)
   in the template store the host already resolves — no second graph registry,
@@ -943,7 +947,26 @@ async def import_pattern(
             f"region id(s) {sorted(clash)} already exist in this composition and "
             "are not owned by this pattern"
         )
-    regions = kept + built
+    # A pin anchors a row's place, so installation never displaces the
+    # geometry the User and Agent already built: kept rows keep their exact
+    # positions and relative order, and the pattern's rows append after them
+    # in the pattern's declared relative order (its own positions compressed
+    # to a dense run starting after the last kept row). A fresh composition
+    # (nothing kept) therefore lands the declared layout exactly, an install
+    # alongside existing rows leaves every pinned row where it was, and a
+    # re-import reproduces the same final ordering instead of re-shuffling it
+    # by region id (which made every retry push user rows further down).
+    kept.sort(key=lambda r: (r.position, r.id))
+    base = max((r.position for r in kept), default=-1) + 1
+    built_by_id = {region.id: region for region in built}
+    ordered_defaults = sorted(parsed.layout_defaults, key=lambda d: (d.position, d.region_id))
+    regions = [
+        *kept,
+        *(
+            built_by_id[default.region_id].model_copy(update={"position": base + offset})
+            for offset, default in enumerate(ordered_defaults)
+        ),
+    ]
     adaptive_slots = sum(surface.adaptive_slots for surface in parsed.worksurfaces)
     if len(regions) + adaptive_slots > home_layouts.MAX_REGIONS:
         raise PatternCompositionRefused(
@@ -1084,8 +1107,10 @@ def _verify_layout(record: dict[str, Any], document: PatternDocument) -> None:
         hosted = _composition_identity(spec.region_kind)
         expected_config = composition_modules.validate_config(hosted, default.widget.config)
         # Position is not compared: the layout store normalizes positions
-        # densely at every save, so the pattern's declared position drives the
-        # save-time ordering, not a durable exact value.
+        # densely at every save, and installation appends the pattern's rows
+        # after the geometry the User and Agent already built (declared
+        # positions order the pattern's rows among themselves), so the
+        # durable values depend on what else shares the composition.
         drift = (
             region.module != hosted.module_id
             or region.module_version != hosted.version
