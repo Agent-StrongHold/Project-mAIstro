@@ -33,9 +33,11 @@ from .fence import (
     GoalRevisionRedirector,
     RubricReviser,
     accept_fence,
+    mint_goal_revision,
     park_fence,
     redirect_fence,
 )
+from .goal_lineage import GoalStoreLineage
 from .hitl import (
     MAX_PENDING_SCAN_RECORDS,
     HitlAuthorization,
@@ -109,6 +111,7 @@ __all__ = [
     "ExtensionCallbackRecipient",
     "ExternalHumanRecipient",
     "GoalRevisionRedirector",
+    "GoalStoreLineage",
     "GraphContinuation",
     "GraphContinuationStore",
     "GraphStateEpoch",
@@ -156,6 +159,7 @@ __all__ = [
     "durable_graph_launch_provenance",
     "expire_hitl_pauses",
     "interaction_request_from_pause",
+    "mint_goal_revision",
     "park_fence",
     "parse_interaction_recipient",
     "pause_metadata",
