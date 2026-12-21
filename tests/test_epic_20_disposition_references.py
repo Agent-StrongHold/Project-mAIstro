@@ -239,6 +239,28 @@ def known_gaps_defects(text: str) -> list[str]:
     return defects
 
 
+def readme_scan_row_defects(text: str) -> list[str]:
+    """The ``Scan (agents, skills)`` capability row in ``README.md``: the skill-scan claim
+    itself is true (``packages/hive-conductor/backend/routes/skills.py``), but its owner
+    cite was #346 — the shipped-Docker-image closeout issue — so the row must carry the
+    D21 residual pointer instead of a false issue token."""
+    row = next(
+        (line for line in text.splitlines() if line.startswith("| **Scan (agents, skills)**")),
+        "",
+    )
+    defects: list[str] = []
+    if not row:
+        defects.append("the 'Scan (agents, skills)' capability row is missing from README.md")
+        return defects
+    if "#346" in row:
+        defects.append(
+            "README.md Scan row cites #346, which owns shipped Docker images, not skill scanning"
+        )
+    if "epic-20-m3-b-disposition.md" not in row:
+        defects.append("README.md Scan row lost the D21 residual link")
+    return defects
+
+
 class TestKnownGapsAgreesWithTheDisposition:
     def test_every_entry_this_slice_repaired_still_reads_true(self) -> None:
         assert not known_gaps_defects(KNOWN_GAPS.read_text(encoding="utf-8"))
@@ -266,5 +288,25 @@ class TestKnownGapsAgreesWithTheDisposition:
 
     def test_stale_owner_cites_are_gone_from_security_md(self) -> None:
         text = SECURITY.read_text(encoding="utf-8")
-        for stale in ("today (#346)", "at load (#346)"):
-            assert stale not in text, f"SECURITY.md still cites #346 as an owner: {stale!r}"
+        for stale, ref in (
+            ("today (#346)", "#346"),
+            ("at load (#346)", "#346"),
+            ("the registry (#346)", "#346"),
+            ("skills/scan` (#347)", "#347"),
+        ):
+            assert stale not in text, f"SECURITY.md still cites {ref} as an owner: {stale!r}"
+
+    def test_readme_scan_row_carries_the_d21_residual_not_the_docker_image_issue(self) -> None:
+        """README's skill-scan capability row: verified true, but its owner cite was #346 —
+        "[M1 closeout] Build and scan every shipped Docker image", which owns nothing about
+        skill scanning. The row must keep the residual pointer instead (D21)."""
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        assert not readme_scan_row_defects(readme)
+        stale = readme.replace(
+            "content-only (residual tracked as [epic-20 deferral D21]"
+            "(docs/planning/epic-20-m3-b-disposition.md))",
+            "skills run the parser's `security_scan` (#346).",
+        )
+        defects = readme_scan_row_defects(stale)
+        assert any("#346" in d for d in defects), defects
+        assert any("residual link" in d for d in defects), defects

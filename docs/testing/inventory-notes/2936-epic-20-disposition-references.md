@@ -1,10 +1,10 @@
 ---
 inventory-delta:
-  tests/: +12
+  tests/: +13
 ---
 # 2936-epic-20-disposition-references
 
-Twelve node IDs added under `tests/` when epic #20 (M3-B) gained its explicit deferral log and
+Thirteen node IDs under `tests/` when epic #20 (M3-B) gained its explicit deferral log and
 final disposition (`docs/planning/epic-20-m3-b-disposition.md`, Slice 5 / #2936). Nothing was
 removed or moved between suites.
 
@@ -22,9 +22,13 @@ removed or moved between suites.
     slice #2933 as their re-proof;
   - the `KNOWN-GAPS.md` repairs this slice made still read true (six sections plus the
     release-notes block), the checker flags the pre-repair wording — including when it is
-    re-wrapped across lines — and the stale `(#346)` owner cites are gone from `SECURITY.md`.
+    re-wrapped across lines — and the stale `(#346)`/`(#347)` owner cites are gone from
+    `SECURITY.md` (all four, including the skill-tier row repaired once its claims were
+    verified) and from `README.md`'s Scan row, which must keep its D21 residual link
+    instead of a false issue token;
 
   Shown failing against the regressions it names: run against the pre-repair `KNOWN-GAPS.md`
   it reports 14 defects; against a copy of the document with one reference row dropped and
   one cited path misspelled it fails `test_every_cited_issue_and_pr_has_a_verified_reference_row`
-  and `test_every_cited_path_exists_on_the_tree`.
+  and `test_every_cited_path_exists_on_the_tree`; the README check fails on the stale
+  `security_scan` (#346) wording it replaced.
