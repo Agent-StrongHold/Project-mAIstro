@@ -142,7 +142,7 @@ class GraphContinuation(BaseModel):
             )
         return cls(
             run_id=record.run_id,
-            terminal_cause=cause,  # type: ignore[arg-type]  # validated closed vocabulary
+            terminal_cause=cause,
             graph_state=record.graph_state,
             traversal_checkpoints=record.traversal_checkpoints,
             traversal_commits=record.traversal_commits,
