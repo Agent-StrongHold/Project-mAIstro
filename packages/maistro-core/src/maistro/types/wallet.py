@@ -184,3 +184,48 @@ class WalletAllocation:
     child_principal_id: str
     amount_microchips: int
     cap_ref: str
+
+
+@dataclass(frozen=True)
+class ProviderCreditBalance:
+    """One principal's bought provider-credit budget for one model tier
+    (#2889 slice `credit-exchange-loop`, #3086).
+
+    The exchange axis the wallet economy adds: sats leave the principal and
+    provider credits arrive — a token budget for one (model, tier) the agent
+    can spend on model calls. Credits are a *quota* budget, never authority:
+    this row carries no `cap_ref`, no parent, nothing the token-chain can
+    read, because the exchange must grow what an agent can afford without
+    ever growing what it is allowed to do. `credit_balance_tokens` is the
+    exact integer token budget the ledger still owes the principal on this
+    tier; money stays in microchips on :class:`PrincipalBalance` and never
+    mixes axes.
+    """
+
+    principal_id: str
+    model: str
+    tier: str
+    credit_balance_tokens: int
+
+    def __str__(self) -> str:
+        """Render the audit line: who, how many credits, for which tier."""
+        return (
+            f"principal={self.principal_id} model={self.model} tier={self.tier} "
+            f"credits={self.credit_balance_tokens} tokens"
+        )
+
+
+def require_exchange_shape(principal_id: str, model: str, tier: str, sats: int) -> None:
+    """Validate an exchange request before any money or credits move.
+
+    Shared by the reference adapter, the scoped wallet view, and downstream
+    adapters: the principal must be named, the model tier must be named, and
+    the sats amount a positive exact integer. Existence, solvency, and the
+    price quote are ledger/board state and stay with the counterparty.
+    """
+    require_principal_id(principal_id, "principal_id")
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError("model must be a non-empty model id")
+    if not isinstance(tier, str) or not tier.strip():
+        raise ValueError("tier must be a non-empty tier id")
+    require_positive_microchips(sats, "sats")

@@ -23,14 +23,17 @@ the `transfer-atomic` rule pins.
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from typing import Any
 
 from maistro.types.wallet import (
     MICROCHIP_MAX,
     PrincipalBalance,
+    ProviderCreditBalance,
     is_derived_cap_ref,
     require_allocation_shape,
+    require_exchange_shape,
     require_transfer_shape,
 )
 
@@ -47,6 +50,12 @@ WALLET_ROOT_BALANCE = 10_000
 WALLET_SINK_PRINCIPAL = "ledger-sink-1"
 WALLET_SINK_CAP_REF = "cap:ledger-root-1/sink"
 WALLET_SINK_BALANCE = 2_000
+# The conductor counterparty of the credit-exchange loop (#3086): it holds the
+# sats every exchange pays and issues the provider credits. It carries no
+# authority chain on purpose — money without authority, so the counterparty
+# that grows rich on exchange spread can never grant a cap from it.
+WALLET_CONDUCTOR_PRINCIPAL = "ledger-conductor-1"
+WALLET_CONDUCTOR_BALANCE = 0
 
 
 class MemoryCoinLedger:
@@ -61,6 +70,8 @@ class MemoryCoinLedger:
         self.by_key: dict[str, dict[str, Any]] = {}
         self.transfer_rows: list[dict[str, Any]] = []
         self.allocation_rows: list[dict[str, Any]] = []
+        self.exchange_rows: list[dict[str, Any]] = []
+        self.credit_budgets: dict[tuple[str, str, str], int] = {}
         # The wallet fixture, plus any rows a unit test seeds by hand. The
         # wallet rules read the canonical root and sink through the protocol,
         # never through this dict.
@@ -77,6 +88,13 @@ class MemoryCoinLedger:
                 balance_microchips=WALLET_SINK_BALANCE,
                 allocation_parent_id=WALLET_ROOT_PRINCIPAL,
                 cap_ref=WALLET_SINK_CAP_REF,
+                version=0,
+            ),
+            WALLET_CONDUCTOR_PRINCIPAL: PrincipalBalance(
+                principal_id=WALLET_CONDUCTOR_PRINCIPAL,
+                balance_microchips=WALLET_CONDUCTOR_BALANCE,
+                allocation_parent_id=None,
+                cap_ref=None,
                 version=0,
             ),
         }
@@ -251,3 +269,106 @@ class MemoryCoinLedger:
             }
         )
         return child
+
+    async def exchange_sats_for_credits(
+        self,
+        *,
+        principal_id: str,
+        model: str,
+        tier: str,
+        sats: int,
+        price_sats_per_1k: float,
+        charge_key: str | None,
+    ) -> dict[str, Any]:
+        """Debit `sats` to the conductor counterparty and credit the
+        principal's token budget for `(model, tier)`, atomically (#3086)."""
+        require_exchange_shape(principal_id, model, tier, sats)
+        if (
+            isinstance(price_sats_per_1k, bool)
+            or not isinstance(price_sats_per_1k, (int, float))
+            or not math.isfinite(float(price_sats_per_1k))
+            or float(price_sats_per_1k) <= 0.0
+        ):
+            raise ValueError("price_sats_per_1k must be a positive finite sats-per-1k-tokens quote")
+        price = float(price_sats_per_1k)
+        if charge_key is not None:
+            prior = self.by_key.get(charge_key)
+            if prior is not None:
+                # A replayed exchange returns the original receipt and moves
+                # nothing more — the one ledger-wide key namespace covers
+                # charges, transfers, allocations and exchanges alike.
+                return dict(prior)
+        holder = await self.get_balance(principal_id)
+        conductor = await self.get_balance(WALLET_CONDUCTOR_PRINCIPAL)
+        if holder.balance_microchips < sats:
+            raise ValueError(
+                f"insufficient balance: {principal_id!r} holds "
+                f"{holder.balance_microchips}, exchange needs {sats}"
+            )
+        credits = int(sats * 1000 / price)  # exact floor of the quote
+        if credits <= 0:
+            raise ValueError(
+                f"exchange buys zero credits: {sats} sats at "
+                f"{price} per 1k tokens buys less than one token"
+            )
+        if conductor.balance_microchips > MICROCHIP_MAX - sats:
+            raise ValueError(
+                f"counterparty balance overflow: {WALLET_CONDUCTOR_PRINCIPAL!r} "
+                f"holds {conductor.balance_microchips}, receiving {sats} "
+                f"would exceed {MICROCHIP_MAX}"
+            )
+        receipt: dict[str, Any] = {
+            "charge_key": charge_key,
+            "principal_id": principal_id,
+            "model": model,
+            "tier": tier,
+            "exchanged_sats": sats,
+            "provider_credits": credits,
+            "price_sats_per_1k": price,
+            "balance_after_microchips": holder.balance_microchips - sats,
+            "credit_balance_tokens": self.credit_budgets.get((principal_id, model, tier), 0)
+            + credits,
+        }
+        # Atomic write: no await between the debit, the counterparty credit,
+        # and the budget update — one movement or none.
+        self.balances[principal_id] = replace(
+            holder,
+            balance_microchips=holder.balance_microchips - sats,
+            version=holder.version + 1,
+        )
+        self.balances[WALLET_CONDUCTOR_PRINCIPAL] = replace(
+            conductor,
+            balance_microchips=conductor.balance_microchips + sats,
+            version=conductor.version + 1,
+        )
+        self.credit_budgets[(principal_id, model, tier)] = receipt["credit_balance_tokens"]
+        self.exchange_rows.append(
+            {
+                "charge_key": charge_key,
+                "principal_id": principal_id,
+                "model": model,
+                "tier": tier,
+                "sats": sats,
+                "price_sats_per_1k": price,
+                "provider_credits": credits,
+            }
+        )
+        if charge_key is not None:
+            self.by_key[charge_key] = receipt
+        return dict(receipt)
+
+    async def get_provider_credits(
+        self, principal_id: str, model: str, tier: str
+    ) -> ProviderCreditBalance:
+        """Report one principal's bought credit budget for one tier.
+
+        Unknown principals fail closed like `get_balance`; a known principal
+        with no exchange on record for the tier reports a zero budget.
+        """
+        await self.get_balance(principal_id)  # KeyError for an unknown principal
+        return ProviderCreditBalance(
+            principal_id=principal_id,
+            model=model,
+            tier=tier,
+            credit_balance_tokens=self.credit_budgets.get((principal_id, model, tier), 0),
+        )
