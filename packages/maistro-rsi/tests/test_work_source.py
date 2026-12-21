@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import inspect
 from dataclasses import FrozenInstanceError
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import structlog.testing
@@ -270,6 +271,129 @@ class TestUnwiredHistory:
         await source.release(sourced, actor="rsi-campaign", reason="done for now")
         item = await store.get_item("eng-001")
         assert item is not None and item.status != BacklogItemStatus.DONE
+
+
+class TestDurableClaimFencing:
+    """Claim/lease fencing composed on the durable SQLite backlog (#2952).
+
+    Duplicate delivery admits no duplicate claim work, a lapsed lease frees
+    the item to the next claimant and fences the stale holder's closure, a
+    claim never moves the item's Goal linkage, and a claim outside the
+    actor's Workspace refuses.
+    """
+
+    async def _durable(self, tmp_path):
+        aiosqlite = pytest.importorskip("aiosqlite")
+        from maistro.backlog.sqlite_store import SqliteBacklogStore
+
+        conn = await aiosqlite.connect(str(tmp_path / "backlog.db"))
+        store = SqliteBacklogStore(conn)
+        await store.ensure_schema()
+        return store, conn
+
+    def _source(self, store, *, roles: dict[str, str] | None = None) -> RsiWorkSource:
+        surface = AgentBacklogSurface(store, _roles(roles or {"rsi-campaign": "editor"}))
+        return RsiWorkSource(surface, backlog_store=store, project_id=PROJECT)
+
+    async def test_duplicate_delivery_while_the_lease_is_live_claims_nothing(self, tmp_path):
+        store, conn = await self._durable(tmp_path)
+        try:
+            await store.create_item(
+                workspace_id=WS, title="the only work", actor="human:owner", item_id="eng-9"
+            )
+            source = self._source(store)
+            sourced = await source.next_objective(actor="rsi-campaign", workspace_id=WS)
+            assert sourced is not None
+            # The duplicate delivery — the same actor asking again — gets no
+            # work: the live lease fences the item to its first claimant.
+            assert await source.next_objective(actor="rsi-campaign", workspace_id=WS) is None
+            active = await store.active_claim("eng-9")
+            assert active is not None and active.claim_id == sourced.claim_id
+        finally:
+            await conn.close()
+
+    async def test_a_lapsed_lease_frees_the_item_and_fences_the_stale_holder(self, tmp_path):
+        store, conn = await self._durable(tmp_path)
+        try:
+            await store.create_item(
+                workspace_id=WS, title="fenced work", actor="human:owner", item_id="eng-9"
+            )
+            surface = AgentBacklogSurface(
+                store, _roles({"rsi-campaign": "editor", "rival": "editor"})
+            )
+            source = RsiWorkSource(surface, backlog_store=store, project_id=PROJECT)
+            # A claim whose lease has deterministically lapsed (granted in the
+            # past, shorter than the elapsed real time): the store treats it
+            # exactly as a crashed holder's lease.
+            lapsed = await surface.claim(
+                "eng-9",
+                actor="rsi-campaign",
+                lease_seconds=900,
+                at=datetime.now(UTC) - timedelta(seconds=1800),
+            )
+            stale = SourcedObjective(
+                item_id="eng-9",
+                workspace_id=WS,
+                title="fenced work",
+                instruction="fenced work",
+                claim_id=lapsed.claim_id,
+                claimed_by=lapsed.claimed_by,
+                lease_expires_at=lapsed.lease_expires_at,
+                priority=3,
+                expected_version=1,
+            )
+            # The next claimant takes the freed item over.
+            takeover = await surface.claim("eng-9", actor="rival", lease_seconds=900)
+            assert takeover.claim_id != lapsed.claim_id
+            # The stale holder cannot close work it no longer holds.
+            with pytest.raises(AgentSurfaceError, match="claimed by 'rival'"):
+                await source.close(
+                    stale,
+                    actor="rsi-campaign",
+                    evidence_refs=("run:r-1",),
+                    run_id="r-1",
+                )
+            item = await store.get_item("eng-9")
+            assert item is not None and item.status != BacklogItemStatus.DONE
+        finally:
+            await conn.close()
+
+    async def test_a_claim_never_moves_the_item_goal_linkage(self, tmp_path):
+        store, conn = await self._durable(tmp_path)
+        try:
+            await store.create_item(
+                workspace_id=WS,
+                title="goal-bound work",
+                actor="human:owner",
+                item_id="eng-9",
+                goal_id="goal-9",
+                goal_revision=4,
+            )
+            source = self._source(store)
+            sourced = await source.next_objective(actor="rsi-campaign", workspace_id=WS)
+            assert sourced is not None
+            assert (sourced.goal_id, sourced.goal_revision) == ("goal-9", 4)
+            # The claim is coordination only: the item still points at the
+            # same Goal identity/revision, owned by whoever owned it before.
+            item = await store.get_item("eng-9")
+            assert item is not None
+            assert (item.goal_id, item.goal_revision) == ("goal-9", 4)
+        finally:
+            await conn.close()
+
+    async def test_a_claim_outside_the_actors_workspace_refuses(self, tmp_path):
+        store, conn = await self._durable(tmp_path)
+        try:
+            await store.create_item(
+                workspace_id="ws-other", title="foreign work", actor="someone-else"
+            )
+            source = self._source(store)
+            # The embedder answers no role for a workspace the actor does not
+            # belong to: the surface refuses with its not-found semantics.
+            with pytest.raises(AgentSurfaceError, match="may not"):
+                await source.next_objective(actor="rsi-campaign", workspace_id="ws-other")
+        finally:
+            await conn.close()
 
 
 def test_objective_instruction_is_deterministic():
