@@ -461,8 +461,12 @@ class TestAutorunStallWiring:
         threshold / direction count / park_after) into its coordinator and the
         returned result accumulates every intervention; reseeded directions run
         as cycles of their own."""
+
+        async def _conn_err(*a, **k):
+            raise ConnectionError()
+
         monkeypatch.setattr(
-            "maistro_rsi.autorun._post", lambda *a, **k: (_ for _ in ()).throw(ConnectionError())
+            "maistro_rsi.autorun.execute_model_chat", _conn_err
         )  # reviewer degrades to the deterministic template reviewer
 
         async def executor(context: HtrContext) -> ExecutionReport:
@@ -498,9 +502,11 @@ class TestAutorunStallWiring:
         objective — the run stops cleanly, and an objective.parked record with
         the full intervention provenance lands in the append-only audit trail
         as the hand-off to the backlog policy."""
-        monkeypatch.setattr(
-            "maistro_rsi.autorun._post", lambda *a, **k: (_ for _ in ()).throw(ConnectionError())
-        )
+
+        async def _conn_err(*a, **k):
+            raise ConnectionError()
+
+        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", _conn_err)
 
         async def executor(context: HtrContext) -> ExecutionReport:
             return _report(improved=False)
@@ -541,9 +547,11 @@ class TestAutorunStallWiring:
         must still merge the step into the result, ledger its insight, and
         checkpoint the tree — otherwise the snapshot leaves the node OPEN and
         a later resume executes the same experiment again."""
-        monkeypatch.setattr(
-            "maistro_rsi.autorun._post", lambda *a, **k: (_ for _ in ()).throw(ConnectionError())
-        )
+
+        async def _conn_err(*a, **k):
+            raise ConnectionError()
+
+        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", _conn_err)
 
         executed: list[str] = []
 
@@ -582,9 +590,11 @@ class TestAutorunStallWiring:
         never reissues an ``intervention_id`` — a fresh policy per
         ``run_autonomous`` call would reset all three at every wall-clock or
         cycle-budget boundary."""
-        monkeypatch.setattr(
-            "maistro_rsi.autorun._post", lambda *a, **k: (_ for _ in ()).throw(ConnectionError())
-        )
+
+        async def _conn_err(*a, **k):
+            raise ConnectionError()
+
+        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", _conn_err)
 
         async def executor(context: HtrContext) -> ExecutionReport:
             return _report(improved=False)
@@ -634,9 +644,11 @@ class TestAutorunStallWiring:
         """autorun-15: a non-improving streak spanning a run boundary is not
         reset — run 1 ends two cycles into a threshold-3 streak, and run 2's
         very first non-improving cycle completes it and intervenes."""
-        monkeypatch.setattr(
-            "maistro_rsi.autorun._post", lambda *a, **k: (_ for _ in ()).throw(ConnectionError())
-        )
+
+        async def _conn_err(*a, **k):
+            raise ConnectionError()
+
+        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", _conn_err)
 
         async def executor(context: HtrContext) -> ExecutionReport:
             return _report(improved=False)
@@ -676,10 +688,10 @@ class TestLlmLineageReviewer:
         template reviewer — a stalled loop is never left with nothing to
         reseed from."""
 
-        def boom(*args, **kwargs):
+        async def boom(*args, **kwargs):
             raise ConnectionError("no gateway")
 
-        monkeypatch.setattr("maistro_rsi.autorun._post", boom)
+        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", boom)
         tree, failed_id = _stalled_tree()
         policy = InterventionPolicy(config=InterventionConfig(), reviewer=_null_reviewer)
         context = policy.review_context(tree, failed_id)
@@ -700,26 +712,22 @@ class TestLlmLineageReviewer:
         context = policy.review_context(tree, failed_id)
         archive_id = context.archive[0].node_id
 
-        class _Resp:
-            def raise_for_status(self):
-                pass
-
-            def json(self):
-                return {
-                    "choices": [
-                        {
-                            "message": {
-                                "content": (
-                                    f"SEED={archive_id} attack the older branch with caching\n"
-                                    "SEED=zzz unknown seed falls back\n"
-                                    "plain direction with no seed"
-                                )
-                            }
+        async def _reply(*a, **k):
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": (
+                                f"SEED={archive_id} attack the older branch with caching\n"
+                                "SEED=zzz unknown seed falls back\n"
+                                "plain direction with no seed"
+                            )
                         }
-                    ]
-                }
+                    }
+                ]
+            }
 
-        monkeypatch.setattr("maistro_rsi.autorun._post", lambda *a, **k: _Resp())
+        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", _reply)
         reviewer = make_llm_lineage_reviewer()
         import asyncio
 
@@ -771,11 +779,11 @@ class TestLlmLineageReviewerDegradation:
             async def scan(self, value):
                 return _admission(admitted=False, outcome="blocked", verdict=None)
 
-        def _boom(*args, **kwargs):
+        async def _boom(*args, **kwargs):
             raise AssertionError("a refused context must not reach the gateway")
 
         monkeypatch.setattr("maistro_rsi.autorun.WardenHarvestBoundary", _RefusingBoundary)
-        monkeypatch.setattr("maistro_rsi.autorun._post", _boom)
+        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", _boom)
         reviewer = make_llm_lineage_reviewer()
         with capture_logs() as logs:
             directions = asyncio.run(reviewer(context))
@@ -807,15 +815,11 @@ class TestLlmLineageReviewerDegradation:
                     verdict=WardenVerdict(clean=False, flags=("exfiltration",)),
                 )
 
-        class _Resp:
-            def raise_for_status(self):
-                pass
-
-            def json(self):
-                return {"choices": [{"message": {"content": "a perfectly good new direction\n"}}]}
+        async def _reply(*a, **k):
+            return {"choices": [{"message": {"content": "a perfectly good new direction\n"}}]}
 
         monkeypatch.setattr("maistro_rsi.autorun.WardenHarvestBoundary", _EgressRefusingBoundary)
-        monkeypatch.setattr("maistro_rsi.autorun._post", lambda *a, **k: _Resp())
+        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", _reply)
         reviewer = make_llm_lineage_reviewer()
         with capture_logs() as logs:
             directions = asyncio.run(reviewer(context))
@@ -841,15 +845,11 @@ class TestLlmLineageReviewerDegradation:
             async def scan(self, value):
                 return _admission(admitted=True, verdict=WardenVerdict(clean=True))
 
-        class _Resp:
-            def raise_for_status(self):
-                pass
-
-            def json(self):
-                return {"choices": [{"message": {"content": "  \n- \n*  \n"}}]}
+        async def _reply(*a, **k):
+            return {"choices": [{"message": {"content": "  \n- \n*  \n"}}]}
 
         monkeypatch.setattr("maistro_rsi.autorun.WardenHarvestBoundary", _AdmittingBoundary)
-        monkeypatch.setattr("maistro_rsi.autorun._post", lambda *a, **k: _Resp())
+        monkeypatch.setattr("maistro_rsi.autorun.execute_model_chat", _reply)
         reviewer = make_llm_lineage_reviewer()
         with capture_logs() as logs:
             directions = asyncio.run(reviewer(context))
