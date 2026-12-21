@@ -27,6 +27,28 @@ pgvector database migrated through Alembic 080:
   persistent-owner expansion; the earlier DSN-less run's eight skips are not
   acceptance evidence.
 
+Implementation revision: `40be041f703ad8b745736a413f425ff1f12a623a` (over
+starting implementation `0f83c3960dad8e97cdf978a03ea3953a5ea04bdb`). The full
+54-case matrix preceded formatting/import ordering and prose-only adjustments;
+no behavior changed afterward. At that committed revision, re-executed:
+
+```sh
+uv run pytest \
+  packages/maistro-core/tests/graph/durable_runs/test_hitl_settlement.py \
+  packages/maistro-core/tests/graph/durable_runs/test_continuation_conformance.py \
+  packages/maistro-core/tests/graph/durable_runs/test_hitl_paused_index.py \
+  packages/maistro-core/tests/graph/durable_runs/test_fair_scan.py \
+  packages/maistro-core/tests/graph/durable_runs/test_hitl_due_fairness.py \
+  -x -q -k 'not 3200'
+```
+
+Result: **218 passed, 18 deselected, zero skips**. The 18 larger matrix cases
+were exercised in the earlier complete run, not treated as skipped evidence.
+Also passed: `uv run ruff check .`, `uv run ruff format --check .`,
+`uv run python scripts/check-suite-inventory.py --suite packages/maistro-core/tests`
+(22,596 collected identities), `uv run python scripts/check-durable-table-inventory.py`
+(143 tables), and `git diff --check`. Subsequent changes only record these results.
+
 Excluded: browser/HTTP transport execution, database-server crash/restart,
 continuous adversarial backlog mutation, and repeated restarts before a worker
 can complete a bounded scan. A restart here means a cold worker's adapters and
