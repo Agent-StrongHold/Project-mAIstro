@@ -37,7 +37,7 @@ claim that must be evidence-backed."*
 | Stage | What happens | Where a reviewer inspects it |
 |---|---|---|
 | Goal | `goal-proof-single-sku` revision 1 registered in the Goal revision catalog | `GoalRevisionCatalog.resolve` |
-| Rubric | Revision 1 instantiated from the pack's dimension catalog, bound to that Goal revision; `claim_evidence` is the planted pass/fail dimension | `RubricStore.get_revision(rubric_id, 1)` |
+| Rubric | Revision 1 instantiated from the pack's dimension catalog, bound to that Goal revision; `authority` (the claim-evidence judgment, re-keyed by M7-A9/#985) is the planted pass/fail dimension | `RubricStore.get_revision(rubric_id, 1)` |
 | Explore | Each output is the durable artifact its own NodeRun/Attempt records | `RunLineage.node_runs[*].attempts[*].result` |
 | Execute | The non-Canvas `builders` backend always produces; `canvas` produces only when the caller says it is available — same Run, same NodeRun | `attempt.result.payload.artifact.backends` |
 | Evaluate | Every dimension is scored deterministically onto the Run as spine-validated `RunEvalScore` rows naming the exact Goal revision, Rubric revision, NodeRun and Attempt; the Run parks on the `evaluate.accept` fence (`PAUSED`, `PAUSE_AWAITING_HUMAN_REVIEW`) with the failed dimension named | `RunStore.list_eval_scores(run_id)`; the durable pause metadata |
@@ -48,9 +48,17 @@ claim that must be evidence-backed."*
 
 ## Honesty rules the proof pins
 
-- **No timers.** The Run advances only when a person answers a canonical human
-  pause; `test_proof_advances_only_on_decisions` pins that the parked Run never
-  moves on its own. Nothing in the path sleeps, polls, or fakes stage progress.
+- **No timers.** The Run advances only when a person answers a canonical
+  human pause. `test_proof_advances_only_on_decisions` observes the completed
+  Run, and `TestRunNeverAdvancesWithoutDecision` stands at the fence itself
+  through the real durable executor: the parked Run is a human pause whose
+  durable entry carries `kind: "hitl"` and `resume_at: null` (no wakeup
+  deadline exists), `resume_durable_graph` refuses it with `HITL run must
+  receive an answer before resume` and leaves the record at the same version,
+  and the person's answer is what moves it to the next fence — at both fences.
+  `test_proof_driver_imports_no_timer_primitives` pins the other half: the
+  driver imports neither `asyncio` nor `time` and calls no scheduling
+  primitive. Nothing in the path sleeps, polls, or fakes stage progress.
 - **No Canvas fakery.** With Canvas unavailable the Run records exactly that —
   `{"produced": false, "available": false, ...}` on the execute node's evidence,
   with no canvas artifact attached — and the loop still completes on the
