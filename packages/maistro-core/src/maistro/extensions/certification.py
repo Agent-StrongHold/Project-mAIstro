@@ -66,6 +66,11 @@ from maistro.extensions.manifest import (
     sha256_hex,
     verify_package_payload,
 )
+from maistro.extensions.tool_skill.descriptors import (
+    DESCRIPTOR_DOCUMENT_NAMES,
+    DescriptorRejected,
+    parse_tool_descriptor,
+)
 from maistro.extensions.types import ExtensionManifest, ManifestRejected, TrustClaim
 
 #: Version tag of the certification report document itself. Old reports can
@@ -90,6 +95,7 @@ ENTRYPOINTS_CHECK_ID = "entrypoints"
 PUBLIC_IMPORTS_CHECK_ID = "public-imports"
 SECURITY_SCAN_CHECK_ID = "security-scan"
 CONFORMANCE_CHECK_ID = "conformance"
+DESCRIPTOR_CHECK_ID = "descriptor-documents"
 
 
 class CertificationError(RuntimeError):
@@ -854,6 +860,77 @@ class ConformanceOutcome:
     passed: bool
     detail: str
     capabilities: tuple[str, ...] = ()
+
+
+class DescriptorDocumentCheck:
+    """Validate every packaged data-only tool descriptor before signing.
+
+    A package may ship its tool as data instead of code (issue #3128): one or
+    more ``tool-descriptor.json`` / ``.yaml`` / ``.yml`` documents defining
+    operations, typed inputs/outputs, fixed methods, relative paths, bounded
+    pagination, error mappings, display hints and required authority. This
+    check runs those bytes through :func:`parse_tool_descriptor` — the same
+    fail-closed validation the host applies at activation — so a descriptor
+    that reaches activation unvalidated can never reach a signed report
+    either. Duplicate keys, unrecognized operations, arbitrary code, embedded
+    secrets, unsafe destinations, privilege escalation and invalid mappings
+    all fail the check, and the certification with it.
+
+    Packages with no descriptor document answer ``not_applicable`` — the
+    artifact is optional; packages that ship one are held to it. The check is
+    available to profiles but deliberately not required by
+    :data:`PUBLICATION_PROFILE`: requiring it would refuse every historical
+    code-entrypoint package, and the acceptance contract for descriptors is
+    "valid historical packages still load".
+    """
+
+    check_id = DESCRIPTOR_CHECK_ID
+    title = "Data-only tool descriptors validate fail-closed"
+
+    def __init__(self, bundle: ExtensionBundle) -> None:
+        self._bundle = bundle
+
+    @property
+    def bound_bundle(self) -> ExtensionBundle:
+        """The bundle this check executes against (binding validation)."""
+        return self._bundle
+
+    def run(self) -> CheckResult:
+        documents = [
+            (path, data)
+            for path, data in sorted(self._bundle.sources)
+            if path.rsplit("/", 1)[-1] in DESCRIPTOR_DOCUMENT_NAMES
+        ]
+        if not documents:
+            return CheckResult(
+                check_id=self.check_id,
+                title=self.title,
+                outcome=CheckOutcome.NOT_APPLICABLE,
+                detail="no data-only tool descriptor in the packaged sources",
+            )
+        failures: list[str] = []
+        validated: list[str] = []
+        for path, data in documents:
+            try:
+                descriptor = parse_tool_descriptor(data, source=path)
+            except DescriptorRejected as exc:
+                failures.append(str(exc))
+                continue
+            validated.append(f"{descriptor.extension_id}@{descriptor.version}")
+        if failures:
+            return CheckResult(
+                check_id=self.check_id,
+                title=self.title,
+                outcome=CheckOutcome.FAILED,
+                detail="; ".join(failures),
+            )
+        return CheckResult(
+            check_id=self.check_id,
+            title=self.title,
+            outcome=CheckOutcome.PASSED,
+            detail=f"{len(validated)} descriptor(s) validated: {', '.join(validated)}",
+            claims=("descriptor.validated",),
+        )
 
 
 class ConformanceSuite(Protocol):
