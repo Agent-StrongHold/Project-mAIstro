@@ -1,4 +1,18 @@
-"""PostgreSQL persistence for Workspace-scoped Workshop Agent grants (#2882)."""
+"""PostgreSQL persistence for Workspace-scoped Workshop Agent grants (#2882).
+
+The in-code DDL below exists for self-provisioning on PostgreSQL databases
+the canonical spine migration has not reached — a bare service container
+before ``alembic upgrade``, or a deployment mid-cutover. Migration 079
+remains the canonical schema: wherever the spine table exists,
+``ensure_schema`` creates the grants table byte-identical to the migration,
+spine foreign key and ``ON DELETE CASCADE`` included, so cascade semantics
+hold everywhere the spine exists; where it does not, the same DDL minus the
+``REFERENCES`` clause provisions the table so container wiring never refuses
+on a database the spine has not reached. A grants table provisioned before
+the spine keeps no foreign key until the database is re-created — the
+migration's ``CREATE TABLE IF NOT EXISTS`` leaves it as-is, so the spine-first
+path migrations produce is the canonical one.
+"""
 
 from __future__ import annotations
 
@@ -55,6 +69,32 @@ CREATE INDEX IF NOT EXISTS idx_workshop_agent_grants_workspace
     ON canonical_workshop_agent_grants (workspace_id, granted_at);
 """
 
+#: Identical to :data:`POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA` minus the spine
+#: ``REFERENCES`` clause — the self-provisioning shape for databases where
+#: ``canonical_workspaces`` does not exist yet (#3244). The two constants must
+#: never drift: the delegation suite's divergence guard holds the first to
+#: the second plus exactly that clause.
+POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA_NO_SPINE = """
+CREATE TABLE IF NOT EXISTS canonical_workshop_agent_grants (
+    grant_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    agent_principal_id TEXT NOT NULL,
+    granted_by TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    granted_at TIMESTAMPTZ NOT NULL,
+    revoked_at TIMESTAMPTZ,
+    revoked_by TEXT,
+    payload JSONB NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_workshop_agent_grants_active_agent
+    ON canonical_workshop_agent_grants (agent_principal_id)
+    WHERE revoked_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_workshop_agent_grants_workspace
+    ON canonical_workshop_agent_grants (workspace_id, granted_at);
+"""
+
 
 def _is_unique_violation(exc: Exception) -> bool:
     return getattr(exc, "sqlstate", None) == "23505"
@@ -84,8 +124,22 @@ class PgWorkshopAgentGrantStore:
         self._event_store = event_store
 
     async def ensure_schema(self) -> None:
+        """Provision the grants table, attaching the spine FK when it exists.
+
+        Probes ``to_regclass('public.canonical_workspaces')``: the spine is
+        migration-owned (019), so on a database it has not reached the FK
+        cannot exist — the probe selects the self-provisioning DDL and wiring
+        proceeds; on a database that has the spine, the executed DDL is
+        byte-identical to migration 079, cascade foreign key included.
+        """
         async with self._pool.acquire() as conn:
-            await conn.execute(POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA)
+            spine = await conn.fetchval("SELECT to_regclass('public.canonical_workspaces')")
+            ddl = (
+                POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA
+                if spine is not None
+                else POSTGRES_WORKSHOP_AGENT_GRANTS_SCHEMA_NO_SPINE
+            )
+            await conn.execute(ddl)
 
     async def grant(
         self,

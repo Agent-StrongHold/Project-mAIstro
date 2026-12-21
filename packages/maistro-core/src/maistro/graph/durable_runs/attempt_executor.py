@@ -54,6 +54,7 @@ from .types import RECOVERY_CLAIM_UNTIL_KEY, DurableRunRecord
 
 if TYPE_CHECKING:
     from maistro.runs.store_boundary import RunStoreBoundary
+    from maistro.workspaces.agent_delegation.capability import CapabilityProof
 
 _RESUME_DISPOSITION_SOURCE = "maistro.graph.durable_runs.attempt_executor"
 
@@ -124,6 +125,7 @@ async def run_durable_graph(
     blackboard_metadata: Mapping[str, Any] | None = None,
     run_store: RunStore | None = None,
     run_boundary: RunStoreBoundary | None = None,
+    capability_proof: CapabilityProof | None = None,
     events: RecoveryEventSink | None = None,
     max_steps: int = DEFAULT_MAX_STEPS,
 ) -> DurableRunRecord:
@@ -183,6 +185,7 @@ async def run_durable_graph(
             runtime=runtime,
             run_store=run_store,
             run_boundary=run_boundary,
+            capability_proof=capability_proof,
             events=events,
             max_steps=max_steps,
         )
@@ -220,8 +223,16 @@ async def _reconcile_before_resume(run_id: str, store: DurableRunStore) -> None:
 async def _enforce_resumption_authority(
     record: DurableRunRecord,
     run_boundary: RunStoreBoundary | None,
+    capability_proof: CapabilityProof | None = None,
 ) -> None:
-    """Refuse resuming a delegated Workshop Agent Run once its grant is revoked (#2882)."""
+    """Refuse resuming a delegated Workshop Agent Run without live authority (#2882).
+
+    A revoked (or absent) grant refuses, and so does a live grant without the
+    acting agent's fresh authenticated capability chain (ADR-121426-c8e1):
+    the scheduler-driven due-resume passes no proof — it holds no agent key —
+    and therefore fails closed for delegated Runs, exactly as an unattended
+    resume without delegated authority must.
+    """
     from maistro.workspaces.agent_delegation.model import (
         GRANT_PROVENANCE_KEY,
         AgentAuthorityRefused,
@@ -234,7 +245,7 @@ async def _enforce_resumption_authority(
             "no agent authority",
             "resuming a delegated Workshop Agent Run requires a RunStoreBoundary",
         )
-    await run_boundary.require_run_resumption(record.run.run_id)
+    await run_boundary.require_run_resumption(record.run.run_id, capability_proof=capability_proof)
 
 
 async def resume_durable_graph(
@@ -245,11 +256,18 @@ async def resume_durable_graph(
     runtime: ExecutionRuntime | None = None,
     run_store: RunStore | None = None,
     run_boundary: RunStoreBoundary | None = None,
+    capability_proof: CapabilityProof | None = None,
     events: RecoveryEventSink | None = None,
     max_steps: int = DEFAULT_MAX_STEPS,
     now: datetime | None = None,
 ) -> DurableRunRecord:
     """Claim and resume persisted Graph work through canonical physical evidence.
+
+    ``capability_proof`` is the acting Workshop Agent's re-presented signed
+    capability chain for delegated Runs (#2882, ADR-121426-c8e1): it threads
+    to the resumption authority check, and a delegated Run without it fails
+    closed — the unattended due-scan has no proof to give and must not
+    resume another principal's delegated work.
 
     ``now`` is the calling tick's moment: a recovery claim is live or expired
     by the same clock the due scan used, not by this process's wall clock
@@ -271,7 +289,7 @@ async def resume_durable_graph(
         RunStatus.WAITING,
     }:
         raise ValueError(f"cannot resume run in status {record.run.status!r}")
-    await _enforce_resumption_authority(record, run_boundary)
+    await _enforce_resumption_authority(record, run_boundary, capability_proof)
 
     # A claim is persisted before canonical WAITING/QUEUED is reactivated.
     # Its marker distinguishes that window from an ordinary future timer.
