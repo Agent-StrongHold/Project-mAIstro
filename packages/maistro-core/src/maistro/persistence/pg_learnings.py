@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from maistro.memory.exposure import Actor, MemoryExposureMode, require_write_authority
+from maistro.memory.learnings import lifecycle as learning_lifecycle
 from maistro.memory.learnings.evidence import (
     DEFAULT_MIN_PROMOTION_CONFIDENCE,
     merge_applicability,
@@ -29,8 +30,10 @@ from maistro.persistence.learning_contract import (
 )
 from maistro.persistence.learning_scope import learning_scope_predicate
 from maistro.types.memory import (
+    CONTRADICT_DELTA,
     DEFAULT_LEARNING_CONFIDENCE,
     EPISTEMIC_BONUS,
+    REINFORCE_DELTA,
     EpistemicType,
     Learning,
     LearningStage,
@@ -949,6 +952,298 @@ class PgLearningStore:
             )
             for raw in rows
         ]
+
+    # ── M4-B lifecycle (ADR-100126-8c2d, #120): the row-level pipeline rules ──
+    # The rules live in `maistro.memory.learnings.lifecycle` as pure functions;
+    # this twin reads the row, applies the same function the in-memory and
+    # SQLite twins apply, and writes the moved fields back. Keeping the formula
+    # in Python (the decision the episodic twin made for its decay) means a
+    # confidence change here is by construction the same change the other
+    # twins make.
+
+    async def get(self, learning_id: int, *, org_id: str = "") -> Learning | None:
+        """Point read by id, or None.
+
+        A blank ``org_id`` means "no org filter", not "only orgless rows": a
+        read by identity is not a scope query — the same rule the in-memory
+        twin's `get` states. Scope-filtered reads stay with `find_relevant`.
+        """
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT * FROM learnings WHERE id = $1 AND ($2 = '' OR org_id = $2)",
+                learning_id,
+                org_id,
+            )
+        return None if row is None else _row_to_learning(row)
+
+    async def reinforce(
+        self, learning_id: int, delta: float = REINFORCE_DELTA, *, org_id: str = ""
+    ) -> Learning | None:
+        """Reinforce one durable row: a later Run confirmed it helped (#120).
+
+        The move is `learning_lifecycle.reinforce` — reinforcement count, a
+        confidence rise clamped at 1.0, and the `last_confirmed_at` stamp that
+        anchors decay, so a Run-confirmed learning stops decaying from its
+        birth instant. One locked transaction per row, over a row this method
+        has locked — the same shape the episodic twin's `reinforce` uses —
+        so a concurrent reinforcement or an `apply_decay` sweep cannot lose
+        one of the two moves. Scoped like the point read: an unknown id or an
+        other-org id is a None, not a write.
+
+        A row whose `confidence` column is NULL has never been measured, and
+        it stays unmeasured: the counters and the confirmation stamp still
+        move, but the confidence is left NULL — writing a value would
+        fabricate a measurement the row never earned (the same refusal decay
+        makes for unmeasured rows). The returned copy agrees: its confidence
+        is None exactly when the row's is.
+        """
+        async with self._pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT * FROM learnings WHERE id = $1 AND ($2 = '' OR org_id = $2) FOR UPDATE",
+                learning_id,
+                org_id,
+            )
+            if row is None:
+                return None
+            learning = _row_to_learning(row)
+            unmeasured = row.get("confidence") is None
+            learning_lifecycle.reinforce(learning, delta)
+            if unmeasured:
+                learning.confidence = None
+            await conn.execute(
+                "UPDATE learnings SET reinforcement_count = $2, "
+                "last_confirmed_at = $3, confidence = $4 WHERE id = $1",
+                learning_id,
+                learning.reinforcement_count,
+                learning.last_confirmed_at,
+                learning.confidence,
+            )
+            return learning
+
+    async def contradict(
+        self, learning_id: int, delta: float = CONTRADICT_DELTA, *, org_id: str = ""
+    ) -> Learning | None:
+        """Contradict one durable row: a later Run showed it wrong (#120).
+
+        `learning_lifecycle.contradict` lowers confidence toward the
+        epistemic floor — an anti-pattern never decays below
+        ``ANTI_PATTERN_CONFIDENCE_FLOOR`` — and records the contradiction
+        count a Gauntlet weighs against reinforcements. One locked
+        transaction per row, like `reinforce`; scoped like the point read;
+        unmeasured rows keep their NULL confidence for the same reason.
+        """
+        async with self._pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT * FROM learnings WHERE id = $1 AND ($2 = '' OR org_id = $2) FOR UPDATE",
+                learning_id,
+                org_id,
+            )
+            if row is None:
+                return None
+            learning = _row_to_learning(row)
+            unmeasured = row.get("confidence") is None
+            learning_lifecycle.contradict(learning, delta)
+            if unmeasured:
+                learning.confidence = None
+            await conn.execute(
+                "UPDATE learnings SET contradiction_count = $2, confidence = $3 WHERE id = $1",
+                learning_id,
+                learning.contradiction_count,
+                learning.confidence,
+            )
+            return learning
+
+    async def supersede(
+        self,
+        old_id: int,
+        replacement: Learning,
+        *,
+        org_id: str = "",
+        actor: Actor = Actor.AGENT,
+    ) -> int:
+        """Retire ``old_id`` in favour of ``replacement``, keeping both rows (#120).
+
+        The old row is retired **before** the replacement is stored so the
+        dedup probe -- which only folds into ``active`` rows -- cannot merge
+        the replacement into the very row it replaces. Raises ``KeyError``
+        when the old id is not in scope: a silent no-op would leave both rows
+        active and the lineage unrecorded. The old row is resolved by point
+        read (`get`), so a blank ``org_id`` names any org's row — the same
+        rule the in-memory twin follows; callers that mean one org pass it.
+
+        ADR-057: superseding restructures the claim set, so the caller needs
+        write authority — the gate is the first statement, and a denied call
+        retires nothing and stores nothing.
+        """
+        require_write_authority(self._exposure_mode, "write", actor, subject=type(self).__name__)
+        async with self._pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                "SELECT * FROM learnings WHERE id = $1 AND ($2 = '' OR org_id = $2) FOR UPDATE",
+                old_id,
+                org_id,
+            )
+            if row is None:
+                raise KeyError(f"no learning #{old_id} visible in this scope")
+            await conn.execute(
+                "UPDATE learnings SET status = 'superseded' WHERE id = $1",
+                old_id,
+            )
+        new_id = await self.store(replacement, actor=actor)
+        async with self._pool.acquire() as conn:
+            survivor = await conn.fetchrow("SELECT * FROM learnings WHERE id = $1", new_id)
+            if survivor is None:  # pragma: no cover - store() just returned this id
+                raise RuntimeError(f"store returned id {new_id} that cannot be read back")
+            new_learning = _row_to_learning(survivor)
+            old_learning = _row_to_learning(row)
+            learning_lifecycle.supersede(old_learning, new_learning)
+            await conn.execute(
+                "UPDATE learnings SET supersedes = $2 WHERE id = $1",
+                new_id,
+                old_id,
+            )
+            await conn.execute(
+                "UPDATE learnings SET superseded_by = $2 WHERE id = $1",
+                old_id,
+                new_id,
+            )
+        return new_id
+
+    async def apply_decay(
+        self,
+        *,
+        now: datetime | None = None,
+        half_life_days: float | None = None,
+    ) -> int:
+        """One sweep of time-based confidence decay over live rows (#120).
+
+        Terminal rows (superseded/consolidated) are historical record and do
+        not decay, and rows with a NULL confidence have nothing to decay —
+        the same two skips the in-memory sweep makes. Returns the count of
+        rows whose confidence actually moved.
+
+        One transaction per row, over a row this sweep has locked — a sweep
+        that read every row up front and wrote them all back would discard
+        every reinforcement made in between, exactly the failure the
+        episodic twin's sweep was shaped to avoid.
+        """
+        moment = now or datetime.now(UTC)
+        decayed = 0
+        async with self._pool.acquire() as conn:
+            ids = [
+                record["id"]
+                for record in await conn.fetch(
+                    "SELECT id FROM learnings WHERE confidence IS NOT NULL "
+                    "AND status NOT IN ('superseded', 'consolidated')"
+                )
+            ]
+            for learning_id in ids:
+                async with conn.transaction():
+                    row = await conn.fetchrow(
+                        "SELECT * FROM learnings "
+                        "WHERE id = $1 AND confidence IS NOT NULL FOR UPDATE",
+                        learning_id,
+                    )
+                    if row is None:
+                        continue
+                    learning = _row_to_learning(row)
+                    before = learning.confidence
+                    assert before is not None  # the WHERE clause filtered NULL out
+                    learning_lifecycle.decay(learning, now=moment, half_life_days=half_life_days)
+                    if learning.confidence is not None and learning.confidence < before:
+                        assert learning.id is not None
+                        await conn.execute(
+                            "UPDATE learnings SET confidence = $2 WHERE id = $1",
+                            learning.id,
+                            learning.confidence,
+                        )
+                        decayed += 1
+        return decayed
+
+    async def consolidate(
+        self,
+        *,
+        org_id: str = "",
+        tool_name: str | None = None,
+        actor: Actor = Actor.AGENT,
+    ) -> list[Learning]:
+        """Merge near-duplicate active learnings, folding their evidence (#120).
+
+        Admin-operation scoping, like ``list_all``: a blank ``org_id`` sweeps
+        every org. Duplicates share the tool and scope axes and overlap at
+        least half of their trigger keys (the same rule ``store`` dedup uses);
+        the earliest row survives and absorbs the rest. Returns the survivors.
+
+        ADR-057: consolidation retires rows, so it is a write — under
+        ``SYSTEM_MANAGED`` an agent-actor call is denied before any row is
+        absorbed, and an undeclared mode fails closed.
+        """
+        require_write_authority(self._exposure_mode, "write", actor, subject=type(self).__name__)
+        clauses = ["status = 'active'"]
+        params: list[Any] = []
+        if org_id:
+            clauses.append(f"org_id = ${len(params) + 1}")  # nosec B608
+            params.append(org_id)
+        if tool_name is not None:
+            clauses.append(f"tool_name = ${len(params) + 1}")  # nosec B608
+            params.append(tool_name)
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(
+                f"SELECT * FROM learnings WHERE {' AND '.join(clauses)} ORDER BY id",  # nosec B608
+                *params,
+            )
+            pool = [_row_to_learning(row) for row in rows]
+            survivors: list[Learning] = []
+            absorbed: list[Learning] = []
+            merged_survivor_ids: set[int] = set()
+            for lr in pool:
+                anchor = next(
+                    (
+                        s
+                        for s in survivors
+                        if s.tool_name == lr.tool_name
+                        and s.org_id == lr.org_id
+                        and s.team_id == lr.team_id
+                        and s.user_id == lr.user_id
+                        and s.agent_id == lr.agent_id
+                        and learning_lifecycle.trigger_key_overlap(s.trigger_keys, lr.trigger_keys)
+                        >= 0.5
+                    ),
+                    None,
+                )
+                if anchor is None or anchor.id is None:
+                    survivors.append(lr)
+                else:
+                    learning_lifecycle.absorb(anchor, lr)
+                    absorbed.append(lr)
+                    merged_survivor_ids.add(anchor.id)
+            async with conn.transaction():
+                for survivor in survivors:
+                    if survivor.id not in merged_survivor_ids:
+                        continue
+                    assert survivor.id is not None
+                    await conn.execute(
+                        "UPDATE learnings SET trigger_keys = $2, hit_count = $3, "
+                        "success_after_use = $4, failure_after_use = $5, "
+                        "reinforcement_count = $6, contradiction_count = $7, "
+                        "confidence = $8 WHERE id = $1",
+                        survivor.id,
+                        _dump_keys(survivor.trigger_keys),
+                        survivor.hit_count,
+                        survivor.success_after_use,
+                        survivor.failure_after_use,
+                        survivor.reinforcement_count,
+                        survivor.contradiction_count,
+                        survivor.confidence,
+                    )
+                for lr in absorbed:
+                    assert lr.id is not None
+                    await conn.execute(
+                        "UPDATE learnings SET status = 'consolidated', "
+                        "superseded_by = $2 WHERE id = $1",
+                        lr.id,
+                        lr.superseded_by,
+                    )
+        return survivors
 
 
 def _dump_keys(keys: list[str]) -> str:

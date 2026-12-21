@@ -156,7 +156,12 @@ if TYPE_CHECKING:
     from maistro.agents.context_builder import ContextBuilder
     from maistro.protocols.coins import CoinLedger
     from maistro.protocols.llm import LLMClient
-    from maistro.protocols.memory import LearningStore, OutcomeStore, SessionStore
+    from maistro.protocols.memory import (
+        LearningLifecycleStore,
+        LearningStore,
+        OutcomeStore,
+        SessionStore,
+    )
     from maistro.protocols.prompts import PromptManager
     from maistro.protocols.quota import QuotaTracker
     from maistro.protocols.tracing import TracingBackend
@@ -579,6 +584,82 @@ class Agent:
         if trace:
             self._finalize_trace(trace, result, model, session_history_count, injected_learning_ids)
 
+    def _learning_lifecycle_store(self) -> LearningLifecycleStore | None:
+        """The learning store when it runs the M4-B lifecycle, else None.
+
+        A plain store stays a valid one — the protocol split says so — and the
+        lifecycle drive in `_persist_run` is additional to `mark_outcome`,
+        never a replacement, so a backend without the machinery keeps exactly
+        the behavior it had.
+        """
+        store = self._learning_store
+        if store is None:
+            return None
+        # Runtime import: `protocols.memory` sits above this module's own
+        # imports under TYPE_CHECKING, and the isinstance here is the one
+        # place the protocol object is needed at run time.
+        from maistro.protocols.memory import LearningLifecycleStore
+
+        if isinstance(store, LearningLifecycleStore):
+            return store
+        return None
+
+    async def _apply_run_lifecycle_moves(
+        self,
+        lifecycle_store: LearningLifecycleStore,
+        learning_ids: list[int],
+        *,
+        success: bool,
+        org_id: str,
+    ) -> None:
+        """Reinforce or contradict the learnings this Run followed (#2941).
+
+        A Run that followed learnings and succeeded reinforces them, a Run
+        that failed contradicts them — the reinforcement and contradiction
+        counters plus the decay anchor (`last_confirmed_at`) that the plain
+        outcome counters never carry, so a Run-confirmed learning stops
+        decaying from its birth instant and a Gauntlet can weigh
+        confirmations against contradictions.
+
+        Called BEFORE `mark_outcome` on purpose: the measured outcome ratio
+        is the normative confidence (a measurement outranks a report, M4-B3),
+        so the measurement is the last word on the row and a reinforcing Run
+        cannot lift an exactly-at-floor evidence base through the promotion
+        gate.
+        """
+        for learning_id in dict.fromkeys(learning_ids):
+            if success:
+                await lifecycle_store.reinforce(learning_id, org_id=org_id)
+            else:
+                await lifecycle_store.contradict(learning_id, org_id=org_id)
+
+    async def _run_learning_sweeps(
+        self, lifecycle_store: LearningLifecycleStore, *, org_id: str
+    ) -> None:
+        """Decay and consolidation riding the Run (#2941).
+
+        Run activity is the only clock silent knowledge feels here, and the
+        Run that just stored learnings is the natural moment to fold its
+        near-duplicates. Both are store-wide hygiene, not this Run's
+        evidence: a sweep that fails — a denied consolidation under
+        SYSTEM_MANAGED, a busy database — is logged and skipped, never a
+        failed user turn.
+        """
+        try:
+            await lifecycle_store.apply_decay()
+        except Exception:
+            _logging.getLogger("maistro.agent").warning(
+                "learning decay sweep failed; skipping this Run's sweep",
+                exc_info=True,
+            )
+        try:
+            await lifecycle_store.consolidate(org_id=org_id)
+        except Exception:
+            _logging.getLogger("maistro.agent").warning(
+                "learning consolidation sweep failed; skipping this Run's sweep",
+                exc_info=True,
+            )
+
     async def _persist_run(
         self,
         result: Any,
@@ -615,11 +696,23 @@ class Agent:
             )
 
         if injected_learning_ids and self._learning_store:
+            lifecycle_store = self._learning_lifecycle_store()
+            if lifecycle_store is not None:
+                # Drive the M4-B lifecycle from this Run (#2941): see
+                # `_apply_run_lifecycle_moves` for the ordering rule.
+                await self._apply_run_lifecycle_moves(
+                    lifecycle_store,
+                    injected_learning_ids,
+                    success=not tool_had_failures,
+                    org_id=org_id,
+                )
             await self._learning_store.mark_outcome(
                 injected_learning_ids,
                 success=not tool_had_failures,
                 org_id=org_id,
             )
+            if lifecycle_store is not None:
+                await self._run_learning_sweeps(lifecycle_store, org_id=org_id)
             if tool_had_failures and self._learning_promoter:
                 # Failure knowledge capture (#121, ADR-100126-8c2d): this turn's
                 # recorded failure is the evidence that just moved. When a

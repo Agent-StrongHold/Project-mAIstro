@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 from maistro.memory.exposure import Actor
 from maistro.memory.learnings.evidence import DEFAULT_MIN_PROMOTION_CONFIDENCE
 from maistro.memory.vectors import require_matching_dimension
+from maistro.types.memory import CONTRADICT_DELTA, REINFORCE_DELTA
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -246,6 +247,59 @@ class DurableHybridLearningStore:
     async def stage_history(self, learning_id: int, *, org_id: str = "") -> list[StageTransition]:
         """Delegate: the audit trail is the wrapped store's to answer."""
         return await self._store.stage_history(learning_id, org_id=org_id)
+
+    async def get(self, learning_id: int, *, org_id: str = "") -> Learning | None:
+        """Delegate: the point read is the wrapped store's to answer (#120)."""
+        return await self._store.get(learning_id, org_id=org_id)
+
+    async def reinforce(
+        self, learning_id: int, delta: float = REINFORCE_DELTA, *, org_id: str = ""
+    ) -> Learning | None:
+        """Delegate: the reinforcement is the wrapped store's transaction (#120)."""
+        return await self._store.reinforce(learning_id, delta, org_id=org_id)
+
+    async def contradict(
+        self, learning_id: int, delta: float = CONTRADICT_DELTA, *, org_id: str = ""
+    ) -> Learning | None:
+        """Delegate: the contradiction is the wrapped store's transaction (#120)."""
+        return await self._store.contradict(learning_id, delta, org_id=org_id)
+
+    async def supersede(
+        self,
+        old_id: int,
+        replacement: Learning,
+        *,
+        org_id: str = "",
+        actor: Actor = Actor.AGENT,
+    ) -> int:
+        """Delegate: retire-then-store is the wrapped store's sequencing (#120).
+
+        The ADR-057 principal is forwarded so the wrapped store's gate decides
+        on the caller's authority, not the default.
+        """
+        return await self._store.supersede(old_id, replacement, org_id=org_id, actor=actor)
+
+    async def apply_decay(
+        self,
+        *,
+        now: datetime | None = None,
+        half_life_days: float | None = None,
+    ) -> int:
+        """Delegate: the decay sweep is the wrapped store's to run (#120)."""
+        return await self._store.apply_decay(now=now, half_life_days=half_life_days)
+
+    async def consolidate(
+        self,
+        *,
+        org_id: str = "",
+        tool_name: str | None = None,
+        actor: Actor = Actor.AGENT,
+    ) -> list[Learning]:
+        """Delegate: consolidation retires rows, so the gate is the store's (#120).
+
+        The ADR-057 principal is forwarded with the call, like `advance_stage`.
+        """
+        return await self._store.consolidate(org_id=org_id, tool_name=tool_name, actor=actor)
 
 
 __all__ = ["DurableHybridLearningStore"]

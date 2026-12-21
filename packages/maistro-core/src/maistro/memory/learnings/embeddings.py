@@ -16,7 +16,9 @@ import math
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+from maistro.memory.exposure import Actor
 from maistro.memory.learnings.evidence import DEFAULT_MIN_PROMOTION_CONFIDENCE
+from maistro.types.memory import CONTRADICT_DELTA, REINFORCE_DELTA
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -239,3 +241,48 @@ class HybridLearningStore:
             user_id=user_id,
             agent_id=agent_id,
         )
+
+    # M4-B lifecycle (ADR-100126-8c2d, #120): pass-throughs, spelled out for the
+    # same reason the durable hybrid spells its own out — the protocol is what
+    # the container type checks against, and a dynamic forward satisfies the
+    # runtime while leaving mypy blind to every delegated method.
+
+    async def get(self, learning_id: int, *, org_id: str = "") -> Learning | None:
+        return await self._store.get(learning_id, org_id=org_id)
+
+    async def reinforce(
+        self, learning_id: int, delta: float = REINFORCE_DELTA, *, org_id: str = ""
+    ) -> Learning | None:
+        return await self._store.reinforce(learning_id, delta, org_id=org_id)
+
+    async def contradict(
+        self, learning_id: int, delta: float = CONTRADICT_DELTA, *, org_id: str = ""
+    ) -> Learning | None:
+        return await self._store.contradict(learning_id, delta, org_id=org_id)
+
+    async def supersede(
+        self,
+        old_id: int,
+        replacement: Learning,
+        *,
+        org_id: str = "",
+        actor: Actor = Actor.AGENT,
+    ) -> int:
+        return await self._store.supersede(old_id, replacement, org_id=org_id, actor=actor)
+
+    async def apply_decay(
+        self,
+        *,
+        now: datetime | None = None,
+        half_life_days: float | None = None,
+    ) -> int:
+        return await self._store.apply_decay(now=now, half_life_days=half_life_days)
+
+    async def consolidate(
+        self,
+        *,
+        org_id: str = "",
+        tool_name: str | None = None,
+        actor: Actor = Actor.AGENT,
+    ) -> list[Learning]:
+        return await self._store.consolidate(org_id=org_id, tool_name=tool_name, actor=actor)
