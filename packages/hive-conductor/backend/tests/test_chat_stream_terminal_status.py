@@ -434,6 +434,140 @@ def test_turn_status_of_an_unknown_turn_is_still_404(authed_client: Any) -> None
     assert r.status_code == 404
 
 
+class _CannedRunStore:
+    """A Run store whose `get_run` answers with one canned status, or nothing."""
+
+    def __init__(self, status: RunStatus | None) -> None:
+        self._status = status
+
+    async def get_run(self, run_id: str) -> Any:
+        return None if self._status is None else SimpleNamespace(status=self._status)
+
+
+@pytest.mark.contract("behavioral")
+def test_turn_status_of_a_run_the_retention_window_swept_keeps_the_recorded_word(
+    container: Container, authed_client: Any
+) -> None:
+    """The receipt ring outlives the Run row: a swept Run is not re-derived.
+
+    The store's silence over a missing row is read as neither success nor a
+    fresh attempt — the receipt's own recorded status stands in, so a turn that
+    failed stays failed and one that completed stays completed.
+    """
+    from routes import chat
+
+    swept = str(uuid.uuid4())
+    assert _run(container.run_store.get_run(swept)) is None, "the fixture must name a forgotten Run"
+    chat._record_turn_receipt(USER, "turn-swept-failed", status="failed", run_id=swept)
+    chat._record_turn_receipt(USER, "turn-swept-completed", status="completed", run_id=swept)
+
+    failed = authed_client.get("/v1/chat/turns/turn-swept-failed")
+    completed = authed_client.get("/v1/chat/turns/turn-swept-completed")
+
+    assert failed.status_code == 200 and completed.status_code == 200
+    assert failed.json()["status"] == "failed", (
+        f"a swept failed Run must not read as success: {failed.json()!r}"
+    )
+    assert completed.json()["status"] == "completed"
+    assert {failed.json()["run_id"], completed.json()["run_id"]} == {swept}
+
+
+@pytest.mark.contract("behavioral")
+def test_turn_status_read_failure_never_promotes_a_failed_turn_to_success(
+    container: Container, gateway: _Gateway, authed_client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Run store that cannot answer is not a success: the receipt's word stands."""
+    from routes import chat
+
+    async def _fail_turn() -> str:
+        response = await chat.stream_complete(_stream_req(turn_id="turn-read-fail"), _principal())
+        return str(_terminal(await _collect_stream(response))["run_id"])
+
+    gateway._status = 500
+    run_id = _run(_fail_turn())
+    assert _run(container.run_store.get_run(run_id)).status is RunStatus.FAILED
+
+    async def _unreachable(run_id: str) -> Any:
+        raise ConnectionError("run store unavailable")
+
+    monkeypatch.setattr(container.run_store, "get_run", _unreachable)
+
+    r = authed_client.get("/v1/chat/turns/turn-read-fail")
+
+    assert r.status_code == 200
+    assert r.json()["status"] == "failed", (
+        f"an unreadable Run store must not turn a failed turn into a success: {r.json()!r}"
+    )
+    assert r.json()["run_id"] == run_id
+
+
+@pytest.mark.contract("behavioral")
+def test_canonical_turn_status_maps_every_run_state_onto_exactly_one_turn_status() -> None:
+    """The projection is total, and exactly one Run state is a successful turn."""
+    expected = {
+        RunStatus.COMPLETED: chat_runs.TURN_COMPLETED,
+        RunStatus.CANCELLED: chat_runs.TURN_CANCELLED,
+        RunStatus.FAILED: chat_runs.TURN_FAILED,
+        RunStatus.TIMED_OUT: chat_runs.TURN_FAILED,
+        RunStatus.CREATED: chat_runs.TURN_PENDING,
+        RunStatus.QUEUED: chat_runs.TURN_PENDING,
+        RunStatus.RUNNING: chat_runs.TURN_PENDING,
+        RunStatus.WAITING: chat_runs.TURN_PENDING,
+        RunStatus.PAUSED: chat_runs.TURN_PENDING,
+    }
+    assert set(expected) == set(RunStatus), (
+        "a new Run state must be classified here, not fall through"
+    )
+
+    projected = {
+        status: _run(
+            chat_runs.canonical_turn_status(
+                SimpleNamespace(run_store=_CannedRunStore(status)), "run-1", "fallback"
+            )
+        )
+        for status in RunStatus
+    }
+
+    assert projected == expected
+    assert set(projected.values()) == {
+        chat_runs.TURN_COMPLETED,
+        chat_runs.TURN_FAILED,
+        chat_runs.TURN_CANCELLED,
+        chat_runs.TURN_PENDING,
+    }
+    successes = [
+        status
+        for status, turn_status in projected.items()
+        if turn_status == chat_runs.TURN_COMPLETED
+    ]
+    assert successes == [RunStatus.COMPLETED], "only a completed Run is a successful turn"
+    assert "fallback" not in projected.values(), (
+        "a store that answers is never overridden by the fallback"
+    )
+
+
+@pytest.mark.contract("behavioral")
+def test_canonical_turn_status_without_a_run_to_read_returns_the_callers_word() -> None:
+    """No Run id, no Run store, or no container at all: the caller's recorded word.
+
+    The guards never invent a status — not success, not failure — they hand
+    back exactly the observation the caller recorded, whatever it was.
+    """
+    for recorded in ("completed", "failed", "cancelled", "pending"):
+        without_run_id = _run(
+            chat_runs.canonical_turn_status(
+                SimpleNamespace(run_store=_CannedRunStore(RunStatus.COMPLETED)), "", recorded
+            )
+        )
+        without_run_store = _run(
+            chat_runs.canonical_turn_status(SimpleNamespace(), "run-1", recorded)
+        )
+        without_container = _run(chat_runs.canonical_turn_status(None, "run-1", recorded))
+        assert [without_run_id, without_run_store, without_container] == [recorded] * 3, (
+            f"a missing Run to read must hand back {recorded!r} unchanged"
+        )
+
+
 # --------------------------------------------------------------------------- #
 # Project binding is fixed before the stream (stale Project event half)
 # --------------------------------------------------------------------------- #

@@ -41,7 +41,7 @@ Issue: [M1-C5] Make shipped chat stream terminal status truthful and replayable 
   answer; failed/cancelled/pending/interrupted render their own notice and
   are excluded from outbound history); tests/chatStreamTerminal.test.ts (new,
   in package.json `test:unit`)
-- docs/testing/inventory-notes/3144-chat-stream-terminal-status.md (+9 backend
+- docs/testing/inventory-notes/3144-chat-stream-terminal-status.md (+13 backend
   node IDs; the frontend suite runs under `node --test`, no inventory delta)
 
 ## Negative control (executed this round, both restored byte-identical)
@@ -50,3 +50,30 @@ Issue: [M1-C5] Make shipped chat stream terminal status truthful and replayable 
 - backend `event_gen` except branch: `status = TURN_COMPLETED` +
   `content = f"Error: {type(exc).__name__}"` → RED with the exact defect
   shape `'status': 'completed', 'content': 'Error: HTTPStatusError'`.
+
+## CI repair round (coverage gate, re-executed on the branch head)
+CI's `Coverage gate (publish-set floor + diff coverage)` at `fda56a4cc` was red on
+the per-file diff gate, not the 87% floor:
+`services/chat_runs.py: 75.0% of 24 changed lines (need 90%); uncovered 390, 393,
+396, 397, 398, 400` — the fallback branches of `canonical_turn_status` (no Run
+id, no Run store, a read that raises, a row the retention window swept). Four
+tests (above) now drive them: two through `GET /v1/chat/turns/{turn_id}` on the
+real embedded Container, two on the projection itself.
+
+Executed locally on `fda56a4cc` + this change (no skipped test counted):
+- `coverage run --branch --source=packages/hive-conductor/backend -m pytest
+  packages/hive-conductor/backend/tests --timeout=30 -q` (the `coverage-hive`
+  producer's exact command): **5702 passed, 126 skipped, 0 failed** (8m22s).
+- `scripts/check-diff-coverage.py coverage.xml --base origin/develop` (CI's
+  exact arguments): `ok: every measured file this change touches is at or above
+  90% lines / 80% branch arcs`. Per file: `services/chat_runs.py` 24/24 changed
+  lines = 100% (was 75%), 12/12 branch arcs; `routes/chat.py` 97.8% lines
+  (45 changed, 1 uncovered), 93.8% branch arcs.
+- Negative control re-run after the repair: catch-to-success in `event_gen` →
+  **3 RED** (`..._without_a_fabricated_answer`, `..._no_successful_transcript_turn`,
+  `..._read_failure_never_promotes_a_failed_turn_to_success`); EOF-as-success in
+  `settleChatStream` → **3 RED**. Both mutations restored byte-identical
+  (`git diff --quiet` on both production files).
+- `test` job's other step (`dump-hive-openapi.py` + `gen:api` + `git diff
+  --exit-code` on `types.gen.ts`): no drift. `npm run test:unit`: both
+  `chatStreamTerminal` suites green.
