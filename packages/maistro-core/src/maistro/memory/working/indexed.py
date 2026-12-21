@@ -38,7 +38,7 @@ from datetime import UTC, datetime
 from itertools import combinations
 from typing import TYPE_CHECKING, Any
 
-from maistro.memory.scopes import build_scope_filter, matches_scope
+from maistro.memory.scopes import MemoryAccess, matches_scope
 from maistro.memory.working.extraction import LexicalEntityExtractor
 from maistro.memory.working.protocol import (
     DEFAULT_EMBEDDING_MODEL,
@@ -51,6 +51,7 @@ from maistro.memory.working.protocol import (
     WorkingMemoryStats,
     _WorkspaceCounters,
 )
+from maistro.types.memory import MemoryScope, MemoryScopeRef
 
 if TYPE_CHECKING:
     from maistro.memory.working.extraction import EntityExtractor
@@ -81,6 +82,16 @@ def _normalize_entity(name: str) -> str:
     return " ".join(name.split()).lower()
 
 
+def _scope_key(scope: MemoryScopeRef | MemoryScope | str) -> str:
+    """The scope's stable digest key: a ref's type and project id, or a
+    legacy enum's value (records normalize to refs, so the second spelling is
+    defensive only — an unrecognized shape digests as itself, never as a
+    scope it might have been)."""
+    if isinstance(scope, MemoryScopeRef):
+        return f"{scope.type.value}:{scope.project_id or ''}"
+    return str(scope)
+
+
 def _fingerprint(memory: EpisodicMemory) -> str:
     """Digest of every field the projection's scope and graph behavior reads.
 
@@ -99,7 +110,7 @@ def _fingerprint(memory: EpisodicMemory) -> str:
         memory.team_id,
         memory.agent_id or "",
         memory.user_id or "",
-        str(memory.scope.value),
+        _scope_key(memory.scope),
         memory.project_id,
         memory.source,
         str(memory.shared),
@@ -319,31 +330,21 @@ class WorkspaceWorkingMemoryProjection:
         self,
         query: str,
         *,
-        agent_id: str | None = None,
-        user_id: str | None = None,
-        team_id: str | None = None,
-        org_id: str | None = None,
-        project_id: str | None = None,
+        access: MemoryAccess | None = None,
         min_weight: float = 0.0,
         limit: int = 10,
+        **legacy: Any,
     ) -> list[ScoredWorkingMemory]:
+        access = self._access_from_kwargs(access, legacy)
         visible = self._visible(
-            agent_id=agent_id,
-            user_id=user_id,
-            team_id=team_id,
-            org_id=org_id,
-            project_id=project_id,
+            access=access,
             min_weight=min_weight,
         )
         if not visible or not query.strip():
             return []
 
         scope: dict[str, Any] = {
-            "agent_id": agent_id,
-            "user_id": user_id,
-            "team_id": team_id,
-            "org_id": org_id,
-            "project_id": project_id,
+            "access": access,
             "min_weight": min_weight,
         }
         # Each primitive ranks the whole visible corpus; the hybrid ranking
@@ -390,20 +391,14 @@ class WorkspaceWorkingMemoryProjection:
         self,
         query: str,
         *,
-        agent_id: str | None = None,
-        user_id: str | None = None,
-        team_id: str | None = None,
-        org_id: str | None = None,
-        project_id: str | None = None,
+        access: MemoryAccess | None = None,
         min_weight: float = 0.0,
         limit: int = 10,
+        **legacy: Any,
     ) -> list[ScoredWorkingMemory]:
+        access = self._access_from_kwargs(access, legacy)
         visible = self._visible(
-            agent_id=agent_id,
-            user_id=user_id,
-            team_id=team_id,
-            org_id=org_id,
-            project_id=project_id,
+            access=access,
             min_weight=min_weight,
         )
         if not visible or not query.strip():
@@ -431,20 +426,14 @@ class WorkspaceWorkingMemoryProjection:
         self,
         query_embedding: list[float],
         *,
-        agent_id: str | None = None,
-        user_id: str | None = None,
-        team_id: str | None = None,
-        org_id: str | None = None,
-        project_id: str | None = None,
+        access: MemoryAccess | None = None,
         min_weight: float = 0.0,
         limit: int = 10,
+        **legacy: Any,
     ) -> list[ScoredWorkingMemory]:
+        access = self._access_from_kwargs(access, legacy)
         visible = self._visible(
-            agent_id=agent_id,
-            user_id=user_id,
-            team_id=team_id,
-            org_id=org_id,
-            project_id=project_id,
+            access=access,
             min_weight=min_weight,
         )
         if not visible or not query_embedding:
@@ -569,60 +558,69 @@ class WorkspaceWorkingMemoryProjection:
     # Internals
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _access_from_kwargs(
+        access: MemoryAccess | None,
+        legacy: dict[str, Any],
+    ) -> MemoryAccess | None:
+        """Build a :class:`MemoryAccess` from backward-compatible kwargs.
+
+        The W1 API replaces ``agent_id``/``user_id``/``team_id``/``org_id``
+        kwargs with a single ``access: MemoryAccess``. When callers supply the
+        old kwargs and omit ``access``, this helper constructs the closest
+        equivalent ``MemoryAccess``. Only ``agent_id`` and ``project_id`` map
+        cleanly; ``user_id``, ``team_id``, and ``org_id`` have no equivalent in
+        the ownership model and are silently ignored.
+
+        Returns the original ``access`` when it is already provided, or when
+        no legacy kwargs are present.
+        """
+        if access is not None or not legacy:
+            return access
+        agent_id = legacy.get("agent_id") or ""
+        project_id = legacy.get("project_id") or None
+        principal_id = agent_id or legacy.get("user_id") or ""
+        return MemoryAccess(agent_id=agent_id, principal_id=principal_id, project_id=project_id)
+
     def _visible(
         self,
         *,
-        agent_id: str | None,
-        user_id: str | None,
-        team_id: str | None,
-        org_id: str | None,
-        project_id: str | None,
+        access: MemoryAccess | None,
         min_weight: float,
     ) -> dict[str, EpisodicMemory]:
-        """The scope predicate, verbatim from the durable stores.
+        """Return records visible in the current access context.
 
-        `build_scope_filter` + `matches_scope` are the one spelling of the
-        visibility rule (ADR-083026-a322); a hot index that re-typed the
-        clauses would be a second spelling of a leak. The same no-scope-axis
-        rule applies: with no axis named, `project_id` alone selects, which
-        is what project-changelog-style recall needs.
+        `matches_scope` with the resolved access context is the one spelling
+        of the visibility rule (ADR-083026-a322, W1 §4.2); a hot index that
+        re-typed the clauses would be a second spelling of a leak.
+
+        An absent or unresolved ``access`` selects nothing — the same answer
+        the durable stores give. The projection is per-(workspace, owner), so
+        it already holds only the owner's rows; what a *read* may surface
+        from that set is still decided per access context, never widened.
         """
-        filters = build_scope_filter(
-            agent_id=agent_id, user_id=user_id, team_id=team_id, org_id=org_id
-        )
-        no_scope_filter = not (agent_id or user_id or team_id or org_id)
         return {
             memory_id: memory
             for memory_id, memory in self._records.items()
-            if self._is_selectable(
-                memory,
-                filters=filters,
-                no_scope_filter=no_scope_filter,
-                project_id=project_id,
-                min_weight=min_weight,
-            )
+            if self._is_selectable(memory, access=access, min_weight=min_weight)
         }
 
     @staticmethod
     def _is_selectable(
         memory: EpisodicMemory,
         *,
-        filters: list[tuple[str, str | None]],
-        no_scope_filter: bool,
-        project_id: str | None,
+        access: MemoryAccess | None,
         min_weight: float,
     ) -> bool:
         """The per-record half of the scope predicate above.
 
         Split from ``_visible`` only so no single block carries the whole
         clause set; the rule itself stays the one spelling
-        (``build_scope_filter`` + ``matches_scope``, ADR-083026-a322).
+        (``matches_scope``, ADR-083026-a322, W1 §4.2).
         """
         if memory.deleted or memory.weight < min_weight:
             return False
-        if not no_scope_filter and not matches_scope(memory, filters):
-            return False
-        return not (project_id and memory.project_id != project_id)
+        return matches_scope(memory, access)
 
     def _bm25(self, query_terms: list[str]) -> dict[str, float]:
         """Okapi BM25 over the inverted index.

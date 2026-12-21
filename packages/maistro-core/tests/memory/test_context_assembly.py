@@ -22,17 +22,26 @@ from maistro.memory.context_assembly import (
 from maistro.memory.episodic.store import InMemoryEpisodicStore
 from maistro.memory.exposure import MemoryExposureMode
 from maistro.memory.outcomes import InMemoryOutcomeStore
+from maistro.memory.scopes import MemoryAccess
 from maistro.memory.types import EpisodicMemory, MemoryScope, MemoryTier, Outcome
 from maistro.memory.working.manager import WorkingMemoryManager
 from maistro.persistence.sqlite_episodic import SqliteEpisodicStore
 from maistro.projects.store import InMemoryProjectStore
 from maistro.protocols.memory import EpisodicStore
 from maistro.types.agent import AgentIdentity
+from maistro.types.memory import MemoryScopeRef
 
 
 def _mem(
     tier: MemoryTier, weight: float, memory_id: str = "m1", project_id: str = "p1"
 ) -> EpisodicMemory:
+    """An agent-owned memory in the owner's **project** scope (W1 #3231).
+
+    A legacy ``AGENT`` scope plus a non-empty ``project_id`` re-keys by the
+    migration-084 rule to ``MemoryScopeRef(PROJECT, project_id)`` — see
+    ``EpisodicMemory.__post_init__``. So this is a project-scoped record by
+    construction; ``_global_mem`` is the owner's agent-wide memory.
+    """
     return EpisodicMemory(
         memory_id=memory_id,
         tier=tier,
@@ -43,6 +52,27 @@ def _mem(
         agent_id="agent-1",
         scope=MemoryScope.AGENT,
         project_id=project_id,
+    )
+
+
+def _global_mem(
+    tier: MemoryTier, weight: float, memory_id: str = "g1", agent_id: str = "agent-1"
+) -> EpisodicMemory:
+    """An agent-owned memory in the owner's **global** scope (W1 #3231).
+
+    Under the ownership model the owner's global memory is what follows the
+    agent across projects — the pre-W1 "agent-wide" recall — and it is
+    visible both with and without a project context.
+    """
+    return EpisodicMemory(
+        memory_id=memory_id,
+        tier=tier,
+        weight=weight,
+        content="some content",
+        org_id="org-1",
+        team_id="team-1",
+        agent_id=agent_id,
+        scope=MemoryScope.GLOBAL,
     )
 
 
@@ -75,19 +105,25 @@ class TestLayer1:
         self, policy: DefaultContextAssemblyPolicy
     ) -> None:
         await policy.episodic_store.store(_mem(MemoryTier.WISDOM, 0.95))
-        text = await policy.layer1(run_id="r1", agent_id="agent-1", session_id="s1")
+        text = await policy.layer1(
+            run_id="r1", agent_id="agent-1", session_id="s1", project_id="p1"
+        )
         assert "some content" in text
 
     async def test_excludes_low_weight_observation(
         self, policy: DefaultContextAssemblyPolicy
     ) -> None:
         await policy.episodic_store.store(_mem(MemoryTier.OBSERVATION, 0.2))
-        text = await policy.layer1(run_id="r1", agent_id="agent-1", session_id="s1")
+        text = await policy.layer1(
+            run_id="r1", agent_id="agent-1", session_id="s1", project_id="p1"
+        )
         assert text == ""
 
     async def test_includes_mid_weight_opinion(self, policy: DefaultContextAssemblyPolicy) -> None:
         await policy.episodic_store.store(_mem(MemoryTier.OPINION, 0.5))
-        text = await policy.layer1(run_id="r1", agent_id="agent-1", session_id="s1")
+        text = await policy.layer1(
+            run_id="r1", agent_id="agent-1", session_id="s1", project_id="p1"
+        )
         assert "some content" in text
 
 
@@ -130,7 +166,16 @@ async def two_project_policy(
 
 
 class TestLayer1IsProjectScoped:
-    """An agent id reused across Projects must not recall the other Project's memory (#1047)."""
+    """An agent id reused across Projects must not recall the other Project's memory (#1047).
+
+    W1 #3231 re-keys what "agent-wide" means. Under the ownership model a
+    memory is either the owner's **global** memory (follows the agent across
+    projects) or **project**-scoped (visible only inside that project). The
+    fixtures here are project-scoped, so a blank project context reads none
+    of them — that is fail-closed, not a regression: the pre-W1 "blank project
+    sees every project" widening is exactly the §4.6 defect. The agent's
+    global memory is what a blank project still recalls (``_global_mem``).
+    """
 
     @pytest.mark.parametrize("query", ["", "widget"])
     async def test_assemble_recalls_only_the_current_projects_memory(
@@ -148,51 +193,92 @@ class TestLayer1IsProjectScoped:
         assert "alpha widget secret" not in text
 
     @pytest.mark.parametrize("query", ["", "widget"])
-    async def test_blank_project_keeps_the_agent_wide_recall(
+    async def test_blank_project_reads_only_the_owners_global_memory(
         self, two_project_policy: DefaultContextAssemblyPolicy, query: str
     ) -> None:
+        # Project rows are unreachable without a project context (§4.2), so
+        # neither project's memory leaks into a blank-project read …
         text = await two_project_policy.layer1(
             run_id="r1", agent_id="agent-1", session_id="s1", query=query
         )
-        assert "alpha widget secret" in text
-        assert "beta widget plan" in text
+        assert "alpha widget secret" not in text
+        assert "beta widget plan" not in text
+        # … while the owner's global memory is visible there and in either
+        # project — the one memory that follows the agent everywhere. Its
+        # content names the query term so the ranked (query) path finds it.
+        global_memory = _global_mem(MemoryTier.OPINION, 0.5, memory_id="g-agent")
+        global_memory.content = "agent widget memory"
+        await two_project_policy.episodic_store.store(global_memory)
+        for project in ("", "A", "B"):
+            text = await two_project_policy.layer1(
+                run_id="r1", agent_id="agent-1", session_id="s1", query=query, project_id=project
+            )
+            assert "agent widget memory" in text, project
+            assert ("alpha widget secret" in text) == (project == "A")
+            assert ("beta widget plan" in text) == (project == "B")
 
     @pytest.mark.parametrize("query", ["", "widget"])
-    async def test_unattributed_memory_is_not_guessed_into_a_project(
+    async def test_memory_is_never_guessed_into_a_project_it_was_not_recorded_for(
         self, policy: DefaultContextAssemblyPolicy, query: str
     ) -> None:
-        await policy.episodic_store.store(
-            _mem(MemoryTier.OPINION, 0.5, memory_id="m-none", project_id="")
+        # Under the ownership model there is no "unattributed" scope: a
+        # memory is the owner's global memory or it is recorded for exactly
+        # one project (§4.1). A blank project id re-keys to GLOBAL — visible
+        # from every project, which is correct and not a promotion; a memory
+        # recorded for project A is invisible from project B. What can never
+        # happen is a memory being *placed* in a project it was not recorded
+        # for, so the row's scope ref is the same before and after a read.
+        global_memory = _mem(MemoryTier.OPINION, 0.5, memory_id="m-none", project_id="")
+        global_memory.content = "widget global"
+        await policy.episodic_store.store(global_memory)
+        project_a = _mem(MemoryTier.OPINION, 0.5, memory_id="m-A", project_id="A")
+        project_a.content = "widget alpha"
+        await policy.episodic_store.store(project_a)
+        seen = await policy.episodic_store.list_by_scope(
+            access=MemoryAccess(agent_id="agent-1", principal_id="agent-1", project_id="B")
         )
+        assert [m.memory_id for m in seen] == ["m-none"]
+        assert isinstance(seen[0].scope, MemoryScopeRef)
+        assert seen[0].scope.type == MemoryScope.GLOBAL
+        # From project B: the owner's global memory is reachable, project A's
+        # never is — on the ranked (query) path and the weight-ordered one.
         text = await policy.layer1(
             run_id="r1", agent_id="agent-1", session_id="s1", query=query, project_id="B"
         )
-        assert text == ""
+        assert "widget global" in text
+        assert "widget alpha" not in text
 
     @pytest.mark.parametrize("query", ["", "widget"])
-    async def test_unattributed_global_is_not_promoted_into_a_project(
+    async def test_owners_global_memory_is_visible_in_every_project(
         self, two_project_policy: DefaultContextAssemblyPolicy, query: str
     ) -> None:
-        memory = _mem(MemoryTier.WISDOM, 0.95, memory_id="global", project_id="")
-        memory.scope = MemoryScope.GLOBAL
-        memory.org_id = ""
-        memory.content = "unattributed widget secret"
+        # The owner's global memory is the agent-wide recall: visible with a
+        # project context and without one, never *promoted* into a project
+        # (it stays global), never hidden by the project filter.
+        memory = _global_mem(MemoryTier.WISDOM, 0.95, memory_id="g-wisdom")
+        memory.content = "agent-wide widget secret"
         await two_project_policy.episodic_store.store(memory)
-        text = await two_project_policy.layer1("r1", "agent-1", "s1", query, project_id="B")
-        assert "beta widget plan" in text
-        assert "unattributed widget secret" not in text
-        # The established empty-project contract still permits unbound globals.
-        legacy = await two_project_policy.layer1("r1", "agent-1", "s1", query)
-        assert "unattributed widget secret" in legacy
+        for project in ("", "A", "B"):
+            text = await two_project_policy.layer1(
+                run_id="r1", agent_id="agent-1", session_id="s1", query=query, project_id=project
+            )
+            assert "agent-wide widget secret" in text, project
+        listed = await two_project_policy.episodic_store.list_by_scope(
+            access=MemoryAccess(agent_id="agent-1", principal_id="agent-1", project_id="B")
+        )
+        assert isinstance(listed[0].scope, MemoryScopeRef)
+        assert listed[0].scope.type == MemoryScope.GLOBAL
 
     @pytest.mark.parametrize("project_id", [" ", " B ", "missing"])
     @pytest.mark.parametrize("query", ["", "widget"])
     async def test_nonempty_project_is_an_exact_filter(
         self, two_project_policy: DefaultContextAssemblyPolicy, project_id: str, query: str
     ) -> None:
-        # In particular, whitespace must never normalize to an unscoped read.
+        # In particular, whitespace must never normalize to an unscoped read —
+        # and a project id that is not exactly "B" sees none of B's rows.
         text = await two_project_policy.layer1("r1", "agent-1", "s1", query, project_id=project_id)
-        assert text == ""
+        assert "alpha widget secret" not in text
+        assert "beta widget plan" not in text
 
     @pytest.mark.parametrize("query", ["", "widget"])
     async def test_project_filter_does_not_replace_agent_filter(
@@ -225,7 +311,9 @@ class TestLayer1IsProjectScoped:
         assert "beta widget plan" in content
         assert "alpha widget secret" not in content
         if two_project_policy.working_memory is not None:
-            assert two_project_policy.working_memory.projection().stats.records == 2
+            assert (
+                two_project_policy.working_memory.projection(agent_id="agent-1").stats.records == 2
+            )
 
 
 class TestLayer2:
@@ -237,13 +325,20 @@ class TestLayer2:
 class TestLayer3:
     async def test_excludes_non_wisdom_episodic(self, policy: DefaultContextAssemblyPolicy) -> None:
         await policy.episodic_store.store(_mem(MemoryTier.LESSON, 0.8))
-        text = await policy.layer3(project_id="p1")
+        text = await policy.layer3(project_id="p1", agent_id="agent-1")
         assert "some content" not in text
 
     async def test_includes_wisdom_episodic(self, policy: DefaultContextAssemblyPolicy) -> None:
         await policy.episodic_store.store(_mem(MemoryTier.WISDOM, 0.95))
-        text = await policy.layer3(project_id="p1")
+        text = await policy.layer3(project_id="p1", agent_id="agent-1")
         assert "some content" in text
+
+    async def test_no_owner_reads_no_wisdom(self, policy: DefaultContextAssemblyPolicy) -> None:
+        # The wisdom set is the access context's own (§4.3): with no agent to
+        # own it there is no context, and an absent context reads nothing.
+        await policy.episodic_store.store(_mem(MemoryTier.WISDOM, 0.95))
+        assert await policy.layer3(project_id="p1") == ""
+        assert await policy.layer3(project_id="p1", agent_id="another-agent") == ""
 
 
 class TestLayer4:
@@ -584,16 +679,18 @@ class TestContextAssemblyMutationContracts:
             self._proj = proj
             self.rebuild_count = 0
 
-        async def ensure_hydrated(self) -> bool:
+        async def ensure_hydrated(self, *, access: object = None) -> bool:
             return self.hydrated
 
-        def degraded_reason(self) -> str | None:
+        def degraded_reason(
+            self, workspace_id: str | None = None, *, agent_id: str = ""
+        ) -> str | None:
             return self._reason
 
-        def projection(self) -> object:
+        def projection(self, workspace_id: str | None = None, *, agent_id: str) -> object:
             return self._proj
 
-        async def rebuild(self) -> None:
+        async def rebuild(self, *, access: object = None) -> None:
             self.rebuild_count += 1
             if self.fail_rebuild:
                 raise RuntimeError("rebuild-boom")
@@ -630,10 +727,15 @@ class TestContextAssemblyMutationContracts:
         caplog.clear()
         with caplog.at_level("WARNING"):
             assert (
-                await p_uh._hot_recall("q", agent_id="a", project_id="p", min_weight=0.3, limit=10)
+                await p_uh._hot_recall(
+                    "q",
+                    access=MemoryAccess(agent_id="a", principal_id="a", project_id="p"),
+                    min_weight=0.3,
+                    limit=10,
+                )
                 is None
             )
-            assert await p_uh.layer4("p") == ""
+            assert await p_uh.layer4("p", agent_id="a") == ""
         assert caplog.text.count("no recorded reason") == 2
 
         wm_unhydrated_msg = self._FakeWM(
@@ -643,15 +745,33 @@ class TestContextAssemblyMutationContracts:
         caplog.clear()
         with caplog.at_level("WARNING"):
             assert (
-                await p_uh._hot_recall("q", agent_id="a", project_id="p", min_weight=0.3, limit=10)
+                await p_uh._hot_recall(
+                    "q",
+                    access=MemoryAccess(agent_id="a", principal_id="a", project_id="p"),
+                    min_weight=0.3,
+                    limit=10,
+                )
                 is None
             )
-            assert await p_uh.layer4("p") == ""
+            assert await p_uh.layer4("p", agent_id="a") == ""
         assert caplog.text.count("pg-down") == 2
+
+        # An unresolved access never reaches the manager: no owner, no hot
+        # path, no graph — the durable fallback answers instead.
+        p_unres = DefaultContextAssemblyPolicy(
+            episodic_store=policy.episodic_store,
+            outcome_store=policy.outcome_store,
+            project_store=policy.project_store,
+            working_memory=self._FakeWM(hydrated=True, proj=self._FakeProjection()),  # type: ignore[arg-type]
+        )
+        assert await p_unres._hot_recall("q", access=None, min_weight=0.3, limit=10) is None
+        assert await p_unres.layer4("p") == ""
 
         # 2. _rebuild_after_failure asserts working_memory is not None (kills L285)
         with pytest.raises(AssertionError):
-            await policy._rebuild_after_failure()
+            await policy._rebuild_after_failure(
+                MemoryAccess(agent_id="a", principal_id="a", project_id="p")
+            )
 
         # 3. recall failure -> degrades to None + triggers rebuild; throttled for <60s; runs at ==60s
         #    (kills L262, L287-289, L295, L300, _WORKING_REBUILD_MIN_INTERVAL_S=59/61)
@@ -666,7 +786,10 @@ class TestContextAssemblyMutationContracts:
         caplog.clear()
         with caplog.at_level("ERROR"):
             res = await p_fail._hot_recall(
-                "query", agent_id="a", project_id="p", min_weight=0.3, limit=10
+                "query",
+                access=MemoryAccess(agent_id="a", principal_id="a", project_id="p"),
+                min_weight=0.3,
+                limit=10,
             )
         assert res is None
         assert wm_fail.rebuild_count == 1
@@ -674,7 +797,12 @@ class TestContextAssemblyMutationContracts:
 
         # At t=159.5 (59.5s elapsed < 60.0s): throttled! (kills 59.0 and < -> >/>=/==/!=)
         clock[0] = 159.5
-        await p_fail._hot_recall("query", agent_id="a", project_id="p", min_weight=0.3, limit=10)
+        await p_fail._hot_recall(
+            "query",
+            access=MemoryAccess(agent_id="a", principal_id="a", project_id="p"),
+            min_weight=0.3,
+            limit=10,
+        )
         assert wm_fail.rebuild_count == 1
 
         # At t=160.0 (exact 60.0s elapsed, NOT < 60.0s): rebuilds again! (kills 61.0 and < -> <=)
@@ -682,7 +810,7 @@ class TestContextAssemblyMutationContracts:
         wm_fail._reason = "corrupt-index"
         caplog.clear()
         with caplog.at_level("ERROR"):
-            assert await p_fail.layer4("proj-1") == ""
+            assert await p_fail.layer4("proj-1", agent_id="a") == ""
         assert wm_fail.rebuild_count == 2
         assert "corrupt-index" in caplog.text
 
@@ -702,8 +830,8 @@ class TestContextAssemblyMutationContracts:
             project_store=policy.project_store,
             working_memory=wm_ok,  # type: ignore[arg-type]
         )
-        assert await p_ok.layer4("proj-xyz") == "entity: G (1 memories)"
-        assert await p_ok.layer4("") == "entity: G (1 memories)"
+        assert await p_ok.layer4("proj-xyz", agent_id="a") == "entity: G (1 memories)"
+        assert await p_ok.layer4("", agent_id="a") == "entity: G (1 memories)"
         assert proj_ok.seen_project_ids == ["proj-xyz", None]
 
     async def test_layer3_org_union_sorting_budget_and_assemble_budget_math(
@@ -722,10 +850,10 @@ class TestContextAssemblyMutationContracts:
 
         monkeypatch.setattr(policy.episodic_store, "list_by_scope", spy_list)
 
-        await policy.layer1(run_id="r1", agent_id="agent-1", session_id="s1")
+        await policy.layer1(run_id="r1", agent_id="agent-1", session_id="s1", project_id="p1")
         assert seen_limits[-1] == 50
 
-        # Layer 3: org_id union + descending weight sort (-memory.weight) + default n=20
+        # Layer 3: descending weight sort (-memory.weight) + default n=20
         m_low = _mem(MemoryTier.WISDOM, 0.91, memory_id="m-low", project_id="p3")
         m_low.content = "low-wisdom"
         m_high = _mem(MemoryTier.WISDOM, 0.99, memory_id="m-high", project_id="p3")
@@ -733,16 +861,19 @@ class TestContextAssemblyMutationContracts:
         await policy.episodic_store.store(m_low)
         await policy.episodic_store.store(m_high)
 
-        # Call layer3 with org_id="" -> only 1 list_by_scope call (kills L323 if not org_id)
+        # Call layer3 with org_id="" -> exactly 1 list_by_scope call (kills L323 if not org_id)
         seen_limits.clear()
-        out_no_org = await policy.layer3("p3", org_id="")
+        out_no_org = await policy.layer3("p3", org_id="", agent_id="agent-1")
         assert seen_limits == [20]
         assert "high-wisdom" in out_no_org
 
-        # Call layer3 with org_id="org-1" -> 2 list_by_scope calls + sorted descending by weight (kills L334)
+        # Call layer3 with org_id="org-1" -> STILL exactly 1 list_by_scope call: the pre-W1
+        # org-axis union (a second read merged in) is retired with the axis under the
+        # ownership model (W1 #3231) — an org cannot widen an episodic read. The
+        # experience text is the only thing org_id still gates. Sort is by weight.
         seen_limits.clear()
-        out_with_org = await policy.layer3("p3", org_id="org-1")
-        assert seen_limits == [20, 20]
+        out_with_org = await policy.layer3("p3", org_id="org-1", agent_id="agent-1")
+        assert seen_limits == [20]
         assert out_with_org.index("high-wisdom") < out_with_org.index("low-wisdom")
 
         # Layer 3 experience budget checks: empty experience + bounded/unbounded/exact/over budget
@@ -754,20 +885,30 @@ class TestContextAssemblyMutationContracts:
             lambda **_kw: _async_val(exp_text),
         )
         # Unbounded (budget_tokens=None): included
-        assert exp_text in await policy.layer3("p3", budget_tokens=None, org_id="org-1")
+        assert exp_text in await policy.layer3(
+            "p3", budget_tokens=None, org_id="org-1", agent_id="agent-1"
+        )
         # Exact fit (budget_tokens=4): included; also remaining becomes 0 (not crashing on remaining -= ...)
-        assert exp_text in await policy.layer3("p3", budget_tokens=4, org_id="org-1")
+        assert exp_text in await policy.layer3(
+            "p3", budget_tokens=4, org_id="org-1", agent_id="agent-1"
+        )
         # Strictly larger budget (budget_tokens=5): included (kills LtE_Eq / LtE_Is)
-        assert exp_text in await policy.layer3("p3", budget_tokens=5, org_id="org-1")
+        assert exp_text in await policy.layer3(
+            "p3", budget_tokens=5, org_id="org-1", agent_id="agent-1"
+        )
         # Too small (budget_tokens=3): excluded (kills LtE_Gt / LtE_GtE / LtE_IsNot / LtE_NotEq)
-        assert exp_text not in await policy.layer3("p3", budget_tokens=3, org_id="org-1")
+        assert exp_text not in await policy.layer3(
+            "p3", budget_tokens=3, org_id="org-1", agent_id="agent-1"
+        )
         # Empty experience with budget_tokens=10: must NOT append empty string (kills L340 AddNot / AndWithOr)
         monkeypatch.setattr(
             policy.outcome_store,
             "get_experience_context",
             lambda **_kw: _async_val(""),
         )
-        empty_exp_out = await policy.layer3("p3", budget_tokens=10, org_id="org-1")
+        empty_exp_out = await policy.layer3(
+            "p3", budget_tokens=10, org_id="org-1", agent_id="agent-1"
+        )
         assert not empty_exp_out.startswith("\n")
 
         # Assemble exact budget subtraction across layers 0 -> 1 -> 2 -> 3
@@ -809,6 +950,9 @@ class TestContextAssemblyMutationContracts:
             n: int = 20,
             budget_tokens: int | None = None,
             org_id: str = "",
+            *,
+            agent_id: str = "",
+            **_kw: object,
         ) -> str:
             seen_budgets.append(("l3", budget_tokens))
             return "d" * 4
@@ -817,7 +961,7 @@ class TestContextAssemblyMutationContracts:
         monkeypatch.setattr(policy, "layer1", fake_l1)
         monkeypatch.setattr(policy, "layer2", fake_l2)
         monkeypatch.setattr(policy, "layer3", fake_l3)
-        monkeypatch.setattr(policy, "layer4", lambda _pid: _async_val(""))
+        monkeypatch.setattr(policy, "layer4", lambda _pid, **_kw: _async_val(""))
 
         await policy.assemble("p", "r", "a", "s", budget_tokens=10)
         assert seen_budgets == [("l1", 6), ("l2", 5), ("l3", 3)]
@@ -839,10 +983,12 @@ class TestContextAssemblyMutationContracts:
         class _FakeWM:
             workspace_id = "ws-1"
 
-            async def rebuild(self) -> None:
+            async def rebuild(self, *, access: object = None) -> None:
                 rebuilds.append(1)
 
-            def degraded_reason(self) -> str:
+            def degraded_reason(
+                self, workspace_id: str | None = None, *, agent_id: str = ""
+            ) -> str:
                 return ""
 
         policy = DefaultContextAssemblyPolicy(
@@ -853,7 +999,9 @@ class TestContextAssemblyMutationContracts:
         )
         policy._working_rebuild_at = 100.0
         monkeypatch.setattr(ca_mod.time, "monotonic", lambda: 200.5)
-        await policy._rebuild_after_failure()
+        await policy._rebuild_after_failure(
+            MemoryAccess(agent_id="agent-1", principal_id="agent-1", project_id="p")
+        )
         assert len(rebuilds) == 1
 
         # L334: (-memory.weight, memory.memory_id) vs (not memory.weight, memory.memory_id).
@@ -883,7 +1031,7 @@ class TestContextAssemblyMutationContracts:
         )
         await policy.episodic_store.store(m_low)
         await policy.episodic_store.store(m_high)
-        out = await policy.layer3("p-sort", org_id="org-sort")
+        out = await policy.layer3("p-sort", org_id="org-sort", agent_id="agent-1")
         assert out.index("high weight wisdom") < out.index("low weight wisdom")
 
 
