@@ -3,7 +3,7 @@ import { Play, Square, RefreshCw, Check, X, GitPullRequest, FileCode } from "luc
 
 import { useUser } from "../App";
 import { PageHeader } from "../components/shared";
-import { classifyFailure, decideRsiReview, fetchJson, outcome, startPollLoop, startRsiRun, stopRsiRun, worstFailure, type PollLoop } from "../lib/rsi";
+import { decideRsiReview, fetchJson, outcome, startPollLoop, startRsiRun, stopRsiRun, worstFailure, type PollLoop } from "../lib/rsi";
 import { type FailureKind, type ModelOption, type PollHealth, type Review, type Run, type RsiStatus, type TestProfile } from "../lib/rsi";
 
 const API = "/v1/rsi";
