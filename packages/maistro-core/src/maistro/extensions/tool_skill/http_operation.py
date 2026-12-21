@@ -528,16 +528,7 @@ def _parse_query(
         raise HttpOperationError(f"{contract.extension_id}: operation.query must be an object")
     pairs: list[tuple[str, str]] = []
     for query_name, parameter_name in raw.items():
-        if not isinstance(query_name, str) or not query_name.strip():
-            raise HttpOperationError(
-                f"{contract.extension_id}: operation.query names must be non-empty strings"
-            )
-        param = parameters.get(parameter_name)
-        if param is None or param.location != "query":
-            raise HttpOperationError(
-                f"{contract.extension_id}: operation.query {query_name!r} maps "
-                f"{parameter_name!r}, which is not a declared query parameter"
-            )
+        _validate_query_pair(query_name, parameter_name, parameters, contract)
         pairs.append((query_name, parameter_name))
     mapped = {parameter_name for _, parameter_name in pairs}
     unmapped = sorted(
@@ -551,6 +542,24 @@ def _parse_query(
             f"operation.query: {', '.join(unmapped)}"
         )
     return tuple(pairs)
+
+
+def _validate_query_pair(
+    query_name: Any,
+    parameter_name: Any,
+    parameters: Mapping[str, OperationParameter],
+    contract: ExtensionContract,
+) -> None:
+    if not isinstance(query_name, str) or not query_name.strip():
+        raise HttpOperationError(
+            f"{contract.extension_id}: operation.query names must be non-empty strings"
+        )
+    param = parameters.get(parameter_name) if isinstance(parameter_name, str) else None
+    if param is None or param.location != "query":
+        raise HttpOperationError(
+            f"{contract.extension_id}: operation.query {query_name!r} maps "
+            f"{parameter_name!r}, which is not a declared query parameter"
+        )
 
 
 def _parse_static_headers(
@@ -602,16 +611,7 @@ def _parse_secret(document: Mapping[str, Any], contract: ExtensionContract) -> t
             f"{contract.extension_id}: operation.secret {name!r} is not one of the approved "
             f"manifest's secret references {list(contract.secret_refs)}"
         )
-    header = raw.get("header")
-    if not isinstance(header, str) or not header.strip():
-        raise HttpOperationError(
-            f"{contract.extension_id}: operation.secret.header is required — a bound "
-            "secret must name the request header that carries it"
-        )
-    if header.lower() not in {"authorization", "x-api-key"}:
-        raise HttpOperationError(
-            f"{contract.extension_id}: operation.secret.header must be Authorization or X-API-Key"
-        )
+    header = _secret_header(raw.get("header"), contract)
     prefix = raw.get("prefix", "")
     if not isinstance(prefix, str):
         raise HttpOperationError(
@@ -622,6 +622,31 @@ def _parse_secret(document: Mapping[str, Any], contract: ExtensionContract) -> t
     return name, header, prefix
 
 
+def _secret_header(header: Any, contract: ExtensionContract) -> str:
+    if not isinstance(header, str) or not header.strip():
+        raise HttpOperationError(
+            f"{contract.extension_id}: operation.secret.header is required — a bound "
+            "secret must name the request header that carries it"
+        )
+    if header.lower() not in {"authorization", "x-api-key"}:
+        raise HttpOperationError(
+            f"{contract.extension_id}: operation.secret.header must be Authorization or X-API-Key"
+        )
+    return header
+
+
+def _status_codes(raw: Any, field: str, contract: ExtensionContract) -> tuple[int, ...]:
+    if not isinstance(raw, list) or any(
+        not isinstance(item, int) or isinstance(item, bool) or not 100 <= item <= 599
+        for item in raw
+    ):
+        raise HttpOperationError(
+            f"{contract.extension_id}: operation.response.{field} must be a list of HTTP "
+            "status codes (100-599)"
+        )
+    return tuple(raw)
+
+
 def _parse_response(
     document: Mapping[str, Any], contract: ExtensionContract
 ) -> tuple[tuple[int, ...], frozenset[int], bool]:
@@ -630,24 +655,8 @@ def _parse_response(
         return (), DEFAULT_THROTTLED_STATUSES, True
     if not isinstance(raw, Mapping):
         raise HttpOperationError(f"{contract.extension_id}: operation.response must be an object")
-    status_raw = raw.get("status", [])
-    if not isinstance(status_raw, list) or any(
-        not isinstance(item, int) or isinstance(item, bool) or not 100 <= item <= 599
-        for item in status_raw
-    ):
-        raise HttpOperationError(
-            f"{contract.extension_id}: operation.response.status must be a list of HTTP "
-            "status codes (100-599)"
-        )
-    throttled_raw = raw.get("throttled", [429])
-    if not isinstance(throttled_raw, list) or any(
-        not isinstance(item, int) or isinstance(item, bool) or not 100 <= item <= 599
-        for item in throttled_raw
-    ):
-        raise HttpOperationError(
-            f"{contract.extension_id}: operation.response.throttled must be a list of "
-            "HTTP status codes (100-599)"
-        )
+    status_raw = _status_codes(raw.get("status", []), "status", contract)
+    throttled_raw = _status_codes(raw.get("throttled", [429]), "throttled", contract)
     expects_json = raw.get("json", True)
     if not isinstance(expects_json, bool):
         raise HttpOperationError(
@@ -676,21 +685,27 @@ def _convert_argument(name: str, parameter: OperationParameter, raw: Any) -> Any
             raise _reject_input(name, f"expected a string, got {type(raw).__name__}")
         return raw
     if parameter.type == "integer":
-        if isinstance(raw, bool) or not isinstance(raw, int):
-            if isinstance(raw, str) and re.fullmatch(r"-?\d+", raw.strip()):
-                return int(raw.strip())
-            raise _reject_input(name, f"expected an integer, got {raw!r}")
-        return raw
+        return _convert_integer(name, raw)
     if parameter.type == "number":
-        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
-            if isinstance(raw, str):
-                try:
-                    return float(raw.strip())
-                except ValueError as exc:
-                    raise _reject_input(name, f"expected a number, got {raw!r}") from exc
-            raise _reject_input(name, f"expected a number, got {raw!r}")
-        return float(raw)
+        return _convert_number(name, raw)
     return _convert_boolean(name, raw)
+
+
+def _convert_integer(name: str, raw: Any) -> int:
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str) and re.fullmatch(r"-?\d+", raw.strip()):
+        return int(raw.strip())
+    raise _reject_input(name, f"expected an integer, got {raw!r}")
+
+
+def _convert_number(name: str, raw: Any) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        raise _reject_input(name, f"expected a number, got {raw!r}")
+    try:
+        return float(raw)
+    except ValueError as exc:
+        raise _reject_input(name, f"expected a number, got {raw!r}") from exc
 
 
 def _convert_boolean(name: str, raw: Any) -> bool:
