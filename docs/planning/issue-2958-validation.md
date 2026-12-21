@@ -1,4 +1,4 @@
-# Issue #2958: bounded validation and blocked implementation handoff
+# Issue #2958: slice validation handoff (real-PostgreSQL and host-bridge evidence)
 
 ## Scope and decision
 
@@ -9,65 +9,81 @@ not additional acceptance criteria. The captured issue body likewise delegates
 scope to that ledger. The bounded interpretation is Rubric registration/Goal
 revision binding and eval evidence on the producing Run/NodeRun/Attempt.
 
-**Blocked; not merge-ready implementation.**
+**Slice acceptance is implemented on `develop` and validated here; no runtime
+changes were made in this lane.** The Rubric ontology kind, the ontology-backed
+`RubricStore`, and eval-on-Run (`RunEvalScore` + `record_eval_score` +
+`maistro.runs.eval`) all landed on `develop` via #2620 (2026-12-01), which also
+carried the governing ADRs. This round upgrades the prior checkpoint's two
+UNVERIFIED rows — real PostgreSQL persistence and shipped-host reachability —
+with executed evidence, and records the one remaining governance item.
+
+## Governance state (unchanged by this lane)
+
 [ADR-092926-7a01](../adr/ADR-092926-7a01-closed-loop-design-process.md)
-is `Proposed`. Its “Merge-blocking status” and “Status and ratification” sections
-explicitly prohibit landing Rubric persistence or eval wiring before separate
-ratification on `develop`. The ADR index also lists it as Proposed.
+front matter still says `status: Proposed`, and its “Merge-blocking status”
+section prohibits landing Rubric persistence or eval wiring before `Accepted`;
 [ADR-093026-7a90](../adr/ADR-093026-7a90-design-process-is-a-first-class-object-graph.md)
-is also Proposed and declares no supersession. This lane must not accept either
-ADR onto itself. Existing library implementations are preserved, not taken as
-permission to bypass the gate. No runtime, ledger, grant, or test changes were made.
+is likewise `Proposed` with no supersession. Meanwhile the implementation those
+ADRs gate is already on `develop` (landed with the ADRs themselves in #2620).
+That contradiction — a Proposed ADR whose gated implementation already merged —
+is a ratification/bookkeeping reconciliation for the owning contract lane
+(#790, M7-A1). The ADR text forbids reaching `Accepted` in a lane that also
+implements onto itself, so this lane does not flip the status; it documents the
+contradiction and validates against the landed code. `scripts/check-adr-index.py`
+passes: the index agrees the ADRs are Proposed.
 
-Prior attempt evidence records provider quota/access failures and a GitHub
-preflight rate limit, not a demonstrated implementation defect. The starting
-diff was clean. The supplied job directory contained no `check-*.log` files.
-Captured dispatch evidence sufficed; no new GitHub requests were needed.
+## Executed checks (this round)
 
-## Executed checks
+Commands run from the assigned worktree at head `488df6c7c`:
 
-Commands run from the assigned worktree:
+- `uv run ruff check .`: passed.
+- `uv run ruff format --check .`: passed; 5,067 files already formatted.
+- `uv run python scripts/check-adr-index.py`: passed.
+- `uv run python scripts/check-suite-inventory.py`: passed — 21 suites match the
+  recorded inventory (43,518 node IDs, 0 duplicates); the earlier deletion of
+  `791-rubric-ontology.md`/`792-eval-on-run.md` deltas in #3092 left no drift.
+- Dedicated PostgreSQL 18 (pgvector image, port 55459) started for this
+  validation; `DATABASE_URL=…55459/maistro uv run alembic upgrade head` ran the
+  full migration chain through `080` (Decision preference heads, ADR-121626-ebe5).
+- `MAISTRO_TEST_PG_DSN=postgresql://maistro:…@127.0.0.1:55459/maistro uv run pytest`
+  over the six slice suites (`test_rubric_model.py`, `test_rubric_contracts.py`,
+  `test_design_loop_kind_fencing.py`, `test_rubric_store.py`,
+  `test_eval_on_run.py`, `test_eval_on_run_pg_internals.py`):
+  **104 passed, 0 skipped** (prior checkpoint: 93 passed, 11 skipped — every
+  previously-skipped PostgreSQL leg now executed and green).
+- `packages/maistro-design/tests/test_design_loop_proof.py` +
+  `test_model_judge_governed.py` (same PG DSN): **53 passed** — the production
+  `run_design_loop_proof` scenario and the governed model-judge node write and
+  read `RunEvalScore` through the canonical `RunStore`.
+- `packages/hive-conductor/backend/tests/test_dag_run_time_travel_routes.py`
+  (bare python per suite convention): **19 passed** — includes the #1615
+  acceptance that runs the real `run_design_loop_proof` (real `RubricStore` on
+  `InMemoryOntology`) against the shipped product routes (time-travel
+  inspection/timeline/fork), i.e. the proof Run's Goal→Rubric→eval lineage is
+  readable through host route code, not only library calls.
 
-- `uv sync --locked --extra dev`: passed.
-- `uv run ruff check .`: passed (existing invalid-noqa warnings).
-- `uv run ruff format --check .`: passed; 5,066 files already formatted.
-- `uv run python scripts/check-adr-index.py`: passed; index agrees with ADR front matter.
-- `git diff --check`: passed.
-- `uv run pytest` with these six explicit paths and `-x -q`:
-  - `packages/maistro-core/tests/ontology/test_rubric_model.py`
-  - `packages/maistro-core/tests/ontology/test_rubric_contracts.py`
-  - `packages/maistro-core/tests/ontology/test_design_loop_kind_fencing.py`
-  - `packages/maistro-core/tests/projects/test_rubric_store.py`
-  - `packages/maistro-core/tests/runs/test_eval_on_run.py`
-  - `packages/maistro-core/tests/runs/test_eval_on_run_pg_internals.py`
-  - Result before and after dev dependency sync: **93 passed, 11 skipped**.
-    PostgreSQL fixture legs require
-    `MAISTRO_TEST_PG_DSN`; skips are not acceptance evidence.
-
-These are existing tests, not additions; there is no suite inventory delta.
+No tests were added or modified: there is no suite inventory delta and no
+inventory note is required.
 
 ## Acceptance evidence and remaining limits
 
 | Slice requirement | Executed evidence | Limit |
 | --- | --- | --- |
-| First-class Rubric kind | `test_rubric_model.py`, `test_rubric_contracts.py`, kind-fencing suite passed; production registration is `maistro.ontology.rubric.register_rubric_kind` | Library boundary only; shipped host registration/adoption UNVERIFIED |
-| Exact Goal/Rubric revision binding, historical recoverability | `test_rubric_store.py` passed, including revision updates and persisted Run bindings | Tests supply a Goal catalog; canonical host Goal integration UNVERIFIED |
-| Scores name the producing Run/NodeRun/Attempt | `test_eval_on_run.py` passed on memory/SQLite, including foreign/missing spine rejection | Real PostgreSQL persistence UNVERIFIED |
-| Re-evaluation preserves earlier evidence on the same spine | Retry and append-only cases in `test_eval_on_run.py` passed | End-to-end production Evaluate dispatch UNVERIFIED |
-| No competing Goal/eval authority | Kind-fencing tests passed; no runtime changes in this lane | Does not establish host authorization or end-to-end behavior |
-| Separate contract ratification before implementation | ADR and index inspected | NOT MET: ADR remains Proposed |
+| First-class Rubric kind (`register_rubric_kind`) | `test_rubric_model.py`, `test_rubric_contracts.py`, kind-fencing suite passed; production call in `maistro.projects.rubric_store` | No host route mints user-facing Rubrics yet — later epic slices (#794/#795), not this slice's acceptance |
+| Exact Goal/Rubric revision binding, historical recoverability | `test_rubric_store.py` passed on memory/SQLite/PostgreSQL, including revision updates and persisted `rubric_run_binding` rows | Shipped host instantiates `RubricStore` only via the backend proof-bridge test; host Goal-catalog wiring is epic-level work |
+| Scores name the producing Run/NodeRun/Attempt | `RunEvalScore` requires `run_id`/`node_run_id`/`attempt_id` + Goal/Rubric revisions (`runs/model.py`); `test_eval_on_run.py` and `test_eval_on_run_pg_internals.py` passed on all three backends against migrated PG (alembic head 080) | None for library-scope acceptance |
+| Re-evaluation preserves earlier evidence on the same spine | Retry and append-only cases passed, including PG legs; `open_re_eval_attempt` opens an Attempt on the same NodeRun | None for library-scope acceptance |
+| Production Evaluate dispatch reaches the spine | `maistro_design.model_judge` and `maistro_design.proof` call `record_eval_score` in production; `test_design_loop_proof.py` + `test_model_judge_governed.py` (53 passed) exercise those call sites; shipped-host route bridge test passed (19 passed) | Judge method dispatch is caller-side; no UI/full-stack browser acceptance claimed |
+| No competing Goal/eval authority | Kind-fencing tests passed; `eval_summary` reads only persisted Run evidence | M4 promotion and the hive `eval_judge` verdict surface are separate flows (#21, #2470), not second design loops |
+| Separate contract ratification | ADRs inspected and index gate passed | NOT MET: both ADRs remain `Proposed` while their gated implementation already sits on `develop` via #2620 — reconciliation owned by the #790 contract lane, not this slice |
 
-Production call sites already exist in `maistro_design.model_judge` and
-`maistro_design.proof`; their presence alone is not proof of a reachable shipped
-Goal-to-Rubric-to-eval workflow. No UI or full-stack acceptance claim is made.
+## Resume pointers for the owning lanes
 
-## Resume after the gate
-
-1. Have the governing contract ratified separately through the owning lane;
-   reconcile the two Proposed ADRs and their overlapping specs there.
-2. Preserve existing Rubric and RunStore implementations. Trace actual host Goal
-   catalog/ontology wiring before deciding whether any runtime repair is needed.
-3. Run the PostgreSQL fixture legs against a migrated test database and exercise
-   the shipped host path. Add focused behavioral regression tests only for an
-   evidenced defect, with an inventory note for any test additions.
-4. Do not close #789 or #2958 based on this checkpoint.
+1. Contract lane (#790): ratify/reconcile ADR-092926-7a01 and ADR-093026-7a90 —
+   including the fact that #2620 already merged their gated implementation onto
+   `develop` — then flip front-matter status through that lane alone.
+2. Implementation lanes (#794/#795): the shipped host has no Rubric-minting
+   route or persistent host Goal catalog yet; extend the host surface there,
+   preserving `RubricStore`/`RunStore` contracts proven here.
+3. Do not close #789 or #2958 based on this checkpoint; slice closure criteria
+   are issue-ownership decisions.
