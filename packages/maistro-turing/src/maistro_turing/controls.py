@@ -175,9 +175,12 @@ class BudgetExhaustedError(RuntimeError):
     ``"deadline"``.
     """
 
-    def __init__(self, bound: str) -> None:
+    def __init__(self, bound: str, detail: str = "") -> None:
         self.bound = bound
-        super().__init__(f"Turing budget exhausted: {bound}")
+        message = f"Turing budget exhausted: {bound}"
+        if detail:
+            message = f"{message} ({detail})"
+        super().__init__(message)
 
 
 class BudgetLedger:
@@ -225,7 +228,13 @@ class BudgetLedger:
         _require_aware(at, "at")
         self._require_open(at)
         if self.remaining_producer_runs < 1:
-            raise BudgetExhaustedError("producer-runs")
+            # The refusal names what the activation had already spent: the
+            # error is the audit fact the operator acts on.
+            raise BudgetExhaustedError(
+                "producer-runs",
+                f"{self.producer_runs_charged} of {self._budget.max_producer_runs} "
+                "charged this activation",
+            )
         self._producer_runs += 1
 
     def charge_memory_write(self, *, at: datetime) -> None:
@@ -233,7 +242,11 @@ class BudgetLedger:
         _require_aware(at, "at")
         self._require_open(at)
         if self.remaining_memory_writes < 1:
-            raise BudgetExhaustedError("memory-writes")
+            raise BudgetExhaustedError(
+                "memory-writes",
+                f"{self.memory_writes_charged} of {self._budget.max_memory_writes} "
+                "charged this activation",
+            )
         self._memory_writes += 1
 
     def _require_open(self, at: datetime) -> None:
@@ -403,6 +416,19 @@ class ProducerRunRecord:
     output_chars: int
     output_head: str
 
+    def __post_init__(self) -> None:
+        # The journal is the audit trail an operator reads; a record whose
+        # timestamp is ambiguous, whose excerpt breaks the journal's memory
+        # bound, or whose excerpt contradicts the output size it claims would
+        # corrupt exactly that reading.
+        _require_aware(self.ran_at, "ran_at")
+        if len(self.output_head) > OUTPUT_HEAD_CHARS:
+            raise ValueError(
+                f"output_head must stay within the journal's {OUTPUT_HEAD_CHARS}-character bound"
+            )
+        if self.output_chars < len(self.output_head):
+            raise ValueError("output_head cannot be longer than the output_chars it excerpts")
+
 
 class ProducerRunJournal:
     """Bounded audit trail of admitted autonomous runs.
@@ -438,9 +464,10 @@ class AutonomousProducerCycle:
     """Admits one producer run through the full controls envelope.
 
     The composition point for the autonomous layer: construct it with the
-    recorded activation, budget, and sandbox, build the producers with its
-    :meth:`budgeted_memory` and :meth:`sandboxed_provider` seams, and run
-    them only through :meth:`run`. Refusal order is deliberate and
+    recorded activation, budget, and sandbox, build the producers on the
+    canonical seams it governs — :class:`BudgetedMemoryBridge` over
+    :attr:`ledger` and :class:`SandboxedProvider` over :attr:`sandbox` — and
+    run them only through :meth:`run`. Refusal order is deliberate and
     fail-closed: activation first (nothing runs without one), then the
     sandbox (nothing runs outside the allowlist), then the budget (nothing
     runs past a bound) — so a refused run spends nothing and journal
@@ -473,14 +500,6 @@ class AutonomousProducerCycle:
     @property
     def ledger(self) -> BudgetLedger:
         return self._ledger
-
-    def budgeted_memory(self, memory: TuringMemory) -> BudgetedMemoryBridge:
-        """The memory seam producers built for this cycle must write through."""
-        return BudgetedMemoryBridge(memory, self._ledger, clock=self._clock)
-
-    def sandboxed_provider(self, provider: TuringProvider) -> SandboxedProvider:
-        """The provider seam producers built for this cycle must call through."""
-        return SandboxedProvider(provider, self._sandbox)
 
     async def run(
         self,

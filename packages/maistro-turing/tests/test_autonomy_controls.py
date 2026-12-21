@@ -51,6 +51,7 @@ from maistro_turing.self_edit import (
     TURING_MAX_GRAPH_OPS,
     TuringCapability,
     install_turing_self_edit,
+    uninstall_turing_self_edit,
 )
 from maistro_turing.self_model import Mood
 
@@ -260,6 +261,23 @@ class TestBudget:
         with pytest.raises(ValueError, match="timezone-aware"):
             ledger.charge_memory_write(at=naive)
 
+    def test_refusal_message_reports_what_the_activation_already_spent(self) -> None:
+        ledger = BudgetLedger(TuringBudget(max_producer_runs=2, max_memory_writes=3))
+        ledger.charge_producer_run(at=T0)
+        ledger.charge_producer_run(at=T0)
+        with pytest.raises(BudgetExhaustedError) as exc:
+            ledger.charge_producer_run(at=T0)
+        assert exc.value.bound == "producer-runs"
+        # The refusal is the audit fact the operator acts on: it says what the
+        # activation had already charged when the bound refused.
+        assert "2 of 2" in str(exc.value)
+        for _ in range(3):
+            ledger.charge_memory_write(at=T0)
+        with pytest.raises(BudgetExhaustedError) as exc:
+            ledger.charge_memory_write(at=T0)
+        assert exc.value.bound == "memory-writes"
+        assert "3 of 3" in str(exc.value)
+
 
 # ---------------------------------------------------------------- sandbox -----
 
@@ -365,6 +383,36 @@ class TestJournal:
         assert len(journal) == 2
         # Bounded state (#859): the oldest record fell off, never unbounded growth.
         assert [e.producer for e in journal.entries()] == ["curiosity", "emotion"]
+
+    def test_refuses_ambiguous_or_malformed_audit_records(self) -> None:
+        # The journal is the audit trail an operator reads; a record whose
+        # timestamp is naive, whose excerpt breaks the journal's memory bound,
+        # or whose excerpt contradicts the claimed output size would corrupt
+        # exactly that reading.
+        with pytest.raises(ValueError, match="timezone-aware"):
+            ProducerRunRecord(
+                activation_id="a-1",
+                producer="blog",
+                ran_at=datetime(2026, 12, 21, 12, 0, 0),
+                output_chars=3,
+                output_head="abc",
+            )
+        with pytest.raises(ValueError, match="bound"):
+            ProducerRunRecord(
+                activation_id="a-1",
+                producer="blog",
+                ran_at=T0,
+                output_chars=300,
+                output_head="x" * (200 + 1),
+            )
+        with pytest.raises(ValueError, match="longer"):
+            ProducerRunRecord(
+                activation_id="a-1",
+                producer="blog",
+                ran_at=T0,
+                output_chars=2,
+                output_head="abc",
+            )
 
 
 # ------------------------------------------------------------------ cycle -----
@@ -495,8 +543,8 @@ class TestAutonomousProducerCycle:
         journal = ProducerRunJournal()
         cycle = _cycle(clock=clock, journal=journal)
         producer = BlogProducer(
-            memory=cycle.budgeted_memory(memory),  # type: ignore[arg-type]
-            provider=cycle.sandboxed_provider(provider),  # type: ignore[arg-type]
+            memory=BudgetedMemoryBridge(memory, cycle.ledger, clock=clock),  # type: ignore[arg-type]
+            provider=SandboxedProvider(provider, cycle.sandbox),  # type: ignore[arg-type]
             security=AllowingSecurity(),  # type: ignore[arg-type]
             self_id="self-1",
             facet_scores={"creativity": 5.0},
@@ -515,14 +563,16 @@ class TestAutonomousProducerCycle:
         assert entry.producer == "blog" and entry.output_chars == len(output or "")
 
     async def test_memory_write_bound_stops_a_producer_mid_flight(self) -> None:
+        clock = Clock()
         memory = RecordingMemory()
         provider = RecordingProvider(reply="TITLE: T\nBody.")
         cycle = _cycle(
             budget=TuringBudget(max_producer_runs=5, max_memory_writes=0),
+            clock=clock,
         )
         producer = BlogProducer(
-            memory=cycle.budgeted_memory(memory),  # type: ignore[arg-type]
-            provider=cycle.sandboxed_provider(provider),  # type: ignore[arg-type]
+            memory=BudgetedMemoryBridge(memory, cycle.ledger, clock=clock),  # type: ignore[arg-type]
+            provider=SandboxedProvider(provider, cycle.sandbox),  # type: ignore[arg-type]
             security=AllowingSecurity(),  # type: ignore[arg-type]
             self_id="self-1",
             facet_scores={"creativity": 5.0},
@@ -624,3 +674,25 @@ class TestSelfEditUninstall:
         second = install.uninstall(uninstalled_by="op-1", reason="r again", at=T0)
         assert gate.envelope is install.base
         assert first.uninstalled_at == second.uninstalled_at == T0
+
+    def test_rejects_naive_uninstall_timestamp(self) -> None:
+        install, _, _ = self._installed()
+        # The uninstall record is audit data: a naive timestamp cannot
+        # round-trip its instant across timezones.
+        with pytest.raises(ValueError, match="timezone-aware"):
+            install.uninstall(
+                uninstalled_by="op-1",
+                reason="r",
+                at=datetime(2026, 12, 21, 18, 0, 0),
+            )
+
+    def test_module_level_reversal_matches_the_install_seam(self) -> None:
+        install, gate, _ = self._installed()
+        record = uninstall_turing_self_edit(
+            install, uninstalled_by="op-1", reason="window closed", at=T0
+        )
+        assert gate.envelope is install.base
+        assert record.install is install
+        assert record.uninstalled_by == "op-1"
+        assert record.reason == "window closed"
+        assert record.uninstalled_at == T0

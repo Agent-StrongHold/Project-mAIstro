@@ -77,6 +77,7 @@ from maistro_turing.self_edit import (
     TuringSelfEditUninstall,
     capability_notes,
     install_turing_self_edit,
+    uninstall_turing_self_edit,
 )
 from maistro_turing.self_model import (
     ALL_FACETS,
@@ -213,5 +214,6 @@ __all__ = [
     "read_goal",
     "revise_goal",
     "temporal_self_context",
+    "uninstall_turing_self_edit",
     "verify_temporal_self_context",
 ]

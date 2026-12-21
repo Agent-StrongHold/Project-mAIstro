@@ -35,6 +35,11 @@ from maistro.agents.self_edit import BASE_DOMAINS, SelfEditEnvelope, SelfEditGat
 from maistro.graph.editing import GraphEditor
 
 
+def _require_aware(value: datetime, what: str) -> None:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{what} must be timezone-aware, got a naive datetime")
+
+
 class TuringCapability(StrEnum):
     """What installing Turing adds to the same root Agent's cognition.
 
@@ -115,6 +120,12 @@ class TuringSelfEditUninstall:
     reason: str
     uninstalled_at: datetime
 
+    def __post_init__(self) -> None:
+        # Audit timestamps are unambiguous: the same discipline the activation
+        # envelope applies to every datetime it records. A naive timestamp
+        # cannot round-trip its instant across timezones.
+        _require_aware(self.uninstalled_at, "uninstalled_at")
+
 
 @dataclass(frozen=True)
 class TuringSelfEditInstall:
@@ -193,6 +204,25 @@ class TuringSelfEditInstall:
         )
 
 
+def uninstall_turing_self_edit(
+    install: TuringSelfEditInstall,
+    *,
+    uninstalled_by: str,
+    reason: str,
+    at: datetime | None = None,
+) -> TuringSelfEditUninstall:
+    """Record the operator's reversal of a Turing self-edit expansion.
+
+    The module-level counterpart of :func:`install_turing_self_edit`, for the
+    surfaces that hold an install record rather than the install object's
+    internals. The reversal itself — restoring the base envelope on the same
+    gate instance — is the install's :meth:`TuringSelfEditInstall.uninstall`;
+    this wrapper adds no policy of its own and refuses nothing the method
+    would not.
+    """
+    return install.uninstall(uninstalled_by=uninstalled_by, reason=reason, at=at)
+
+
 def install_turing_self_edit(
     base: SelfEditEnvelope,
     *,
@@ -255,4 +285,5 @@ __all__ = [
     "TuringSelfEditUninstall",
     "capability_notes",
     "install_turing_self_edit",
+    "uninstall_turing_self_edit",
 ]
