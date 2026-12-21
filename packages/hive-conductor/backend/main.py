@@ -66,6 +66,7 @@ from routes import (
     skills,
     topology,
     voice,
+    voice_live,
     widgets,
     work_items,
     workshop_stream,
@@ -477,6 +478,7 @@ def create_app() -> FastAPI:
     app.include_router(capabilities.router, prefix="/v1/capabilities")
     app.include_router(harness.router, prefix="/v1/harness")
     app.include_router(voice.router, prefix="/v1/voice")
+    app.include_router(voice_live.router, prefix="/v1/voice/live")
     app.include_router(ws.router, prefix="/v1/ws")
     app.include_router(setup.router, prefix="/v1/setup")
     app.include_router(setup_checklist.router, prefix="/v1/setup-checklist")

@@ -33,6 +33,7 @@ than a new dependency.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from config import get_settings
 from services.csp_policy import conductor_policy
@@ -68,6 +69,29 @@ def _is_https(request: Request) -> bool:
     )
 
 
+def _live_voice_connect_origins() -> tuple[str, ...]:
+    """Origins the SPA's live-voice WebSocket connects to, if any (#2810).
+
+    The realtime credential is minted server-side, but the WebSocket itself
+    is opened by the browser straight to the configured provider endpoint,
+    so the endpoint's origin must be admitted by `connect-src`. Deriving it
+    here keeps `conductor_policy` free of settings knowledge while keeping
+    the widening scoped to exactly the configured origin (path and query
+    dropped, default ports normalized away by `urlsplit` + rebuild).
+    """
+    endpoint = (get_settings().voice_live_provider_endpoint or "").strip()
+    if not endpoint:
+        return ()
+    parts = urlsplit(endpoint)
+    if parts.scheme not in ("wss", "https", "ws", "http") or not parts.hostname:
+        return ()
+    scheme = "https" if parts.scheme in ("wss", "https") else "http"
+    netloc = parts.hostname
+    if parts.port is not None:
+        netloc = f"{netloc}:{parts.port}"
+    return (f"{scheme}://{netloc}",)
+
+
 def _content_security_policy() -> tuple[ContentSecurityPolicy, bool]:
     """The policy to serve, and whether to serve it report-only.
 
@@ -85,7 +109,10 @@ def _content_security_policy() -> tuple[ContentSecurityPolicy, bool]:
     """
     settings = get_settings()
     return (
-        conductor_policy(development=settings.allow_insecure_transport),
+        conductor_policy(
+            development=settings.allow_insecure_transport,
+            connect_extra=_live_voice_connect_origins(),
+        ),
         settings.csp_report_only,
     )
 

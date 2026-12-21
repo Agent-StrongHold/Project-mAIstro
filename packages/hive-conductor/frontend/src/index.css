@@ -494,6 +494,49 @@ a { color: var(--accent); }
 .chat-textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-light); }
 .send-btn { padding: 12px 24px; border-radius: 12px; font-weight: 600; font-size: 14px; box-shadow: var(--shadow-accent); transition: box-shadow 0.15s var(--ease), transform 0.15s var(--ease), background 0.15s var(--ease); }
 .send-btn:hover:not(:disabled) { box-shadow: 0 6px 20px rgba(37, 99, 235, 0.28); transform: translateY(-1px); }
+
+/* Latching hands-free live voice (#2810). The plate is text + glyph — never
+   color or a waveform alone; the latched control keeps the global focus ring
+   (never removed below) and every control meets the 44px target. */
+.voice-live { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.voice-live-toggle, .voice-live-mute, .voice-live-end, .voice-live-cancel {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 44px; min-width: 44px;
+  padding: 10px 14px;
+  white-space: nowrap;
+}
+.voice-live-toggle--latched {
+  /* Darkened active control with an inset shadow and a 1px pressed offset:
+     the pressed state is legible without hover or color, and stays on for as
+     long as the mode latches. */
+  background: var(--ink);
+  color: var(--paper);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.45);
+  transform: translateY(1px);
+}
+.voice-live-toggle--latched:hover { box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.45); transform: translateY(1px); }
+.voice-live-alert {
+  border: 1px solid var(--rule); border-left: 3px solid var(--ink);
+  padding: 8px 12px; border-radius: 8px; font-size: 12px; font-family: var(--mono);
+  background: var(--paper); max-width: 100%;
+}
+.voice-live-partial {
+  font-size: 12px; font-family: var(--mono); color: var(--pencil);
+  max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.voice-live-consent dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0 0 12px; }
+.voice-live-consent dt { font-family: var(--mono); font-size: var(--text-floor); color: var(--pencil); text-transform: uppercase; letter-spacing: 0.04em; }
+.voice-live-consent dd { margin: 0; font-size: 13px; }
+.voice-live-consent-note { font-size: 12px; color: var(--pencil); margin: 0 0 12px; }
+.voice-live-consent-actions { display: flex; justify-content: flex-end; gap: 8px; }
+@media (prefers-contrast: more) {
+  .voice-live-toggle--latched { outline: 2px solid var(--ink); outline-offset: 1px; }
+  .voice-live-alert { border-left-width: 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-live-toggle, .voice-live-mute, .voice-live-end, .voice-live-cancel { transition: none; }
+  .voice-live-toggle--latched { transform: none; }
+}
 .empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; flex: 1; gap: 20px; padding: 48px 24px; }
 .empty-title { font-size: 28px; font-weight: 700; color: var(--ink); letter-spacing: -0.02em; }
 .suggested-prompts { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 480px; }
