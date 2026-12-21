@@ -1,7 +1,14 @@
+
+### Historical record from commerce branch
 # Historical attempt retrospectives
+
+### Historical record from supplied develop base
+# Attempt retrospective — L2704 repair (job a0910be8f33a4260ba87a053e42a1747)
 
 Preserved records from commerce #2864, lane L2966 (issue #2966), and #2830 develop-sync repair round 2 (job f140acd9eff64544899572773dbb308f).
 ## What I tried
+
+### Historical record from commerce branch
 ### Commerce #2864
 - Froze scope to issue #2864, its supplied dispatch snapshot/check-0.log through check-4.log, and exact-debt-ledger repair; made no GitHub calls.
 - Found a pending merge of the supplied develop base eebe672ba4ef with only ATTEMPT-RETRO.md conflicted. Retained all staged develop changes unchanged.
@@ -24,7 +31,15 @@ Preserved records from commerce #2864, lane L2966 (issue #2966), and #2830 devel
 - Ran the full battery: ruff check/format, CI-exact mypy, maistro-rsi, root tests/, hive backend, exact-debt-ledger trio (CI argv), model-egress, direct-effects, suite-inventory, merge-markers, doc-links, cross-package-imports.
 - Root tests/ caught a real staleness: `capture_baseline_provenance` — merged tree has 1694 production modules (our `pack_proposal.py`) vs recorded 1693; re-derived via `scripts/capture-baseline-provenance.py --mode capture` (committed a0403783e1).
 
+### Historical record from supplied develop base
+- Diagnosed the preserved block: an interrupted develop-sync merge of the epic-22 lane commit (444e6f4a5d) sat mid-conflict on the shared retrospective file; the prior gitleaks repair (ddd2fe9313, fingerprint for commit 1fbb7d28d3) was already committed.
+- Resolved the retrospective conflict to this lane's version, completed the merge, then merged origin/develop tip 321354779f (declared base, #2785) — the second merge re-conflicted on the same shared retro file and was resolved the same way (git-show redirect, no restore/clean).
+- Re-ran the driver battery plus gates with CI's exact arguments: ruff check and format, the gitleaks PR-range arm (321354779f..HEAD), the protected-branch full-history arm, the M7 commercial-boundary fitness suite (6 passed), doc-links, adr-index, backlog consistency (167 items), the vulture ledger with the CI scan arguments (1196 identities exact), and suite inventory (21 suites).
+- Verified the branch's net diff vs develop is exactly three non-code files (ignore entry, shared retro, epic-2704 decision-gate table) and that product code is byte-identical to the measured head 98ed831603, so the table's AST counts stay valid.
+
 ## What worked
+
+### Historical record from commerce branch
 ### Commerce #2864
 - Fresh validation passed: ruff lint/format, 128 commerce tests, inventory (128 unique identities), and git diff --check. The unchanged incoming develop test also passed: `uv run pytest tests/test_m8_emerging_direction_dispositions.py -x -q` (15 tests).
 - All three exact-debt-ledger commands passed after merge against resolved origin/develop=eebe672ba4ef; the named CI failure is not reproduced.
@@ -39,7 +54,14 @@ Preserved records from commerce #2864, lane L2966 (issue #2966), and #2830 devel
 - Merge-interaction audit via `comm` of the two per-side diffs: both-sides-changed files were only ATTEMPT-RETRO.md, test_gateway.py, test_free_router.py, test_intervention.py (clean union — full rsi suite green), and the two quality ledgers.
 - Final green: ruff check + format clean; CI-exact mypy `Success: no issues found in 1279 source files`; maistro-rsi `2010 passed, 4 skipped`; root tests/ `7486 passed, 146 skipped`; hive backend `5682 passed, 126 skipped`; vulture `1256 reviewed -> 1256 findings` exit 0; ratchet-provenance/shipped-surface-truth exit 0; direct-effects 42 sites all dispositioned; model-egress OK; suite-inventory 21 suites match; no conflict markers; doc links resolve; cross-package imports ok.
 
+### Historical record from supplied develop base
+- Both sync merges completed; tree clean; origin/develop tip is now an ancestor of HEAD (364ff7309b).
+- PR-range gitleaks arm: "no leaks found", exit 0 — the named SAST / Gitleaks failure is repaired; the bandit/semgrep aggregator has zero Python delta vs develop to scan.
+- Fitness suite 6 passed at the synced head; all five check scripts exited 0.
+
 ## What didn't
+
+### Historical record from commerce branch
 ### Commerce #2864
 - `uv run python scripts/check-execution-lifecycles.py` failed: `commerce.types::OrderStatus: NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization`.
 - The lifecycle failure persists after the merge against trusted base eebe672ba4ef. ADR-032 section 7 prohibits candidate-only authorization; no lifecycle ledger/grant edit was made.
@@ -52,7 +74,13 @@ Preserved records from commerce #2864, lane L2966 (issue #2966), and #2830 devel
 - The prior attempts died mid-merge (rate limit / worker error), leaving 3 unresolved paths and a hand-edited ledger copy — the working-tree `quality/direct-effect-call-sites.json` did not match either merge stage, so it had to be rebuilt from `:2:`/`:3:` before `--update` could run.
 - AC1 (raw model HTTP) needed more than the ledger: the remaining `client.post` in `free_router.py` is OpenRouter admin/credential discovery (`_post`/`_get` via guarded `sync_client`), not model chat — documented here so no future round mistakes it for a violation.
 
+### Historical record from supplied develop base
+- The full-history (--all) arm reports 3 leaks from commits 97e31c6268 and 6b7877a8f7 — but both are confined to the unmerged auto-1143 and m1-1176-b1 lane branches (not reachable from HEAD or develop; files at HEAD are clean). This is the rebase SHA-drift the ignore file's own header documents; the dispositions belong to those lanes, not this PR's range.
+- D1–D4 decision ratification and native GitHub hierarchy reconciliation remain owner actions outside worker authority, so epic #2704 stays open at the epic level.
+
 ## What might work next
+
+### Historical record from commerce branch
 ### Commerce #2864
 - Policy owner must land the OrderStatus classification/grant on trusted develop before rerunning the unchanged lifecycle gate.
 - Supply a finalized BookMaker export and approved sandbox credentials; capture a real shell submission receipt without recording secrets.
@@ -73,3 +101,8 @@ Preserved records from commerce #2864, lane L2966 (issue #2966), and #2830 devel
 
 ## Historical appendix — retro from origin/develop eebe672ba4 (lane L2966, issue #2966 slice m8-emerging-directions-disposition)
 - Drove M8-G..M8-M emerging-direction families to terminal dispositions (#2966); docs(research) commit landed on develop as eebe672ba4.
+
+### Historical record from supplied develop base
+- Supervisor: re-run CI on the repaired head to confirm SAST / Gitleaks and the SAST aggregator go green; PR mergeability restored by the develop sync.
+- Maintainainers of auto-1143 and m1-1176-b1: refresh their rebase-drifted fingerprints in the shared ignore file (or merge), else develop's full-history push arm keeps reporting their 3 findings.
+- Downstream M7 work (B1 progressive conversion) stays gated on D1/D4 ratification and #1248 reconciliation.
