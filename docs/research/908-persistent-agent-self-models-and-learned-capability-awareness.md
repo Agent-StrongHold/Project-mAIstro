@@ -169,8 +169,16 @@ Negative findings are first-class results (initiative guardrail 3).
 
 ## Record
 
-This note reports no experiment. No self-model, capability profile, or
-calibration method has been evidenced against a canonical MAIstro seam under
+Slice artifacts recorded so far:
+
+- [`908-capability-profile-experiment.md`](908-capability-profile-experiment.md)
+  (#2990, slice 2): families A, B, C instrumented against the real outcome
+  seam, variant selector, `GraphRun.success_rate()` and the outcome-evidence
+  gauntlet — machinery validated on deterministic fixtures, all three leaves
+  WATCH with named INCUBATE triggers. No profile store lands.
+
+This note reports no experiment of its own. No self-model, capability profile,
+or calibration method has been evidenced against a canonical MAIstro seam under
 the epic's comparison dimensions. What exists today — outcome accounting,
 variant-level success learning, learnings dynamics, the write-authority gate,
 the user model — is prior substrate, not an M8-I result. This change adds no
