@@ -170,6 +170,7 @@ async def _crash_at_terminal_write(
     *,
     rewrite: _Rewrite | None = None,
     mirror_node_runs: bool = False,
+    legacy: bool = False,
 ) -> str:
     """Run a graph to its terminal checkpoint and die after the continuation write.
 
@@ -186,7 +187,11 @@ async def _crash_at_terminal_write(
         if record.run.status not in TERMINAL_RUN_STATUSES:
             return await real_update(record)
         written = record if rewrite is None else await rewrite(record)
-        await spine.continuations.update(GraphContinuation.of(written))
+        continuation = GraphContinuation.of(written)
+        if legacy:
+            payload = continuation.model_dump(mode="json", exclude={"terminal_cause"})
+            continuation = GraphContinuation.model_validate(payload)
+        await spine.continuations.update(continuation)
         if mirror_node_runs:
             for node_run in written.node_runs:
                 await mirror_node_run(node_run, run_store=spine.run_store)
@@ -397,7 +402,7 @@ async def test_a_failed_continuation_whose_error_was_lost_settles_with_a_truthfu
     spine: _Spine,
 ) -> None:
     """The crash beat every mirror: the node's error lived only in the lost write."""
-    run_id = await _crash_at_terminal_write(spine, _Fails())
+    run_id = await _crash_at_terminal_write(spine, _Fails(), legacy=True)
 
     record = await _assert_settled(spine, run_id, RunStatus.FAILED)
 
@@ -416,7 +421,7 @@ async def test_a_mirrored_node_error_is_not_passed_off_as_the_runs_lost_cause(
     A halt, an exhausted step budget or a cancellation is written only on the
     Run, and `first_exhausted_failure` need not pick the NodeRun a re-derivation
     would. The node's error is evidence about the node, so it stays there and
-    the Run says its own error was lost.
+    the Run retains its approved cause without copying the node's diagnostic.
     """
 
     async def halted(record: DurableRunRecord) -> DurableRunRecord:
@@ -429,9 +434,7 @@ async def test_a_mirrored_node_error_is_not_passed_off_as_the_runs_lost_cause(
 
     record = await _assert_settled(spine, run_id, RunStatus.FAILED)
 
-    assert record.run.error is not None
-    assert "settled failed before canonical settlement" in record.run.error
-    assert _UNPERSISTED in record.run.error
+    assert record.run.error == "HaltRequested: original detail not persisted"
     [node_run] = record.node_runs
     assert node_run.status is RunStatus.FAILED
     assert node_run.error == "ValueError: domain failure"
@@ -485,7 +488,7 @@ async def test_a_cancelled_continuation_without_hitl_evidence_settles_its_runnin
         assert running is not None
         return record.model_copy(update={"run": transition_run(running, RunStatus.CANCELLED)})
 
-    run_id = await _crash_at_terminal_write(spine, _Step(), rewrite=cancelled)
+    run_id = await _crash_at_terminal_write(spine, _Step(), rewrite=cancelled, legacy=True)
 
     record = await _assert_settled(spine, run_id, RunStatus.CANCELLED)
 
