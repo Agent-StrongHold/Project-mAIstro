@@ -92,3 +92,20 @@ trusted-base authorization, and baseline-provenance verification reports changed
 Generated PDFs and stubbed HTTP do **not** prove a real BookMaker export reaches
 the live Lulu sandbox; widget action metadata does **not** prove server-side
 reauthorization. Those acceptance criteria remain unverified.
+
+## Revalidation at `fe593be45766` (2026-12-21)
+
+- `uv run pytest packages/commerce/tests -x -q`: 128 passed.
+- `uv run python scripts/check-suite-inventory.py --suite packages/commerce/tests`:
+  128 unique identities; inventory matches.
+- `uv run python scripts/check-vulture-baseline.py packages/*/src
+  --min-confidence 60 --exclude '*/third_party/*'`: 0 unclassified,
+  0 never-allowlist; `commerce-unused-function: 0`.
+- `uv run python scripts/check-execution-lifecycles.py`: **blocked** because
+  `commerce.types::OrderStatus` is candidate-only and lacks already-landed
+  authorization in trusted base `21a8223a9ce9`. The branch's `DOMAIN`
+  classification does not grant itself under ADR-032's two-merge policy; no
+  policy ledger change was made here.
+- The suite/source still do not establish live sandbox submission or
+  server-side reauthorization for widget actions. These acceptance criteria
+  are unverified.
