@@ -1162,16 +1162,29 @@ class TestWorkshopAgentDelegationConformance:
             principal_id=owner,
         )
         assert re_grant.workspace_id == ws_b.workspace_id
-        run = await harness.boundary().create_run(
+        # Deleting the cascade source releases the agent for redelegation, and
+        # admission under the fresh grant still requires the agent's signed
+        # capability chain (ADR-121426-c8e1): the proof is minted from the same
+        # granting owner's registered user root for the new Workspace.
+        custody = _Custody()
+        custody.register_user(owner)
+        boundary = harness.boundary(trusted_user_roots=custody.roots)
+        run = await boundary.create_run(
             _graph(ws_b.workspace_id, proj_b.project_id),
             delegated_agent_principal_id=agent,
+            capability_proof=custody.proof(owner, agent, ws_b.workspace_id, proj_b.project_id),
         )
         assert run.workspace_id == ws_b.workspace_id
         assert run.actor_principal_id == agent
 
-    async def test_background_recovery_threads_run_boundary_for_delegated_runs(
+    async def test_background_recovery_fails_closed_for_delegated_runs_without_an_agent_proof(
         self, harness: _Harness
     ) -> None:
+        """(#2882, ADR-121426-c8e1) The unattended recovery and due-resume scans
+        thread the RunStoreBoundary but hold no agent key, so a delegated Run
+        fails closed in the scan — with the boundary exactly as without it —
+        while the attended resume that re-presents the agent's proof completes
+        the Run, and a revoked grant refuses even a fresh proof."""
         owner = _uid("owner")
         agent = _uid("recovery-agent")
         ws, _, proj = await _workspace_with_project(harness, owner, "bg-recovery")
@@ -1180,13 +1193,16 @@ class TestWorkshopAgentDelegationConformance:
             agent_principal_id=agent,
             principal_id=owner,
         )
-        boundary = harness.boundary()
+        custody = _Custody()
+        custody.register_user(owner)
+        boundary = harness.boundary(trusted_user_roots=custody.roots)
 
-        # 1. QUEUED delegated Run: fails closed without run_boundary, succeeds with run_boundary
+        # 1. QUEUED delegated Run admitted with the agent's signed chain.
         queued_graph = _graph(ws.workspace_id, proj.project_id, node_type=_PauseOnceNode.kind)
         queued_run = await boundary.create_run(
             queued_graph,
             delegated_agent_principal_id=agent,
+            capability_proof=custody.proof(owner, agent, ws.workspace_id, proj.project_id),
             provenance=durable_graph_launch_provenance(inputs={}),
             initial_status=RunStatus.QUEUED,
         )
@@ -1227,6 +1243,10 @@ class TestWorkshopAgentDelegationConformance:
         assert recovered_without_boundary == 0
         assert node.calls == 0
 
+        # The scan passes the boundary but no capability proof — the
+        # unattended scan holds no agent key — so even a live grant does not
+        # admit another principal's delegated work: the refusal is isolated
+        # per candidate, the Run stays QUEUED, and the node never runs.
         recovered_with_boundary = await recover_queued_graph_runs(
             store=durable_store,
             run_store=harness.runs,
@@ -1234,12 +1254,12 @@ class TestWorkshopAgentDelegationConformance:
             eligible=lambda r: r.run_id == queued_run.run_id,
             run_boundary=boundary,
         )
-        assert recovered_with_boundary == 1
-        assert node.calls == 1
-        parked = await durable_store.get(queued_run.run_id)
-        assert parked is not None and parked.run.status is RunStatus.WAITING
+        assert recovered_with_boundary == 0
+        assert node.calls == 0
+        still_queued = await durable_store.get(queued_run.run_id)
+        assert still_queued is not None and still_queued.run.status is RunStatus.QUEUED
 
-        # 2. WAITING due delegated Run: fails closed without run_boundary, resumes with run_boundary
+        # 2. WAITING due delegated Run: the due-resume scan equally fails closed
         resumed_without_boundary = await resume_due_graph_runs(
             store=durable_store,
             run_store=harness.runs,
@@ -1248,7 +1268,7 @@ class TestWorkshopAgentDelegationConformance:
             now=datetime.now(UTC) + timedelta(seconds=5),
         )
         assert resumed_without_boundary == 0
-        assert node.calls == 1
+        assert node.calls == 0
 
         resumed_with_boundary = await resume_due_graph_runs(
             store=durable_store,
@@ -1258,27 +1278,75 @@ class TestWorkshopAgentDelegationConformance:
             run_boundary=boundary,
             now=datetime.now(UTC) + timedelta(seconds=5),
         )
-        assert resumed_with_boundary == 1
-        assert node.calls == 2
-        completed = await durable_store.get(queued_run.run_id)
-        assert completed is not None and completed.run.status is RunStatus.COMPLETED
+        assert resumed_with_boundary == 0
+        assert node.calls == 0
 
-        # 3. Once the grant is revoked, recovery with run_boundary refuses resumption
+        # The attended resume re-presents the agent's proof for this exact Run
+        # and executes the work both scans rightly refused: the first visit
+        # parks WAITING (the node's pause shape) and the second completes.
+        parked = await resume_durable_graph(
+            queued_run.run_id,
+            store=durable_store,
+            node_resolver=lambda _node_id, _g: node,
+            run_store=harness.runs,
+            run_boundary=boundary,
+            capability_proof=custody.proof(
+                owner,
+                agent,
+                ws.workspace_id,
+                proj.project_id,
+                action=ACTION_RESUME_RUN,
+                run_id=queued_run.run_id,
+            ),
+        )
+        assert parked.run.status is RunStatus.WAITING
+        assert node.calls == 1
+        completed = await resume_durable_graph(
+            queued_run.run_id,
+            store=durable_store,
+            node_resolver=lambda _node_id, _g: node,
+            run_store=harness.runs,
+            run_boundary=boundary,
+            capability_proof=custody.proof(
+                owner,
+                agent,
+                ws.workspace_id,
+                proj.project_id,
+                action=ACTION_RESUME_RUN,
+                run_id=queued_run.run_id,
+            ),
+        )
+        assert completed.run.status is RunStatus.COMPLETED
+        assert node.calls == 2
+
+        # 3. Once the grant is revoked, even the attended resume with a fresh
+        # proof refuses: the durable grant — not the chain alone — is the
+        # authority of record.
         revoked_graph = _graph(ws.workspace_id, proj.project_id, node_type=_PauseOnceNode.kind)
         revoked_run = await boundary.create_run(
             revoked_graph,
             delegated_agent_principal_id=agent,
+            capability_proof=custody.proof(owner, agent, ws.workspace_id, proj.project_id),
             provenance=durable_graph_launch_provenance(inputs={}),
             initial_status=RunStatus.QUEUED,
         )
         revoked_node = _PauseOnceNode()
+        revoked_durable = InMemoryDurableRunStore()
         await run_durable_graph(
             revoked_graph,
-            store=durable_store,
+            store=revoked_durable,
             node_resolver=lambda _node_id, _g: revoked_node,
             run_id=revoked_run.run_id,
             run_store=harness.runs,
             run_boundary=boundary,
+            capability_proof=custody.proof(
+                owner,
+                agent,
+                ws.workspace_id,
+                proj.project_id,
+                action=ACTION_RESUME_RUN,
+                run_id=revoked_run.run_id,
+            ),
         )
         assert revoked_node.calls == 1
         await harness.grants_peer.revoke(
@@ -1286,15 +1354,23 @@ class TestWorkshopAgentDelegationConformance:
             agent_principal_id=agent,
             principal_id=owner,
         )
-        resumed_after_revoke = await resume_due_graph_runs(
-            store=durable_store,
-            run_store=harness.runs,
-            node_resolver=lambda _node_id, _g: revoked_node,
-            eligible=lambda r: r.run_id == revoked_run.run_id,
-            run_boundary=boundary,
-            now=datetime.now(UTC) + timedelta(seconds=5),
-        )
-        assert resumed_after_revoke == 0
+        with pytest.raises(AgentAuthorityRefused) as revoked_exc:
+            await resume_durable_graph(
+                revoked_run.run_id,
+                store=revoked_durable,
+                node_resolver=lambda _node_id, _g: revoked_node,
+                run_store=harness.runs,
+                run_boundary=boundary,
+                capability_proof=custody.proof(
+                    owner,
+                    agent,
+                    ws.workspace_id,
+                    proj.project_id,
+                    action=ACTION_RESUME_RUN,
+                    run_id=revoked_run.run_id,
+                ),
+            )
+        assert revoked_exc.value.status == "no agent authority"
         assert revoked_node.calls == 1
 
 
