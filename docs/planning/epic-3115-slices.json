@@ -1,0 +1,27 @@
+[
+  {
+    "slug": "epic-3115-fair-deadline-progress",
+    "title": "Fair deadline progress across Workspace filters (reconciles #3123)",
+    "p": "P1"
+  },
+  {
+    "slug": "epic-3115-terminal-cause-provenance",
+    "title": "Retain sanitized failure provenance through terminal repair (reconciles #3124)",
+    "p": "P2"
+  },
+  {
+    "slug": "epic-3115-settlement-fencing-proof",
+    "title": "Prove settlement fencing under observation delay (reconciles #3125)",
+    "p": "P2"
+  },
+  {
+    "slug": "epic-3115-canonical-history-evidence",
+    "title": "Production wiring evidence: one physical history on real PG",
+    "p": "P1"
+  },
+  {
+    "slug": "epic-3115-closeout-reconciliation",
+    "title": "Owner reconciliation and epic closeout evidence",
+    "p": "P3"
+  }
+]

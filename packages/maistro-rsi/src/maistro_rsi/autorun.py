@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import concurrent.futures
 import contextlib
 import json
 import os
@@ -32,11 +33,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-import httpx
 import structlog
 
+from maistro.capabilities.providers.llm_gateway import (
+    GatewayEndpoint,
+    LlmGatewayProvider,
+    ModelChatRequest,
+    execute_model_chat,
+)
 from maistro.config.settings import get_settings
-from maistro.http import sync_client
 from maistro.quota.tracker import InMemoryQuotaTracker
 from maistro.security.outbound import configure_outbound_policy
 from maistro.security.warden.detector import Warden
@@ -273,18 +278,15 @@ def make_llm_lineage_reviewer(
             await logger.awarning("rsi_lineage_review_context_refused", outcome=admission.outcome)
             return template_lineage_reviewer(context)
         try:
-            response = _post(
-                settings.litellm.base_url.rstrip("/") + "/v1/chat/completions",
-                headers={"Authorization": f"Bearer {settings.litellm.master_key}"},
-                json={
-                    "model": model or "default",
-                    "messages": [{"role": "user", "content": prompt}],
-                    "max_tokens": 600,
-                },
+            body = await _gateway_chat_async(
+                base_url=settings.litellm.base_url,
+                api_key=settings.litellm.master_key,
+                model=model or "default",
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=600,
                 timeout=60.0,
             )
-            response.raise_for_status()
-            text = str(response.json()["choices"][0]["message"]["content"]).strip()
+            text = _extract_chat_content(body)
             directions = parse_review_directions(text, valid_seed_ids)
             if directions:
                 # The directions become node hypotheses that steer later
@@ -379,26 +381,69 @@ class ProposerCircuitOpen(RuntimeError):
 _MAX_CONSECUTIVE_FALLBACKS = 3
 
 
-def _post(
-    url: str,
+async def _gateway_chat_async(
     *,
-    json: dict[str, object],
-    headers: dict[str, str],
+    base_url: str,
+    api_key: str,
+    model: str,
+    messages: list[dict[str, object]],
+    max_tokens: int,
     timeout: float,
-) -> httpx.Response:
-    """Post through the central guarded sync transport.
+) -> dict[str, object]:
+    """Call the approved gateway Provider seam without registering arbitrary URLs.
 
-    `_post` deliberately does **not** register `url` in the outbound policy:
-    it accepts an arbitrary URL, and a helper that allowlists whatever it is
-    handed would authorize any destination its caller can name before the
-    transport could refuse it — the #1096 seam probe reached a loopback server
-    with status 200 exactly that way. Operator-configured origins are
-    allowlisted by their owner, where the settings object is read
-    (`make_llm_proposer`); everything else is validated by the guarded
-    transport (`SyncGuardedTransport` via `maistro.http.sync_client`).
+    Deliberately does **not** call ``configure_outbound_policy(base_url)``:
+    operator-configured origins are registered where settings are read, and
+    every other destination stays subject to the guarded transport (#1096).
     """
-    with sync_client(timeout=timeout) as client:
-        return client.post(url, json=json, headers=headers)
+    provider = LlmGatewayProvider(None, model=model)
+    request = ModelChatRequest(
+        model=model,
+        messages=messages,
+        max_tokens=max_tokens,
+        protocol="chat_completions",
+    )
+    endpoint = GatewayEndpoint(
+        base_url=base_url,
+        api_key=api_key,
+        timeout_s=timeout,
+    )
+    return dict(await execute_model_chat(provider, request, endpoint=endpoint))
+
+
+def _gateway_chat_sync(
+    *,
+    base_url: str,
+    api_key: str,
+    model: str,
+    messages: list[dict[str, object]],
+    max_tokens: int,
+    timeout: float,
+) -> dict[str, object]:
+    """Synchronous bridge to ``_gateway_chat_async`` for ``HypothesisProposer``."""
+    coro = _gateway_chat_async(
+        base_url=base_url,
+        api_key=api_key,
+        model=model,
+        messages=messages,
+        max_tokens=max_tokens,
+        timeout=timeout,
+    )
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
+
+
+def _extract_chat_content(body: dict[str, object]) -> str:
+    """Extract stripped assistant content from a normalized gateway body."""
+    choices = body.get("choices")
+    first = choices[0] if isinstance(choices, list) and choices else {}
+    message = first.get("message") if isinstance(first, dict) else {}
+    raw = message.get("content") if isinstance(message, dict) else ""
+    return str(raw or "").strip()
 
 
 def make_llm_proposer(
@@ -449,18 +494,15 @@ def make_llm_proposer(
             "sentence, concrete and measurable. Reply with the hypothesis only."
         )
         try:
-            response = _post(
-                settings.litellm.base_url.rstrip("/") + "/v1/chat/completions",
-                headers={"Authorization": f"Bearer {settings.litellm.master_key}"},
-                json={
-                    "model": model or "default",
-                    "messages": [{"role": "user", "content": prompt}],
-                    "max_tokens": 200,
-                },
+            body = _gateway_chat_sync(
+                base_url=settings.litellm.base_url,
+                api_key=settings.litellm.master_key,
+                model=model or "default",
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=200,
                 timeout=60.0,
             )
-            response.raise_for_status()
-            text = str(response.json()["choices"][0]["message"]["content"]).strip()
+            text = _extract_chat_content(body)
             if text:
                 consecutive_fallbacks = 0
                 return text.splitlines()[0][:500]
